@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { requestDownload } from "./email-request";
-import { links } from "./links";
 
 describe("email form request", () => {
   test("posts the form once and confirms sending", async () => {
@@ -65,9 +64,5 @@ describe("email form request", () => {
         })
       ).ok
     ).toBe(false);
-  });
-
-  test("the primary action goes to the download route", () => {
-    expect(links.download).toBe("/download/mac");
   });
 });

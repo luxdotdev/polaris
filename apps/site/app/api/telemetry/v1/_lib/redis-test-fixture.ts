@@ -29,11 +29,13 @@ export const index = `${prefix}:registration:v2:expiry`;
 
 export const headers = (ip = "203.0.113.177") => new Headers({ "x-vercel-forwarded-for": ip });
 
-export function redisFixture(url: string) {
+/** Each test file passes its own `database`: files run in parallel and share the server and key names. */
+export function redisFixture(url: string, database: number) {
   if (!/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(url))
     throw new Error("Use an isolated loopback Redis");
-  const redis = new RedisClient(url);
-  const other = new RedisClient(url);
+  const databaseUrl = new URL(`/${database}`, url).href;
+  const redis = new RedisClient(databaseUrl);
+  const other = new RedisClient(databaseUrl);
   const touched = new Set<string>();
 
   const redisFetch =

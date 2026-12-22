@@ -39,7 +39,8 @@ function fixture(env: EmailEnv = configured) {
           return {};
         },
       })),
-    ...createAdmission({ store: memoryStore(), vercel: true }),
+    // A held clock: the limit's window starts on real 15-minute boundaries otherwise.
+    ...createAdmission({ store: memoryStore(() => 0), vercel: true, now: () => 0 }),
     preview: previewOnly(env),
   });
 

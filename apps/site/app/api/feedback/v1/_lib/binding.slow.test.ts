@@ -14,6 +14,7 @@ import { verifyStatement } from "./account";
 import { routes } from "./ingest";
 
 // Use a real challenge, freshly signed statements and both full-cost Client solvers.
+// The nonces are random, so the limit is only a hang guard.
 test("V-450: each signed POST needs its own commitment, even with a fresh proof", async () => {
   const issuer = "https://auth.polaris.lux.dev";
   const keys = await generateKeyPair("EdDSA");
@@ -97,4 +98,4 @@ test("V-450: each signed POST needs its own commitment, even with a fresh proof"
   expect((await send(uploadStatement)).status).toBe(400);
   const statement = await sign(feedbackStatementBinding(unsigned, challenge));
   expect((await send(statement)).status).toBe(202);
-}, 30_000);
+}, 180_000);

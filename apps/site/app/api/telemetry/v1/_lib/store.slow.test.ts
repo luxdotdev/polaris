@@ -31,6 +31,8 @@ import { fakeAxiom, identity, registration, request, signReport } from "./test-f
 
 const url = process.env.POLARIS_TEST_TELEMETRY_REDIS_URL ?? "";
 
+const database = 1;
+
 const redisTest = test.skipIf(!url);
 
 const dayMs = 86_400_000;
@@ -55,7 +57,7 @@ const refusal = (operation: Promise<void>) =>
 redisTest(
   "racing Redis reservations can be refused and retried; pin renewal and replay expiry are independent",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     let time = Date.now();
     const options = { now: () => time, limits: { reportsPerMinute: 1 } };
     const first = f.adapter(options);
@@ -113,7 +115,7 @@ redisTest(
 redisTest(
   "a full registry evicts the oldest unproven pin first and keeps allocation atomic",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     let time = Date.now();
     const options = { now: () => time, limits: { registrations: 2 } };
     const one = f.adapter(options);
@@ -197,7 +199,7 @@ redisTest(
 );
 
 redisTest("three daily fills leave a quiet Host pinned and able to send again", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   let time = receivedAt - 70 * hourMs;
   const now = () => time;
   const store = f.adapter({ now, limits: { registrations: 3 } });
@@ -240,7 +242,7 @@ redisTest("three daily fills leave a quiet Host pinned and able to send again", 
 redisTest(
   "registration history holds only hourly counts and expires on a UTC day boundary",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     let time = receivedAt + 1234;
     const store = f.adapter({ now: () => time });
 
@@ -289,7 +291,7 @@ async function seedNetworkDay(
 }
 
 redisTest("nine exhausted IPv4 shares leave room for a new Host on a tenth network", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const now = () => receivedAt;
   const store = f.adapter({ now });
   const post = registerRoute(store.admit, store, now);
@@ -308,7 +310,7 @@ redisTest("nine exhausted IPv4 shares leave room for a new Host on a tenth netwo
 });
 
 redisTest("the 50th registration shares a /48's rolling target across UTC days", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   let time = today + hourMs;
   const now = () => time;
   const store = f.adapter({ now });
@@ -337,7 +339,7 @@ redisTest("the 50th registration shares a /48's rolling target across UTC days",
 redisTest(
   "the sender reuses a solved proof after restart and sends a Report with the base proof",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const root = mkdtempSync(join(tmpdir(), "polaris-telemetry-register-"));
     const queuePath = join(root, "reports.json");
     const now = () => receivedAt;
@@ -429,7 +431,7 @@ redisTest(
 redisTest(
   "new registrations spend the /48 and deployment daily budgets, not replays or refusals",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const time = Date.now();
     let clock = time;
 
@@ -456,7 +458,7 @@ redisTest(
 redisTest(
   "source admission shares counters within an IPv6 /64 and shields the /48 from a refused source",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const store = f.adapter({ now: () => receivedAt });
 
     try {
@@ -492,7 +494,7 @@ redisTest(
 );
 
 redisTest("invalid and refused sources cannot spend a valid Host's Report budget", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const store = f.adapter({ now: () => receivedAt, limits: { reportsPerMinute: 1 } });
   const { ingest, writes } = fakeAxiom();
 
@@ -530,7 +532,7 @@ redisTest("invalid and refused sources cannot spend a valid Host's Report budget
 redisTest(
   "the upload capability has a global daily ceiling and cannot outlive its registration",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const time = Date.now();
     const initial = time - 7 * dayMs;
     const store = f.adapter({ now: () => initial, limits: { profilesPerDay: 1 } });
@@ -570,7 +572,7 @@ redisTest(
 redisTest(
   "the daily crash cap ignores replay, counts ambiguous delivery and resets at UTC midnight",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     let time = receivedAt;
     const store = f.adapter({ now: () => time, limits: { crashStacksPerInstallationDay: 2 } });
     const { ingest, writes } = fakeAxiom();
@@ -636,7 +638,7 @@ redisTest(
 );
 
 redisTest("only allowlisted seed identities use the extended replay horizon", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const store = f.adapter({ now: () => receivedAt });
   const { ingest } = fakeAxiom();
 
@@ -682,7 +684,7 @@ redisTest("only allowlisted seed identities use the extended replay horizon", as
 redisTest(
   "daily Daemon heartbeats extend an idle Host's pin without changing its registration day",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const registeredAt = receivedAt - 29 * dayMs;
     let time = registeredAt;
 
@@ -725,7 +727,7 @@ redisTest(
 redisTest(
   "runtime applies the configured daily Profile cap and falls back safely for invalid values",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const store = f.adapter({ now: () => receivedAt - 7 * dayMs });
 
     const env = {
