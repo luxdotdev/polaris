@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { DomainEvent, ScheduleId, ScheduleRule, ScheduleShortId } from "@polaris/protocol";
 import { Effect } from "effect";
-import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
+import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { waitForEvent } from "./events.testing.ts";
 import { patchSchedule } from "./fold.ts";
 import {
   create,
@@ -64,11 +65,14 @@ test("a stored Schedule whose grace can't be added is paused as invalid; the oth
       const fired = yield* firedAt(users, "2026-12-10T15:01:00.000Z");
       expect(fired.lastFiring?.outcome._tag).toBe("Fired");
 
-      const model = yield* waitFor(
-        (m) => m.schedules?.schedules.get(POISON)?.state === "paused",
-        2000,
-        "the poisoned Schedule paused"
+      yield* waitForEvent(
+        DomainEvent.guards.SchedulePaused,
+        (event) => event.scheduleId === POISON,
+        {
+          types: ["SchedulePaused"],
+        }
       );
+      const model = yield* Effect.flatMap(EventStore, (store) => store.model);
 
       expect(model.schedules?.schedules.get(POISON)).toMatchObject({
         pauseReason: "invalid",

@@ -100,14 +100,19 @@ test(
   "an ambiguous claimed head is refused naming the candidate commits",
   async () => {
     const { prefix, pair } = sharedPrefix();
-    const refused = await Effect.runPromise(claimAt(repo, prefix).pipe(Effect.flip));
+
+    const refused = await Effect.runPromise(
+      claimAt(repo, prefix).pipe(Effect.flip, Effect.provide(TestClock.layer()))
+    );
 
     expect(refused).toBeInstanceOf(ConstellationRejected);
     expect(refused.findings[0]?.code).toBe("E-HEAD-AMBIGUOUS");
 
     for (const candidate of pair) expect(refused.findings[0]?.message).toContain(candidate);
 
-    const expanded = await Effect.runPromise(claimAt(repo, pair[0]!.slice(0, 12)));
+    const expanded = await Effect.runPromise(
+      claimAt(repo, pair[0]!.slice(0, 12)).pipe(Effect.provide(TestClock.layer()))
+    );
 
     expect(expanded.claim.head).toBe(pair[0]!);
   },

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { gitText } from "../git/git.ts";
-import { commitAll, HEAVY_GIT_MS, makeRepo, removeTempDir, write } from "../git/testing.ts";
+import { commitAll, HEAVY_GIT_MS, makeRepo, removeTempDirSettled, write } from "../git/testing.ts";
 import { AT, CID, HOST, LEAD, WS, draft, report } from "../engine/constellation.testing.ts";
 import { leadWorktreePath } from "./leadCheckout.ts";
 import { TransferStorage } from "./transfers/storage.ts";
@@ -59,8 +59,8 @@ const withRepo = (body: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>)
   try {
     await body(s);
   } finally {
-    removeTempDir(s.root);
-    removeTempDir(`${s.root}.worktrees`);
+    await removeTempDirSettled(s.root);
+    await removeTempDirSettled(`${s.root}.worktrees`);
   }
 };
 
@@ -143,8 +143,8 @@ const swappedLeadWorktree = (detached: boolean) =>
       expect(existsSync(join(clone, "work.txt"))).toBe(false);
       expect(await gitText(s.root, ["rev-parse", "refs/heads/integration"])).not.toBe(s.head);
     } finally {
-      removeTempDir(clone);
-      removeTempDir(moved);
+      await removeTempDirSettled(clone);
+      await removeTempDirSettled(moved);
     }
   });
 
@@ -187,6 +187,7 @@ test(
   "a deleted lead branch refuses the merge and touches nothing",
   withRepo(async (s) => {
     await gitText(s.root, ["branch", "-D", "integration"]);
+    const before = await gitText(s.root, ["rev-parse", "HEAD"]);
 
     const result = await run(
       Effect.gen(function* () {
@@ -200,7 +201,7 @@ test(
     );
 
     expect(result).toMatchObject({ error: { code: "E-LEAD-BRANCH" } });
-    expect(await gitText(s.root, ["rev-parse", "HEAD"])).not.toBe(s.head);
+    expect(await gitText(s.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(existsSync(leadWorktreePath(s.root, CID))).toBe(false);
   }),
   HEAVY_GIT_MS

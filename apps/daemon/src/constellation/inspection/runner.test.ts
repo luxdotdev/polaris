@@ -4,6 +4,7 @@ import {
   AttemptId,
   CommandId,
   ConstellationSettings,
+  DomainEvent,
   HarnessSelection,
   HostId,
   isWorkerSession,
@@ -22,7 +23,8 @@ import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
-import { finish, send, setup, wait, world, WORKER } from "../delivery/testing.ts";
+import { finish, send, setup, world, WORKER } from "../delivery/testing.ts";
+import { committedEvent, turnRuns } from "../events.testing.ts";
 import { Constellations } from "../service.ts";
 
 const ATTEMPT = AttemptId.make("a1");
@@ -38,6 +40,22 @@ const graph = Effect.gen(function* () {
 });
 
 const inspection = Effect.map(graph, (g) => g.attempts.find((a) => a.id === ATTEMPT)!.inspection!);
+
+const inspectionLoss = (inspectionId: string) =>
+  committedEvent(
+    (event) =>
+      DomainEvent.guards.InspectionEnded(event) &&
+      event.inspectionId === inspectionId &&
+      event.cause === "lost"
+  );
+
+const archivedSession = (sessionId: SessionId) =>
+  committedEvent(
+    (event) =>
+      DomainEvent.guards.SessionStateChanged(event) &&
+      event.sessionId === sessionId &&
+      event.state === "archived"
+  );
 
 /** A dispatched Task marked for Inspection, its worker mid-Turn, and its Claim. */
 const claimMarked = Effect.fnUntraced(function* (
@@ -93,12 +111,13 @@ const verdict = Effect.fnUntraced(function* (
 });
 
 test("a Claim on a marked Task starts an Inspector with the Claim, brief, Area and Logbook, and no Lead Turn", async () => {
-  const w = world(":memory:", { inspections: true });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
       yield* claimMarked();
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
       const held = yield* inspection;
+      expect((yield* runs.next).sessionId).toBe(held.sessionId);
       const store = yield* EventStore;
       const session = (yield* store.model).sessions.get(held.sessionId)!.session;
 
@@ -133,28 +152,30 @@ test("a Claim on a marked Task starts an Inspector with the Claim, brief, Area a
 });
 
 test("an approval reaches the Lead as the Claim with the verdict, and the Inspector's session is closed", async () => {
-  const w = world(":memory:", { inspections: true });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
       yield* claimMarked();
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
       const held = yield* inspection;
+      expect((yield* runs.next).sessionId).toBe(held.sessionId);
       const result = yield* verdict(held.sessionId, held.id);
 
       expect(result.constellation).toBeNull();
       expect(result.summary).toBe("Verdict recorded.");
 
+      const archived = yield* archivedSession(held.sessionId);
       yield* finish(held.sessionId);
-      yield* wait(() => Effect.succeed(w.retired.includes(held.sessionId)));
+      yield* archived;
       const store = yield* EventStore;
 
       expect((yield* store.model).sessions.get(held.sessionId)!.session.state).toBe("archived");
 
       yield* TestClock.adjust(2000);
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
-
-      expect(w.turns[1]!.sessionId).toBe(LEAD);
-      expect(w.prompts[1]).toContain(
+      const lead = yield* runs.next;
+      expect(lead.sessionId).toBe(LEAD);
+      expect(w.retired).toContain(held.sessionId);
+      expect(lead.prompt).toContain(
         "A: review. Its inspector approved: Covers the criteria. You still accept it."
       );
     })
@@ -162,24 +183,20 @@ test("an approval reaches the Lead as the Claim with the verdict, and the Inspec
 });
 
 test("an Inspector whose Turn ends without a verdict releases the Claim to the Lead", async () => {
-  const w = world(":memory:", { inspections: true });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
       yield* claimMarked();
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
       const held = yield* inspection;
+      expect((yield* runs.next).sessionId).toBe(held.sessionId);
+      const loss = yield* inspectionLoss(held.id);
       yield* finish(held.sessionId);
-      const store = yield* EventStore;
-      yield* wait(() =>
-        Effect.map(
-          store.model,
-          (m) => m.constellations.get(CID)!.graph.attempts[0]!.inspection?.state === "lost"
-        )
-      );
+      yield* loss;
       yield* TestClock.adjust(2000);
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
-
-      expect(w.prompts[1]).toContain(
+      const lead = yield* runs.next;
+      expect(lead.sessionId).toBe(LEAD);
+      expect(lead.prompt).toContain(
         "A: review. Its inspector ended without a verdict (its Turn ended without a verdict); review the Claim yourself."
       );
 
@@ -193,13 +210,14 @@ test("an Inspector whose Turn ends without a verdict releases the Claim to the L
 });
 
 test("a review by the Lead stops the Inspector, and only the Inspector may record a verdict", async () => {
-  const w = world(":memory:", { inspections: true });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
       yield* claimMarked();
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
       const first = yield* inspection;
-      const store = yield* EventStore;
+      expect((yield* runs.next).sessionId).toBe(first.sessionId);
+      const archived = yield* archivedSession(first.sessionId);
 
       const stale = yield* Effect.flip(verdict(WORKER, first.id));
 
@@ -217,12 +235,7 @@ test("a review by the Lead stops the Inspector, and only the Inspector may recor
           action: ReviewAction.cases.HandUp.make({ reason: "The user decides this one." }),
         })
       );
-      yield* wait(() =>
-        Effect.map(
-          store.model,
-          (m) => m.sessions.get(first.sessionId)!.session.state === "archived"
-        )
-      );
+      yield* archived;
 
       expect((yield* inspection).state).toBe("superseded");
       expect(w.turns.map((t) => t.sessionId)).toEqual([first.sessionId]);
@@ -231,31 +244,38 @@ test("a review by the Lead stops the Inspector, and only the Inspector may recor
 });
 
 test("a Harness that can't hold an Inspector to its checkout gets no session: the Claim goes to the Lead with the reason", async () => {
-  const w = world(":memory:", { inspections: true });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
+      const loss = yield* committedEvent(
+        (event) =>
+          DomainEvent.guards.InspectionEnded(event) &&
+          event.attemptId === ATTEMPT &&
+          event.cause === "lost"
+      );
+
       yield* claimMarked(
         undefined,
         ConstellationSettings.make({ inspector: new HarnessSelection({ harness: "antigravity" }) })
       );
+      yield* loss;
       const store = yield* EventStore;
-      yield* wait(() => lostIn(store));
       const lost = yield* inspection;
+      expect(lost.state).toBe("lost");
 
       expect(lost.reason).toBe(
         "Antigravity CLI can't keep an inspector to its checkout. Choose Claude Code or Codex as the inspector in Settings → Constellations."
       );
       expect((yield* store.model).sessions.has(lost.sessionId)).toBe(false);
-      expect(w.turns.map((t) => t.sessionId)).not.toContain(lost.sessionId);
+      yield* TestClock.adjust(2000);
+      const lead = yield* runs.next;
+      expect(lead.sessionId).toBe(LEAD);
+      expect(lead.prompt).toContain(lost.reason!);
+      expect(w.turns.map((t) => t.sessionId)).toEqual([LEAD]);
     })
   );
 });
-
-const lostIn = (store: EventStore["Service"]) =>
-  Effect.map(
-    store.model,
-    (m) => m.constellations.get(CID)!.graph.attempts[0]!.inspection?.state === "lost"
-  );
 
 /** The probe sees the head each Claim names, so a worker can amend its Claim in review. */
 const amendable = Layer.succeed(ConstellationRuntime)({
@@ -275,13 +295,15 @@ const amendable = Layer.succeed(ConstellationRuntime)({
 });
 
 test("a newer Claim stops the Inspector of the Claim it replaced and archives its session", async () => {
-  const w = world(":memory:", { inspections: true, runtime: amendable });
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, runtime: amendable, onRun: runs.onRun });
   await w.run(
     Effect.gen(function* () {
       yield* claimMarked();
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
       const first = yield* inspection;
+      expect((yield* runs.next).sessionId).toBe(first.sessionId);
       const store = yield* EventStore;
+      const archived = yield* archivedSession(first.sessionId);
 
       yield* (yield* Constellations).command(
         { kind: "session", sessionId: WORKER },
@@ -292,19 +314,15 @@ test("a newer Claim stops the Inspector of the Claim it replaced and archives it
           claim: report("polaris/A", "amended"),
         })
       );
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
       const second = yield* inspection;
+      expect((yield* runs.next).sessionId).toBe(second.sessionId);
 
       expect(second).toMatchObject({ head: "amended", state: "pending" });
       expect(second.sessionId).not.toBe(first.sessionId);
 
       // No Attempt names the first Inspector any more; its Turn is stopped all the same.
-      yield* wait(() =>
-        Effect.map(
-          store.model,
-          (m) => m.sessions.get(first.sessionId)!.session.state === "archived"
-        )
-      );
+      yield* archived;
+      yield* (yield* ConstellationDelivery).flush();
       expect(w.retired).toContain(first.sessionId);
       expect((yield* store.model).sessions.get(second.sessionId)!.session.state).not.toBe(
         "archived"
@@ -349,11 +367,13 @@ const leadRepository = () => {
 
 test("a remote worker's Claim is inspected once its head arrives, with no timer of its own", async () => {
   const repository = leadRepository();
+  const runs = turnRuns();
 
   const w = world(":memory:", {
     inspections: true,
     attempt: remoteAttempt,
     branches: repository.service,
+    onRun: runs.onRun,
   });
 
   await w.run(
@@ -370,9 +390,7 @@ test("a remote worker's Claim is inspected once its head arrives, with no timer 
 
       // The arrival itself starts it: the clock does not move.
       yield* repository.arrive;
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
-
-      expect(w.turns[0]!.sessionId).toBe((yield* inspection).sessionId);
+      expect((yield* runs.next).sessionId).toBe((yield* inspection).sessionId);
     })
   );
 });
@@ -395,7 +413,7 @@ test("the wait for a remote head counts from the Claim across a restart, then re
 
     await restarted.run(
       Effect.gen(function* () {
-        const store = yield* EventStore;
+        const loss = yield* inspectionLoss((yield* inspection).id);
         yield* TestClock.setTime(since + REMOTE_HEAD_WAIT_MS - 1000);
         yield* (yield* ConstellationDelivery).start();
         yield* (yield* ConstellationDelivery).flush();
@@ -403,7 +421,7 @@ test("the wait for a remote head counts from the Claim across a restart, then re
 
         // The one wake of the Constellation fires at the deadline the Claim set, not a new one.
         yield* TestClock.adjust(1000);
-        yield* wait(() => lostIn(store));
+        yield* loss;
 
         expect((yield* inspection).reason).toBe("its commit head never reached this host");
         expect(restarted.turns).toEqual([]);

@@ -17,7 +17,7 @@ import {
   Workspace,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Predicate, Stream } from "effect";
 import {
   A,
   AT,
@@ -302,13 +302,20 @@ describe("Constellation store and service", () => {
         yield* seed;
         const graphs = yield* Constellations;
         yield* graphs.command(user, commandId("plan"), start);
-        const store = yield* EventStore;
+        const ready = yield* Deferred.make<void>();
 
-        const fiber = yield* graphs
-          .subscribe(user, CID, null)
-          .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+        const fiber = yield* graphs.subscribe(user, CID, null).pipe(
+          Stream.tap((item) =>
+            Predicate.isTagged(item, "Synchronized")
+              ? Deferred.succeed(ready, undefined)
+              : Effect.void
+          ),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild
+        );
 
-        while ((yield* store.subscriberCount) === 0) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
         yield* graphs.command(
           user,
           commandId("edit"),
@@ -328,6 +335,14 @@ describe("Constellation store and service", () => {
           .pipe(Stream.take(2), Stream.runCollect);
 
         expect(replay.map((item) => item._tag)).toEqual(["Event", "Synchronized"]);
+        const liveEdit = items[2];
+
+        if (!Predicate.isTagged(liveEdit, "Event")) throw new Error("expected live edit");
+        const { event } = liveEdit.envelope;
+
+        if (!DomainEvent.guards.TaskEdited(event)) throw new Error("expected TaskEdited");
+        expect(event.task.id).toBe(A);
+        expect(replay[0]).toEqual(liveEdit);
       })
     );
   });

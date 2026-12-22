@@ -31,6 +31,7 @@ import {
   startFakeIssuer,
   type StatementOptions,
 } from "./issuer.testing.ts";
+import { waitForListing } from "./observers.testing.ts";
 import { Shares } from "./service.ts";
 
 type CreateInput = Parameters<Shares["Service"]["create"]>[0];
@@ -64,7 +65,7 @@ const issuer = async (now?: () => number) => {
 
 /** A clock that moves only when told, from a whole second so a statement's `exp` lands exactly. */
 const frozenClock = () => {
-  let at = Math.ceil(Date.now() / 1000) * 1000;
+  let at = Date.UTC(2026, 0, 1);
 
   return {
     now: () => at,
@@ -428,26 +429,38 @@ const unvouched: ReadonlyArray<readonly [string, FakeDevice]> = [
   ["that the issuer lists for another person", { ...device(), personId: "p2" }],
 ];
 
-test.each(unvouched)("a device %s is neither listed nor admitted", async (_, listed) => {
-  const server = await issuer();
-  const honest = device();
+test.each(unvouched)(
+  "a device %s is neither listed nor admitted",
+  async (_, listed) => {
+    const server = await issuer(frozenClock().now);
+    const honest = device();
 
-  await onHost(
-    tempDir("pl-shares-"),
-    server,
-    Effect.gen(function* () {
-      const shares = yield* Shares;
-      yield* shares.create(invite(server), OWNER);
-      // The honest device after it proves the whole list was read.
-      server.list(INVITE, [listed, honest]);
-      yield* peersReach(1, "the list to be read");
+    const honestPeer = {
+      issuer: server.issuer,
+      personId: PERSON,
+      noiseKey: honest.noiseKey,
+      relayAddress: Schema.decodeSync(RelayAddress)(honest.relayAddress),
+    };
 
-      expect(yield* admits(honest)).toBe(true);
-      expect(yield* admits(listed)).toBe(false);
-      expect(shares.guests.peers()).toHaveLength(1);
-    })
-  );
-});
+    await onHost(
+      tempDir("pl-shares-"),
+      server,
+      Effect.gen(function* () {
+        const shares = yield* Shares;
+        const share = yield* shares.create(invite(server), OWNER);
+
+        // The honest device in the same listing proves the whole response was applied.
+        server.list(INVITE, [listed, honest]);
+        yield* waitForListing(share.id, honestPeer);
+
+        expect(yield* admits(honest)).toBe(true);
+        expect(yield* admits(listed)).toBe(false);
+        expect(shares.guests.peers()).toEqual([honestPeer.relayAddress]);
+      })
+    );
+  },
+  15_000
+);
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
   const server = await issuer();
@@ -585,7 +598,9 @@ test("a Share is refused for a wrong capability, an unreachable or insecure issu
 });
 
 test("a device's own newer statement is taken only for that device and person", async () => {
-  const server = await issuer();
+  const clock = frozenClock();
+  const server = await issuer(clock.now);
+  const start = clock.now();
   const phone = device({ ttlS: 30 });
 
   await onHost(
@@ -593,9 +608,8 @@ test("a device's own newer statement is taken only for that device and person", 
     server,
     Effect.gen(function* () {
       const shares = yield* Shares;
-      yield* shares.create(invite(server), OWNER);
+      const share = yield* shares.create(invite(server), OWNER);
       server.list(INVITE, [phone]);
-      yield* peersReach(1, "the device to be listed");
 
       const teammate = {
         issuer: server.issuer,
@@ -604,22 +618,26 @@ test("a device's own newer statement is taken only for that device and person", 
         relayAddress: Schema.decodeSync(RelayAddress)(phone.relayAddress),
       };
 
+      yield* waitForListing(share.id, teammate);
+
       const present = (personId: string, noiseKey: string, options?: StatementOptions) =>
         Effect.flatMap(
           Effect.promise(() => server.statement(personId, noiseKey, options)),
           (statement) => shares.present(teammate, Redacted.make(statement))
         );
 
-      const before = Date.parse((yield* shares.standing(teammate)).expiresAt);
-      const after = Date.parse((yield* present(PERSON, phone.noiseKey)).expiresAt);
+      expect(Date.parse((yield* shares.standing(teammate)).expiresAt)).toBe(start + 30_000);
 
-      expect(after).toBeGreaterThan(before + 60_000);
+      clock.advance(1_000);
+      const refreshed = yield* present(PERSON, phone.noiseKey, { ttlS: 120 });
+
+      expect(Date.parse(refreshed.expiresAt)).toBe(start + 121_000);
       expect(yield* refusalOf(present(PERSON, key()))).toBe("device");
       expect(yield* refusalOf(present("p2", phone.noiseKey))).toBe("person");
       expect(yield* refusalOf(present(PERSON, phone.noiseKey, { forged: true }))).toBe("signature");
     })
   );
-});
+}, 15_000);
 
 test("a session ends when its device's statement lapses or the issuer no longer lists it", async () => {
   const clock = frozenClock();
@@ -693,8 +711,10 @@ test("a device one Share stops listing loses that Share and its open session, an
 });
 
 test("a Share lives at most 30 days, when it is created and each time it is renewed", async () => {
-  const server = await issuer();
-  const days = (count: number) => new Date(Date.now() + count * 24 * 3_600_000).toISOString();
+  const clock = frozenClock();
+  const server = await issuer(clock.now);
+  const dayMs = 24 * 3_600_000;
+  const limitAt = (extraMs = 0) => new Date(clock.now() + 30 * dayMs + extraMs).toISOString();
 
   await onHost(
     tempDir("pl-shares-"),
@@ -702,17 +722,20 @@ test("a Share lives at most 30 days, when it is created and each time it is rene
     Effect.gen(function* () {
       const shares = yield* Shares;
 
-      expect(yield* refusalOf(shares.create(invite(server, { expiresAt: days(31) }), OWNER))).toBe(
-        "expiry"
-      );
+      expect(
+        yield* refusalOf(shares.create(invite(server, { expiresAt: limitAt(1) }), OWNER))
+      ).toBe("expiry");
+      const createdAtLimit = limitAt();
+      const share = yield* shares.create(invite(server, { expiresAt: createdAtLimit }), OWNER);
+      expect(share.expiresAt).toBe(createdAtLimit);
 
-      const share = yield* shares.create(invite(server, { expiresAt: days(2) }), OWNER);
+      clock.advance(dayMs);
+      expect(yield* refusalOf(shares.renew(share.id, limitAt(1), OWNER))).toBe("expiry");
+      const renewedAtLimit = limitAt();
+      const renewed = yield* shares.renew(share.id, renewedAtLimit, OWNER);
 
-      expect(yield* refusalOf(shares.renew(share.id, days(31), OWNER))).toBe("expiry");
-      const renewed = yield* shares.renew(share.id, days(29), OWNER);
-
-      expect(Date.parse(renewed.expiresAt)).toBeGreaterThan(Date.parse(share.expiresAt));
-      expect((yield* shares.list(null))[0]?.share.expiresAt).toBe(renewed.expiresAt);
+      expect(renewed.expiresAt).toBe(renewedAtLimit);
+      expect((yield* shares.list(null))[0]?.share.expiresAt).toBe(renewedAtLimit);
     })
   );
 });

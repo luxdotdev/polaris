@@ -13,6 +13,7 @@ import {
   PushRegistrationError,
   SessionId,
   ShareTarget,
+  type ShareId,
   type ShareTouch,
 } from "@polaris/protocol";
 import {
@@ -28,6 +29,7 @@ import { HostSecrets } from "../secrets/index.ts";
 import { TeammateConnections, type TeammateDevice } from "./connection.ts";
 import { type FakeDevice, type FakeIssuer, startFakeIssuer } from "./issuer.testing.ts";
 import { OWNER, personOf, ShareNotifications } from "./notifications.ts";
+import { waitForListing } from "./observers.testing.ts";
 import { Shares } from "./service.ts";
 import { sharesLayer } from "./live.ts";
 import { shareNotificationsLayer } from "./notificationsLive.ts";
@@ -182,10 +184,8 @@ const share = (
   );
 
 /** The device as its connection names it, once the issuer has listed it on a live Share. */
-const admitted = (server: FakeIssuer, listed: FakeDevice) =>
+const admitted = (server: FakeIssuer, shareId: ShareId, listed: FakeDevice) =>
   Effect.gen(function* () {
-    const shares = yield* Shares;
-
     const teammate: TeammateDevice = {
       issuer: server.issuer,
       personId: PersonId.make(listed.personId),
@@ -193,12 +193,9 @@ const admitted = (server: FakeIssuer, listed: FakeDevice) =>
       relayAddress: Schema.decodeSync(RelayAddress)(listed.relayAddress),
     };
 
-    for (let i = 0; i < 300; i++) {
-      if (shares.sharesOf(teammate).length > 0) return teammate;
-      yield* Effect.sleep("5 millis");
-    }
+    yield* waitForListing(shareId, teammate);
 
-    return yield* Effect.die(new Error("the device was never listed"));
+    return teammate;
   });
 
 const issuer = async (invites: ReadonlyArray<InviteId>) => {
@@ -224,12 +221,12 @@ test("a Needs You reaches a Contributor's devices its Share lists, never a Comme
     server,
     Effect.gen(function* () {
       const notifications = yield* ShareNotifications;
-      yield* share(server, contributing, CONTRIBUTOR, "contributor");
-      yield* share(server, commenting, COMMENTER, "commenter");
+      const forContributor = yield* share(server, contributing, CONTRIBUTOR, "contributor");
+      const forCommenter = yield* share(server, commenting, COMMENTER, "commenter");
       server.list(contributing, [phone]);
       server.list(commenting, [tablet]);
-      const contributor = yield* admitted(server, phone);
-      const commenter = yield* admitted(server, tablet);
+      const contributor = yield* admitted(server, forContributor.id, phone);
+      const commenter = yield* admitted(server, forCommenter.id, tablet);
 
       yield* notifications.register(contributor, registration("t-phone"));
       yield* notifications.register(commenter, registration("t-tablet"));
@@ -243,13 +240,12 @@ test("a Needs You reaches a Contributor's devices its Share lists, never a Comme
       // The issuer stops listing the phone: its registration stays, its pushes stop.
       server.list(contributing, []);
 
-      for (let i = 0; i < 300 && notifications.teammatesFor(touchOf(S1)).length > 0; i++)
-        yield* Effect.sleep("5 millis");
+      yield* waitForListing(forContributor.id, contributor, false);
       expect(notifications.teammatesFor(touchOf(S1))).toEqual([]);
       expect(notifications.registered()).toBe(2);
     })
   );
-});
+}, 30_000);
 
 test("a Constellation's Contributor hears of its Workers' Needs You", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -262,9 +258,9 @@ test("a Constellation's Contributor hears of its Workers' Needs You", async () =
     Effect.gen(function* () {
       const notifications = yield* ShareNotifications;
       const target = ShareTarget.cases.Constellation.make({ constellationId: C1 });
-      yield* share(server, inviteId, CONTRIBUTOR, "contributor", target);
+      const forContributor = yield* share(server, inviteId, CONTRIBUTOR, "contributor", target);
       server.list(inviteId, [phone]);
-      const contributor = yield* admitted(server, phone);
+      const contributor = yield* admitted(server, forContributor.id, phone);
       yield* notifications.register(contributor, registration("t-phone"));
 
       expect(addresses(notifications.teammatesFor(touchOf(WORKER)))).toEqual([
@@ -273,7 +269,7 @@ test("a Constellation's Contributor hears of its Workers' Needs You", async () =
       expect(notifications.teammatesFor(touchOf(S1))).toEqual([]);
     })
   );
-});
+}, 30_000);
 
 test("each person's mute is their own and outlives a restart; a refused ticket registers nothing", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -287,9 +283,9 @@ test("each person's mute is their own and outlives a restart; a refused ticket r
     server,
     Effect.gen(function* () {
       const notifications = yield* ShareNotifications;
-      yield* share(server, inviteId, CONTRIBUTOR, "contributor");
+      const forContributor = yield* share(server, inviteId, CONTRIBUTOR, "contributor");
       server.list(inviteId, [phone]);
-      const contributor = yield* admitted(server, phone);
+      const contributor = yield* admitted(server, forContributor.id, phone);
 
       const refused = yield* Effect.flip(
         notifications.register(contributor, registration("t", "bad"))
@@ -330,7 +326,7 @@ test("each person's mute is their own and outlives a restart; a refused ticket r
       expect(notifications.muted(OWNER, touchOf(S1))).toBe(true);
     })
   );
-});
+}, 30_000);
 
 test("a token APNs no longer knows is forgotten; the wake that found out was sent", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -344,9 +340,9 @@ test("a token APNs no longer knows is forgotten; the wake that found out was sen
     server,
     Effect.gen(function* () {
       const notifications = yield* ShareNotifications;
-      yield* share(server, inviteId, CONTRIBUTOR, "contributor");
+      const forContributor = yield* share(server, inviteId, CONTRIBUTOR, "contributor");
       server.list(inviteId, [phone]);
-      const contributor = yield* admitted(server, phone);
+      const contributor = yield* admitted(server, forContributor.id, phone);
       yield* notifications.register(contributor, registration("t-phone"));
       const [target] = notifications.teammatesFor(touchOf(S1));
 
@@ -358,4 +354,4 @@ test("a token APNs no longer knows is forgotten; the wake that found out was sen
     woken,
     outcome
   );
-});
+}, 30_000);

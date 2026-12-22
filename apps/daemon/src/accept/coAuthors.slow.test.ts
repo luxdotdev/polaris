@@ -33,13 +33,14 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir as engineDir,
-  waitFor,
+  waitForModel,
 } from "../engine/testing.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { gitText } from "../git/git.ts";
 import { makeRepo, removeTempDir, write } from "../git/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { HarnessRegistry } from "../services.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { AcceptRpcs, AcceptRpcsLive } from "./AcceptRpcs.ts";
 
 const cleanup: Array<string> = [];
@@ -155,11 +156,11 @@ const dispatch = (command: Command, actor: Actor = Actor.cases.Client.make({})) 
   );
 
 const turnDone = (i: number) =>
-  waitFor((m) => {
+  waitForModel((m) => {
     const turn = m.sessions.get(sessionId)?.turns[i];
 
     return turn?.status === "completed" && turn.checkpointAfter !== null;
-  }, 5000);
+  });
 
 /**
  * Turn 1 by the owner; Turn 2 by Ana; Bob comments on Turn 1 and Ana on Turn 2, Cleo (no
@@ -169,7 +170,11 @@ const turnDone = (i: number) =>
 const sharedWork = (repo: string, withTeammates = true) =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+
+    const model = yield* waitForModel((m) =>
+      [...m.workspaces.values()].some((w) => w.path === repo)
+    );
+
     const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
 
     yield* dispatch(
@@ -222,11 +227,12 @@ const sharedWork = (repo: string, withTeammates = true) =>
       })
     );
     const third = (yield* turnDone(2)).sessions.get(sessionId)!.turns[2]!.id;
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
+    yield* waitForModel((m) => m.sessions.get(sessionId)?.session.state === "idle");
     yield* dispatch(
       Command.cases.AcceptTurns.make({ sessionId, throughTurnId: third, revertLaterTurns: false })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.acceptedThroughIndex === 2);
+    const modelAfterAccept = yield* Effect.flatMap(EventStore, (store) => store.model);
+    expect(modelAfterAccept.sessions.get(sessionId)?.session.acceptedThroughIndex).toBe(2);
 
     return third;
   });

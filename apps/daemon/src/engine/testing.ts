@@ -19,7 +19,7 @@ import {
   type WorkspaceId,
   TurnItem,
 } from "@polaris/protocol";
-import { type Cause, Duration, Effect, Layer, Queue, Stream } from "effect";
+import { type Cause, Duration, Effect, Layer, Option, Predicate, Queue, Stream } from "effect";
 import type { CheckpointPolicy } from "../git/prune.ts";
 import {
   type HarnessDriver,
@@ -325,6 +325,7 @@ export interface Fakes {
   readonly worktrees: Map<string, Array<WorktreeInfo>>;
   readonly worktreeCalls: Array<{ op: "create" | "remove"; path: string; detail: unknown }>;
   readonly archived: Array<SessionId>;
+  readonly onArchived?: (sessionId: SessionId) => Effect.Effect<void>;
   /** Workspaces whose staged attachments the engine asked to delete. */
   readonly removedWorkspaces: Array<WorkspaceId>;
   readonly attachments: Map<AttachmentId, Attachment>;
@@ -401,7 +402,10 @@ export const fakeServices = (
           return attachment;
         }),
       get: (ids) => Effect.sync(() => ids.flatMap((id) => fakes.attachments.get(id) ?? [])),
-      onSessionArchived: (sessionId) => Effect.sync(() => void fakes.archived.push(sessionId)),
+      onSessionArchived: (sessionId) =>
+        Effect.sync(() => void fakes.archived.push(sessionId)).pipe(
+          Effect.andThen(() => fakes.onArchived?.(sessionId) ?? Effect.void)
+        ),
       onWorkspaceRemoved: (workspaceId) =>
         Effect.sync(() => void fakes.removedWorkspaces.push(workspaceId)),
     }),
@@ -543,6 +547,26 @@ export const fakeRepo = (root = tempDir()): string => {
 let commandCounter = 0;
 
 export const cid = (label = "cmd"): CommandId => CommandId.make(`${label}-${++commandCounter}`);
+
+/** Subscribe before reading the model so a commit between those steps is not missed. */
+export const waitForModel = (matches: (model: ReadModel) => boolean) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const commits = yield* store.subscribe({ filter: Predicate.isTagged("Event") });
+      const current = yield* store.model;
+
+      if (matches(current)) return current;
+
+      const next = yield* commits.pipe(
+        Stream.mapEffect(() => store.model),
+        Stream.filter(matches),
+        Stream.runHead
+      );
+
+      return Option.getOrThrow(next);
+    })
+  );
 
 /** Poll the read model until `predicate` holds (reactors run after the ack); `what` names it on timeout. */
 export const waitFor = (predicate: (model: ReadModel) => boolean, timeout = 2000, what = "") =>

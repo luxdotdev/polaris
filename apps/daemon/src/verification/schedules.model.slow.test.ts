@@ -18,6 +18,7 @@ import { Effect, Predicate } from "effect";
 import fc from "fast-check";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { observeSends } from "../schedules/driver.testing.ts";
 import { requestReceipt } from "../schedules/firing.ts";
 import { userActor } from "../transport/actor.ts";
 import {
@@ -293,7 +294,7 @@ interface World {
 
 const fixture = () => ({
   filename: stateFile(),
-  driver: makeFakeDriver("claude"),
+  driver: observeSends(makeFakeDriver("claude")),
   fakes: makeFakes(),
   clock: testClock(),
 });

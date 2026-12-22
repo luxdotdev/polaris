@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import {
   Command,
+  DomainEvent,
   type CommandId,
   type Schedule,
   ScheduleAuthority,
@@ -13,6 +14,7 @@ import {
   type SessionId,
   SessionPlacement,
   Starter,
+  type TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Predicate, Scope } from "effect";
@@ -25,13 +27,13 @@ import {
   type FakeDriver,
   type Fakes,
   tempDir,
-  waitFor,
-  waitUntil,
 } from "../engine/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { type Actor, userActor } from "../transport/actor.ts";
+import type { ScheduleDriver } from "./driver.testing.ts";
+import { waitForEvent, waitForModel } from "./events.testing.ts";
 import { SchedulesLive } from "./live.ts";
 import { type FireRefusal, ScheduleAuthorityPolicy } from "./policy.ts";
 import { Schedules } from "./service.ts";
@@ -110,7 +112,7 @@ export const dispatch = (command: Command, commandId: CommandId = cid()) =>
 export const registerWorkspace = Effect.gen(function* () {
   const repo = fakeRepo();
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-  const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+  const model = yield* Effect.flatMap(EventStore, (store) => store.model);
 
   return [...model.workspaces.values()].find((w) => w.path === repo)!.id;
 });
@@ -131,38 +133,28 @@ export const startSession = (workspaceId: WorkspaceId, sessionId: SessionId) =>
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+    yield* waitForModel((m) => m.sessions.get(sessionId)?.session.state === "working");
   });
 
 /** The Harness ends the Turn it was last handed in `sessionId`. */
-export const endTurn = (driver: FakeDriver, sessionId: SessionId) =>
+export const endTurn = (driver: ScheduleDriver, sessionId: SessionId) =>
   Effect.gen(function* () {
-    yield* waitUntil(() => (driver.latest(sessionId)?.turns.length ?? 0) > 0, 2000, "a Turn");
-    const harness = driver.latest(sessionId)!;
-    harness.emit(
-      HarnessEvent.TurnEnded({
-        turnId: harness.turns.at(-1)!.turnId,
-        status: "completed",
-        error: null,
-      })
-    );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state !== "working");
+    const store = yield* EventStore;
+    const model = yield* store.model;
+    const turnId = model.sessions.get(sessionId)!.turns.at(-1)!.id;
+    yield* driver.submitted(sessionId, turnId);
+    driver
+      .latest(sessionId)!
+      .emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+    yield* waitForEvent(DomainEvent.guards.TurnEnded, (e) => e.turn.id === turnId, {
+      sessionId,
+      types: ["TurnEnded"],
+    });
   });
 
-/** The Harness ends its Turn and is handed the queued one. */
-export const nextTurn = (driver: FakeDriver, sessionId: SessionId) =>
-  Effect.gen(function* () {
-    const harness = driver.latest(sessionId)!;
-    const handed = harness.turns.length;
-    harness.emit(
-      HarnessEvent.TurnEnded({
-        turnId: harness.turns.at(-1)!.turnId,
-        status: "completed",
-        error: null,
-      })
-    );
-    yield* waitUntil(() => harness.turns.length === handed + 1, 2000, "the queued Turn");
-  });
+/** The Harness ends its Turn and is handed the named queued Turn. */
+export const nextTurn = (driver: ScheduleDriver, sessionId: SessionId, queued: TurnId) =>
+  endTurn(driver, sessionId).pipe(Effect.andThen(driver.submitted(sessionId, queued)));
 
 export const NEW_SESSION = ScheduleTarget.cases.NewSession.make({
   start: {
@@ -199,21 +191,35 @@ export const runNow = (id: ScheduleId, commandId: CommandId, by: Actor = userAct
 export const cancel = (id: ScheduleId, commandId: CommandId, by: Actor = userActor) =>
   Effect.flatMap(Schedules, (schedules) => schedules.cancel(id, by, commandId));
 
-/** Waits until the Schedule's last firing is the one at `scheduledFor`. */
+const settlementTags = ["ScheduleFired", "ScheduleFailed", "ScheduleSkipped"] as const;
+
+const settlement = DomainEvent.isAnyOf(settlementTags);
+
+export const settledFiring = (id: ScheduleId, firingId: string) =>
+  waitForEvent(settlement, (e) => e.scheduleId === id && e.firingId === firingId, {
+    types: settlementTags,
+  });
+
+/** The Schedule after the named occurrence has a terminal event. */
 export const firedAt = (id: ScheduleId, scheduledFor: string) =>
-  waitFor(
-    (m) => m.schedules?.schedules.get(id)?.lastFiring?.scheduledFor === scheduledFor,
-    2000,
-    `a firing for ${scheduledFor}`
-  ).pipe(Effect.map((m) => m.schedules!.schedules.get(id)!));
+  waitForEvent(settlement, (e) => e.scheduleId === id && e.scheduledFor === scheduledFor, {
+    types: settlementTags,
+  }).pipe(
+    Effect.andThen(
+      Effect.flatMap(EventStore, (store) =>
+        Effect.map(store.model, (model) => model.schedules!.schedules.get(id)!)
+      )
+    )
+  );
+
+export const advanceToFiring = (clock: TestClock.TestClock, id: ScheduleId, at: string) =>
+  clock.setTime(Date.parse(at)).pipe(Effect.andThen(firedAt(id, at)));
 
 /** The Schedule once the firing for `scheduledFor` is handed to the Engine and not yet settled. */
 export const handedOffAt = (id: ScheduleId, scheduledFor: string) =>
-  waitFor(
+  waitForModel(
     (m) =>
-      m.schedules?.schedules.get(id)?.pending.some((h) => h.scheduledFor === scheduledFor) ?? false,
-    2000,
-    `a handoff for ${scheduledFor}`
+      m.schedules?.schedules.get(id)?.pending.some((h) => h.scheduledFor === scheduledFor) ?? false
   ).pipe(Effect.map((m) => m.schedules!.schedules.get(id)!));
 
 /** Sessions the Schedule started. */
