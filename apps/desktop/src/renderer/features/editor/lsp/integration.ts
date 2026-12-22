@@ -1,10 +1,9 @@
-import { respondResourceReceiptRequest } from "./resourceReceipts.ts";
 import { languageErrorOf } from "../../../../shared/languageError.ts";
 import { autocompletion } from "@codemirror/autocomplete";
 import { setDiagnostics } from "@codemirror/lint";
 import { Compartment, StateEffect } from "@codemirror/state";
 import * as P from "@polaris/protocol";
-import { Match, Predicate } from "effect";
+import { Predicate } from "effect";
 import type { LanguageApi } from "../../../../shared/api.ts";
 import type { AppState } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
@@ -18,7 +17,6 @@ import { LanguageDiagnosticFeed, cmDiagnostics } from "./diagnostics.ts";
 import { completionSource, hoverExtension, withWordFallback } from "./codemirror.ts";
 import { completionFootnote } from "./completionMenu.ts";
 import { documentLanguageId, type LanguageBuffer } from "./types.ts";
-import { readLanguageConfiguration } from "./configuration.ts";
 import { pruneLanguageGroups, admitLanguageGroup, contextIdOf } from "./groups.ts";
 import { EditorLanguageObservations } from "./observations.ts";
 import { EditorLanguageSession } from "./sessions.ts";
@@ -45,39 +43,16 @@ import { predictionSources } from "./predictionSources.ts";
 import { languageKeys } from "./keys.ts";
 import { refactorUndoKeys } from "../refactors/undo.ts";
 import type { NavigationAction } from "../navigation/commands.ts";
-import {
-  featureIntentCurrent,
-  prepareLanguageEdit,
-  type PreparedLanguageEdit,
-} from "./preparation.ts";
-import { offerServerEdit } from "./serverEdits.ts";
-import { configurationItems } from "./serverConfiguration.ts";
+import { featureIntentCurrent, prepareLanguageEdit } from "./preparation.ts";
 import { ownedProvider } from "./ownership.ts";
 import { providerLabel, trustChangedFiles, trustDiscovered, trustStore } from "../trust/store.ts";
 import { refreshTrust } from "../trust/decide.ts";
 import { DiagnosticPull } from "./pull.ts";
 import * as Status from "../status/store.ts";
 import { contextObserved, refreshHostTools } from "../status/feed.ts";
-
-interface Entry {
-  readonly input: EditorLanguageMount;
-  readonly features: LanguageFeatures;
-  readonly diagnostics: LanguageDiagnosticFeed;
-  readonly pull: DiagnosticPull;
-  readonly compartment: Compartment;
-  readonly read: () => LanguageBuffer;
-  groups: EditorLanguageSession[];
-  disabled: ReadonlyMap<string, readonly string[]>;
-  detach: (() => void)[];
-  unformat: (() => void) | null;
-  controller: AbortController;
-  language: LanguageId;
-  manual: LanguageId | null;
-  stamp: string;
-  providerSignature: string;
-  paintScheduled: boolean;
-  disposed: boolean;
-}
+import type { Entry } from "./entry.ts";
+import { applyLocalConfiguration } from "./localConfiguration.ts";
+import { answerServerRequest, type ServerRequestHost } from "./serverRequests.ts";
 
 import {
   identityLookup,
@@ -111,6 +86,13 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
     pruneLanguageGroups(this.groups, this.identity);
 
     for (const entry of this.entries.values()) void this.refreshEntry(entry);
+  };
+
+  private readonly requestHost: ServerRequestHost = {
+    entries: () => this.entries.values(),
+    identity: (hostKey) => this.identity(hostKey),
+    capabilities: (hostKey) =>
+      this.app().hosts.find((host) => host.key === hostKey)?.status.capabilities ?? [],
   };
 
   constructor(
@@ -343,7 +325,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
         void applyBufferLanguage(key, entry.language);
       }
 
-      this.localConfiguration(entry, environment.document, stamp);
+      applyLocalConfiguration(this.api(), entry, environment.document, stamp);
       Status.statusLocal(key);
 
       setTooling(key, LanguageTooling.NoTooling({ fact: noToolingFact(environment.host) }));
@@ -368,33 +350,6 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
 
         if (reportFailure) throw error;
       });
-  }
-
-  private localConfiguration(
-    entry: Entry,
-    document: ReturnType<typeof previewDocument>,
-    stamp: string
-  ) {
-    const api = this.api();
-
-    if (api === undefined || document === null) return;
-    const key = fileKey(entry.input.file.hostKey, entry.input.file.path);
-    void readLanguageConfiguration(api, {
-      hostKey: entry.input.file.hostKey,
-      hostId: document.hostId,
-      workspaceId: document.checkout.workspaceId,
-      path: entry.input.file.path,
-      manual: entry.manual,
-      firstLine: entry.read().doc.line(1).text,
-      signal: entry.controller.signal,
-    })
-      .then((configuration) => {
-        if (entry.disposed || stamp !== entry.stamp) return;
-        entry.language = configuration.language;
-        void applyBufferLanguage(key, entry.language);
-        setLanguage(key, entry.language, entry.manual);
-      })
-      .catch(() => undefined);
   }
 
   private async configure(
@@ -523,7 +478,8 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
           interestId: `editor-${this.instance}`,
         },
         identity.hostId,
-        (event) => this.serverRequest(api, file.hostKey, found.effectiveSettings, event),
+        (event) =>
+          answerServerRequest(this.requestHost, api, file.hostKey, found.effectiveSettings, event),
         (event) => {
           contextObserved(file.hostKey, event);
 
@@ -598,78 +554,6 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
         },
       })
     );
-  }
-
-  private async serverRequest(
-    api: LanguageApi,
-    hostKey: string,
-    settings: typeof P.LanguageEffectiveSettings.Type,
-    event: Extract<P.LanguageContextEvent, { _tag: "ServerRequest" }>
-  ) {
-    if (await respondResourceReceiptRequest(api, hostKey, event)) return;
-
-    const offer = (kind: "legacy" | "tree", proposal: PreparedLanguageEdit) => {
-      const entries = [...this.entries.values()].filter(
-        (entry) => entry.input.file.hostKey === hostKey
-      );
-
-      const buffers = entries.map((entry) => entry.read());
-      const signatures = entries.map((entry) => entry.providerSignature);
-      const identity = this.identity(hostKey);
-
-      return offerServerEdit({
-        context: event.request.context,
-        proposal,
-        kind,
-        treeNegotiated: P.languageRpcAllowed(
-          "languages.tree.edit.decide",
-          this.app().hosts.find((host) => host.key === hostKey)?.status.capabilities ?? []
-        ),
-        providers: entries.flatMap((entry) => entry.features.options.providers()),
-        buffers,
-        current: () =>
-          identity !== null &&
-          JSON.stringify(identity) === JSON.stringify(this.identity(hostKey)) &&
-          entries.every(
-            (entry, index) =>
-              !entry.disposed &&
-              entry.providerSignature === signatures[index] &&
-              entry.read().doc === buffers[index]?.doc &&
-              entry.read().version === buffers[index]?.version
-          ),
-        offer: editProposal,
-      });
-    };
-
-    const result = await Match.value(event.payload).pipe(
-      Match.tag("Configuration", ({ items }) =>
-        configurationItems(event.request.context, settings, items)
-      ),
-      Match.tag("WorkspaceFolders", () => [
-        {
-          uri: `file://${encodeURI(event.request.context.projectRoot)}`,
-          name: event.request.context.projectRoot.split("/").pop() ?? "Workspace",
-        },
-      ]),
-      Match.tag("ApplyEdit", ({ proposal }) => offer("legacy", proposal)),
-      Match.tag("TreeApplyEdit", ({ proposal }) => offer("tree", proposal)),
-      Match.tag("Unsupported", () => undefined),
-      Match.orElse(() => null)
-    );
-
-    void api
-      .request("languages.server.respond", {
-        hostKey,
-        context: event.request.context,
-        response: P.LanguageJsonRpcResponse.make({
-          jsonrpc: "2.0",
-          id: event.request.request.id,
-          ...(result === undefined
-            ? { error: { code: -32601, message: "Unsupported language server request." } }
-            : { result }),
-        }),
-      })
-      .catch(() => undefined);
   }
 
   select(key: string, language: LanguageId | null) {

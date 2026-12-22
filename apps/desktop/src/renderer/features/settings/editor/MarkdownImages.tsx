@@ -3,7 +3,7 @@
  * The preview can only allow; this is where a Workspace goes back to asking or blocks.
  */
 import * as P from "@polaris/protocol";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import {
   SettingsCard,
   SettingsEmpty,
@@ -20,6 +20,9 @@ export interface PolicyWorkspace {
 }
 
 type Choice = P.LanguagePreviewPolicy["externalImages"];
+
+/** A reply that isn't a policy reads as a failure, never a throw that leaves the row waiting. */
+const decodePolicy = Schema.decodeUnknownOption(P.LanguagePreviewPolicy);
 
 const CHOICES: ReadonlyArray<{ readonly value: Choice; readonly label: string }> = [
   { value: "ask", label: "Ask before loading" },
@@ -46,17 +49,16 @@ const WorkspaceImages = ({
 
   useEffect(() => {
     let live = true;
-    void api
-      .request("languages.preview.policy.get", { hostKey, workspaceId: workspace.id })
-      .then((reply) => {
+    void api.request("languages.preview.policy.get", { hostKey, workspaceId: workspace.id }).then(
+      (reply) => {
         if (!live) return;
+        const valid = reply.ok ? Option.getOrNull(decodePolicy(reply.value)) : null;
 
-        if (!reply.ok) return setFailed(true);
-        const valid = Schema.decodeUnknownSync(P.LanguagePreviewPolicy)(reply.value);
-
-        if (valid.hostId === hostId && valid.workspaceId === workspace.id) setPolicy(valid);
+        if (valid?.hostId === hostId && valid.workspaceId === workspace.id) setPolicy(valid);
         else setFailed(true);
-      });
+      },
+      () => live && setFailed(true)
+    );
 
     return () => {
       live = false;
@@ -66,13 +68,17 @@ const WorkspaceImages = ({
   const choose = async (externalImages: Choice) => {
     if (policy === null) return;
 
-    const reply = await api.request("languages.preview.policy.set", {
-      hostKey,
-      policy: P.LanguagePreviewPolicy.make({ ...policy, externalImages }),
-    });
+    const reply = await api
+      .request("languages.preview.policy.set", {
+        hostKey,
+        policy: P.LanguagePreviewPolicy.make({ ...policy, externalImages }),
+      })
+      .catch(() => null);
 
-    if (!reply.ok) return setFailed(true);
-    setPolicy(Schema.decodeUnknownSync(P.LanguagePreviewPolicy)(reply.value));
+    const saved = reply?.ok === true ? Option.getOrNull(decodePolicy(reply.value)) : null;
+
+    if (saved === null) return setFailed(true);
+    setPolicy(saved);
     setFailed(false);
     onSaved(workspace.id);
   };

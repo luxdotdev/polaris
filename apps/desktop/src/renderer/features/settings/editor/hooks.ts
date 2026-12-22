@@ -49,6 +49,9 @@ export const useRecord = (
   return { view: recordViewOf(api !== undefined && key !== null, snapshot), update, retry };
 };
 
+/** What last went wrong with the language switches: their read, or a switch's save. */
+export type LanguageRecordsFailure = "read" | "save" | null;
+
 /** Language-scope records for every row's languages (a stable array), so switches show what's stored. */
 export const useLanguageRecords = (
   api: LanguageApi | undefined,
@@ -57,6 +60,7 @@ export const useLanguageRecords = (
   committed: Committed
 ) => {
   const [records, setRecords] = useState<Partial<Record<P.LanguageSyntaxId, SettingsRecord>>>({});
+  const [failed, setFailed] = useState<LanguageRecordsFailure>(null);
 
   useEffect(() => {
     if (!api || hostKey === null) return;
@@ -67,8 +71,12 @@ export const useLanguageRecords = (
         readRecord(api, hostKey, P.LanguageSettingsScope.cases.Language.make({ language }))
       )
     ).then(
-      (values) => live && setRecords(Object.fromEntries(values.map((v) => [scopeLanguage(v), v]))),
-      () => undefined
+      (values) => {
+        if (!live) return;
+        setRecords(Object.fromEntries(values.map((v) => [scopeLanguage(v), v])));
+        setFailed(null);
+      },
+      () => live && setFailed("read")
     );
 
     return () => {
@@ -93,18 +101,21 @@ export const useLanguageRecords = (
 
           return updateRecord(api, hostKey, current, change);
         })
-      );
+      ).catch(() => null);
+
+      if (written === null) return setFailed("save");
 
       setRecords((previous) => ({
         ...previous,
         ...Object.fromEntries(written.map((v) => [scopeLanguage(v), v])),
       }));
+      setFailed(null);
       written.forEach((v) => committed(v.scope));
     },
     [api, hostKey, records, committed]
   );
 
-  return { records, toggle };
+  return { records, failed, toggle };
 };
 
 const scopeLanguage = (record: SettingsRecord) =>
