@@ -1,0 +1,8 @@
+{
+  "daemon.serve": {
+    "entry": "apps/daemon/src/transport/serve.ts",
+    "bootstrap": "apps/daemon/src/main.ts",
+    "polaris": 811,
+    "dependencies": 313
+  }
+}
