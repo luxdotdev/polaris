@@ -54,6 +54,7 @@ import {
   installProcessCrashHooks,
   scrubCpuProfile,
   type RawCpuProfile,
+  type ProfileBreachResult,
 } from "./index.ts";
 
 const START = Date.parse("2026-12-09T14:15:00Z");
@@ -723,15 +724,6 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
   }
 }, 20_000);
 
-const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 500; i++) {
-    if (ready()) return;
-    await Bun.sleep(10);
-  }
-
-  throw new Error("Timed out waiting for Diagnostics");
-};
-
 const measuredReply = (store: EventStore["Service"], key: string, latencyMs: number) => {
   const sessionId = SessionId.make(`diagnostic-${key}`);
   const turnId = TurnId.make(key);
@@ -762,11 +754,18 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
   const root = tempDir();
   const profilePath = join(root, "profile-day");
   const settingsPath = join(root, "settings.json");
+
   hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
     ...DISABLED_CRASHES,
     usageMetrics: false,
     cpuProfiles: true,
   });
+
+  const subscribed = Promise.withResolvers<void>();
+  const observed = Promise.withResolvers<{ observedMs: number; result: ProfileBreachResult }>();
+  const firstTick = Promise.withResolvers<void>();
+  const secondTick = Promise.withResolvers<void>();
+  let ticks = 0;
 
   const layer = daemonTelemetryWithDiagnostics(
     {
@@ -776,12 +775,23 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
       build: STABLE_BUILD,
       version: VERSION,
       jitterMs: 0,
+      onTickComplete: () => {
+        ticks++;
+
+        if (ticks === 1) firstTick.resolve();
+
+        if (ticks === 2) secondTick.resolve();
+      },
       reportUrl: fake.reportUrl,
       registrationUrl: fake.registrationUrl,
     },
     {
       profileUrl: fake.profileUrl,
       captureProfile: async () => sampleRawProfile("profile-must-not-leak"),
+      budgetObservation: {
+        subscribed: subscribed.resolve,
+        completed: (observedMs, result) => observed.resolve({ observedMs, result }),
+      },
     }
   ).pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
 
@@ -791,24 +801,27 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
         yield* TestClock.setTime(now);
         yield* Effect.gen(function* () {
           const store = yield* EventStore;
+
+          yield* Effect.promise(() => subscribed.promise);
           yield* measuredReply(store, "fast", 100);
-          yield* Effect.yieldNow;
-          expect(existsSync(profilePath)).toBe(false);
           yield* measuredReply(store, "slow", 8_000);
-          yield* Effect.promise(() =>
-            until(
-              () =>
-                fake.uploadedBlobs.length === 1 &&
-                readFileSync(profilePath, "utf8").includes(fake.profileReqs[0]!.profileId)
-            )
-          );
+
+          const observation = yield* Effect.promise(() => observed.promise);
+
+          expect(fake.uploadedBlobs).toHaveLength(1);
+          expect(observation).toEqual({
+            observedMs: 8000,
+            result: { status: "uploaded", profileId: fake.profileReqs[0]?.profileId },
+          });
+          expect(readFileSync(profilePath, "utf8")).toContain(fake.profileReqs[0]!.profileId);
           expect(fake.uploadedBlobs[0]?.gunzippedText).not.toContain("profile-must-not-leak");
           expect(fake.uploadedBlobs[0]?.gunzippedText).toContain("(external)");
           expect(fake.reports).toHaveLength(0);
 
           now += 60 * 60_000;
           yield* TestClock.setTime(now);
-          yield* Effect.promise(() => until(() => fake.reports.length === 1));
+          yield* Effect.promise(() => firstTick.promise);
+          expect(fake.reports).toHaveLength(1);
           expect(readFileSync(profilePath, "utf8")).not.toContain(fake.profileReqs[0]!.profileId);
           expect(fake.reports[0]?.report).toMatchObject({
             kind: "hourly",
@@ -819,8 +832,10 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
           });
           now += 60 * 60_000;
           yield* TestClock.setTime(now);
-          yield* Effect.yieldNow;
+          yield* Effect.promise(() => secondTick.promise);
+
           const telemetry = yield* DaemonTelemetry;
+
           expect((yield* telemetry.status).queuedReports).toBe(0);
           expect(fake.reports).toHaveLength(1);
         }).pipe(Effect.provide(layer));

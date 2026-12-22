@@ -69,6 +69,7 @@ interface LiveOptions extends Omit<DeliveryOptions, "now" | "identity"> {
   readonly build: TelemetryBuildContext;
   readonly version: string;
   readonly jitterMs?: number;
+  readonly onTickComplete?: () => void;
 }
 
 const hourMs = 3_600_000;
@@ -207,7 +208,10 @@ const live = (options: LiveOptions) =>
       Effect.ignore
     );
 
-    const tick = Effect.all([send, flush], { concurrency: "unbounded", discard: true });
+    const tick = Effect.all([send, flush], { concurrency: "unbounded", discard: true }).pipe(
+      Effect.tap(() => Effect.sync(() => options.onTickComplete?.()))
+    );
+
     let jitter = options.jitterMs;
 
     const schedule = yield* consentActivity(

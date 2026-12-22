@@ -1,6 +1,6 @@
 import { Effect, Predicate, Stream } from "effect";
 import type { EventStore, LiveItem } from "../../store/EventStore.ts";
-import type { DaemonDiagnosticsController } from "./index.ts";
+import type { DaemonDiagnosticsController, ProfileBreachResult } from "./index.ts";
 import { isBudgetExceeded, type ProfileBudgets } from "./profileMetrics.ts";
 
 const ignoreBudgetBreachError = () => {};
@@ -16,11 +16,17 @@ const turnLatency = (item: LiveItem): number | null => {
     : null;
 };
 
+export interface BudgetObservation {
+  readonly subscribed: () => void;
+  readonly completed: (observedMs: number, result: ProfileBreachResult) => void;
+}
+
 /** Only a live, measured request-to-first-token breach can start a Daemon capture. */
 export const observeProfileBudget = (
   store: EventStore["Service"],
   diagnostics: DaemonDiagnosticsController,
-  budgets: ProfileBudgets | undefined
+  budgets: ProfileBudgets | undefined,
+  observation?: BudgetObservation
 ) =>
   Effect.gen(function* () {
     const stream = yield* store.subscribe({
@@ -33,6 +39,8 @@ export const observeProfileBudget = (
       },
     });
 
+    observation?.subscribed();
+
     yield* Stream.runForEach(stream, (item) =>
       Effect.sync(() => {
         const observedMs = turnLatency(item);
@@ -40,6 +48,9 @@ export const observeProfileBudget = (
         if (observedMs !== null) {
           void diagnostics
             .reportBudgetBreach({ metric: "turn-latency", observedMs })
+            .then(function observedBudget(result) {
+              observation?.completed(observedMs, result);
+            })
             .catch(ignoreBudgetBreachError);
         }
       })
