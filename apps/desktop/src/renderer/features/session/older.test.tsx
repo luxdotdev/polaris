@@ -15,6 +15,7 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
 import { olderMachine, olderPages, type OlderTurns, useOlderTurns } from "./older.ts";
+import { drained } from "./drain.testing.ts";
 
 const hostKey = "local";
 
@@ -117,13 +118,18 @@ test("traced: a page that failed in A leaves B's older row offered, and B still 
   const bridge = installFakeBridge();
 
   bridge.refuse("session.turns", { code: "NotConnected", message: "socket details" });
-  const { show } = mount();
+  const { store, show } = mount();
 
   await act(async () => shown?.load());
   expect(shown?.state).toBe("failed");
 
   show(B);
   expect(shown?.state).toBe("idle");
+
+  bridge.answerOk("session.turns", page(B, 29, false));
+  await act(async () => shown?.load());
+  expect(bridge.sent("session.turns").map((r) => r.sessionId)).toEqual([A, B]);
+  expect(store.getState().sessions[sessionKey(hostKey, B)]?.turns[0]?.turn.index).toBe(29);
 });
 
 /** A `session.turns` answer the test settles by hand, per session. */
@@ -201,7 +207,6 @@ test("a request that throws ends in Retry rather than loading for good", async (
   mount();
 
   await act(async () => shown?.load());
-  await act(async () => Bun.sleep(1));
 
   expect(shown?.state).toBe("failed");
 });
@@ -219,13 +224,13 @@ test("a page that failed at a split Turn waits for Retry instead of asking again
   // A's first Turn continues one on the page before it: the page is asked for on its own.
   const { show } = mount({ split: true });
 
-  await act(async () => Bun.sleep(5));
+  await act(drained);
   expect(bridge.sent("session.turns")).toHaveLength(1);
   expect(shown?.state).toBe("failed");
 
   show(B);
   show(A);
-  await act(async () => Bun.sleep(5));
+  await act(drained);
 
   expect(bridge.sent("session.turns")).toHaveLength(1);
   expect(shown?.state).toBe("failed");

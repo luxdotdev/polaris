@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { noteHostKinds } from "../../store/hostKinds.ts";
 import { refusalText } from "./dispatch.ts";
+
+afterEach(() => noteHostKinds([]));
 
 const refused = (what: string) => ({
   code: "UserAccessRequired",

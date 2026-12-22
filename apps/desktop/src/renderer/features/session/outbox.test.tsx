@@ -11,10 +11,13 @@ import { type AppState, initialState, sessionKey } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
 import { useOutbox } from "./outbox.ts";
+import { stopOutboxRunners } from "./outboxRunner.ts";
 import { readSessionUi } from "./state.ts";
+import { drained } from "./drain.testing.ts";
 
 afterEach(() => {
   cleanup();
+  stopOutboxRunners();
   standInBridge(null);
 });
 
@@ -89,7 +92,7 @@ test("a steer keeps the commandId it was dispatched with, which ↑ recalls it b
   const { hook } = mount(uiKey, working);
 
   act(() => hook.result.current.steer("use tabs"));
-  await act(async () => Bun.sleep(5));
+  await act(drained);
 
   const [sent] = bridge.sent("dispatch");
 
@@ -108,7 +111,7 @@ const sendFollowUp = async (uiKey: string, from: number, to: number) => {
 
   act(() => fake.hook.result.current.queue("next", []));
   fake.feed({ session: inState("idle"), turns: turnsFrom(from, to) });
-  await act(async () => Bun.sleep(5));
+  await act(drained);
   expect(statuses(uiKey)).toEqual(["sent"]);
 
   return fake;
@@ -140,7 +143,7 @@ test("10-1: a follow-up queued during a Turn is sent when the Turn ends, with th
   hook.unmount();
   // The Turn ends while another session is shown.
   feed({ session: inState("idle"), turns: turnsFrom(0, 0) });
-  await act(async () => Bun.sleep(5));
+  await act(drained);
 
   expect(bridge.sent("dispatch").map((d) => d.command._tag)).toEqual(["SendTurn"]);
   expect(statuses(uiKey)).toEqual(["sent"]);

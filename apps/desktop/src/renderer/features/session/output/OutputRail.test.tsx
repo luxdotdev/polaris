@@ -12,7 +12,7 @@ import {
 } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -29,8 +29,10 @@ import { SessionOutput } from "../ui/SessionOutput.tsx";
 import { useOutputOpen } from "./open.ts";
 import { OutputRail } from "./OutputRail.tsx";
 import { uiKey } from "../state.ts";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
+  setSystemTime();
   cleanup();
   standInBridge(null);
 });
@@ -138,10 +140,7 @@ const mount = ({ files = 3, model = modelOf(), status = {} }: MountOptions = {})
   return { screen, key: uiKey(hostKey, sessionId), store, hostKey, bridge };
 };
 
-const settle = () =>
-  act(async () => {
-    await Bun.sleep(5);
-  });
+const settle = () => act(drained);
 
 const KEYS = ["offsetWidth", "offsetHeight", "clientHeight", "scrollHeight"] as const;
 
@@ -228,6 +227,9 @@ describe("Changes", () => {
 describe("opening the panel from the rail", () => {
   const scrolled = useLayout();
 
+  // The list that takes the scroll is lazy: loaded first, it is mounted as soon as Changes opens.
+  beforeAll(async () => void (await import("../../diffs/workers.tsx")), 30_000);
+
   test("a file opens the whole session's Changes, scrolled to that file", async () => {
     const { screen } = mount({ files: 40 });
 
@@ -260,7 +262,10 @@ describe("opening the panel from the rail", () => {
 
 describe("Activity and Where", () => {
   test("a Reconnecting Host leads the rail and says when it was last seen", async () => {
-    const { screen } = mount({ status: { state: "reconnecting", since: Date.now() - 18_000 } });
+    const now = Date.parse("2026-10-27T12:00:00.000Z");
+
+    setSystemTime(now);
+    const { screen } = mount({ status: { state: "reconnecting", since: now - 18_000 } });
 
     await settle();
 
@@ -397,7 +402,7 @@ describe("opening Output on the session's first edit", () => {
     expect(screen.getByTestId("output-rail")).not.toBeNull();
   });
 
-  test("a Turn that edits while the rail shows opens Output, once", async () => {
+  test("a Turn that edits while the rail shows opens Output", async () => {
     const { screen, store, hostKey } = mountTwo({ s1: modelOf({}, [turnOf(0)]) }, sessionId);
     const key = sessionKey(hostKey, sessionId);
 
@@ -455,6 +460,8 @@ describe("the Changes block when git.diff fails", () => {
 
     await settle();
     expect(paths(screen)).toHaveLength(2);
+    const asked = bridge.sent("git.diff").length;
+
     bridge.refuse("git.diff", failing);
     act(() =>
       store.setState((s) => ({
@@ -463,6 +470,7 @@ describe("the Changes block when git.diff fails", () => {
     );
     await settle();
 
+    expect(bridge.sent("git.diff").length).toBeGreaterThan(asked);
     expect(paths(screen)).toHaveLength(2);
     expect(screen.getByTestId("output-rail-changes").textContent).toBe("2 files+6");
   });

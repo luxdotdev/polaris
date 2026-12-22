@@ -6,7 +6,10 @@ import { standInBridge } from "../../bridge.ts";
 import { closeTab } from "../../terminal/actions.ts";
 import { putTab } from "../../terminal/model/tabs.ts";
 import { drawerKey, drawers, updateDrawer } from "../../terminal/store.ts";
+import { uiKey } from "../state.ts";
 import { useOutputShown } from "./actions.ts";
+import { CLOSED } from "./memory.ts";
+import { restoreOutput } from "./open.ts";
 
 const place = { hostKey: "mac", workspaceId: "w-kept" };
 
@@ -47,6 +50,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  drawers.setState({}, true);
+  restoreOutput(uiKey(place.hostKey, "on-screen"), CLOSED);
   standInBridge(null);
 });
 
