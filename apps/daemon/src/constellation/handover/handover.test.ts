@@ -588,7 +588,12 @@ test("Hand over now interrupts the old Turn; a failed summary still supplies all
       expect((yield* runs.next).sessionId).toBe(LEAD);
       const header = yield* runs.next;
       expect(header.sessionId).not.toBe(LEAD);
-      expect(header.prompt).toContain("Keep this pending");
+
+      const inTransit = header.prompt
+        .split("Every message in transit:\n")[1]
+        ?.split("\nSettings:")[0];
+
+      expect(inTransit).toContain("Keep this pending");
       expect(header.prompt).toContain("could not provide a summary");
       expect((yield* store.model).constellations.get(CID)!.messages.size).toBe(1);
     })
