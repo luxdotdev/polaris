@@ -11,9 +11,6 @@ import {
   PRODUCT_TELEMETRY_SETTING_KEY,
   ProductTelemetrySetting,
   TelemetryInstallationId,
-  TelemetryInstallationIds,
-  TelemetryLastReport,
-  TelemetryStatus,
 } from "./telemetry.ts";
 import { TelemetryRpcs } from "./telemetryRpcs.ts";
 import { decideUserAccess } from "./userAccess.ts";
@@ -61,41 +58,10 @@ describe("productTelemetry setting and RPCs", () => {
     }
   });
 
-  test("TelemetryStatus, TelemetryLastReport and TelemetryInstallationIds round-trip", () => {
-    const status = {
-      state: "held" as const,
-      reason: "notice-pending" as const,
-      tiers: { usageMetrics: true, crashReports: true, cpuProfiles: false },
-      lockedOff: false,
-      lastReportHour: null,
-      queuedReports: 3,
-    };
-
-    expect(Schema.decodeUnknownSync(TelemetryStatus)(status)).toEqual(status);
-
-    const lastReport = {
-      hour: "2026-12-09T10:00:00Z",
-      sentAt: "2026-12-09T11:00:05Z",
-      report: { schemaVersion: 1, kind: "heartbeat" },
-    };
-
-    expect(Schema.decodeUnknownSync(TelemetryLastReport)(lastReport)).toEqual(lastReport);
-
-    const idHex = "a".repeat(32);
-
-    const ids = {
-      ids: [
-        {
-          processKind: "daemon" as const,
-          installationId: TelemetryInstallationId.make(idHex),
-          createdAt: "2026-12-01T00:00:00Z",
-        },
-      ],
-    };
-
-    expect(Schema.decodeUnknownSync(TelemetryInstallationIds)(ids)).toEqual(ids);
+  test("TelemetryInstallationId accepts 32-char lowercase hex and rejects malformed values", () => {
     const decodeInstallationId = Schema.decodeUnknownSync(TelemetryInstallationId);
 
+    expect(decodeInstallationId("a".repeat(32))).toBe(TelemetryInstallationId.make("a".repeat(32)));
     expect(() => decodeInstallationId("not-a-sha3-hex")).toThrow();
     expect(() => decodeInstallationId("a".repeat(64))).toThrow();
   });

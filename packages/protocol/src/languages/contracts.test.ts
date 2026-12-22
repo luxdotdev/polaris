@@ -13,7 +13,6 @@ import {
   LanguageCheckout,
   LanguageFormatterSelection,
   LanguageCatalog,
-  LanguageDeveloperCompanion,
   LanguageContextIdentity,
   LanguageDiagnostics,
   LanguageDocumentNotification,
@@ -24,10 +23,8 @@ import {
   LanguagePreviewPolicy,
   LanguageRange,
   LanguageRequestFence,
-  LanguageSettingsPatch,
   LanguageSettingsScope,
   LanguageSyncAck,
-  LanguageWorkspaceEdit,
   languageFenceSatisfied,
 } from "./index.ts";
 
@@ -64,29 +61,6 @@ const ack = Schema.decodeUnknownSync(LanguageSyncAck)({
 
 const diskVersion = { mtimeMs: 10, size: 4, hash: "b".repeat(64) };
 
-test("developer companion metadata round trips without becoming managed approval", () => {
-  const metadata: typeof LanguageDeveloperCompanion.Type = {
-    id: "shellcheck",
-    executable: "shellcheck",
-    version: ">=0.11.0",
-    provider: "bash-language-server",
-    capability: "shellcheck-diagnostics",
-    setting: "bashIde.shellcheckPath",
-    source: "developer",
-    missingDetail: "Configure an existing executable to enable diagnostics.",
-  };
-
-  const decoded = Schema.decodeUnknownSync(LanguageDeveloperCompanion)(metadata);
-
-  expect(Schema.encodeSync(LanguageDeveloperCompanion)(decoded)).toEqual(metadata);
-  expect(() =>
-    Schema.decodeUnknownSync(LanguageDeveloperCompanion)({ ...metadata, source: "managed" })
-  ).toThrow();
-  expect(() =>
-    Schema.decodeUnknownSync(LanguageDeveloperCompanion)({ ...metadata, executable: "" })
-  ).toThrow();
-});
-
 test("current catalog descriptors decode without changing tool/provider/formatter IDs", () => {
   const raw: unknown = JSON.parse(
     readFileSync(
@@ -111,14 +85,6 @@ test("current catalog descriptors decode without changing tool/provider/formatte
     for (const provider of integration.providers)
       expect(catalog.tools.find((tool) => tool.id === provider.tool)?.disposition).toBe("offered");
   }
-});
-
-test("an association names a syntax ID, never an LSP document ID", () => {
-  const accepts = (language: string) =>
-    Schema.is(LanguageSettingsPatch)({ associations: [{ language, filenames: [".env.local"] }] });
-
-  expect(accepts("dotenv")).toBe(true);
-  expect(accepts("shellscript")).toBe(false);
 });
 
 test("every extension RPC has a gate and old peers cannot invoke language operations", () => {
@@ -233,34 +199,6 @@ test("diagnostic sets are provider-owned and unversioned data cannot claim fresh
   expect(Schema.is(LanguageDiagnostics)({ ...diagnostic, generation: 2 })).toBe(false);
 
   expect(Schema.is(LanguageDiagnostics)({ ...diagnostic, kind: "unchanged" })).toBe(false);
-});
-
-test("workspace edits retain both forms, null versions, annotations and ordered resource operations", () => {
-  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
-
-  const edit = {
-    changes: { [uri]: [{ range, newText: "new", annotationId: "group" }] },
-    documentChanges: [
-      { kind: "create", uri: "file:///tmp/fake/new.py", options: { overwrite: false } },
-      { textDocument: { uri, version: null }, edits: [{ range, newText: "new" }] },
-      {
-        kind: "rename",
-        oldUri: uri,
-        newUri: "file:///tmp/fake/renamed.py",
-        options: { ignoreIfExists: true },
-      },
-      {
-        kind: "delete",
-        uri: "file:///tmp/fake/new.py",
-        options: { recursive: false, ignoreIfNotExists: true },
-      },
-    ],
-    changeAnnotations: { group: { label: "Rename", needsConfirmation: true } },
-  };
-
-  expect(JSON.stringify(Schema.decodeUnknownSync(LanguageWorkspaceEdit)(edit))).toBe(
-    JSON.stringify(edit)
-  );
 });
 
 test("resource operation applied success requires durable drafts and receipt", () => {

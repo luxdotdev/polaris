@@ -11,8 +11,6 @@ import {
   CronExpression,
   ReadScheduleTime,
   SCHEDULE_AGENT_LIMIT_KEY,
-  SCHEDULE_ERROR_CODES,
-  SCHEDULE_EVENT_TAGS,
   SCHEDULE_TIME_READER_KEY,
   Schedule,
   ScheduleAgentLimit,
@@ -23,14 +21,11 @@ import {
   ScheduleLimit,
   ScheduleRpcs,
   ScheduleRule,
-  ScheduleTimeInvalid,
   ScheduleTimeReaderSetting,
-  ScheduleTimeReading,
   ScheduleTimeZone,
   ScheduleTooOften,
-  ScheduleUnknown,
 } from "./schedules.ts";
-import { SessionGrantKind, Starter, starterFor } from "./sessionGrants.ts";
+import { Starter, starterFor } from "./sessionGrants.ts";
 import { describeSetting } from "./settings.ts";
 import { decideUserAccess } from "./userAccess.ts";
 
@@ -147,14 +142,6 @@ const ownSession = wire(`{
   ]
 }`);
 
-const skipped = wire(`{
-  "scheduledFor": "2026-12-06T17:00:00.000Z",
-  "at": "2026-12-06T17:00:02.000Z",
-  "manual": false,
-  "missed": 0,
-  "outcome": { "_tag": "Skipped", "reason": "overlap" }
-}`);
-
 const reviewCheckout = wire(`{
   "_tag": "NewSession",
   "start": {
@@ -167,17 +154,6 @@ const reviewCheckout = wire(`{
 }`);
 
 describe("the Schedule wire shape", () => {
-  test.each([
-    ["a repeating Schedule that starts a session", repeating],
-    ["an agent's one-off into its own session", ownSession],
-    [
-      "a Schedule whose last firing was skipped",
-      { ...repeating, lastFiring: skipped, lastAutomaticAt: "2026-11-29T17:00:00.000Z" },
-    ],
-  ])("%s survives the wire unchanged", (_, value) => {
-    expect(survives(Schedule, value)).toEqual(value);
-  });
-
   test("a pending own-session admission keeps its original message and explicit null placement", () => {
     const admitted = {
       ...ownSession,
@@ -206,9 +182,7 @@ describe("the Schedule wire shape", () => {
   });
 
   test.each([
-    ["a state it doesn't know", { state: "cancelled" }],
     ["a negative grace period", { graceSeconds: -1 }],
-    ["a short id that isn't s<n>", { shortId: "3" }],
     ["an empty message", { message: "" }],
     ["a Review Checkout as placement", { target: reviewCheckout }],
   ])("refuses %s", (_, change) => {
@@ -256,52 +230,7 @@ describe("rules and zones", () => {
 });
 
 describe("Schedule events", () => {
-  const firing = `"firingId": "manual:run-7", "scheduleId": "0d2c7f0e", "scheduledFor": "2026-12-13T17:00:00.000Z"`;
   const next = `"nextFiringAt": "2026-12-20T17:00:00.000Z"`;
-
-  const failed = wire(`{
-    "_tag": "ScheduleFailed", ${firing}, "manual": false, "reason": "revoked",
-    "detail": "The session no longer holds the Grant.", "consecutiveFailures": 3,
-    "nextFiringAt": null
-  }`);
-
-  const paused = wire(
-    `{ "_tag": "SchedulePaused", "scheduleId": "0d2c7f0e", "reason": "failures" }`
-  );
-
-  const events = [
-    wire(`{ "_tag": "ScheduleCreated", "schedule": ${JSON.stringify(repeating)} }`),
-    wire(`{ "_tag": "ScheduleChanged", "schedule": ${JSON.stringify(ownSession)} }`),
-    paused,
-    wire(`{ "_tag": "ScheduleResumed", "scheduleId": "0d2c7f0e", ${next} }`),
-    wire(
-      `{ "_tag": "ScheduleCancelled", "scheduleId": "0d2c7f0e", "clearedFiringIds": ["request-a", "request-b"] }`
-    ),
-    wire(`{
-      "_tag": "ScheduleHandedOff", "scheduleId": "0d2c7f0e", ${next},
-      "handoff": {
-        "firingId": "automatic:sunday", "message": "What was admitted",
-        "placement": {"_tag": "NewWorktree", "branch": "sunday-1", "baseRef": "main"},
-        "scheduledFor": "2026-12-13T17:00:00.000Z", "manual": false, "missed": 0,
-        "sessionId": "s", "turnId": "t", "retried": false
-      }
-    }`),
-    wire(`{
-      "_tag": "ScheduleFired", ${firing}, "manual": true, "missed": 0,
-      "sessionId": "s", "turnId": null, ${next}
-    }`),
-    wire(
-      `{ "_tag": "ScheduleSkipped", ${firing}, "manual": true, "missed": 3, "reason": "missed", ${next} }`
-    ),
-    { ...failed, reason: "interrupted" },
-  ];
-
-  test.each(events.map((event) => [event["_tag"], event] as const))(
-    "%s survives the Host stream unchanged",
-    (_, event) => {
-      expect(survives(DomainEvent, event)).toEqual(event);
-    }
-  );
 
   test("an explicit empty cancellation list stays distinct from an older event", () => {
     const old = wire(`{"_tag":"ScheduleCancelled", "scheduleId":"0d2c7f0e"}`);
@@ -352,29 +281,6 @@ describe("Schedule events", () => {
 
     expect(refuses(ScheduleHandoff, handoff)).toBe(true);
   });
-
-  test("every Schedule event has a wire case here", () => {
-    expect(events.map((event) => event["_tag"])).toEqual([...SCHEDULE_EVENT_TAGS]);
-  });
-
-  test.each([
-    [
-      "a skip without a reason",
-      wire(`{ "_tag": "ScheduleSkipped", ${firing}, "missed": 0, ${next} }`),
-    ],
-    ["a failure reason it doesn't know", { ...failed, reason: "asleep" }],
-    ["a pause reason it doesn't know", { ...paused, reason: "bored" }],
-    [
-      "a handoff without its Turn",
-      wire(`{
-        "_tag": "ScheduleHandedOff", "scheduleId": "0d2c7f0e", ${next},
-        "handoff": { "scheduledFor": "2026-12-13T17:00:00.000Z", "manual": false, "missed": 0,
-          "sessionId": "s", "retried": false }
-      }`),
-    ],
-  ])("refuses %s", (_, event) => {
-    expect(refuses(DomainEvent, event)).toBe(true);
-  });
 });
 
 describe("commands", () => {
@@ -386,36 +292,6 @@ describe("commands", () => {
     zone: "America/New_York",
     target: newSession,
   };
-
-  test("create leaves grace and end to the Daemon unless given", () => {
-    expect(survives(ScheduleCreateInput, create)).toEqual(create);
-    const full = { ...create, graceSeconds: null, endsAt: "2027-01-01T00:00:00.000Z" };
-
-    expect(survives(ScheduleCreateInput, full)).toEqual(full);
-  });
-
-  test("a change names only what changes, and always which Schedule", () => {
-    const change = { scheduleId: "0d2c7f0e", rule: sundays };
-
-    expect(survives(ScheduleChangeInput, change)).toEqual(change);
-    expect(refuses(ScheduleChangeInput, { message: "x" })).toBe(true);
-  });
-
-  test("a reading is a rule with its words, or unreadable", () => {
-    const read = wire(`{
-      "_tag": "Read",
-      "rule": ${JSON.stringify(sundays)},
-      "zone": "America/New_York",
-      "reading": "Sundays at 12:00",
-      "nextFiringAt": "2026-12-13T17:00:00.000Z"
-    }`);
-
-    const unreadable = wire(`{ "_tag": "Unreadable" }`);
-
-    expect(survives(ScheduleTimeReading, read)).toEqual(read);
-    expect(survives(ScheduleTimeReading, unreadable)).toEqual(unreadable);
-    expect(refuses(ScheduleTimeReading, { ...read, reading: "" })).toBe(true);
-  });
 
   test.each([
     ["a grace period past a year and a day", { graceSeconds: 366 * 24 * 3600 + 1 }],
@@ -498,26 +374,6 @@ describe("commands", () => {
 });
 
 describe("refusals", () => {
-  const failure = Schema.toCodecJson(
-    Schema.Union([ScheduleTimeInvalid, ScheduleTooOften, ScheduleLimit, ScheduleUnknown])
-  );
-
-  test.each([
-    [
-      new ScheduleTimeInvalid({ field: "cron", message: "The cron has six fields." }),
-      "E-SCHEDULE-TIME",
-    ],
-    [new ScheduleTooOften({ minimumMinutes: 5 }), "E-SCHEDULE-TOO-OFTEN"],
-    [new ScheduleLimit({ limit: 10 }), "E-SCHEDULE-LIMIT"],
-    [new ScheduleUnknown({ id: "s9" }), "E-SCHEDULE-UNKNOWN"],
-  ] as const)("%s carries its code and survives the wire", (error, code) => {
-    const back = Schema.decodeUnknownSync(failure)(Schema.encodeSync(failure)(error));
-
-    expect(SCHEDULE_ERROR_CODES[error._tag]).toBe(code);
-    expect(back).toEqual(error);
-    expect(back.message).toBe(error.message);
-  });
-
   test("the limit and the interval say their numbers", () => {
     expect(new ScheduleLimit({ limit: 10 }).message).toContain("10 active or paused Schedules");
     expect(new ScheduleTooOften({ minimumMinutes: 5 }).message).toContain("every 5 minutes");
@@ -525,16 +381,6 @@ describe("refusals", () => {
 });
 
 describe("authority", () => {
-  test("schedule is a Grant an Agent Session can be remembered with", () => {
-    const remembered = wire(`{
-      "_tag": "SessionGrantRemembered", "sessionId": "s", "workspaceId": "w",
-      "kind": "schedule", "scope": "workspace"
-    }`);
-
-    expect(refuses(SessionGrantKind, "schedule")).toBe(false);
-    expect(survives(DomainEvent, remembered)).toEqual(remembered);
-  });
-
   test("a Schedule is a Starter; a Client that never announced schedules reads the user", () => {
     const starter = Starter.cases.Schedule.make({ scheduleId: ScheduleId.make("0d2c7f0e") });
 

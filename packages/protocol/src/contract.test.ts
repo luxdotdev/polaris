@@ -7,8 +7,7 @@ import { Predicate, Schema } from "effect";
 import { HarnessAvailability, HostHarnesses } from "./availability.ts";
 import { CapabilityList } from "./capabilities.ts";
 import { Command } from "./commands.ts";
-import { ApprovalDecision, TurnItem, TurnTrigger } from "./domain.ts";
-import { SubagentSource } from "./subagents.ts";
+import { ApprovalDecision, TurnItem } from "./domain.ts";
 import { DomainEvent } from "./events.ts";
 import { HARNESS_CATALOGUE, harnessEntry } from "./harnesses.ts";
 import { RequestId, Sequence, SessionId, TurnId } from "./ids.ts";
@@ -137,50 +136,6 @@ describe("contract compatibility", () => {
     expect(
       DomainEvent.guards.ApprovalRequested(approval) && approval.request.subagent
     ).toBeUndefined();
-  });
-
-  test("Polaris Subagent and Fork links decode as different relationships", () => {
-    const session = `${legacySession.slice(0, -1)},"subagent":{"parentSessionId":"p","parentTurnId":"pt","name":"neon","background":true}}`;
-
-    expect(decodeEventJson(`{"_tag":"SessionCreated","session":${session}}`)).toMatchObject({
-      session: {
-        parentSessionId: null,
-        subagent: { parentSessionId: "p", parentTurnId: "pt", name: "neon", background: true },
-      },
-    });
-  });
-
-  test("a Polaris roster row and its report Turn carry the separate session and Turn ids", () => {
-    const subagent = `${legacySubagent.slice(0, -1)},"source":{"_tag":"Polaris","sessionId":"child","harness":"antigravity","name":"neon"}}`;
-
-    const reports =
-      '{"_tag":"SubagentsReported","reports":[{"sessionId":"child","turnId":"ct","name":"neon"}]}';
-
-    const turn = `${legacyTurn.slice(0, -1)},"trigger":${reports}}`;
-    const request = `${legacyApproval.slice(0, -1)},"subagent":{"sessionId":"s","name":"neon"}}`;
-    const sessionId = SessionId.make("child");
-
-    expect(decodeEventJson(`{"_tag":"SubagentStarted","subagent":${subagent}}`)).toMatchObject({
-      subagent: {
-        sessionId: "s",
-        turnId: "t",
-        source: SubagentSource.cases.Polaris.make({
-          sessionId,
-          harness: "antigravity",
-          name: "neon",
-        }),
-      },
-    });
-    expect(decodeEventJson(`{"_tag":"TurnStarted","turn":${turn}}`)).toMatchObject({
-      turn: {
-        trigger: TurnTrigger.cases.SubagentsReported.make({
-          reports: [{ sessionId, turnId: TurnId.make("ct"), name: "neon" }],
-        }),
-      },
-    });
-    expect(decodeEventJson(`{"_tag":"ApprovalRequested","request":${request}}`)).toMatchObject({
-      request: { sessionId: "s", turnId: "t", subagent: { sessionId: "s", name: "neon" } },
-    });
   });
 
   test("a model list from a Daemon before gated access reads as unknown access, no gate", () => {

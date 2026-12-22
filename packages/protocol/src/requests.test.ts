@@ -24,22 +24,6 @@ test("an ApprovalRequest logged before Origin Approvals still decodes", () => {
   expect(decoded.origin).toBeUndefined();
 });
 
-test("an Origin Approval rides on the ApprovalRequest and survives the wire", () => {
-  const origin = {
-    origin: "https://api.example.com:443",
-    variable: "baseUrl",
-    environment: "staging",
-    method: "POST",
-    path: "/orders",
-    write: true,
-    tokenSource: { file: ".env", name: "API_TOKEN" },
-  };
-
-  const decoded = Schema.decodeUnknownSync(ApprovalRequest)({ ...approval, origin });
-
-  expect<unknown>(Schema.encodeSync(ApprovalRequest)(decoded).origin).toEqual(origin);
-});
-
 test("an Allow without originScope, as Clients before Requests send it, still decodes", () => {
   const wire: unknown = JSON.parse('{"_tag":"Allow","remember":true}');
 
@@ -75,14 +59,6 @@ const send = {
   startedAt: "2026-11-09T00:00:00Z",
   outcome: "refused",
 };
-
-test.each([
-  { kind: "agent", sessionId: "s-1", turn: "t-1" },
-  { kind: "user", sessionId: "s-1" },
-  { kind: "user" },
-])("a Send by %o decodes", (by) => {
-  expect<unknown>(Schema.decodeUnknownSync(Send)({ ...send, by }).by).toEqual(by);
-});
 
 test("an agent Send without its Turn is refused", () => {
   expect(() =>

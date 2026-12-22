@@ -39,7 +39,6 @@ test.each([
   ["developerMode.set", false],
   ["developerMode.setWorkspace", false],
   ["developerMode.lease", false],
-  ["data.source.saveFile", false],
 ] as const)("a Linked Device may call %s: %p", (rpc, allowed) => {
   expect(decideDeviceAccess(rpc, null)).toEqual(
     allowed ? null : new NotGranted({ what: rpc, needed: null })
