@@ -200,7 +200,7 @@ test("a Host that leaves takes its failures with it, and the well doesn't jump b
   fake.answer("prediction.inspect", () => new Promise(() => undefined));
   view.rerender(<TabCompletion hosts={[host("local", "local")]} />);
 
-  await waitFor(() => expect(page().queryByText(/studio didn't answer/)).toBeNull());
+  await waitFor(() => expect(page().queryByText(/studio didn't answer/) === null).toBe(true));
   view.rerender(<TabCompletion hosts={hosts} />);
   expect(page().getByText("Model · local")).toBeTruthy();
 });
