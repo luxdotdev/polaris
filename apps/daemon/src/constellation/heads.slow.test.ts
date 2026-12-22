@@ -161,7 +161,13 @@ const holdAlternatesOpen = (fifo: string) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       Bun.spawn(
-        ["/bin/sh", "-c", 'exec 3>"$1"; printf ready; IFS= read -r done', "fixture", fifo],
+        [
+          "/bin/sh",
+          "-c",
+          'exec 3>"$1"; printf ready; exec 1>&-; IFS= read -r done',
+          "fixture",
+          fifo,
+        ],
         {
           stdin: "pipe",
           stdout: "pipe",
@@ -193,10 +199,8 @@ posixTest("a FIFO to stall git on")(
           );
 
           const writer = yield* holdAlternatesOpen(fifo);
-          const reader = writer.stdout.getReader();
-          const ready = yield* Effect.promise(() => reader.read());
-          expect(new TextDecoder().decode(ready.value)).toBe("ready");
-          reader.releaseLock();
+          const ready = yield* Effect.promise(() => new Response(writer.stdout).text());
+          expect(ready).toBe("ready");
 
           yield* TestClock.adjust("300 millis");
           const refused = yield* Fiber.join(lookup);
