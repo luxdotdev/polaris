@@ -17,7 +17,7 @@ import { Constellations } from "../service.ts";
 import { statusOutline } from "../status.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { newTurn } from "./turns.ts";
-import { finish, setup, signal, wait, WORKER, world } from "./testing.ts";
+import { awaitDelivery, finishObserved, setup, signal, WORKER, world } from "./testing.ts";
 
 const dirs: Array<string> = [];
 
@@ -117,23 +117,19 @@ for (const canSteer of [true, false])
           decide: () => Effect.succeed([]),
         });
         yield* (yield* ConstellationDelivery).start();
+        yield* awaitDelivery();
 
-        if (canSteer) yield* wait(() => Effect.succeed(w.steers.length === 1));
-        else {
-          yield* Effect.promise(() => Bun.sleep(50));
+        if (!canSteer) {
           expect(w.prompts).toEqual([]);
-          yield* finish(WORKER);
-          yield* wait(() => Effect.succeed(w.prompts.length === 1));
+          expect(w.steers).toEqual([]);
+          expect((yield* record).messages.size).toBe(1);
+          yield* finishObserved(WORKER);
         }
 
         const heard = canSteer ? w.steers : w.prompts;
         expect(heard).toHaveLength(1);
         expect(heard[0]).toContain(TEXT);
-        yield* wait(() =>
-          Effect.map(record, (r) => r.messages.size === 0).pipe(
-            Effect.provideService(EventStore, store)
-          )
-        );
+        expect((yield* record).messages.size).toBe(0);
         expect(canSteer ? w.prompts : w.steers).toEqual([]);
       })
     );

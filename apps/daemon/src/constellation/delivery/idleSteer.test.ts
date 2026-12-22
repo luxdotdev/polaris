@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { AttemptId, CommandId, MessageTarget } from "@polaris/protocol";
-import { Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { C, CID, HOST, LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { applyWorkerDelivery, ConstellationDelivery, DeliveryInput } from "./index.ts";
 import { pendingInputs } from "./messages.ts";
-import { finish, send, setup, wait, world, WORKER } from "./testing.ts";
+import { awaitDelivery, finish, finishObserved, send, setup, world, WORKER } from "./testing.ts";
 
 const TEXT = "Use the v2 feed";
 
@@ -36,7 +36,9 @@ test("a steer the worker's Harness refuses is held and starts the worker's next 
       const delivery = yield* ConstellationDelivery;
       yield* send(WORKER);
       yield* delivery.start();
-      yield* (yield* Constellations).command(
+      yield* awaitDelivery();
+
+      const message = yield* (yield* Constellations).command(
         { kind: "session", sessionId: LEAD },
         CommandId.make("steer"),
         C.Message.make({
@@ -45,14 +47,17 @@ test("a steer the worker's Harness refuses is held and starts the worker's next 
           text: TEXT,
         })
       );
-      yield* wait(() => Effect.succeed(state.refused > 0));
+
+      yield* awaitDelivery(message.sequence);
+      expect(state.refused).toBeGreaterThan(0);
 
       const pending = pendingInputs((yield* store.model).constellations.get(CID)!);
       expect(pending.map((i) => i.sessionId)).toEqual([WORKER]);
       expect(w.steers).toEqual([]);
 
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      expect(w.turns).toEqual([]);
+      yield* finishObserved(WORKER);
+      expect(w.turns).toHaveLength(1);
 
       expect(w.turns[0]!.sessionId).toBe(WORKER);
       expect(w.prompts[0]).toContain(TEXT);
@@ -71,6 +76,18 @@ test("a remote worker records a refused steer's receipt only once its next Turn 
       const store = yield* EventStore;
       yield* send(WORKER);
 
+      const waiting = yield* Deferred.make<void>();
+
+      const observedStore = EventStore.of({
+        ...store,
+        subscribe: (options) =>
+          store
+            .subscribe(options)
+            .pipe(
+              Effect.map((feed) => feed.pipe(Stream.onStart(Deferred.succeed(waiting, undefined))))
+            ),
+      });
+
       const fiber = yield* applyWorkerDelivery(
         {
           id: "remote-steer",
@@ -82,9 +99,14 @@ test("a remote worker records a refused steer's receipt only once its next Turn 
           input: DeliveryInput.Turn({ text: TEXT, cause: "message" }),
         },
         () => Effect.void
-      ).pipe(Effect.forkChild);
+      ).pipe(Effect.provideService(EventStore, observedStore), Effect.forkChild);
 
-      yield* wait(() => Effect.succeed(state.refused > 0));
+      yield* Effect.raceFirst(
+        Deferred.await(waiting),
+        Fiber.join(fiber).pipe(Effect.andThen(Effect.die("Delivery completed instead of waiting")))
+      );
+      expect(state.refused).toBeGreaterThan(0);
+      expect(w.prompts).toEqual([]);
       expect(yield* store.hasCommandReceipt(CommandId.make("remote-steer"))).toBe(false);
 
       yield* finish(WORKER);

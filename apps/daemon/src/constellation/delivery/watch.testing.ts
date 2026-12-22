@@ -3,16 +3,52 @@ import {
   ConstellationSettings,
   DomainEvent,
   SessionId,
+  type TurnId,
   TurnItem,
   Workspace,
 } from "@polaris/protocol";
-import { Clock, Effect } from "effect";
+import { Clock, Duration, Effect, Fiber, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import { AT, C, CID, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { navigatorLeadId } from "../navigator/index.ts";
 import { Constellations } from "../service.ts";
-import { finish, send, session, WORKER } from "./testing.ts";
+import { awaitDelivery, finish, finishObserved, send, session, WORKER, world } from "./testing.ts";
+import { NAVIGATOR_DIGEST_CEILING_MS } from "./watch.ts";
+
+/** Capture the routine Watch timer fiber only after its clock sleep is registered. */
+export const watchCeilingWorld = (file = ":memory:", canSteer = true) => {
+  const timers = Effect.runSync(
+    Queue.unbounded<{ at: number; timer: Fiber.Fiber<unknown, unknown> }>()
+  );
+
+  const w = world(file, {
+    canSteer,
+    wrapClock: (clock) => ({
+      ...clock,
+      sleep: (duration) =>
+        Effect.withFiber((timer) =>
+          Effect.gen(function* () {
+            const delay = Duration.toMillis(duration);
+
+            if (delay < 60_000 || delay > NAVIGATOR_DIGEST_CEILING_MS)
+              return yield* clock.sleep(duration);
+
+            const at = clock.currentTimeMillisUnsafe() + delay;
+
+            const sleeper = yield* clock
+              .sleep(duration)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+
+            yield* Queue.offer(timers, { at, timer });
+            yield* Fiber.join(sleeper);
+          })
+        ),
+    }),
+  });
+
+  return { ...w, scheduled: Queue.take(timers) };
+};
 
 export const NAV = SessionId.make("navigator");
 
@@ -97,6 +133,34 @@ export const leadTurn = Effect.fnUntraced(function* (text: string) {
   yield* send(LEAD, "Continue");
 
   return yield* leadEnds(text);
+});
+
+export const leadEndsObserved = Effect.fnUntraced(function* (text: string) {
+  const id = yield* leadSays(text);
+  yield* finishObserved(LEAD, "completed", yield* clock);
+
+  return id;
+});
+
+export const watchReceipts = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  const entries = yield* store.readConstellationEvents({
+    constellationId: CID,
+    after: 0,
+    upTo: (yield* store.model).sequence,
+  });
+
+  return entries.flatMap(({ event, sequence }) =>
+    DomainEvent.guards.NavigatorWatched(event) ? [{ event, sequence }] : []
+  );
+});
+
+export const observeWatch = Effect.fnUntraced(function* (id: TurnId) {
+  const receipt = (yield* watchReceipts).find(({ event }) => !event.steered && event.turnId === id);
+
+  if (receipt === undefined) throw new Error(`No committed NavigatorWatched for ${id}`);
+  yield* awaitDelivery(receipt.sequence);
 });
 
 export const record = Effect.gen(function* () {

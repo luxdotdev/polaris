@@ -15,7 +15,16 @@ import {
   WorkerPlacement,
   Workspace,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Predicate, type Scope, Stream, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Predicate,
+  type Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { A, AT, C, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
@@ -31,6 +40,8 @@ import {
   ConstellationSessionEffects,
   ConstellationRemoteDelivery,
   DeliveryObserved,
+  DeliveryInputObserved,
+  type DeliveryInputObservation,
   type DeliveryPacket,
 } from "./index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -150,17 +161,17 @@ export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<t
   yield* awaitDelivery(ended.sequence);
 });
 
-/** Polls until `timeoutMs` passes, measured by the clock: Windows timers sleep ~15 ms, not 5. */
+/** Poll a positive condition; the monotonic deadline is only a hang guard. */
 export const wait = Effect.fnUntraced(function* (
   predicate: () => Effect.Effect<boolean>,
-  timeoutMs: number = 3_000
+  timeoutMs: number = 10_000
 ) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
 
   do {
     if (yield* predicate()) return;
     yield* Effect.promise(() => Bun.sleep(5));
-  } while (Date.now() < deadline);
+  } while (performance.now() < deadline);
 
   if (yield* predicate()) return;
 
@@ -257,10 +268,14 @@ export const world = (
   options: {
     readonly listening?: Effect.Effect<void>;
     readonly canSteer?: boolean;
+    readonly onCanSteer?: (id: SessionId) => Effect.Effect<void>;
+    readonly wrapClock?: (clock: TestClock.TestClock) => TestClock.TestClock;
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
+    readonly onInputJob?: (observation: DeliveryInputObservation) => Effect.Effect<void>;
     readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
+    readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
     readonly attempt?: ReturnType<typeof draft>;
     readonly additionalAttempts?: ReadonlyArray<ReturnType<typeof draft>>;
     readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void | "expired">;
@@ -284,6 +299,15 @@ export const world = (
   const steers: string[] = [];
   const retired: SessionId[] = [];
 
+  const sqlite = EventStore.layerSqlite(file);
+
+  const storeLayer =
+    options.wrapStore === undefined
+      ? sqlite
+      : Layer.effect(EventStore, Effect.map(EventStore, options.wrapStore)).pipe(
+          Layer.provide(sqlite)
+        );
+
   const effects = Layer.effect(
     ConstellationSessionEffects,
     Effect.gen(function* () {
@@ -303,7 +327,8 @@ export const world = (
             if (options.onRun !== undefined)
               yield* options.onRun(turn).pipe(Effect.provideService(EventStore, store));
           }),
-        canSteer: () => Effect.succeed(options.canSteer ?? true),
+        canSteer: (id) =>
+          (options.onCanSteer?.(id) ?? Effect.void).pipe(Effect.as(options.canSteer ?? true)),
         steer: (id: SessionId, text: string) =>
           Effect.sync(() => {
             if (options.refuseSteer?.(id) === true) return false;
@@ -319,7 +344,7 @@ export const world = (
           }),
       };
     })
-  ).pipe(Layer.provideMerge(EventStore.layerSqlite(file)));
+  ).pipe(Layer.provideMerge(storeLayer));
 
   const runtime = withHandoverPreparation({
     prepare: () =>
@@ -352,6 +377,7 @@ export const world = (
     Layer.provideMerge(configured),
     Layer.provide(Layer.succeed(DaemonListening)(options.listening ?? Effect.void)),
     Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
+    Layer.provide(Layer.succeed(DeliveryInputObserved)(options.onInputJob)),
     Layer.provide(
       options.branches === undefined
         ? Layer.empty
@@ -382,7 +408,14 @@ export const world = (
       effect.pipe(
         Effect.scoped,
         Effect.provide(layer),
-        Effect.provide(TestClock.layer({ warningDelay: "1 hour" }))
+        Effect.provide(
+          options.wrapClock === undefined
+            ? TestClock.layer({ warningDelay: "1 hour" })
+            : Layer.effect(
+                Clock.Clock,
+                TestClock.make({ warningDelay: "1 hour" }).pipe(Effect.map(options.wrapClock))
+              )
+        )
       )
     );
 

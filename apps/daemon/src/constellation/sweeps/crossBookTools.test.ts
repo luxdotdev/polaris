@@ -13,8 +13,9 @@ import {
   Workspace,
   Worktree,
 } from "@polaris/protocol";
-import { Effect, Predicate, Schema } from "effect";
-import { draft, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { Effect, Layer, Predicate, Schema } from "effect";
+import { TestClock } from "effect/testing";
+import { CID, draft, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { unavailableSessions } from "../../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
@@ -31,6 +32,7 @@ import {
   start,
 } from "../../vulnerabilities/service.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
+import { projectTasks } from "../projections.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { ONE, SR1, SR2, TWO } from "./testing.ts";
 
@@ -141,41 +143,40 @@ const relog = (logged: ReadonlyArray<DomainEvent>, at: string | null) =>
     )
   );
 
-const legacyEvents = relog(events, null);
+const LEGACY_ROUND_ONE_AT = "2026-12-04T10:00:00.000Z";
 
-/** ONE's Round 1 Sweep filing V-1 as the scratch Host logged it, Rounds unstamped throughout. */
-const legacyRoundOne = Effect.runPromise(
-  Effect.gen(function* () {
-    yield* roundOneOf(legacyEvents);
-    yield* start(ONE);
-    yield* record(ONE, "Published finding", "src/published.ts");
-    yield* finish(ONE);
+const LEGACY_WRITE_AT = "2026-12-04T10:01:00.000Z";
 
-    return (yield* EventStore.use((store) => store.readVulnerabilityEvents(WS, 1_000_000))).map(
-      ({ event }) => event
-    );
-  }).pipe(Effect.provide(layerAt(":memory:")))
-);
+const LEGACY_ACCEPT_AT = "2026-12-04T10:02:00.000Z";
 
-/** Round 2 began at `at`, after the Sweep: the Loop's clock as the Host recorded it. */
-const roundTwoAt = (at: string) => (event: DomainEvent) =>
-  Predicate.isTagged(event, "LoopRoundStarted")
-    ? DomainEvent.cases.LoopRoundStarted.make({ ...event, at })
-    : event;
+const LEGACY_ROUND_TWO_AT = "2026-12-04T10:03:00.000Z";
 
-/**
- * ENG-1349: ONE filed V-1 in an unstamped Round 1 Sweep; Round 1 was accepted and Round 2
- * started, so the pair Tasks are ready again, not dispatched.
- */
+const legacyRoundOne = relog(events.slice(0, firstDispatch), LEGACY_ROUND_ONE_AT);
+
+/** Replay what ONE's Round 1 Sweep wrote on a Daemon that did not stamp Rounds. */
+const legacyRoundOneSweep = Effect.gen(function* () {
+  yield* roundOneOf(legacyRoundOne);
+  yield* TestClock.setTime(Date.parse(LEGACY_WRITE_AT));
+  yield* start(ONE);
+  yield* record(ONE, "Published finding", "src/published.ts");
+  yield* finish(ONE);
+
+  const store = yield* EventStore;
+  const { sequence } = yield* store.model;
+
+  return (yield* store.readVulnerabilityEvents(WS, sequence)).map(({ event }) => event);
+}).pipe(Effect.provide(Layer.fresh(layerAt(":memory:"))));
+
 const legacyRoundTwoReady = Effect.gen(function* () {
-  const logged = yield* Effect.promise(() => legacyRoundOne);
+  yield* TestClock.setTime(Date.parse(LEGACY_ROUND_ONE_AT));
+  yield* roundOneOf(legacyRoundOne);
+  const logged = yield* legacyRoundOneSweep;
 
-  yield* roundOneOf(legacyEvents);
-  // Round 1's Sweep, replayed now: after Round 1 began here, before Round 2 does.
-  yield* commit(relog(logged, new Date().toISOString()));
-  const later = new Date(Date.now() + 60_000).toISOString();
-
-  yield* commit(legacyEvents.slice(firstDispatch, advance + 1).map(roundTwoAt(later)));
+  yield* commit(relog(logged, null));
+  yield* TestClock.setTime(Date.parse(LEGACY_ACCEPT_AT));
+  yield* commit(relog(events.slice(firstDispatch, advance), LEGACY_ACCEPT_AT));
+  yield* TestClock.setTime(Date.parse(LEGACY_ROUND_TWO_AT));
+  yield* commit(relog(events.slice(advance, advance + 1), LEGACY_ROUND_TWO_AT));
 });
 
 /** Round 2 running: ONE (S-2) and TWO (S-3) started, and TWO filed V-2 in its own Worktree. */
@@ -308,16 +309,29 @@ test("the Lead reads a settled Round's record in its pair's Worktree and fixes i
   ));
 
 test("ENG-1349: a fix worker records a fix on an unstamped settled Round's record while the next Round's pairs are ready", () =>
-  run(
+  Effect.runPromise(
     Effect.gen(function* () {
       yield* legacyRoundTwoReady;
+      const model = yield* EventStore.use((store) => store.model);
+      const tasks = projectTasks(model.constellations.get(CID)!);
+
+      expect([SR1, SR2].map((id) => tasks.find((task) => task.taskId === id)?.state)).toEqual([
+        "ready",
+        "ready",
+      ]);
+
       const lead = toolsOf(yield* Vulnerabilities)(LEAD);
-      const fixed = yield* lead("vulnerability_record", { id: "V-1", fix: FIX });
+
+      const fixed = yield* lead("vulnerability_record", {
+        id: "V-1",
+        fix: FIX,
+        requestId: "eng-1349-fix",
+      });
 
       expect(fixed.text).not.toContain("E-SWEEP-INDEPENDENT");
       expect(fixed).toMatchObject({ error: false });
       expect((yield* stored).get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
-    })
+    }).pipe(Effect.provide(layerAt(":memory:")), Effect.provide(TestClock.layer()))
   ));
 
 test("a running pair's update and proposal on a settled record stay hidden from the Lead", () =>

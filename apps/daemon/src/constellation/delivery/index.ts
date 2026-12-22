@@ -86,9 +86,23 @@ export class DeliveryObserved extends Context.Reference<
   ((sequence: number) => Effect.Effect<void>) | undefined
 >("polaris/daemon/constellation/DeliveryObserved", { defaultValue: () => undefined }) {}
 
+export type DeliveryInputObservation = {
+  readonly inputId: string;
+  readonly sessionId: SessionId;
+} & (
+  | { readonly phase: "registered" | "retired" }
+  | { readonly phase: "waiting"; readonly turnId: TurnId }
+);
+
+/** Forked input job milestones, separate from the event observer watermark. */
+export class DeliveryInputObserved extends Context.Reference<
+  ((observation: DeliveryInputObservation) => Effect.Effect<void>) | undefined
+>("polaris/daemon/constellation/DeliveryInputObserved", { defaultValue: () => undefined }) {}
+
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
   const observed = yield* DeliveryObserved;
+  const observedInput = yield* DeliveryInputObserved;
   const owner = yield* ConstellationOwner;
   const remote = yield* ConstellationRemoteDelivery;
   const liveness = yield* ConstellationLiveness;
@@ -156,6 +170,17 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const retireInput = (key: string, input: PendingInput) =>
+    Effect.sync(() => {
+      inputs.delete(key);
+    }).pipe(
+      Effect.andThen(
+        () =>
+          observedInput?.({ phase: "retired", inputId: input.id, sessionId: input.sessionId }) ??
+          Effect.void
+      )
+    );
+
   const sendInputs = Effect.fnUntraced(function* (id: ConstellationId) {
     const model = yield* store.model;
     const record = model.constellations.get(id);
@@ -180,17 +205,32 @@ const make = Effect.gen(function* () {
           continue;
         }
 
-        yield* deliverLocalInput(id, input).pipe(
+        yield* deliverLocalInput(
+          id,
+          input,
+          true,
+          (turnId) =>
+            observedInput?.({
+              phase: "waiting",
+              inputId: input.id,
+              sessionId: input.sessionId,
+              turnId,
+            }) ?? Effect.void
+        ).pipe(
           Effect.provide(dependencies),
           Effect.catchCause((cause) =>
             Effect.logError("Local Constellation input remains queued", cause)
           ),
-          Effect.ensuring(Effect.sync(() => inputs.delete(key))),
+          Effect.ensuring(retireInput(key, input)),
           Effect.forkIn(scope)
         );
         continue;
       }
 
+      yield* (
+        observedInput?.({ phase: "registered", inputId: input.id, sessionId: input.sessionId }) ??
+          Effect.void
+      );
       yield* remote
         .send({
           id: key,
@@ -211,7 +251,7 @@ const make = Effect.gen(function* () {
           Effect.catchCause((cause) =>
             Effect.logError("Remote Constellation input remains queued", cause)
           ),
-          Effect.ensuring(Effect.sync(() => inputs.delete(key))),
+          Effect.ensuring(retireInput(key, input)),
           Effect.forkIn(scope)
         );
     }

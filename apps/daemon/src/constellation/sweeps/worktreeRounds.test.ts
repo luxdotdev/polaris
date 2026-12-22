@@ -37,6 +37,7 @@ import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { acceptOf, claimOf } from "../loop/loop.testing.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { ONE, SR1, SR2, TWO, sweepingEvents } from "./testing.ts";
+import { confirmInGroupCommit } from "./worktreeGroupCommit.testing.ts";
 
 const one = draft(SR1, "w1", ONE);
 
@@ -795,21 +796,7 @@ test("a held confirmation blocks the fix but not the other details of a mixed up
 });
 
 test("a mutation sees a confirmation from the same group commit", () =>
-  run(
-    Effect.gen(function* () {
-      yield* openRound(2);
-
-      const [, refusal] = yield* Effect.all(
-        [finish(TWO, [v(1)]), fix(TWO, v(1)).pipe(Effect.flip)],
-        { concurrency: "unbounded" }
-      );
-
-      expect(refusal).toMatchObject({
-        code: "E-NOT-OPEN",
-        message: "V-1 is Fixed; recording a fix needs an Open Vulnerability",
-      });
-    })
-  ));
+  confirmInGroupCommit(openRound(2)));
 
 test("a Sweep keeps its observation without confirming a sibling's held fix", () =>
   run(

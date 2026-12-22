@@ -146,7 +146,7 @@ test("an oversized open context question does not hide a later escalation", asyn
 
 test("a Watch receipts only the bounded page of signals it renders", async () => {
   const w = world(":memory:", { canSteer: false });
-  const labels = Array.from({ length: 1_500 }, (_, index) => `Budget item ${index}:`);
+  const labels = Array.from({ length: 24 }, (_, index) => `Budget item ${index}:`);
 
   await w.run(
     Effect.gen(function* () {
@@ -154,7 +154,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
       const store = yield* EventStore;
       const target = MessageTarget.cases.Navigator.make({});
 
-      for (const label of labels) yield* message(lead, target, `${label}${'\n茶"'.repeat(72)}`);
+      for (const label of labels) yield* message(lead, target, `${label}${'\n茶"'.repeat(1_300)}`);
 
       const question = "Which delivery option should we use?";
       yield* (yield* Constellations).command(
@@ -216,6 +216,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
         yield* advance(2000);
       }
 
+      expect(watches(w).length).toBeGreaterThan(1);
       expect(received).toEqual(labels);
     })
   );

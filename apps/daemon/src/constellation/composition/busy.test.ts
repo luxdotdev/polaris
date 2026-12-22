@@ -25,6 +25,7 @@ import { prepareSession } from "./prepare.ts";
 import { startAttempt, startPendingAttempt } from "./workers.ts";
 
 import { sendBack } from "./sendback.testing.ts";
+import { awaitSessionWait, observeSessionWaits } from "./sessionWait.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 test("same-session busy SendBack commits now, skips setup, and delivers once at the boundary", async () => {
@@ -70,21 +71,23 @@ test("same-session busy SendBack commits now, skips setup, and delivers once at 
       const current = (yield* store.model).constellations.get(CID)!.graph;
       expect(current.attempts[0]!.state).toBe("rejected");
       expect(attempt.state).toBe("working");
-      const began = Latch.makeUnsafe(false);
+      const waiting = yield* observeSessionWaits(store, attempt.sessionId, "startup");
 
-      const startup = yield* Effect.andThen(Latch.open(began), startAttempt(current, attempt)).pipe(
+      const startup = yield* startAttempt(current, attempt).pipe(
+        Effect.provideService(EventStore, waiting.store),
         Effect.forkChild
       );
 
-      yield* began.await;
-      yield* Effect.yieldNow;
+      yield* awaitSessionWait(waiting.after(), startup);
       expect(w.turns).toHaveLength(0);
       expect(w.retired).toHaveLength(0);
       expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:start`))).toBe(false);
       yield* finish(attempt.sessionId);
       yield* Fiber.join(startup);
-      yield* startPendingAttempt(current, attempt);
+      expect(yield* startPendingAttempt(current, attempt)).toBe(false);
+      expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:start`))).toBe(true);
       expect(w.turns).toHaveLength(1);
+      expect(w.turns[0]!.id).toBe(TurnId.make(`${attempt.id}:start`));
       expect(w.turns[0]!.prompt).toContain("Review feedback from the user:\nFinish the cleanup");
       yield* recordSendbackTrace("busy-boundary");
     })

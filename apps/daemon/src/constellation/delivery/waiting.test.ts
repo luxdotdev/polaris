@@ -13,7 +13,17 @@ import { Constellations } from "../service.ts";
 import { WAIT_CEILING_MS, WAIT_GRACE_MS } from "../waiting.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { newTurn } from "./turns.ts";
-import { WORKER, finish, finishObserved, send, setup, signal, wait, world } from "./testing.ts";
+import {
+  awaitDelivery,
+  WORKER,
+  finish,
+  finishObserved,
+  send,
+  setup,
+  signal,
+  wait,
+  world,
+} from "./testing.ts";
 
 const dirs: Array<string> = [];
 
@@ -124,14 +134,17 @@ test("a Claude Code worker that ends its Turn on a background command is waiting
       yield* start("claude");
       yield* nudgedOnce(w, T0);
       // The nudge Turn starts a 9-minute script in the background and ends to wait on it.
-      yield* background([SCRIPT]);
-      yield* finish(WORKER, "completed", iso(T0 + 1000));
-      yield* (yield* ConstellationDelivery).flush();
+      const reported = yield* background([SCRIPT]);
+      yield* awaitDelivery(reported.sequence);
+      yield* finishObserved(WORKER, "completed", iso(T0 + 1000));
 
       for (const now of [T0 + 1000, T0 + 9 * 60_000]) {
         yield* TestClock.setTime(now);
         yield* (yield* ConstellationDelivery).flush();
-        expect(yield* stopped()).toEqual([]);
+        const { record } = yield* graph();
+        expect(
+          [...record.notifications.values()].filter((n) => Predicate.isTagged(n.item, "Stopped"))
+        ).toEqual([]);
         const { line, audit } = yield* seen(now);
         expect(line).toStartWith("Worker: waiting on a command");
         expect(line).toContain('("bench.sh")');
