@@ -18,7 +18,13 @@ const source = (sessions: ReadonlyArray<SetupSession>, hostId: string = STUDIO) 
 
 const setups = setupsOf([source(setupSessions)], CONSTELLATION, STUDIO);
 
-const facts = plainFacts({ setup: (taskId) => setups.get(taskId) ?? null });
+// The fixture's clock starts when it is first imported, which another file may have done long ago.
+const runningSince = Date.parse(setupSessions[0]?.worktreeSetup?.startedAt ?? "");
+
+const facts = plainFacts({
+  now: runningSince + 60_000,
+  setup: (taskId) => setups.get(taskId) ?? null,
+});
 
 const rowFor = (rows: ReadonlyArray<RailRow>, id: string) =>
   rows.find((r): r is TaskRow => r.kind === "task" && r.task.id === id);
@@ -65,7 +71,7 @@ describe("worktree setup", () => {
       worktreeSetup: setupRun("B7", "failed", 0, 1),
     };
 
-    const map = setupsOf([source([older, failed, archived, running])], CONSTELLATION, STUDIO);
+    const map = setupsOf([source([failed, older, archived, running])], CONSTELLATION, STUDIO);
 
     expect(map.get("B8")?.sessionId).toBe(failed.id);
     expect(map.get("B7")?.sessionId).toBe(running.id);

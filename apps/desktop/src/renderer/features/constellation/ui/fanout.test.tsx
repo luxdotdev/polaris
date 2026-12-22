@@ -128,7 +128,7 @@ const mount = (
   return { screen, bridge, key: uiKey(hostKey, sessionId) };
 };
 
-const settle = () => act(async () => await Bun.sleep(5));
+const settle = () => act(async () => {});
 
 /** The text of each Turn the composer started. */
 const turnPrompts = (bridge: FakeBridge) =>
