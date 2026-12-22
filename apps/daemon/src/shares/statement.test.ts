@@ -12,11 +12,17 @@ import {
   statementVerifier,
 } from "./statement.ts";
 
+const EPOCH = Date.UTC(2026, 0, 1);
+
+const now = () => EPOCH;
+
 let server: FakeIssuer;
 
 beforeAll(async () => {
-  server = await startFakeIssuer();
+  server = await startFakeIssuer({ now });
 });
+
+const verifierFor = () => statementVerifier({ fetch: server.fetch, now });
 
 afterAll(() => server.stop());
 
@@ -29,26 +35,24 @@ const reasonOf = (verifier: ReturnType<typeof statementVerifier>, issuer: string
   );
 
 test("a statement the pinned issuer signed names its person, its device and its expiry", async () => {
-  const verifier = statementVerifier({ fetch: server.fetch });
-  const before = Date.now();
+  const verifier = verifierFor();
 
   const statement = await Effect.runPromise(
     verifier.verify(server.issuer, await server.statement("p1", "device-key", { ttlS: 60 }))
   );
 
   expect(statement).toMatchObject({ personId: "p1", noiseKey: "device-key", login: "octocat" });
-  expect(statement.expiresAt).toBeGreaterThan(before + 58_000);
-  expect(statement.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000 + CLOCK_SKEW_MS);
+  expect(statement.expiresAt).toBe(EPOCH + 60_000 + CLOCK_SKEW_MS);
 });
 
 test("a statement never vouches for longer than a statement's lifetime", async () => {
-  const verifier = statementVerifier({ fetch: server.fetch });
+  const verifier = verifierFor();
 
   const statement = await Effect.runPromise(
     verifier.verify(server.issuer, await server.statement("p1", "k", { ttlS: 30 * 24 * 3600 }))
   );
 
-  expect(statement.expiresAt).toBeLessThanOrEqual(Date.now() + STATEMENT_LIFETIME_S * 1000);
+  expect(statement.expiresAt).toBe(EPOCH + STATEMENT_LIFETIME_S * 1000);
 });
 
 const refusals: ReadonlyArray<readonly [string, StatementOptions, string]> = [
@@ -67,7 +71,7 @@ test.each([
 ] satisfies ReadonlyArray<readonly [string, StatementOptions]>)(
   "a statement %s is accepted within the clock-skew allowance",
   async (_, options) => {
-    const verifier = statementVerifier({ fetch: server.fetch });
+    const verifier = verifierFor();
 
     expect(
       await reasonOf(verifier, server.issuer, await server.statement("p1", "k", options))
@@ -76,7 +80,7 @@ test.each([
 );
 
 test.each(refusals)("a statement %s is refused", async (_, options, reason) => {
-  const verifier = statementVerifier({ fetch: server.fetch });
+  const verifier = verifierFor();
 
   expect(await reasonOf(verifier, server.issuer, await server.statement("p1", "k", options))).toBe(
     reason
@@ -84,7 +88,7 @@ test.each(refusals)("a statement %s is refused", async (_, options, reason) => {
 });
 
 test("text that is no statement is refused as malformed", async () => {
-  const verifier = statementVerifier({ fetch: server.fetch });
+  const verifier = verifierFor();
 
   expect(await reasonOf(verifier, server.issuer, "not.a.statement")).toBe("malformed");
   expect(await reasonOf(verifier, server.issuer, "")).toBe("malformed");
@@ -104,6 +108,7 @@ test("keys are never fetched from an issuer without TLS", async () => {
   let asked = 0;
 
   const verifier = statementVerifier({
+    now,
     fetch: (input, init) => {
       asked++;
 
@@ -269,7 +274,7 @@ const streamed = (body: string, chunk = 4096) => {
 test("a JWKS past the byte limit is not read to its end, and vouches for nobody", async () => {
   const jwks = await (await server.fetch(`${server.issuer}/api/auth/jwks`)).text();
   const padded = streamed(`${jwks}${" ".repeat(1024 * 1024)}`);
-  const verifier = statementVerifier({ fetch: padded.fetch });
+  const verifier = statementVerifier({ fetch: padded.fetch, now });
 
   expect(await reasonOf(verifier, server.issuer, await server.statement("p1", "k"))).toBe(
     "issuer-unreachable"
@@ -279,6 +284,7 @@ test("a JWKS past the byte limit is not read to its end, and vouches for nobody"
 
 test("a JWKS that arrives from another origin vouches for nobody", async () => {
   const verifier = statementVerifier({
+    now,
     fetch: async (input, init) => {
       const response = await server.fetch(input, init);
       Object.defineProperty(response, "url", { value: "https://evil.test/api/auth/jwks" });
