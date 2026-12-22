@@ -7,7 +7,7 @@ import {
   LoopReading,
 } from "./constellation/domain.ts";
 import { Actor } from "./extensions.ts";
-import { SessionId, SweepId, VulnerabilityId } from "./ids.ts";
+import { SessionId, SweepId, VulnerabilityId, WorktreeId } from "./ids.ts";
 import { leadDismissalsOf, leadDismissedReading } from "./leadDismissals.ts";
 import {
   DismissalProposal,
@@ -16,12 +16,13 @@ import {
   Dismissal,
   ImportedDismissal,
   LeadDismissalRecord,
+  ReadVulnerability,
   ReopenVulnerability,
   Vulnerability,
   VulnerabilityFeedItem,
   VulnerabilityFix,
 } from "./vulnerabilities.ts";
-import { LeadActor, LeadDismissal } from "./vulnerabilityBooks.ts";
+import { LeadActor, LeadDismissal, VulnerabilityBookKey } from "./vulnerabilityBooks.ts";
 
 /** JSON as an older or foreign peer wrote it. */
 const raw = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
@@ -140,6 +141,33 @@ test("records, fixes, proposals and requests from before ADR 0146 decode without
     undefined,
     undefined,
   ]);
+});
+
+test("a read that gave a checkout answers the record with where it lives", () => {
+  const read = Schema.decodeUnknownSync(ReadVulnerability.successSchema);
+
+  const answer = read({
+    ...OLD_RECORD,
+    placement: {
+      vulnerabilityId: "V-1",
+      home: raw(
+        '{"_tag":"Worktree","worktreeId":"/repo.worktrees/fix-login","generation":41,"identity":"1:2:3"}'
+      ),
+      alsoIn: [raw('{"_tag":"Workspace"}')],
+    },
+  });
+
+  expect(answer.placement?.home).toEqual(
+    VulnerabilityBookKey.cases.Worktree.make({
+      worktreeId: WorktreeId.make("/repo.worktrees/fix-login"),
+      generation: 41,
+      identity: "1:2:3",
+    })
+  );
+
+  expect(answer.placement?.alsoIn).toEqual([VulnerabilityBookKey.cases.Workspace.make({})]);
+  // Without a checkout the answer is the record alone, as before.
+  expect(read(OLD_RECORD).placement).toBeUndefined();
 });
 
 test("an imported dismissal is shown as the import's, not the Lead's or the user's alone", () => {

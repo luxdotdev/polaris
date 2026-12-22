@@ -6,6 +6,8 @@ import { HostId, SessionId } from "../ids.ts";
 import { DaemonRpcDefinitions, DaemonRpcs } from "../rpc.ts";
 import { ConstellationCommand } from "./commands.ts";
 import {
+  AttemptState,
+  TaskState,
   AttemptId,
   CheckReceipt,
   Claim,
@@ -47,6 +49,22 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DomainEvent))
 const decodeTurn = Schema.decodeUnknownSync(Schema.fromJsonString(Turn));
 
 describe("Constellation contract", () => {
+  test("retired states are rejected at protocol and event boundaries", () => {
+    expect(() => Schema.decodeUnknownSync(TaskState)("future")).toThrow();
+    expect(() => Schema.decodeUnknownSync(TaskState)("settled_unverified")).toThrow();
+    expect(() => Schema.decodeUnknownSync(AttemptState)("settled_unverified")).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(ConstellationEvent.cases.AttemptSettled)({
+        constellationId: "c",
+        revision: 1,
+        attemptId: "a",
+        attemptRevision: 1,
+        outcome: "settled_unverified",
+        reason: "No Claim",
+      })
+    ).toThrow();
+  });
+
   test("the subgroup is mounted under DaemonRpcs with no role supplied by the caller", () => {
     for (const [tag, rpc] of ConstellationRpcs.requests) {
       expect(DaemonRpcDefinitions.requests.get(tag)).toBe(rpc);
@@ -165,6 +183,18 @@ describe("Constellation contract", () => {
     expect(sent(`,"by":"lead"`)).toMatchObject({ by: "lead" });
     expect(sent(`,"by":"navigator"`)).toMatchObject({ by: "navigator" });
     expect(() => sent(`,"by":"worker"`)).toThrow();
+  });
+
+  test("the Navigator's events survive the persisted codec", () => {
+    const graph = { constellationId: ConstellationId.make("c"), revision: 3 };
+
+    expect(() =>
+      Schema.decodeUnknownSync(ConstellationEvent.cases.NavigatorReleased)({
+        ...graph,
+        sessionId: "navigator",
+        reason: "handover",
+      })
+    ).toThrow();
   });
 
   test("a question's routing round-trips, and logs and snapshots older than it decode as unrouted", () => {

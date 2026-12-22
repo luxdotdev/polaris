@@ -1,4 +1,4 @@
-/** Computer use on the wire: what older logs still decode as, caps, and access rules. */
+/** Computer use on the wire: what survives JSON, what older logs still decode as, and the caps. */
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { CapabilityList } from "./capabilities.ts";
@@ -9,6 +9,9 @@ import {
   AppRef,
   AppWindow,
   ComputerUseCall,
+  ComputerUseSetup,
+  ComputerUseState,
+  ComputerUseStatus,
   DesktopApp,
   PREVIEW_MAX_EDGE_PX,
   PREVIEW_MAX_FRAME_BYTES,
@@ -92,6 +95,22 @@ describe("computer use on the wire", () => {
     });
 
     expect(overJson(TurnItem, linked)).toEqual(linked);
+  });
+
+  test("a macOS status off the wire reports each permission on its own", () => {
+    const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(ComputerUseStatus))(
+      `{"state":{"_tag":"NeedsSetup","setup":{"_tag":"MacPermissions","accessibility":false,` +
+        `"screenRecording":true}},"checkedAt":"${at}"}`
+    );
+
+    expect(decoded.state).toEqual(
+      ComputerUseState.cases.NeedsSetup.make({
+        setup: ComputerUseSetup.cases.MacPermissions.make({
+          accessibility: false,
+          screenRecording: true,
+        }),
+      })
+    );
   });
 });
 

@@ -14,6 +14,19 @@ const sample = {
 };
 
 describe("HostStatsItem", () => {
+  test("a History off the wire decodes with byte counts above 2^32 and a Windows sample", () => {
+    const windows = { ...sample, cpuPercent: null, loadAverage: null, disk: null };
+
+    const item = decode(
+      `{"_tag":"History","cores":4,"intervalMs":2000,"samples":${JSON.stringify([sample, windows])}}`
+    );
+
+    expect(HostStatsItem.guards.History(item) && item.samples.map((s) => s.loadAverage)).toEqual([
+      [1.5, 1.25, 0.75],
+      null,
+    ]);
+  });
+
   test("rejects a CPU share above 100", () => {
     expect(() =>
       decode(`{"_tag":"Sample","sample":${JSON.stringify({ ...sample, cpuPercent: 101 })}}`)

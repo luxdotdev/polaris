@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { Option } from "effect";
-import { decodeLinkRequest, encodeLinkRequest } from "../../linkedDevices.ts";
+import {
+  decodeLinkRequest,
+  decodeLinkString,
+  encodeLinkRequest,
+  encodeLinkString,
+} from "../../linkedDevices.ts";
+import { HostId } from "../../ids.ts";
 import { relayAddress } from "../wire.ts";
 import { acceptHandshake, generateStaticKeyPair, RelayInitiator } from "./channel.ts";
 import { generateRelayIdentity } from "./identity.ts";
@@ -49,4 +55,21 @@ test("the link request travels inside the handshake init, readable only by the h
 
   expect(Option.getOrThrow(decodeLinkRequest(received)).address).toBe(address);
   expect(new TextDecoder().decode(initiator.init)).not.toContain(address);
+});
+
+test("a link string round-trips and other text is not one", async () => {
+  const payload = {
+    hostId: HostId.make("h1"),
+    hostName: "studio",
+    relayUrl: "wss://relay.example/v1",
+    hostAddress: await relayAddress(generateRelayIdentity().publicKey),
+    hostNoiseKey: "B".repeat(43),
+    secret: "C".repeat(43),
+    expiresAt: "2026-10-27T00:00:00.000Z",
+  };
+
+  expect(Option.getOrThrow(decodeLinkString(` ${encodeLinkString(payload)}\n`)).link).toEqual(
+    payload
+  );
+  expect(Option.isNone(decodeLinkString("polaris-pair:v1:abc"))).toBe(true);
 });

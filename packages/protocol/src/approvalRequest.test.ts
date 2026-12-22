@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { ApprovalRequest } from "./domain.ts";
 
+const Json = Schema.fromJsonString(ApprovalRequest);
+
 const wire = {
   id: "request-1",
   sessionId: "session-1",
@@ -13,8 +15,27 @@ const wire = {
   openedAt: "2026-11-09T00:00:00.000Z",
 };
 
+test("a Subagent's request names it on the wire", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({ ...wire, subagentId: "toolu_1" });
+  const back = Schema.decodeUnknownSync(Json)(Schema.encodeSync(Json)(request));
+
+  expect(String(back.subagentId)).toBe("toolu_1");
+});
+
 test("a request from a Daemon before ENG-547 reads as the Turn's own", () => {
   expect(Schema.decodeUnknownSync(ApprovalRequest)(wire).subagentId).toBeNull();
+});
+
+test("a Secret Request names the call that asked on the wire (ENG-1141)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...wire,
+    kind: "secret",
+    callId: "toolu_secret",
+  });
+
+  const back = Schema.decodeUnknownSync(Json)(Schema.encodeSync(Json)(request));
+
+  expect(back.callId).toBe("toolu_secret");
 });
 
 test("a request from a Daemon before ENG-1141 names no call", () => {

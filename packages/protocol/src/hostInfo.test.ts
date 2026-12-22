@@ -63,6 +63,20 @@ describe("HostInfo.platform on the wire", () => {
 describe("HostInfo fields an older Client doesn't know", () => {
   const stop = { reason: "upgrade", fromVersion: "0.2.0-dev.1", at: "2026-10-16T00:00:00Z" };
 
+  test.each([
+    ["libc", { libc: "glibc" }],
+    ["previousStop", { previousStop: stop }],
+  ])("an older Client decodes a new Daemon's HostInfo and ignores %s", (_, added) => {
+    const encoded = Schema.encodeSync(HostInfo)(
+      Schema.decodeUnknownSync(HostInfo)({ ...base, ...added })
+    );
+
+    expect(Schema.decodeUnknownSync(OlderHostInfo)(encoded)).toMatchObject({
+      platform: "linux-arm64",
+      daemonVersion: "0.1.0",
+    });
+  });
+
   test("this Client decodes a stop reason newer than itself", () => {
     const info = Schema.decodeUnknownSync(HostInfo)({
       ...base,

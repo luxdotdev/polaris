@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { TurnId } from "../ids.ts";
+import { AttemptId, TaskId, TaskProjection } from "./domain.ts";
 import { WorkerActivity, WorkerLiveness } from "./liveness.ts";
 
 const liveness = new WorkerLiveness({
@@ -13,6 +14,24 @@ const liveness = new WorkerLiveness({
   lastOutputAt: 1_759_360_001_000,
   contextPercent: 85,
   queuedInput: 2,
+});
+
+const projection = new TaskProjection({
+  taskId: TaskId.make("A1"),
+  state: "working",
+  latestAttemptId: AttemptId.make("attempt:1"),
+  blockedBy: [],
+  gatePromoted: false,
+  stale: false,
+  branchFetched: true,
+  liveness,
+});
+
+test("a projection always carries liveness: null when nothing was observed", () => {
+  const { liveness: _liveness, ...rest } = Schema.encodeSync(TaskProjection)(projection);
+
+  expect(() => Schema.decodeUnknownSync(TaskProjection)(rest)).toThrow();
+  expect(Schema.decodeUnknownSync(TaskProjection)({ ...rest, liveness: null }).liveness).toBeNull();
 });
 
 test("unknown context/output remain null and invalid observed counters are rejected", () => {
