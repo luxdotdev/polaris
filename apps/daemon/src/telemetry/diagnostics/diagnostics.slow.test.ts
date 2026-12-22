@@ -809,11 +809,15 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
           const observation = yield* Effect.promise(() => observed.promise);
 
           expect(fake.uploadedBlobs).toHaveLength(1);
+
+          const profileId = fake.profileReqs[0]?.profileId;
+
+          if (profileId === undefined) throw new Error("Missing profile upload request");
           expect(observation).toEqual({
             observedMs: 8000,
-            result: { status: "uploaded", profileId: fake.profileReqs[0]?.profileId },
+            result: { status: "uploaded", profileId },
           });
-          expect(readFileSync(profilePath, "utf8")).toContain(fake.profileReqs[0]!.profileId);
+          expect(readFileSync(profilePath, "utf8")).toContain(profileId);
           expect(fake.uploadedBlobs[0]?.gunzippedText).not.toContain("profile-must-not-leak");
           expect(fake.uploadedBlobs[0]?.gunzippedText).toContain("(external)");
           expect(fake.reports).toHaveLength(0);
