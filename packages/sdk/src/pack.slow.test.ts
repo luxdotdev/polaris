@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
 import { launchDaemon, type TestDaemon } from "./daemon.testing.ts";
@@ -27,32 +28,41 @@ let out: string;
 
 let daemon: TestDaemon;
 
-const run = (argv: ReadonlyArray<string>, cwd: string, env: Record<string, string> = {}) => {
-  const result = Bun.spawnSync([...argv], {
+const run = async (argv: ReadonlyArray<string>, cwd: string, env: Record<string, string> = {}) => {
+  const child = Bun.spawn([...argv], {
     cwd,
     env: { ...process.env, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
 
-  return {
-    exitCode: result.exitCode,
-    output: `${result.stdout.toString()}${result.stderr.toString()}`,
-  };
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+
+  return { exitCode, output: `${stdout}${stderr}` };
 };
 
 beforeAll(async () => {
   out = mkdtempSync(join(SDK, ".pack-test-"));
-  const packed = run(["bun", "scripts/build.ts", "--pack", "--out", out], SDK);
+  const packed = await run([process.execPath, "scripts/build.ts", "--pack", "--out", out], SDK);
 
   if (packed.exitCode !== 0) throw new Error(packed.output);
   const tarball = packed.output.trim().split("\n").at(-1) ?? "";
 
-  project = mkdtempSync("/tmp/pl-sdk-consumer-");
+  project = mkdtempSync(join(tmpdir(), "pl-sdk-consumer-"));
   const installed = join(project, "node_modules", "@doellsoftware", "polaris-sdk");
 
   mkdirSync(installed, { recursive: true });
-  run(["tar", "xzf", tarball, "-C", installed, "--strip-components=1"], project);
+
+  const extracted = await run(
+    ["tar", "xzf", tarball, "-C", installed, "--strip-components=1"],
+    project
+  );
+
+  if (extracted.exitCode !== 0) throw new Error(extracted.output);
   // `effect` is the only dependency; link the repo's copy instead of downloading it.
   const effect = dirname(require.resolve("effect/package.json", { paths: [SDK] }));
 
@@ -62,9 +72,11 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  await daemon.stop();
-  rmSync(project, { recursive: true, force: true });
-  rmSync(out, { recursive: true, force: true });
+  await daemon?.stop();
+
+  if (project) rmSync(project, { recursive: true, force: true });
+
+  if (out) rmSync(out, { recursive: true, force: true });
 });
 
 test("the manifest depends on effect alone, and on no workspace package", () => {
@@ -112,7 +124,7 @@ await polaris.close();
 `
   );
 
-  const result = run(["node", "read.mjs"], project, {
+  const result = await run(["node", "read.mjs"], project, {
     PAIRING: pairing,
     POLARIS_HOME: daemon.home,
   });
@@ -140,14 +152,19 @@ await local.connect(local.hosts[0].hostId).catch((error) => console.log(error._t
 await local.close();
 `
   );
-  const result = run(["bun", "browser.mjs"], project, { GATEWAY: gateway, LOCAL: local });
 
+  const result = await run([process.execPath, "browser.mjs"], project, {
+    GATEWAY: gateway,
+    LOCAL: local,
+  });
+
+  expect(result.exitCode).toBe(0);
   expect(result.output.trim().split("\n")).toEqual(['{"connected":true}', "HostUnreachable"]);
 }, 60_000);
 
 test.each(["NodeNext", "Bundler"] as const)(
   "a %s consumer typechecks with the domain types intact",
-  (resolution) => {
+  async (resolution) => {
     writeFileSync(
       join(project, "consumer.ts"),
       `import { createPolaris, NotGranted, type HostView, type SessionView } from "@doellsoftware/polaris-sdk";
@@ -191,8 +208,8 @@ export const main = async (pairing: string) => {
       })
     );
 
-    const result = run(
-      ["bun", join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", "."],
+    const result = await run(
+      [process.execPath, join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", "."],
       project
     );
 

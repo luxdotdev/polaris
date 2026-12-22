@@ -3,7 +3,7 @@
  * throwaway POLARIS_HOME and the scripted bench Harness, plus a token-less
  * Client (as the Desktop App) that pairs Extensions and registers Workspaces.
  */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { localEndpoint } from "@polaris/protocol/endpoint";
@@ -19,8 +19,12 @@ import {
   Sequence,
   SessionId,
 } from "@polaris/protocol";
-import { Effect, Exit, Match, Option, Predicate, Redacted, Scope, Stream } from "effect";
+import { Effect, Exit, Match, Option, Predicate, Redacted, Schema, Scope, Stream } from "effect";
 import { encodePairing } from "./pairing.ts";
+
+const GatewayRecord = Schema.Struct({
+  port: Schema.Number,
+});
 
 const DAEMON_MAIN = resolve(import.meta.dir, "..", "..", "..", "apps", "daemon", "src", "main.ts");
 
@@ -65,18 +69,8 @@ const identity = {
   userKey: Redacted.make(TEST_USER_KEY),
 };
 
-/** A port nothing listens on now, so a restarted Daemon's gateway keeps its URL. */
-const freePort = () => {
-  const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
-  const port = probe.port;
-
-  void probe.stop(true);
-
-  return port ?? 0;
-};
-
 const spawnDaemon = (home: string, gatewayPort: number, main: string) =>
-  Bun.spawn(["bun", main, "serve", "--foreground"], {
+  Bun.spawn([process.execPath, main, "serve", "--foreground"], {
     env: {
       ...process.env,
       POLARIS_HOME: home,
@@ -104,10 +98,10 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
   const main = options.main ?? DAEMON_MAIN;
   // Windows listens on a named pipe, not daemon.sock.
   const home = mkdtempSync(join(TEMP, "pl-sdk-"));
+  const repos: Array<string> = [];
   const socketPath = localEndpoint(home);
-  const gatewayPort = freePort();
-  const gatewayUrl = `ws://127.0.0.1:${gatewayPort}/polaris/rpc`;
-  let child = spawnDaemon(home, gatewayPort, main);
+  const gatewayRecordPath = join(home, "gateway.json");
+  let child = spawnDaemon(home, 0, main);
   const scope = Effect.runSync(Scope.make());
 
   const connectAdmin = Effect.gen(function* () {
@@ -129,20 +123,25 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
     }
   };
 
-  // The Daemon opens its socket first and writes this record once its gateway is bound.
-  const gatewayListening = async () => {
+  // The Daemon opens its socket first and writes gateway.json once its gateway is bound.
+  const gatewayListening = async (): Promise<number> => {
     const deadline = Date.now() + 30_000;
 
-    while (!existsSync(join(home, "gateway.json"))) {
-      if (Date.now() > deadline) throw new Error(`the Daemon at ${home} never bound ${gatewayUrl}`);
+    while (!existsSync(gatewayRecordPath)) {
+      if (Date.now() > deadline) throw new Error(`the Daemon at ${home} never bound its gateway`);
       await Bun.sleep(20);
     }
+
+    return Schema.decodeUnknownSync(Schema.fromJsonString(GatewayRecord))(
+      readFileSync(gatewayRecordPath, "utf8")
+    ).port;
   };
 
   let admin = await connectWithRetry(scope);
   let adminScope = scope;
 
-  await gatewayListening();
+  const gatewayPort = await gatewayListening();
+  const gatewayUrl = `ws://127.0.0.1:${gatewayPort}/polaris/rpc`;
 
   const run = <A, E>(effect: (client: typeof admin.client) => Effect.Effect<A, E>) =>
     Effect.runPromise(effect(admin.client));
@@ -177,7 +176,13 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
     },
     registerWorkspace: async () => {
       const repo = mkdtempSync(join(TEMP, "pl-sdk-repo-"));
-      const git = (...args: Array<string>) => Bun.spawnSync(["git", ...args], { cwd: repo });
+      repos.push(repo);
+
+      const git = (...args: Array<string>) =>
+        Bun.spawnSync(["git", ...args], {
+          cwd: repo,
+          env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+        });
 
       git("init", "-q");
       git("config", "user.email", "sdk@example.com");
@@ -252,6 +257,7 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
       await Effect.runPromise(Scope.close(adminScope, Exit.void));
       child.kill("SIGTERM");
       await child.exited;
+      rmSync(gatewayRecordPath, { force: true });
       child = spawnDaemon(home, gatewayPort, main);
       adminScope = Effect.runSync(Scope.make());
       admin = await connectWithRetry(adminScope);
@@ -262,8 +268,11 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
       child.kill("SIGTERM");
       await child.exited;
 
-      if (process.env.POLARIS_SDK_KEEP_HOME === undefined)
+      if (process.env.POLARIS_SDK_KEEP_HOME === undefined) {
         rmSync(home, { recursive: true, force: true });
+
+        for (const repo of repos) rmSync(repo, { recursive: true, force: true });
+      }
     },
   };
 };

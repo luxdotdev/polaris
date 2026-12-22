@@ -163,7 +163,7 @@ test.each(["idle", "disconnecting", "reconnecting"] as const)(
 
         if (mode !== "idle")
           expect(yield* Fiber.join(first)).toEqual([...firstItems, replayedEvent, sync(3)]);
-      }).pipe(Effect.scoped, Effect.timeout("1 second"))
+      }).pipe(Effect.scoped)
     );
   }
 );

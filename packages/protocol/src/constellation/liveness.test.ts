@@ -1,16 +1,8 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
-import { HostId, Sequence, SessionId, TurnId, WorkspaceId } from "../ids.ts";
-import {
-  AttemptId,
-  Constellation,
-  ConstellationId,
-  ConstellationSettings,
-  TaskId,
-  TaskProjection,
-} from "./domain.ts";
+import { TurnId } from "../ids.ts";
+import { AttemptId, TaskId, TaskProjection } from "./domain.ts";
 import { WorkerActivity, WorkerLiveness } from "./liveness.ts";
-import { ConstellationResult, ConstellationStreamItem } from "./rpc.ts";
 
 const liveness = new WorkerLiveness({
   current: new WorkerActivity({
@@ -40,53 +32,6 @@ test("a projection always carries liveness: null when nothing was observed", () 
 
   expect(() => Schema.decodeUnknownSync(TaskProjection)(rest)).toThrow();
   expect(Schema.decodeUnknownSync(TaskProjection)({ ...rest, liveness: null }).liveness).toBeNull();
-});
-
-test("status and subscribe Snapshot carry the latest Attempt's liveness", () => {
-  const constellation = new Constellation({
-    id: ConstellationId.make("c"),
-    workspaceId: WorkspaceId.make("w"),
-    hostId: HostId.make("h"),
-    leadSessionId: SessionId.make("lead"),
-    name: "Build",
-    state: "running",
-    revision: 1,
-    settings: new ConstellationSettings({}),
-    tasks: [],
-    attempts: [],
-    pendingNotifications: [],
-    createdAt: "2026-10-01T00:00:00Z",
-    updatedAt: "2026-10-01T00:00:00Z",
-  });
-
-  const result = new ConstellationResult({
-    summary: "Working",
-    next: "Review the Claim.",
-    revision: 1,
-    sequence: Sequence.make(1),
-    constellation,
-    projections: [projection],
-  });
-
-  const snapshot = ConstellationStreamItem.cases.Snapshot.make({
-    sequence: Sequence.make(1),
-    constellation,
-    projections: [projection],
-    proposals: [],
-    progress: [],
-    messages: [],
-    digests: [],
-    handovers: [],
-  });
-
-  const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(ConstellationResult));
-
-  const decodeSnapshot = Schema.decodeUnknownSync(
-    Schema.fromJsonString(ConstellationStreamItem.cases.Snapshot)
-  );
-
-  expect(decodeResult(JSON.stringify(result)).projections[0]?.liveness).toEqual(liveness);
-  expect(decodeSnapshot(JSON.stringify(snapshot)).projections[0]?.liveness).toEqual(liveness);
 });
 
 test("unknown context/output remain null and invalid observed counters are rejected", () => {

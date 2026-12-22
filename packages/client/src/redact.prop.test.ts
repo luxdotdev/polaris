@@ -1,7 +1,9 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { redactText } from "./redact.ts";
+
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x2eda_0001n };
 
 // A generated secret cannot also be the next unquoted key=value pair.
 const secret = gen
@@ -64,6 +66,7 @@ const render = (ctx: string, k: string, s: string, sp: string, q: string): strin
 
 propTest(
   "redactText removes the secret in every context",
+  prOptions,
   property(contexts, key, secret, sep, quote, filler, filler, (ctx, k, s, sp, q, pre, post) => {
     const v = ctx.startsWith("url") ? encodeURIComponent(s) : s;
     const out = redactText(`${pre}${render(ctx, k, v, sp, q)}${post}`);
@@ -75,6 +78,7 @@ propTest(
 
 propTest(
   "redactText is idempotent",
+  prOptions,
   property(contexts, key, secret, sep, quote, filler, filler, (ctx, k, s, sp, q, pre, post) => {
     const once = redactText(`${pre}${render(ctx, k, s, sp, q)}${post}`);
     expect(redactText(once), "idempotent").toBe(once);
@@ -83,6 +87,7 @@ propTest(
 
 propTest(
   "redactText removes credentials without changing adjacent text",
+  prOptions,
   property(
     secret.map((value) => `password=${value},page=2`),
     gen.constant<string>("password=[redacted],page=2"),
@@ -127,6 +132,7 @@ propTest(
 
 propTest(
   "redactText leaves harmless text unchanged",
+  prOptions,
   property(
     gen
       .int({ min: 0, max: 100_000 })
@@ -243,6 +249,7 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
 
 propTest(
   "redactText removes every S1 round-1 proof in any surrounding text",
+  prOptions,
   property(gen.constantFrom(...proofs), filler, filler, ([id, input, secrets], pre, post) => {
     const once = redactText(`${pre}${input}${post}`);
 
@@ -251,41 +258,38 @@ propTest(
   })
 );
 
-propTest(
-  "redactText keeps the text around a proof's credential",
-  property(
-    gen.constantFrom<readonly [string, string]>(
-      ["Cookie: a=b; sid=S3cr3t", "Cookie: [redacted]"],
-      ["Authorization=Digest username=admin, response=x1", "Authorization=Digest [redacted]"],
-      [
-        '{"body":"{\\"password\\":\\"hunter2\\",\\"user\\":\\"bob\\"}"}',
-        '{"body":"{\\"password\\":[redacted],\\"user\\":\\"bob\\"}"}',
-      ],
-      [
-        "https://h/cb#access_token=ya29.x&token_type=bearer",
-        "https://h/cb#access_token=[redacted]&token_type=bearer",
-      ],
-      [
-        "jdbc:sqlserver://db:1433;user=sa;password=S1!",
-        "jdbc:sqlserver://db:1433;user=sa;password=[redacted]",
-      ],
-      ["password:\n  S3cr3t\nnext: 1", "password:\n  [redacted]\nnext: 1"],
-      ["mysql -u root -phunter2 db", "mysql -u root -p[redacted] db"],
-      ["SET PASSWORD FOR user = 'x1';", "SET PASSWORD FOR user = [redacted];"],
-      ["password=[redacted]ActualSecret", "password=[redacted]"],
-      [
-        '-H "Authorization: Bearer abc" https://x/y --data ok',
-        '-H "Authorization: Bearer [redacted]" https://x/y --data ok',
-      ],
-      ["postgres://admin:p#ss/w0rd@db.example.com/app", "postgres://[redacted]@db.example.com/app"]
-    ),
-    ([input, expected]) => expect(redactText(input)).toBe(expected)
-  )
-);
+test.each<readonly [string, string]>([
+  ["Cookie: a=b; sid=S3cr3t", "Cookie: [redacted]"],
+  ["Authorization=Digest username=admin, response=x1", "Authorization=Digest [redacted]"],
+  [
+    '{"body":"{\\"password\\":\\"hunter2\\",\\"user\\":\\"bob\\"}"}',
+    '{"body":"{\\"password\\":[redacted],\\"user\\":\\"bob\\"}"}',
+  ],
+  [
+    "https://h/cb#access_token=ya29.x&token_type=bearer",
+    "https://h/cb#access_token=[redacted]&token_type=bearer",
+  ],
+  [
+    "jdbc:sqlserver://db:1433;user=sa;password=S1!",
+    "jdbc:sqlserver://db:1433;user=sa;password=[redacted]",
+  ],
+  ["password:\n  S3cr3t\nnext: 1", "password:\n  [redacted]\nnext: 1"],
+  ["mysql -u root -phunter2 db", "mysql -u root -p[redacted] db"],
+  ["SET PASSWORD FOR user = 'x1';", "SET PASSWORD FOR user = [redacted];"],
+  ["password=[redacted]ActualSecret", "password=[redacted]"],
+  [
+    '-H "Authorization: Bearer abc" https://x/y --data ok',
+    '-H "Authorization: Bearer [redacted]" https://x/y --data ok',
+  ],
+  ["postgres://admin:p#ss/w0rd@db.example.com/app", "postgres://[redacted]@db.example.com/app"],
+])("redactText keeps the text around a proof's credential (%#)", (input, expected) => {
+  expect(redactText(input)).toBe(expected);
+});
 
 // V-212, V-213 and V-219: ordinary trace text that names no credential stays as written.
 propTest(
   "redactText leaves harmless words, counts and locations unchanged",
+  prOptions,
   property(
     gen.constantFrom(
       "a basic example of the bearer pattern",

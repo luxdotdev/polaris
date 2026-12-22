@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { complete } from "./complete.ts";
 import type { FigSubcommand } from "./figTypes.ts";
+import { createGuardedRunGenerator } from "./generators.ts";
 import { createSpecRegistry } from "./registry.ts";
 import type { GeneratorRequest, GeneratorResult, QuoteKind } from "./types.ts";
 
@@ -342,6 +343,8 @@ describe("generators and templates", () => {
     let inFlight = 0;
     let maxInFlight = 0;
     let rejectedByCap = 0;
+    let waveReleased = false;
+    const held: Array<() => void> = [];
 
     const results = await complete("git checkout ", 13, {
       cwd: "/workspace",
@@ -356,7 +359,23 @@ describe("generators and templates", () => {
           throw new Error("Too many generators are running");
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        // Hold the initial wave across a microtask so any 3rd unblocked generator would overlap too.
+        if (!waveReleased) {
+          const release = new Promise<void>((resolve) => {
+            held.push(resolve);
+          });
+
+          if (held.length === 2) {
+            queueMicrotask(() => {
+              waveReleased = true;
+
+              while (held.length > 0) held.shift()?.();
+            });
+          }
+
+          await release;
+        }
+
         inFlight -= 1;
 
         const cmd = Array.isArray(request.script) ? request.script.join(" ") : request.script;
@@ -369,7 +388,7 @@ describe("generators and templates", () => {
       },
     });
 
-    expect(maxInFlight).toBeLessThanOrEqual(2);
+    expect(maxInFlight).toBe(2);
     expect(rejectedByCap).toBe(0);
 
     const names = results.map((s) => s.name);
@@ -380,6 +399,24 @@ describe("generators and templates", () => {
 
     // Transient 'too many' rejections from external load are retried until they succeed.
     let attempts = 0;
+    const delays: Array<number> = [];
+
+    const guarded = createGuardedRunGenerator(
+      async () => {
+        attempts += 1;
+
+        if (attempts <= 2) throw new Error("Too many generators are running");
+
+        return okResult("recovered-item\n");
+      },
+      undefined,
+      undefined,
+      async (ms) => {
+        delays.push(ms);
+
+        return true;
+      }
+    );
 
     const retrySpec: FigSubcommand = {
       name: "busy",
@@ -396,16 +433,11 @@ describe("generators and templates", () => {
     const retried = await complete("busy ", 5, {
       cwd: "/workspace",
       registry,
-      runGenerator: async () => {
-        attempts += 1;
-
-        if (attempts <= 2) throw new Error("Too many generators are running");
-
-        return okResult("recovered-item\n");
-      },
+      runGenerator: guarded,
     });
 
     expect(attempts).toBe(3);
+    expect(delays).toEqual([25, 50]);
     expect(retried.map((s) => s.name)).toEqual(["recovered-item"]);
   });
 
@@ -526,8 +558,14 @@ describe("generators and templates", () => {
       const script = roundTrips.map(({ argExpr }) => `printf '%s\\0' ${argExpr}`).join("\n");
       const expectedOutputs = roundTrips.map(({ expected }) => expected);
 
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" };
+
       for (const shellPath of shells) {
-        const proc = Bun.spawnSync([shellPath, "-c", script]);
+        const argv = shellPath.endsWith("zsh")
+          ? [shellPath, "-f", "-c", script]
+          : [shellPath, "--norc", "--noprofile", "-c", script];
+
+        const proc = Bun.spawnSync(argv, { env });
 
         expect(proc.exitCode).toBe(0);
         expect(existsSync(marker)).toBe(false);

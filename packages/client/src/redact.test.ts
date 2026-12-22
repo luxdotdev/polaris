@@ -3,7 +3,7 @@ import { redactText } from "./redact.ts";
 
 const megabyte = 1024 * 1024;
 
-// How long these take is checked in redact/linear.slow.test.ts.
+// PR hang guard is in redact/linearGuard.slow.test.ts; ratio checks are in redact/linear.nightly.test.ts.
 test.each([
   ["a long non-key", `token${"a".repeat(megabyte)}: `, `token${"a".repeat(megabyte)}: `],
   ["an unterminated quoted value", `password='${"a".repeat(megabyte)}`, "password=[redacted]"],

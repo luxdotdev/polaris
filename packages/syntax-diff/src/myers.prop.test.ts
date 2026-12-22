@@ -17,8 +17,11 @@ const lcs = (a: ReadonlyArray<number>, b: ReadonlyArray<number>): number => {
   return t[0]![0]!;
 };
 
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x51a7_d1ffn };
+
 propTest(
   "myers is a valid, minimal edit script",
+  prOptions,
   property(seq, seq, (a, b) => {
     const ops = myers(a.length, b.length, (i, j) => a[i] === b[j]);
     let ia = 0;
@@ -36,5 +39,8 @@ propTest(
     expect([ia, ib], "covers-both").toEqual([a.length, b.length]);
     const edits = ops.filter((o) => o.type !== "equal").length;
     expect(edits, "minimal").toBe(a.length + b.length - 2 * lcs(a, b));
-  })
+  }).example([
+    [0, 1, 2, 0, 1, 1, 0],
+    [2, 1, 0, 1, 0, 2],
+  ])
 );

@@ -33,6 +33,7 @@ import {
   type WireOptions,
 } from "@polaris/protocol";
 import {
+  Clock,
   Data,
   Deferred,
   Effect,
@@ -141,7 +142,7 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
   const decodeDefect = Schema.decodeUnknownSync(serialization.codecFor(Schema.Defect()));
   const lost = yield* Deferred.make<never, RpcClientError>();
   const pingInterval = options.pingIntervalMs ?? 15_000;
-  let lastHeard = Date.now();
+  let lastHeard = yield* Clock.currentTimeMillis;
   /** When the latest ping went out while a reply is due; null before the first. */
   let lastPinged: number | null = null;
   let wire!: Wire;
@@ -207,8 +208,8 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
         });
 
       const onJson = (text: string) =>
-        Effect.suspend(() => {
-          lastHeard = Date.now();
+        Effect.gen(function* () {
+          lastHeard = yield* Clock.currentTimeMillis;
           let responses: ReadonlyArray<FromServerEncoded>;
 
           try {
@@ -216,14 +217,14 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
             // trusted; RpcClient decodes each payload against its Rpc schema.
             responses = parser.decode(text) as ReadonlyArray<FromServerEncoded>;
           } catch (cause) {
-            return broadcast(
+            return yield* broadcast(
               ClientProtocolError({
                 error: lostError("error decoding a message from the Daemon", cause),
               })
             );
           }
 
-          return Effect.forEach(
+          return yield* Effect.forEach(
             responses,
             (response) => {
               if (isPong(response)) {
@@ -278,7 +279,7 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
 
           if (!due()) continue;
 
-          const now = Date.now();
+          const now = yield* Clock.currentTimeMillis;
           // A late wake of our own timer (a starved process, a sleeping Mac) isn't the
           // Daemon's silence: it's lost only once a ping has had an interval to be answered.
           const pingUnanswered = lastPinged !== null && now - lastPinged >= pingInterval;
@@ -300,8 +301,8 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
 
       return {
         send: (clientId, request) =>
-          Effect.suspend(() => {
-            if (currentError !== undefined) return Effect.fail(currentError);
+          Effect.gen(function* () {
+            if (currentError !== undefined) return yield* Effect.fail(currentError);
 
             if (Predicate.isTagged(request, "Request")) {
               requestClient.set(request.id, clientId);
@@ -311,7 +312,7 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
               if (!stream || keepAliveStreams) {
                 // The silence clock starts now, not at the last traffic of an idle link.
                 if (!due()) {
-                  lastHeard = Date.now();
+                  lastHeard = yield* Clock.currentTimeMillis;
                   lastPinged = null;
                 }
 
@@ -330,9 +331,9 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
                 : request
             );
 
-            if (!Predicate.isString(encoded)) return Effect.void;
+            if (!Predicate.isString(encoded)) return;
 
-            return wire
+            return yield* wire
               .sendJson(encoded)
               .pipe(Effect.mapError((error) => lostError(error.message, error)));
           }),

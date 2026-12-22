@@ -39,7 +39,7 @@ test("is deterministic", () => {
 test("the system tar extracts it, as a Host does", () => {
   const archive = join(dir, "a.tar.gz");
   writeFileSync(archive, packArchive(entries));
-  const result = Bun.spawnSync(["tar", "-xzf", archive, "-C", dir]);
+  const result = Bun.spawnSync(["tar", "-xzpf", archive, "-C", dir]);
 
   expect(result.exitCode).toBe(0);
   expect(readFileSync(join(dir, "polaris"))).toEqual(Buffer.from(entries[0]!.bytes));

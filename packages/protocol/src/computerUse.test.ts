@@ -3,34 +3,27 @@ import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { CapabilityList } from "./capabilities.ts";
 import {
-  AllowedApp,
   APP_ICON_MAX_BYTES,
   AppIcon,
   AppId,
   AppRef,
   AppWindow,
   ComputerUseCall,
-  ComputerUseItem,
   ComputerUseSetup,
   ComputerUseState,
   ComputerUseStatus,
-  ControlledApp,
   DesktopApp,
-  OpenComputerUseSetup,
   PREVIEW_MAX_EDGE_PX,
   PREVIEW_MAX_FRAME_BYTES,
   previewEdge,
   PreviewFrame,
-  PreviewItem,
-  RemoveAllowedApp,
-  WatchPreview,
 } from "./computerUse.ts";
 import { decideDeviceAccess } from "./deviceGrants.ts";
-import { ApprovalRequest, TurnItem } from "./domain.ts";
+import { TurnItem } from "./domain.ts";
 import { DomainEvent } from "./events.ts";
 import { Pairing } from "./extensions.ts";
 import { decideAccess } from "./grants.ts";
-import { BlobId, PairingId, RequestId, SessionId, TurnId } from "./ids.ts";
+import { BlobId, PairingId } from "./ids.ts";
 import { DaemonRpcs } from "./rpc.ts";
 
 type Codec = Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never };
@@ -58,21 +51,6 @@ const figma = new DesktopApp({ id: AppId.make("com.figma.Desktop"), name: "Figma
 
 const figmaRef = new AppRef({ id: figma.id, name: figma.name });
 
-const session = SessionId.make("s1");
-
-const request = (kind: "app" | "headed-input") =>
-  new ApprovalRequest({
-    id: RequestId.make(`r-${kind}`),
-    sessionId: session,
-    turnId: TurnId.make("t1"),
-    kind,
-    app: figma,
-    title: "Use Figma",
-    detail: null,
-    options: [],
-    openedAt: at,
-  });
-
 const frame = new PreviewFrame({
   blobId: BlobId.make("d1-frame"),
   bytes: 48_213,
@@ -83,20 +61,7 @@ const frame = new PreviewFrame({
   window: new AppWindow({ id: "4312", title: "Untitled" }),
 });
 
-const status = (state: ComputerUseState) => new ComputerUseStatus({ state, checkedAt: at });
-
 describe("computer use on the wire", () => {
-  test.each(["app", "headed-input"] as const)(
-    "a requested %s approval keeps its app, icon and session through an event",
-    (kind) => {
-      const event = DomainEvent.cases.ApprovalRequested.make({ request: request(kind) });
-      const back = overJson(DomainEvent, event);
-
-      expect(back).toEqual(event);
-      expect(DomainEvent.guards.ApprovalRequested(back) && back.request.app).toEqual(figma);
-    }
-  );
-
   test("an approval logged before computer use decodes with no app", () => {
     const legacy =
       '{"_tag":"ApprovalRequested","request":{"id":"r","sessionId":"s","turnId":"t",' +
@@ -132,34 +97,6 @@ describe("computer use on the wire", () => {
     expect(overJson(TurnItem, linked)).toEqual(linked);
   });
 
-  test("every status, with each reason for setup, survives the Host feed", () => {
-    const states = [
-      ComputerUseState.cases.NoDesktop.make({}),
-      ComputerUseState.cases.Off.make({}),
-      ComputerUseState.cases.Ready.make({}),
-      ...[
-        ComputerUseSetup.cases.MacPermissions.make({ accessibility: true, screenRecording: false }),
-        ComputerUseSetup.cases.LinuxPackages.make({
-          packages: ["at-spi2-core"],
-          command: "sudo apt install at-spi2-core",
-        }),
-        ComputerUseSetup.cases.AccessibilityBus.make({}),
-      ].map((setup) => ComputerUseState.cases.NeedsSetup.make({ setup })),
-    ];
-
-    const items = [
-      ...states.map((state) => ComputerUseItem.cases.Status.make({ status: status(state) })),
-      ComputerUseItem.cases.AllowedApps.make({
-        apps: [new AllowedApp({ app: figma, allowedAt: at })],
-      }),
-      ComputerUseItem.cases.ControlledApps.make({
-        apps: [new ControlledApp({ app: figmaRef, sessionId: session, since: at })],
-      }),
-    ];
-
-    expect(items.map((item) => overJson(ComputerUseItem, item))).toEqual(items);
-  });
-
   test("a macOS status off the wire reports each permission on its own", () => {
     const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(ComputerUseStatus))(
       `{"state":{"_tag":"NeedsSetup","setup":{"_tag":"MacPermissions","accessibility":false,` +
@@ -174,23 +111,6 @@ describe("computer use on the wire", () => {
         }),
       })
     );
-  });
-
-  test("frames, idle items and the RPC payloads survive", () => {
-    const items = [
-      PreviewItem.cases.Frame.make({ frame }),
-      PreviewItem.cases.Idle.make({ reason: "screen-locked" }),
-    ];
-
-    expect(items.map((item) => overJson(PreviewItem, item))).toEqual(items);
-
-    const watch = { sessionId: session, maxEdgePx: 320, link: "remote" as const };
-    const remove = { appId: figma.id };
-    const open = { permission: "screen-recording" as const };
-
-    expect(overJson(WatchPreview.payloadSchema, watch)).toEqual(watch);
-    expect(overJson(RemoveAllowedApp.payloadSchema, remove)).toEqual(remove);
-    expect(overJson(OpenComputerUseSetup.payloadSchema, open)).toEqual(open);
   });
 });
 

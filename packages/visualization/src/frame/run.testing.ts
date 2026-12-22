@@ -28,6 +28,10 @@ export interface RunFrame {
   readonly evaluate: (expression: string) => Json | undefined;
   /** Runs statements in the frame (wrapped in a block, so their declarations stay local). */
   readonly run: (statements: string) => void;
+  /** Runs every queued requestAnimationFrame and setTimeout callback synchronously. */
+  readonly flushTimers: () => void;
+  /** Waits until happy-dom's queued microtasks (including MutationObservers) finish. */
+  readonly flushMutations: () => Promise<void>;
 }
 
 const prototypesOf = (window: Window): ReadonlyArray<object> =>
@@ -86,9 +90,29 @@ export const runFrame = (document: string): RunFrame => {
   restoreSharedPrototypes();
   const window = new Window();
   const posted: Array<unknown> = [];
+  const timers = new Map<number, () => void>();
+  let nextTimerId = 1;
+
+  const schedule = (fn: () => void): number => {
+    const id = nextTimerId++;
+    timers.set(id, fn);
+
+    return id;
+  };
+
+  const cancel = (id: number): void => {
+    timers.delete(id);
+  };
+
+  Object.assign(window, {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(JSON.parse(text)) },
+    requestAnimationFrame: (fn: () => void) => schedule(fn),
+    cancelAnimationFrame: cancel,
+    setTimeout: (fn: () => void) => schedule(fn),
+    clearTimeout: cancel,
+  });
+
   const context = vm.createContext(window);
-  const bridge = { postMessage: (text: string) => posted.push(JSON.parse(text)) };
-  Object.assign(window, { ReactNativeWebView: bridge });
   window.document.write(document);
   const errors: Array<string> = [];
 
@@ -109,6 +133,15 @@ export const runFrame = (document: string): RunFrame => {
     return (JSON.parse(text) as { readonly v?: Json }).v;
   };
 
+  const flushTimers = (): void => {
+    while (timers.size > 0) {
+      const batch = [...timers.entries()];
+      timers.clear();
+
+      for (const [, fn] of batch) fn();
+    }
+  };
+
   return {
     window,
     errors,
@@ -118,5 +151,7 @@ export const runFrame = (document: string): RunFrame => {
     run: (statements) => {
       vm.runInContext(`{ ${statements} }`, context);
     },
+    flushTimers,
+    flushMutations: () => window.happyDOM.waitUntilComplete(),
   };
 };

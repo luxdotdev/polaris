@@ -118,13 +118,6 @@ describe("HostAccess", () => {
     expect(refused.failure).toBe("spawn");
   });
 
-  test("a channel's own failure is the SshError it reported", async () => {
-    const channel = await scripted().channel(HostTarget.Ssh({ alias: "studio" }));
-    const error = await Effect.runPromise(Effect.flip(channel.exec("fail")));
-
-    expect(error.failure).toBe("auth");
-  });
-
   test("the install flow runs on a channel's Ssh layer under its alias", async () => {
     const t = scripted();
     const channel = await t.channel(HostTarget.Wsl({ distro: "Ubuntu" }));

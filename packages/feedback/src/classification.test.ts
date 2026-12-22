@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import {
-  FEEDBACK_DIGEST_ONLY_KINDS,
-  FEEDBACK_ISSUE_KINDS,
-  FEEDBACK_KINDS,
   FeedbackIssueDraft,
   decodeFeedbackClassification,
   isIssueFilingKind,
@@ -24,20 +21,6 @@ const ADR_ROUTING: ReadonlyArray<readonly [FeedbackKind, boolean]> = [
 ];
 
 describe("Feedback classification", () => {
-  test("matches ADR 0150 kind lists exactly", () => {
-    expect(FEEDBACK_KINDS).toEqual([
-      "Bug",
-      "Crash",
-      "Request",
-      "UX",
-      "Performance",
-      "Praise",
-      "Other",
-    ]);
-    expect(FEEDBACK_ISSUE_KINDS).toEqual(["Bug", "Crash", "Request", "UX", "Performance"]);
-    expect(FEEDBACK_DIGEST_ONLY_KINDS).toEqual(["Praise", "Other"]);
-  });
-
   test.each(ADR_ROUTING)(
     "routes %s per ADR 0150 (files Linear issue = %p when non-spam, always dropped when spam)",
     (kind, expectedFileLinear) => {

@@ -1,7 +1,9 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { redactText, sensitive } from "./index.ts";
+
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x2eda_0002n };
 
 // Built in parts so secret scanners don't flag this placeholder fixture.
 const slackHooks = ["https://hooks", "slack.com/services"].join(".");
@@ -102,6 +104,7 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
 
 propTest(
   "redactText removes every S1 round-2 proof in any surrounding text",
+  prOptions,
   property(gen.constantFrom(...proofs), filler, filler, ([id, input, secrets], pre, post) => {
     const once = redactText(`${pre}${input}${post}`);
 
@@ -110,37 +113,31 @@ propTest(
   })
 );
 
-propTest(
-  "redactText keeps the text around a round-2 credential",
-  property(
-    gen.constantFrom<readonly [string, string]>(
-      ["password=[redacted].ActualSecret", "password=[redacted]"],
-      ['config["password"] = "hunter2"', 'config["password"] = [redacted]'],
-      ["password := 'hunter2' ok", "password := [redacted] ok"],
-      [
-        '{"passwords": ["hunter2", "x"], "user": "bob"}',
-        '{"passwords": [redacted], "user": "bob"}',
-      ],
-      ['{"secret":{"a":"b"},"n":1}', '{"secret":[redacted],"n":1}'],
-      ["password=correct horse battery", "password=[redacted]"],
-      ["password=hunter2 user=bob", "password=[redacted] user=bob"],
-      ["--password correct horse --user bob", "--password [redacted] --user bob"],
-      ["user[password]=hunter2&user[email]=a@b.c", "user[password]=[redacted]&user[email]=a@b.c"],
-      ['{"name":"password","value":"hunter2"}', '{"name":"password","value":[redacted]}'],
-      ['["x-api-key", "abc123"]', '["x-api-key", [redacted]]'],
-      [
-        "see https://h.example/doc\\npassword=hunter2",
-        "see https://h.example/doc\\npassword=[redacted]",
-      ],
-      [`${slackHooks}/T0/B0/XXXXXXXXXXXX`, `${slackHooks}/T0/B0/[redacted]`]
-    ),
-    ([input, expected]) => expect(redactText(input)).toBe(expected)
-  )
-);
+test.each<readonly [string, string]>([
+  ["password=[redacted].ActualSecret", "password=[redacted]"],
+  ['config["password"] = "hunter2"', 'config["password"] = [redacted]'],
+  ["password := 'hunter2' ok", "password := [redacted] ok"],
+  ['{"passwords": ["hunter2", "x"], "user": "bob"}', '{"passwords": [redacted], "user": "bob"}'],
+  ['{"secret":{"a":"b"},"n":1}', '{"secret":[redacted],"n":1}'],
+  ["password=correct horse battery", "password=[redacted]"],
+  ["password=hunter2 user=bob", "password=[redacted] user=bob"],
+  ["--password correct horse --user bob", "--password [redacted] --user bob"],
+  ["user[password]=hunter2&user[email]=a@b.c", "user[password]=[redacted]&user[email]=a@b.c"],
+  ['{"name":"password","value":"hunter2"}', '{"name":"password","value":[redacted]}'],
+  ['["x-api-key", "abc123"]', '["x-api-key", [redacted]]'],
+  [
+    "see https://h.example/doc\\npassword=hunter2",
+    "see https://h.example/doc\\npassword=[redacted]",
+  ],
+  [`${slackHooks}/T0/B0/XXXXXXXXXXXX`, `${slackHooks}/T0/B0/[redacted]`],
+])("redactText keeps the text around a round-2 credential (%#)", (input, expected) => {
+  expect(redactText(input)).toBe(expected);
+});
 
 // V-213: prose and harmless names that only look like credentials stay as written.
 propTest(
   "redactText leaves round-2 harmless text unchanged",
+  prOptions,
   property(
     gen.constantFrom(
       "Password must be at least 8 characters",
@@ -160,40 +157,36 @@ propTest(
   )
 );
 
-propTest(
-  "sensitive names round-2 credential keys and spares their metadata",
-  property(
-    gen.constantFrom<readonly [string, boolean]>(
-      ["Ocp-Apim-Subscription-Key", true],
-      ["x-rapidapi-key", true],
-      ["x-functions-key", true],
-      ["auth_key", true],
-      ["DD_APP_KEY", true],
-      ["license_key", true],
-      ["STRIPE_KEY", true],
-      ["ssh_key", true],
-      ["token2", true],
-      ["apiKey2", true],
-      ["client-key-data", true],
-      ["privateKeyPem", true],
-      ["tls.key", true],
-      ["passcode", true],
-      ["pswd", true],
-      ["otp", true],
-      ["sessionid", true],
-      ["csrf", true],
-      ["mnemonic", true],
-      ["recovery_code", true],
-      ["storepass", true],
-      ["primary_key", false],
-      ["public_key", false],
-      ["jwt_expiry", false],
-      ["cookie_consent", false],
-      ["secret_name", false],
-      ["password_policy", false],
-      ["sessionId", false],
-      ["max_tokens", false]
-    ),
-    ([name, expected]) => expect(sensitive(name), name).toBe(expected)
-  )
-);
+test.each<readonly [string, boolean]>([
+  ["Ocp-Apim-Subscription-Key", true],
+  ["x-rapidapi-key", true],
+  ["x-functions-key", true],
+  ["auth_key", true],
+  ["DD_APP_KEY", true],
+  ["license_key", true],
+  ["STRIPE_KEY", true],
+  ["ssh_key", true],
+  ["token2", true],
+  ["apiKey2", true],
+  ["client-key-data", true],
+  ["privateKeyPem", true],
+  ["tls.key", true],
+  ["passcode", true],
+  ["pswd", true],
+  ["otp", true],
+  ["sessionid", true],
+  ["csrf", true],
+  ["mnemonic", true],
+  ["recovery_code", true],
+  ["storepass", true],
+  ["primary_key", false],
+  ["public_key", false],
+  ["jwt_expiry", false],
+  ["cookie_consent", false],
+  ["secret_name", false],
+  ["password_policy", false],
+  ["sessionId", false],
+  ["max_tokens", false],
+])("sensitive names round-2 credential key %s -> %p", (name, expected) => {
+  expect(sensitive(name), name).toBe(expected);
+});

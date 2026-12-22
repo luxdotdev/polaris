@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type ByteTransport, makeWire, NotShared, type TransportError } from "@polaris/protocol";
 import {
   type Cause,
+  Duration,
   Effect,
   Exit,
   Option,
@@ -12,6 +13,7 @@ import {
   type Scope,
   Stream,
 } from "effect";
+import { TestClock } from "effect/testing";
 import { RequestId, ResponseExitDieEncoded } from "effect/rpc/RpcMessage";
 import { connectRpc, connectTeammateRpc } from "./rpc.ts";
 
@@ -44,10 +46,13 @@ const silentPeer = (
     });
 
     const received: Array<typeof Sent.Type> = [];
+    const inbox = yield* Queue.unbounded<typeof Sent.Type>();
 
     const peer = yield* makeWire(side(toPeer, toClient), (text) =>
       Effect.sync(() => {
-        received.push(decodeSent(text));
+        const message = decodeSent(text);
+        received.push(message);
+        Queue.offerUnsafe(inbox, message);
       })
     );
 
@@ -55,21 +60,31 @@ const silentPeer = (
     const connection = yield* connect(transport, { pingIntervalMs: 20, ...options });
     const pings = () => received.filter(Predicate.isTagged("Ping")).length;
 
-    return { connection, peer, received, pings };
+    const takeTag = (tag: string): Effect.Effect<typeof Sent.Type> =>
+      Effect.gen(function* () {
+        while (true) {
+          const next = yield* Queue.take(inbox);
+
+          if (next._tag === tag) return next;
+        }
+      });
+
+    return { connection, peer, received, pings, takeTag };
   });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect));
+  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(TestClock.layer())));
 
 describe("keepalive", () => {
   test("a Client with only a subscription open sends no pings", async () => {
     const pings = await run(
       Effect.gen(function* () {
-        const { connection, pings } = yield* silentPeer();
+        const { connection, pings, takeTag } = yield* silentPeer();
         yield* Stream.runDrain(connection.client.subscribeHost({ afterSequence: null })).pipe(
           Effect.forkScoped
         );
-        yield* Effect.sleep(150);
+        yield* takeTag("Request");
+        yield* TestClock.adjust(Duration.millis(150));
 
         return pings();
       })
@@ -81,57 +96,62 @@ describe("keepalive", () => {
   test("with keepAliveStreams, a Client with only a subscription open loses a silent peer", async () => {
     const lost = await run(
       Effect.gen(function* () {
-        const { connection } = yield* silentPeer({ keepAliveStreams: true });
+        const { connection, takeTag } = yield* silentPeer({ keepAliveStreams: true });
         yield* Stream.runDrain(connection.client.subscribeHost({ afterSequence: null })).pipe(
           Effect.forkScoped
         );
+        const losing = yield* connection.lost.pipe(Effect.exit, Effect.forkScoped);
+        yield* takeTag("Request");
 
-        return yield* connection.lost.pipe(Effect.exit, Effect.timeout(1000), Effect.option);
+        for (let i = 0; i < 4; i++) yield* TestClock.adjust(Duration.millis(20));
+
+        return yield* Fiber.join(losing);
       })
     );
 
-    expect(Option.isSome(lost) && Exit.isFailure(lost.value)).toBe(true);
+    expect(Exit.isFailure(lost)).toBe(true);
   });
 
   test("pings while a reply is due, stop once it came, and a silent peer is lost", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { connection, peer, received, pings } = yield* silentPeer();
+        const { connection, peer, pings, takeTag } = yield* silentPeer();
 
         const hello = yield* connection.client
           .hello({ clientName: "t", clientVersion: "0", deviceLabel: "t", capabilities: [] })
           .pipe(Effect.exit, Effect.forkScoped);
 
-        // Wait for the first ping (due 20 ms after the request) rather than a fixed delay.
-        for (let waited = 0; pings() === 0 && waited < 1000; waited += 10) {
-          yield* Effect.sleep(10);
-        }
-
+        const request = yield* takeTag("Request");
+        yield* TestClock.adjust(Duration.millis(20));
+        yield* takeTag("Ping");
         const whileWaiting = pings();
+
         // Answer the hello with a failure Exit: the reply is no longer due.
-        const request: typeof Sent.Type = received.find((m) => Predicate.isTagged(m, "Request"))!;
         yield* peer.sendJson(
           JSON.stringify(
             ResponseExitDieEncoded({ requestId: RequestId(request.id!), encodedDefect: "no" })
           )
         );
         yield* Fiber.join(hello);
-        // A ping already on the wire when the reply landed is still counted: let it arrive.
-        yield* Effect.sleep(40);
         const afterReply = pings();
-        yield* Effect.sleep(100);
+        yield* TestClock.adjust(Duration.millis(100));
         const later = pings();
+
         // A second request the peer never answers: lost after 3 silent intervals.
+        const losing = yield* connection.lost.pipe(Effect.exit, Effect.forkScoped);
         yield* connection.client
           .hello({ clientName: "t", clientVersion: "0", deviceLabel: "t", capabilities: [] })
           .pipe(Effect.forkScoped);
-        const lost = yield* connection.lost.pipe(Effect.exit, Effect.timeout(1000));
+        yield* takeTag("Request");
+
+        for (let i = 0; i < 4; i++) yield* TestClock.adjust(Duration.millis(20));
+        const lost = yield* Fiber.join(losing);
 
         return { whileWaiting, afterReply, later, lost };
       })
     );
 
-    expect(result.whileWaiting).toBeGreaterThan(0);
+    expect(result.whileWaiting).toBe(1);
     expect(result.later).toBe(result.afterReply);
     expect(Exit.isFailure(result.lost)).toBe(true);
   });
@@ -139,19 +159,19 @@ describe("keepalive", () => {
   test("a late wake of the Client's own timer pings before declaring the peer lost", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { connection, received, pings } = yield* silentPeer();
+        const { connection, pings, takeTag } = yield* silentPeer();
+        const losing = yield* connection.lost.pipe(Effect.exit, Effect.forkScoped);
 
         yield* connection.client
           .hello({ clientName: "t", clientVersion: "0", deviceLabel: "t", capabilities: [] })
           .pipe(Effect.forkScoped);
 
-        while (!received.some((m) => Predicate.isTagged(m, "Request"))) {
-          yield* Effect.sleep(1);
-        }
-
-        // Block the thread for 5 intervals, as a starved runner or a sleeping Mac does.
-        Bun.sleepSync(100);
-        const lost = yield* connection.lost.pipe(Effect.exit, Effect.timeout(1000));
+        yield* takeTag("Request");
+        // Advance 5 intervals in one jump, as a starved runner or a sleeping Mac does.
+        yield* TestClock.adjust(Duration.millis(100));
+        yield* takeTag("Ping");
+        yield* TestClock.adjust(Duration.millis(20));
+        const lost = yield* Fiber.join(losing);
 
         return { pingsBeforeLost: pings(), lost };
       })
@@ -171,7 +191,7 @@ describe("a Teammate's connection", () => {
   const refused = (connect: typeof connectRpc) =>
     run(
       Effect.gen(function* () {
-        const { connection, peer, received } = yield* silentPeer({ pingIntervalMs: 2000 }, connect);
+        const { connection, peer, takeTag } = yield* silentPeer({ pingIntervalMs: 2000 }, connect);
 
         const open = yield* connection.client["terminal.open"]({
           cwd: "/repo",
@@ -180,10 +200,7 @@ describe("a Teammate's connection", () => {
           argv: null,
         }).pipe(Effect.exit, Effect.forkScoped);
 
-        for (let waited = 0; received.length === 0 && waited < 1000; waited += 10)
-          yield* Effect.sleep(10);
-
-        const request: typeof Sent.Type = received.find((m) => Predicate.isTagged(m, "Request"))!;
+        const request = yield* takeTag("Request");
 
         // The Share gate's refusal as the Host encodes it: a failed Exit in place of the defect.
         const died = JSON.stringify(

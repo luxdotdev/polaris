@@ -195,15 +195,30 @@ test("restart and configuration changes cannot reuse the old generation", async 
   }
 });
 
+const deferredTransitions = (expected: number) => {
+  const complete: Array<(value: typeof P.LanguageContextSnapshot.Type) => void> = [];
+  const arrived = Promise.withResolvers<void>();
+
+  const access = fixture(
+    () =>
+      new Promise((resolve) => {
+        complete.push(resolve);
+
+        if (complete.length === expected) arrived.resolve();
+      })
+  );
+
+  return { access, complete, arrived: arrived.promise };
+};
+
 for (const firstMethod of transitionMethods) {
   for (const secondMethod of transitionMethods) {
     test(`${firstMethod} then ${secondMethod} rejects out-of-order transition completion`, async () => {
-      const complete: Array<(value: typeof P.LanguageContextSnapshot.Type) => void> = [];
-      const access = fixture(() => new Promise((resolve) => complete.push(resolve)));
+      const { access, complete, arrived } = deferredTransitions(2);
       await access.request("languages.context.acquire", acquire);
       const older = transition(access, firstMethod).catch((value: Error) => value);
       const newer = transition(access, secondMethod);
-      await Bun.sleep(0);
+      await arrived;
 
       const latest = snapshot(
         P.LanguageContextIdentity.make({
@@ -224,12 +239,11 @@ for (const firstMethod of transitionMethods) {
 }
 
 test("superseded completion is rejected even while the latest transition is pending", async () => {
-  const complete: Array<(value: typeof P.LanguageContextSnapshot.Type) => void> = [];
-  const access = fixture(() => new Promise((resolve) => complete.push(resolve)));
+  const { access, complete, arrived } = deferredTransitions(2);
   await access.request("languages.context.acquire", acquire);
   const older = transition(access, "languages.context.restart").catch((value: Error) => value);
   const newer = transition(access, "languages.context.configure");
-  await Bun.sleep(0);
+  await arrived;
   complete[0]?.(snapshot(P.LanguageContextIdentity.make({ ...identity, generation: 2 })));
   expect(await older).toMatchObject({ reason: "stale-generation" });
   expect((await feature(access, initialAck)).fence.context).toEqual(identity);
@@ -249,12 +263,12 @@ test("concurrent acquisition of the same current context retains both interests"
     access.request("languages.context.acquire", { ...acquire, interestId: "second-editor" }),
   ]);
 
-  await Bun.sleep(0);
+  await broker.waitPending(2);
   broker.settleAll();
   await both;
   expect(broker.interests.size).toBe(2);
   access.dispose();
-  await Bun.sleep(0);
+  await broker.waitReleases(2);
   expect(broker.interests.size).toBe(0);
 });
 
@@ -263,19 +277,34 @@ const fakeBroker = (ignoresAbort = false) => {
   const interests = new Set<string>();
   const pending: Array<() => void> = [];
   const releases: Array<() => void> = [];
+  let releaseCalls = 0;
   let holdReleases = false;
+  const waiters: Array<() => void> = [];
+
+  const notify = () => {
+    for (const wake of waiters.splice(0)) wake();
+  };
+
+  const waitUntil = async (holds: () => boolean) => {
+    while (!holds()) {
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+  };
 
   const invoke: LanguageTransport["invoke"] = (method, input, signal) => {
     if (method === "languages.context.release") {
       const { interestId } = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input);
       const reply = Promise.withResolvers<void>();
+      releaseCalls++;
 
       releases.push(() => {
         interests.delete(interestId);
         reply.resolve();
+        notify();
       });
 
       if (!holdReleases) releases.shift()?.();
+      notify();
 
       return reply.promise;
     }
@@ -287,17 +316,21 @@ const fakeBroker = (ignoresAbort = false) => {
     pending.push(() => {
       interests.add(interestId);
       reply.resolve(snapshot(identity, initialAck));
+      notify();
     });
 
     // The production adapter rejects on abort even when the Host goes on to succeed.
     if (!ignoresAbort)
       signal.addEventListener("abort", () => reply.reject(new Error("aborted")), { once: true });
+    notify();
 
     return reply.promise;
   };
 
   return {
     interests,
+    waitPending: (count: number) => waitUntil(() => pending.length >= count),
+    waitReleases: (count: number) => waitUntil(() => releaseCalls >= count),
     holdReleases: () => {
       holdReleases = true;
     },
@@ -326,11 +359,11 @@ test("a cancelled acquire that later succeeds on the Host leaves no interest beh
   const access = broker.access();
   const cancel = new AbortController();
   const pending = access.request("languages.context.acquire", acquire, cancel.signal);
-  await Bun.sleep(0);
+  await broker.waitPending(1);
   cancel.abort();
   expect(await pending.catch((error: Error) => error)).toMatchObject({ reason: "cancelled" });
   broker.settle(0);
-  await Bun.sleep(0);
+  await broker.waitReleases(1);
   expect([...broker.interests]).toEqual([]);
 });
 
@@ -339,15 +372,15 @@ test("a late release of a cancelled acquire keeps the newer acquire of the same 
   const access = broker.access();
   const cancel = new AbortController();
   const older = access.request("languages.context.acquire", acquire, cancel.signal);
-  await Bun.sleep(0);
+  await broker.waitPending(1);
   cancel.abort();
   await older.catch(() => undefined);
   const newer = access.request("languages.context.acquire", acquire);
-  await Bun.sleep(0);
+  await broker.waitPending(2);
   broker.settle(1);
   await newer;
   broker.settle(0);
-  await Bun.sleep(0);
+  await broker.waitReleases(1);
   expect(broker.interests.size).toBe(1);
   await access.request("languages.context.release", { context: identity, interestId: "editor" });
   expect(broker.interests.size).toBe(0);
@@ -357,7 +390,7 @@ test("a release that completes after a reacquire keeps the reacquired interest",
   const broker = fakeBroker();
   const access = broker.access();
   const first = access.request("languages.context.acquire", acquire);
-  await Bun.sleep(0);
+  await broker.waitPending(1);
   broker.settle(0);
   await first;
   broker.holdReleases();
@@ -368,7 +401,7 @@ test("a release that completes after a reacquire keeps the reacquired interest",
   });
 
   const again = access.request("languages.context.acquire", acquire);
-  await Bun.sleep(0);
+  await broker.waitPending(1);
   broker.settle(0);
   await again;
   broker.settleReleases();
@@ -376,7 +409,7 @@ test("a release that completes after a reacquire keeps the reacquired interest",
   expect(broker.interests.size).toBe(1);
   // Disposal releases only what the access still tracks.
   access.dispose();
-  await Bun.sleep(0);
+  await broker.waitReleases(2);
   broker.settleReleases();
   expect(broker.interests.size).toBe(0);
 });
@@ -403,18 +436,20 @@ test("a lower generation cannot replace the currently owned restarted context", 
 
 test("last-interest release invalidates a pending transition before reacquisition", async () => {
   let complete: ((value: typeof P.LanguageContextSnapshot.Type) => void) | undefined;
+  const started = Promise.withResolvers<void>();
 
   const access = fixture((method) =>
     method === "languages.context.restart"
       ? new Promise((resolve) => {
           complete = resolve;
+          started.resolve();
         })
       : Promise.resolve()
   );
 
   await access.request("languages.context.acquire", acquire);
   const pending = transition(access, "languages.context.restart").catch((value: Error) => value);
-  await Bun.sleep(0);
+  await started.promise;
   await access.request("languages.context.release", {
     context: identity,
     interestId: acquire.interestId,

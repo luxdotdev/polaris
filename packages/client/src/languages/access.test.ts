@@ -375,6 +375,7 @@ test("reconnect recreates generation and sends newest full snapshots before requ
 
 test("typing invalidates pending feature results while buffers remain Client-owned", async () => {
   let answer: (() => void) | undefined;
+  const requested = Promise.withResolvers<void>();
 
   const snapshot = P.LanguageDocumentNotification.cases.Open.make({
     uri: "file:///fixture/a.ts",
@@ -400,6 +401,7 @@ test("typing invalidates pending feature results while buffers remain Client-own
 
     if (method === "languages.document.sync") return ack;
     const request = decodeLanguage(P.LanguageFeatureRequest, input);
+    requested.resolve();
 
     return new Promise((resolve) => {
       answer = () =>
@@ -423,7 +425,7 @@ test("typing invalidates pending feature results while buffers remain Client-own
     deadline: 100,
   });
 
-  await Bun.sleep(0);
+  await requested.promise;
   documents.invalidate();
   await rejected(pending, { reason: "cancelled" });
   answer?.();
@@ -683,16 +685,20 @@ test("already-cancelled calls consume a late transport rejection", async () => {
       reason: "cancelled",
     }
   );
-  await Bun.sleep(0);
+  await new Promise<void>((resolve) => setImmediate(resolve));
 });
 
 test("a failed sync recovers even when the sync queue is full", async () => {
   let acquires = 0;
   const failing = Promise.withResolvers<never>();
+  const syncStarted = Promise.withResolvers<void>();
+  const recovered = Promise.withResolvers<void>();
 
-  const { access } = fake(async (method) => {
+  const { access } = fake(async (method, input) => {
     if (method === "languages.context.acquire") {
       acquires++;
+
+      if (acquires === 2) recovered.resolve();
 
       return P.LanguageContextSnapshot.make({
         context: context(acquires),
@@ -706,7 +712,19 @@ test("a failed sync recovers even when the sync queue is full", async () => {
       });
     }
 
-    if (method === "languages.document.sync") return failing.promise;
+    if (method === "languages.document.sync") {
+      syncStarted.resolve();
+
+      return failing.promise;
+    }
+
+    const request = decodeLanguage(P.LanguageFeatureRequest, input);
+
+    return P.LanguageFeatureResult.make({
+      requestId: request.requestId,
+      fence: request.fence,
+      result: null,
+    });
   });
 
   const documents = new LanguageDocuments(acquire, () => []);
@@ -718,10 +736,16 @@ test("a failed sync recovers even when the sync queue is full", async () => {
   });
 
   const syncs = Array.from({ length: 32 }, () => documents.sync(close).catch(() => undefined));
-  await Bun.sleep(0);
+  await syncStarted.promise;
   failing.reject(new Error("transport failed"));
   await Promise.all(syncs);
-  await Bun.sleep(0);
+  await recovered.promise;
+  await documents.request({
+    requestId: "after-recovery",
+    method: "textDocument/hover",
+    params: {},
+    deadline: 100,
+  });
   expect(acquires).toBe(2);
   expect(documents.acceptedSequence).toBe(0);
 });

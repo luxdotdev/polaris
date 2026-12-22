@@ -221,10 +221,11 @@ describe("the frame runtime", () => {
     expect(frame.posted).toEqual([{ type: "pv:open-link", url: "https://example.com/x" }]);
   });
 
-  test("an inline frame reports its height; an expanded one doesn't", async () => {
+  test("an inline frame reports its height; an expanded one doesn't", () => {
     const inline = runFrame(build({ mode: "inline" }));
     const expanded = runFrame(build({ mode: "expanded" }));
-    await Bun.sleep(200);
+    inline.flushTimers();
+    expanded.flushTimers();
 
     const types = (posted: ReadonlyArray<unknown>) =>
       posted.map((message) => Schema.decodeUnknownSync(FrameMessage)(message).type);
@@ -261,7 +262,7 @@ describe("the frame runtime", () => {
       })
     );
 
-    await Bun.sleep(0);
+    await frame.flushMutations();
 
     expect([
       frame.evaluate(
