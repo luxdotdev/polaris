@@ -84,7 +84,10 @@ test("detects all supported lockfiles in priority order; custom/disabled/no lock
 test("worktree setup forwards download cache paths, not registry credentials", () => {
   const cache = { BUN_INSTALL_CACHE_DIR: "/cache/bun", electron_config_cache: "/cache/electron" };
 
-  expect(setupEnv({ ...cache, NPM_TOKEN: "not-for-setup" })).toEqual(cache);
+  // Windows children also get the variable that keeps them off the worktree's own `bun`.
+  const windows = process.platform === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {};
+
+  expect(setupEnv({ ...cache, NPM_TOKEN: "not-for-setup" })).toEqual({ ...cache, ...windows });
 });
 
 test("a bun repo's worktree:setup script runs after the install, never for other managers", async () => {
