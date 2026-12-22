@@ -59,12 +59,40 @@ let relay: CdpRelay["Service"];
 
 const electronLog: Array<string> = [];
 
+const electronLines = new EventTarget();
+
+const waitForElectronLine = (line: string, child: NonNullable<typeof electronProcess>) => {
+  if (electronLog.includes(line)) return Promise.resolve();
+
+  return new Promise<void>((resolve, reject) => {
+    const stop = new AbortController();
+
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      stop.abort();
+
+      if (error === undefined) resolve();
+      else reject(error);
+    };
+
+    const failure = (why: string) =>
+      new Error(`${why}; waiting for Electron's ${line}\n${electronLog.join("\n")}`);
+
+    const timer = setTimeout(() => finish(failure("timed out")), 45_000);
+
+    electronLines.addEventListener(line, () => finish(), { signal: stop.signal });
+    void child.exited.then((code) => {
+      if (!stop.signal.aborted) finish(failure(`Electron exited with code ${code}`));
+    });
+  });
+};
+
 /** Tells the stand-in to connect to the Daemon and host `mine`'s Browser; idempotent. */
 const hostDesktop = async () => {
   if (electronLog.includes("HOSTING") || electronProcess === null) return;
   void electronProcess.stdin.write("HOST\n");
   void electronProcess.stdin.flush();
-  await until(() => electronLog.includes("HOSTING"), "the smoke Desktop to host");
+  await waitForElectronLine("HOSTING", electronProcess);
 };
 
 const readLines = async (stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) => {
@@ -80,15 +108,6 @@ const readLines = async (stream: ReadableStream<Uint8Array>, onLine: (line: stri
     const lines = rest.split("\n");
     rest = lines.pop() ?? "";
     lines.forEach(onLine);
-  }
-};
-
-const until = async (condition: () => boolean, what: string, ms = 30_000) => {
-  const deadline = Date.now() + ms;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(50);
   }
 };
 
@@ -113,6 +132,19 @@ beforeAll(async () => {
   if (!available) return;
   root = newTempDir("polaris-cdp-smoke-", { short: true });
   freshHome();
+  const { ELECTRON_RUN_AS_NODE: _node, ...env } = process.env;
+  // The launcher may install Electron on first use; do that before starting the READY wait.
+
+  const probe = Bun.spawn([electron, "--version"], {
+    env,
+    stdout: "ignore",
+    stderr: "inherit",
+    timeout: 60_000,
+  });
+
+  const probeCode = await probe.exited;
+
+  if (probeCode !== 0) throw new Error(`preparing Electron failed with code ${probeCode}`);
   // A real Daemon transport with the byte-stream handlers; the relay shares its BrowserHosting.
   const { hosting } = await Effect.runPromise(daemon().pipe(Scope.provide(scope)));
   const bundle = join(root, "electronMain.mjs");
@@ -137,21 +169,27 @@ beforeAll(async () => {
     port: 0,
     fetch: () => new Response(page, { headers: { "content-type": "text/html" } }),
   });
-  const { ELECTRON_RUN_AS_NODE: _node, ...env } = process.env;
-  electronProcess = Bun.spawn([electron, bundle, "--use-mock-keychain"], {
-    cwd: root,
-    env: {
-      ...env,
-      POLARIS_SMOKE_DAEMON_SOCKET: endpoint(),
-      POLARIS_SMOKE_URL: `http://127.0.0.1:${server.port}/`,
-    },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+  electronProcess = Bun.spawn(
+    [electron, bundle, "--use-mock-keychain", `--user-data-dir=${join(root, "electron")}`],
+    {
+      cwd: root,
+      env: {
+        ...env,
+        POLARIS_SMOKE_DAEMON_SOCKET: endpoint(),
+        POLARIS_SMOKE_URL: `http://127.0.0.1:${server.port}/`,
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    }
+  );
+  void readLines(electronProcess.stdout, (line) => {
+    electronLog.push(line);
+
+    if (line !== "") electronLines.dispatchEvent(new Event(line));
   });
-  void readLines(electronProcess.stdout, (line) => electronLog.push(line));
   void readLines(electronProcess.stderr, (line) => electronLog.push(`stderr: ${line}`));
-  await until(() => electronLog.includes("READY"), "the smoke Desktop");
+  await waitForElectronLine("READY", electronProcess);
   relay = await Effect.runPromise(
     Layer.build(CdpRelay.layer({ home: root, version: "0.0.0-smoke" })).pipe(
       Effect.map((context) => Context.get(context, CdpRelay)),
@@ -172,7 +210,10 @@ afterAll(async () => {
     void electronProcess.stdin.end();
     const exited = await Promise.race([electronProcess.exited, Bun.sleep(5000).then(() => null)]);
 
-    if (exited === null) electronProcess.kill();
+    if (exited === null) {
+      electronProcess.kill();
+      await electronProcess.exited;
+    }
   }
 
   await removeTempDirSettled(root);
@@ -215,11 +256,9 @@ smoke(
     expect(snapshot.stdout).toContain("Hello Polaris");
     const ref = /button "Go" \[ref=(e\d+)\]/.exec(snapshot.stdout)?.[1];
     expect(ref).toBeDefined();
-    await until(
-      () => electronLog.includes("DRIVING smoke-2 true"),
-      "the agent-driving indicator",
-      5000
-    );
+
+    if (electronProcess === null) throw new Error("Electron did not start");
+    await waitForElectronLine("DRIVING smoke-2 true", electronProcess);
 
     const clicked = await run(["--cdp", url, "click", `@${ref}`], session);
     expect(clicked.exitCode).toBe(0);
@@ -288,7 +327,7 @@ claudeSmoke(
     );
 
     const driver = makeClaudeDriver({ browser });
-    const sessionScope = Effect.runSync(Scope.make());
+    const sessionScope = Effect.runSync(Scope.fork(scope));
 
     const session = await Effect.runPromise(
       driver
@@ -305,6 +344,7 @@ claudeSmoke(
 
     const events: Array<HarnessEvent> = [];
     const approved: Array<string> = [];
+    const turnEnded = Promise.withResolvers<void>();
 
     const pump = Effect.runPromise(
       Stream.runForEach(session.events, (event) =>
@@ -330,7 +370,9 @@ claudeSmoke(
         effort: null,
       })
     );
-    await until(() => events.some(HarnessEvent.$is("TurnEnded")), "the Turn", 200_000);
+    await Effect.runPromise(
+      Effect.promise(() => turnEnded.promise).pipe(Effect.timeout("200 seconds"))
+    );
     expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });
 
     const text = events
