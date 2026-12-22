@@ -1,6 +1,6 @@
 import "../../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import type { ReactNode } from "react";
@@ -18,6 +18,7 @@ import { EditorPlaceProvider } from "../../../editor-links/index.ts";
 import { frontSnapshot } from "../../output/front/index.ts";
 import { uiKey } from "../../state.ts";
 import Streamed from "./Streamed.tsx";
+import { drained } from "../../drain.testing.ts";
 
 const HOST = "ubuntu-box";
 
@@ -73,6 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  dismissToast();
   cleanup();
   standInBridge(null);
 });
@@ -143,7 +145,7 @@ test.each([
 
     fireEvent.click(view.getByRole("button", { name: "before.png" }));
     await act(async () => {
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect(bridge.sent("files.read")).toMatchObject([{ hostKey: HOST, path }]);
@@ -152,15 +154,6 @@ test.each([
     ).toStartWith("blob:");
   }
 );
-
-test("a link to a URL stays a link", () => {
-  installFakeBridge();
-  const view = message("Docs: [Effect](https://effect.website/docs)");
-
-  expect(view.getByRole("link", { name: "Effect" }).getAttribute("href")).toBe(
-    "https://effect.website/docs"
-  );
-});
 
 describe("a localhost link in a session (ENG-761)", () => {
   const SESSION = SessionId.make("s1");
@@ -183,7 +176,7 @@ describe("a localhost link in a session (ENG-761)", () => {
 
     await act(async () => {
       fireEvent.click(view.getByRole("link", { name: "the app" }));
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect(bridge.sent("browser.openTab")).toEqual([
@@ -205,17 +198,27 @@ describe("a localhost link in a session (ENG-761)", () => {
 
     await act(async () => {
       fireEvent.click(view.getByRole("link", { name: "http://127.0.0.1:8080/" }));
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect(await page().findByText("Couldn't open the link in the browser")).not.toBeNull();
   });
 
-  test("a public link still opens in the user's browser", () => {
+  test("a public link still opens in the user's browser", async () => {
     const bridge = installFakeBridge();
     const view = inSession("Docs: [Effect](https://effect.website/docs)");
 
-    expect(view.getByRole("link", { name: "Effect" }).getAttribute("target")).toBe("_blank");
+    const link = view.getByRole("link", { name: "Effect" });
+
+    expect(link.getAttribute("href")).toBe("https://effect.website/docs");
+    expect(link.getAttribute("target")).toBe("_blank");
+    // The page itself must not follow it here.
+    document.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(async () => {
+      fireEvent.click(link);
+      await drained();
+    });
+
     expect(bridge.sent("browser.openTab")).toEqual([]);
   });
 });

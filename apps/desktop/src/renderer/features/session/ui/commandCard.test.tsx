@@ -1,7 +1,8 @@
 import "../../../test/dom.testing.ts";
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { Command } from "./command.tsx";
+import { backToRealTimers } from "../timers.testing.ts";
 
 /** happy-dom lays nothing out: a line is 300px wide and each character 7px, as in mono. */
 const LINE_PX = 300;
@@ -37,7 +38,14 @@ afterAll(() => {
   }
 });
 
-afterEach(cleanup);
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  cleanup();
+  backToRealTimers();
+});
 
 const finished = (id: string, command: string) => ({
   kind: "command" as const,
@@ -54,7 +62,10 @@ const LONG =
 
 const MULTI = "cd apps\nbun test";
 
-const pastOpenDelay = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
+const pastOpenDelay = () =>
+  act(async () => {
+    jest.advanceTimersByTime(450);
+  });
 
 /** Focuses the command's row, as Tab does, and waits past the card's open delay. */
 const focusRow = async (command: string) => {

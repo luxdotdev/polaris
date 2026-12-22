@@ -16,6 +16,7 @@ import { refreshAvailability } from "../../harness/live.ts";
 import { clearStarting } from "../starting.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
 import { NewSessionPage } from "./NewSessionPage.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -85,7 +86,7 @@ const setUp = () => {
     hostModels: { [hostKey]: modelWith({ claude: 30, codex: 20, cursor: 10 }) },
   }));
 
-  const settle = () => act(() => Bun.sleep(10));
+  const settle = () => act(() => drained());
 
   const open = async () => {
     const page = render(
@@ -174,7 +175,8 @@ test("a probe that can't answer for the default leaves it chosen", async () => {
   const page = await host.open();
 
   host.bridge.answerOk("harness.availability", report("unknown"));
-  await act(() => refreshAvailability(host.hostKey));
+  // No refusal: the report that says "unknown" is in.
+  expect(await act(() => refreshAvailability(host.hostKey))).toBeNull();
 
   expect(page.chosen()).toEqual(["claude"]);
 });

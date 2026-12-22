@@ -33,6 +33,7 @@ import { setOutputOpen, useOutputOpen } from "../output/open.ts";
 import { stopOutboxRunners } from "../outboxRunner.ts";
 import { uiKey } from "../state.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { drained } from "../drain.testing.ts";
 
 /** Puts the bridge back after each test; call from every file that mounts. */
 export const resetAfterEach = () =>
@@ -232,7 +233,7 @@ export const commands = (bridge: ReturnType<typeof installFakeBridge>) =>
 /** Lets the listing and dispatch answers land. */
 export const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 export const pane = (screen: ReturnType<typeof render>) =>
@@ -264,7 +265,7 @@ export const holdDispatch = (bridge: ReturnType<typeof installFakeBridge>) => {
   return () =>
     act(async () => {
       land?.();
-      await Bun.sleep(5);
+      await drained();
     });
 };
 

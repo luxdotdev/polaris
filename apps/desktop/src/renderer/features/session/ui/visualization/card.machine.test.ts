@@ -45,6 +45,8 @@ test("every state is reached: inline, expanded, revised below and stopped", () =
 });
 
 test("a revised or stopped card never asks about a link", () => {
+  expect(walk.states.some(({ context }) => context.link !== null)).toBe(true);
+
   for (const { value, context } of walk.states)
     if (value === "revised" || value === "stopped")
       expect([value, context.link]).toEqual([value, null]);
@@ -77,8 +79,12 @@ test("a stopped card stays stopped: revised and opened again, it never draws its
 });
 
 test("a link question that closes, however it closes, tells linkConfirms once, and how", () => {
+  const closers = new Set<CardEvent["type"]>();
+
   for (const { state, event, nextState, actions } of walk.edges) {
     const closed = state.context.link !== null && nextState.context.link === null;
+
+    if (closed) closers.add(event.type);
     const opened = event.type === "linkClosed" && event.opened;
 
     expect({ event, settled: settled(actions) }).toEqual({
@@ -86,6 +92,9 @@ test("a link question that closes, however it closes, tells linkConfirms once, a
       settled: closed ? [opened] : [],
     });
   }
+
+  for (const type of ["linkClosed", "revise", "stop"] as const)
+    expect([type, closers.has(type)]).toEqual([type, true]);
 });
 
 test("only Expand opens the full window, and opening a revised card again never does", () => {
@@ -108,4 +117,6 @@ test("a card opened again after it was revised stays open", () => {
   for (const { state, event, nextState } of walk.edges)
     if (state.context.reopened && event.type === "revise")
       expect(nextState.value).not.toBe("revised");
+
+  expect(after([{ type: "revise" }, { type: "reopen" }, { type: "revise" }]).value).toBe("inline");
 });

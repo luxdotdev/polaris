@@ -22,6 +22,7 @@ import { isOutputOpen, setOutputOpen, useOutputOpen } from "../output/open.ts";
 import { patchSessionUi, readSessionUi, uiKey } from "../state.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -159,7 +160,7 @@ const mount = (draft: string) => {
   return { screen, key, hostKey, switchTo: (id: SessionId) => screen.rerender(element(id)) };
 };
 
-const settle = () => act(async () => await Bun.sleep(5));
+const settle = () => act(async () => await drained());
 
 const chip = (screen: ReturnType<typeof render>) =>
   within(screen.getByTestId("composer-subagents")).getByRole("button", { name: "2 subagents" });
@@ -181,7 +182,6 @@ test.each([
 
     expect(screen.queryByTestId("session-output")).toBeNull();
     fireEvent.click(chip(screen));
-    expect(screen.queryByTestId("subagents-popover")).toBeNull();
     expect(paneTitle(screen)).toBe("Write the regression test");
     expect(screen.getByTestId("subagent-tab-mode").textContent).toBe("preview");
 

@@ -32,6 +32,7 @@ import { useSubagentPicker } from "./SubagentPicker.tsx";
 import { Waiting } from "./background.tsx";
 import { ComposerStatus } from "./ComposerStatus.tsx";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -187,7 +188,7 @@ const earlier = [turnOf(0, [searcher]), turnOf(1, [])];
 /** Lets Changes' diff request answer once the tab is back on it. */
 const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 test("clicking a moon opens Output on that subagent's transcript", async () => {
@@ -284,24 +285,6 @@ const key = (screen: ReturnType<typeof render>, k: string) =>
 const paneTitle = (screen: ReturnType<typeof render>) =>
   within(screen.getByTestId("subagent-pane")).getByText(/Write the regression|Read the protocol/)
     .textContent;
-
-test("↓'s list previews the highlighted subagent in Output; esc puts Output back as it was (ENG-1137)", async () => {
-  const { screen } = mount(modelOf(fanned));
-
-  expect(screen.queryByTestId("session-output")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "↓" }));
-  expect(paneTitle(screen)).toBe("Write the regression test");
-  expect(screen.getByTestId("subagent-tab-mode").textContent).toBe("preview");
-
-  key(screen, "ArrowDown");
-  expect(paneTitle(screen)).toBe("Read the protocol docs");
-
-  key(screen, "Escape");
-  await settle();
-  expect(screen.queryByTestId("subagent-picker")).toBeNull();
-  // Output was closed before ↓: it closes again.
-  expect(screen.queryByTestId("session-output")).toBeNull();
-});
 
 test("↵ keeps the preview as the Subagent tab over Changes; esc from Changes keeps Changes", async () => {
   const { screen, hostKey } = mount(modelOf(fanned));

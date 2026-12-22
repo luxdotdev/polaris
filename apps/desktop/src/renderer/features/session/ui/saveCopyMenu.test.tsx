@@ -4,11 +4,13 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { png } from "../../../../shared/raster/fixtures.testing.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { LOCAL, mountApp, REMOTE, withInfo } from "../../save-copy/fixtures.testing.tsx";
 import { resetSaveCopy } from "../../save-copy/store.ts";
 import Streamed from "./markdown/Streamed.tsx";
 import { TurnMenu } from "./turnMenu.tsx";
+import { drained } from "../drain.testing.ts";
 
 const WINDOWS = withInfo(hostView("win"), ["files.read"], "win32-x64");
 
@@ -26,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   resetSaveCopy();
   cleanup();
+  standInBridge(null);
 });
 
 const reply = (hostKey: string, root: string, windows: boolean, text: string) =>
@@ -93,7 +96,7 @@ describe("Save a copy from a transcript link", () => {
 describe("an image in a reply", () => {
   const settle = () =>
     act(async () => {
-      await Bun.sleep(5);
+      await drained();
     });
 
   test("offers Save a copy on a remote Host", async () => {

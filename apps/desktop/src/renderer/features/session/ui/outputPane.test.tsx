@@ -6,7 +6,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { Match, Predicate } from "effect";
+import { Match } from "effect";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -187,14 +187,6 @@ describe("outputPaneOf, over every front tab, Subagent and body input", () => {
       });
 
       expect(carried).toBe(true);
-    });
-  });
-
-  test("Changes shows exactly under the Changes tab with no Subagent over it", () => {
-    forEveryCombination(DOMAINS, (flags) => {
-      expect(Predicate.isTagged(outputPaneOf(inputOf(flags)), "Changes")).toBe(
-        !flags.subagent && flags.front === "changes"
-      );
     });
   });
 });

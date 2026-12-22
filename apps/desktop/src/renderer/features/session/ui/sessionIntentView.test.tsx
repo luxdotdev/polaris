@@ -17,8 +17,9 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { clearStarting, markStarting } from "../starting.ts";
 import { SessionIntent } from "./SessionIntent.tsx";
+import { withoutIdleWork } from "../idle.testing.ts";
 
-globalThis.requestIdleCallback ??= () => 0;
+withoutIdleWork();
 
 afterEach(() => {
   cleanup();
@@ -114,5 +115,6 @@ test("a session on a Harness this app doesn't know shows the conversation and sa
   expect(page().getByTestId("composer-notice").textContent).toBe(
     "This app doesn't know the mystery harness, so it can't send turns to this session"
   );
-  expect(page().queryByRole("textbox")).toBeNull();
+  // The editor loads late, so Send is what a composer would show at once.
+  expect(page().queryByRole("button", { name: /Send/ })).toBeNull();
 });

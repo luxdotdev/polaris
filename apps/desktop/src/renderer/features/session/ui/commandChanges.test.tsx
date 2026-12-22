@@ -9,9 +9,15 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { completedItemView, liveItemView } from "../model/items.ts";
+import { clearCollapseChoices } from "../model/collapse.ts";
+import { clearFolds } from "./commandFold.ts";
 import { Item } from "./items.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearFolds();
+  clearCollapseChoices();
+});
 
 const InApp = ({ children }: { readonly children: ReactNode }) => {
   const store = createStore<AppState>(() => ({ ...initialState, theme: "light" }));

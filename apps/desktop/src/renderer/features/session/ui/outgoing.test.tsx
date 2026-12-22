@@ -19,12 +19,14 @@ afterEach(() => {
   standInBridge(null);
 });
 
-const HOST = "host-sent";
+let hosts = 0;
 
 const mount = (
   text: string,
   held?: { readonly recall: Recallable | null; readonly id: string; readonly steer?: boolean }
 ) => {
+  // The list is asked for once per Host: a fresh one each time.
+  const hostKey = `host-sent-${++hosts}`;
   const bridge = installFakeBridge();
 
   bridge.answerOk("harness.commands", {
@@ -46,7 +48,7 @@ const mount = (
       },
     ],
   });
-  const view = hostView(HOST);
+  const view = hostView(hostKey);
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -67,7 +69,7 @@ const mount = (
       value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
     >
       {held === undefined ? (
-        <Steered text={text} where={{ hostKey: HOST, harness: "claude", cwd: "/repo" }} />
+        <Steered text={text} where={{ hostKey, harness: "claude", cwd: "/repo" }} />
       ) : (
         <OutgoingMessage
           entry={{
@@ -76,7 +78,7 @@ const mount = (
               : queuedOutgoing(text, [])),
             id: held.id,
           }}
-          where={{ hostKey: HOST, harness: "claude", cwd: "/repo" }}
+          where={{ hostKey, harness: "claude", cwd: "/repo" }}
           canSteer
           onRetry={() => undefined}
           onEdit={() => undefined}
@@ -93,7 +95,7 @@ const chips = (screen: ReturnType<typeof render>) =>
   screen.queryAllByTestId("sent-chip").map((c) => [c.dataset["kind"], c.textContent]);
 
 test("a sent message keeps its Skill and file chips, and copies as the text it sent", async () => {
-  const { screen } = mount("/simplify @src/app.ts please");
+  const { screen, bridge } = mount("/simplify @src/app.ts please");
 
   await waitFor(() =>
     expect(chips(screen)).toEqual([
@@ -104,6 +106,7 @@ test("a sent message keeps its Skill and file chips, and copies as the text it s
   expect(screen.getByTestId("steered").querySelector("p")?.textContent).toBe(
     "/simplify @src/app.ts please"
   );
+  expect(bridge.sent("harness.commands")).toHaveLength(1);
 });
 
 test("a message that names no command never asks the Host for the list", () => {

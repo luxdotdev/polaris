@@ -5,8 +5,10 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   ApprovalRequest,
+  ComputerUseItem,
   ComputerUseRequest,
   ComputerUseState,
+  ComputerUseStatus,
   RequestId,
   SessionId,
   TurnId,
@@ -105,6 +107,11 @@ const KINDS: ReadonlyArray<Kind> = [
   ],
 ];
 
+const COMPUTER_USE_OFF = new ComputerUseStatus({
+  state: ComputerUseState.cases.Off.make({}),
+  checkedAt: "2026-12-09T10:00:00.000Z",
+});
+
 const mount = (request: ApprovalRequest) => {
   const store = createStore<AppState>(() => fixtureAppState());
 
@@ -132,6 +139,12 @@ const mount = (request: ApprovalRequest) => {
       </TooltipProvider>
     </AppProvider>
   );
+
+  // Computer use's card shows once the Host says how it stands.
+  act(() => {
+    for (const feed of bridge.feeds("computerUse.watch"))
+      feed.listener.items([ComputerUseItem.cases.Status.make({ status: COMPUTER_USE_OFF })]);
+  });
 };
 
 describe("a Polaris Subagent's Approval in its parent (ENG-1426)", () => {
@@ -148,6 +161,8 @@ describe("a Polaris Subagent's Approval in its parent (ENG-1426)", () => {
   test.each(KINDS)("the lead's own %s card has no Subagent tag", (_label, kind, extra) => {
     mount(plain(kind, extra));
 
+    // The card itself is there.
+    expect(document.querySelector("[data-approval-id]")?.textContent).toMatch(/\S/);
     expect(screen.queryByTestId("subagent-approval-tag")).toBeNull();
   });
 

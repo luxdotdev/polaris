@@ -33,6 +33,7 @@ import { codexBarStore, flipCodexBar } from "../../settings/codexBar.ts";
 import { UNREAD } from "../../settings/model/byHost.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { resetUsageCloses } from "./useUsageLow.ts";
+import { drained } from "../drain.testing.ts";
 
 type Limit = Plain<PlanLimit>;
 
@@ -168,7 +169,7 @@ const mount = () => {
   const show = (v: View) => act(() => rendered.rerender(element(v)));
 
   /** Lets the composer's clock catch up (its first tick is a zero-delay timer). */
-  const settle = () => act(async () => await Bun.sleep(5));
+  const settle = () => act(async () => await drained());
 
   return { bridge, feed, send, show, settle };
 };
@@ -273,7 +274,7 @@ describe("CodexBar switched off on the Host", () => {
 
     await act(async () => {
       flipCodexBar("studio", false);
-      await Bun.sleep(0);
+      await drained();
     });
     expect(usageRow()).toBeNull();
 
@@ -282,7 +283,7 @@ describe("CodexBar switched off on the Host", () => {
 
     await act(async () => {
       flipCodexBar("studio", true);
-      await Bun.sleep(0);
+      await drained();
     });
     expect(usageRow()).toBeNull();
 

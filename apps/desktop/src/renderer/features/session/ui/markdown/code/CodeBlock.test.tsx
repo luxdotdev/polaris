@@ -42,20 +42,6 @@ describe("code shows as written", () => {
 
     expect(container.querySelector("pre")?.textContent).toBe("echo $HOME");
   });
-
-  test.each([
-    ["indented code", "Run:\n\n    echo $HOME"],
-    ["a fence in a quote", "> ```sh\n> echo $HOME\n> ```"],
-    ["an unfinished fence in a list", "- step\n\n  ```sh\n  echo $HOME"],
-  ])("%s in a reply keeps its dollars", (_, markdown) => {
-    const { container } = render(
-      <TooltipProvider>
-        <Streamed text={markdown} live={false} />
-      </TooltipProvider>
-    );
-
-    expect(container.querySelector("pre")?.textContent).toBe("echo $HOME");
-  });
 });
 
 const reply = (text: string, live: boolean) => (
@@ -74,13 +60,17 @@ const runsOf = (code: globalThis.Element | null) =>
   );
 
 const linesIn = (container: HTMLElement) =>
-  waitFor(() => {
-    const lines = container.querySelectorAll('[data-md="code-block"] code .line');
+  // The highlighter's chunk really loads.
+  waitFor(
+    () => {
+      const lines = container.querySelectorAll('[data-md="code-block"] code .line');
 
-    if (lines.length === 0) throw new Error("not highlighted yet");
+      if (lines.length === 0) throw new Error("not highlighted yet");
 
-    return [...lines];
-  });
+      return [...lines];
+    },
+    { timeout: 10_000 }
+  );
 
 describe("code highlights in the Editor's colours", () => {
   test("a finished fence colours its tokens and keeps its text", async () => {

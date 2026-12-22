@@ -33,12 +33,10 @@ describe("soft breaks in Markdown", () => {
 
   test("code blocks and math are left alone", () => {
     const long = "y".repeat(130);
-    const pre = el("pre", [el("code", [text(long)])]);
-    const math = el("svg", [el("text", [text(long)])]);
+    const code = el("code", [text(long)]);
+    const label = el("text", [text(long)]);
 
-    expect(run({ type: "root", children: [pre, math] })).toEqual({
-      type: "root",
-      children: [pre, math],
-    });
+    run({ type: "root", children: [el("pre", [code]), el("svg", [label])] });
+    expect([childPieces(code), childPieces(label)]).toEqual([[130], [130]]);
   });
 });

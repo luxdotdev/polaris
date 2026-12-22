@@ -6,7 +6,7 @@ const live = (budget: ReturnType<typeof frameBudget>, keys: ReadonlyArray<string
 
 describe("the live frame budget", () => {
   test("never more than four frames are live, the most recent first", () => {
-    const budget = frameBudget(4);
+    const budget = frameBudget();
     const keys = ["a", "b", "c", "d", "e", "f"];
 
     for (const key of keys) budget.place(key, "near");

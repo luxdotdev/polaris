@@ -18,11 +18,12 @@ import { HOSTS, MODELS, QUESTION } from "../../needs-you/preview/fixtures.ts";
 import { NeedsYouCard } from "../../needs-you/ui/Hover.tsx";
 import { question } from "../preview/questionScene.ts";
 import { SessionIntent } from "./SessionIntent.tsx";
+import { drained } from "../drain.testing.ts";
+import { withoutIdleWork } from "../idle.testing.ts";
 
 let bridge: FakeBridge;
 
-// happy-dom has no idle callback; the Markdown preload it schedules never runs here.
-globalThis.requestIdleCallback ??= () => 0;
+withoutIdleWork();
 
 const SIZES = ["clientHeight", "offsetHeight", "clientWidth", "offsetWidth"] as const;
 
@@ -103,14 +104,14 @@ const mount = (sessions: AppState["sessions"], children: ReactNode) => {
 const answerTwice = async (first: string, second: string) => {
   fireEvent.click(page().getByText(first));
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(answers()).toBe(1);
   expect(page().queryByTestId("question-sent")).toBeNull();
   fireEvent.click(page().getByText(second));
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(answers()).toBe(2);
