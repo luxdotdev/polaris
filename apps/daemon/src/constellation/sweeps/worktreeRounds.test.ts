@@ -344,7 +344,12 @@ const sha = "abcdef12";
 
 const commitLink = update(null, null, [sha]);
 
-type Field = boolean | string | Vulnerability["locations"] | Vulnerability["evidence"] | null;
+type Field =
+  | boolean
+  | string
+  | Vulnerability["evidence"]
+  | { readonly locations: Vulnerability["locations"]; readonly hasFingerprint: boolean }
+  | null;
 
 const contributions: Array<{
   name: string;
@@ -361,18 +366,20 @@ const contributions: Array<{
     after: changed,
   },
   {
-    name: "re-find location",
+    name: "re-find location and fingerprint",
     command: refind,
-    read: (r) => r?.locations,
-    before: finding("Earlier finding").locations,
-    after: [...finding("Earlier finding").locations, ...locationDraft.locations],
-  },
-  {
-    name: "re-find fingerprint",
-    command: refind,
-    read: (r) => r?.fingerprints.includes(refind.fingerprints[0] ?? ""),
-    before: false,
-    after: true,
+    read: (r) =>
+      r === undefined
+        ? undefined
+        : {
+            locations: r.locations,
+            hasFingerprint: r.fingerprints.includes(refind.fingerprints[0] ?? ""),
+          },
+    before: { locations: finding("Earlier finding").locations, hasFingerprint: false },
+    after: {
+      locations: [...finding("Earlier finding").locations, ...locationDraft.locations],
+      hasFingerprint: true,
+    },
   },
   {
     name: "updated proof attachment",

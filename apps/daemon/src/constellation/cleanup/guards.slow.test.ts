@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { CID, draft, HOST, planned, task } from "../../engine/constellation.testing.ts";
+import { HEAVY_GIT_MS } from "../../git/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
@@ -97,75 +98,79 @@ const merged = (id: string) => {
 };
 
 describe.each(["gate", "final"] as const)("cleanup after the %s is accepted", (trigger) => {
-  test("removes the merged clean worktree and keeps every guarded one, each with its reason", async () => {
-    const removable = merged("A");
-    const foreign = merged("X");
-    const dirty = merged("D");
-    writeFileSync(join(dirty.path, "notes.txt"), "untracked");
+  test(
+    "removes the merged clean worktree and keeps every guarded one, each with its reason",
+    async () => {
+      const removable = merged("A");
+      const foreign = merged("X");
+      const dirty = merged("D");
+      writeFileSync(join(dirty.path, "notes.txt"), "untracked");
 
-    const locked = merged("K");
-    git(lead, "worktree", "lock", locked.path);
+      const locked = merged("K");
+      git(lead, "worktree", "lock", locked.path);
 
-    const unmerged = {
-      id: "U",
-      branch: "polaris/U",
-      path: workerTree(lead, join(dir, "trees", "U"), "polaris/U", false),
-    };
+      const unmerged = {
+        id: "U",
+        branch: "polaris/U",
+        path: workerTree(lead, join(dir, "trees", "U"), "polaris/U", false),
+      };
 
-    // The symlink's target is a registered worktree on the recorded branch, merged and clean.
-    const target = workerTree(lead, join(dir, "elsewhere", "S"), "polaris/S", true);
-    const link = { id: "S", branch: "polaris/S", path: join(dir, "trees", "S") };
-    symlinkSync(target, link.path);
-    // The Daemon-owned lead worktree, clean and on a merged branch.
-    const ownLead = { id: "W", branch: "lead-copy", path: leadWorktreePath(lead, CID) };
-    git(lead, "worktree", "add", "-q", "-b", "lead-copy", ownLead.path, "main");
-    const leadEntry = { id: "L", branch: "main", path: lead };
-    const mainEntry = { id: "M", branch: "trunk", path: repo };
+      // The symlink's target is a registered worktree on the recorded branch, merged and clean.
+      const target = workerTree(lead, join(dir, "elsewhere", "S"), "polaris/S", true);
+      const link = { id: "S", branch: "polaris/S", path: join(dir, "trees", "S") };
+      symlinkSync(target, link.path, "junction");
+      // The Daemon-owned lead worktree, clean and on a merged branch.
+      const ownLead = { id: "W", branch: "lead-copy", path: leadWorktreePath(lead, CID) };
+      git(lead, "worktree", "add", "-q", "-b", "lead-copy", ownLead.path, "main");
+      const leadEntry = { id: "L", branch: "main", path: lead };
+      const mainEntry = { id: "M", branch: "trunk", path: repo };
 
-    const entries = [
-      removable,
-      foreign,
-      dirty,
-      locked,
-      unmerged,
-      link,
-      ownLead,
-      leadEntry,
-      mainEntry,
-    ];
+      const entries = [
+        removable,
+        foreign,
+        dirty,
+        locked,
+        unmerged,
+        link,
+        ownLead,
+        leadEntry,
+        mainEntry,
+      ];
 
-    const graph = graphOf(
-      trigger,
-      entries.map((e) => (e.id === "X" ? { ...e, hostId: "other-host" } : e))
-    );
+      const graph = graphOf(
+        trigger,
+        entries.map((e) => (e.id === "X" ? { ...e, hostId: "other-host" } : e))
+      );
 
-    const results = await run(
-      Effect.gen(function* () {
-        for (const e of entries) yield* place(CID, prepared(repo, e.path, e.branch), e.id);
+      const results = await run(
+        Effect.gen(function* () {
+          for (const e of entries) yield* place(CID, prepared(repo, e.path, e.branch), e.id);
 
-        return yield* cleanupConstellationWorktrees(graph, lead, HOST);
-      })
-    );
+          return yield* cleanupConstellationWorktrees(graph, lead, HOST);
+        })
+      );
 
-    expect(
-      Object.fromEntries(results.map((r) => [r.taskId, r.removed ? "removed" : r.reason]))
-    ).toEqual({
-      A: "removed",
-      X: "The worktree is on another Host",
-      D: "The worktree has uncommitted changes",
-      K: "The worktree is locked",
-      U: "The worktree has unmerged commits",
-      S: "The recorded path is a symlink",
-      W: "The worktree is the lead checkout",
-      L: "The worktree is the lead checkout",
-      M: "The worktree is the main worktree",
-    });
-    expect(existsSync(removable.path)).toBe(false);
-    expect(branchExists(repo, removable.branch)).toBe(true);
+      expect(
+        Object.fromEntries(results.map((r) => [r.taskId, r.removed ? "removed" : r.reason]))
+      ).toEqual({
+        A: "removed",
+        X: "The worktree is on another Host",
+        D: "The worktree has uncommitted changes",
+        K: "The worktree is locked",
+        U: "The worktree has unmerged commits",
+        S: "The recorded path is a symlink",
+        W: "The worktree is the lead checkout",
+        L: "The worktree is the lead checkout",
+        M: "The worktree is the main worktree",
+      });
+      expect(existsSync(removable.path)).toBe(false);
+      expect(branchExists(repo, removable.branch)).toBe(true);
 
-    for (const e of entries.filter((e) => e.id !== "A")) expect(existsSync(e.path)).toBe(true);
-    expect(existsSync(join(target, ".gitignore"))).toBe(true);
-  });
+      for (const e of entries.filter((e) => e.id !== "A")) expect(existsSync(e.path)).toBe(true);
+      expect(existsSync(join(target, ".gitignore"))).toBe(true);
+    },
+    HEAVY_GIT_MS
+  );
 });
 
 test("a worktree the user supplied (no managed placement) is kept", async () => {

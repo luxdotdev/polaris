@@ -98,13 +98,6 @@ const served = <A, E>(effect: Effect.Effect<A, E, EventStore | Constellations>) 
   );
 
 describe("the Loop a pair's worker reads", () => {
-  test("the fixture: Round 1 read SR-2's failed check and Round 2 runs both pairs again", () => {
-    const { record } = loopedReview();
-
-    expect(loopOf(record.graph, L)).toMatchObject({ round: 2, status: "running" });
-    expect(readings(loopOf(record.graph, L))).toEqual(FULL);
-  });
-
   test("its status names the Loop and its Round, and holds what the Loop read", async () => {
     const { mine, leads } = await served(
       Effect.gen(function* () {
@@ -118,7 +111,9 @@ describe("the Loop a pair's worker reads", () => {
     );
 
     expect(leads.summary).toContain(`Round 1 read: 1 of 1 check failed ("SR-2: ${FAILED}")`);
-    expect(readings(loopOf(leads.constellation!, L))).toEqual(FULL);
+    const loop = loopOf(leads.constellation!, L);
+    expect(loop).toMatchObject({ round: 2, status: "running" });
+    expect(readings(loop)).toEqual(FULL);
 
     expect(mine.summary).toContain(
       "Loop · round 2 of 3 · until every check on the round's claims passes"
