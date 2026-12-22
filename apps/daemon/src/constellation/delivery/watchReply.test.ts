@@ -16,8 +16,9 @@ import { ConstellationOwner } from "../runtime.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery, ConstellationSessionEffects } from "./index.ts";
 import { deliverLocalInput } from "./local.ts";
+import { ConstellationTimestamp } from "./time.ts";
 import { pendingInputs } from "./messages.ts";
-import { finish, wait, world } from "./testing.ts";
+import { finish, world } from "./testing.ts";
 
 const finishReply = Effect.fnUntraced(function* (turnId: TurnId, silent = false) {
   const store = yield* EventStore;
@@ -94,8 +95,10 @@ test.each([
     await w.run(
       Effect.gen(function* () {
         const { store, working, input } = yield* replySetup;
-        yield* TestClock.setTime(Date.parse(working.startedAt) + 1);
-        yield* wait(() => Effect.sync(() => Date.now() > Date.parse(working.startedAt)));
+        const startedAt = Date.parse(working.startedAt);
+        const endedAt = startedAt + (receipt === "before" ? 2 : 1);
+        const receivedAt = new Date(startedAt + (receipt === "before" ? 1 : 2)).toISOString();
+        yield* TestClock.setTime(endedAt);
         const effects = yield* ConstellationSessionEffects;
 
         const steer: ConstellationSessionEffects["Service"]["steer"] = (id, text, turnId) =>
@@ -110,7 +113,8 @@ test.each([
 
         yield* deliverLocalInput(CID, input).pipe(
           Effect.provideService(ConstellationOwner, HOST),
-          Effect.provideService(ConstellationSessionEffects, { ...effects, steer })
+          Effect.provideService(ConstellationSessionEffects, { ...effects, steer }),
+          Effect.provideService(ConstellationTimestamp, () => receivedAt)
         );
 
         if (receipt === "before") yield* finishReply(working.id);
@@ -123,11 +127,25 @@ test.each([
           upTo: Number.MAX_SAFE_INTEGER,
         });
 
-        const delivered = envelopes.find((e) =>
+        const delivered = envelopes.filter((e) =>
           Predicate.isTagged(e.event, "WorkerInputDelivered")
         );
 
-        expect(delivered?.event).toMatchObject({ sessionId: LEAD, turnId: working.id });
+        expect(delivered.map((e) => e.event)).toMatchObject([
+          { id: input.id, sessionId: LEAD, turnId: working.id, at: receivedAt },
+        ]);
+
+        const sessionEvents = yield* store.readEvents({
+          sessionId: LEAD,
+          after: 0,
+          upTo: Number.MAX_SAFE_INTEGER,
+          eventTypes: ["TurnEnded"],
+        });
+
+        expect(sessionEvents.map((e) => e.event)).toMatchObject([
+          { turn: { id: working.id, endedAt: new Date(endedAt).toISOString() } },
+        ]);
+        expect(delivered[0]!.sequence < sessionEvents[0]!.sequence).toBe(receipt === "before");
       })
     );
   }

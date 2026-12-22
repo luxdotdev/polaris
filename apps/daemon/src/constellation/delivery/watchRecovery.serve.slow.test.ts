@@ -7,11 +7,11 @@ import {
   MessageTarget,
   SessionStreamItem,
   SetConstellationStateAction,
-  type TurnId,
+  TurnId,
   Workspace,
   watchTriggered,
 } from "@polaris/protocol";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { AT, C, CID, HOST, WS } from "../../engine/constellation.testing.ts";
 import { makeRepo, tempDir } from "../../git/testing.ts";
@@ -136,12 +136,16 @@ const ready = "Daemon listening on";
 
 const opened = `session ${NAV}: opening `;
 
-const serve = async (home: string, original: TurnId) => {
+const decodeRecovery = Schema.decodeUnknownEffect(
+  Schema.Struct({ recoverySentTurns: Schema.Array(TurnId) })
+);
+
+const serve = async (home: string, original?: TurnId) => {
   const socket = localEndpoint(home);
-  const output = Bun.file(join(home, `serve-${crypto.randomUUID()}.log`));
+  const recovery = Promise.withResolvers<unknown>();
 
   const daemon = Bun.spawn(
-    [process.execPath, resolve(import.meta.dir, "../../main.ts"), "serve", "--foreground"],
+    [process.execPath, resolve(import.meta.dir, "watchRecovery.serve.fixture.ts")],
     {
       env: {
         ...process.env,
@@ -154,27 +158,33 @@ const serve = async (home: string, original: TurnId) => {
         POLARIS_SESSION_ID: undefined,
         POLARIS_BINARY: undefined,
       },
-      stdout: output,
+      ipc: recovery.resolve,
+      stdout: "pipe",
       stderr: "pipe",
     }
   );
 
+  const stdout = new Response(daemon.stdout).text();
   const stderr = new Response(daemon.stderr).text();
 
+  const exited = daemon.exited.then((code) => {
+    throw new Error(`Daemon exited before recovery (status ${code})`);
+  });
+
   try {
-    const deadline = Date.now() + 15_000;
-
-    while (!(await output.text()).includes(ready)) {
-      if (Date.now() >= deadline || daemon.exitCode !== null)
-        throw new Error(`Daemon did not reach readiness:\n${await output.text()}`);
-      await Bun.sleep(50);
-    }
-
-    await Effect.runPromise(
-      observeCompletion(socket, original).pipe(Effect.scoped, Effect.timeout("15 seconds"))
+    const { recoverySentTurns } = await Effect.runPromise(
+      Effect.promise(() => Promise.race([recovery.promise, exited])).pipe(
+        Effect.flatMap(decodeRecovery),
+        Effect.timeout("15 seconds")
+      )
     );
 
-    return await output.text();
+    expect(recoverySentTurns).toEqual(original === undefined ? [] : [original]);
+
+    if (original !== undefined)
+      await Effect.runPromise(
+        observeCompletion(socket, original).pipe(Effect.scoped, Effect.timeout("15 seconds"))
+      );
   } finally {
     daemon.kill("SIGKILL");
     await daemon.exited;
@@ -182,6 +192,8 @@ const serve = async (home: string, original: TurnId) => {
 
     if (errors) console.error(errors);
   }
+
+  return stdout;
 };
 
 const history = (file: string) =>
@@ -219,9 +231,10 @@ test.each(wakes)(
     await Bun.write(join(home, "host-id"), `${HOST}\n`);
     const original = await seed(file, await makeRepo(), wake);
     const first = await serve(home, original);
+    expect(first).toContain(ready);
     expect(first.indexOf(opened)).toBeGreaterThan(first.indexOf(ready));
     expect(first.lastIndexOf(opened)).toBe(first.indexOf(opened));
-    expect(await serve(home, original)).not.toContain(opened);
+    expect(await serve(home)).toContain(ready);
     expect(await history(file)).toEqual({
       starts: [original, original],
       completions: [original],
