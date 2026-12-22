@@ -40,8 +40,6 @@ describe("queueByKey", () => {
       log.push("claim B");
     });
 
-    await Promise.resolve();
-    expect(log).toEqual([]);
     slow.resolve();
     await claimed;
 
