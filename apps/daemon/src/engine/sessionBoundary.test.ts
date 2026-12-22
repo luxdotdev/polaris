@@ -196,12 +196,26 @@ test("unassigned input rechecks a new startup after acquiring the Session bounda
 
 for (const terminal of ["blocked", "lost"] as const)
   test(`a pending remote startup fences input and mirror ${terminal} wakes it without a local event`, async () => {
-    await world().run(
+    const waiting = Latch.makeUnsafe(false);
+    let watched: SessionId | undefined;
+
+    await world(":memory:", {
+      wrapStore: (store) => ({
+        ...store,
+        subscribe: (options) =>
+          Effect.map(store.subscribe(options), (stream) =>
+            options?.includeConstellation && options.sessionId === watched
+              ? stream.pipe(Stream.onStart(waiting.open))
+              : stream
+          ),
+      }),
+    }).run(
       Effect.gen(function* () {
         yield* setup();
         const store = yield* EventStore;
         const graph = (yield* store.model).constellations.get(CID)!.graph;
         const attempt = graph.attempts[0]!;
+        watched = attempt.sessionId;
         yield* store.commit({
           commandId: null,
           decide: () =>
@@ -220,17 +234,9 @@ for (const terminal of ["blocked", "lost"] as const)
 
         const changes = yield* SubscriptionRef.make(0);
 
-        const checked = Latch.makeUnsafe(false);
-        let reads = 0;
         registerStartupGraphs(
           store,
-          () =>
-            Effect.sync(() => {
-              // The second lookup is inside the subscription, after the mirror version was read.
-              if (++reads === 2) checked.openUnsafe();
-
-              return [remote];
-            }),
+          () => Effect.sync(() => [remote]),
           () => Effect.succeed(changes)
         );
         let delivered = false;
@@ -243,7 +249,7 @@ for (const terminal of ["blocked", "lost"] as const)
           })
         ).pipe(Effect.forkChild);
 
-        yield* checked.await;
+        yield* waiting.await;
         expect(delivered).toBe(false);
         const before = (yield* store.model).sequence;
         remote = Constellation.make(
