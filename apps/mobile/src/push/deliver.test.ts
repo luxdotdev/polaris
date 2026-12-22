@@ -28,6 +28,9 @@ const answer: Answer = {
   },
 };
 
+/** Everything already due has run: an answer that didn't wait for the Hosts has read them. */
+const pendingWork = () => new Promise<void>((resolve) => void setImmediate(resolve));
+
 /** A Host that comes live once it is asked to retry (`never` doesn't) and records what it's sent. */
 const fakeHost = (comes: "live" | "never") => {
   let live = false;
@@ -99,6 +102,7 @@ describe("answering from a cold start", () => {
     const loaded = Promise.withResolvers<void>();
 
     const outcome = deliverAnswer(loaded.promise, () => hosts, answer);
+    await pendingWork();
     hosts = [fake.host];
     loaded.resolve();
 
@@ -123,6 +127,7 @@ describe("unlinking the announced browser", () => {
     const loaded = Promise.withResolvers<void>();
     let hosts: ReadonlyArray<AnswerHost> = [];
     const answer = deliverAnswer(loaded.promise, () => hosts, target);
+    await pendingWork();
     hosts = [{ ...first.host, hostId: "h2" }, second.host];
     loaded.resolve();
     expect(await answer).toBe("sent");
