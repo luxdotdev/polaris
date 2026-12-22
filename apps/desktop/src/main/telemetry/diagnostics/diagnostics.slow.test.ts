@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,6 +33,9 @@ import {
   installDesktopCrashHooks,
   resolveDesktopTelemetryConsent,
 } from "./index.ts";
+
+// Minting an Installation ID solves a random 17-bit proof of work, which can take seconds.
+setDefaultTimeout(60_000);
 
 const START = Date.parse("2026-12-09T15:10:00Z");
 
@@ -354,7 +357,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
     await server.close();
     rmSync(userDataDir, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 function raiseDesktopPolarisCrash(): Error {
   return new Error(`secret desktop path ${homedir()}/private-repo/.env token=sk_desktop`);
@@ -447,4 +450,4 @@ test("wired startDesktopDiagnostics delivers a real Polaris crash to /crashes an
   } finally {
     await server.close();
   }
-}, 20_000);
+});
