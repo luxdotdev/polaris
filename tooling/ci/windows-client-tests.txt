@@ -1,5 +1,6 @@
 # The Client tests Windows runs (CI's platform-checks and the nightly). Windows ships a
 # remote-only Client; native Daemon, SSH shell fixtures, launchd, PTYs and Mac packaging are POSIX-only.
+# Directory entries run through the watchdog; they do not pick up *.nightly.test.ts or Tear models.
 packages/protocol
 apps/site
 apps/desktop/src/shared

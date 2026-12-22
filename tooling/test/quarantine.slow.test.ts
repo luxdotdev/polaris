@@ -166,6 +166,23 @@ describe("--quarantined", () => {
     expect(code).toBe(1);
   }, 30_000);
 
+  test("runs quarantined nightly files only with an explicit nightly tier", async () => {
+    const file = "pkg/heavy.nightly.test.tsx";
+    const root = repo([entry(), entry({ file, test: "heavy" })]);
+
+    writeFileSync(join(root, file), HEAVY);
+
+    const regular = await watch(root, ["--quarantined"]);
+    const nightly = await watch(root, ["--quarantined", "--tier=nightly"]);
+
+    expect(regular.code).toBe(1);
+    expect(regular.output).toContain('"ran flaky"');
+    expect(regular.output).not.toContain('"ran heavy"');
+    expect(nightly.code).toBe(1);
+    expect(nightly.output).toContain('"ran heavy"');
+    expect(nightly.output).not.toContain('"ran flaky"');
+  }, 30_000);
+
   test("passes with nothing to run in a package without entries", async () => {
     const { output, code } = await watch(repo([entry({ file: "other/a.test.ts" })]), [
       "--quarantined",

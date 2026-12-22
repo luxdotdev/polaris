@@ -154,7 +154,7 @@ jobs:
         run: bun check -p scripts
       - name: Test scripts
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: bun test ./scripts
+        run: bun tooling/test/watchdog.ts ./scripts
       # The release signer's checks on crafted hand-offs (standard library only).
       - name: Release signer tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -183,13 +183,14 @@ jobs:
       - name: Build the docs bundle
         run: bun run --cwd packages/docs build
       - name: Windows Client tests
+        shell: pwsh
         if: runner.os == 'Windows'
         # The runner's TEMP is an 8.3 short path; a Host profile never is.
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         # Windows ships a remote-only Client: tooling/ci/windows-client-tests.txt lists what runs there.
-        run: bun test @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
+        run: bun tooling/test/watchdog.ts --bun-only @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
       - name: Typecheck scripts
         run: bun check -p scripts
 
@@ -293,7 +294,7 @@ jobs:
       - name: Typecheck and test scripts, release signer tests (macOS)
         if: env.RUN == 'true' && runner.os == 'macOS' && matrix.part.scope == 'others'
         run: |
-          bun check -p scripts && bun test ./scripts
+          bun check -p scripts && bun tooling/test/watchdog.ts ./scripts
           python3 -I -m unittest discover -s tooling/release -p 'test_*.py'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && env.RUN == 'true' && runner.os == 'Windows'
@@ -384,7 +385,7 @@ jobs:
       - name: Trace validation (Engine runs replayed through the spec)
         run: |
           (cd apps/daemon && POLARIS_TRACE_DIR="$RUNNER_TEMP/traces" POLARIS_PBT_RUNS=30 \
-            bun test src/verification/engine.model.slow.test.ts)
+            bun ../../tooling/test/watchdog.ts src/verification/engine.model.slow.test.ts)
           (cd packages/spec && bun scripts/replay.ts "$RUNNER_TEMP/traces")
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
