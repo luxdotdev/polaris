@@ -1,14 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Attachment, AttachmentId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { attachAccess, attachmentsOf, attachmentStore } from "../composer/attach.ts";
-import {
-  cantStop,
-  lostAnswer,
-  type ThreadController,
-  type ThreadState,
-  openThread,
-} from "./controller.ts";
+import { cantStop, lostAnswer, type ThreadController, openThread } from "./controller.ts";
 import {
   ended,
   type FakeHost,
@@ -20,19 +14,9 @@ import {
   turn,
 } from "./daemon.testing.ts";
 import { daemonThreadSource } from "./source.ts";
+import { until, WAITING_TEST_MS } from "./until.testing.ts";
 
-/** Waits for the controller's state to satisfy `ok`, or fails naming what it last held. */
-const until = (thread: ThreadController, ok: (state: ThreadState) => boolean) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if (ok(thread.get())) return thread.get();
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    }
-
-    return yield* Effect.die(new Error(`never reached; held ${JSON.stringify(thread.get())}`));
-  });
-
-const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 40)));
+setDefaultTimeout(WAITING_TEST_MS);
 
 /** A thread on a fake Host that can drop and come back (MX-AV). */
 const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Effect<void>) =>
@@ -80,8 +64,7 @@ describe("staged files while the host is away (MX-AV)", () => {
         host.goAway();
         const sending = thread.submit([report], true);
         thread.hostLive(false);
-        yield* settle;
-        const failed = thread.get().steers[0];
+        const [failed] = (yield* until(thread, (s) => s.steers[0]?.status === "failed")).steers;
 
         yield* host.comeBack();
         thread.hostLive(true);
@@ -91,6 +74,7 @@ describe("staged files while the host is away (MX-AV)", () => {
 
         const files = thread.editSteer(failed?.id ?? "");
         yield* Effect.promise(() => thread.submit(files, true));
+        expect(host.commands).toHaveLength(1);
         const [retried] = host.commands;
         expect(Predicate.isTagged(retried, "Steer") && retried).toMatchObject({
           text: "Check the report",
@@ -148,7 +132,7 @@ describe("staged files while the host is away (MX-AV)", () => {
             isImage: false,
           },
         ]);
-        yield* settle;
+        yield* until(thread, () => store.chips()[0]?.status === "staged");
         const connected = attachAccess(["attachments.stage"], false);
 
         host.goAway();
@@ -191,8 +175,7 @@ describe("Stop while the host is away (MX-AV)", () => {
         const stopping = thread.interrupt();
 
         if (timing === "before") thread.hostLive(false);
-        yield* settle;
-        const errorWhileAway = thread.get().error;
+        const { error: errorWhileAway } = yield* until(thread, (s) => s.error !== null);
 
         yield* host.push(ended(2, turn(1)));
         yield* host.push(started(3, turn(2, { status: "working", endedAt: null })));

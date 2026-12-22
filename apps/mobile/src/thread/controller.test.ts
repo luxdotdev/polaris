@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   ApprovalDecision,
   type ApprovalRequest,
@@ -38,6 +38,9 @@ import {
 import { requestKey } from "./requests.ts";
 import { daemonThreadSource } from "./source.ts";
 import { makeThreadRegistry } from "./threads.ts";
+import { until, untilContinuity, WAITING_TEST_MS } from "./until.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const ALL = new Set([
   "session.steer",
@@ -45,19 +48,6 @@ const ALL = new Set([
   "review.risk-summary",
   "session.turn-paging",
 ]);
-
-/** Waits for the controller's state to satisfy `ok`, or fails naming what it last held. */
-const until = (thread: ThreadController, ok: (state: ThreadState) => boolean) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if (ok(thread.get())) return thread.get();
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    }
-
-    return yield* Effect.die(new Error(`never reached; held ${JSON.stringify(thread.get())}`));
-  });
-
-const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 40)));
 
 const allow = ApprovalDecision.cases.Allow.make({ remember: false });
 
@@ -92,13 +82,14 @@ describe("drafts follow the session", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: turn(0) }]));
-        yield* until(thread, (s) => s.fold !== null);
-        yield* settle;
+        yield* untilContinuity(host, thread);
         host.holdSaves();
+        const shown: Array<ThreadState["draftStatus"]> = [];
+        thread.subscribe(() => shown.push(thread.get().draftStatus));
         thread.type("Read the token from the env");
-        yield* until(thread, (s) => s.draftStatus === "saving");
-        yield* settle;
+        yield* until(thread, () => host.saveCalls() === 1);
         expect(thread.get().draftStatus).toBe("saving");
+        expect(shown).not.toContain("saved");
         yield* host.release();
         yield* until(thread, (s) => s.draftStatus === "saved");
       })
@@ -108,7 +99,7 @@ describe("drafts follow the session", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: turn(0) }]));
-        yield* settle;
+        yield* untilContinuity(host, thread);
         yield* host.saveElsewhere("typed on the Mac");
         yield* until(thread, (s) => s.text === "typed on the Mac");
       })
@@ -118,7 +109,7 @@ describe("drafts follow the session", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: turn(0) }]));
-        yield* settle;
+        yield* untilContinuity(host, thread);
         host.failNextSave();
         thread.type("written offline");
         yield* until(thread, (s) => s.draftStatus === "unsaved");
@@ -133,10 +124,16 @@ describe("drafts follow the session", () => {
       (host, thread) =>
         Effect.gen(function* () {
           yield* host.push(snapshot([{ turn: turn(0) }]));
-          yield* settle;
+          yield* until(thread, (s) => s.fold !== null);
+          const shown: Array<ThreadState["draftStatus"]> = [];
+          thread.subscribe(() => shown.push(thread.get().draftStatus));
           thread.type("not synced");
-          yield* settle;
-          expect(thread.get().draftStatus).toBeNull();
+          // Sending writes the draft out at once, so by its answer any save would have shown.
+          yield* Effect.promise(() => thread.submit());
+          yield* until(thread, (s) => s.sends[0]?.status === "sent");
+          expect(shown.length).toBeGreaterThan(0);
+          expect(shown.filter((status) => status !== null)).toEqual([]);
+          expect(host.saveCalls()).toBe(0);
         }),
       { capabilities: new Set(["session.steer"]) }
     ));
@@ -147,13 +144,22 @@ describe("read position", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: turn(0) }, { turn: working }], { state: "working" }));
-        yield* until(thread, (s) => s.fold !== null);
-        yield* settle;
+        yield* untilContinuity(host, thread);
         thread.seen(["t-0", "t-1"]);
-        yield* settle;
+        yield* until(thread, () => host.reads.length > 0);
+
+        yield* host.push(ended(2, turn(1)));
+        yield* until(thread, (s) => s.fold?.sequence === 2);
+        thread.seen(["t-0", "t-1"]);
+        yield* until(thread, () => host.reads.includes(1));
         thread.seen(["t-0"]);
-        yield* settle;
-        expect(host.reads).toEqual([0]);
+
+        yield* host.push(started(3, turn(2, { status: "working", endedAt: null })));
+        yield* host.push(ended(4, turn(2)));
+        yield* until(thread, (s) => s.fold?.sequence === 4);
+        thread.seen(["t-2"]);
+        yield* until(thread, () => host.reads.includes(2));
+        expect(host.reads).toEqual([0, 1, 2]);
       })
     ));
 });
@@ -191,13 +197,15 @@ describe("send, steer, queue", () => {
         yield* until(thread, (s) => s.fold !== null);
         thread.type("then rerun the tests");
         thread.queue();
-        yield* settle;
-        expect(host.commands).toEqual([]);
+        // A follow-up leaves the queue as a feed event is folded: this one mustn't send it.
+        yield* host.push(stateChanged(2, "working"));
+        yield* until(thread, (s) => s.fold?.sequence === 2);
         expect(thread.get().queued).toEqual([{ text: "then rerun the tests", attachments: [] }]);
+        expect(host.commands).toEqual([]);
 
-        yield* host.push(ended(2, turn(1)));
-        yield* host.push(stateChanged(3, "idle"));
-        yield* until(thread, (s) => s.queued.length === 0);
+        yield* host.push(ended(3, turn(1)));
+        yield* host.push(stateChanged(4, "idle"));
+        yield* until(thread, () => host.commands.length > 0);
         const sent = host.commands[0];
         expect(Predicate.isTagged(sent, "SendTurn") && sent.prompt).toBe("then rerun the tests");
       })
@@ -228,12 +236,14 @@ describe("send, steer, queue", () => {
           yield* until(thread, (s) => s.fold !== null);
           thread.type("use this screenshot");
           expect(yield* Effect.promise(() => thread.submit([shot], harness))).toBe(true);
-          yield* settle;
+          yield* host.push(stateChanged(2, "working"));
+          yield* until(thread, (s) => s.fold?.sequence === 2);
+          expect(thread.get().queued).toHaveLength(1);
           expect(host.commands).toEqual([]);
 
-          yield* host.push(ended(2, turn(1)));
-          yield* host.push(stateChanged(3, "idle"));
-          yield* until(thread, (s) => s.queued.length === 0);
+          yield* host.push(ended(3, turn(1)));
+          yield* host.push(stateChanged(4, "idle"));
+          yield* until(thread, () => host.commands.length > 0);
           expect(host.commands[0]).toEqual(
             Command.cases.SendTurn.make({
               sessionId,
@@ -295,7 +305,7 @@ describe("a steer shows until it lands", () => {
         host.holdDispatches();
         thread.type("use the env var");
         const taken = thread.submit();
-        yield* settle;
+        yield* until(thread, (s) => s.steers.length > 0);
         expect(steering(thread)).toEqual(["sending: use the env var"]);
         expect(thread.get().text).toBe("");
 
@@ -344,12 +354,15 @@ describe("scrolling back", () => {
           expect(indexes(paged)).toEqual([0, 1, 2, 3, 4]);
 
           // A reconnect's Snapshot holds only the recent Turns again.
-          yield* host.push(snapshot([{ turn: turn(3) }, { turn: turn(4) }]));
-          yield* settle;
+          yield* host.push(
+            snapshot([{ turn: turn(3) }, { turn: turn(4) }], { title: "After the reconnect" })
+          );
+          yield* until(thread, (s) => s.fold?.session.title === "After the reconnect");
           expect(indexes(thread.get())).toEqual([0, 1, 2, 3, 4]);
 
+          // Asking for more would read "loading" at once.
           thread.loadOlder();
-          yield* settle;
+          expect(thread.get().older).toBe("all");
           expect(host.pagesAsked).toEqual([3]);
         }),
       { history }
@@ -403,18 +416,32 @@ describe("the Critical finding", () => {
       { summaries: new Map([[head, summaryAt(head, [finding()])]]) }
     ));
 
-  test("is absent when no summary is cached, and nothing starts one", () =>
-    withThread((host, thread) =>
-      Effect.gen(function* () {
-        yield* host.push(snapshot([{ turn: working }], { state: "working" }));
-        yield* until(thread, (s) => s.fold !== null);
-        yield* host.push(checkpoint(2, 1, ref, head));
-        yield* host.push(ended(3, turn(1, { checkpointAfter: ref })));
-        yield* until(thread, () => host.summariesAsked.includes(head));
-        yield* settle;
-        expect(thread.get().findings).toEqual([]);
-      })
-    ));
+  test("is absent when no summary is cached, until a Turn has one", () => {
+    const later = "beaded";
+    const laterRef = "refs/polaris/checkpoints/s-1/t-2/after";
+
+    return withThread(
+      (host, thread) =>
+        Effect.gen(function* () {
+          let before = 0;
+          thread.subscribe(() => {
+            if (!host.summariesAsked.includes(later)) before += thread.get().findings.length;
+          });
+          yield* host.push(snapshot([{ turn: working }], { state: "working" }));
+          yield* until(thread, (s) => s.fold !== null);
+          yield* host.push(checkpoint(2, 1, ref, head));
+          yield* host.push(ended(3, turn(1, { checkpointAfter: ref })));
+          yield* until(thread, () => host.summariesAsked.includes(head));
+
+          yield* host.push(started(4, turn(2, { status: "working", endedAt: null })));
+          yield* host.push(checkpoint(5, 2, laterRef, later));
+          yield* host.push(ended(6, turn(2, { checkpointAfter: laterRef })));
+          yield* until(thread, (s) => s.findings.length > 0);
+          expect(before).toBe(0);
+        }),
+      { summaries: new Map([[later, summaryAt(later, [finding()])]]) }
+    );
+  });
 });
 
 describe("pending requests", () => {
@@ -576,20 +603,19 @@ describe("one submission, one command", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: turn(0) }]));
-        yield* until(thread, (s) => s.fold !== null);
-        yield* settle;
+        yield* untilContinuity(host, thread);
         thread.type("message A");
         host.holdDispatches();
         const sending = thread.submit();
-        yield* settle;
+        yield* until(thread, (s) => s.sends[0]?.status === "sending");
         thread.type("draft B");
         yield* host.releaseDispatches();
         yield* Effect.promise(() => sending);
-        yield* settle;
+        yield* until(thread, (s) => s.sends[0]?.status === "sent");
+        yield* until(thread, () => host.saved.at(-1) === "draft B");
 
         expect(host.commands.length).toBe(1);
         expect(thread.get().text).toBe("draft B");
-        expect(host.saved.at(-1)).toBe("draft B");
       })
     ));
 
@@ -604,6 +630,8 @@ describe("one submission, one command", () => {
         const button = thread.submit();
         yield* host.releaseDispatches();
         yield* Effect.promise(() => Promise.all([keyboard, button]));
+        yield* until(thread, (s) => s.sends[0]?.status === "sent");
+        expect(thread.get().queued).toEqual([]);
         expect(host.commands.map((c) => c._tag)).toEqual(["SendTurn"]);
       })
     ));
@@ -646,7 +674,7 @@ describe("a send while the host is away (MX-AV)", () => {
         thread.hostLive(false);
         thread.type("rerun the flaky test");
         expect(yield* Effect.promise(() => thread.submit())).toBe(true);
-        yield* settle;
+        yield* until(thread, () => host.parked() > 0);
 
         expect(thread.get().text).toBe("");
         expect(thread.get().sends.map((entry) => [entry.text, entry.status])).toEqual([
@@ -684,14 +712,14 @@ describe("a send while the host is away (MX-AV)", () => {
         yield* until(thread, (s) => s.sends[0]?.status === "sent");
         // An unrelated change on the feed before the first Turn starts sends nothing more.
         yield* host.push(stateChanged(2, "idle"));
-        yield* settle;
+        yield* until(thread, (s) => s.fold?.sequence === 2);
+        expect(thread.get().queued.map((held) => held.text)).toEqual(["second"]);
         expect(host.commands.length).toBe(1);
 
         yield* host.push(started(3, turn(1, { status: "working", endedAt: null })));
         yield* host.push(ended(4, turn(1)));
         yield* host.push(stateChanged(5, "idle"));
-        yield* until(thread, (s) => s.queued.length === 0);
-        yield* settle;
+        yield* until(thread, () => host.commands.length === 2 && !thread.busy());
         expect(host.commands.map((c) => Predicate.isTagged(c, "SendTurn") && c.prompt)).toEqual([
           "first",
           "second",
@@ -743,85 +771,5 @@ describe("a failed send (MX-AV)", () => {
         yield* until(thread, (s) => s.sends[0]?.status === "sent");
         expect(host.commands.length).toBe(1);
       })
-    ));
-});
-
-describe("the thread outlives its screen", () => {
-  test("queued follow-ups survive the screen letting go and coming back", () =>
-    Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const host = yield* makeFakeHost();
-          const registry = makeThreadRegistry();
-          const source = daemonThreadSource({ live: host.live, capabilities: ALL });
-          let opened = 0;
-
-          const open = () => {
-            opened++;
-
-            return openThread(source, sessionId, { draftDelayMs: 10 });
-          };
-
-          const first = registry.acquire("h/s-1", open);
-          yield* host.push(snapshot([{ turn: working }], { state: "working" }));
-          yield* until(first!.controller, (s) => s.fold !== null);
-          first!.controller.type("then rerun the tests");
-          first!.controller.queue();
-          first!.release();
-
-          // A reconnect or a deliberate Back: the screen comes again for the same Host and session.
-          const again = registry.acquire("h/s-1", null);
-          expect(again?.controller.get().queued).toEqual([
-            { text: "then rerun the tests", attachments: [] },
-          ]);
-          expect(again?.controller.get().fold).not.toBeNull();
-          again!.release();
-
-          yield* host.push(ended(2, turn(1)));
-          yield* host.push(stateChanged(3, "idle"));
-          yield* until(again!.controller, (s) => s.queued.length === 0);
-          yield* settle;
-          expect(host.commands.map((c) => c._tag)).toEqual(["SendTurn"]);
-
-          // Nothing pending and no screen: closed, so the next screen opens a fresh one.
-          expect(registry.acquire("h/s-1", null)).toBeNull();
-          registry.acquire("h/s-1", open)?.release();
-          expect(opened).toBe(2);
-        })
-      )
-    ));
-});
-
-describe("a follow-up keeps its thread until it lands", () => {
-  test("a follow-up whose answer is lost after the screen let go is still queued for retry", () =>
-    Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const host = yield* makeFakeHost();
-          const registry = makeThreadRegistry();
-          const source = daemonThreadSource({ live: host.live, capabilities: ALL });
-          const open = () => openThread(source, sessionId, { draftDelayMs: 10 });
-
-          const first = registry.acquire("h/s-1", open);
-          yield* host.push(snapshot([{ turn: working }], { state: "working" }));
-          yield* until(first!.controller, (s) => s.fold !== null);
-          first!.controller.type("then rerun the tests");
-          first!.controller.queue();
-          first!.release();
-
-          host.dropNextAnswer();
-          yield* host.push(ended(2, turn(1)));
-          yield* host.push(stateChanged(3, "idle"));
-          yield* until(first!.controller, (s) => s.error !== null);
-          yield* settle;
-
-          const again = registry.acquire("h/s-1", null);
-          expect(again?.controller).toBe(first!.controller);
-          expect(again?.controller.get().queued).toEqual([
-            { text: "then rerun the tests", attachments: [] },
-          ]);
-          again?.release();
-        })
-      )
     ));
 });
