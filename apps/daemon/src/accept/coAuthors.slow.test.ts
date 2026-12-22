@@ -33,6 +33,7 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir as engineDir,
+  waitForModel,
 } from "../engine/testing.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { gitText } from "../git/git.ts";
@@ -41,7 +42,6 @@ import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { AcceptRpcs, AcceptRpcsLive } from "./AcceptRpcs.ts";
-import { waitForModel } from "./events.testing.ts";
 
 const cleanup: Array<string> = [];
 
