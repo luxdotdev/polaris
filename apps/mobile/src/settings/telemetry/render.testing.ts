@@ -63,9 +63,12 @@ export const expand = (node: ReactNode): ReactNode => {
 
   if (!isValidElement<Props>(node)) return node;
 
-  if (Predicate.isFunction(node.type)) {
+  // A `memo` component is an object around the function it renders with.
+  const component = Predicate.hasProperty(node.type, "type") ? node.type.type : node.type;
+
+  if (Predicate.isFunction(component)) {
     // SAFETY: the components under test are plain function components of these props.
-    const render = node.type as (props: Props) => ReactNode;
+    const render = component as (props: Props) => ReactNode;
 
     return expand(render(node.props));
   }
