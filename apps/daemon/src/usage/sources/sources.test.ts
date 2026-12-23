@@ -12,12 +12,14 @@ import {
   fakeSource,
   manualPollClock,
   printJson,
+  publishFile,
+  publishFileScript,
   waitForFile,
   withSourcePath,
 } from "./testing.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect.pipe(Effect.timeout("3 seconds"))));
+  Effect.runPromise(Effect.scoped(effect.pipe(Effect.timeout("15 seconds"))));
 
 describe.skipIf(process.platform === "win32")("installed usage CLI sources", () => {
   test.each([undefined, false])("CodexBar setting %s, independent of agy", (setting) =>
@@ -137,6 +139,7 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
       Effect.gen(function* () {
         const root = yield* withSourcePath;
         const gate = join(root, "continue");
+        const started = join(root, "agy-started");
         const agyRuns = join(root, "agy-runs");
         const barRuns = join(root, "bar-runs");
         fakeSource(
@@ -145,6 +148,7 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           `
           const { appendFileSync, existsSync } = require("node:fs");
           appendFileSync(${JSON.stringify(agyRuns)}, "start\\n");
+          ${publishFileScript(started, '"started"')}
           while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
           ${printJson(agyOutput)}
         `
@@ -158,34 +162,56 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
         `
         );
         const { clock, advance } = yield* manualPollClock;
+        const decisions = yield* Queue.unbounded<bigint>();
+        let decisionAt = 0n;
+
+        const observedClock: Clock.Clock = {
+          ...clock,
+          monotonicTimeNanos: clock.monotonicTimeNanos.pipe(
+            Effect.tap((time) =>
+              Effect.sync(() => {
+                decisionAt = time;
+                Queue.offerUnsafe(decisions, time);
+              })
+            )
+          ),
+        };
+
+        const twoDecisions = Effect.all([Queue.take(decisions), Queue.take(decisions)]);
 
         yield* Effect.gen(function* () {
-          const polls = yield* Queue.unbounded<string>();
+          const polls = yield* Queue.unbounded<{ source: string; decisionAt: bigint }>();
 
           const { refresh } = yield* startLimitSources(
             { searchPath: root, codexBarSetting: Effect.succeed(null) },
             () => Effect.void,
             () => Effect.void,
-            ({ source }) => Queue.offer(polls, source).pipe(Effect.asVoid)
+            ({ source }) => Queue.offer(polls, { source, decisionAt }).pipe(Effect.asVoid)
           );
 
           const waitForBoth = Effect.all([Queue.take(polls), Queue.take(polls)]);
           yield* refresh;
-          yield* waitForFile(agyRuns);
+          yield* waitForFile(started);
           yield* Effect.all([refresh, refresh, refresh], { concurrency: "unbounded" });
-          yield* Effect.promise(() => Bun.write(gate, "go"));
-          expect(yield* waitForBoth).toEqual(["agy", "codexbar"]);
+          publishFile(gate, "go");
+          expect(yield* waitForBoth).toEqual([
+            { source: "agy", decisionAt: 0n },
+            { source: "codexbar", decisionAt: 0n },
+          ]);
+          expect(yield* twoDecisions).toEqual([0n, 0n]);
+          expect(yield* twoDecisions).toEqual([0n, 0n]);
           advance(59_999);
           yield* refresh;
-          yield* Effect.sleep(80);
-          expect(readFileSync(agyRuns, "utf8")).toBe("start\n");
-          expect(readFileSync(barRuns, "utf8")).toBe("start\n");
+          expect(yield* twoDecisions).toEqual([59_999_000_000n, 59_999_000_000n]);
           advance(1);
           yield* refresh;
-          expect(yield* waitForBoth).toEqual(["agy", "codexbar"]);
+          expect(yield* waitForBoth).toEqual([
+            { source: "agy", decisionAt: 60_000_000_000n },
+            { source: "codexbar", decisionAt: 60_000_000_000n },
+          ]);
           expect(readFileSync(agyRuns, "utf8")).toBe("start\nstart\n");
           expect(readFileSync(barRuns, "utf8")).toBe("start\nstart\n");
-        }).pipe(Effect.provideService(Clock.Clock, clock));
+        }).pipe(Effect.provideService(Clock.Clock, observedClock));
       })
     ));
 
@@ -207,7 +233,7 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           const bin = fakeSource(
             root,
             "agy",
-            `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); ${body} ${code}`
+            `${publishFileScript(pidFile, "String(process.pid)")} ${body} ${code}`
           );
 
           const output = yield* usageCommand(bin, {
@@ -219,6 +245,9 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           expect(output).toBeNull();
 
           const pid = Number(readFileSync(pidFile, "utf8"));
+
+          if (!Number.isSafeInteger(pid) || pid <= 0)
+            throw new Error(`Invalid fake CLI PID: ${pid}`);
           expect(() => process.kill(pid, 0)).toThrow();
         })
       )

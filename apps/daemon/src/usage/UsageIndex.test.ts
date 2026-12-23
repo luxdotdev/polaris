@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, watch } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PlanLimit, SessionId, UsageStreamItem } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { PlanLimitSink } from "../services.ts";
 import { SessionActivity, type SessionLink, UsageSessions } from "./sessions.ts";
 import { claudeLine, type FixtureHost, fixtureHost, usageUserClient } from "./testing.ts";
 import { UsageIndex, UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
 import { UsageRpcsLive } from "./UsageRpcs.ts";
+import { usageWatchFixture } from "./watch.testing.ts";
 
 const hosts: Array<FixtureHost> = [];
 
@@ -37,7 +39,7 @@ const layerFor = (
   options: UsageIndexOptions = {}
 ) =>
   UsageRpcsLive.pipe(
-    Layer.provideMerge(UsageIndexLive({ env: host.env, dbPath, settleMs: 10, ...options })),
+    Layer.provideMerge(UsageIndexLive({ env: host.env, dbPath, settleMs: 0, ...options })),
     Layer.provide(fakeSessions(links, activity))
   );
 
@@ -61,7 +63,7 @@ const setup = (links: ReadonlyArray<SessionLink> = [], options: UsageIndexOption
             Effect.provide(layerFor(host, dbPath, links, activity, options))
           );
         })
-      )
+      ).pipe(Effect.provide(TestClock.layer()), Effect.timeout("15 seconds"))
     );
 
   return { host, dbPath, transcript, run };
@@ -186,26 +188,27 @@ describe("UsageIndex", () => {
   });
 
   test("a watch for Plan Limits alone reads no logs; the first query starts indexing", async () => {
-    const { host, dbPath, transcript, run } = setup();
+    const watcher = usageWatchFixture();
+    const { host, dbPath, transcript, run } = setup([], { watch: watcher.watch });
     host.append(
       transcript("n"),
       claudeLine({ session: "n", ts: "2026-09-01T10:00:00Z", msg: "a" })
     );
 
-    const indexedBeforeQuery = await run(() =>
+    await run(() =>
       Effect.gen(function* () {
         const sink = yield* PlanLimitSink;
         yield* sink.report(limit(5));
         const client = yield* usageUserClient;
         const first = yield* client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
-        yield* Effect.sleep("300 millis");
+        expect(isPlanLimitChanged(first[0])).toBe(true);
+        expect(watcher.opened).toEqual([]);
+        expect(rowsIn(dbPath)).toBe(0);
 
-        return { first, rows: rowsIn(dbPath) };
+        const report = yield* client["usage.query"](day);
+        expect(report.buckets.map((bucket) => bucket.tokens.output)).toEqual([20]);
       })
     );
-
-    expect(isPlanLimitChanged(indexedBeforeQuery.first[0])).toBe(true);
-    expect(indexedBeforeQuery.rows).toBe(0);
   });
 
   test("usage.query catches up, and splits Usage Polaris drove from the rest", async () => {
@@ -330,7 +333,8 @@ describe("UsageIndex", () => {
   });
 
   test("usage.watch sends known Plan Limits first, then Usage as the watched logs grow", async () => {
-    const { host, transcript, run } = setup();
+    const watcher = usageWatchFixture();
+    const { host, transcript, run } = setup([], { watch: watcher.watch });
 
     const file = host.append(
       transcript("n"),
@@ -352,9 +356,10 @@ describe("UsageIndex", () => {
         );
 
         yield* Deferred.await(first);
-        // The subscription's own catch-up pass indexes the first line; then the log grows.
-        yield* client["usage.query"](day);
+        const index = yield* UsageIndex;
+        yield* index.refresh();
         host.append(file, claudeLine({ session: "n", ts: "2026-09-01T11:00:00Z", msg: "b" }));
+        watcher.appendPublished(file);
         yield* sink.report(limit(20));
 
         return yield* Fiber.join(watching);
@@ -369,22 +374,8 @@ describe("UsageIndex", () => {
   });
 
   test("on Linux the logs are watched one directory at a time, never as a native tree", async () => {
-    const opened: Array<{ path: string; recursive: boolean }> = [];
-
-    const { host, transcript, run } = setup([], {
-      watch: {
-        platform: "linux",
-        open: (path, recursive, changed) => {
-          opened.push({ path, recursive });
-
-          const watcher = watch(path, { recursive: false }, (event, name) => {
-            if (name !== null) changed(event, join(path, name.toString()));
-          });
-
-          return () => watcher.close();
-        },
-      },
-    });
+    const watcher = usageWatchFixture("linux");
+    const { host, transcript, run } = setup([], { watch: watcher.watch });
 
     const file = host.append(
       transcript("n"),
@@ -394,31 +385,42 @@ describe("UsageIndex", () => {
     const items = await run(() =>
       Effect.gen(function* () {
         const client = yield* usageUserClient;
-        const updates = yield* Queue.unbounded<UsageStreamItem>();
-        yield* client["usage.watch"]({}).pipe(
-          Stream.runForEach((i) => Queue.offer(updates, i)),
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(limit(10));
+        const ready = yield* Deferred.make<void>();
+
+        const updates = yield* client["usage.watch"]({}).pipe(
+          Stream.tap((item) =>
+            isPlanLimitChanged(item) ? Deferred.succeed(ready, undefined) : Effect.void
+          ),
+          Stream.filter(
+            (item) =>
+              isUsageChanged(item) &&
+              item.buckets.some((bucket) => bucket.hour === "2026-09-01T11:00:00.000Z")
+          ),
+          Stream.runHead,
           Effect.forkChild
         );
-        yield* client["usage.query"](day);
+
+        yield* Deferred.await(ready);
+        const index = yield* UsageIndex;
+        yield* index.refresh();
         host.append(file, claudeLine({ session: "n", ts: "2026-09-01T11:00:00Z", msg: "b" }));
+        watcher.appendPublished(file);
 
         // Only the project directory's own watch can index the second line.
-        for (;;) {
-          const item = yield* Queue.take(updates);
-
-          if (isUsageChanged(item) && item.buckets.some((b) => b.hour.startsWith("2026-09-01T11")))
-            return item;
-        }
+        return yield* Fiber.join(updates);
       })
     );
 
-    expect(isUsageChanged(items)).toBe(true);
-    expect(opened.map((o) => o.path)).toContain(join(host.claudeProjects, "-code-app"));
-    expect(opened.every((o) => !o.recursive)).toBe(true);
+    expect(items).toMatchObject({ value: { buckets: [{ hour: "2026-09-01T11:00:00.000Z" }] } });
+    expect(watcher.opened.map((o) => o.path)).toContain(join(host.claudeProjects, "-code-app"));
+    expect(watcher.opened.every((o) => !o.recursive)).toBe(true);
   });
 
   test("a Turn's end catches the index up; a new cursor moves its Usage to the Agent Session", async () => {
-    const { host, transcript, run } = setup();
+    const { watch } = usageWatchFixture();
+    const { host, transcript, run } = setup([], { watch });
     host.append(
       transcript("n"),
       claudeLine({ session: "n", ts: "2026-09-01T10:00:00Z", msg: "a" })
@@ -428,11 +430,21 @@ describe("UsageIndex", () => {
       Effect.gen(function* () {
         const client = yield* usageUserClient;
         yield* client["usage.query"](day);
+        const sink = yield* PlanLimitSink;
+        yield* sink.report(limit(10));
+        const ready = yield* Deferred.make<void>();
         const updates = yield* Queue.unbounded<UsageStreamItem>();
         yield* client["usage.watch"]({}).pipe(
-          Stream.runForEach((i) => Queue.offer(updates, i)),
+          Stream.runForEach((item) =>
+            isPlanLimitChanged(item)
+              ? Deferred.succeed(ready, undefined)
+              : Queue.offer(updates, item)
+          ),
           Effect.forkChild
         );
+        yield* Deferred.await(ready);
+        const index = yield* UsageIndex;
+        yield* index.refresh();
 
         yield* Queue.offer(
           activity,
