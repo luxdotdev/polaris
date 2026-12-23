@@ -30,7 +30,7 @@ import { gitText } from "../git/git.ts";
 import { commitAll, HEAVY_GIT_MS, write } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { v } from "./decider.testing.ts";
-import { atMedium, commit, count, found, placed, registered, repo } from "./label.testing.ts";
+import { atMedium, CODE, commit, count, found, placed, registered, repo } from "./label.testing.ts";
 import { fixtureSession, layerAt, start } from "./service.testing.ts";
 
 const world = loopRunnerLayer.pipe(
@@ -269,6 +269,70 @@ test.each([
           });
         }).pipe(Effect.provide(world))
       );
+    }),
+  HEAVY_GIT_MS
+);
+
+/** Task A changes values.ts, B follows it in consumer.ts, and the Loop depends on B alone. */
+const followed = Effect.fnUntraced(function* (
+  root: string,
+  outside: string,
+  original: string,
+  reviews: NonNullable<Parameters<typeof firstRound>[2]>
+) {
+  const until = ExitCondition.cases.Count.make({ of: atMedium, atMost: 0 });
+  const { events, record } = firstRound(until, [], reviews);
+  const worker = record.graph.attempts.find(({ taskId }) => taskId === C1)!;
+  const followup = reviews.at(-1)!;
+
+  const claimedAt = events.findIndex(
+    (event) => DomainEvent.guards.AttemptClaimed(event) && event.attemptId === worker.id
+  );
+
+  yield* registered(root, outside, root);
+  yield* commit([
+    DomainEvent.cases.SessionCreated.make({
+      session: fixtureSession(worker.sessionId, WS, "codex", null, { cwd: root, worktreeId: null }),
+    }),
+    ...placed(events.slice(0, claimedAt), root, followup.base, original),
+  ]);
+  yield* start(worker.sessionId);
+  yield* found(worker.sessionId, "values.ts", 17);
+  const report = yield* found(worker.sessionId, "README.md", 1);
+
+  return {
+    labels: [1, 2].map((id) => report.vulnerabilities.get(v(id))?.preExisting === true),
+    count: (yield* count)?.count,
+  };
+});
+
+test.each([
+  { link: "depends on it", declared: true, moved: true },
+  { link: "starts from its commit without depending on it", declared: false, moved: false },
+])(
+  "V-76: a Loop on a follow-up counts what the change under it added, when the follow-up $link",
+  ({ declared, moved }) =>
+    repo(async (root, outside, original) => {
+      write(root, "values.ts", `${CODE}export const added = 42;\n`);
+      const change = await commitAll(root, "Add a value");
+      let base = change;
+
+      if (moved) {
+        write(root, "banner.ts", "export const title = 'Example';\n");
+        base = await commitAll(root, "Move the branch on");
+      }
+
+      write(root, "consumer.ts", "export const enabled = true;\n");
+      const head = await commitAll(root, "Follow up elsewhere");
+
+      const result = await Effect.runPromise(
+        followed(root, outside, original, [
+          { taskId: A, base: original, head: change, upstream: true },
+          { taskId: B, base, head, deps: declared ? [A] : [] },
+        ]).pipe(Effect.provide(world))
+      );
+
+      expect(result).toEqual({ labels: [false, true], count: 1 });
     }),
   HEAVY_GIT_MS
 );

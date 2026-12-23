@@ -1262,10 +1262,13 @@ book change in the serialized decision, including an earlier write in its own Ev
 It refuses a stale reading so the runner reads the new book. The spec receives per-finding
 verification as a fact: it does not model Git comparisons, index modes or flags, literal-based
 file reach, or validation of accepted Claim commits and their ancestry. The Count reading journals
-the original dependency's commit in `LoopBasis.head` and the Loop's internal accepted base/head
+the original dependency's commit in `LoopBasis.head` and the other accepted base/head
 pairs in `LoopBasis.acceptedChanges`; command checks continue to record the checkout head they ran
 on. `acceptedChanges` selects by the Loop stamped on `AttemptAccepted`, not by the current Plan.
-`vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior across Rounds and after a
+It also takes the accepted changes of the `covered` Tasks, which the runtime's `coveredTasks`
+derives from the graph: what the Loop's dependencies rest on outside it (ENG-1348). The model
+receives that set as a fact.
+`vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior for a follow-up, across Rounds and after a
 Plan moves and cancels an accepted Task. The runtime takes the Loop and Round together at dispatch;
 legacy acceptances recover the same pair from historical dispatch. `constellation/loop/plan.test.ts`
 checks the active Attempt membership guard (`loopsFrozen`), including when the same Plan cancels

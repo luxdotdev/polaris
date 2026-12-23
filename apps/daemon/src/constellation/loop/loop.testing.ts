@@ -108,6 +108,9 @@ export const firstRound = (
     readonly taskId: TaskId;
     readonly base: string;
     readonly head: string;
+    readonly deps?: ReadonlyArray<TaskId>;
+    /** Accepted before the Loop, but not one of its dependencies. */
+    readonly upstream?: boolean;
   }> = []
 ) => {
   const events: Array<DomainEvent> = [];
@@ -130,13 +133,13 @@ export const firstRound = (
       constellationId: CID,
       start: { name: "Build", workspaceId: WS, leadSessionId: LEAD },
       operations: [
-        ...reviews.map(({ taskId }) => task(taskId)),
+        ...reviews.map(({ taskId, deps = [] }) => task(taskId, [...deps])),
         new TaskDefinition({
           id: L,
           title: "Loop",
           brief: "",
           kind: "task",
-          deps: reviews.map(({ taskId }) => taskId),
+          deps: reviews.flatMap(({ taskId, upstream }) => (upstream === true ? [] : [taskId])),
           loop: { until, cap: 3 },
         }),
         new TaskDefinition({ id: C1, title: "C1", brief: "Run", kind: "task", parent: L }),
