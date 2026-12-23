@@ -53,7 +53,7 @@ import {
 } from "./vulnerabilities.ts";
 import { eachScheduleEvent } from "../schedules/eventTags.ts";
 import { type ScheduleBook, scheduleReducer } from "../schedules/fold.ts";
-import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
+import { dropSettledQuestions, foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
@@ -769,6 +769,16 @@ export const foldLeadTurn = (
   return constellations === undefined ? model : { ...model, constellations };
 };
 
+/** What a Session event changes in the Navigators' watches. */
+const foldWatched = (model: ReadModel, { event, sequence }: EventEnvelope): ReadModel => {
+  if (DomainEvent.guards.TurnEnded(event) || DomainEvent.guards.TurnStarted(event))
+    return foldLeadTurn(model, event, sequence);
+
+  return DomainEvent.guards.ApprovalResolved(event) || DomainEvent.guards.ApprovalWithdrawn(event)
+    ? dropSettledQuestions(model)
+    : model;
+};
+
 export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
   const graph = graphEvent(envelope.event);
 
@@ -796,12 +806,7 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
     byClient: envelope.commandId !== null,
   });
 
-  const folded =
-    DomainEvent.guards.TurnEnded(envelope.event) || DomainEvent.guards.TurnStarted(envelope.event)
-      ? foldLeadTurn(next, envelope.event, envelope.sequence)
-      : next;
-
-  return { ...folded, sequence: envelope.sequence };
+  return { ...foldWatched(next, envelope), sequence: envelope.sequence };
 };
 
 /**
