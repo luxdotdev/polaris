@@ -55,10 +55,10 @@ const callTool = (id: string | number, name: string | null) => {
   }
 };
 
-for await (const line of readLines(Bun.stdin.stream())) {
+const receive = (line: string) => {
   const message = parseJson(line);
 
-  if (!isObject(message)) continue;
+  if (!isObject(message)) return;
   const method = stringOf(message.method) ?? "";
   const id = idOf(message.id);
   const params = isObject(message.params) ? message.params : {};
@@ -66,7 +66,7 @@ for await (const line of readLines(Bun.stdin.stream())) {
   if (log !== undefined)
     appendFileSync(log, `${method}${method === "tools/call" ? ` ${stringOf(params.name)}` : ""}\n`);
 
-  if (id === null) continue;
+  if (id === null) return;
 
   if (method === "initialize")
     write({
@@ -80,4 +80,7 @@ for await (const line of readLines(Bun.stdin.stream())) {
   else if (method === "tools/list") write({ id, result: { tools: tools() } });
   else if (method === "tools/call") callTool(id, stringOf(params.name));
   else write({ id, error: { code: -32601, message: "not found" } });
-}
+};
+
+// Tests import the constants above: only a server that was started may read stdin.
+if (import.meta.main) for await (const line of readLines(Bun.stdin.stream())) receive(line);

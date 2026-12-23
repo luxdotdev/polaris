@@ -37,6 +37,7 @@ interface DaemonOptions {
 const daemon = (options: DaemonOptions = {}) => {
   const cancelled: Array<Json> = [];
   const aborted: Array<string> = [];
+  const started: Array<string> = [];
   const waiting: Array<() => void> = [];
   let lists = 0;
   let dispatchAdded = false;
@@ -76,12 +77,13 @@ const daemon = (options: DaemonOptions = {}) => {
       return { content: [{ type: "text", text: "together" }] };
     }
 
-    await new Promise<void>((resolve) =>
+    await new Promise<void>((resolve) => {
       request.signal.addEventListener("abort", () => {
         aborted.push(String(name));
         resolve();
-      })
-    );
+      });
+      started.push(String(name));
+    });
 
     return { content: [] };
   };
@@ -126,6 +128,7 @@ const daemon = (options: DaemonOptions = {}) => {
     url: `http://127.0.0.1:${server.port}/mcp/token`,
     cancelled,
     aborted,
+    started,
     lists: () => lists,
     addDispatch: () => {
       dispatchAdded = true;
@@ -436,15 +439,16 @@ test("a cancelled call is cancelled on each backend and gets no answer; the gate
     },
   });
 
-  for (let i = 0; i < 400 && !readFileSync(log, "utf8").includes("tools/call slow"); i++)
-    await Bun.sleep(5);
+  const logged = (line: string) => readFileSync(log, "utf8").includes(line);
+
+  while (!logged("tools/call slow") || !mcp.started.includes("slow")) await Bun.sleep(5);
   gateway.io.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } });
 
-  for (let i = 0; i < 400 && mcp.aborted.length === 0; i++) await Bun.sleep(5);
+  // Each backend hears of it by its own route, in either order.
+  while (mcp.aborted.length === 0 || !logged("notifications/cancelled")) await Bun.sleep(5);
 
   expect(mcp.cancelled.length).toBe(1);
   expect(mcp.aborted).toEqual(["slow"]);
-  expect(readFileSync(log, "utf8")).toContain("notifications/cancelled");
   expect(await gateway.ask("ping")).toMatchObject({ result: {} });
   expect(gateway.io.written.some((m) => isObject(m) && m.id === id)).toBe(false);
 });

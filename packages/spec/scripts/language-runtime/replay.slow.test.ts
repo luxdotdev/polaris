@@ -231,7 +231,7 @@ test(
           LanguageFeatureRequest.make({
             ...request,
             requestId: "trace-cancel",
-            params: { ...request.params, slow: true },
+            params: { ...request.params, held: true },
           })
         )
         .then(
