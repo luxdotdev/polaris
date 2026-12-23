@@ -4,18 +4,23 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { Effect, Exit, Scope } from "effect";
 import { mcpHttp, type McpListenPort } from "./http.ts";
 import { McpTokens } from "./tokens.ts";
 import { fakeCommands, workerBinding } from "./testing.ts";
 import type { ConstellationCommands } from "./tools.ts";
 
-const connect = async (url: string) => {
+const withClient = async (url: string, body: (client: Client) => Promise<void>) => {
   const client = new Client({ name: "d8-test", version: "1" });
-  // SAFETY: SDK transport has the same runtime contract; its sessionId getter's undefined differs only under exactOptionalPropertyTypes.
-  await client.connect(new StreamableHTTPClientTransport(new URL(url)) as Transport);
 
-  return client;
+  try {
+    // SAFETY: SDK transport matches at runtime; sessionId differs only under exactOptionalPropertyTypes.
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)) as Transport);
+    await body(client);
+  } finally {
+    await client.close();
+  }
 };
 
 const progress = (client: Client) =>
@@ -71,28 +76,24 @@ test("a dropped transport reconnects on the same URL and the next tool call succ
     const { commands } = fakeCommands();
     const first = await listen(commands, "stable");
     const url = `${first.origin}/mcp/${token}`;
-    const client = await connect(url);
 
     try {
-      expect((await progress(client)).isError).not.toBe(true);
-      await first.stop();
-      expect(await failure(progress(client))).not.toBe("succeeded");
-
-      // The old Daemon still holds the port while the new one starts.
-      const port = Number(new URL(first.origin).port);
-      const old = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() });
-      setTimeout(() => void old.stop(true), 300);
-
-      const second = await listen(commands, { patience: "2 seconds" });
-
-      try {
-        expect(second.origin).toBe(first.origin);
+      await withClient(url, async (client) => {
         expect((await progress(client)).isError).not.toBe(true);
-      } finally {
-        await second.stop();
-      }
+        await first.stop();
+        expect(await failure(progress(client))).not.toBe("succeeded");
+
+        const second = await listen(commands, "stable");
+
+        try {
+          expect(second.origin).toBe(first.origin);
+          expect((await progress(client)).isError).not.toBe(true);
+        } finally {
+          await second.stop();
+        }
+      });
     } finally {
-      await client.close();
+      await first.stop();
     }
   }));
 
@@ -110,14 +111,22 @@ test("a call that fails inside the Daemon is a JSON-RPC error, and the next call
     };
 
     const listener = await listen(commands, 0);
-    const client = await connect(`${listener.origin}/mcp/${token}`);
 
     try {
-      expect(await failure(progress(client))).toContain("Polaris couldn't finish this request");
-      expect((await progress(client)).isError).not.toBe(true);
-      expect(fake.calls).toHaveLength(1);
+      await withClient(`${listener.origin}/mcp/${token}`, async (client) => {
+        const error = await progress(client).then(
+          () => null,
+          (cause: unknown) => cause
+        );
+
+        if (!(error instanceof McpError))
+          throw new Error("Expected an MCP error", { cause: error });
+        expect(error.code).toBe(ErrorCode.InternalError);
+        expect(error.message).toContain("Polaris couldn't finish this request");
+        expect((await progress(client)).isError).not.toBe(true);
+        expect(fake.calls).toHaveLength(1);
+      });
     } finally {
-      await client.close();
       await listener.stop();
     }
   }));

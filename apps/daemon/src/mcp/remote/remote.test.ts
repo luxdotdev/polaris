@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   Actor,
+  AgentSession,
   Command,
   PersonId,
   REMOTE_MORE_WORK,
@@ -18,6 +19,7 @@ import {
 } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
 import { Effect, type Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -35,7 +37,7 @@ import { sessionTools, HistoryOutcome } from "../sessions/index.ts";
 import { safeSessionDefaults } from "../sessions/control.ts";
 import { idempotency } from "../tools/idempotency.ts";
 import { remoteCall, remoteSummary } from "./index.ts";
-import type { RemoteCaller, RemotePorts } from "./ports.ts";
+import { sessionName, type RemoteCaller, type RemotePorts } from "./ports.ts";
 
 const claude = new RemoteAgentIdentity({
   clientId: "https://claude.test/oauth/client.json",
@@ -117,6 +119,17 @@ const run = <A>(
 
 const delegated = { workspace: "polaris", prompt: "Fix the login redirect", worktree: false };
 
+const waitForTurn = (name: string, count: number) =>
+  waitFor(
+    (model) =>
+      [...model.sessions.values()].some(
+        ({ session }) =>
+          sessionName(session) === name && session.state === "idle" && session.turnCount === count
+      ),
+    undefined,
+    `${name} to finish Turn ${count}`
+  );
+
 test("a Remote Agent and the local session it started cannot inspect a fenced owner session", () =>
   run(({ call, ports }) =>
     Effect.gen(function* () {
@@ -174,11 +187,7 @@ test("a Remote Agent delegates a session, reads its transcript, and is its Start
         `Next: session {host: "studio", session: "${started.session?.name}", wait: 45} holds until it finishes or needs the user.`
       );
 
-      const model = yield* waitFor(
-        (m) => [...m.sessions.values()].some((r) => r.session.state === "idle"),
-        2000,
-        "the delegated session to finish its Turn"
-      );
+      const model = yield* waitForTurn(started.session!.name, 1);
 
       const session = [...model.sessions.values()][0]!.session;
 
@@ -187,7 +196,7 @@ test("a Remote Agent delegates a session, reads its transcript, and is its Start
       );
       expect(session.permissionMode).toBe("supervised");
 
-      const read = yield* call("session", { session: started.session!.name, wait: 5 });
+      const read = yield* call("session", { session: started.session!.name });
 
       expect(read.isError).toBe(false);
       expect(read.text).toStartWith(`${started.session!.name} on studio is Idle`);
@@ -218,7 +227,7 @@ test("two calls without a requestId on one prompt start two sessions, each on it
       expect([first.isError, second.isError]).toEqual([false, false]);
       expect(second.session?.name).not.toBe(first.session?.name);
 
-      const model = yield* waitFor((m) => m.worktrees.size === 2, 2000, "both worktrees");
+      const model = yield* waitFor((m) => m.worktrees.size === 2, undefined, "both worktrees");
 
       expect(new Set([...model.worktrees.values()].map((w) => w.branch)).size).toBe(2);
     })
@@ -246,7 +255,7 @@ test("delegate sends more work to a session the agent started, and never to one 
       const engine = yield* Engine;
       const started = yield* call("delegate", delegated);
       const name = started.session!.name;
-      yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
+      yield* waitForTurn(name, 1);
 
       const idle = yield* call("session", { session: name });
 
@@ -258,7 +267,8 @@ test("delegate sends more work to a session the agent started, and never to one 
 
       expect(sent.isError).toBe(false);
       expect(sent.text).toStartWith(`Sent ${name} on studio a new turn.`);
-      expect((yield* call("session", { session: name, wait: 5 })).text).toContain("re: Add a test");
+      yield* waitForTurn(name, 2);
+      expect((yield* call("session", { session: name })).text).toContain("re: Add a test");
 
       const workspace = [...(yield* ports.store.model).workspaces.values()][0]!;
       const users = SessionId.make("session_user0000-1111");
@@ -307,7 +317,7 @@ test("a legacy session {reply} from an older gateway still sends the Turn, as de
     Effect.gen(function* () {
       const started = yield* call("delegate", delegated);
       const name = started.session!.name;
-      yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
+      yield* waitForTurn(name, 1);
 
       // As a gateway before REMOTE_MORE_WORK forwards it: the agent's arguments, unchanged.
       const legacy = {
@@ -318,13 +328,18 @@ test("a legacy session {reply} from an older gateway still sends the Turn, as de
         requestId: "q1",
       };
 
-      const read = yield* call("session", legacy);
+      const readLegacy = call("session", legacy).pipe(
+        Effect.provide(TestClock.layer()),
+        Effect.timeout("10 seconds")
+      );
+
+      const read = yield* readLegacy;
 
       expect(read.isError).toBe(false);
       expect(read.text).toContain("re: Add a test");
 
       // The same requestId sends nothing more.
-      yield* call("session", legacy);
+      expect((yield* readLegacy).isError).toBe(false);
       const session = [...(yield* ports.store.model).sessions.values()][0]!.session;
 
       expect(session.turnCount).toBe(2);
@@ -344,11 +359,12 @@ test("a long tail keeps the newest Turn whole and leaves older ones out", async 
       const name = started.session!.name;
 
       for (const n of [2, 3, 4]) {
-        yield* waitFor((m) => [...m.sessions.values()].every((r) => r.session.state === "idle"));
-        yield* call("delegate", { session: name, prompt: prompt(n) });
+        yield* waitForTurn(name, n - 1);
+        expect((yield* call("delegate", { session: name, prompt: prompt(n) })).isError).toBe(false);
       }
 
-      const read = yield* call("session", { session: name, wait: 5 });
+      yield* waitForTurn(name, 4);
+      const read = yield* call("session", { session: name });
 
       expect(read.text).toContain(`re: ${prompt(4)}`);
       expect(read.text).toContain("## Turn 1 and earlier: left out (too long).");
@@ -493,13 +509,49 @@ test("the Engine refuses a Remote Agent anything but starting as itself and repl
 test("the summary lists the agent's own sessions first, with the Host's harnesses and models", async () => {
   await run(({ call, ports }) =>
     Effect.gen(function* () {
-      yield* call("delegate", { ...delegated, prompt: "Mine" });
-      const summary = yield* remoteSummary(ports, callerWith());
+      const otherCaller = callerWith(
+        undefined,
+        new RemoteAgentIdentity({
+          clientId: "https://other.test/oauth/client.json",
+          name: "Other",
+        })
+      );
+
+      const other = yield* call("delegate", { ...delegated, prompt: "Theirs" }, otherCaller);
+      const own = yield* call("delegate", { ...delegated, prompt: "Mine" });
+
+      const model = ports.store.model.pipe(
+        Effect.map((current) => ({
+          ...current,
+          sessions: new Map(
+            [...current.sessions].map(([id, row]) => [
+              id,
+              {
+                ...row,
+                session: Object.assign(new AgentSession(row.session), {
+                  updatedAt:
+                    sessionName(row.session) === own.session?.name
+                      ? "2026-01-01T00:00:00.000Z"
+                      : "2026-01-02T00:00:00.000Z",
+                }),
+              },
+            ])
+          ),
+        }))
+      );
+
+      const summary = yield* remoteSummary(
+        { ...ports, store: { ...ports.store, model } },
+        callerWith()
+      );
 
       expect(summary.tools).toEqual(["delegate", "session"]);
       expect(summary.workspaces).toEqual([{ name: "Polaris" }]);
       expect(summary.harnesses).toEqual([{ kind: "codex", isDefault: true, models: ["gpt-5.5"] }]);
-      expect(summary.sessions.map((s) => s.yours)).toEqual([true]);
+      expect(summary.sessions.map(({ name, yours }) => ({ name, yours }))).toEqual([
+        { name: own.session?.name, yours: true },
+        { name: other.session?.name, yours: false },
+      ]);
     })
   );
 });

@@ -163,18 +163,22 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
             const missing = await client.callTool({ name: "dispatch", arguments: {} });
             expect(codeOf(decodeCoded(missing))).toBe("E-NO-TOOL");
 
-            let changed = 0;
+            const changed = Promise.withResolvers<void>();
+            let notifications = 0;
             client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-              changed += 1;
+              notifications += 1;
+              changed.resolve();
             });
             await Effect.runPromise(tokens.revokeAttempt(workerBinding.attemptId, "accepted"));
 
             const late = await client.callTool({ name: "progress", arguments: { note: "Late" } });
             expect(late.isError).toBe(true);
             expect(codeOf(decodeCoded(late))).toBe("E-ACCEPTED");
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            expect(changed).toBe(1);
+            await Effect.runPromise(
+              Effect.promise(() => changed.promise).pipe(Effect.timeout("10 seconds"))
+            );
             expect((await client.listTools()).tools).toEqual([]);
+            expect(notifications).toBe(1);
           } finally {
             await client.close();
             await server.instance.close();
@@ -190,31 +194,26 @@ test("Claude's in-process server exposes valid schemas and bound handlers; revok
 test("a stable listener moves off a port another process holds, and keeps the new one", async () => {
   const root = newTempDir("polaris-mcp-port-", { short: true });
 
-  const listen = Effect.scoped(
-    Effect.map(mcpHttp(fakeCommands().commands, { patience: 0 }), (e) => e.origin)
-  );
-
-  const port = (origin: string) => Number(new URL(origin).port);
-
   try {
     await Effect.runPromise(
-      Effect.gen(function* () {
-        const first = port(yield* listen);
+      Effect.scoped(
+        Effect.gen(function* () {
+          const squatter = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+            ),
+            (server) => Effect.promise(() => server.stop(true))
+          );
 
-        const squatter = Bun.serve({
-          hostname: "127.0.0.1",
-          port: first,
-          fetch: () => new Response(),
-        });
+          const tokens = yield* McpTokens;
+          yield* tokens.listenPort.record(squatter.port!);
 
-        const moved = yield* Effect.ensuring(
-          listen,
-          Effect.promise(() => squatter.stop(true))
-        );
-
-        expect(port(moved)).not.toBe(first);
-        expect(port(yield* listen)).toBe(port(moved));
-      }).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
+          const { origin } = yield* mcpHttp(fakeCommands().commands, { patience: 0 });
+          const moved = Number(new URL(origin).port);
+          expect(moved).not.toBe(squatter.port);
+          expect(yield* tokens.listenPort.read).toBe(moved);
+        })
+      ).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
     );
   } finally {
     removeTempDir(root);
