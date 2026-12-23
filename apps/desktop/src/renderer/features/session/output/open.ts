@@ -65,19 +65,30 @@ export const useOutputOpen = (key: string): boolean =>
 
 export const isOutputOpen = (key: string): boolean => (store.getState()[key] ?? CLOSED).open;
 
-/** The user closed Output for this session themselves: nothing but they reopen it. */
+/** In a narrow window Output would open over the conversation, so only the user opens it. */
+let covers = false;
+
+export const setOutputCovers = (next: boolean) => {
+  covers = next;
+};
+
+export const outputCovers = () => covers;
+
+/** Nothing but the user opens Output: they closed it here, or it would cover the conversation. */
 export const isOutputHeldClosed = (key: string): boolean => {
   const entry = store.getState()[key] ?? CLOSED;
 
-  return entry.toggled && !entry.open;
+  return (entry.toggled || covers) && !entry.open;
 };
 
 /** The user opened or closed Output: remembered, and edits no longer open it. */
 export const setOutputOpen = (key: string, open: boolean) =>
   update((memories) => toggled(memories, key, open));
 
-/** The session's first edit opens Output, once, unless the user has chosen for this session. */
-export const openForEdit = (key: string) => update((memories) => editOpens(memories, key));
+/** The session's first edit opens Output, once, unless the user chose or it would cover Intent. */
+export const openForEdit = (key: string) => {
+  if (!covers) update((memories) => editOpens(memories, key));
+};
 
 /** Output's open state now, for a preview to put back (`restoreOutput`). */
 export type { OutputMemory } from "./memory.ts";

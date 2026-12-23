@@ -27,7 +27,8 @@ import { activeSessions } from "../routes/topBar.ts";
 import type { SessionEntry } from "../store/hostModel.ts";
 import { setAppearance, setSessionPrefs, settingsStore } from "../features/settings/index.ts";
 import { type AppState, type Connection, sessionKey } from "../store/store.ts";
-import { approvalInView } from "./approvalInView.ts";
+import { hostApprovalKey } from "../../shared/approvalKey.ts";
+import { approvalInView, revealIfCovered } from "./approvalInView.ts";
 import { openFeedback } from "../feedback/index.ts";
 
 const ordered = (entries: ReadonlyArray<SessionEntry>, sort: SessionSort) =>
@@ -152,11 +153,16 @@ export const shellCommands = ({
       : { hostKey: s.hostKey, sessionId: s.entry.session.id, request };
   };
 
-  /** The approval in view, answered as its card would (a Data Source Approval's scope). */
+  /**
+   * The approval in view, answered as its card would (a Data Source Approval's scope). Under
+   * Output's overlay the first press only shows the card.
+   */
   const answer = (approving: boolean) => () => {
     const target = inView();
 
     if (target === null) return;
+
+    if (revealIfCovered(hostApprovalKey(target.hostKey, target.request))) return;
     void (approving ? approve(target) : deny(target));
   };
 

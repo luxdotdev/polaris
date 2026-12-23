@@ -7,7 +7,7 @@ import { PixelFailedIcon, showToast } from "@polaris/ui";
 import type { MouseEvent, ReactNode } from "react";
 import { openBrowserLink } from "../../../browser/index.ts";
 import { useEditorPlace } from "../../../editor-links/index.ts";
-import { offerOutput } from "../../output/actions.ts";
+import { openForLink } from "../../output/actions.ts";
 import { pickBrowser } from "../../output/browser.ts";
 import { hasClientCapability } from "../../../bridge.ts";
 
@@ -43,7 +43,7 @@ export const BrowserLink = ({ url, children, className = LINK }: BrowserLinkProp
   const onClick = (event: MouseEvent) => {
     event.preventDefault();
     void openBrowserLink({ hostKey, workspaceId, sessionId }, url, () => {
-      offerOutput(hostKey, sessionId);
+      openForLink({ hostKey, workspaceId }, sessionId);
       pickBrowser(hostKey, sessionId);
     }).then((opened) => {
       if (!opened)

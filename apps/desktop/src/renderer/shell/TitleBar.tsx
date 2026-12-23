@@ -38,6 +38,8 @@ const reachForModes = () => {
  * (⌘N) in Starlight. While Settings is open
  * no mode is selected; picking one leaves Settings for it. The switch holds the views Settings →
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
+ * As the window narrows the field shrinks, then New session, the wordmark and the field become
+ * icons, so nothing leaves the window.
  */
 export const TitleBar = () => {
   const nativeMenus = hasClientCapability("nativeMenus");
@@ -105,7 +107,7 @@ export const TitleBar = () => {
 
   return (
     <header
-      className={`app-drag flex h-13 shrink-0 items-center gap-5 ${windows ? "pl-3" : "pr-4 pl-4"}`}
+      className={`app-drag flex h-13 shrink-0 items-center gap-5 max-[920px]:gap-1.5 ${windows ? "pl-3" : "pr-4 pl-4 max-[920px]:pr-2.5"}`}
     >
       {windows ? (
         <AppMenuButton />
@@ -113,11 +115,15 @@ export const TitleBar = () => {
         <>
           {/* The native traffic lights sit here (window.ts); fixed, never density-scaled. */}
           {nativeMenus ? <span className="w-[60px] shrink-0" aria-hidden /> : null}
-          <Wordmark />
+          <Wordmark className="shrink-0 max-[920px]:[&>span]:hidden" />
         </>
       )}
       {/* Reaching for the switch warms every mode's chunk and Edit's grammars (ENG-905). */}
-      <div className="app-no-drag flex" onPointerEnter={reachForModes} onFocus={reachForModes}>
+      <div
+        className="app-no-drag flex shrink-0"
+        onPointerEnter={reachForModes}
+        onFocus={reachForModes}
+      >
         <SegmentedControl
           aria-label="Mode"
           pill
@@ -131,11 +137,14 @@ export const TitleBar = () => {
       <button
         type="button"
         onClick={openJump}
-        className="app-no-drag bg-panel text-body text-text-faint flex h-[34px] w-[300px] shrink-0 cursor-default items-center gap-2.5 rounded-full pr-1.5 pl-3.5"
+        className="app-no-drag bg-panel text-body text-text-faint flex h-[34px] w-[300px] min-w-[34px] cursor-default items-center gap-2.5 rounded-full pr-1.5 pl-3.5 max-[820px]:w-[34px] max-[820px]:shrink-0 max-[820px]:justify-center max-[820px]:px-0"
+        aria-label={MISSION_CONTROL_COPY.field}
       >
         <SearchIcon size={14} />
-        <span className="flex-1 truncate text-left">{MISSION_CONTROL_COPY.field}</span>
-        <Kbd>K</Kbd>
+        <span className="min-w-0 flex-1 truncate text-left max-[820px]:hidden">
+          {MISSION_CONTROL_COPY.field}
+        </span>
+        <Kbd className="max-[820px]:hidden">K</Kbd>
       </button>
       {hasClientCapability("clientTelemetry") && (
         <FeedbackButton view={inSettings ? "settings" : mode} />
@@ -145,12 +154,14 @@ export const TitleBar = () => {
         // Starlight fills New session and Send, nothing else (DESIGN.md, Chrome redesign: Controls).
         <Button
           variant="primary"
-          className="app-no-drag bg-starlight hover:bg-starlight/90 h-[34px] gap-2 rounded-full pr-4 pl-[13px] font-medium text-[light-dark(#ffffff,#0d1830)]"
+          className="app-no-drag bg-starlight hover:bg-starlight/90 h-[34px] shrink-0 gap-2 rounded-full pr-4 pl-[13px] font-medium text-[light-dark(#ffffff,#0d1830)] max-[1040px]:w-[34px] max-[1040px]:px-0"
+          aria-label="New session"
+          title="New session"
           disabled={hostKey === null}
           onClick={startNewSession}
         >
           <PlusIcon size={14} />
-          New session
+          <span className="max-[1040px]:hidden">New session</span>
         </Button>
       )}
       {/* Windows draws its caption buttons over this space (main/chrome.ts). */}

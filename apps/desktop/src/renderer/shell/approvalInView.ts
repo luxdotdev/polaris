@@ -170,6 +170,20 @@ export const revealApproval = (key: string) => {
   return true;
 };
 
+/**
+ * Shows a card that lies under Output's overlay (its conversation is inert there) instead of
+ * answering it unseen; false when some card of it isn't covered, or none is mounted.
+ */
+export const revealIfCovered = (key: string) => {
+  const cards = [...(shown.get(key) ?? [])];
+
+  return (
+    cards.length > 0 &&
+    cards.every((card) => card.closest("[inert]") !== null) &&
+    revealApproval(key)
+  );
+};
+
 export const approvalInView = (
   hostKey: string,
   pending: ReadonlyArray<ApprovalRequest>,
