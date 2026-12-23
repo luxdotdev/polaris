@@ -42,6 +42,8 @@ import type { ReadModel } from "../../store/model.ts";
 import { session } from "../delivery/testing.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { decideConstellationJournal } from "../journal.ts";
+// Dispatch loads this on first use; loaded here, since the step scheduler can't see a pending import.
+import "../../engine/resetHandoff.ts";
 
 export const worker = draft(TaskId.make("S1-1"), "seat", SessionId.make("pair-worker"));
 
