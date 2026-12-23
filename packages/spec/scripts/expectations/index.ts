@@ -126,6 +126,31 @@ export const MUTANTS: ReadonlyArray<{
     what: "a feed resumes from a cursor with no Snapshot after an overflow",
     step: "feedStep",
   },
+  {
+    main: "subscriber_skips_mutant",
+    invariant: "feedsAreCommittedPrefixes",
+    what: "a full subscriber queue skips events without ending the stream",
+  },
+  {
+    main: "no_batch_receipts_mutant",
+    invariant: "retriesApplyOnce",
+    what: "two copies of a command in the same batch are both decided",
+  },
+  {
+    main: "no_restart_withdrawal_mutant",
+    invariant: "restartWithdrawsApprovals",
+    what: "an approval remains pending after restart",
+  },
+  {
+    main: "answer_without_pending_mutant",
+    invariant: "approvalsCloseOnce",
+    what: "an answer resolves a request that is not pending",
+  },
+  {
+    main: "no_feed_dedupe_mutant",
+    invariant: "feedsAreCommittedPrefixes",
+    what: "events covered by the stream cut are delivered and applied again",
+  },
 ];
 
 /** Simulator findings; finding4 is proved by continueReopensAnAcceptedTurnTest instead. */

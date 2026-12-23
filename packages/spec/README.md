@@ -72,7 +72,7 @@ Estimates scale the old hosted means by the measured work ratios and allow one m
 
 Quint advances its generator between traces, so nearby starting seeds can share the same counterexamples; they are not independent checks. Before requiring a witness or a mutant violation in the simulator, run `bun run spec -- --part expectations --seed <n>` at six or more widely spaced seeds (millions apart) with the PR sample budget. Every seed must find it. If a witness is rare (roughly fewer than 15 hits in 3,000 traces), or a mutant is missed, assert it in a deterministic `quint test` scenario instead. The simulator still requires explicit violations from its mutants and a nonzero count for every witness it retains.
 
-The ENG-1740 audit checked `0x5eed`, `0xabcdef`, `0x7fffffff`, `0xdeadbeef`, `0x5eed0000`, and `987654321`. Each found all 54 retained mutant violations and all 85 retained witness/run pairs, with no retained witness below 15 hits.
+The ENG-1740 audit checked `0x5eed`, `0xabcdef`, `0x7fffffff`, `0xdeadbeef`, `0x5eed0000`, and `987654321`. Each found the 54 retained mutant violations and 85 retained witness/run pairs, with no retained witness below 15 hits. The five restored core mutants each violated their invariant at all six seeds; with each fault disabled, its check instead reported no violation at `0x5eed`.
 
 The vulnerable-record `any_find` and `merge_sweep` mutants use scripted `earlierSweepReopensTest` and `sweepInBetweenReopensTest`, respectively, which assert `not(safety)`.
 
@@ -234,7 +234,7 @@ Each finding models the code before its fix. `bun run spec` requires a violation
 - `turnQueue.model.slow.test.ts`: the real decider (`decide` for `SendTurn`, `CancelQueuedTurn` and `EditQueuedTurn`, `decideSession` for the Harness's Turn ends and exits) folded by the real `foldSession`, under random sends from the owner and two Teammates, cancels, edits, completed, interrupted and failed Turn ends (some after a Teammate lost access), resumes of a paused queue and Harness exits, against a reference that transcribes `turn-queue.qnt`'s `apply` (see "Queued Turns" below).
 - `findings.slow.test.ts`: the bugs below, as regression tests (a new finding that cannot be fixed at once goes there as `test.todo`).
 
-`POLARIS_PBT_RUNS` sets the number of runs (CI: 25 for the store, 12 for the Engine), `POLARIS_PBT_SEED` replaces the fixed default seed, to replay a nightly failure, and `POLARIS_PBT_STATS=1` prints what the runs reached.
+`POLARIS_PBT_RUNS` overrides the default of 100 runs for the store and 30 for the Engine (also used in PR CI). Nightly runs 500 with a random seed. `POLARIS_PBT_SEED` replaces the fixed default seed to replay a nightly failure; `POLARIS_PBT_STATS=1` prints what the runs reached.
 
 ## Trace validation
 
@@ -242,32 +242,26 @@ Each finding models the code before its fix. `bun run spec` requires a violation
 
 ## Numbers
 
-Measured on an Apple M-series laptop.
-
-| Check | Bound | Result |
+| Core check | Default bound | Required result |
 |---|---|---|
-| `quint test` | 49 scenarios in `polaris_test`, and one per finding's mutant | pass (< 2 s each) |
-| `quint run --main=current --step=feedStep --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~24 s; an overflow reopened fresh in 98% of traces, a resume on a later connection epoch 27%, resume after a drop 6% (0.2% under `step`, 1.7% before ENG-1479 modelled connection epochs) |
-| `quint run --main=feed_fresh_once_mutant --step=feedStep --invariant=feedsResumeFromABase` | | violation within the first traces |
-| `quint run --main=current --invariant=safety` | 3000 traces × 60 steps (180k steps), seed `0x5eed` | no violation, ~25 s; every witness reached (dropped subscriber in 36% of traces, resume after a drop 1.5%, answer race 0.07%, restart withdrawing an approval 0.13%, Continue 2%, Retry 1%, Archive 48%, Archive refused 11%, Unarchive 7%, a late request about to be decided 14%) |
-| | 20000 traces × 60 steps | no violation, ~145 s |
-| `quint run --main=finding1 --invariant=hostFeedCanProgress` | | violation in the first trace |
-| `quint run --main=finding2 --invariant=archivedIsClosed` | | violation in the first traces |
-| `quint run --main=finding3 --invariant=approvalsNeedATurn` | | violation in the first traces |
-| `quint run --main=review --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~17 s; an accept in 5% of traces, a refused accept in 76%, a Verdict in 51% |
-| `continueReopensAnAcceptedTurnTest` | Scripted `SendTurn`, crash/recovery, `AcceptTurns`, `Continue` | asserts the `acceptedNeverInFlight` violation |
-| `quint run --main=finding5 --invariant=feedsFailVisibly` | | violation within the first traces |
-| `quint run --main=removal --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a removal in 0.2% of traces (both sessions must be Archived first), a refused removal in 22%, a command for a purged session refused in 0.2% |
-| `quint run --main=stop --step=stopStep --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a pending Stop in 2.2% of traces, one its Harness confirmed in 0.5%, one the grace ended in 0.8%, one that didn't stop in 0.3%, one forced in 0.03%, one its Harness ended late in 0.2%, a session beside a restart in 2%, a second Stop of the same Turn in 0.2%, a stopped Turn continued in 0.1% |
-| `quint run --main=unseen --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~35 s; a seen mark in 1.1% of traces, Idle and Unseen at once in 19%, Unseen again after being seen in 0.4%, a seen session seen again (nothing committed) in 36% |
-| `quint run --main=unseen_recommits_mutant --invariant=seenOnlyClearsUnseen` | | violation in the first trace |
-| Mutants (a subscriber that skips instead of dropping; no batch-local receipts; no withdrawal on restart; no pending check on answers; no client dedupe *and* no live cut filter) | 3000 traces | each violates `safety` within seconds (measured before Archive was modelled) |
-| Store model-based test | 1000 runs | pass, ~8 s (CI: 100 runs) |
-| Engine model-based test | 500 runs | pass, ~24 s (CI: 30 runs); 145 Archives, 14 Unarchives, 41 late requests |
-| Trace validation | 150 Engine runs, 1230 decisions, 1787 spec events (9 accepted Retries) | all conform |
-| | 40 Engine runs with `AcceptTurns` (M2), 301 decisions, 479 spec events (13 Accept commands, 9 accepted) | all conform |
+| `polaris_test.qnt` | 55 main scenarios and 7 regression scenarios | Every scenario passes, including `continueReopensAnAcceptedTurnTest`, which asserts the finding 4 violation. |
+| `current` (`step` and `feedStep`), `review`, `removal`, `stop` (`stopStep`), `unseen` | Up to 3,000 traces of 60 steps per walk, seed `0x5eed` | No `safety` violation and every required simulator witness reached. Rare witnesses are asserted in the scenarios listed above. |
+| `finding1`–`finding3`, `finding5` and the `MUTANTS` in `scripts/expectations/index.ts` | Up to 3,000 traces of 60 steps per instance, seed `0x5eed` | An explicit violation of each named invariant. |
+| Store model-based test | 100 runs | Every run agrees with the reference model. |
+| Engine model-based test | 30 runs | Every run agrees with the reference model. |
+| Trace validation | The same 30 Engine runs plus scripted traces | Every trace conforms to the spec. |
 
-Archive and Unarchive (on by default) and late requests make the simulator spend traces on Archived sessions: a dropped subscriber, an answer race and a restart withdrawing an approval are reached less often than before (66% → 40%, 0.3% → 0.07%, 0.2% → 0.17%), but still in every run of `bun run spec`, which fails if a witness is never reached.
+### Core mutants
+
+Each instance below selects one `CORE_MUTANT` value in `polaris.qnt`. `bun run spec` requires its named invariant to fail. All other instances and generated trace replays use `CORE_MUTANT = "none"`.
+
+| Instance | Fault | Invariant |
+|---|---|---|
+| `subscriber_skips_mutant` | A full subscriber skips events instead of dropping, then delivers a later event across the gap. | `feedsAreCommittedPrefixes` |
+| `no_batch_receipts_mutant` | A retry in the same batch sees only durable receipts, not the first attempt's receipt. An already-seen `MarkSeen` can be accepted twice without committing events. | `retriesApplyOnce` |
+| `no_restart_withdrawal_mutant` | Restart leaves an approval pending. | `restartWithdrawsApprovals` |
+| `answer_without_pending_mutant` | An answer resolves an approval that is not pending. | `approvalsCloseOnce` |
+| `no_feed_dedupe_mutant` | The live stream passes events at or below its cut and the Client applies them again: neither deduplication layer remains. | `feedsAreCommittedPrefixes` |
 
 
 ## Findings

@@ -66,6 +66,8 @@ module polaris {
    * is a mutant whose MarkSessionSeen commits even for a session already seen.
    */
   const UNSEEN: str
+  /** One fault in the core model, or "none" for production behavior. */
+  const CORE_MUTANT: str
   /** Client devices, each with a feed per stream. */
   const CLIENTS: Set[str]
   /** Agent Sessions; recovery visits them in this order (any order gives the same result). */
@@ -348,7 +350,7 @@ module polaris {
         else Refuse
       | Respond(x) =>
         // First answer wins: a request no longer pending is rejected.
-        if (v.pending.contains(x.req)
+        if ((CORE_MUTANT == "answerWithoutPending" or v.pending.contains(x.req))
           and (x.req != "memory" or (client == "mac" and v.turn == "working" and not(v.stopAsked))))
           Accept([ApprovalResolved({ req: x.req, by: client })].concat(backToWork(v, x.req)))
         else Refuse
@@ -476,7 +478,7 @@ module polaris {
         // The server was restarted under it: now the work is over, and the Turn ends.
         if (inFlight(v, turn) and v.stuck) endStoppedTurn(v) else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
-      | HServerLost => recovery(v)
+      | HServerLost => recovery(v, true)
     }
 
   pure def sessionOfCmd(cmd: Command): str =
@@ -524,13 +526,14 @@ module polaris {
    * Turn in flight, but modelled as the code does it).
    */
   pure def recoverSession(events: List[Event], s: str): List[Event] =
-    appendEvents(events, s, "", recovery(viewOf(events, s)))
+    appendEvents(events, s, "", recovery(viewOf(events, s), CORE_MUTANT != "noRestartWithdrawal"))
 
   /** What the recovery rule records for a session seen as `v`. */
-  pure def recovery(v: SessionView): List[EventKind] =
+  pure def recovery(v: SessionView, withdraw: bool): List[EventKind] = {
+    val withdrawals = if (withdraw) withdrawAll(v, "daemon") else []
     if (v.state == "dormant" or v.removed) []
     else if (v.state == "archived")
-      (if (v.turn == "working") [TurnEnded("interrupted")] else []).concat(withdrawAll(v, "daemon"))
+      (if (v.turn == "working") [TurnEnded("interrupted")] else []).concat(withdrawals)
     else {
       val interrupted = if (v.turn == "working") [TurnEnded("interrupted")] else []
       val closing =
@@ -538,8 +541,9 @@ module polaris {
         else if (v.state == "failed" or v.state == "limited"
           or (v.state == "needs-you" and v.turn == "interrupted")) []
         else [StateChanged("dormant")]
-      interrupted.concat(withdrawAll(v, "daemon")).concat(closing)
+      interrupted.concat(withdrawals).concat(closing)
     }
+  }
 
   // ── One group commit (EventStore.ts `runBatch`) ───────────────────────────
 
@@ -550,10 +554,11 @@ module polaris {
     react: Set[str],
   }
 
-  pure def decideOne(acc: BatchAcc, w: Work): BatchAcc =
+  pure def decideOne(acc: BatchAcc, w: Work, durableReceipts: str -> Receipt): BatchAcc =
     match w {
       | ClientCmd(c) =>
-        match acc.receipts.get(c.id) {
+        val knownReceipts = if (CORE_MUTANT == "noBatchReceipts") durableReceipts else acc.receipts
+        match knownReceipts.get(c.id) {
           | Applied(n) => { ...acc, settle: acc.settle.append({ id: c.id, outcome: Dup(n) }) }
           | Refused => { ...acc, settle: acc.settle.append({ id: c.id, outcome: Rejected }) }
           | NoReceipt =>
@@ -601,7 +606,7 @@ module polaris {
         { feed: { ...f, last: cut, seen: seen, synchronized: false, base: true, fresh: false }, reopen: false }
       | Sync(_) => { feed: { ...f, synchronized: true }, reopen: false }
       | Ev(seq) =>
-        if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
+        if (CORE_MUTANT != "noFeedDedupe" and f.last != NONE and seq <= f.last) { feed: f, reopen: false }
         else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: { ...f, synchronized: false }, reopen: true }
         else { feed: { ...f, last: seq, seen: f.seen.append(seq) }, reopen: false }
     }
@@ -739,7 +744,7 @@ module polaris {
     toSettle.length() == 0,
     val result = queue.foldl(
       { events: log, receipts: receipts, settle: [], react: Set() },
-      (acc, w) => decideOne(acc, w)
+      (acc, w) => decideOne(acc, w, receipts)
     )
     val committed = result.events.slice(log.length(), result.events.length())
     all {
@@ -761,6 +766,7 @@ module polaris {
     events.foldl(sub, (acc, e) =>
       if (acc.phase == "closed" or acc.dropped or not(inStream(e, st))) acc
       else if (acc.buf.length() < CAPACITY) { ...acc, buf: acc.buf.append(e.seq) }
+      else if (CORE_MUTANT == "subscriberSkips") acc
       else { ...acc, dropped: true })
 
   /** After the transaction: publish to the live hub, settle every caller (the ack), fork reactors. */
@@ -869,7 +875,7 @@ module polaris {
         }
       } else {
         val seq = sub.buf.head()
-        if (seq > sub.cut) {
+        if (CORE_MUTANT == "noFeedDedupe" or seq > sub.cut) {
           val h = handle(feeds.get(k), Ev(seq), st, log)
           all {
             feeds' = feeds.set(k, h.feed),
@@ -1611,6 +1617,7 @@ module polaris {
 /** The code as it is: two devices, two sessions, two requests in one session. */
 module current {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1636,6 +1643,7 @@ module current {
 /** Finding 1: the host feed with the gap check (`gapless: true`). Violates `hostFeedCanProgress`. */
 module finding1 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = true,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1658,9 +1666,137 @@ module finding1 {
   ).*
 }
 
+// Small instances of the core model, each with a single fault.
+module subscriber_skips_mutant {
+  import polaris(
+    CORE_MUTANT = "subscriberSkips",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+/** MarkSeen on an already-seen session is an accepted no-op: only its receipt can deduplicate it. */
+module no_batch_receipts_mutant {
+  import polaris(
+    CORE_MUTANT = "noBatchReceipts",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "on",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module no_restart_withdrawal_mutant {
+  import polaris(
+    CORE_MUTANT = "noRestartWithdrawal",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module answer_without_pending_mutant {
+  import polaris(
+    CORE_MUTANT = "answerWithoutPending",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module no_feed_dedupe_mutant {
+  import polaris(
+    CORE_MUTANT = "noFeedDedupe",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
 /** Finding 2: Archive accepted with a Turn in flight. Violates `archivedIsClosed`. */
 module finding2 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = true,
     RECORDS_LATE_REQUESTS = false,
@@ -1686,6 +1822,7 @@ module finding2 {
 /** Finding 3: late approval requests recorded. Violates `approvalsNeedATurn` (then `workingHasATurn`). */
 module finding3 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = true,
@@ -1714,6 +1851,7 @@ module finding3 {
  */
 module feed_fresh_once_mutant {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1739,6 +1877,7 @@ module feed_fresh_once_mutant {
 /** Finding 5 (ENG-492): an upstream defect leaves the feed open and silent. Violates `feedsFailVisibly`. */
 module finding5 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1764,6 +1903,7 @@ module finding5 {
 /** ENG-1266 mutant: a late item reopens its ended Turn. Violates `itemsPreserveSession`. */
 module late_item_reopens_turn_mutant {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1792,6 +1932,7 @@ module late_item_reopens_turn_mutant {
  */
 module finding4 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1820,6 +1961,7 @@ module finding4 {
  */
 module review {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1845,6 +1987,7 @@ module review {
 /** A smaller instance for Apalache (`quint verify`), which unrolls every step symbolically. */
 module small {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1873,6 +2016,7 @@ module small {
  */
 module removal {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1898,6 +2042,7 @@ module removal {
 /** The code as it is, with Clients also stopping Turns (ENG-1131). */
 module stop {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1923,6 +2068,7 @@ module stop {
 /** The code as it is, with Clients also marking sessions seen (ADR 0140, ENG-1356). */
 module unseen {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1948,6 +2094,7 @@ module unseen {
 /** A mutant: seeing a seen session commits again. Violates `seenOnlyClearsUnseen`. */
 module unseen_recommits_mutant {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
