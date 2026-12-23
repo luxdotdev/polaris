@@ -135,7 +135,9 @@ test("unsupported formatting never dispatches and typing cancels a pending forma
           changes: [{ text: "typed" }],
         }),
       });
-      expect(Predicate.isTagged(await pending, "Failed")).toBe(true);
+      const outcome = await pending;
+      expect(Predicate.isTagged(outcome, "Failed")).toBe(true);
+      expect(outcome).toMatchObject({ reason: "cancelled" });
     } finally {
       await f.dispose();
     }

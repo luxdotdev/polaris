@@ -11,7 +11,13 @@ import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { QueryLog } from "./queryLog.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, letExpire, seedDataSession, started } from "./approvals.testing.ts";
+import {
+  approvalLayer,
+  letExpire,
+  seedDataSession,
+  started,
+  startWaiting,
+} from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { decideSession } from "../engine/session.ts";
 import type { SessionInput } from "../engine/session.inputs.ts";
@@ -144,7 +150,7 @@ for (const ending of endings)
             at: new Date().toISOString(),
           })
         );
-        const waiting = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const waiting = yield* startWaiting(approvals.awaitApproval(id, 1000));
         yield* decide(ending);
         const outcome = yield* Fiber.join(waiting);
 

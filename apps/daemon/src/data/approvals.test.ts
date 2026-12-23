@@ -12,7 +12,13 @@ import { Effect, Fiber, Layer, Predicate, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, letExpire, seedDataSession, started } from "./approvals.testing.ts";
+import {
+  approvalLayer,
+  letExpire,
+  seedDataSession,
+  started,
+  startWaiting,
+} from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { SessionInput } from "../engine/session.inputs.ts";
 import { decideSession } from "../engine/session.ts";
@@ -71,7 +77,7 @@ for (const scope of ["target", "server"] as const)
         yield* seedDataSession;
         const id = yield* request;
         const approvals = yield* DataApprovals;
-        const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
         const store = yield* EventStore;
         yield* store.commit({
           commandId: null,
@@ -162,7 +168,7 @@ for (const input of endingInputs)
         yield* seedDataSession;
         const id = yield* request;
         const approvals = yield* DataApprovals;
-        const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
         const store = yield* EventStore;
         yield* store.commit({
           commandId: null,
@@ -283,8 +289,8 @@ test("one-request approval is joined across sessions and consumed once by each w
       ).toBe(1);
 
       const waits = yield* Effect.all(
-        [approvals.awaitApproval(id, 1000), approvals.awaitApproval(id, 1000)].map((effect) =>
-          Effect.forkScoped(effect)
+        [approvals.awaitApproval(id, 1000), approvals.awaitApproval(id, 1000)].map((wait) =>
+          startWaiting(wait)
         )
       );
 

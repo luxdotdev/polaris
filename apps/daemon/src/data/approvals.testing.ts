@@ -58,3 +58,7 @@ export const letExpire = <A, E, R>(wait: Effect.Effect<A, E, R>) =>
 
     return yield* Fiber.join(waiting);
   });
+
+/** Forks a bounded wait that is already watching the log when this returns. */
+export const startWaiting = <A, E, R>(wait: Effect.Effect<A, E, R>) =>
+  Effect.forkScoped(wait, { startImmediately: true });

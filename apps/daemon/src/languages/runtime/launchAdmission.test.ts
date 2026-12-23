@@ -28,6 +28,9 @@ function deferred<A>() {
   return { promise, resolve };
 }
 
+/** Long enough for an early release: every other step of a close settles in microtasks. */
+const eventLoopTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 let root = "";
 
 let facts: DiscoveryFacts;
@@ -170,7 +173,7 @@ test("selection exclusion survives close completion until raw settlement", async
   const raw = deferred<void>();
   f.admission.attach({ close: async () => {}, settlement: () => raw.promise });
   const closing = f.admission.close();
-  await Promise.resolve();
+  await eventLoopTurn();
   await f.admission.releaseUnstarted();
   expect(f.released()).toBe(0);
   raw.resolve();
@@ -201,7 +204,7 @@ test("constructor failure retains lease through actual stop and process exit", a
   const exited = deferred<number>();
   f.admission.spawn(() => port(async () => {}, exited.promise));
   const closing = f.admission.close();
-  await Promise.resolve();
+  await eventLoopTurn();
   expect(f.released()).toBe(0);
   exited.resolve(0);
   await closing;

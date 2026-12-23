@@ -4,7 +4,7 @@ import { Effect, Fiber, Layer, Predicate, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
+import { approvalLayer, seedDataSession, started, startWaiting } from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { decideSession } from "../engine/session.ts";
 
@@ -63,7 +63,7 @@ test("a revoke withdraws the requests it covers: a late Allow for one is refused
       yield* seedDataSession;
       const approvals = yield* DataApprovals;
       const id = yield* request;
-      const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+      const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
 
       yield* approvals.change(remote, undefined, true);
 
