@@ -10,6 +10,7 @@ import { createNavigation } from "../../../../routes/navigation.ts";
 import { AppProvider } from "../../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../../store/store.ts";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
+import { wellAround } from "../../../../test/wells.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
 import { completedItemView } from "../../model/items.ts";
 import { groupItems } from "../../model/runs.ts";
@@ -120,4 +121,17 @@ test("a live run with no window yet claims neither LIVE, the live line nor a win
   expect([live.picture, live.kicker]).toEqual(["Frame", "LIVE"]);
   expect(live.text).toContain("Driving the simulator");
   expect(live.text).toContain("iPhone 17");
+});
+
+test("the picture's well is flat: the popover around it has the outline (ENG-1316)", async () => {
+  const bridge = installFakeBridge();
+
+  mount();
+  await act(async () => {
+    bridge
+      .feeds("computerUse.preview.watch")[0]
+      ?.listener.items([PreviewFeedItem.Idle({ reason: "no-window" })]);
+  });
+
+  expect(wellAround(within(document.body).getByText(/No window yet/)).outlined).toBe(false);
 });

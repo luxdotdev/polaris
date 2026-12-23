@@ -197,7 +197,7 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
         </div>
         <Kicker live={kicker.live} text={kicker.text} />
       </div>
-      <div className="rounded-row border-hairline bg-well flex min-h-[120px] items-center justify-center border p-3.5">
+      <div className="rounded-row bg-well flex min-h-[120px] items-center justify-center p-3.5">
         {PictureView.$is("InUse")(picture) ? (
           <InUseBody title={holderTitle ?? "another session"} />
         ) : (

@@ -1,6 +1,7 @@
 import { TerminalId } from "@polaris/protocol";
 import { act, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { wellAround } from "../../../../test/wells.testing.ts";
 import {
   blockedBy,
   checkoutOf,
@@ -152,6 +153,13 @@ describe("the discard confirmation (08-6)", () => {
 
     expect(screen.getByTestId("checkout-fix")).toBeTruthy();
     expect(screen.queryByTestId("checkout-fix-confirm")).toBeNull();
+  });
+
+  test("the changed files' well is flat inside the menu (ENG-1316)", async () => {
+    await chip();
+    await click("checkout-chip-trigger");
+
+    expect(wellAround(screen.getByText(/src\/a\.ts/))).toEqual({ outlined: false, raised: true });
   });
 
   test("after 'Keep them', the chip's action asks again rather than closing the menu", async () => {

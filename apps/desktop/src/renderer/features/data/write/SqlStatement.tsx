@@ -24,7 +24,7 @@ export const SqlStatement = ({
   }, [sql, folded]);
 
   return (
-    <div className={cn("border-hairline bg-well flex flex-col rounded-[10px] border", className)}>
+    <div className={cn("bg-well flex flex-col rounded-[10px]", className)}>
       <pre
         className="text-code-inline text-text-default max-h-[320px] overflow-auto px-3 py-2.5 font-mono break-all whitespace-pre-wrap"
         data-testid="data-write-sql"

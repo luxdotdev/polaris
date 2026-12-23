@@ -1,6 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
+import { wellAround } from "../../../test/wells.testing.ts";
 import type { Finding } from "../model/summary.ts";
 import { updateSurface } from "../../review/index.ts";
 import { CriticalPause } from "./CriticalPause.tsx";
@@ -50,6 +51,14 @@ describe("Submit review with a critical finding open", () => {
     // Opened again with the same critical open: it doesn't ask twice.
     cleanup();
     expect(show("pause:a").getByTestId("review-form")).not.toBeNull();
+  });
+
+  test("the findings' well is flat: the popover around it has the outline (ENG-1316)", () => {
+    updateSurface("pause:well", { findings: [finding("c1")] });
+
+    expect(wellAround(show("pause:well").getByTestId("critical-pause-finding")).outlined).toBe(
+      false
+    );
   });
 
   test("a new critical asks again; none, dismissed or resolved never pauses", () => {

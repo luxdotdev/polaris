@@ -154,7 +154,7 @@ const Statements = ({
     </ul>
     {warning === null ? null : (
       <p
-        className="bg-well border-hairline text-body text-text-default flex gap-2.5 rounded-[10px] border px-3 py-2.5"
+        className="bg-well text-body text-text-default flex gap-2.5 rounded-[10px] px-3 py-2.5"
         data-testid="share-login-warning"
       >
         <InfoGlyph />

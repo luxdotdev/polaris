@@ -229,7 +229,7 @@ const SessionAccept = ({ subject }: { readonly subject: SessionSubject }) => {
           </DropdownMenu>
         </div>
       </PopoverAnchor>
-      <PopoverContent align="end" className="w-[400px] overflow-clip p-0">
+      <PopoverContent align="end" data-surface="raised" className="w-[400px] overflow-clip p-0">
         {open && chosen !== null && (
           <PanelBody
             subject={subject}

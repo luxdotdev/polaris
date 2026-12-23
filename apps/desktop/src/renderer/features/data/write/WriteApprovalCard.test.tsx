@@ -6,6 +6,7 @@ import { Toaster } from "@polaris/ui";
 import { Predicate } from "effect";
 import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { wellAround } from "../../../test/wells.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { approve, deny } from "../../needs-you/respond.ts";
 import { drained } from "../../session/drain.testing.ts";
@@ -463,4 +464,13 @@ test("the preview's long names and values are capped inside their cells, which i
 
   expect(cells.filter((cell) => cell.classList.contains("max-w-[240px]"))).toEqual([]);
   expect(capped.length).toBeGreaterThan(0);
+});
+
+test("the statement's well is flat inside the bordered card (ENG-1316)", () => {
+  render(card(fixtureWriteApproval()));
+
+  expect(wellAround(screen.getByTestId("data-write-sql"))).toEqual({
+    outlined: false,
+    raised: true,
+  });
 });
