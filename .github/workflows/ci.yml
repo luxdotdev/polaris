@@ -434,6 +434,9 @@ jobs:
       - name: Serve the built Daemon and reach it over its pipe
         shell: pwsh
         run: ./apps/daemon/scripts/windows-pipe-smoke.ps1 -Daemon dist/windows-x64/polaris.exe
+      # Prints the count; it gates once budget.json has a "windows" limit (tooling/imports/README.md).
+      - name: Count the modules the Daemon loads at start
+        run: bun tooling/imports/startup.ts
 
   service-windows:
     name: Windows service end to end

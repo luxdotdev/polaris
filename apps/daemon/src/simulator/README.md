@@ -39,4 +39,4 @@ The Simulator MCP server calls these; none starts the hub or needs a Desktop App
 
 ## Tests
 
-`hub.test.ts` and `hub.lifecycle.test.ts` run the service against `fakeHub.testing.ts`, a stand-in process with the hub's flags, state file, token gate, device routes and input barrier: idle stop, crash restart, wedge restart and booted-by-Polaris shutdown. `hub.real.slow.test.ts` runs a real hub on a throwaway `polaris-test-<random>` Simulator it creates and deletes; it is skipped on a Host without an iOS runtime.
+`hub.test.ts` and `hub.lifecycle.slow.test.ts` run the service against `fakeHub.testing.ts`, a stand-in process with the hub's flags, state file, token gate, device routes and input barrier: idle stop, crash restart, wedge restart and booted-by-Polaris shutdown. `hub.real.slow.test.ts` runs a real hub on a throwaway `polaris-test-<random>` Simulator it creates and deletes; it is skipped on a Host without an iOS runtime.

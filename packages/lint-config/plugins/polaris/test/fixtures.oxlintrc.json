@@ -21,6 +21,7 @@
     "polaris/await-expect-promise": "error",
     "polaris/effect-cleanup-return": "error",
     "polaris/no-ptr-argument": "error",
+    "polaris/no-module-mock": "error",
     "polaris/named-async-callback": "error",
     "polaris/child-env": [
       "error",

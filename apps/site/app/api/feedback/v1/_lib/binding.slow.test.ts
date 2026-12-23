@@ -1,23 +1,46 @@
 import { createHash } from "node:crypto";
 import {
   DiagnosticsBundleId,
-  decodeFeedbackChallenge,
   diagnosticsStatementBinding,
   feedbackStatementBinding,
   solveDiagnosticsBundleProofOfWork,
   solveFeedbackProofOfWork,
 } from "@polaris/feedback";
-import { expect, test } from "bun:test";
-import { generateKeyPair, SignJWT } from "jose";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
+import { importJWK, SignJWT } from "jose";
 import { memoryStore } from "../../../email/_lib/limiter";
 import { verifyStatement } from "./account";
 import { routes } from "./ingest";
 
-// Use a real challenge, freshly signed statements and both full-cost Client solvers.
-// The nonces are random, so the limit is only a hang guard.
+// Real signatures and both full-cost Client solvers. Every solved input is fixed (clock, key and
+// challenge), so each run searches the same nonces.
+const at = new Date("2030-01-15T12:00:00.000Z");
+
+// Synthetic key, for this test only.
+const jwk = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "qET3-GPLJOJp-OoUqwj2O8JgJnGRClHddSYuHbiKVZQ",
+};
+
+const secretPart = "r-eIDUdXUMuokxmm1tU3-xUd2CGTA2gGVeAA5HFPv7A";
+
+// Issued at `at` by `issueChallenge` under secret "synthetic", dry, for 192.0.2.1.
+const challenge =
+  "1894708800000.a27cebb60803b0e63a96eea3a2bf854e.be23ae7a37457b1baf0e50e3cc8d9ee6f35f1660170b1046d810e591450ca333";
+
+beforeAll(() => {
+  setSystemTime(at);
+});
+
+afterAll(() => {
+  setSystemTime();
+});
+
 test("V-450: each signed POST needs its own commitment, even with a fresh proof", async () => {
   const issuer = "https://auth.polaris.lux.dev";
-  const keys = await generateKeyPair("EdDSA");
+  const publicKey = await importJWK(jwk, "EdDSA");
+  const privateKey = await importJWK({ ...jwk, d: secretPart }, "EdDSA");
 
   const sign = (binding: string) =>
     new SignJWT({
@@ -33,18 +56,16 @@ test("V-450: each signed POST needs its own commitment, even with a fresh proof"
       .setExpirationTime("15m")
       .setIssuer(issuer)
       .setAudience(issuer)
-      .sign(keys.privateKey);
+      .sign(privateKey);
 
   const api = routes(
     { dry: true, secret: "synthetic", limits: memoryStore() },
     Date.now,
-    (statement, binding) => verifyStatement(statement, binding, async () => keys.publicKey)
+    (statement, binding) => verifyStatement(statement, binding, async () => publicKey)
   );
 
   const url = "https://example.org/api/feedback/v1/dry-run";
   const headers = new Headers({ "x-vercel-forwarded-for": "192.0.2.1" });
-  const response = await api.challenge(new Request(url, { headers }));
-  const { challenge } = decodeFeedbackChallenge(await response.json());
   headers.set("feedback-challenge", challenge);
 
   const bundle = JSON.stringify({
@@ -82,7 +103,7 @@ test("V-450: each signed POST needs its own commitment, even with a fresh proof"
       performanceClass: "mid",
       view: "review",
     },
-    submittedAt: new Date().toISOString(),
+    submittedAt: at.toISOString(),
     diagnostics: ref,
   } as const;
 

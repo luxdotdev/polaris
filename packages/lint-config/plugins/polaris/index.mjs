@@ -3,6 +3,7 @@
 
 import { noCappedPoll } from "./cappedPoll.mjs";
 import { noFixedSleep } from "./fixedSleep.mjs";
+import { noModuleMock } from "./moduleMock.mjs";
 import { childEnvRule } from "./childEnv.mjs";
 import { noPtrArgument } from "./ptrArgument.mjs";
 import { namedAsyncCallback } from "./namedAsyncCallback.mjs";
@@ -187,6 +188,7 @@ export default {
     "no-empty-test": noEmptyTest,
     "no-ptr-argument": noPtrArgument,
     "child-env": childEnvRule,
+    "no-module-mock": noModuleMock,
     "named-async-callback": namedAsyncCallback,
     "no-long-comment": {
       meta: {

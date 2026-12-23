@@ -16,7 +16,7 @@ On a breach the check rebuilds the merge base against `origin/main` (local `main
 
 `bun tooling/imports/startup.ts [--runs <n>]` starts the Daemon from source on an empty home, with `POLARIS_DEBUG_MODULES=paths` and a free trace port, and holds `require.cache` to the same limits. It counts what no static check sees, such as a Layer that imports while it builds, and on a breach names the loaded modules the static graph lacks. CI runs it in the linux-x64 smoke. It gates a count only, never memory or time. A compiled Daemon lists no modules, so the source is what's counted.
 
-The count equals the static one, 758 Polaris modules and 295 dependencies, on each of 10 starts on macOS arm64 and 12 on Linux x64 (Bun 1.4.4, 2026-12-22). Windows is not measured or gated: it also imports `service/windowsControl.ts` at start, so its count should be higher.
+The count equals the static one, 758 Polaris modules and 295 dependencies, on each of 10 starts on macOS arm64 and 12 on Linux x64 (Bun 1.4.4, 2026-12-22). Windows also imports `service/windowsControl.ts` at start, so it has its own limit: `windows: { polaris, dependencies }` in the `daemon.serve` entry. The windows-x64 smoke prints the count; until that limit is recorded from a CI run, it gates nothing.
 
 The `deferred` entry is what makes the two agree. Without it the static graph has 18 more Polaris modules and 18 more dependencies, all behind the literal `require("./fatalSignature.ts")` in the fatal-error callback in `apps/daemon/src/telemetry/recentCrashes.ts`.
 
