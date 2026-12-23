@@ -59,7 +59,9 @@ macOS lsof (the executable text mapping, not the process title) or Linux socket 
 `/proc/*/fd`. Only postgres, mysqld and mariadbd owners count as database servers. Docker/OrbStack
 proxies additionally need a running database container whose compose working-directory label is
 this real checkout and whose published port matches. Missing owners, permission failures, timeouts,
-tunnels and unknown executables remain remote and need approval. This is a resolve-time observation;
+tunnels and unknown executables remain remote and need approval. Each lsof or docker call gets
+5 s, so a loaded Host still answers (the Traces port-conflict name gets 1 s: Daemon start waits
+for it). This is a resolve-time observation;
 X re-resolves the target before use. Windows has no supported listener-owner probe, so its sources remain remote and need approval. There is no periodic owner polling.
 
 Stored label overrides carry an engine/host/port/database/user target fingerprint. A mismatch

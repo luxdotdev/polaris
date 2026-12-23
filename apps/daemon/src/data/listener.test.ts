@@ -133,6 +133,13 @@ test.skipIf(process.platform === "win32")(
   60_000
 );
 
+test.skipIf(process.platform === "win32")(
+  "ENG-839: a probe command that takes over a second on a loaded Host still answers",
+  async () => {
+    expect(await command("/bin/sh", ["-c", "sleep 1.5; echo owner"])).toBe("owner\n");
+  }
+);
+
 test("F2: missing listeners and unsupported/unknown owners fail closed", async () => {
   expect(await localityProbe("/checkout")({ ...connection, port: 1 }, candidate)).toBe("remote");
   expect(
