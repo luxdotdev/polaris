@@ -4,8 +4,9 @@
  * Diffs' patch parser (`FileDiffMetadata`); nothing here touches React Native.
  */
 import type { FileDiffMetadata, Hunk } from "@pierre/diffs";
-import { type RiskFinding, SEVERITY_RANK, type Severity } from "@polaris/protocol";
+import { type ChangedBy, type RiskFinding, SEVERITY_RANK, type Severity } from "@polaris/protocol";
 import { alignChange, type Row, type Span } from "../diff/align.ts";
+import { alsoChangedText } from "./otherChanges.ts";
 import { fileSeverities, highest, listedFindings, SEVERITIES } from "./model.ts";
 
 export type LineKind = "context" | "add" | "remove";
@@ -60,6 +61,8 @@ export interface DiffFileInput {
   readonly diff: FileDiffMetadata;
   readonly added: number;
   readonly removed: number;
+  /** Other Agent Sessions whose changes are in it too, when they can't be told apart. */
+  readonly alsoChangedBy?: ReadonlyArray<ChangedBy> | undefined;
 }
 
 const trimNewline = (text: string) =>
@@ -228,6 +231,13 @@ const fileRows = (
 
   const placed = new Set<string>();
   const rows: Array<DiffRow> = [header];
+
+  if (input.alsoChangedBy !== undefined)
+    rows.push({
+      kind: "note",
+      key: `n:shared:${path}`,
+      text: alsoChangedText(input.alsoChangedBy),
+    });
 
   input.diff.hunks.forEach((hunk, h) => {
     rows.push({ kind: "hunk", key: `h:${path}:${h}`, header: hunkHeader(hunk) });

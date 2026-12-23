@@ -19,10 +19,8 @@ import {
 import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import type { LiveHost } from "../runtime/hostConnection.ts";
 import { DIFF_BROKE, RISK_BROKE, RISK_ENDED } from "./copy.ts";
-import type { DiffFileInput } from "./diffRows.ts";
 import type { Loaded } from "./followSession.ts";
-
-export type Files = ReadonlyArray<DiffFileInput>;
+import type { TurnDiff } from "./turnDiff.ts";
 
 interface Failure {
   readonly message: string;
@@ -33,7 +31,7 @@ export interface ReviewLoaders {
     live: LiveHost,
     session: AgentSession,
     turn: Turn
-  ) => Effect.Effect<Files, Failure>;
+  ) => Effect.Effect<TurnDiff, Failure>;
   /** The Turn's Risk Summary, then each change to it. */
   readonly risk: (
     client: DaemonClient,
@@ -50,7 +48,7 @@ export interface ReviewInputs {
 }
 
 export interface ReviewFeedsSnapshot {
-  readonly diff: Loaded<Files>;
+  readonly diff: Loaded<TurnDiff>;
   readonly risk: Loaded<RiskSummary>;
 }
 
@@ -118,7 +116,7 @@ const subjectsOf = (session: AgentSession | null, turn: Turn | null) => {
 };
 
 export const createReviewFeeds = (loaders: ReviewLoaders) => {
-  const diff = slot<Files>();
+  const diff = slot<TurnDiff>();
   const risk = slot<RiskSummary>();
   const answers = createLatest<"diff" | "risk">();
   const listeners = new Set<() => void>();
@@ -151,7 +149,7 @@ export const createReviewFeeds = (loaders: ReviewLoaders) => {
     const loaded = Effect.matchCause(
       Effect.suspend(() => loaders.diff(live, session, turn)),
       {
-        onSuccess: (files) => feedValue(diff.feed, files),
+        onSuccess: (loaded) => feedValue(diff.feed, loaded),
         onFailure: (cause) => feedEnd(diff.feed, messageOf(cause, DIFF_BROKE)),
       }
     );

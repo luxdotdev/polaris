@@ -2,7 +2,7 @@
  * What the queue sends: Accept through `useAcceptReview` (MX-T's confirmation while Criticals are
  * open, keeping their ◆ count), and "Ask {harness} to fix" on the hero's top finding or from MX-T.
  */
-import { GitDiffSpec, harnessEntry, type RiskFinding, SessionId, TurnId } from "@polaris/protocol";
+import { harnessEntry, type RiskFinding, SessionId, TurnId } from "@polaris/protocol";
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Effect, Match } from "effect";
 import { Pressable, Text, View } from "react-native";
@@ -14,8 +14,8 @@ import { themedStyles } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { AcceptChip, CriticalConfirmation, canAccept, useAcceptReview } from "../accept/index.ts";
 import { acceptCommand, askToFixCommand, flaggedCode } from "../actions.ts";
-import { type DiffFileInput, fileLines } from "../diffRows.ts";
-import { parsePatch } from "../patch.ts";
+import { fileLines } from "../diffRows.ts";
+import { loadTurnDiff } from "../turnDiff.ts";
 import { firstFailure, reviewSlot } from "../submissions.ts";
 import { useReviewSubmissions } from "../useSubmissions.ts";
 import {
@@ -119,28 +119,16 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
   );
 };
 
-const decoder = new TextDecoder();
-
 /** The turn's lines in the finding's file, for the quote "Ask to fix" sends. */
 const findingLines = (live: LiveHost, cwd: string, item: QueueItem, finding: RiskFinding) =>
   Effect.gen(function* () {
     const turnId = item.turn?.turnId ?? "";
 
-    const diff = yield* live.client["git.diff"]({
+    const { files } = yield* loadTurnDiff(live, {
       cwd,
-      spec: GitDiffSpec.cases.Turn.make({
-        sessionId: SessionId.make(item.row.session.id),
-        turnId: TurnId.make(turnId),
-      }),
+      sessionId: SessionId.make(item.row.session.id),
+      turnId: TurnId.make(turnId),
     });
-
-    const bytes = yield* live.blobs.take(diff.blobId);
-
-    const files = parsePatch(decoder.decode(bytes)).map((diff): DiffFileInput => ({
-      diff,
-      added: 0,
-      removed: 0,
-    }));
 
     return fileLines(files, finding.path);
   }).pipe(Effect.orElseSucceed(() => []));
