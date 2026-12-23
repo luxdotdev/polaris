@@ -300,7 +300,7 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
 const DismissedBy = ({ constellationId }: { readonly constellationId: string }) => {
   const name = useApp((s) => {
     for (const host of Object.values(s.constellations)) {
-      const known = [...host.listed.values()].find((c) => c.id === constellationId);
+      const known = host.listed.get(constellationId);
 
       if (known !== undefined) return known.name;
     }

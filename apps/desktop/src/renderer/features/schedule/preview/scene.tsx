@@ -277,7 +277,7 @@ const isDaybreak = (scene: ScheduleScene) =>
   scene === "schedule-daybreak" || scene === "schedule-daybreak-older";
 
 /** `schedule-daybreak`: Codex alone, its Models as `model/list` reported them (ADR 0147). */
-const CODEX_READY: RequestOutput<"harness.availability"> = {
+export const CODEX_READY: RequestOutput<"harness.availability"> = {
   harnesses: [
     {
       harness: "codex",
@@ -306,7 +306,7 @@ const codexModel = (id: string, name: string, daybreak: "available" | "unavailab
   daybreak,
 });
 
-const CODEX_MODELS: RequestOutput<"harness.models"> = {
+export const CODEX_MODELS: RequestOutput<"harness.models"> = {
   harness: "codex",
   models: [
     codexModel("gpt-6-sol", "GPT-6-Sol", "available"),
@@ -330,7 +330,7 @@ const SOL_DAYBREAK = {
 } as const;
 
 /** Settings → Reviewer in the Daybreak scenes. */
-const REVIEWER: RequestOutput<"review.reviewerSettings"> = {
+export const REVIEWER: RequestOutput<"review.reviewerSettings"> = {
   settings: {
     default: SOL_DAYBREAK,
     workspaces: {},

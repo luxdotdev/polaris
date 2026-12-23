@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { ConstellationId, constellationSummaryOf, VulnerabilityId } from "@polaris/protocol";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
@@ -174,16 +174,23 @@ const exitedRow = () => {
 };
 
 /** The exited Loop's row in an app that knows these Constellations by name. */
-const mountExited = (names: ReadonlyArray<readonly [id: string, name: string]>) => {
+const mountExited = (names: ReadonlyArray<readonly [id: string, name: string]>) =>
+  mountListed(listedOf(names)).block;
+
+const listedOf = (names: ReadonlyArray<readonly [id: string, name: string]>) => {
   const records = names.map(([id, name]) => c1Record({ id: ConstellationId.make(id), name }));
 
+  return new Map(records.map((r) => [r.constellation.id, constellationSummaryOf(r.constellation)]));
+};
+
+type Listed = AppState["constellations"][string]["listed"];
+
+const mountListed = (listed: Listed) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     constellations: {
       local: {
-        listed: new Map(
-          records.map((r) => [r.constellation.id, constellationSummaryOf(r.constellation)])
-        ),
+        listed,
         byId: new Map(),
       },
     },
@@ -206,7 +213,7 @@ const mountExited = (names: ReadonlyArray<readonly [id: string, name: string]>) 
     </AppProvider>
   );
 
-  return screen.getByTestId("loop-lead-dismissed");
+  return { store, block: screen.getByTestId("loop-lead-dismissed") };
 };
 
 test("a dismissal by another Constellation's lead says whose, and a cut list its Severities (ENG-1641)", () => {
@@ -223,6 +230,37 @@ test("a dismissal by another Constellation's lead says whose, and a cut list its
 
 test("a dismissal by a Constellation this Client doesn't list still isn't the lead's own", () => {
   expect(mountExited([]).textContent).toContain("by another constellation's lead");
+});
+
+/** A listing that counts every walk over it; a lookup by id isn't one. */
+class CountedMap<K, V> extends Map<K, V> {
+  walks = 0;
+
+  override values() {
+    this.walks += 1;
+
+    return super.values();
+  }
+
+  override entries() {
+    this.walks += 1;
+
+    return super.entries();
+  }
+
+  override [Symbol.iterator]() {
+    return this.entries();
+  }
+}
+
+test("naming whose dismissal it is walks no listing, on mount or on an app store update (ENG-1641)", () => {
+  const listed = new CountedMap(listedOf([["c-billing", "Billing audit"]]));
+  const { store, block } = mountListed(listed);
+
+  act(() => store.setState({ hostsListed: true }));
+
+  expect(block.textContent).toContain("by the lead of Billing audit");
+  expect(listed.walks).toBe(0);
 });
 
 /** The lane a header line starts in: its row's first child, the spacer under the Task id. */

@@ -287,7 +287,8 @@ export interface WalkthroughPrefs {
   readonly choice: Choice | null;
 }
 
-const prefsOf = (settings: Settings): WalkthroughPrefs => {
+/** A Host's walkthrough settings, with what an absent field means. */
+export const walkthroughOf = (settings: Settings): WalkthroughPrefs => {
   const w = settings.walkthrough;
 
   return {
@@ -306,11 +307,11 @@ const prefsOf = (settings: Settings): WalkthroughPrefs => {
 export const sharedWalkthrough = (hosts: ReadonlyArray<HostReviewer>): WalkthroughPrefs => {
   const first = hosts.find((h) => h.kind === "loaded");
 
-  return first?.kind === "loaded" ? prefsOf(first.settings) : { enabled: true, choice: null };
+  return first?.kind === "loaded" ? walkthroughOf(first.settings) : { enabled: true, choice: null };
 };
 
 export const withWalkthrough = (settings: Settings, patch: Partial<WalkthroughPrefs>): Settings => {
-  const next = { ...prefsOf(settings), ...patch };
+  const next = { ...walkthroughOf(settings), ...patch };
 
   return {
     ...settings,

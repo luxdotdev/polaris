@@ -117,8 +117,14 @@ const headersOf = (attributes: TraceAttributes) =>
       : [];
   });
 
-/** The Request an HTTP server Span served, marked incomplete; null for any other Span. */
-export const draftFromSpan = (span: Pick<Span, "kind" | "attributes">): Draft | null => {
+/** The part of a Span a Request is rebuilt from. */
+export type ServedSpan = Pick<Span, "kind" | "attributes">;
+
+/**
+ * The Request an HTTP server Span served, marked incomplete and named apart from `taken` (the
+ * new-request file's names); null for any other Span.
+ */
+export const draftFromSpan = (span: ServedSpan, taken: ReadonlySet<string>): Draft | null => {
   if (span.kind !== "server") return null;
   const method = read(span.attributes, "http.request.method", "http.method")?.toUpperCase();
   const url = urlOf(span.attributes);
@@ -126,7 +132,7 @@ export const draftFromSpan = (span: Pick<Span, "kind" | "attributes">): Draft | 
   if (url === null || !isMethod(method)) return null;
 
   return {
-    ...draftFromAdHoc({ method, url, headers: headersOf(span.attributes) }, new Set()),
+    ...draftFromAdHoc({ method, url, headers: headersOf(span.attributes) }, taken),
     incomplete: true,
   };
 };

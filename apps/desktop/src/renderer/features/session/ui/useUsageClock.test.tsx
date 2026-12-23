@@ -59,10 +59,11 @@ describe("the usage clock", () => {
       jest.advanceTimersByTime(10 * MINUTE);
     });
     rerender([low(new Date(START + 5 * 60 * MINUTE).toISOString())]);
-    expect(jest.getTimerCount()).toBeGreaterThan(0);
+    // Current as soon as it restarts, with no timer to wait for, then every minute.
+    expect(result.current - START).toBe(13 * MINUTE);
     act(() => {
-      jest.advanceTimersByTime(1);
+      jest.advanceTimersByTime(MINUTE);
     });
-    expect(result.current - START).toBeWithin(13 * MINUTE, 13 * MINUTE + 2);
+    expect(result.current - START).toBe(14 * MINUTE);
   });
 });

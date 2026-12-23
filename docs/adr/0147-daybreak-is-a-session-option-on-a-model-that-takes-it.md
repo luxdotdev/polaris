@@ -167,6 +167,19 @@ These are picks a Host saves and runs later, so the choice is read again each ti
 A Daemon advertises `session.daybreak-choices` for these: one with only `session.daybreak` drops
 the field from them.
 
+So a Daybreak pick is never written to a Host without it, from Suggested Replies, the Reviewer, its
+walkthrough or a Workspace's override: a Host must not run the plain Model where the user chose
+Daybreak.
+
+- Suggested Replies there use Automatic (`fallback: null`), a retired Blue id included. The Desktop
+  App compares the Host with that value, so nothing is rewritten at each connect, and the full pick
+  is written once the Host has the capability.
+- The Reviewer, the walkthrough and an override keep what that Host has; the rest of a change (the
+  run policy, other picks) is still written. A Reviewer pick made earlier isn't written when the
+  Host is updated later: the page then says the Hosts differ, and the next change goes to all.
+- Settings names the Hosts in one line under the pick, and an override on such a Host has no
+  Daybreak chip.
+
 ## Compatibility
 
 - Every new field is optional or has a decoding default, so payloads and logs from before it
