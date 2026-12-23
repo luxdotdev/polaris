@@ -34,16 +34,18 @@ import {
   pushRemote,
   validBranchName,
 } from "./branch.ts";
-import { type CommitGroup, CommitRefused, commitTurns } from "./commit.ts";
+import { changeOf, type CommitGroup, CommitRefused, commitTurns } from "./commit.ts";
 import { creditDraft, draftAccept, templateDraft } from "./draft.ts";
 import { pushBranch } from "./push.ts";
 import {
   type AcceptContext,
   checkpointed,
   loadAccept,
+  ownTurns,
   readGit,
   sessionRoot,
   tryGit,
+  wholeChange,
 } from "./turns.ts";
 
 export class AcceptRpcs extends RpcGroup.make(
@@ -64,15 +66,19 @@ const turnTitle = (prompt: string) => {
 const plan = (ctx: AcceptContext) =>
   Effect.gen(function* () {
     const { root, range } = ctx;
-    const turns = yield* checkpointed(root, range);
+    const store = yield* EventStore;
+    const turns = yield* ownTurns(store, ctx);
+    const whole = yield* wholeChange(store, ctx, turns);
 
     return yield* readGit(root, async () => {
       const branch = await currentBranch(root);
       const remote = await pushRemote(root, branch);
-      const stats = await Promise.all(turns.map((t) => diffStat(root, t.before, t.after)));
 
-      const total =
-        turns.length === 0 ? null : await diffStat(root, turns[0]!.before, turns.at(-1)!.after);
+      const stats = await Promise.all(
+        turns.map(changeOf).map(({ from, to }) => diffStat(root, from, to))
+      );
+
+      const total = whole === null ? null : await diffStat(root, whole.from, whole.to);
 
       return new AcceptPlan({
         sessionId: ctx.record.session.id,
@@ -156,9 +162,9 @@ const commit = (ctx: AcceptContext, payload: CommitPayload) =>
     if (reason !== null) return yield* refuse(reason);
 
     if (payload.title.trim() === "") return yield* refuse("the commit message is empty");
-    const turns = yield* checkpointed(ctx.root, ctx.range);
-    const target = yield* targetBranch(ctx, payload.branch);
     const store = yield* EventStore;
+    const turns = yield* ownTurns(store, ctx);
+    const target = yield* targetBranch(ctx, payload.branch);
 
     const credit = (range: AcceptContext["range"]) =>
       sessionTrailers(store, ctx.record.session.id, range).pipe(Effect.orElseSucceed(() => []));
@@ -207,11 +213,9 @@ const draft = (ctx: AcceptContext) =>
     const store = yield* EventStore;
     const registry = yield* HarnessRegistry;
     const model = yield* store.model;
-    const turns = yield* checkpointed(ctx.root, ctx.range);
-    const first = turns[0];
-    const last = turns.at(-1);
+    const whole = yield* wholeChange(store, ctx, yield* checkpointed(ctx.root, ctx.range));
 
-    if (first === undefined || last === undefined) {
+    if (whole === null) {
       return yield* refuse(`the Turns through Turn ${ctx.through.index + 1} are already committed`);
     }
 
@@ -220,7 +224,7 @@ const draft = (ctx: AcceptContext) =>
       .pipe(Effect.orElseSucceed(() => new Map<TurnId, ReadonlyArray<TurnItem>>()));
 
     const stat = yield* readGit(ctx.root, () =>
-      gitText(ctx.root, ["diff", "--stat=100", first.before, last.after, "--"])
+      gitText(ctx.root, ["diff", "--stat=100", whole.from, whole.to, "--"])
     );
 
     const driver = yield* registry.get(ctx.record.session.harness).pipe(Effect.option);

@@ -5,6 +5,7 @@
  * read their checkpoints; "only the new changes" diffs from the interdiff.
  */
 import {
+  type AgentSession,
   GitError,
   NotFound,
   type ReviewCheckoutId,
@@ -18,7 +19,9 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
-import { interruptibleGit } from "../git/interrupt.ts";
+import { attributeTurns } from "../git/attribution/index.ts";
+import { findRepoRoot } from "../git/git.ts";
+import { interruptibleGit, interruptibleGitPromise } from "../git/interrupt.ts";
 import { checkoutGit } from "../git/review/refs.ts";
 import { ReviewCheckoutGit } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -143,6 +146,32 @@ const inRange = (
   return start === -1 || end === -1 ? [] : turns.slice(start, end + 1);
 };
 
+/** What the panel shows of the Turns when others worked in the checkout meanwhile (ADR 0153). */
+const ownChange = Effect.fn("ownChange")(function* (
+  session: AgentSession,
+  covered: ReadonlyArray<Turn>,
+  cwd: string,
+  ends: { readonly before: string; readonly after: string }
+) {
+  const store = yield* EventStore;
+  const [first, last] = [covered[0], covered.at(-1)];
+
+  if (first === undefined || last === undefined) return null;
+
+  return yield* attributeTurns(
+    store,
+    { sessionId: session.id, firstTurnId: first.id, lastTurnId: last.id },
+    // The session's directory names its files; a Review Checkout stands in once it's gone.
+    interruptibleGitPromise(async () => (await findRepoRoot(session.cwd)) ?? cwd).pipe(
+      Effect.map((root) => ({ root, ...ends }))
+    )
+  ).pipe(
+    Effect.mapError((cause) => new GitError({ cwd: session.cwd, message: errorMessage(cause) }))
+  );
+});
+
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 const sessionRange = Effect.fn("sessionRange")(function* (
   subject: Extract<ReviewSubject, { _tag: "SessionTurns" }>,
   checkoutId: ReviewCheckoutId | null
@@ -185,11 +214,15 @@ const sessionRange = Effect.fn("sessionRange")(function* (
     });
   }
 
+  const own = yield* ownChange(record.session, covered, cwd, { before: first, after: last });
+
   // The Turns' own changes, not first-before..last-after: commits between Turns stay out.
-  const change = yield* interruptibleGit({
-    try: () => composeTurns(cwd, commits),
-    catch: (cause) => new GitError({ cwd, message: String(cause) }),
-  });
+  const change =
+    own ??
+    (yield* interruptibleGit({
+      try: () => composeTurns(cwd, commits),
+      catch: (cause) => new GitError({ cwd, message: String(cause) }),
+    }));
 
   const items = yield* store
     .readTurnItems({ turnIds: covered.map((turn) => turn.id), upTo: model.sequence })

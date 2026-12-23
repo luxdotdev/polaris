@@ -1,0 +1,107 @@
+/**
+ * The other Agent Sessions that worked in a checkout while a run of Turns did (ADR 0153), found in
+ * the read model. Loaded with the Daemon: a session alone in its checkout costs only this.
+ */
+import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
+import { isWithin, realPathOrNull } from "../../files/fs.ts";
+
+/** The part of a `SessionRecord` this reads; `turns` are the latest ones only. */
+export interface SessionTurns {
+  readonly session: Pick<
+    AgentSession,
+    "id" | "title" | "cwd" | "turnCount" | "subagent" | "origin" | "worktreeId"
+  >;
+  readonly turns: ReadonlyArray<Turn>;
+}
+
+/** Epoch ms; `to` is Infinity while the last Turn's diff reads the working tree. */
+export interface Window {
+  readonly from: number;
+  readonly to: number;
+}
+
+type TurnTimes = Pick<Turn, "startedAt" | "endedAt">;
+
+export const windowOf = (first: TurnTimes, last: TurnTimes): Window => ({
+  from: Date.parse(first.startedAt),
+  to: last.endedAt === null ? Infinity : Date.parse(last.endedAt),
+});
+
+export const overlaps = (turn: TurnTimes, window: Window): boolean => {
+  const own = windowOf(turn, turn);
+
+  return own.from < window.to && own.to > window.from;
+};
+
+/** Whether a Turn older than the ones in memory could still reach into `window`. */
+export const reachesBack = ({ session, turns }: SessionTurns, window: Window): boolean => {
+  const oldest = turns[0];
+
+  return (
+    session.turnCount > turns.length &&
+    (oldest === undefined || Date.parse(oldest.startedAt) > window.from)
+  );
+};
+
+type Sessions = ReadonlyMap<SessionId, SessionTurns>;
+
+/** The session whose work `record` is: a Polaris Subagent's is its parent's, up to the viewer. */
+export const ownerOf = (sessions: Sessions, record: SessionTurns, viewer: SessionId): SessionId => {
+  let at = record;
+
+  while (at.session.id !== viewer) {
+    const parent = sessions.get(at.session.subagent?.parentSessionId ?? at.session.id);
+
+    if (parent === undefined || parent === at) break;
+    at = parent;
+  }
+
+  return at.session.id;
+};
+
+/** Where each Worktree is, for the sessions that work in one. */
+export type WorktreePaths = ReadonlyMap<WorktreeId, Pick<Worktree, "path">>;
+
+/** One works in a Worktree the other's directory is outside of: no file is in both checkouts. */
+const apart = (worktrees: WorktreePaths, a: SessionTurns, b: SessionTurns): boolean => {
+  const [mine, theirs] = [a.session.worktreeId, b.session.worktreeId];
+
+  if (mine === theirs) return false;
+
+  if (mine !== null && theirs !== null) return true;
+  const worktree = worktrees.get((mine ?? theirs)!);
+  const outside = mine === null ? a : b;
+
+  return worktree !== undefined && !isWithin(worktree.path, outside.session.cwd);
+};
+
+/**
+ * The sessions whose Turns may overlap `window` in `viewer`'s checkout, by directory: its own, one
+ * inside it or around it. Its Polaris Subagents come too; a Reviewer's session writes nothing.
+ */
+export const neighbours = (
+  sessions: Sessions,
+  worktrees: WorktreePaths,
+  viewer: SessionTurns,
+  window: Window
+): ReadonlyArray<SessionTurns> => {
+  const { id, cwd } = viewer.session;
+  let here: string | null = null;
+
+  const near = (other: string) => {
+    if (other === cwd) return true;
+    here ??= realPathOrNull(cwd) ?? cwd;
+    const there = realPathOrNull(other);
+
+    return there !== null && (isWithin(here, there) || isWithin(there, here));
+  };
+
+  return [...sessions.values()].filter(
+    (record) =>
+      record.session.id !== id &&
+      record.session.origin == null &&
+      (record.turns.some((turn) => overlaps(turn, window)) || reachesBack(record, window)) &&
+      !apart(worktrees, viewer, record) &&
+      near(record.session.cwd)
+  );
+};

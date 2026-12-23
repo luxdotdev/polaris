@@ -32,6 +32,7 @@ import {
 import { EventStore } from "../../store/EventStore.ts";
 import { safeSessionDefaults } from "../sessions/control.ts";
 import { idempotency } from "../tools/idempotency.ts";
+import { changesSummary } from "./changes.ts";
 import { remoteCall } from "./index.ts";
 import type { RemoteCaller, RemotePorts } from "./ports.ts";
 
@@ -231,5 +232,11 @@ test("a diff past the budget is cut with a notice, the summary stays, and file r
         expect(missing.findings[0]?.code).toBe("E-FILE-UNCHANGED");
         expect(missing.findings[0]?.fix).toContain("src/generated/table0.ts");
       })
+  );
+});
+
+test("files another session changed in the same checkout are counted apart, even with none of its own", () => {
+  expect(changesSummary({ files: [], others: 2 })).toBe(
+    "Changes: none since the session started.\nNot this session's: 2 other files changed in the same checkout meanwhile."
   );
 });
