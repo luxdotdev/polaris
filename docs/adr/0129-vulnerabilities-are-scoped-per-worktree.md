@@ -42,7 +42,14 @@ base. `AttemptAccepted` records the Loop and Round together, from the Attempt's 
 replay recovers both from the graph at dispatch. A Plan cannot move a Task with an active Attempt
 into, out of, or between Loops, even when the Plan declares or cancels a Loop. Later edits cannot
 remove an accepted change from its Loop. A Claim at its unchanged Attempt base adds no pin. The
-Count journals the dependency's head and these additional base/head pairs with the reading. If dependencies
+Count journals the dependency's head and these additional base/head pairs with the reading.
+
+A follow-up's Attempt base already holds the change it follows, so the base alone would present
+that change as pre-existing. The Loop therefore also pins the accepted changes its dependencies
+rest on (ENG-1348): those of their own dependencies (a parent's included) and child Tasks, earlier accepted Attempts of
+the same Tasks, and any accepted Attempt whose merged commit one of these started from. They join
+the additional pairs the Count journals. A follow-up that starts from a later commit and does not
+declare the dependency is not recognized; its Lead should declare it. If dependencies
 do not establish one review base and commit, or any pinned commit is unavailable or outside a scanned
 HEAD's ancestry, the label cannot exempt the Vulnerability. A non-Loop worker may use its own
 recorded Attempt base.
@@ -58,7 +65,13 @@ working copies separately, including flagged JS/TS files. Snapshot entries retai
 resolution through a tracked symlink withholds attribution rather than following the link.
 Every relative string literal is a candidate dependency, regardless of use. Resolution includes
 emitted `.js`, `.mjs` and `.cjs` names for TypeScript sources and tracked relative JSON targets.
-The scan follows relative references through unchanged modules as well as changed ones. If the
+The scan follows relative references through unchanged modules as well as changed ones. It also
+runs the other way (ENG-1348): from each cited file through what it imports, and a cited file that
+leads to a changed module counts, so a weakened check in one module keeps its unchanged callers in
+the count. This direction reads at most 96 files and 2 MiB. A cited file whose own dependencies
+cannot be bounded (a package or alias import, a computed loader, a file kind other than JS/TS,
+Markdown or plain text, such as JSON or `CMakeLists.txt`, which may run commands) counts, while the other cited files keep their labels. One case is not covered:
+an unchanged module can pass a changed module's result to a cited file that imports neither. If the
 Daemon cannot prove a cited location unreachable from the changes, the record counts. This
 includes unresolved aliases and loaders, missing or unreadable dependencies, unsupported changed
 file kinds, and exhausted scan budgets. Unresolved reach withholds the label even on unchanged

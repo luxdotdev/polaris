@@ -10,17 +10,7 @@ import {
   Actor,
   CommandId,
   DomainEvent,
-  LayerRun,
-  LineRange,
   NotFound,
-  RiskFinding,
-  RiskFindingId,
-  RiskSummary,
-  RiskSummaryId,
-  RiskSummaryKey,
-  RiskSummaryLayers,
-  RiskSummaryRef,
-  ReviewSubject,
   VULNERABILITY_EVENT_TAGS,
   VulnerabilityLink,
   VulnerabilityList,
@@ -35,18 +25,21 @@ import { v } from "./decider.testing.ts";
 import { VulnerabilityRpcsLive } from "./rpc.ts";
 import { listOf, Vulnerabilities } from "./service.ts";
 import {
-  AT,
   AWAY,
   finish,
   FINDER,
+  FINDING,
+  findingNow,
   fix,
   FIXER,
   HOME,
   layerAt,
   OUTSIDER,
   record,
+  reviewed,
   seed,
   start,
+  SUMMARY,
   VERIFIER,
 } from "./service.testing.ts";
 
@@ -153,69 +146,6 @@ test("the Host stream carries no Vulnerability event", async () => {
   expect(host.filter((tag) => VULNERABILITY_EVENT_TAGS.some((one) => one === tag))).toEqual([]);
 });
 
-const SUMMARY = RiskSummaryId.make("sum-1");
-
-const FINDING = RiskFindingId.make("f-1");
-
-/** A Risk Summary of HOME with one Low Finding on the change that fixes V-1. */
-const reviewed = Effect.flatMap(EventStore, (store) =>
-  store.commit({
-    commandId: null,
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.RiskSummaryStarted.make({
-          summary: new RiskSummary({
-            id: SUMMARY,
-            key: new RiskSummaryKey({
-              repo: "github.com/acme/app",
-              mergeBase: "m",
-              head: "h",
-              since: null,
-            }),
-            workspaceId: HOME,
-            subject: ReviewSubject.cases.SessionTurns.make({
-              sessionId: FIXER,
-              firstTurnId: null,
-              lastTurnId: null,
-            }),
-            checkoutId: null,
-            status: "running",
-            layers: new RiskSummaryLayers({
-              rules: new LayerRun({ status: "running", note: null }),
-              agent: new LayerRun({ status: "pending", note: null }),
-            }),
-            reviewer: null,
-            cost: null,
-            note: null,
-            findings: [],
-            startedAt: AT,
-            endedAt: null,
-          }),
-        }),
-        DomainEvent.cases.RiskFindingsRecorded.make({
-          summaryId: SUMMARY,
-          findings: [
-            new RiskFinding({
-              id: FINDING,
-              identity: "id-1",
-              source: "agent",
-              ruleId: null,
-              path: "src/api/search.ts",
-              lines: new LineRange({ start: 10, end: 14, side: "new" }),
-              severity: "low",
-              confidence: 0.6,
-              title: "Query now parameterised",
-              reason: "The search term is bound, not concatenated.",
-              suggestion: null,
-              status: "open",
-              resolution: null,
-            }),
-          ],
-        }),
-      ]),
-  })
-);
-
 /** The Reviewer's link, as the Daemon makes it for a Workspace. */
 const link = (
   workspaceId: WorkspaceId,
@@ -231,13 +161,6 @@ const link = (
       findingId: FINDING,
     })
   );
-
-const findingNow = Effect.flatMap(EventStore, (store) =>
-  Effect.map(
-    store.review.riskSummary(RiskSummaryRef.cases.ById.make({ summaryId: SUMMARY })),
-    (summary) => summary?.findings[0]
-  )
-);
 
 test("a Risk Finding linked to a Vulnerability takes its Severity and keeps its resolution", async () => {
   const [finding, links] = await run(

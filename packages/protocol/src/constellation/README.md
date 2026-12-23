@@ -86,7 +86,8 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   `plan.start.settings` snapshots these defaults for the new Constellation.
 - `constellation.worker.claim` refuses `E-CLAIM-REJECTED-HEAD` when the head was
   sent back on an earlier Attempt of the same Task, unless a `decisions` entry
-  names that head (the worker's disposition for why it stands).
+  names that head (the worker's disposition for why it stands), and
+  `E-SWEEP-RUNNING` while the claiming pair's own Sweep is unfinished.
 - `constellation.status`: the shared read-only outline; `since` (a graph revision)
   returns one line per graph event after it plus where things stand; `json` requests the
   folded Constellation and its Task projections in addition to the text.

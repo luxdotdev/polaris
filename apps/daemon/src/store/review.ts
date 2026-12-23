@@ -152,8 +152,12 @@ const summaryChange: (event: DomainEvent) => SummaryChange = (event) =>
           });
         },
       // Only these two fields: a Verdict or a resolution recorded meanwhile stays.
-      RiskFindingLinked: ({ findingId, vulnerabilityId, severity }) =>
-        mapFinding(findingId, (finding) => patchFinding(finding, { vulnerabilityId, severity })),
+      RiskFindingLinked: ({ findingId, vulnerabilityId, severity, follows }) =>
+        mapFinding(findingId, (finding) =>
+          follows === undefined || finding.vulnerabilityId === follows
+            ? patchFinding(finding, { vulnerabilityId, severity })
+            : finding
+        ),
       RiskFindingResolved: ({ findingId, resolution }) =>
         mapFinding(findingId, (finding) =>
           patchFinding(finding, { status: "resolved", resolution })

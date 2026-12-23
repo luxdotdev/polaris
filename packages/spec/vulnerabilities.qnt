@@ -170,11 +170,15 @@ module vulnerabilities_model {
   pure def reportedAtExit(r: ScopedRecord): bool =
     r.open and (r.severity == 1 or verifiedLabel(r))
 
-  type AcceptedChange = { loop: int, round: int, base: int, head: int }
+  type AcceptedChange = { task: int, loop: int, round: int, base: int, head: int }
 
-  /** Replay freezes membership at Accept, including for events written before it was stamped. */
-  pure def acceptedChanges(acceptances: Set[AcceptedChange], loop: int): Set[(int, int)] =
-    acceptances.filter(a => a.loop == loop and a.base != a.head).map(a => (a.base, a.head))
+  /**
+   * Replay freezes membership at Accept, including for events written before it was stamped.
+   * `covered` holds the Tasks outside the Loop whose changes its dependencies rest on (ENG-1348).
+   */
+  pure def acceptedChanges(acceptances: Set[AcceptedChange], loop: int, covered: Set[int]): Set[(int, int)] =
+    acceptances.filter(a => (a.loop == loop or covered.contains(a.task)) and a.base != a.head)
+      .map(a => (a.base, a.head))
 
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
@@ -862,12 +866,15 @@ module vulnerabilities {
 
   run countUsesAcceptanceMembershipAcrossRoundsTest = init.expect({
     val accepted = Set(
-      { loop: 1, round: 1, base: 10, head: 11 },
-      { loop: 1, round: 2, base: 12, head: 13 },
-      { loop: 1, round: 2, base: 13, head: 13 },
-      { loop: 2, round: 1, base: 20, head: 21 },
+      { task: 1, loop: 1, round: 1, base: 10, head: 11 },
+      { task: 2, loop: 1, round: 2, base: 12, head: 13 },
+      { task: 3, loop: 1, round: 2, base: 13, head: 13 },
+      { task: 4, loop: 2, round: 1, base: 20, head: 21 },
     )
-    acceptedChanges(accepted, 1) == Set((10, 11), (12, 13))
+    and {
+      acceptedChanges(accepted, 1, Set()) == Set((10, 11), (12, 13)),
+      acceptedChanges(accepted, 1, Set(4)) == Set((10, 11), (12, 13), (20, 21)),
+    }
   })
 
   run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {
