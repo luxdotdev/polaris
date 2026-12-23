@@ -31,6 +31,7 @@ import { useAttachments } from "../composer/useAttachments.ts";
 import { steersAttachmentsFor } from "../composer/modelNames.ts";
 import { sheetContextOf } from "../composer/useModelSheet.ts";
 import { useVoiceInput } from "../composer/useVoiceInput.ts";
+import { forkOffer, mayStopSubagents } from "../runtime/deviceMay.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
 import { useThreadAside } from "../aside/index.ts";
@@ -317,8 +318,8 @@ export const ThreadScreen = ({
   const harness = fold?.session.harness ?? null;
   const planet = fold?.session.celestial ?? null;
   const capabilities = connection?.status().capabilities ?? [];
-  const forks = capabilities.includes("session.fork");
-  const stopsSubagents = capabilities.includes("session.stop-subagent");
+  const forks = forkOffer(capabilities);
+  const stopsSubagents = mayStopSubagents(capabilities);
 
   const rowSession = useMemo(
     (): RowSession | undefined =>

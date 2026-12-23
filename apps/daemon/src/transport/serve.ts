@@ -406,6 +406,8 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "remote-agents",
   "linked-devices.presence",
   "linked-devices.relay-url",
+  "linked-devices.fork",
+  "linked-devices.stop-subagent",
   "shares",
   "shares.contributor",
   "shares.session-attention",

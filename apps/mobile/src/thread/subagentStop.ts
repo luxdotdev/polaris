@@ -31,7 +31,7 @@ export const StopView = Data.taggedEnum<StopView>();
 export interface StopInput {
   readonly status: SubagentLine["status"];
   readonly polaris: boolean;
-  /** `session.stop-subagent` on the Host and `stopsSubagents` from the Harness. */
+  /** `mayStopSubagents` of the Host and `stopsSubagents` from the Harness. */
   readonly harnessStops: boolean;
   readonly teammate: boolean;
   readonly away: boolean;

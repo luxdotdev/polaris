@@ -109,7 +109,8 @@ Harness and that Harness's last Model, the Models' shortlist, in place unless Ne
 branch from the prompt and the session's id). The workspace sheet (MX-AQ) lists recent workspaces,
 then workspaces by Host with Connection State and round trip, then New worktree; the model chip opens
 the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR).
-Fork a turn (ENG-1668, where the Host announces `session.fork`) puts a Session and a Turn row under
+Fork a turn (ENG-1668, where the Host announces `session.fork`
+and `linked-devices.fork`: released Daemons fork but refuse a Linked Device, `runtime/deviceMay.ts`) puts a Session and a Turn row under
 the cards, each opening a sheet: the workspace's sessions with a Turn, then that session's finished
 Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
 Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses

@@ -41,7 +41,7 @@ export interface SheetHost {
   readonly homeDir: string | null;
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly sessions: ReadonlyArray<SessionUse>;
-  /** Its sessions for "Fork a turn"; null where this phone can't fork (no `session.fork`). */
+  /** Its sessions for "Fork a turn"; null where this phone can't fork (`forkOffer`). */
   readonly forkable: ReadonlyArray<ForkableSession> | null;
   readonly capabilities: ReadonlyArray<Capability>;
 }
