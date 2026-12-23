@@ -357,8 +357,6 @@ export const coreDaemonHandlers = (
       onConstellation(hostKey, (s) => s.client["constellation.loop"](payload)),
     "constellation.defaults.get": ({ hostKey }) =>
       onConstellation(hostKey, (s) => s.client["constellation.defaults.get"]({})),
-    "constellation.defaults.set": ({ hostKey, ...payload }) =>
-      onConstellation(hostKey, (s) => s.client["constellation.defaults.set"](payload)),
     "constellation.stats": ({ hostKey, constellationId }) =>
       on(hostKey, (s) =>
         Effect.map(s.client["constellation.stats"]({ constellationId }), unpricedStats)

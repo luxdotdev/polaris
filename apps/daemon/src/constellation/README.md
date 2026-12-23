@@ -31,7 +31,7 @@ The owner commits through `Constellations.command(binding, commandId, command)`.
 
 <!-- Constellation defaults persistence from defaults.ts and ../settings/index.ts -->
 
-`constellation.defaults.get/set` persist `ConstellationSettings` atomically as `constellation.*` Host Settings in `host-settings.json` (the old `constellation-settings.json` is migrated once) on each Host. The Desktop App broadcasts the user-level setting to connected Hosts. An omitted `plan.start.settings` snapshots these defaults into the new graph; later settings changes do not rewrite existing graphs. `ConstellationDefaultsPath` isolates tests from the real Host settings.
+`constellation.defaults.get/set` persist `ConstellationSettings` atomically as `constellation.*` Host Settings in `host-settings.json` (the old `constellation-settings.json` is migrated once) on each Host. Each Host's values are its own: the Desktop App reads them for Settings → Constellations and writes only the setting the user changes there, through `settings.set`, so it never copies one Host's values to another (ENG-1724). An omitted `plan.start.settings` snapshots these defaults into the new graph; later settings changes do not rewrite existing graphs. `ConstellationDefaultsPath` isolates tests from the real Host settings.
 
 `status` gives each working Attempt one `Worker:` line (Turn, setup, worker slot) and adds one `Host slots:` line naming every `__workers` holder (other Constellations as name/Task), how long it has held, whether a Turn runs, and the FIFO waiters; `slots.ts` derives both from the Session and Host resource folds. Lead updates name question ids and quote a send-back's reason, saying when the user sent it.
 

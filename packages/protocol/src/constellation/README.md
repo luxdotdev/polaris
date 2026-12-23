@@ -82,7 +82,7 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
 - `constellation.worker.{claim,ask,progress,propose,message}`: the current Attempt
   ID and operation data. No revision is required; the binding must belong to its
   latest active Attempt. Peer messages name the recipient Task's short ID.
-- `constellation.defaults.get/set`: Host copies of the user-level settings; omitted
+- `constellation.defaults.get/set`: the Host's own defaults, never copied from another Host; omitted
   `plan.start.settings` snapshots these defaults for the new Constellation.
 - `constellation.worker.claim` refuses `E-CLAIM-REJECTED-HEAD` when the head was
   sent back on an earlier Attempt of the same Task, unless a `decisions` entry

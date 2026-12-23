@@ -24,8 +24,6 @@ export { useOpenEditorSettings } from "./editor/index.ts";
 
 export { HostResources } from "./ui/HostResources.tsx";
 
-export { ConstellationDefaultsPublisher } from "./defaultsSync.ts";
-
 export { IdleCompactionPublisher } from "./idleCompactionSync.ts";
 
 export { VisualsPublisher } from "./visualsSync.ts";

@@ -1,8 +1,8 @@
 /**
  * The shell's Constellation parts in the smoke test (C1-U2): Settings → Constellations saves a
- * role's worker default and resets it, and a Constellation request crosses the IPC bridge to
- * the Daemon and back (refused while no Constellation exists, with its code); Settings → Hosts
- * declares, caps and removes through the real Daemon, and the page follows the Host feed.
+ * role's worker default on the Host and clears it, and a Constellation request crosses the IPC
+ * bridge to the Daemon and back (refused while no Constellation exists, with its code); Settings →
+ * Hosts declares, caps and removes through the real Daemon, and the page follows the Host feed.
  */
 import type { Page } from "playwright-core";
 
@@ -12,20 +12,10 @@ interface FlowInput {
   readonly shoot: (name: string) => Promise<void>;
 }
 
-interface Role {
-  readonly harness: string;
-  readonly model: string | null;
-}
-
-const savedUi = (page: Page) =>
-  page.evaluate<Role>(
-    'window.polaris.request("settings.get", {}).then((r) => r.value.sessions.constellationDefaults.ui)'
-  );
-
-/** The local Host's copy of the UI role's default (`constellation.defaults.get`), once it is `harness`. */
-const hostUiBecomes = (page: Page, harness: string) =>
+/** Waits until the local Host holds `harness` for the UI role; null once it holds none. */
+const hostUiBecomes = (page: Page, harness: string | null) =>
   page.waitForFunction(
-    `window.polaris.request("constellation.defaults.get", { hostKey: "local" }).then((r) => r.ok && r.value.settings.ui?.harness === ${JSON.stringify(harness)})`,
+    `window.polaris.request("constellation.defaults.get", { hostKey: "local" }).then((r) => r.ok && (r.value.settings.ui?.harness ?? null) === ${JSON.stringify(harness)})`,
     undefined,
     { timeout: 10_000, polling: 250 }
   );
@@ -34,36 +24,16 @@ const defaultsPage = async ({ page, step, shoot }: FlowInput) => {
   await page.getByRole("button", { name: "Constellations" }).click();
   await page.getByTestId("constellation-defaults").waitFor({ timeout: 5_000 });
 
-  const before = await savedUi(page);
-
-  if (before.harness !== "claude")
-    throw new Error(`UI workers don't default to Claude Code: ${JSON.stringify(before)}`);
-
+  // A new Host holds none: opening the page and connecting write nothing.
+  await hostUiBecomes(page, null);
   await page.getByRole("combobox", { name: "Harness" }).nth(1).click();
   await page.getByRole("option", { name: "Codex" }).click();
-  await page.waitForTimeout(300);
-
-  const changed = await savedUi(page);
-
-  if (changed.harness !== "codex")
-    throw new Error(`UI default not saved: ${JSON.stringify(changed)}`);
   await hostUiBecomes(page, "codex");
-  await page
-    .getByTestId("defaults-sync")
-    .filter({ hasText: /^Saved on / })
-    .waitFor({ timeout: 5_000 });
   await shoot("settings-constellations");
-  await page.getByRole("button", { name: "Reset" }).click();
-  await page.waitForTimeout(300);
-
-  const reset = await savedUi(page);
-
-  if (reset.harness !== "claude" || reset.model !== before.model)
-    throw new Error(`Reset didn't restore the UI default: ${JSON.stringify(reset)}`);
-  await hostUiBecomes(page, "claude");
-  step(
-    "Constellations: the UI workers' default saved as Codex here and on the local Host, then reset on both"
-  );
+  await page.getByRole("combobox", { name: "Harness" }).nth(1).click();
+  await page.getByRole("option", { name: "Automatic" }).click();
+  await hostUiBecomes(page, null);
+  step("Constellations: the UI workers' default saved as Codex on the local Host, then cleared");
 };
 
 const bridge = async ({ page, step }: FlowInput) => {

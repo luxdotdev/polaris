@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
-import { ConstellationFinding, ConstellationRejected, GitError } from "@polaris/protocol";
-import { constellationError } from "./constellation.ts";
+import type { HostConnection, LiveSession } from "@polaris/client";
+import {
+  ConstellationFinding,
+  ConstellationRejected,
+  GitError,
+  HarnessSelection,
+  type SettingsChangeInput,
+} from "@polaris/protocol";
+import { Effect, Layer, SubscriptionRef } from "effect";
+import type { HostView } from "../../shared/api.ts";
+import { HostDirectory } from "../hosts.ts";
+import { constellationError, constellationHandlers } from "./constellation.ts";
 
 test("a refusal's findings become one line each, '<message>. <fix>', and travel by code", () => {
   const error = new ConstellationRejected({
@@ -32,4 +42,53 @@ test("a refusal's findings become one line each, '<message>. <fix>', and travel 
     code: "GitError",
     message: "gone",
   });
+});
+
+type SettingsChange = typeof SettingsChangeInput.Type;
+
+test("a changed default reaches the Daemon as that one Host Setting (ENG-1724)", async () => {
+  const sent: SettingsChange[] = [];
+
+  // SAFETY: this fake implements only the RPC the handler under test calls.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- fixture does not construct an RPC transport
+  const live = {
+    client: { "settings.set": (input: SettingsChange) => Effect.sync(() => sent.push(input)) },
+  } as unknown as LiveSession;
+
+  const connection: Partial<HostConnection> = { session: Effect.succeed(live) };
+
+  const directory = Layer.effect(
+    HostDirectory,
+    Effect.map(SubscriptionRef.make<ReadonlyArray<HostView>>([]), (views) =>
+      HostDirectory.of({
+        views,
+        entry: () => undefined,
+        // SAFETY: the handler uses only `session` on the connection.
+        connection: () => Effect.succeed(connection as HostConnection),
+        add: () => Effect.void,
+        remove: () => Effect.void,
+      })
+    )
+  );
+
+  const change = constellationHandlers["constellation.defaults.change"];
+  const value = HarnessSelection.make({ harness: "fx", serviceTier: "priority" });
+
+  await Effect.runPromise(
+    Effect.all([
+      change({ hostKey: "studio", change: { key: "ui", value } }),
+      change({ hostKey: "studio", change: { key: "defaults", value: null } }),
+      change({ hostKey: "studio", change: { key: "navigator", value: false } }),
+    ]).pipe(Effect.provide(directory))
+  );
+
+  expect(sent).toEqual([
+    {
+      key: "constellation.ui",
+      scope: "host",
+      value: { harness: "fx", serviceTier: "priority" },
+    },
+    { key: "constellation.defaults", scope: "host", value: null },
+    { key: "constellation.navigator", scope: "host", value: false },
+  ]);
 });
