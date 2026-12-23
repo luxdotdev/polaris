@@ -748,6 +748,13 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
       "Commit the additional work before claiming again, or review the existing Claim."
     );
 
+  if (d.ctx.unfinishedSweep !== undefined)
+    d.reject(
+      "E-SWEEP-RUNNING",
+      `Sweep ${d.ctx.unfinishedSweep} is still running, so what ${attempt.taskId} covered is not recorded`,
+      "Call sweep_finish with what you checked and what you did not, then claim again."
+    );
+
   const rejected = rejectedHead(d.record.graph, attempt, command.claim.head);
 
   if (rejected !== undefined && !claimDisposes(command.claim))

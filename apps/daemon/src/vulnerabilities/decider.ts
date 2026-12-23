@@ -13,7 +13,6 @@ import {
   LeadDismissal,
   reopensFixed,
   Sweep,
-  SweepCoverage,
   SweepCredit,
   SweepId,
   Vulnerability,
@@ -24,7 +23,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import type { PairedSweeps } from "../constellation/sweeps/index.ts";
+import { closedUnfinished, type PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
   listed,
@@ -195,16 +194,6 @@ const abandoned = (d: Deciding, agent: Agent) =>
           samePair(sweep.pairing, d.paired.pairing)))
   );
 
-const ABANDONED = "everything: the Sweep was closed unfinished when its session's Attempt ended";
-
-const closed = (d: Deciding, sweep: Sweep) =>
-  events.SweepFinished.make({
-    workspaceId: d.workspaceId,
-    sweepId: sweep.id,
-    coverage: new SweepCoverage({ clean: [], notChecked: [ABANDONED] }),
-    noLongerFound: [],
-  });
-
 const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "run a Sweep");
@@ -242,10 +231,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       loopOrigin: d.loopOrigin ?? null,
     });
 
-    return [
-      ...abandoned(d, agent).map((left) => closed(d, left)),
-      events.SweepStarted.make({ sweep }),
-    ];
+    return [...abandoned(d, agent).map(closedUnfinished), events.SweepStarted.make({ sweep })];
   });
 
 /** The Open records `ids` name, once each; one this Sweep found itself contradicts it. */

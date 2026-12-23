@@ -45,6 +45,8 @@ import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
+  claimantSweep,
+  closeUnfinished,
   confinedEntry,
   constellationAgreements,
   loopReadingsHeld,
@@ -520,6 +522,10 @@ const make = Effect.gen(function* () {
         navigatorState: navigatorStateOf(model.sessions, record?.graph),
         leadTurnId: askingLead === undefined ? undefined : workingTurn(askingLead)?.id,
         commanded: true,
+        unfinishedSweep:
+          Predicate.isTagged(input, "WorkerClaim") && record !== undefined
+            ? claimantSweep(model.vulnerabilities, record.graph, input.attemptId)?.id
+            : undefined,
       };
 
       return record === undefined && navigatorStarts(input, navigatorOn)
@@ -593,7 +599,10 @@ const make = Effect.gen(function* () {
 
             if (decision.rejection !== null) return yield* decision.rejection;
 
-            return decision.events;
+            return [
+              ...decision.events,
+              ...closeUnfinished(model.vulnerabilities, record, decision.events, timestamp()),
+            ];
           },
           Effect.catchTag("ServiceError", (error) =>
             Effect.fail(
