@@ -1,7 +1,7 @@
 /**
  * Antigravity CLI against frames recorded from the real `agy acp` 1.5.21
  * (`testing/fixtures/antigravity-turn.jsonl`, one supervised Turn: a file write, a command, and
- * two calls on a stdio `polaris` server). The real-agent run is `antigravity.slow.test.ts`.
+ * two calls on a stdio `polaris` server). The real-agent run is `antigravity.nightly.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
