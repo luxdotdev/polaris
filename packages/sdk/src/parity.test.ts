@@ -206,7 +206,7 @@ test("the session feed matches the Daemon after every event", () => {
     const after = envelopes[end - 1]!.event._tag;
 
     expect([after, view.session]).toEqual([after, record.session]);
-    expect([after, view.turns.map((entry) => entry.turn)]).toEqual([after, record.turns]);
+    expect([after, view.turns.map((entry) => entry.turn)]).toEqual([after, [...record.turns]]);
   }
 });
 
