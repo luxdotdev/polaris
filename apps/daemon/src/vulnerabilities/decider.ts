@@ -34,6 +34,7 @@ import {
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { linkedFindingEvents } from "./findingLinks.ts";
 import { decideImport } from "./import/decide.ts";
 import {
   FINISH_OVER_BUDGET_FIX,
@@ -836,4 +837,7 @@ export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
         "A Lead's own authority covers dismissing only",
         "Use your agent tools for anything else."
       )
-    : decideAny(d, command);
+    : Effect.map(decideAny(d, command), (decided) => [
+        ...decided,
+        ...linkedFindingEvents(d.book, decided, d.at),
+      ]);

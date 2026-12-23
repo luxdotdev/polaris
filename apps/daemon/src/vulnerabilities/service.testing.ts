@@ -4,7 +4,17 @@ import {
   CommandId,
   DomainEvent,
   type HarnessKind,
+  LayerRun,
+  LineRange,
   type ModelId,
+  ReviewSubject,
+  RiskFinding,
+  RiskFindingId,
+  RiskSummary,
+  RiskSummaryId,
+  RiskSummaryKey,
+  RiskSummaryLayers,
+  RiskSummaryRef,
   SessionId,
   SweepCoverage,
   type VulnerabilityId,
@@ -161,3 +171,73 @@ export const fix = (sessionId: SessionId, vulnerabilityId: VulnerabilityId) =>
       links: [],
     })
   );
+
+export const SUMMARY = RiskSummaryId.make("sum-1");
+
+export const FINDING = RiskFindingId.make("f-1");
+
+/** A Risk Summary of HOME with one Low Finding on the change that fixes V-1. */
+export const reviewed = Effect.flatMap(EventStore, (store) =>
+  store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.RiskSummaryStarted.make({
+          summary: new RiskSummary({
+            id: SUMMARY,
+            key: new RiskSummaryKey({
+              repo: "github.com/acme/app",
+              mergeBase: "m",
+              head: "h",
+              since: null,
+            }),
+            workspaceId: HOME,
+            subject: ReviewSubject.cases.SessionTurns.make({
+              sessionId: FIXER,
+              firstTurnId: null,
+              lastTurnId: null,
+            }),
+            checkoutId: null,
+            status: "running",
+            layers: new RiskSummaryLayers({
+              rules: new LayerRun({ status: "running", note: null }),
+              agent: new LayerRun({ status: "pending", note: null }),
+            }),
+            reviewer: null,
+            cost: null,
+            note: null,
+            findings: [],
+            startedAt: AT,
+            endedAt: null,
+          }),
+        }),
+        DomainEvent.cases.RiskFindingsRecorded.make({
+          summaryId: SUMMARY,
+          findings: [
+            new RiskFinding({
+              id: FINDING,
+              identity: "id-1",
+              source: "agent",
+              ruleId: null,
+              path: "src/api/search.ts",
+              lines: new LineRange({ start: 10, end: 14, side: "new" }),
+              severity: "low",
+              confidence: 0.6,
+              title: "Query now parameterised",
+              reason: "The search term is bound, not concatenated.",
+              suggestion: null,
+              status: "open",
+              resolution: null,
+            }),
+          ],
+        }),
+      ]),
+  })
+);
+
+export const findingNow = Effect.flatMap(EventStore, (store) =>
+  Effect.map(
+    store.review.riskSummary(RiskSummaryRef.cases.ById.make({ summaryId: SUMMARY })),
+    (summary) => summary?.findings[0]
+  )
+);
