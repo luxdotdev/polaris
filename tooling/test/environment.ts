@@ -24,6 +24,8 @@ export const pinTestEnvironment = (env: NodeJS.ProcessEnv, home: string, polaris
     "cache"
   );
   env.electron_config_cache ??= electronCache(env, callerHome);
+  // Only live nightly tests read this one. The watchdog's child pins again, so the first call wins.
+  env.POLARIS_TEST_CALLER_HOME ??= callerHome;
   env.HOME = home;
 
   if (process.platform === "win32") env.USERPROFILE = home;

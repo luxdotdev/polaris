@@ -8,7 +8,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Result, Schedule, Schema, Stream } from "effect";
@@ -23,6 +22,7 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { MUSE, MUSE_PROCESS_ENV } from "./harnesses.ts";
 import { requireMuseWorkspace } from "./museTrust.ts";
+import { callerHome } from "./testing/callerHome.ts";
 import { scratchMuseConfig } from "./testing/museTrust.ts";
 
 const binary = harnessBinary("muse", process.env);
@@ -36,7 +36,7 @@ const stdioFixture = (log: string) => ({
 });
 
 const useScratchSettings = (root: string, log: string, signedIn = false) => {
-  const auth = join(MUSE.configDir(process.env, homedir()), "auth.json");
+  const auth = join(MUSE.configDir({}, callerHome()), "auth.json");
   const config = scratchMuseConfig(root);
   writeFileSync(
     join(config.dir, "settings.json"),
