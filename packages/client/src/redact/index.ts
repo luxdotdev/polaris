@@ -25,7 +25,7 @@ import {
 import { sensitive, vendorToken } from "./keys.ts";
 import { numbered } from "./numbered.ts";
 import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, marker, pemEnd, type Range } from "./scan.ts";
+import { forgetLine, lineBreak, marker, nextIndex, pemEnd, type Range } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -141,7 +141,7 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Rang
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
 };
 
-/** The first stretch hidden when the engine gives up; it doubles on each further give-up. */
+/** The least hidden when the engine gives up, before the line's end; it doubles per give-up. */
 const GIVE_UP_STEP = 4096;
 
 type Scan = { tokens: Tokens; chunks: string[] | undefined; copied: number; step: number };
@@ -151,11 +151,20 @@ const push = (scan: Scan, kept: string, replaced: string) => {
   scan.chunks.push(kept, replaced);
 };
 
+// Scan on from a line break, never from the middle of a value, and past an open PEM block.
+const resumeAt = (text: string, start: number, step: number): number => {
+  const line = nextIndex(lineBreak, text, Math.min(text.length, start + step));
+  const hidden = text.slice(start, line);
+  const begin = hidden.lastIndexOf("-----BEGIN");
+
+  return begin > hidden.lastIndexOf("-----END") ? pemEnd(text, start + begin + 10) : line;
+};
+
 // The engine gave up at or after `from`: hide a stretch and scan on with a fresh pattern.
 // Why a fresh one, and why never pass the text through: ADR 0094, Storage (ENG-1516).
 const failClosed = (text: string, scan: Scan, from: number) => {
   const start = Math.max(from, scan.copied);
-  const resume = Math.min(text.length, start + scan.step);
+  const resume = resumeAt(text, start, scan.step);
   const { pattern } = scan.tokens;
 
   push(scan, text.slice(scan.copied, start), marker);

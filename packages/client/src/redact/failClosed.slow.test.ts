@@ -51,19 +51,34 @@ test(
 );
 
 test(
-  "a give-up hides one stretch, and the scan goes on with a pattern that works again",
+  "a give-up hides to the end of the line, and the scan goes on with a fresh pattern",
   () => {
     const tail = `\n${"note ".repeat(64)}password=hunter2secret end`;
-    const text = `${"a".repeat(SIZE)}${tail}`;
     const gaveUp = tokensWith(overflowingKey);
-    const redacted = redactWith(text, gaveUp);
+    const redacted = redactWith(`${"a".repeat(SIZE)}${tail}`, gaveUp);
 
-    expect(redacted.text.endsWith(`${"note ".repeat(64)}password=[redacted]`)).toBe(true);
-    // 4096 characters became the marker; the rest of the run is as written.
-    const hidden = 4096 - "[redacted]".length + "hunter2secret end".length - "[redacted]".length;
-
-    expect(redacted.text.length).toBe(text.length - hidden);
+    expect(redacted.text).toBe(`[redacted]\n${"note ".repeat(64)}password=[redacted]`);
     expect(redacted.tokens).not.toBe(gaveUp);
+  },
+  TIMEOUT_MS
+);
+
+const pemBody = "QUJD\n".repeat(2000);
+
+// The scan must not go on inside a value: its tail would have no key in front of it.
+test.each([
+  ["a value whose key the run is glued to", `${"a".repeat(SIZE)}_password=TAILSECRET\nok`],
+  [
+    "a private key",
+    `${"a".repeat(SIZE)} -----BEGIN PRIVATE KEY-----\n${pemBody}TAILSECRET\n-----END PRIVATE KEY-----\nok`,
+  ],
+])(
+  "a give-up never resumes inside %s",
+  (_, text) => {
+    const redacted = redactWith(text, tokensWith(overflowingKey)).text;
+
+    expect(redacted.includes("TAILSECRET")).toBe(false);
+    expect(redacted.endsWith("\nok")).toBe(true);
   },
   TIMEOUT_MS
 );

@@ -51,7 +51,8 @@ commands Polaris launches, and forwards what it receives to the app's own collec
   closed: JavaScriptCore answers "no match" when its regex engine gives up on a long text, so the
   scanner's pattern ends in an alternative that always matches at the end of the text, and a null
   means a give-up. The stretch the engine could not read is replaced, never passed through, and
-  the scan goes on with a fresh copy of the pattern (ENG-1516).
+  the scan goes on with a fresh copy of the pattern. It goes on from a line break and past an open
+  private key, so it never starts in the middle of a value (ENG-1516).
 - **Instrumentation.** Opt-in per Workspace, Node only, by `NODE_OPTIONS=--import` of a bundled
   register script, skipped when the project depends on an OpenTelemetry SDK (a preload can't know
   the app will register its own provider later, and the first registration wins). Deno gets

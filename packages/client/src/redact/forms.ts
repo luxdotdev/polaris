@@ -1,5 +1,5 @@
 /** Credentials in fixed forms: userinfo, XML elements, Bearer tokens, SQL, calls and tuples. */
-import { sensitive } from "./keys.ts";
+import { sensitive, vendorToken } from "./keys.ts";
 import {
   closeOf,
   credential,
@@ -55,6 +55,19 @@ const elementEnd = (text: string, name: string, offset: number): number => {
 
 const valueAttribute = /(?:^|\s)value\s*=/i;
 
+const attributeName = /(?:^|\s)(?:[\w.-]{1,64}:)?([\w.-]{1,64})\s*=/g;
+
+// `<credentials password="x">`: an attribute that holds a credential itself.
+const secretAttribute = (attributes: string): boolean => {
+  if (valueAttribute.test(attributes) || vendorToken.test(attributes)) return true;
+
+  for (const attribute of attributes.matchAll(attributeName)) {
+    if (sensitive(attribute[1] ?? "")) return true;
+  }
+
+  return false;
+};
+
 const nameAttribute = /(?:^|\s)(?:name|key)\s*=\s*(?:"([^"]{1,128})"|'([^']{1,128})')/i;
 
 // `<param name="password">x</param>`: an element named by its attribute, with no `value` beside it.
@@ -65,7 +78,7 @@ const namedByAttribute = (attributes: string): boolean => {
   return named !== null && sensitive(named[1] ?? named[2] ?? "");
 };
 
-/** A sensitive element's content; with a `value` attribute or self-closing, its attributes too. */
+/** A sensitive element's content; self-closing or with a credential attribute, its attributes too. */
 export const xmlCredential = (
   text: string,
   name: string,
@@ -74,17 +87,14 @@ export const xmlCredential = (
 ): Range | undefined => {
   const attrs = attributes ?? "";
   const content = offset + attrs.length + 1;
+  const selfClosing = attrs.endsWith("/");
 
-  if (!sensitive(name)) {
-    return attrs.endsWith("/") || !namedByAttribute(attrs)
-      ? undefined
-      : credential(text, content, elementEnd(text, name, content));
-  }
+  if (!sensitive(name) && (selfClosing || !namedByAttribute(attrs))) return;
 
-  if (attrs.endsWith("/")) return credential(text, offset + 1, content - 2);
+  if (selfClosing) return credential(text, offset + 1, content - 2);
   const end = elementEnd(text, name, content);
 
-  if (!valueAttribute.test(attrs)) return credential(text, content, end);
+  if (!secretAttribute(attrs)) return credential(text, content, end);
 
   // Both hold a value: hide to the end of the closing tag's line, which a second pass leaves alone.
   return credential(text, offset + 1, end > content ? lineEnd(text, end) : content - 1);
@@ -125,14 +135,21 @@ const wholeValue = (text: string, index: number, start: number, end: number): bo
 
 const bearerToken = /[A-Za-z0-9+/_.~-]+=*/y;
 
+// A padded token (`dXNlcjpwYXNz=`) is not a key: only a sensitive name with one `=` and a value.
+const keyAhead = (text: string, start: number, end: number): boolean => {
+  if (text[end - 1] !== "=" || text[end - 2] === "=") return false;
+
+  return /\S/.test(text[end] ?? " ") && sensitive(text.slice(start, end - 1));
+};
+
 export const bearerCredential = (text: string, match: RegExpExecArray, offset: number) => {
   const start = endOf(spaces, text, offset);
   const end = endOf(bearerToken, text, start);
 
   if (text.startsWith(marker, start)) return credential(text, start, valueEnd(text, start, "word"));
 
-  // `Bearer password=x`: the word is a key and its value follows; the key rule reads it next.
-  if (text[end - 1] === "=" && /[^\s"'`\\,;)\]}]/.test(text[end] ?? " ")) return;
+  // `Bearer password=x`: the word is a sensitive key and its value follows; the key rule reads it.
+  if (keyAhead(text, start, end)) return;
 
   return looksLikeCredential(match[0], text.slice(start, end)) ||
     wholeValue(text, match.index, start, end)
