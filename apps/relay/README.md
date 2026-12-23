@@ -217,6 +217,11 @@ and `x-polaris-signature`, base64url HMAC-SHA256 under the shared secret over
 (`signPushRequest` in `@polaris/protocol/relay`). The service refuses timestamps more than 60 s
 off and nonces it has seen.
 
+The relay's client offers `X25519MLKEM768` first (rustls on AWS-LC, `prefer-post-quantum`) and
+plain X25519 beside it, so a recorded request, which carries the APNs token, stays closed to a later
+quantum computer wherever the service's edge takes the hybrid group, as Vercel's does. An edge that
+doesn't still connects.
+
 **What it sees.** The relay sees the APNs token, the environment, the payload's size and when
 wakes happen, and which host asked for which device. It cannot read the payload; it logs only
 each wake's outcome and duration (`relay.wake`), never the token, payload or addresses. The push
@@ -389,7 +394,8 @@ docker build -f apps/relay/Dockerfile -t polaris-relay .   # from the repository
 docker run -p 8080:8080 polaris-relay
 ```
 
-`rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first build.
+`rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first build. AWS-LC is C and
+assembly, so the build needs a C compiler too (no CMake, and no NASM on Windows).
 `bun run --cwd apps/relay start` builds and runs it too. `PORT=0` binds a free port, reported
 in `relay.start`.
 
