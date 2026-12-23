@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { countLoaded, isOver, startupModules } from "./startup.ts";
+import { countLoaded, isOver, limitsFor, startupModules } from "./startup.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-startup-test-")));
 
@@ -28,3 +28,12 @@ test.skipIf(process.platform === "win32")(
   },
   60_000
 );
+
+test("Windows is held to its own recorded count, and to none before one is recorded", () => {
+  const linux = { polaris: 10, dependencies: 5 };
+  const windows = { polaris: 12, dependencies: 5 };
+
+  expect(limitsFor("linux", { ...linux, windows })).toMatchObject(linux);
+  expect(limitsFor("win32", { ...linux, windows })).toEqual(windows);
+  expect(limitsFor("win32", linux)).toBeNull();
+});
