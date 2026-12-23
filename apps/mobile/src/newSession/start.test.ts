@@ -16,6 +16,7 @@ const host = (state: ConnectionState = "connected"): SheetHost => ({
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
 });
 

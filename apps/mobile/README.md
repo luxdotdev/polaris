@@ -96,14 +96,21 @@ rows with no menu.
 page over the horizon, whose first send creates the session. The kicker, "What should happen next?"
 and "Runs on {Host} in {path}, in place." (each part opens the workspace sheet, recent workspaces
 first), the composer with the Harness · Model chip and the permission-mode chip, then up to three
-Harness cards, side by side in a wide column and compact rows in a narrow one. Keyboard up, the
+Harness cards and Fork a turn, side by side in a wide column (four go two to a row) and compact rows
+in a narrow one. Keyboard up, the
 heading, cards and horizon give way to a compact title (MR-4c). It reads Home's followed feeds
 (`useFollowedHosts`) and calls the Host's `DaemonRpcs` through its `HostConnection`, following the
 Desktop App's new-session rules: the last used workspace with its Host, the most recently used ready
 Harness and that Harness's last Model, the Models' shortlist, in place unless New worktree is on (a
 branch from the prompt and the session's id). The workspace sheet (MX-AQ) lists recent workspaces,
 then workspaces by Host with Connection State and round trip, then New worktree; the model chip opens
-the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR). Drafts stay on
+the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR).
+Fork a turn (ENG-1668, where the Host announces `session.fork`) puts a Session and a Turn row under
+the cards, each opening a sheet: the workspace's sessions with a Turn, then that session's finished
+Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
+Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
+opens the fork with it in the composer (`sendFork.ts`). The fork keeps its session's permission mode
+and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
 where the Host announces `session.plan-mode`, and sends `supervised` where it doesn't

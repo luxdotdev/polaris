@@ -11,7 +11,9 @@ import { devBridgeTransport } from "../src/runtime/devBridge.ts";
 import { type HostConnection, openHostConnection } from "../src/runtime/hostConnection.ts";
 import { newSessionApi, sheetHost } from "../src/newSession/connect.ts";
 import { defaultHarness, harnessOptions } from "../src/newSession/harness.ts";
+import { forkableIn, type ForkTurn, ForkView } from "../src/newSession/forkSource.ts";
 import { newCommandId } from "../src/newSession/latch.ts";
+import { forkStart, sendFork } from "../src/newSession/sendFork.ts";
 import {
   branchFromPrompt,
   newSessionId,
@@ -121,4 +123,65 @@ test("the first send makes a real agent session on a new worktree with the chose
     model: model?.id ?? null,
   });
   expect(session.cwd.endsWith(branchFromPrompt(prompt, sessionId))).toBe(true);
+}, 60_000);
+
+test("Fork a turn lists a session's finished Turns, forks one and sends the prompt to the fork", async () => {
+  const api = newSessionApi([connection]);
+  const { hostId } = daemon;
+  const harness = defaultHarness(harnessOptions(await api.availability(hostId)), new Map());
+
+  if (harness === null) throw new Error("no harness ready on the test Daemon");
+  const parent = newSessionId();
+
+  await api.dispatch(
+    hostId,
+    newCommandId(),
+    startCommand({
+      sessionId: parent,
+      workspaceId: WorkspaceId.make(workspaceId),
+      harness,
+      model: null,
+      prompt: "Sketch the relay",
+      newWorktree: false,
+      permissionMode: "auto",
+      capabilities: connection.status().capabilities,
+    })
+  );
+
+  const finished = Promise.withResolvers<ForkTurn>();
+
+  const stop = api.followTurns(hostId, parent, (turns) => {
+    const [latest] = turns.kind === "ready" ? turns.value : [];
+
+    if (latest !== undefined) finished.resolve(latest);
+  });
+
+  const turn = await finished.promise;
+
+  stop();
+  expect(turn).toMatchObject({ number: 1, prompt: "Sketch the relay" });
+
+  const { title, state, turnCount, updatedAt } = await sessionIn(parent);
+  const listed = { id: parent, workspaceId, harness, title, state, turnCount, updatedAt };
+  const [session] = forkableIn([listed], workspaceId);
+
+  if (session === undefined) throw new Error("the session isn't listed");
+  const fork = newSessionId();
+
+  const command = forkStart(ForkView.Ready({ session, turn }), fork, {
+    model: null,
+    effort: null,
+    daybreak: false,
+  });
+
+  if (command === null) throw new Error("nothing to fork");
+
+  const unsent = await sendFork(api, hostId, newCommandId(), command, {
+    sessionId: fork,
+    text: "Now the tests",
+    attachments: [],
+  });
+
+  expect(unsent).toBeNull();
+  expect(await sessionIn(fork)).toMatchObject({ parentSessionId: parent, harness, turnCount: 1 });
 }, 60_000);

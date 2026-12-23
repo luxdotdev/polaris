@@ -42,20 +42,22 @@ export const Blocker = ({
   onPlace,
 }: {
   readonly blocker: BlockerState | null;
-  /** Keyboard up: the no-harness panel is collapsed, so its line stands in for it. */
+  /** Keyboard up: the no-harness panel and the fork row are collapsed; a line stands in for each. */
   readonly typing: boolean;
   readonly onCheckAgain: () => void;
   readonly onPlace: () => void;
 }) => {
   const styles = useStyles();
 
-  if (blocker === null || (blocker.kind === "none-ready" && !typing)) return null;
+  if (blocker === null) return null;
+
+  if (!typing && (blocker.kind === "none-ready" || blocker.kind === "fork")) return null;
 
   const action = Match.value(blocker.kind).pipe(
     Match.when("host", () => (
       <Action label="Choose another host" testID="blocker-place" onPress={onPlace} />
     )),
-    Match.when("line", () => null),
+    Match.whenOr("line", "fork", () => null),
     Match.orElse(() => (
       <Action label="Check again" testID="blocker-check-again" onPress={onCheckAgain} />
     ))
