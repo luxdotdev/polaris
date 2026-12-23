@@ -23,6 +23,8 @@ import {
   Task,
 } from "@polaris/protocol";
 import {
+  foldLoopSources,
+  type LoopSources,
   planSources,
   proposalSources,
   updatedTaskSources,
@@ -34,7 +36,6 @@ import { releasedToUser } from "./releasedQuestions.ts";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
 import { queueLeadNotification } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
-import { foldLoopSources, type LoopSources } from "../constellation/loop/sources.ts";
 import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";

@@ -5,7 +5,7 @@ import { admitAttributedText } from "../../store/attributedText.ts";
 import type { PendingInput } from "./messages.ts";
 import type { ProtectTransfer } from "../../store/EventStore.ts";
 import { loopNotificationLine } from "../loop/format.ts";
-import { loopNotificationSources } from "../loop/sources.ts";
+import { loopNotificationSources } from "../taskSources.ts";
 import { constellationName } from "../statusPrivacy.ts";
 import { notificationLine } from "./format.ts";
 

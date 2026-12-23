@@ -17,7 +17,7 @@ import { graphData, taskData } from "./data.ts";
 import { digestName, withholdTransfer } from "./delivery/privateResults.ts";
 import { watchPrompt } from "./delivery/watch.ts";
 import { loopNotificationLine } from "./loop/format.ts";
-import { loopNotificationSources } from "./loop/sources.ts";
+import { loopNotificationSources } from "./taskSources.ts";
 import { graphResult } from "./service.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { projectStatus, type WorkerText } from "./statusPrivacy.ts";
