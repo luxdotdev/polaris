@@ -37,12 +37,13 @@ ranks below its own X.Y.Z, later dates higher, and between beta and rc of the sa
 (semver's alphabetical order of `alpha`, `beta`, `nightly`, `rc`). Downloads/DMG/translocated
 launches show “Can't install here” before contacting the feed.
 
-Verification on macOS unpacks the zip with `ditto` and requires one app that passes
+Verification on macOS unpacks the zip with `unzip.ts` and requires one app that passes
 `codesign --verify --deep --strict` against the running app's designated
-requirement; a zip listing more than 2 GiB is refused unopened, and `ditto` is
-killed if the folder outgrows its listing or can't be measured. The staged file is
-opened once: that descriptor is checked and served. On Windows the
-package's size and SHA-1 must equal the RELEASES entry.
+requirement. A zip listing more than 2 GiB is refused before anything is written, and
+an entry never writes past its listed size. The staged file is opened once: that
+descriptor is unpacked and served, and a write to it during the check is refused. On
+Windows the package's size and SHA-1 must equal the RELEASES entry, and its SHA-256 the
+feed's `X-Polaris-SHA256` header when there is one.
 A file that fails is deleted and never served. The local feed binds `127.0.0.1` on
 an OS-chosen port only while Squirrel reads it, and refuses a non-loopback peer, a
 foreign `Host`, a path outside its random token and any method but GET or HEAD.
@@ -71,10 +72,11 @@ identity, duplicate checks, errors and install gating. `newer.test.ts` covers re
 a newer Release → downloading → ready (newer), Restart during it, a failed newer download
 or handover leaving the older ready, a newer Release replacing a half-done download, and
 the skipped Release. `verify.slow.test.ts` runs
-the real `ditto` and `codesign` on ad hoc signed fixture apps, a zip with climbing,
-absolute and symlink entries, and the unpacking limit (macOS only).
+the real `codesign` on ad hoc signed fixture apps, a zip with climbing, absolute and
+symlink entries, the unpacking limit, and a zip swapped or written to during its check
+(macOS only). `unzip.prop.test.ts` checks the unpacker on generated zips, honest and damaged.
 After `bun apps/desktop/scripts/build.ts --no-app`, run
-`env -u POLARIS_HANDOFF node apps/desktop/scripts/appUpdatesSmoke.ts`. It takes
+`env -u POLARIS_HANDOFF bun apps/desktop/scripts/appUpdatesSmoke.ts`. It takes
 the Host's `smoke` lease and runs the production main, preload and renderer.
 The fixture answers `polaris.lux.dev` from localhost with a zip of the dev app
 itself behind one `https` redirect, so the real download, `codesign` check and loopback feed run; only
@@ -135,11 +137,11 @@ Electron's Windows Squirrel adapter ignores `setFeedURL` headers, so Polaris's o
 fetch of RELEASES sends `X-Polaris-Windows-Version` and, only while automatic
 checks are on, the install ID. A 204 finishes as current; a failure is retryable;
 disposal prevents a download. Polaris downloads the one full nupkg RELEASES names,
-checks its size and SHA-1, and serves Squirrel a loopback RELEASES naming the
+checks its size, SHA-1 and SHA-256, and serves Squirrel a loopback RELEASES naming the
 package beside it. The site sees no native Squirrel request any more.
 
 Windows unit tests run on macOS using injected platform, paths, updater and
 transport. They cover both architectures, maintenance/shortcuts, first run,
-preflight headers and opt-out, disposal, the loopback RELEASES, a SHA-1 mismatch,
+preflight headers and opt-out, disposal, the loopback RELEASES, a SHA-1 or SHA-256 mismatch,
 package parsing and install gating.
 Native Windows installer/update behavior is a separate verification gate.

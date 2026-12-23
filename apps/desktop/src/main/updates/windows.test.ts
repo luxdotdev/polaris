@@ -94,10 +94,14 @@ const sha1 = (bytes: Uint8Array) => createHash("sha1").update(bytes).digest("hex
 
 /** The site's RELEASES for 1.2.3, and GitHub serving the package it names. */
 const offering =
-  (arch: string, asset: Asset, hash = sha1(asset.bytes)) =>
+  (arch: string, asset: Asset, hash = sha1(asset.bytes), sha256?: string) =>
   (url: string, init: RequestInit) => {
     if (url === RELEASES(arch))
-      return Promise.resolve(new Response(`${hash} ${asset.url} ${asset.bytes.length}`));
+      return Promise.resolve(
+        new Response(`${hash} ${asset.url} ${asset.bytes.length}`, {
+          headers: sha256 === undefined ? {} : { "X-Polaris-SHA256": sha256 },
+        })
+      );
 
     if (url === asset.url) return Promise.resolve(serveAsset(asset, init));
 
@@ -162,6 +166,33 @@ test("a package whose SHA-1 or size differs from RELEASES never reaches Squirrel
   });
   expect(f.native.checks).toBe(0);
   f.cleanup();
+});
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+test("a package must match the SHA-256 the feed names, though its SHA-1 does", async () => {
+  const asset: Asset = { url: nupkg("arm64"), bytes: bytesOf(6000) };
+  const offer = (named: string) => offering("arm64", asset, sha1(asset.bytes), named);
+  const good = windows({ internet: offer(sha256(asset.bytes)) });
+
+  await good.checked();
+  expect(good.updates.get()).toMatchObject({ phase: "ready", readyVersion: "1.2.3" });
+  good.cleanup();
+
+  const other = windows({ internet: offer(sha256(bytesOf(5999))) });
+
+  await other.checked();
+  expect(other.updates.get().failure).toMatchObject({ stage: "verify", version: "1.2.3" });
+  expect(other.native.checks).toBe(0);
+  other.cleanup();
+
+  // Named but unreadable: refused at the check, not downloaded on the SHA-1's word.
+  const garbled = windows({ internet: offer("sha256:unknown") });
+
+  await garbled.checked();
+  expect(garbled.updates.get().failure).toMatchObject({ stage: "check" });
+  expect(garbled.requests).toHaveLength(1);
+  garbled.cleanup();
 });
 
 test("first launch avoids Squirrel's file lock, opt-out manual check omits identity", async () => {

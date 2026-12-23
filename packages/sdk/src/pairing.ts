@@ -10,7 +10,7 @@ export const PAIRING_PREFIX = "polaris-pair:v1:";
 export const PairingFields = Schema.Struct({
   hostId: Schema.String,
   hostName: Schema.String,
-  /** The gateway (`ws://…` or `wss://…/polaris/rpc`); null for the local Daemon's socket. */
+  /** The gateway (`wss://…/polaris/rpc`, or `ws://` on this machine); null for the local Daemon's socket. */
   url: Schema.NullOr(Schema.String),
   /** The Pairing's token (`pol_ext_…`), presented in `hello`. */
   token: Schema.String,
@@ -48,14 +48,26 @@ const base64UrlToText = (encoded: string): string | null => {
   }
 };
 
-const validUrl = (url: string): boolean => {
-  try {
-    const protocol = new URL(url).protocol;
+const isLoopback = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
-    return protocol === "ws:" || protocol === "wss:";
+/** What is wrong with a gateway URL, or null. The token travels on it, so off this machine it needs TLS. */
+const urlProblem = (url: string): string | null => {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url);
   } catch {
-    return false;
+    return `its url is not ws:// or wss:// (${url})`;
   }
+
+  if (parsed.protocol === "wss:") return null;
+
+  if (parsed.protocol !== "ws:") return `its url is not ws:// or wss:// (${url})`;
+
+  return isLoopback(parsed.hostname)
+    ? null
+    : `its url is ws:// to another machine, which would send its token unencrypted; use wss:// (${url})`;
 };
 
 /** Reads a pairing string; surrounding whitespace (from a paste) is ignored. */
@@ -72,8 +84,9 @@ export const decodePairing = Effect.fn("decodePairing")(function* (text: string)
     Effect.mapError(() => new InvalidPairing({ reason: "its fields are missing or malformed" }))
   );
 
-  if (fields.url !== null && !validUrl(fields.url))
-    return yield* new InvalidPairing({ reason: `its url is not ws:// or wss:// (${fields.url})` });
+  const problem = fields.url === null ? null : urlProblem(fields.url);
+
+  if (problem !== null) return yield* new InvalidPairing({ reason: problem });
 
   return fields;
 });
