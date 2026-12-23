@@ -21,7 +21,7 @@ use crate::conn::{Conn, Ending, Flush, Party};
 use crate::events::{Event, Events, unix_ms};
 use crate::http;
 use crate::hub::Hub;
-use crate::limits::{ConnectionGate, Refusal, WakeLimiter};
+use crate::limits::{ConnectionGate, HostBudget, Refusal};
 use crate::live::{Activities, Effect, LIVE_INTERVAL_MS, LiveLimits, LivePut, Update};
 use crate::push::{PushClient, PushRequest, live_body, wake_body};
 use crate::session::Session;
@@ -91,7 +91,7 @@ pub struct Relay {
     pub idle: Option<Idle>,
     hub: RwLock<Hub<Party>>,
     door: Mutex<Door>,
-    wake_limits: Mutex<WakeLimiter>,
+    wake_limits: Mutex<HostBudget>,
     live: Mutex<Activities>,
     push: Option<PushClient>,
     wakes_in_flight: AtomicUsize,
@@ -129,12 +129,14 @@ impl Relay {
                 open: HashMap::new(),
                 next: 0,
             }),
-            wake_limits: Mutex::new(WakeLimiter::new(config.wakes_per_minute, config.wake_burst)),
+            wake_limits: Mutex::new(HostBudget::new(config.wakes_per_minute, config.wake_burst)),
             live: Mutex::new(Activities::new(LiveLimits {
                 max_activities: config.max_live_activities,
                 max_per_host: config.max_peers,
                 interval_ms: LIVE_INTERVAL_MS,
                 host_gone_ms: config.live_host_gone_ms,
+                updates_per_minute: config.live_updates_per_minute,
+                update_burst: config.live_update_burst,
             })),
             push,
             wakes_in_flight: AtomicUsize::new(0),
@@ -215,6 +217,7 @@ impl Relay {
         let now_ms = self.now_ms(Instant::now());
         locked(&self.door).gate.sweep(now_ms);
         locked(&self.wake_limits).sweep(now_ms);
+        locked(&self.live).sweep(unix_ms());
     }
 
     fn close_all(&self) {

@@ -19,7 +19,8 @@ impl TokenBucket {
     }
 
     pub fn take(&mut self, count: f64, now_ms: f64) -> bool {
-        let refill = (now_ms - self.last_ms) / 1000.0 * self.per_second;
+        // A clock that steps back refills nothing.
+        let refill = (now_ms - self.last_ms).max(0.0) / 1000.0 * self.per_second;
         self.tokens = self.burst.min(self.tokens + refill);
         self.last_ms = now_ms;
 
@@ -30,6 +31,11 @@ impl TokenBucket {
         self.tokens -= count;
 
         true
+    }
+
+    /// How long after `now_ms`, the time of its last `take`, one token will be there.
+    pub fn wait_ms(&self) -> f64 {
+        (1.0 - self.tokens).max(0.0) / self.per_second * 1000.0
     }
 
     /// Whether the bucket would be back at its burst by `now_ms`, as good as a new one.
@@ -164,15 +170,16 @@ impl ConnectionGate {
     }
 }
 
-/// Wake budgets per host relay address, so reconnecting doesn't refill them. An entry goes
-/// once it has been idle long enough to have refilled, when it would be new again anyway.
-pub struct WakeLimiter {
+/// A push budget per host relay address: wakes have one, Live Activity updates another.
+/// Reconnecting doesn't refill it. An entry goes once it has been idle long enough to have
+/// refilled, when it would be new again anyway.
+pub struct HostBudget {
     per_minute: f64,
     burst: f64,
     buckets: HashMap<Address, (TokenBucket, f64)>,
 }
 
-impl WakeLimiter {
+impl HostBudget {
     pub fn new(per_minute: f64, burst: f64) -> Self {
         Self { per_minute, burst, buckets: HashMap::new() }
     }
@@ -188,6 +195,11 @@ impl WakeLimiter {
         entry.1 = now_ms;
 
         entry.0.take(1.0, now_ms)
+    }
+
+    /// Milliseconds, at least 1, until `address`, just refused a `take`, could make one.
+    pub fn wait_ms(&self, address: &Address) -> u64 {
+        self.buckets.get(address).map_or(1, |(bucket, _)| (bucket.wait_ms().ceil() as u64).max(1))
     }
 
     pub fn sweep(&mut self, now_ms: f64) {
@@ -318,9 +330,23 @@ mod tests {
     }
 
     #[test]
+    fn a_spent_budget_says_when_its_next_push_can_go() {
+        let host = Address::of_key(&[1u8; 32]);
+        let mut budget = HostBudget::new(120.0, 1.0);
+
+        assert!(budget.take(host, 1_000.0));
+        assert!(!budget.take(host, 1_100.0));
+        assert_eq!(budget.wait_ms(&host), 400);
+        // The clock stepping back costs the host nothing.
+        assert!(!budget.take(host, 0.0));
+        assert_eq!(budget.wait_ms(&host), 400);
+        assert!(budget.take(host, 400.0));
+    }
+
+    #[test]
     fn a_wake_budget_survives_until_it_would_have_refilled() {
         let host = Address::of_key(&[1u8; 32]);
-        let mut wakes = WakeLimiter::new(60.0, 2.0);
+        let mut wakes = HostBudget::new(60.0, 2.0);
 
         assert!(wakes.take(host, 0.0));
         assert!(wakes.take(host, 0.0));

@@ -234,7 +234,8 @@ device for the same token makes another activity, so a host can't add to or evic
 slices. It sends that to the push service as `{token, environment, live: {event,
 timestamp, state, alert}}`:
 
-- routine updates at most once every 5 s per token (APNs priority 5);
+- routine updates at most once every 5 s per token (APNs priority 5), and within each host's
+  update budget (below);
 - a slice with `alert` (a new Needs You) at once, with the alert, spending the host's wake budget;
   over it, the slice goes as routine;
 - past six hosts, the alerting host's slice is kept first, then those with `active` (work or
@@ -243,6 +244,20 @@ timestamp, state, alert}}`:
   socket has been gone `POLARIS_RELAY_LIVE_HOST_GONE_MS` (a sleeping host stops saying "working");
 - APNs' `unregistered` ends the activity: every host with a slice in it hears
   `live-gone {token, outcome: "unregistered"}`.
+
+**Update budget.** The 5 s interval is per activity, and a host can always make a new one: by
+leaving and rejoining, or with a ticket for another token. So each routine update also spends one
+from the budget of a host that changed the activity since its last push:
+`POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE` (120), with a burst of `POLARIS_RELAY_LIVE_UPDATE_BURST`
+(30), per host relay address, so a reconnect doesn't refill it. 120 a minute is ten devices
+updating every 5 s without a pause. It is apart from the wake budget, so a busy activity never
+costs a host its notifications; alerts spend wakes, not this.
+
+A host over its budget hears nothing: its slice is kept, and the update goes with whatever is
+newest once a token is back (half a second at the default rate). Nothing is lost, so there is
+nothing for a Daemon to do, and `live-gone` keeps its one meaning, that the token is no use. In an
+activity with several hosts, any of those that changed it can pay, so one host over budget doesn't
+hold the others back.
 
 A host holds slices in at most `POLARIS_RELAY_MAX_PEERS` activities, and the relay in at most
 `POLARIS_RELAY_MAX_LIVE_ACTIVITIES` (10,000). A host that disconnects keeps its slice for
@@ -259,6 +274,7 @@ alerted, never the token or the slices.
 | `POLARIS_RELAY_WAKES_PER_MINUTE`, `POLARIS_RELAY_WAKE_BURST` | Per host relay address: 60 a minute, burst 20 |
 | `POLARIS_RELAY_MAX_WAKES_IN_FLIGHT` | Wakes and Live Activity updates waiting on the service at once: 256 |
 | `POLARIS_RELAY_MAX_LIVE_ACTIVITIES` | Live Activities the relay holds slices for at once: 10000 |
+| `POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE`, `POLARIS_RELAY_LIVE_UPDATE_BURST` | Routine Live Activity updates per host relay address: 120 a minute, burst 30. Each at least 1 |
 | `POLARIS_RELAY_LIVE_HOST_GONE_MS` | How long a disconnected host's Live Activity slices stay: 120000 |
 
 Set both push variables or neither; one without the other stops the relay at start.
@@ -408,7 +424,7 @@ README (`@polaris/relay`).
 | `conn.rs` | One socket's write side: its queue, direct writes, backpressure. |
 | `session.rs` | One socket's read side: frames in, forwards out, control, timers, closing. |
 | `server.rs` | Listening, the worker threads, admission, wakes and Live Activity deliveries. |
-| `limits.rs` | Token buckets, and the gate: sockets per address and per gateway key. |
+| `limits.rs` | Token buckets, push budgets per host, and the gate: sockets per address and per gateway key. |
 | `live.rs`, `push.rs`, `events.rs`, `config.rs` | Live Activities, the push client, log lines, environment. |
 
 ## Tests
@@ -430,8 +446,8 @@ cargo as well.
   record, and an init of the `/2` size is refused by the Host. The relay's clean `SIGTERM` exit
   is checked here too.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
-  signed, only with the device's ticket for that host and within the rate (across
-  reconnects), and nothing they carry is logged.
+  signed, only with the device's ticket for that host and within the rate (wakes across
+  reconnects, Live Activity updates across tokens), and nothing they carry is logged.
 - `abuse.slow.test.ts`: key proof failures, the auth timeout, malformed messages, size,
   message and byte rates, per-address socket caps, and gateway proofs: a valid one lifts the
   cap, a replayed, wrong-key or bad one doesn't, and each key has its own cap.

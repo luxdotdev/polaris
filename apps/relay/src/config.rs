@@ -2,6 +2,7 @@
 //! variables, defaults and refusals as the TypeScript relay's `config.ts`.
 
 use std::fmt::Display;
+use std::num::NonZeroU32;
 use std::str::FromStr;
 
 use crate::limits::GateLimits;
@@ -38,6 +39,9 @@ pub struct Config {
     /// Wakes waiting on the push service at once, across all hosts.
     pub max_wakes_in_flight: usize,
     pub max_live_activities: usize,
+    /// Routine Live Activity updates one host may cause, across its activities.
+    pub live_updates_per_minute: f64,
+    pub live_update_burst: f64,
     /// How long a host's socket may be gone before its Live Activity slices leave.
     pub live_host_gone_ms: u64,
     /// Threads that serve sockets; one per core, up to eight, when unset.
@@ -70,6 +74,8 @@ impl Default for Config {
             wake_burst: 20.0,
             max_wakes_in_flight: 256,
             max_live_activities: 10_000,
+            live_updates_per_minute: 120.0,
+            live_update_burst: 30.0,
             live_host_gone_ms: 120_000,
             workers: None,
         }
@@ -118,6 +124,18 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
     {
         match self.get(name) {
             Some(value) => value.trim().parse().map_err(|error| format!("{name}: {error}")),
+            None => Ok(fallback),
+        }
+    }
+
+    /// A whole number from 1: an update over a budget of none would wait forever.
+    fn at_least_one(&self, name: &str, fallback: f64) -> Result<f64, String> {
+        match self.get(name) {
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU32>()
+                .map(|value| f64::from(value.get()))
+                .map_err(|error| format!("{name}: {error}")),
             None => Ok(fallback),
         }
     }
@@ -209,6 +227,10 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                 .parsed("POLARIS_RELAY_MAX_WAKES_IN_FLIGHT", d.max_wakes_in_flight)?,
             max_live_activities: self
                 .parsed("POLARIS_RELAY_MAX_LIVE_ACTIVITIES", d.max_live_activities)?,
+            live_updates_per_minute: self
+                .at_least_one("POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE", d.live_updates_per_minute)?,
+            live_update_burst: self
+                .at_least_one("POLARIS_RELAY_LIVE_UPDATE_BURST", d.live_update_burst)?,
             live_host_gone_ms: self
                 .parsed("POLARIS_RELAY_LIVE_HOST_GONE_MS", d.live_host_gone_ms)?,
             workers: self.get("POLARIS_RELAY_WORKERS").map(|v| v.parse()).transpose().map_err(
@@ -271,6 +293,8 @@ mod tests {
         assert!(config(&[("POLARIS_RELAY_TRUST_PROXY", "maybe")]).is_err());
         assert!(config(&[("POLARIS_RELAY_CLIENT_IP_HEADER", "X-Real-IP: 1")]).is_err());
         assert!(config(&[("PORT", "70000")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE", "0")]).is_err());
+        assert!(config(&[("POLARIS_RELAY_LIVE_UPDATE_BURST", "0")]).is_err());
         assert!(config(&[("POLARIS_RELAY_GATEWAY_KEYS", "203.0.113.7")]).is_err());
         // A key without its algorithm, or with one the relay doesn't know, stops it too.
         let bare = wire::to_base64url(&[7; 32]);
