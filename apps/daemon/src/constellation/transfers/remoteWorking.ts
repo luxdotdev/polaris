@@ -141,6 +141,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       const working = new Map<
         AttemptId,
         {
+          attempt: Attempt;
           scope: Scope.Closeable;
           updateReset: (open: boolean) => Effect.Effect<void>;
           suspend: Effect.Effect<void>;
@@ -370,6 +371,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             // Forked before it is published, so no published entry is ever without its worker.
             yield* runWorker(scope, admission);
             working.set(attempt.id, {
+              attempt,
               scope,
               updateReset: (open) =>
                 Effect.suspend(() => {
@@ -401,9 +403,17 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         )
           return;
 
-        const current = storage.currentMirror(event.sessionId, hostId);
+        yield* serial.withPermits(1)(
+          Effect.gen(function* () {
+            const current = storage.currentMirror(event.sessionId, hostId);
 
-        if (current !== null) yield* serial.withPermits(1)(endLocked(current.attempt));
+            if (current !== null) yield* endLocked(current.attempt);
+
+            // An interrupted mirror can settle an Attempt and leave its worker running here.
+            for (const { attempt } of working.values())
+              if (attempt.sessionId === event.sessionId) yield* endLocked(attempt);
+          })
+        );
       });
 
       let sequence = (yield* store.model).sequence;

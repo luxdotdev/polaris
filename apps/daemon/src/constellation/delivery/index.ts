@@ -44,7 +44,7 @@ import { watchWindow } from "./watch.ts";
 import { DaemonListening } from "../../transport/listening.ts";
 import { queuedWatchRecoveries, resumeQueuedWatch } from "./watchRecovery.ts";
 import { deliverWatch, type WatchMark } from "./watchTurn.ts";
-import { settleArchivedWorkers, settleExpiredLease, settleFailedWorker } from "./failures.ts";
+import { settleExpiredLease, settleFailedWorker, watchArchivedWorkers } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
@@ -600,22 +600,9 @@ const make = Effect.gen(function* () {
     if (record !== undefined && attempt !== undefined) yield* expireRemote(record, attempt);
   });
 
-  const settleArchived = (record: ConstellationRecord) =>
-    settleArchivedWorkers(record).pipe(
-      Effect.provide(dependencies),
-      Effect.catchCause((cause) =>
-        Effect.logError("An archived worker's Attempt remains unsettled", cause)
-      )
-    );
-
   const committed = Effect.fnUntraced(function* (event: DomainEvent) {
     yield* touchWaiting(event);
     yield* closeRemoteInput(event);
-
-    if (Predicate.isTagged(event, "SessionStateChanged") && event.state === "archived")
-      for (const record of (yield* store.model).constellations.values())
-        if (record.graph.attempts.some((a) => a.sessionId === event.sessionId))
-          yield* settleArchived(record);
 
     if (Predicate.isTagged(event, "TurnEnded")) yield* onTurnEnded(event.turn);
 
@@ -625,7 +612,6 @@ const make = Effect.gen(function* () {
   const resumeDelivery = Effect.fnUntraced(function* () {
     for (const record of (yield* store.model).constellations.values()) {
       if (record.graph.hostId !== owner) continue;
-      yield* settleArchived(record);
       yield* expireRemote(record);
 
       const expired = [...record.messages.values()].some(
@@ -715,6 +701,11 @@ const make = Effect.gen(function* () {
     );
 
     yield* observe.pipe(Effect.forever, Effect.forkIn(scope));
+    // Apart from the observer, which can be waiting to nudge the very worker that was archived.
+    yield* Effect.andThen(listening, watchArchivedWorkers).pipe(
+      Effect.provide(dependencies),
+      Effect.forkIn(scope)
+    );
     yield* Deferred.await(subscribed);
   });
 

@@ -8,7 +8,7 @@ import type {
   SessionId,
   TurnId,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Predicate, Stream } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { finding, refusal } from "../decision.ts";
@@ -171,15 +171,33 @@ export const settleEndedAttempt = Effect.fn("Constellation.settleEndedAttempt")(
 });
 
 /** An archived Agent Session runs no Turn, so its unfinished Attempts settle lost. */
-export const settleArchivedWorkers = Effect.fn("Constellation.settleArchivedWorkers")(function* (
-  record: ConstellationRecord
-) {
-  const { sessions } = yield* (yield* EventStore).model;
+const settleArchivedWorkers = Effect.fn("Constellation.settleArchivedWorkers")(function* () {
+  const { constellations, sessions } = yield* (yield* EventStore).model;
 
-  for (const attempt of record.graph.attempts)
-    if (unfinishedAttempt(record.graph, attempt) && isArchived(sessions.get(attempt.sessionId)))
-      yield* settleEndedAttempt(attempt.id, WORKER_ARCHIVED, isArchived);
+  for (const { graph } of constellations.values())
+    for (const attempt of graph.attempts)
+      if (unfinishedAttempt(graph, attempt) && isArchived(sessions.get(attempt.sessionId)))
+        yield* settleEndedAttempt(attempt.id, WORKER_ARCHIVED, isArchived).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("An archived worker's Attempt remains unsettled", cause)
+          )
+        );
 });
+
+/** Settles archived workers now and at each archive; a dropped subscription sweeps them again. */
+export const watchArchivedWorkers = Effect.scoped(
+  Effect.gen(function* () {
+    const archives = yield* (yield* EventStore).subscribe({
+      filter: (item) =>
+        Predicate.isTagged(item, "Event") &&
+        Predicate.isTagged(item.envelope.event, "SessionStateChanged") &&
+        item.envelope.event.state === "archived",
+    });
+
+    yield* settleArchivedWorkers();
+    yield* archives.pipe(Stream.runForEach(settleArchivedWorkers));
+  })
+).pipe(Effect.forever);
 
 /** A lease that ran out settles its Attempt lost; the decision re-derives it from the fold. */
 export const settleExpiredLease = Effect.fn("Constellation.settleExpiredLease")(function* (
