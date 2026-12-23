@@ -1,7 +1,7 @@
 import { VoiceRpcs } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import type { BlobChannel } from "../services.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 /**
  * The voice handlers (`voice.*`), with the Deepgram provider and the secrets store they read
@@ -11,7 +11,7 @@ export const lazyVoiceHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<BlobChannel>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const [voice, deepgram, secrets] = yield* Effect.promise(() =>
           Promise.all([
@@ -25,7 +25,7 @@ export const lazyVoiceHandlers = Layer.fromBuild((memoMap, scope) =>
           Layer.provide(Layer.merge(deepgram.DeepgramLive, secrets.HostSecrets.layer))
         );
 
-        return yield* Layer.buildWithMemoMap(layer, memoMap, scope).pipe(Effect.provide(context));
+        return yield* Layer.buildWithMemoMap(layer, memoMap, attempt).pipe(Effect.provide(context));
       })
     );
 

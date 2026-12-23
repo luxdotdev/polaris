@@ -108,8 +108,13 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
 
           return terminalCompletion(terminals, store.model);
         },
-        catch: () => new TerminalCompletionError({ message: "Could not load terminal completion" }),
-      })
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.tapCause((cause) => Effect.logWarning("loading terminal completion", cause)),
+        Effect.mapError(
+          () => new TerminalCompletionError({ message: "Could not load terminal completion" })
+        )
+      )
     );
 
     return TerminalRpcs.of({

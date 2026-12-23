@@ -8,7 +8,7 @@ import { Context, Effect, Layer, Stream } from "effect";
 import { RpcSchema, type Rpc } from "effect/rpc";
 import { currentLanguagePlatform } from "../languages/composition/environment.ts";
 import type { DefaultLanguageHostHandlers } from "../languages/composition/defaults.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 const implemented = LanguageRpcs.omit(
   "languages.availability.watch",
@@ -67,7 +67,7 @@ export const lazyLanguageHandlers = Layer.fromBuild((memoMap, scope) =>
       return yield* Layer.buildWithMemoMap(unavailableLanguageHandlers, memoMap, scope);
     const context = yield* Effect.context<Layer.Services<typeof DefaultLanguageHostHandlers>>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("../languages/composition/defaults.ts"));
         const media = yield* Effect.promise(() => import("../languages/media/rpc.ts"));
@@ -79,7 +79,7 @@ export const lazyLanguageHandlers = Layer.fromBuild((memoMap, scope) =>
             media.PreviewMediaRpc.pipe(Layer.provide(services.HostPreviewMedia.layer()))
           ),
           memoMap,
-          scope
+          attempt
         ).pipe(Effect.provide(context));
       })
     );

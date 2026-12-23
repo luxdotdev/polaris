@@ -6,7 +6,7 @@ import { RequestSends, type PreSendHook, type PreSendVerdict } from "../requests
 import { EventStore } from "../store/EventStore.ts";
 import { TraceSessions } from "../traces/sessionsService.ts";
 import { TraceStore } from "../traces/storeService.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 /**
  * The send engine and Origin Approvals, loaded on the first Send or approval read. Hooks register
@@ -28,7 +28,7 @@ export const lazyRequests = Layer.fromBuild((memoMap, scope) =>
         return { allow: true } as const;
       });
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { OriginApprovalsLive } = yield* Effect.promise(
           () => import("../requests/approvals/layer.ts")
@@ -42,11 +42,11 @@ export const lazyRequests = Layer.fromBuild((memoMap, scope) =>
             OriginApprovalsLive.pipe(Layer.provide(DataDatabase.layer))
           ),
           memoMap,
-          scope
+          attempt
         ).pipe(Effect.provide(context), Effect.orDie);
 
         const sends = Context.get(built, RequestSends);
-        yield* sends.registerPreSend(runHooks).pipe(Effect.provideService(Scope.Scope, scope));
+        yield* sends.registerPreSend(runHooks).pipe(Effect.provideService(Scope.Scope, attempt));
 
         return { sends, approvals: Context.get(built, OriginApprovals) };
       })
@@ -87,11 +87,11 @@ export const lazyRequestHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<EventStore | FileSearch | RequestSends>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { RequestsRpcsLive } = yield* Effect.promise(() => import("../requests/rpcs.ts"));
 
-        return yield* Layer.buildWithMemoMap(RequestsRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(RequestsRpcsLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
       })

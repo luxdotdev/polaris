@@ -1,7 +1,7 @@
 import { PredictionContextQuery, type HostId } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { RpcGroup } from "effect/rpc";
-import { cacheDaemonBuild, lazyRpcLayer } from "../transport/lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "../transport/lazy.ts";
 import type { predictionContextHandlers } from "./context.ts";
 
 type Services = Layer.Services<ReturnType<typeof predictionContextHandlers>>;
@@ -12,14 +12,14 @@ export const lazyPredictionContextHandlers = (hostId: HostId) =>
     Effect.gen(function* () {
       const services = yield* Effect.context<Services>();
 
-      const load = yield* cacheDaemonBuild(
+      const load = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const module = yield* Effect.promise(() => import("./context.ts"));
 
           return yield* Layer.buildWithMemoMap(
             module.predictionContextHandlers(hostId),
             memoMap,
-            scope
+            attempt
           ).pipe(Effect.provide(services), Effect.orDie);
         })
       );

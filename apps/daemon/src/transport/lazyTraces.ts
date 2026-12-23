@@ -15,7 +15,7 @@ import { Profiles } from "../traces/profiles/service.ts";
 import { traceReceiver, type ReceiverOptions } from "../traces/receiver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ApprovalPolicy } from "../services.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 import type { TraceSettings } from "../traces/settings.ts";
 
@@ -44,7 +44,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
 
       let active: TraceRuntime["Service"] | undefined;
 
-      const load = yield* cacheDaemonBuild(
+      const load = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const { traceServicesAt } = yield* Effect.promise(
             () => import("../traces/composition.ts")
@@ -53,7 +53,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
           const built = yield* Layer.buildWithMemoMap(
             traceServicesAt(options.port),
             memoMap,
-            scope
+            attempt
           ).pipe(Effect.provide(context), Effect.orDie);
 
           active = Context.get(built, TraceRuntime);
@@ -66,9 +66,9 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
       const runtime = Effect.map(load, (built) => Context.get(built, TraceRuntime));
       const store = Effect.map(load, (built) => Context.get(built, TraceStore));
 
-      const sessions = yield* cacheDaemonBuild(
+      const sessions = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
-          const built = yield* Layer.buildWithMemoMap(TraceSessions.layer, memoMap, scope).pipe(
+          const built = yield* Layer.buildWithMemoMap(TraceSessions.layer, memoMap, attempt).pipe(
             Effect.provide(context),
             Effect.orDie
           );
@@ -77,11 +77,11 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
         })
       );
 
-      const profiles = yield* cacheDaemonBuild(
+      const profiles = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const built = yield* load;
 
-          const result = yield* Layer.buildWithMemoMap(Profiles.layer, memoMap, scope).pipe(
+          const result = yield* Layer.buildWithMemoMap(Profiles.layer, memoMap, attempt).pipe(
             Effect.provide(Context.merge(context, built)),
             Option.isSome(developerMode)
               ? Effect.provideService(DeveloperModeState, developerMode.value)
@@ -121,7 +121,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
           }),
       });
 
-      const handler = yield* cacheDaemonBuild(
+      const handler = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const built = yield* load;
 
@@ -131,7 +131,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
 
           return yield* traceRequestHandler(options).pipe(
             Effect.provide(built),
-            Effect.provideService(Scope.Scope, scope)
+            Effect.provideService(Scope.Scope, attempt)
           );
         })
       );
@@ -213,7 +213,7 @@ export const lazyTraceHandlers = Layer.fromBuild((memoMap, scope) =>
 
     const implementation = yield* TraceImplementation;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const built = yield* implementation.load;
         const rpcs = yield* Effect.promise(() => import("../traces/rpcs.ts"));
@@ -229,7 +229,7 @@ export const lazyTraceHandlers = Layer.fromBuild((memoMap, scope) =>
             self.SelfTraceRpcsLive
           ),
           memoMap,
-          scope
+          attempt
         ).pipe(Effect.provide(Context.merge(context, built)));
       })
     );

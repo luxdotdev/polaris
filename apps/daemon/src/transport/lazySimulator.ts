@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Stream } from "effect";
 import { hostPlatform } from "../platform/index.ts";
 import { SimulatorHub, SimulatorMcp, simulatorCapable } from "../simulator/service.ts";
 import type { EventStore } from "../store/EventStore.ts";
-import { cacheDaemonBuild } from "./lazy.ts";
+import { cacheScopedBuild } from "./lazy.ts";
 
 /**
  * The Simulator's hub and MCP server (ENG-829), loaded on the first `simulator.*` RPC, agent
@@ -13,11 +13,11 @@ export const lazySimulator = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<EventStore>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("./simulatorLive.ts"));
 
-        const built = yield* Layer.buildWithMemoMap(module.simulatorLive, memoMap, scope).pipe(
+        const built = yield* Layer.buildWithMemoMap(module.simulatorLive, memoMap, attempt).pipe(
           Effect.provide(context),
           Effect.orDie
         );

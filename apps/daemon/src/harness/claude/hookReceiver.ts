@@ -1,6 +1,6 @@
 import type { SessionId } from "@polaris/protocol";
 import { Context, Effect, Layer, Scope, Stream } from "effect";
-import { cacheDaemonBuild } from "../../transport/lazyBuild.ts";
+import { cacheScopedBuild } from "../../transport/lazyBuild.ts";
 import { HarnessError, type HarnessEvent } from "../HarnessDriver.ts";
 
 /** The Daemon's loopback listener for Claude Code's In Terminal sessions. */
@@ -28,11 +28,11 @@ export class ClaudeHookReceiver extends Context.Service<
             cause,
           });
 
-        const load = yield* cacheDaemonBuild(
+        const load = yield* cacheScopedBuild(scope, (attempt) =>
           Effect.tryPromise({ try: () => import("./hooks.ts"), catch: unavailable }).pipe(
             Effect.flatMap(({ makeHookReceiver }) => makeHookReceiver({ settingsDir })),
             Effect.catchDefect((cause) => Effect.fail(unavailable(cause))),
-            Scope.provide(scope)
+            Scope.provide(attempt)
           )
         );
 

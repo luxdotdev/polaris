@@ -2,20 +2,20 @@ import { VulnerabilityRpcs } from "@polaris/protocol";
 import { Context, Effect, Layer, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { Vulnerabilities } from "../vulnerabilities/service.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 /** Vulnerabilities, built on first use; its RPCs and the MCP tools share it (ENG-1085). */
 export const lazyVulnerabilities = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<EventStore>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { VulnerabilitiesLive } = yield* Effect.promise(
           () => import("../vulnerabilities/layer.ts")
         );
 
-        const built = yield* Layer.buildWithMemoMap(VulnerabilitiesLive, memoMap, scope).pipe(
+        const built = yield* Layer.buildWithMemoMap(VulnerabilitiesLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
 
@@ -49,13 +49,13 @@ export const lazyVulnerabilityHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Vulnerabilities>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { VulnerabilityRpcsLive } = yield* Effect.promise(
           () => import("../vulnerabilities/rpc.ts")
         );
 
-        return yield* Layer.buildWithMemoMap(VulnerabilityRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(VulnerabilityRpcsLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
       })

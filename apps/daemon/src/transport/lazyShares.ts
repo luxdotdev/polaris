@@ -14,7 +14,7 @@ import { ShareNotifications, touchOfSession } from "../shares/notifications.ts";
 import { presenceFeed, sharePresence } from "../shares/presence.ts";
 import { NO_TARGETS, Shares, type SharesOptions } from "../shares/service.ts";
 import type { ShareStore } from "../shares/store.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 interface Loaded {
   readonly shares: Shares["Service"];
@@ -40,7 +40,7 @@ export const lazyShares = (options: {
       const peerListeners = new Set<() => void>();
       let targets = NO_TARGETS;
 
-      loadShares = yield* cacheDaemonBuild(
+      loadShares = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const [live, store] = yield* Effect.promise(() =>
             Promise.all([import("../shares/live.ts"), import("../shares/store.ts")])
@@ -51,7 +51,7 @@ export const lazyShares = (options: {
               .sharesLayer(options.shares)
               .pipe(Layer.provideMerge(store.ShareStore.layer(options.path))),
             memoMap,
-            scope
+            attempt
           ).pipe(
             Effect.provide(context),
             Effect.mapError(
@@ -125,7 +125,7 @@ export const lazyShares = (options: {
       const listeners = new Set<() => void>();
       let loaded: ShareNotifications["Service"] | null = null;
 
-      const load = yield* cacheDaemonBuild(
+      const load = yield* cacheScopedBuild(scope, (attempt) =>
         Effect.gen(function* () {
           const { shares: realShares, store } = yield* loadShares;
 
@@ -136,7 +136,7 @@ export const lazyShares = (options: {
           const built = yield* Layer.buildWithMemoMap(
             live.shareNotificationsLayer,
             memoMap,
-            scope
+            attempt
           ).pipe(
             Effect.provide(context),
             // The loaded Shares, not the stand-in: one store and one device table for both.
@@ -186,11 +186,11 @@ export const lazyShareHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Shares | ShareNotifications>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("../shares/rpc.ts"));
 
-        return yield* Layer.buildWithMemoMap(module.ShareRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(module.ShareRpcsLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
       })
