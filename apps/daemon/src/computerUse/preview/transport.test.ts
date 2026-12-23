@@ -22,6 +22,7 @@ import { PREVIEW_CAPABILITY } from "./group.ts";
 import { previewHandlers } from "./rpcs.ts";
 import type { PreviewSource } from "./source.ts";
 import { stillLayer } from "./still.ts";
+import { PreviewReadiness } from "./readiness.ts";
 import { PreviewTargets } from "./targets.ts";
 import { TEST_USER_KEY } from "../../transport/userAccess.testing.ts";
 import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
@@ -44,6 +45,13 @@ const until = (what: string, done: () => boolean) =>
 
     arrived();
   });
+
+/** A Host with computer use on and set up. */
+const ready = Layer.succeed(PreviewReadiness, {
+  current: Effect.succeed(true),
+  recheck: Effect.succeed(true),
+  lost: Effect.never,
+});
 
 /** A Daemon serving the preview from `source`, where only `session` exists and has acted. */
 const serve = (source: Layer.Layer<PreviewSource, never, PreviewTargets>) =>
@@ -89,7 +97,7 @@ test("a watching Client gets the frame's bytes as a blob, and its disconnect end
     Effect.scoped(
       Effect.gen(function* () {
         const { client, blobs, disconnect } = yield* serve(
-          captureLayer().pipe(Layer.provide(helper.layer))
+          captureLayer().pipe(Layer.provide(Layer.merge(helper.layer, ready)))
         );
 
         const watch = client["computerUse.preview.watch"]({

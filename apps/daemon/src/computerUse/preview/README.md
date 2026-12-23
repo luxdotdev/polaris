@@ -6,6 +6,8 @@ What a watching Client sees of the window an Agent Session works in (ENG-846, AD
 |---|---|
 | `group.ts` | The two RPCs as a group, the capability, and whether this Host captures live. All the transport loads at startup. |
 | `targets.ts` | `PreviewTargets`: the window each session last acted on, and the screenshot its last action took. In memory only. |
+| `ended.ts` | Forgets the sessions that are archived or removed. |
+| `readiness.ts` | `PreviewReadiness`: whether computer use is on and set up here, from `ComputerUseHost`. |
 | `source.ts` | `PreviewSource`: where images come from on this Host. |
 | `capture.ts` | The live source on macOS: `polaris-capture` processes. |
 | `records.ts` | The parser for what `polaris-capture` writes. |
@@ -14,7 +16,7 @@ What a watching Client sees of the window an Agent Session works in (ENG-846, AD
 
 ## Who tells the preview what to show
 
-The `polaris_desktop` tools call `PreviewTargets.acted(sessionId, { app, window, screenshot })` after each call that acted on an app (`DesktopMcp.layerOn`'s second argument, wired in `transport/serve.ts`). `forget` is for a session that is archived or removed; nothing calls it yet (ENG-879). A call that names no window leaves the session's last window as its target. A window's id is its CGWindowID as text, `4242` or agent-desktop's `w-4242`. Screenshots are whole PNGs, so only the 8 sessions that acted last keep theirs.
+The `polaris_desktop` tools call `PreviewTargets.acted(sessionId, { app, window, screenshot })` after each call that acted on an app (`DesktopMcp.layerOn`'s second argument, wired in `transport/serve.ts`). A session that is archived, or removed with its Workspace, loses both: `ended.ts` follows the event store from the first load of the targets and prunes them. A call that names no window leaves the session's last window as its target. A window's id is its CGWindowID as text, `4242` or agent-desktop's `w-4242`. Screenshots are whole PNGs, so only the 8 sessions that acted last keep theirs.
 
 ## macOS: live capture
 
@@ -26,8 +28,8 @@ The `polaris_desktop` tools call `PreviewTargets.acted(sessionId, { app, window,
 - **Unchanged frames.** ScreenCaptureKit delivers frames at the cap even for a window that does not change. The tool compares each frame's pixels with the last one it sent and drops the same picture before encoding it.
 - **Slow Clients.** Each process publishes into one slot that slides: a watcher still busy with a frame gets the newest one next and never a backlog. A frame becomes a blob only when the Client is ready for its item.
 - **Retargeting.** When the session acts on another window the running tool is told on its stdin. A frame of an older window is dropped.
-- **Idle reasons.** `no-window` (none yet, or it closed), `screen-locked` (the tool stops capturing until unlock), `not-ready` (no Screen Recording grant: the tool exits 3 and is tried again every 5 s while watched).
-- **`latest`.** A watched session's newest frame when it fits the size asked for. Otherwise one image from a tool started for it alone and then killed. Null when the session has no window.
+- **Idle reasons.** `no-window` (none yet, or it closed), `screen-locked` (the tool stops capturing until unlock), `not-ready` (computer use is off or not set up on this Host, by `ComputerUseHost`'s status). No tool runs on a Host that isn't ready: it is checked again every 5 s while watched, and the capture starts once it is. Turning computer use off stops a running capture. If the tool still finds no Screen Recording grant it exits 3, which is `not-ready` too and has the Host checked again.
+- **`latest`.** A watched session's newest frame when it fits the size asked for. Otherwise one image from a tool started for it alone and then killed. Null when the session has no window or the Host isn't ready.
 
 The tool's protocol: the Daemon writes one JSON line per target, `{"window":<CGWindowID or null>,"edge":<px>,"fps":<n>}`, and closing stdin ends the process. The tool writes records: a JSON line, `{"frame":{"window","width","height","capturedAt","bytes"}}` followed by `bytes` of JPEG, or `{"idle":"<reason>"}`.
 
@@ -39,7 +41,7 @@ There is no live capture and `computer-use.preview` is not announced, so `previe
 
 - `bun test src/computerUse` (fast): scripted tools stand in for the helper app.
 - `swift test` in `src/service/computerUse/capture`: the tool's frame comparison, JPEG fitting and records.
-- `bun run bench computer-use-preview --binary <built polaris>`: the real tool on a TextEdit window. The helper beside that binary needs Screen Recording.
+- `bun run bench computer-use-preview --binary <built polaris>`: the real tool on a TextEdit window. The helper beside that binary needs Accessibility and Screen Recording.
 
 Two things only a granted helper shows, both found that way:
 

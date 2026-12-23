@@ -3,6 +3,7 @@ name: Nightly
 # What CI leaves out, once a night on main (and by hand: gh workflow run nightly.yml --ref <branch>).
 #   test         every package, all three tiers, on Ubuntu and macOS; Windows runs all tiers for
 #                the Daemon and the remote-only Client's CI tests. Quarantined tests are skipped.
+#                macOS also runs the preview capture tool's Swift tests.
 #   quarantined  only the tests in tooling/test/quarantine.json, on each OS; report only.
 #   fast-check, tear-models, tear-properties   the Daemon's fast-check suites and every workspace's
 #                Tear tests at 500 runs, each engine in its own job, on random seeds they print.
@@ -145,6 +146,11 @@ jobs:
       - name: Test
         id: test
         run: ${{ matrix.part.run }}
+      # Swift Testing on the live preview's capture tool, which no `bun test` lane runs (ENG-879).
+      - name: Capture tool's Swift tests (macOS)
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.os == 'macOS' && matrix.part.name == 'other packages' }}
+        timeout-minutes: 15
+        run: swift test --package-path apps/daemon/src/service/computerUse/capture
       - name: Typecheck and test scripts, release signer tests (macOS)
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.os == 'macOS' && matrix.part.name == 'other packages' }}
         run: |

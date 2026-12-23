@@ -38,8 +38,8 @@ export class PreviewTargets extends Context.Service<
   {
     /** Records a computer use action of `sessionId`; watchers of its target hear of it. */
     readonly acted: (sessionId: SessionId, action: PreviewAction) => Effect.Effect<void>;
-    /** Drops everything kept for a session that was archived or removed. */
-    readonly forget: (sessionId: SessionId) => Effect.Effect<void>;
+    /** Drops everything kept for sessions that `keep` refuses: archived or removed ones. */
+    readonly prune: (keep: (sessionId: SessionId) => boolean) => Effect.Effect<void>;
     readonly target: (sessionId: SessionId) => Effect.Effect<Option.Option<PreviewTarget>>;
     readonly screenshot: (sessionId: SessionId) => Effect.Effect<Option.Option<PreviewScreenshot>>;
     /**
@@ -85,12 +85,18 @@ export class PreviewTargets extends Context.Service<
 
               return PubSub.publish(acted, sessionId);
             }),
-          forget: (sessionId) =>
+          prune: (keep) =>
             Effect.suspend(() => {
-              targets.delete(sessionId);
-              screenshots.delete(sessionId);
+              const ended = [...new Set([...targets.keys(), ...screenshots.keys()])].filter(
+                (sessionId) => !keep(sessionId)
+              );
 
-              return PubSub.publish(acted, sessionId);
+              for (const sessionId of ended) {
+                targets.delete(sessionId);
+                screenshots.delete(sessionId);
+              }
+
+              return PubSub.publishAll(acted, ended);
             }),
           target,
           screenshot: (sessionId) =>
