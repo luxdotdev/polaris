@@ -134,7 +134,7 @@ const main = async (args: ReadonlyArray<string>): Promise<number> => {
   }
 
   if (limits === null || over === undefined) return 0;
-  const { parents } = await readGraph(ROOT, limits);
+  const { parents } = await readGraph(ROOT, budget["daemon.serve"]);
   const hidden = over.filter((path) => !parents.has(path));
   console.log(
     `Over the limit in tooling/imports/budget.json. Loaded, but not in the static graph:\n${hidden.map((path) => `  ${path}`).join("\n")}`
