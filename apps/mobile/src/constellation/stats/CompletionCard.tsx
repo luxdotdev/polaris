@@ -158,12 +158,7 @@ const useStyles = themedStyles((colours) => ({
   head: { flexDirection: "row", alignItems: "center", gap: 10 },
   titles: { flex: 1, minWidth: 0 },
   title: { ...mobileType.title, fontWeight: "600", color: colours.textStrong },
-  readout: {
-    borderRadius: 14,
-    borderWidth: 1,
-    backgroundColor: colours.well,
-    borderColor: colours.hairline,
-  },
+  readout: { borderRadius: 14, backgroundColor: colours.well },
   row: {
     flexDirection: "row",
     justifyContent: "space-between",

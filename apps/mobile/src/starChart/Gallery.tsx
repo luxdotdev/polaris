@@ -2,12 +2,13 @@
  * A development screen of the star chart in MX-W's header panel: 12 tasks, 14 wrapping waves and
  * 64 tasks (MX-X). Launch a development build with `-polarisDevStarChart 1` (`-polarisDevTheme`).
  */
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import { Schema } from "effect";
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, Settings, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemeName, themedStyles, useTheme } from "../theme/index.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 import { BANDS, LARGE, SMALL, WRAPPING } from "./fixtures.testing.ts";
 import { StarChart } from "./StarChart.tsx";
 import { StarLegend } from "./StarLegend.tsx";
@@ -37,7 +38,7 @@ const Panel = ({
   return (
     <View style={styles.panel}>
       <View style={styles.head}>
-        <Text style={styles.kicker}>CONSTELLATION</Text>
+        <SectionHeader>Constellation</SectionHeader>
         <Text style={styles.count}>
           {done} of {tasks.length} done
         </Text>
@@ -90,14 +91,6 @@ const useStyles = themedStyles((colours) => ({
     gap: 10,
   },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
-  },
   count: { ...mobileType.footnote, flex: 1, color: colours.textDefault },
   chip: {
     backgroundColor: colours.raised,
