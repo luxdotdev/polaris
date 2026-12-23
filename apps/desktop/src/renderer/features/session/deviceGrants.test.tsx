@@ -231,7 +231,7 @@ const PAYLOADS: ReadonlyArray<readonly [string, Command, boolean]> = [
       model: null,
       effort: null,
     }),
-    false,
+    true,
   ],
   ["a shell command", Commands.RunShellCommand({ sessionId, command: "ls" }), false],
   ["Resume at reset", Commands.SetResumeAtReset({ sessionId, resumeAtReset: true }), false],
@@ -256,7 +256,7 @@ describe.each(CLIENTS)("the %s", (client) => {
     // As the Web App's bridge maps a Linked Device's refusal, and as a Share role's arrives.
     const device = {
       code: "NotGranted",
-      message: "dispatch:ForkSession is not available in the Web App",
+      message: "dispatch:RunShellCommand is not available in the Web App",
     };
 
     const share = { code: "NotGranted", message: "dispatch:SendTurn needs the turn Grant" };
@@ -290,17 +290,17 @@ describe.each(CLIENTS)("the %s", (client) => {
     expect(screen.queryByText("Worker worktree setup") === null).toBe(web);
   });
 
-  test("a new session offers Fork a turn and existing worktrees only in the Desktop App", async () => {
+  test("a new session offers Fork a turn in both, and existing worktrees only in the Desktop App", async () => {
     await mount(<NewSessionPage hostKey={HOST} workspaceId={WS} onStarted={() => undefined} />);
 
-    expect(screen.queryByTestId("harness-fork") === null).toBe(web);
+    expect(screen.queryByTestId("harness-fork")).not.toBeNull();
 
     fireEvent.keyDown(screen.getByTestId("placement"), { key: "Enter" });
     expect(await screen.findByRole("menuitem", { name: "On a new worktree" })).not.toBeNull();
     expect(screen.queryByRole("menuitem", { name: "spike/parser" }) === null).toBe(web);
   });
 
-  test("a session's menu offers Fork… only in the Desktop App, and Archive in both", async () => {
+  test("a session's menu offers Fork… and Archive", async () => {
     const entry = appState().hostModels[HOST]?.sessions.get(SOURCE);
 
     if (entry === undefined) throw new Error("the fixture has the source session");
@@ -314,7 +314,7 @@ describe.each(CLIENTS)("the %s", (client) => {
     fireEvent.contextMenu(screen.getByText("source row"));
 
     expect(await screen.findByRole("menuitem", { name: "Archive" })).not.toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "Fork…" }) === null).toBe(web);
+    expect(screen.queryByRole("menuitem", { name: "Fork…" })).not.toBeNull();
   });
 
   test("a limited session offers Resume at reset only in the Desktop App", async () => {

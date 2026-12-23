@@ -440,7 +440,8 @@ export const DEVICE_COMMANDS = {
   SetPermissionMode: "device",
   SetSessionStartLimit: "local",
   SetModel: "device",
-  ForkSession: "local",
+  // ENG-546: a fork starts at the parent's permission mode, as a start on the phone may.
+  ForkSession: "device",
   ArchiveSession: isDeviceArchive,
   UnarchiveSession: "device",
   OpenInTerminal: "local",

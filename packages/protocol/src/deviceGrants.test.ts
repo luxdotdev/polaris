@@ -22,6 +22,11 @@ test.each(["Continue", "Retry"])("a Linked Device may send %s", (tag) => {
   expect(outcome("dispatch", tag)).toBe("allowed");
 });
 
+// ENG-546: the phone forks from a Turn.
+test("a Linked Device may fork a session", () => {
+  expect(outcome("dispatch", "ForkSession")).toBe("allowed");
+});
+
 // ENG-559: Ask the reviewer (MX-S) runs on the phone; the walkthrough still runs from the Mac.
 test("a Linked Device may ask the reviewer, but not start a walkthrough", () => {
   expect(outcome("review.askFinding", null)).toBe("allowed");

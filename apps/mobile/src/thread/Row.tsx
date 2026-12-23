@@ -112,6 +112,8 @@ export interface RowSession {
   readonly sessionId: string;
   readonly body: CelestialBody;
   readonly harness: HarnessKind;
+  /** The Host forks sessions (`session.fork`): the Turn menu offers Fork from here. */
+  readonly forks: boolean;
 }
 
 const StepMark = ({

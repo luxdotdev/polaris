@@ -16,6 +16,7 @@ import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
 import { approvalDetail } from "../home/model/lines.ts";
 import { type Reply, respondCommand } from "../home/model/respond.ts";
+import type { ForkFrom } from "./fork.ts";
 
 export type MenuAction =
   | { readonly kind: "open-session"; readonly hostId: string; readonly sessionId: string }
@@ -59,13 +60,8 @@ export type MenuAction =
   | { readonly kind: "new-session"; readonly hostId: string }
   /** Comment on a message, in a shared session: the thread starts the Comment itself. */
   | { readonly kind: "comment" }
-  /** Fork the session from a Turn: the Desktop App's; a Linked Device can't send ForkSession yet. */
-  | {
-      readonly kind: "fork";
-      readonly hostId: string;
-      readonly sessionId: string;
-      readonly turnId: string;
-    };
+  /** Fork the session from a Turn, then open the fork. */
+  | ({ readonly kind: "fork" } & ForkFrom);
 
 export interface MenuItem {
   /** Unique within its menu: what the native menu hands back when it is chosen. */
@@ -320,11 +316,11 @@ export const commentMenu: Menu = [
 ];
 
 /**
- * A finished Turn in the thread (MX-J): its receipt heads the menu, then Copy and Fork. A
- * Teammate never gets Fork: the Host refuses ForkSession to every Share (`decideShareAccess`).
+ * A finished Turn in the thread (MX-J): its receipt heads the menu, then Copy, and Fork where the
+ * Host forks. A Teammate never gets Fork: the Host refuses it to every Share (`decideShareAccess`).
  */
 export const turnMenu = (
-  where: { readonly hostId: string; readonly sessionId: string },
+  where: Omit<ForkFrom, "turnId"> & { readonly forks: boolean },
   turn: { readonly turnId: string; readonly output: string },
   viewer: "owner" | "teammate" = "owner"
 ): Menu =>
@@ -333,15 +329,18 @@ export const turnMenu = (
       ...(turn.output === ""
         ? []
         : [{ ...item("copy", "Copy", { kind: "copy", text: turn.output }), symbol: "doc.on.doc" }]),
-      ...(viewer === "teammate"
+      ...(viewer === "teammate" || !where.forks
         ? []
         : [
             {
-              ...item("fork", "Fork from here", { kind: "fork", ...where, turnId: turn.turnId }),
+              ...item("fork", "Fork from here", {
+                kind: "fork",
+                hostId: where.hostId,
+                sessionId: where.sessionId,
+                harness: where.harness,
+                turnId: turn.turnId,
+              }),
               symbol: "arrow.triangle.branch",
-              // ForkSession is "local" in DEVICE_COMMANDS: the Daemon refuses it from a phone.
-              subtitle: "From the desktop app for now",
-              disabled: true,
             },
           ]),
     ],
