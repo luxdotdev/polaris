@@ -252,7 +252,7 @@ export const openSession = (
     const thread = decodeThread(threadResult);
 
     if (thread === null) return yield* codexError("Unexpected thread/start response from Codex");
-    const writable = writableThread(inspector, thread.sandbox);
+    const writable = writableThread(sandboxing.role, thread.sandbox);
 
     if (writable !== null) return yield* codexError(writable);
     const threadId = thread.thread.id;

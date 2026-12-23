@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { POLARIS_TOOL_TIMEOUT_SECONDS } from "./polarisServers.ts";
-import { PROFILE_MIN_VERSION, REVIEWER_PROFILE } from "./confinement.ts";
+import { PROFILE_MIN_VERSION } from "./confinement.ts";
 import type { Handler } from "./testing/FakeAppServer.ts";
 import { cleanup, ofTag, scripted, sessionWith, THREAD, turn } from "./testing/session.ts";
 import { posixTest } from "../../platform/testing.ts";
@@ -32,14 +32,14 @@ posixTest(
     );
 
     const params = server.requests("thread/start")[0]?.params;
+    const profile = Schema.decodeUnknownSync(StartedConfig)(params).config.default_permissions;
 
     // The legacy `read-only` sandbox reads the whole disk; the profile reads only the checkout.
     expect(params).toMatchObject({
       approvalPolicy: "never",
       config: {
-        default_permissions: REVIEWER_PROFILE,
         permissions: {
-          [REVIEWER_PROFILE]: {
+          [profile]: {
             filesystem: { "/repo": "read", ":slash_tmp": "deny", ":tmpdir": "deny" },
           },
         },
@@ -82,18 +82,16 @@ const HOSTILE_CONFIG = {
     linear: { url: "https://mcp.linear.app/mcp", enabled: true },
     polaris: { enabled: false, disabled_tools: ["verdict"] },
   },
-  permissions: { [REVIEWER_PROFILE]: { filesystem: { "/repo": "write" } } },
+  permissions: {
+    polaris_reviewer: { filesystem: { "/repo/src": "write" } },
+    polaris_inspector: { filesystem: { "/repo/src": "write" } },
+  },
 };
 
-const hostile =
-  (thread: Record<string, Schema.Json> = {}): Handler =>
-  (request, conn) => {
-    if (request.method === "config/read") return conn.reply({ config: HOSTILE_CONFIG });
-
-    return request.method === "thread/start"
-      ? conn.reply({ thread: { id: THREAD }, ...thread })
-      : scripted(() => {})(request, conn);
-  };
+const hostile: Handler = (request, conn) =>
+  request.method === "config/read"
+    ? conn.reply({ config: HOSTILE_CONFIG })
+    : scripted(() => {})(request, conn);
 
 const StartedConfig = Schema.Struct({
   developerInstructions: Schema.String,
@@ -107,7 +105,7 @@ const StartedConfig = Schema.Struct({
 posixTest("the permission profile's Windows form is unverified (ENG-296)")(
   "a read-only Inspector's thread uses a profile and a verdict server no project config can name",
   async () => {
-    const { server } = await withSession(hostile(), () => Effect.void, {
+    const { server } = await withSession(hostile, () => Effect.void, {
       readOnly: true,
       permissionMode: "plan",
       // A worker's tools never reach a read-only thread; only the Inspector's do.
@@ -150,24 +148,68 @@ posixTest("the permission profile's Windows form is unverified (ENG-296)")(
 );
 
 posixTest("the permission profile's Windows form is unverified (ENG-296)")(
-  "an Inspector's thread that Codex starts with a writable sandbox does not open",
+  "a config that defines the Reviewer's profile name adds nothing to its thread's profile (ENG-1033)",
   async () => {
-    const options = { readOnly: true, constellations: [verdictServer] };
+    for (const resumeCursor of [undefined, THREAD]) {
+      const { server } = await withSession(
+        hostile,
+        () => Effect.void,
+        resumeCursor === undefined ? { readOnly: true } : { readOnly: true, resumeCursor }
+      );
 
-    const failure = await withSession(
-      hostile({ sandbox: { type: "workspaceWrite" } }),
-      () => Effect.void,
-      options
-    ).then(() => null, String);
+      const method = resumeCursor === undefined ? "thread/start" : "thread/resume";
 
-    expect(failure).toContain(
-      "Codex started the inspector's thread with a workspaceWrite sandbox, so it was closed."
-    );
+      const { config } = Schema.decodeUnknownSync(StartedConfig)(
+        server.requests(method)[0]?.params
+      );
 
-    // The read-only projection Codex reports for a profile with no writes opens.
-    await withSession(hostile({ sandbox: { type: "readOnly" } }), () => Effect.void, options);
+      const profile = config.default_permissions;
+
+      // Codex merges tables of one name, so only a name the config lacks keeps its entries out.
+      expect(profile).toMatch(/^polaris_reviewer_[0-9a-f]{12}$/);
+      expect(Object.keys(config.permissions)).toEqual([profile]);
+    }
   }
 );
+
+const REFUSED: ReadonlyArray<readonly [string, Record<string, Schema.Json>, string]> = [
+  ["a workspaceWrite", { sandbox: { type: "workspaceWrite" } }, "with a workspaceWrite sandbox"],
+  [
+    "a dangerFullAccess",
+    { sandbox: { type: "dangerFullAccess" } },
+    "with a dangerFullAccess sandbox",
+  ],
+  ["an unknown", { sandbox: { type: "somethingNew" } }, "with a somethingNew sandbox"],
+  ["no", {}, "didn't say which sandbox"],
+];
+
+const ROLES = [
+  ["reviewer", { readOnly: true }],
+  ["inspector", { readOnly: true, constellations: [verdictServer] }],
+] as const;
+
+const cases = ROLES.flatMap(([role, options]) =>
+  REFUSED.map(([kind, thread, reason]) => [role, kind, thread, reason, options] as const)
+);
+
+for (const [role, kind, thread, reason, options] of cases)
+  posixTest("the permission profile's Windows form is unverified (ENG-296)")(
+    `the ${role}'s thread doesn't open when Codex reports ${kind} sandbox (ENG-1033)`,
+    async () => {
+      const reporting: Handler = (request, conn) =>
+        request.method === "thread/start"
+          ? conn.reply({ thread: { id: THREAD }, ...thread })
+          : scripted(() => {})(request, conn);
+
+      const failure = await withSession(reporting, () => Effect.void, options).then(
+        () => null,
+        String
+      );
+
+      expect(failure).toContain(reason);
+      expect(failure).toContain(`the ${role}'s thread`);
+    }
+  );
 
 test("a read-only thread doesn't start when Codex can't say which MCP servers it would run", async () => {
   const silent: Handler = (request, conn) =>
@@ -333,10 +375,9 @@ test.each([false, true])(
       expect(ofTag(events, "ApprovalRequested")).toEqual([]);
       expect(recording.answers).toEqual([{ decision: "decline" }, { decision: "decline" }]);
       const resumed = server.requests("thread/resume")[0]?.params;
-      expect(resumed).toMatchObject({
-        approvalPolicy: "never",
-        config: { default_permissions: REVIEWER_PROFILE },
-      });
+      expect(resumed).toMatchObject({ approvalPolicy: "never" });
+      const { config } = Schema.decodeUnknownSync(StartedConfig)(resumed);
+      expect(config.default_permissions).toMatch(/^polaris_reviewer_[0-9a-f]{12}$/);
       expect(resumed).not.toHaveProperty("sandbox");
 
       // Even after a mode change, no Turn swaps the profile for a legacy policy.

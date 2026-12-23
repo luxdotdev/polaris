@@ -201,6 +201,9 @@ export const sessionWith =
 /** What codex-cli 0.162.1's app-server answers `initialize` with. */
 export const FAKE_USER_AGENT = "polaris/0.162.1 (Mac OS 27.0.0; arm64) ghostty/1.3.1 (polaris; 0)";
 
+/** What codex-cli 0.177.1 reports for a thread that writes nothing, a profile's included. */
+export const READ_ONLY_SANDBOX = { type: "readOnly", networkAccess: false };
+
 /** What `config/read` answers: one MCP server and one plugin the user has set up. */
 export const FAKE_EFFECTIVE_CONFIG = {
   model: "gpt-5",
@@ -218,9 +221,12 @@ export const scripted =
       case "initialize":
         return conn.reply({ userAgent, codexHome: "/home/user/.codex" });
       case "thread/start":
-        return conn.reply({ thread: { id: THREAD } });
+        return conn.reply({ thread: { id: THREAD }, sandbox: READ_ONLY_SANDBOX });
       case "thread/resume":
-        return conn.reply({ thread: { id: decodeThreadId(request.params).threadId } });
+        return conn.reply({
+          thread: { id: decodeThreadId(request.params).threadId },
+          sandbox: READ_ONLY_SANDBOX,
+        });
       case "thread/unsubscribe":
         return conn.reply({ status: "unsubscribed" });
       case "config/read":
