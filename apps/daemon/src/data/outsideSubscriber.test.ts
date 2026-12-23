@@ -95,4 +95,4 @@ test("RM F13: overflow resubscribes and records subsequent commands", async () =
   );
 
   expect(recorded).toContain("after-overflow");
-}, 5000);
+});

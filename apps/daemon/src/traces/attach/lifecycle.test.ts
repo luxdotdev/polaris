@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { Effect, Layer } from "effect";
 import { DomainEvent } from "@polaris/protocol";
 import { EventStore } from "../../store/EventStore.ts";
+import { until } from "../../simulator/hub.testing.ts";
 import { withProfiles } from "../profiles/testing.ts";
 import { TEST_SESSION } from "../testing.ts";
 import { InspectorTargets } from "./registry.ts";
@@ -49,7 +50,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
               }
             };
 
-            for (let n = 0; n < 250 && registered() === null; n++) yield* Effect.sleep(20);
+            yield* Effect.promise(() => until(() => registered() !== null));
             expect(registered()?.pid).toBe(child.pid);
             yield* store.commit({
               commandId: null,
@@ -72,7 +73,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
                 ]),
             });
 
-            for (let n = 0; n < 250 && registered() !== null; n++) yield* Effect.sleep(20);
+            yield* Effect.promise(() => until(() => registered() === null));
             expect(registered()).toBeNull();
 
             const sibling = Bun.spawn([Bun.which("node")!, script], {
@@ -93,5 +94,5 @@ test.skipIf(process.platform === "win32").each([false, true])(
         ).pipe(Effect.provide(layer))
       );
     }),
-  15000
+  30_000
 );

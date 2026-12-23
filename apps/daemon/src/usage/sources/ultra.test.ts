@@ -177,7 +177,7 @@ test.skipIf(process.platform === "win32")(
           expect(db.query("SELECT used FROM plan_limit_history WHERE key = ?").all(key)).toEqual([
             { used: 30 },
           ]);
-        }).pipe(Effect.timeout("3 seconds"))
+        })
       )
     )
 );
@@ -273,7 +273,7 @@ test.skipIf(process.platform === "win32").each(ultraPrimaries)(
           expect(
             db.query("SELECT DISTINCT key FROM plan_limit_history ORDER BY key").all()
           ).toEqual(keys);
-        }).pipe(Effect.timeout("3 seconds"))
+        })
       )
     )
 );

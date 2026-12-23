@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApprovalDecision, DataSource, type RequestId } from "@polaris/protocol";
-import { Effect, Fiber, Predicate, type Scope } from "effect";
+import { Effect, Fiber, Layer, Predicate, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals } from "./approvals.ts";
 import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
@@ -23,8 +24,11 @@ const remote = new DataSource({
   reachable: true,
 });
 
+/** On a test clock: no approval wait runs out because the machine was slow. */
 const run = <A, E>(program: Effect.Effect<A, E, DataApprovals | EventStore | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(approvalLayer())));
+  Effect.runPromise(
+    Effect.scoped(program).pipe(Effect.provide(Layer.merge(approvalLayer(), TestClock.layer())))
+  );
 
 const request = Effect.gen(function* () {
   const approvals = yield* DataApprovals;
