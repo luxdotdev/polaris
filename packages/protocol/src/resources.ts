@@ -25,9 +25,27 @@ export class HostResourcesSnapshot extends Schema.Class<HostResourcesSnapshot>(
     /** While load holds the cap back (ENG-1258): the slots granted now, under `cap`. */
     effective: Schema.optional(positive),
     /** While held back: the one-minute load average and the cores it is measured against. */
-    load: Schema.optional(Schema.Struct({ average: Schema.Number, cores: positive })),
+    load: Schema.optional(
+      Schema.Struct({
+        average: Schema.Number,
+        cores: positive,
+        /** The load average under which the cap is restored; absent from an older Daemon. */
+        restoreBelow: Schema.optional(Schema.Number),
+      })
+    ),
   }),
 }) {}
+
+/**
+ * How many waiting workers, first in line, only load keeps from a slot: the slots free under the
+ * configured cap while a smaller `effective` one is in force. The rest wait for a slot either way.
+ */
+export const loadHeldWaiters = (workerCap: {
+  readonly cap: number;
+  readonly working: number;
+  readonly effective?: number | undefined;
+}): number =>
+  workerCap.effective === undefined ? 0 : Math.max(0, workerCap.cap - workerCap.working);
 
 const mutation = { success: HostResourcesSnapshot, error: ResourceError };
 

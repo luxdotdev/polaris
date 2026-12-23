@@ -6,7 +6,7 @@ import type { SessionId } from "@polaris/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { useApp, useConnection, useShellActions } from "../../shell/hooks.ts";
 import { useNow } from "../../shell/useNow.ts";
-import { receiptFrom, workerFactsFrom } from "./liveFacts.ts";
+import { type LoadHeld, NONE_HELD, receiptFrom, workerFactsFrom } from "./liveFacts.ts";
 import { type AppState, hostKeyOf } from "../../store/store.ts";
 import {
   type AttemptData,
@@ -275,7 +275,10 @@ const useSetups = (constellationId: string | null, leadHostId: string | null) =>
 };
 
 /** The rail's facts for one Constellation: worker liveness, receipts, the Lead's own context. */
-export const useFacts = (record: ConstellationRecord | null): Facts => {
+export const useFacts = (
+  record: ConstellationRecord | null,
+  loadHeld: LoadHeld = NONE_HELD
+): Facts => {
   const { store } = useConnection();
   const signals = useSignals();
   const now = useNow();
@@ -291,11 +294,11 @@ export const useFacts = (record: ConstellationRecord | null): Facts => {
       const observed = new Map(projections.map((p) => [p.latestAttemptId, p.liveness]));
 
       for (const a of latest.values())
-        map.set(a.id, workerFactsFrom(state, c, a, signals, observed.get(a.id) ?? null));
+        map.set(a.id, workerFactsFrom(state, c, a, signals, observed.get(a.id) ?? null, loadHeld));
 
       return map;
     },
-    [c, projections, signals]
+    [c, projections, signals, loadHeld]
   );
 
   const workers = useStable(select, printFacts);

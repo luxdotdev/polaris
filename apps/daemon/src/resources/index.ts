@@ -35,7 +35,7 @@ import {
   WORKERS_RESOURCE,
 } from "./model.ts";
 import { canGrantResource } from "./decide.ts";
-import { capUnderLoad, hostLoad, LOAD_RECHECK_MS } from "./load.ts";
+import { capUnderLoad, hostLoad, LOAD_RECHECK_MS, restoreBelow } from "./load.ts";
 import { processIdentity, ProcessIdentityUnknown } from "./process.ts";
 
 import { HostResources } from "./service.ts";
@@ -111,7 +111,15 @@ export const resourcesLayer = Layer.effect(
       const next = capUnderLoad(cap, average, cores, shrunk);
 
       return next.shrunk
-        ? { cap, effective: next.cap, load: { average: Math.round(average * 10) / 10, cores } }
+        ? {
+            cap,
+            effective: next.cap,
+            load: {
+              average: Math.round(average * 10) / 10,
+              cores,
+              restoreBelow: restoreBelow(cores),
+            },
+          }
         : { cap };
     };
 

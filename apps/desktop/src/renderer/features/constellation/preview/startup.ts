@@ -1,6 +1,6 @@
 /**
  * ENG-264 on fixtures (`#constellation/startup`): B2 stalled on a held slot with its setup done,
- * B3 just granted its slot and starting, F1b queued for a slot.
+ * B3 just granted its slot and starting, F1b waiting on its Host's load.
  */
 import type { AgentSession } from "@polaris/protocol";
 import type { WorkerFacts } from "../model/index.ts";
@@ -15,7 +15,7 @@ const notStarted = { activeTurn: false, firstTurn: false, activity: null, subage
 export const STARTUP_SIGNALS = new Map<string, Partial<WorkerFacts>>([
   ["att-B2-1", { ...notStarted, slotHeldSince: ago(12) }],
   ["att-B3-1", { ...notStarted, slotHeldSince: ago(0.3) }],
-  ["att-F1b-1", { activity: { kind: "slot", host: null, since: ago(3) } }],
+  ["att-F1b-1", { activity: { kind: "slot", host: null, since: ago(3), underLoad: true } }],
 ]);
 
 const SET_UP = new Map([

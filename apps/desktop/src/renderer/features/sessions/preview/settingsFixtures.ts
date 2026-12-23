@@ -41,7 +41,7 @@ let snapshot: HostResourcesSnapshot = {
     working: 3,
     waiting: 1,
     effective: 3,
-    load: { average: 87, cores: 12 },
+    load: { average: 87, cores: 12, restoreBelow: 10.2 },
   },
 };
 
