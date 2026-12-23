@@ -508,6 +508,29 @@ const kept = (candidate: CleanupCandidate, reason: string): CleanupResult => ({
   reason,
 });
 
+/**
+ * What a failed removal left (ENG-1267): git drops its registration before it deletes files, so the
+ * worktree may be gone from git with files left on disk. Still registered, or moved, it is kept.
+ */
+const afterFailedRemoval = async (
+  candidate: CleanupCandidate,
+  path: string,
+  failure: string
+): Promise<CleanupResult> => {
+  const { repoPath, branch } = candidate.prepared;
+
+  if ((await listWorktrees(repoPath)).some((w) => w.path === path || w.branch === branch))
+    return kept(candidate, failure);
+
+  return {
+    ...kept(candidate, failure),
+    removed: true,
+    reason: existsSync(path)
+      ? `Git no longer lists it, but files are left there; delete the directory. ${failure}`
+      : null,
+  };
+};
+
 /** One candidate: inspect, re-read who is in it, re-check git, then remove (ENG-1250). */
 const cleanOne = Effect.fnUntraced(function* (
   graph: Constellation,
@@ -550,16 +573,22 @@ const cleanOne = Effect.fnUntraced(function* (
       aliases: [candidate.prepared.worktree, candidate.attempt.worktree],
     })
   ).pipe(
-    Effect.tap(() => onRemoved?.(candidate) ?? Effect.void),
-    Effect.uninterruptible,
     Effect.as<CleanupResult>({
       taskId: candidate.attempt.taskId,
       worktree: candidate.prepared.worktree,
       removed: true,
       reason: null,
     }),
-    Effect.catchTag("ConstellationTransferError", (error) =>
-      Effect.succeed(kept(candidate, `The removal failed: ${error.message}`))
-    )
+    Effect.catchTag("ConstellationTransferError", (error) => {
+      const failure = `The removal failed: ${error.message}`;
+
+      return gitOperation(() => afterFailedRemoval(candidate, first.entry.path, failure)).pipe(
+        Effect.orElseSucceed(() => kept(candidate, failure))
+      );
+    }),
+    Effect.tap((result) =>
+      result.removed ? (onRemoved?.(candidate) ?? Effect.void) : Effect.void
+    ),
+    Effect.uninterruptible
   );
 });

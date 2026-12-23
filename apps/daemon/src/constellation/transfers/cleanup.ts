@@ -117,7 +117,7 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
   if (Option.isSome(reports)) yield* reports.value.record(graph.id, sequence, results);
 
   for (const result of results)
-    if (!result.removed && result.reason?.startsWith("The removal failed") === true)
+    if (result.reason?.includes("The removal failed") === true)
       yield* Effect.logWarning(`Worktree cleanup: ${result.worktree}: ${result.reason}`);
 
   return results;

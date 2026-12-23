@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Attempt,
@@ -15,11 +15,12 @@ import { CID, draft, HOST, planned, task } from "../../engine/constellation.test
 import { HEAVY_GIT_MS } from "../../git/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { posixTest } from "../../platform/testing.ts";
 import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
-import { TransferStorage } from "../transfers/storage.ts";
+import { decodePlacement, TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { leadWorktreePath } from "../leadCheckout.ts";
-import { CleanupReports } from "./reports.ts";
+import { CleanupReports, cleanupText } from "./reports.ts";
 import { branchExists, git, initRepo, place, prepared, workerTree } from "./repo.testing.ts";
 
 let dir = "";
@@ -231,3 +232,41 @@ test.each([
   expect(results).toEqual([]);
   expect(existsSync(a.path)).toBe(true);
 });
+
+posixTest("a read-only directory doesn't stop git deleting its files there")(
+  "a removal that fails after git unregistered the worktree is reported as partly removed (ENG-1267)",
+  async () => {
+    const path = join(dir, "trees", "A");
+    const branch = "polaris/A";
+    git(lead, "worktree", "add", "-q", "-b", branch, path, "main");
+    const stuck = join(path, "stuck");
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, "file.txt"), "merged");
+    git(path, "add", ".");
+    git(path, "commit", "-q", "-m", "stuck");
+    git(lead, "merge", "-q", "--no-edit", branch);
+    chmodSync(stuck, 0o555);
+
+    try {
+      const { results, placement } = await run(
+        Effect.gen(function* () {
+          yield* place(CID, prepared(repo, path, branch), "A");
+          const graph = graphOf("final", [{ id: "A", path, branch }]);
+          const results = yield* cleanupConstellationWorktrees(graph, lead, HOST);
+          const stored = yield* (yield* TransferStorage).get("placements", "A");
+
+          return { results, placement: decodePlacement(stored!) };
+        })
+      );
+
+      expect(git(repo, "worktree", "list")).not.toContain(path);
+      expect(existsSync(join(stuck, "file.txt"))).toBe(true);
+      expect(results).toHaveLength(1);
+      expect(results[0]?.removed).toBe(true);
+      expect(cleanupText(results)).toContain(`- partly removed A ${JSON.stringify(path)}: "Git `);
+      expect(placement.removed).toBe(true);
+    } finally {
+      chmodSync(stuck, 0o755);
+    }
+  }
+);
