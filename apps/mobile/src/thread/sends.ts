@@ -116,14 +116,29 @@ export const openOutbox = (newId: () => CommandId = newCommandId) => {
     return moved;
   };
 
-  const add = (fields: Omit<SendRecord, "id">, away: boolean): SendRecord => {
+  const put = (fields: Omit<SendRecord, "id">, ...events: ReadonlyArray<SendEvent>): SendRecord => {
     counter += 1;
     const record = { ...fields, text: fields.text.trim(), id: `send-${counter}` };
     records = [...records, record];
-    step(record.id, { type: "send", baseline: turnCount, away, commandId: newId() });
+
+    for (const event of events) step(record.id, event);
 
     return record;
   };
+
+  const add = (fields: Omit<SendRecord, "id">, away: boolean): SendRecord =>
+    put(fields, { type: "send", baseline: turnCount, away, commandId: newId() });
+
+  /** A new session's first Turn, sent before this thread opened and its answer lost (`Handoff`). */
+  const addLost = (
+    fields: Omit<SendRecord, "id">,
+    sent: { readonly commandId: CommandId; readonly error: string }
+  ): SendRecord =>
+    put(
+      fields,
+      { type: "send", baseline: 0, away: false, commandId: sent.commandId },
+      { type: "lost", error: sent.error }
+    );
 
   /** The session's Turn count and the Turns the thread holds changed. */
   const turns = (count: number, held: ReadonlyArray<ShownTurn>) => {
@@ -177,7 +192,7 @@ export const openOutbox = (newId: () => CommandId = newCommandId) => {
   /** The id its next dispatch goes under: a send the Host may hold keeps the one it went under. */
   const commandIdOf = (id: string) => machines.get(id).context.commandId;
 
-  return { add, step, turns, connection, again, view, pending, baselineOf, commandIdOf };
+  return { add, addLost, step, turns, connection, again, view, pending, baselineOf, commandIdOf };
 };
 
 export type Outbox = ReturnType<typeof openOutbox>;

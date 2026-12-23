@@ -102,6 +102,13 @@ export const Capability = Schema.Literals([
   "user-access.enrolment",
   /** `relayRoute.setUrl`: store the relay, or go back to Polaris Cloud's, without turning it on (ENG-948). */
   "linked-devices.relay-url",
+  /**
+   * A Linked Device may send `ForkSession` (ENG-546). Released Daemons with `session.fork` but not
+   * this refuse it, so a phone offers a fork only with both.
+   */
+  "linked-devices.fork",
+  /** A Linked Device may send `StopSubagent` (ENG-1427); as above, beside `session.stop-subagent`. */
+  "linked-devices.stop-subagent",
   /** A Client announces it when it decodes the `LinkedDevice` Actor; others read it as `Client`. */
   "actor.linked-device",
   /**

@@ -15,7 +15,7 @@ import type { MenuAction } from "../menus/model.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import {
-  stopPending,
+  isStopping,
   type StopTarget,
   StopView,
   stopViewOf,
@@ -25,6 +25,9 @@ import { subagentRowStyles } from "./subagentRowStyles.ts";
 import type { SubagentLine } from "./subagents.ts";
 
 const useStyles = themedStyles(subagentRowStyles);
+
+/** Why Stop waits after a reconnect, as the Desktop App says it. */
+const CATCHING_UP = "Catching up on its transcript…";
 
 /** Lines of the report shown before it is opened. */
 const REPORT_LINES = 3;
@@ -46,6 +49,8 @@ interface Parent {
   readonly sessionId: string;
   readonly harness: HarnessKind;
   readonly stopsSubagents: boolean;
+  /** Its feed has caught up on the live connection: the row is current. */
+  readonly caughtUp: boolean;
 }
 
 interface ActionsProps {
@@ -109,7 +114,7 @@ export const SubagentActions = ({
     child: session,
   };
 
-  const pending = useSyncExternalStore(subscribeStops, () => stopPending(target));
+  const stopping = useSyncExternalStore(subscribeStops, () => isStopping(target));
 
   const listed = useSyncExternalStore(subscribeStopsSubagents, () =>
     stopsSubagentsFor(hostId, parent.harness)
@@ -121,7 +126,8 @@ export const SubagentActions = ({
     harnessStops: parent.stopsSubagents && listed,
     teammate,
     away,
-    pending,
+    caughtUp: parent.caughtUp,
+    stopping,
   });
 
   const opens = session !== null && !teammate;
@@ -141,7 +147,9 @@ export const SubagentActions = ({
       {StopView.$is("None")(stop) ? null : (
         <Action
           label={StopView.$is("Stopping")(stop) ? "Stopping…" : "Stop"}
-          spoken={`Stop ${name}`}
+          spoken={
+            StopView.$is("CatchingUp")(stop) ? `Stop ${name}: ${CATCHING_UP}` : `Stop ${name}`
+          }
           disabled={!StopView.$is("Ready")(stop)}
           onPress={() => onAction({ kind: "stop-subagent", ...target })}
         />

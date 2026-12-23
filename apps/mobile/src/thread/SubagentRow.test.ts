@@ -64,6 +64,7 @@ interface Props {
   readonly onPress?: () => void;
   readonly disabled?: boolean;
   readonly label?: string;
+  readonly spoken?: string;
   readonly accessibilityRole?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
 }
@@ -156,7 +157,7 @@ const working = (session: SessionId | null) =>
 const actionsOf = (
   subagent: SubagentLine,
   hostId: string,
-  fields: { readonly away?: boolean; readonly teammate?: boolean } = {}
+  fields: { readonly away?: boolean; readonly teammate?: boolean; readonly caughtUp?: boolean } = {}
 ) => {
   const asked: Array<MenuAction> = [];
 
@@ -165,7 +166,12 @@ const actionsOf = (
       SubagentActions({
         line: subagent,
         hostId,
-        parent: { sessionId: "s1", harness: "claude", stopsSubagents: true },
+        parent: {
+          sessionId: "s1",
+          harness: "claude",
+          stopsSubagents: true,
+          caughtUp: fields.caughtUp ?? true,
+        },
         teammate: fields.teammate ?? false,
         away: fields.away ?? false,
         onAction: (action) => void asked.push(action),
@@ -178,6 +184,7 @@ const actionsOf = (
 
   return {
     asked,
+    spoken: () => buttons().map((b) => b.spoken),
     labels: () => buttons().map((b) => (b.disabled === true ? `${b.label} (off)` : b.label)),
     press: (label: string) =>
       buttons()
@@ -212,6 +219,13 @@ describe("Open and Stop on a Subagent", () => {
     expect(row.labels()).toEqual([]);
     rememberStopsSubagents("h-harness", "claude", true);
     expect(row.labels()).toEqual(["Stop"]);
+  });
+
+  test("just after a reconnect Stop waits for the thread to catch up, and says so", () => {
+    const row = actionsOf(working(CHILD), "h1", { caughtUp: false });
+
+    expect(row.labels()).toEqual(["Open", "Stop (off)"]);
+    expect(row.spoken()[1]).toBe("Stop neon: Catching up on its transcript…");
   });
 
   test("finished it only opens; away Stop is off; a Teammate gets neither", () => {

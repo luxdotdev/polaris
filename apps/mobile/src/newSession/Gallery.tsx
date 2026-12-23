@@ -117,7 +117,7 @@ const STUDIO: SheetHost = {
     forkable("icons", "Redraw the widget icons at 2x", "codex", 6),
     forkable("notes", "", "claude", 30),
   ],
-  capabilities: ["session.plan-mode", "session.fork"],
+  capabilities: ["session.plan-mode", "session.fork", "linked-devices.fork"],
 };
 
 const RPI: SheetHost = {

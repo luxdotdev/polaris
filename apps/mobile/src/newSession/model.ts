@@ -8,6 +8,7 @@ import {
   type AttachmentId,
   type Capability,
   Command,
+  CommandRejected,
   type ConnectionState,
   type HarnessKind,
   ModelId,
@@ -41,7 +42,7 @@ export interface SheetHost {
   readonly homeDir: string | null;
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly sessions: ReadonlyArray<SessionUse>;
-  /** Its sessions for "Fork a turn"; null where this phone can't fork (no `session.fork`). */
+  /** Its sessions for "Fork a turn"; null where this phone can't fork (`forkOffer`). */
   readonly forkable: ReadonlyArray<ForkableSession> | null;
   readonly capabilities: ReadonlyArray<Capability>;
 }
@@ -380,7 +381,10 @@ export const startCommand = (choices: StartChoices): Command => {
 
 /** A caught failure's words for one caption line. */
 export const failureText = (failure: NonNullable<unknown> | null | undefined): string => {
-  if (failure instanceof Error) return failure.message;
+  // The Host's own words: the error's `message` is empty.
+  if (failure instanceof CommandRejected) return failure.reason;
+
+  if (failure instanceof Error) return failure.message || "the host refused it";
 
   return Predicate.isString(failure) ? failure : "Couldn't start the session";
 };

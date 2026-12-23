@@ -36,6 +36,7 @@ import { applySessionItem, type SessionFold, summaryHead, withOlder } from "./fo
 import { type OutgoingSteer, outgoingSteer, settleSteers } from "./outbox.ts";
 import { requestKey, type RequestTarget } from "./requests.ts";
 import { newestEndedOnScreen } from "./rows.ts";
+import { Handoff } from "./handoff.ts";
 import { openOutbox, type OutgoingSend } from "./sends.ts";
 import { secretValue } from "./secret.ts";
 import { newCommandId, ThreadFailure, type ThreadSource } from "./source.ts";
@@ -46,6 +47,8 @@ import { approvalCommand } from "../home/model/respond.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
+  /** The connection epoch the fold has caught up on; behind the live one it may be stale. */
+  readonly syncedEpoch: number | null;
   /** Why the session's feed ended, as the user reads it. */
   readonly failure: string | null;
   readonly findings: ReadonlyArray<RiskFinding>;
@@ -93,6 +96,8 @@ export interface ThreadController {
   readonly editSteer: (id: string) => ReadonlyArray<Attachment>;
   /** Sends a failed Turn again; a retry of one whose answer was lost reuses its command id. */
   readonly sendAgain: (id: string) => void;
+  /** Shows what New session left this thread: a prompt whose answer was lost, or why one was refused. */
+  readonly receive: (handoff: Handoff) => void;
   readonly interrupt: () => Promise<void>;
   /** Answers a pending request; a second tap while the first is on its way does nothing. */
   readonly respond: (request: RequestTarget, decision: ApprovalDecision) => Promise<void>;
@@ -113,6 +118,7 @@ export interface ThreadController {
 
 const initial: ThreadState = {
   fold: null,
+  syncedEpoch: null,
   failure: null,
   findings: [],
   text: "",
@@ -340,7 +346,13 @@ export const openThread = (
         fold.session.turnCount,
         fold.turns.map((entry) => entry.turn)
       );
-      set({ fold, steers: settleSteers(state.steers, fold.turns), sends: outbox.view() });
+      const syncedEpoch = fold.synchronized ? source.syncedEpoch() : null;
+      set({
+        fold,
+        syncedEpoch,
+        steers: settleSteers(state.steers, fold.turns),
+        sends: outbox.view(),
+      });
       followFindings(fold);
       sendFollowUp(fold);
     })
@@ -451,6 +463,17 @@ export const openThread = (
     set({ sends: outbox.view() });
     void dispatchSend(again);
   };
+
+  const receive = Handoff.$match({
+    LostSend: ({ commandId, text, attachments, command }) => {
+      outbox.addLost(
+        { text, attachments, command },
+        { commandId, error: droppedSend(options.hostName) }
+      );
+      set({ sends: outbox.view() });
+    },
+    Notice: ({ text }) => set({ error: text }),
+  });
 
   const editSteer = (id: string) => {
     const held = state.steers.find((entry) => entry.id === id);
@@ -619,6 +642,7 @@ export const openThread = (
     queue,
     editSteer,
     sendAgain,
+    receive,
     interrupt,
     respond,
     provideSecret,

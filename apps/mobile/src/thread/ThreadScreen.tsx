@@ -31,6 +31,7 @@ import { useAttachments } from "../composer/useAttachments.ts";
 import { steersAttachmentsFor } from "../composer/modelNames.ts";
 import { sheetContextOf } from "../composer/useModelSheet.ts";
 import { useVoiceInput } from "../composer/useVoiceInput.ts";
+import { forkOffer, mayStopSubagents } from "../runtime/deviceMay.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
 import { useThreadAside } from "../aside/index.ts";
@@ -39,7 +40,7 @@ import { useUnfoldWatch } from "./useUnfoldWatch.ts";
 import { type ComposerMode, composerMode } from "./composer.ts";
 import { Composer, Suggestions } from "./Composer.tsx";
 import { openThread, type ThreadController } from "./controller.ts";
-import { latestSecretOutcome } from "./fold.ts";
+import { latestSecretOutcome, type SessionFold } from "./fold.ts";
 import { hostThreadSource } from "./hostSource.ts";
 import { useMenuActions } from "../menus/index.ts";
 import { type MobileColours, themedStyles, useReducedMotion } from "../theme/index.ts";
@@ -64,6 +65,7 @@ import {
   threadRows,
   type ThreadRow,
 } from "./rows.ts";
+import { useSettledStops } from "./subagentStop.ts";
 import { offeredReply } from "./suggestedReply.ts";
 import {
   canReview,
@@ -110,6 +112,8 @@ interface HeldThread {
   readonly controller: ThreadController | null;
   /** False while the Host reconnects; the controller and its transcript stay. */
   readonly live: boolean;
+  /** The live connection's epoch; null while the Host reconnects. */
+  readonly epoch: number | null;
   /** When the Host was last live, in the phone's time ("11:42"); null while it is. */
   readonly lostAt: string | null;
 }
@@ -173,8 +177,10 @@ const useController = (connection: HostConnection | null, sessionId: SessionId):
 
   const lostAt = useLostAt(live !== null);
 
-  return { controller, live: live !== null, lostAt };
+  return { controller, live: live !== null, epoch, lostAt };
 };
+
+const NO_SUBAGENTS: SessionFold["subagents"] = [];
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 50, minimumViewTime: 250 };
 
@@ -200,7 +206,7 @@ export const ThreadScreen = ({
   const navigation = useNavigation();
   const styles = useStyles();
   const onMenuAction = useMenuActions();
-  const { controller, live, lostAt } = useController(connection, sessionId);
+  const { controller, live, epoch, lostAt } = useController(connection, sessionId);
   const state = useThreadState(controller);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const visible = useRef<ReadonlyArray<string>>([]);
@@ -317,15 +323,28 @@ export const ThreadScreen = ({
   const harness = fold?.session.harness ?? null;
   const planet = fold?.session.celestial ?? null;
   const capabilities = connection?.status().capabilities ?? [];
-  const forks = capabilities.includes("session.fork");
-  const stopsSubagents = capabilities.includes("session.stop-subagent");
+  const forks = forkOffer(capabilities);
+  const stopsSubagents = mayStopSubagents(capabilities);
+
+  const syncedEpoch = state?.syncedEpoch ?? null;
+  const caughtUp = epoch !== null && syncedEpoch === epoch;
+
+  useSettledStops({ hostId, sessionId }, fold?.subagents ?? NO_SUBAGENTS, syncedEpoch);
 
   const rowSession = useMemo(
     (): RowSession | undefined =>
       harness === null
         ? undefined
-        : { hostId, sessionId, body: sessionCelestial(planet), harness, forks, stopsSubagents },
-    [hostId, sessionId, planet, harness, forks, stopsSubagents]
+        : {
+            hostId,
+            sessionId,
+            body: sessionCelestial(planet),
+            harness,
+            forks,
+            stopsSubagents,
+            caughtUp,
+          },
+    [hostId, sessionId, planet, harness, forks, stopsSubagents, caughtUp]
   );
 
   const toggle = useCallback(

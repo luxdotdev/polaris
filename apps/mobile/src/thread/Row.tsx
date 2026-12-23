@@ -12,6 +12,7 @@ import { Celestial } from "../celestial";
 import { Markdown } from "../markdown/index.ts";
 import { type BubbleState, BubbleFootnote, useBubbleTreatment } from "../states/thread.tsx";
 import { commentMenu, LongPressMenu, type MenuAction, turnMenu } from "../menus/index.ts";
+import type { ForkOffer } from "../runtime/deviceMay.ts";
 import { promptMessage } from "../shared/commands.ts";
 import {
   CarriedCards,
@@ -112,10 +113,12 @@ export interface RowSession {
   readonly sessionId: string;
   readonly body: CelestialBody;
   readonly harness: HarnessKind;
-  /** The Host forks sessions (`session.fork`): the Turn menu offers Fork from here. */
-  readonly forks: boolean;
-  /** The Host stops one Subagent (`session.stop-subagent`), where its Harness can. */
+  /** Whether the Turn menu's Fork from here works from this phone. */
+  readonly forks: ForkOffer;
+  /** The Host stops one Subagent for this phone (`mayStopSubagents`), where its Harness can. */
   readonly stopsSubagents: boolean;
+  /** The thread has caught up on the live connection, so a Subagent's row is current. */
+  readonly caughtUp: boolean;
 }
 
 const StepMark = ({

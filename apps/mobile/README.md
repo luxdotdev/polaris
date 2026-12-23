@@ -109,11 +109,13 @@ Harness and that Harness's last Model, the Models' shortlist, in place unless Ne
 branch from the prompt and the session's id). The workspace sheet (MX-AQ) lists recent workspaces,
 then workspaces by Host with Connection State and round trip, then New worktree; the model chip opens
 the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR).
-Fork a turn (ENG-1668, where the Host announces `session.fork`) puts a Session and a Turn row under
+Fork a turn (ENG-1668, where the Host announces `session.fork`
+and `linked-devices.fork`: released Daemons fork but refuse a Linked Device, `runtime/deviceMay.ts`) puts a Session and a Turn row under
 the cards, each opening a sheet: the workspace's sessions with a Turn, then that session's finished
 Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
 Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
-opens the fork with it in the composer (`sendFork.ts`). The fork keeps its session's permission mode
+opens the fork with it in the composer, and one whose answer was lost waits in the fork's thread to be sent
+again under the same command id (`sendFork.ts`, `thread/handoff.ts`). The fork keeps its session's permission mode
 and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`

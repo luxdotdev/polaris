@@ -1,6 +1,7 @@
 /** A new session's calls and Hosts over the app's HostConnections (src/runtime/hostConnection.ts). */
 import type { Workspace } from "@polaris/protocol";
 import { createSessionFeed } from "../review/followSession.ts";
+import { forkOffer } from "../runtime/deviceMay.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { tracedDispatch } from "../selfTraces/index.ts";
 import type { NewSessionApi } from "./api.ts";
@@ -68,7 +69,7 @@ export const newSessionApi = (hosts: ReadonlyArray<HostConnection>): NewSessionA
 export const sheetHost = (connection: HostConnection, feed: HostFeed | null): SheetHost => {
   const status = connection.status();
   // A Teammate's fork isn't offered, as in the Turn menu (ENG-546).
-  const forks = connection.teammate === null && status.capabilities.includes("session.fork");
+  const forks = connection.teammate === null && forkOffer(status.capabilities) === "here";
 
   return {
     hostId: connection.hostId,

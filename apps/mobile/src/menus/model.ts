@@ -16,6 +16,7 @@ import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
 import { approvalDetail } from "../home/model/lines.ts";
 import { type Reply, respondCommand } from "../home/model/respond.ts";
+import type { ForkOffer } from "../runtime/deviceMay.ts";
 import type { StopTarget } from "../thread/subagentStop.ts";
 import type { ForkFrom } from "./fork.ts";
 
@@ -318,12 +319,24 @@ export const commentMenu: Menu = [
   [{ ...item("comment", "Comment", { kind: "comment" }), symbol: "text.bubble" }],
 ];
 
+/** Fork from here; disabled, with why, where the Host refuses a Linked Device's fork. */
+const forkItem = (from: ForkFrom, offer: ForkOffer): MenuItem => {
+  const refused = offer === "desktop-only";
+
+  return {
+    ...item("fork", "Fork from here", { kind: "fork", ...from }),
+    subtitle: refused ? "From the desktop app for now" : null,
+    disabled: refused,
+    symbol: "arrow.triangle.branch",
+  };
+};
+
 /**
  * A finished Turn in the thread (MX-J): its receipt heads the menu, then Copy, and Fork where the
  * Host forks. A Teammate never gets Fork: the Host refuses it to every Share (`decideShareAccess`).
  */
 export const turnMenu = (
-  where: Omit<ForkFrom, "turnId"> & { readonly forks: boolean },
+  where: Omit<ForkFrom, "turnId"> & { readonly forks: ForkOffer },
   turn: { readonly turnId: string; readonly output: string },
   viewer: "owner" | "teammate" = "owner"
 ): Menu =>
@@ -332,19 +345,18 @@ export const turnMenu = (
       ...(turn.output === ""
         ? []
         : [{ ...item("copy", "Copy", { kind: "copy", text: turn.output }), symbol: "doc.on.doc" }]),
-      ...(viewer === "teammate" || !where.forks
+      ...(viewer === "teammate" || where.forks === "none"
         ? []
         : [
-            {
-              ...item("fork", "Fork from here", {
-                kind: "fork",
+            forkItem(
+              {
                 hostId: where.hostId,
                 sessionId: where.sessionId,
                 harness: where.harness,
                 turnId: turn.turnId,
-              }),
-              symbol: "arrow.triangle.branch",
-            },
+              },
+              where.forks
+            ),
           ]),
     ],
   ].filter((group) => group.length > 0);

@@ -16,6 +16,7 @@ import {
   secretRequest,
   session,
 } from "../home/fixtures.testing.ts";
+import { forkOffer } from "../runtime/deviceMay.ts";
 import { forkTurnCommand } from "./fork.ts";
 import {
   commandOf,
@@ -271,7 +272,7 @@ describe("every menu", () => {
 });
 
 describe("a turn's menu (MX-J)", () => {
-  const where = { hostId: "mac", sessionId: "s1", harness: "codex", forks: true } as const;
+  const where = { hostId: "mac", sessionId: "s1", harness: "codex", forks: "here" } as const;
 
   test("copies the turn's output, and forks from it with a command a linked device may send", () => {
     const [items = []] = turnMenu(where, { turnId: "t-3", output: "Split the page." });
@@ -287,9 +288,18 @@ describe("a turn's menu (MX-J)", () => {
   });
 
   test("a Host that can't fork offers only Copy", () => {
-    const old = { ...where, forks: false };
+    const old = { ...where, forks: "none" } as const;
 
     expect(titles(turnMenu(old, { turnId: "t-3", output: "Split." }))).toEqual([["Copy"]]);
+  });
+
+  test("a Host that forks but refuses a linked device's shows Fork disabled, with why", () => {
+    const released = { ...where, forks: forkOffer(["session.fork"]) };
+    const [items = []] = turnMenu(released, { turnId: "t-3", output: "" });
+
+    expect(items.map(({ title, subtitle, disabled }) => [title, subtitle, disabled])).toEqual([
+      ["Fork from here", "From the desktop app for now", true],
+    ]);
   });
 
   test("a turn with nothing said offers no copy", () => {
