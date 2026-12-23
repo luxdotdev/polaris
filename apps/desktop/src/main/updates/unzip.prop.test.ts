@@ -67,19 +67,19 @@ const entryGen = gen
     gen.array(gen.constantFrom("a", "b", "c.asar", "é"), { minLength: 0, maxLength: 3 }),
     gen.array(gen.int({ min: 0, max: 255 }), { minLength: 0, maxLength: 40 }),
     gen.constantFrom(1, 700),
-    gen.constantFrom(true, false)
+    gen.constantFrom("stored", "deflated", "described")
   )
-  .map(([folders, bytes, times, deflate]) => ({
+  .map(([folders, bytes, times, form]) => ({
     folders,
     data: new Uint8Array(Array.from({ length: times }, () => bytes).flat()),
-    deflate,
+    deflate: form !== "stored",
+    described: form === "described",
   }));
 
 const zipGen = gen.array(entryGen, { minLength: 1, maxLength: 6 }).map((entries) =>
-  entries.map(({ folders, data, deflate }, i): ZipEntry => ({
+  entries.map(({ folders, ...entry }, i): ZipEntry => ({
     name: [...folders.map((folder) => `${folder}.d`), `file-${i}`].join("/"),
-    data,
-    deflate,
+    ...entry,
   }))
 );
 
@@ -169,6 +169,51 @@ test.each([
     nothingEscaped();
   }
 );
+
+const listed: ZipEntry = { name: "a", data: "x" };
+
+const bomb: ZipEntry = { name: "bomb", data: new Uint8Array(2 * LIMIT), deflate: true };
+
+const DIFFERS = "differs from its listing";
+
+const UNLISTED = "bytes it does not list";
+
+// Each of these passed the limit while ditto, which reads the entries' own headers, wrote more.
+test.each([
+  ["an entry it doesn't list, first", zipOf([{ ...bomb, unlisted: true }, listed]), UNLISTED],
+  ["an entry it doesn't list, last", zipOf([listed, { ...bomb, unlisted: true }]), UNLISTED],
+  ["an entry past the stated count", zipOf([listed, bomb], 1), UNLISTED],
+  [
+    "an entry inside another's packed bytes",
+    zipOf([{ ...listed, deflate: true, trailing: zipOf([bomb]) }]),
+    UNLISTED,
+  ],
+  ["another name", zipOf([{ ...listed, local: { name: "b" } }]), DIFFERS],
+  ["another method", zipOf([{ ...listed, local: { method: 8 } }]), DIFFERS],
+  ["another size", zipOf([{ ...listed, local: { size: 9 } }]), DIFFERS],
+  ["stored data with its size only after it", zipOf([{ ...listed, described: true }]), DIFFERS],
+] satisfies ReadonlyArray<[string, Uint8Array, string]>)(
+  "a zip that holds %s is refused",
+  async (_, zip, reason) => {
+    expect(await unpacked(zip)).toContain(reason);
+  }
+);
+
+test("sizes written after an entry's data must repeat the listed ones", async () => {
+  const zip = Buffer.from(zipOf([{ ...listed, deflate: true, described: true }]));
+  const size = zip.indexOf(Uint8Array.from([0x50, 0x4b, 7, 8])) + 12;
+
+  expect(await unpacked(zip)).toBeNull();
+  reset();
+  zip[size] = 9;
+  expect(await unpacked(zip)).toContain(DIFFERS);
+});
+
+test("a folder that holds data past its listed size is refused", async () => {
+  const folder: ZipEntry = { ...bomb, name: "a/", mode: FOLDER, states: 0 };
+
+  expect(await unpacked(zipOf([folder]))).toContain("more than it lists");
+});
 
 test("extended attributes ditto packed beside a file are left out; other dot files stay", async () => {
   const zip = zipOf([

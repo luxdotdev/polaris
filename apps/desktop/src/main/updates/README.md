@@ -39,7 +39,8 @@ launches show “Can't install here” before contacting the feed.
 
 Verification on macOS unpacks the zip with `unzip.ts` and requires one app that passes
 `codesign --verify --deep --strict` against the running app's designated
-requirement. A zip listing more than 2 GiB is refused before anything is written, and
+requirement. A zip whose entries differ from its listing, or that holds anything it doesn't
+list, is refused, since Squirrel's `ditto` would unpack that too. A zip listing more than 2 GiB is refused before anything is written, and
 an entry never writes past its listed size. The staged file is opened once: that
 descriptor is unpacked and served, and a write to it during the check is refused. On
 Windows the package's size and SHA-1 must equal the RELEASES entry, and its SHA-256 the
