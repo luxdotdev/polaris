@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { callWithLastError } from "./lastError.ts";
+import { callWithLastError } from "./win32.ts";
 
 /** A call that gives `results` in turn, leaving `errors` in turn for `GetLastError`. */
 const win32 = (results: Array<number>, errors: Array<number>) =>

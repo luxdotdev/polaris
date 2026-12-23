@@ -22,7 +22,7 @@ calls, so the NT status can't stand in for it. We don't know which runtime code 
   It returns its status, so there is nothing to lose. A repeated `ConnectNamedPipe` would not do:
   the first call's wait is already pending on the `OVERLAPPED`.
 - **Other calls whose error decides something go through `callWithLastError`**
-  (`apps/daemon/src/platform/lastError.ts`): a failure that reads 0 runs again. That is only right
+  (`apps/daemon/src/transport/windowsPipe/win32.ts`): a failure that reads 0 runs again. That is only right
   for calls that change nothing when they fail: opening or creating a pipe, creating a directory,
   listing one.
 - **An error that only ends up in a message is read as before.** A lost one says 0.

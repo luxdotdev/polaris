@@ -7,7 +7,7 @@
 import { dlopen, ptr, read } from "bun:ffi";
 import { renameSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { currentUserSid } from "../transport/windowsPipe/win32.ts";
+import { callWithLastError, currentUserSid } from "../transport/windowsPipe/win32.ts";
 import {
   environmentBlock,
   type Listener,
@@ -16,7 +16,6 @@ import {
   privateSddl,
   windowsCommandLine,
 } from "./windowsLayout.ts";
-import { callWithLastError } from "./lastError.ts";
 import { system32 } from "./processes.ts";
 
 /** A Win32 `HANDLE`, as Bun's FFI passes a `u64`. */

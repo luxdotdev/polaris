@@ -3,7 +3,7 @@ import { opendir } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
 import { getSystemErrorName } from "node:util";
 import { libcPathOf, type PlatformFacts } from "../../platform/detect.ts";
-import { callWithLastError } from "../../platform/lastError.ts";
+import { callWithLastError } from "../../transport/windowsPipe/win32.ts";
 
 export interface Child {
   readonly name: string;
