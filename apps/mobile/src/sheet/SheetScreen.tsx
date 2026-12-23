@@ -41,13 +41,7 @@ export const SheetScreen = () => {
   const left = useRef(false);
   const { probeRef, onLayout: onProbeLayout, overlap } = useKeyboardOverlap();
 
-  const {
-    scrollRef,
-    onLayout: onBodyLayout,
-    onScroll,
-    onTouchEnd,
-    onContentSizeChange,
-  } = useRevealFocused(overlap);
+  const { scrollRef, onLayout: onBodyLayout, onScroll, onFocus } = useRevealFocused(overlap);
 
   // The owner closed it, or opened it again under a newer screen: this one goes.
   useEffect(() => {
@@ -106,8 +100,7 @@ export const SheetScreen = () => {
         ref={scrollRef}
         onLayout={onBodyLayout}
         onScroll={onScroll}
-        onTouchEnd={onTouchEnd}
-        onContentSizeChange={onContentSizeChange}
+        onFocus={onFocus}
         scrollEventThrottle={16}
         // The padding above already shrinks the body: no keyboard inset on top of it.
         automaticallyAdjustKeyboardInsets={false}
