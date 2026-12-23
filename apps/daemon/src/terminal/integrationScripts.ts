@@ -159,6 +159,11 @@ _polaris_accept() {
       RBUFFER=${expand}RBUFFER:1}
     fi
   fi
+  # zsh-autosuggestions never wraps an underscore widget: its grey text would stay stale.
+  if (( ${expand}+widgets[autosuggest-fetch]} && ! ${expand}+_ZSH_AUTOSUGGEST_DISABLED} )); then
+    zle autosuggest-clear
+    zle autosuggest-fetch
+  fi
   return 0
 }
 _polaris_accept_bind() {
