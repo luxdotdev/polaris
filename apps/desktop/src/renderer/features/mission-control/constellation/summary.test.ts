@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { TaskId } from "@polaris/protocol";
 import { constellationOf, worker } from "../../constellation/preview/graph.ts";
-import { startedRecord } from "../../constellation/model/fold.ts";
+import { merged, startedRecord } from "../../constellation/model/fold.ts";
 import { fixtureRecord, fixtureSessions, LOOP_TASK } from "./fixture.ts";
 import {
   EMPTY_LEAD_SUMMARY,
@@ -16,10 +16,6 @@ import {
 import { countedTasks, railOf } from "./rail.ts";
 
 describe("the Lead summary on 120 Tasks", () => {
-  test("the fixture P, V and the final gate share is 120 Tasks", () => {
-    expect(fixtureRecord().constellation.tasks).toHaveLength(120);
-  });
-
   test.each([
     {
       name: "with the Host's sessions",
@@ -68,7 +64,22 @@ describe("the Lead summary on 120 Tasks", () => {
   });
 
   test("progress counts every Task and the pending question is the user's oldest", () => {
-    const summary = leadSummary(fixtureRecord(), fixtureSessions());
+    const record = fixtureRecord();
+    const [asked] = record.constellation.openQuestions ?? [];
+
+    if (asked === undefined) throw new Error("No open question in the fixture");
+
+    const later = merged(asked, {
+      question: merged(asked.question, { id: "q-later", text: "Keep the old tokens?" }),
+      askedAt: new Date().toISOString(),
+    });
+
+    const twoAsked = {
+      ...record,
+      constellation: merged(record.constellation, { openQuestions: [later, asked] }),
+    };
+
+    const summary = leadSummary(twoAsked, fixtureSessions());
 
     expect([summary.progress.accepted, summary.progress.total, summary.progress.needsYou]).toEqual([
       53, 116, 3,

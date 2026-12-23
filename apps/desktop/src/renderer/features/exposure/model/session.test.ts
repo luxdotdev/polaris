@@ -14,6 +14,7 @@ const entry = (id: string, workspaceId: WorkspaceId, updatedAt: string) =>
 const sessions = [
   entry("old", W, "2026-01-01T00:00:00Z"),
   entry("new", W, "2026-02-01T00:00:00Z"),
+  entry("older", W, "2025-12-01T00:00:00Z"),
   entry("elsewhere", OTHER, "2026-03-01T00:00:00Z"),
 ];
 

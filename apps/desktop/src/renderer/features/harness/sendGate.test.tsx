@@ -32,8 +32,8 @@ afterEach(() => {
   standInBridge(null);
   connectModelGate(null);
 
-  // Traces setup and Open as session toast their refusals; Sonner keeps them, numbered from 1.
-  for (let id = 1; id <= 200; id++) dismissToast(id);
+  // Traces setup and Open as session toast their refusals; Sonner keeps them across files.
+  dismissToast();
 });
 
 /** The send boundary without the toast `send` shows: whether the command went out. */
@@ -269,7 +269,10 @@ test.each([
   }
 );
 
-test("a send waiting on a listing that a refresh supersedes decides on the refresh's answer", async () => {
+test.each([
+  ["before", [1, 0]],
+  ["after", [0, 1]],
+] as const)("a waiting send decides on a refresh answered %s its listing", async (_, order) => {
   const { hostKey, bridge } = host("granted", SOL.id);
   const answers: Array<(daybreak: DaybreakAccess) => void> = [];
 
@@ -283,15 +286,17 @@ test("a send waiting on a listing that a refresh supersedes decides on the refre
       )
   );
 
-  // The send waits on the first listing; a refresh starts before it answers and answers first.
+  // The send waits on the first listing; a refresh starts before it answers and finds no access.
   const sending = switchToDaybreak(hostKey);
 
   await Bun.sleep(1);
   void fetchModels(hostKey, "codex", true);
   await Bun.sleep(1);
-  answers[1]?.("notGranted");
-  await Bun.sleep(1);
-  answers[0]?.("granted");
+
+  for (const at of order) {
+    answers[at]?.(at === 0 ? "granted" : "notGranted");
+    await Bun.sleep(1);
+  }
 
   expect(await sending).toBe(false);
   expect(dispatched(bridge)).toEqual([]);

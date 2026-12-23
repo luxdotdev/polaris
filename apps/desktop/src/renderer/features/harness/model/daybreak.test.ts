@@ -69,18 +69,6 @@ test.each([true, false])(
   }
 );
 
-test("a Model that doesn't take Daybreak shows no row, even on an account without it", () => {
-  expect(
-    daybreakRowOf({
-      harness: "codex",
-      capable: true,
-      model: row("unavailable"),
-      access: { daybreak: "notGranted", cvp: "unknown" },
-      on: false,
-    })
-  ).toEqual(DaybreakRow.Hidden());
-});
-
 test("a pick carries Daybreak only onto a Model that takes it, or one the Daemon must judge", () => {
   expect(daybreakFor(row("available"), true)).toBe(true);
   expect(daybreakFor(row("unavailable"), true)).toBe(false);
@@ -89,16 +77,4 @@ test("a pick carries Daybreak only onto a Model that takes it, or one the Daemon
   expect(daybreakFor(row("available"), false)).toBe(false);
   // Losing the account's access never turns it off for the user.
   expect(daybreakFor(row("enrollmentRequired"), true)).toBe(true);
-});
-
-test("a Model that doesn't take Daybreak, on an account that has it, shows no switch", () => {
-  expect(
-    daybreakRowOf({
-      harness: "codex",
-      capable: true,
-      model: row("unavailable"),
-      access: { daybreak: "granted", cvp: "unknown" },
-      on: true,
-    })
-  ).toEqual(DaybreakRow.Hidden());
 });

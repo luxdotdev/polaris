@@ -2,7 +2,9 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { encodePairingString, HostId, Pairing, PairingId } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { HostPairings } from "./ExtensionsPage.tsx";
 
 let fake: FakeBridge;
@@ -11,7 +13,12 @@ beforeEach(() => {
   fake = installFakeBridge();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+  // The refused revoke's toast.
+  dismissToast();
+});
 
 const raycast = new Pairing({
   id: PairingId.make("pair_raycast"),

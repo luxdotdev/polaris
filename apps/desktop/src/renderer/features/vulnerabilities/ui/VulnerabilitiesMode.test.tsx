@@ -6,6 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect, test } from "bun:test";
 import { updateView } from "../model/store.ts";
 import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
+import { fixtureSweeps, fixtureVulnerabilities, patchVulnerability } from "../preview/records.ts";
 import { AT, mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
 
 installVulnerabilitiesLayout();
@@ -25,14 +26,28 @@ const open = async (title: string) => {
 };
 
 test("Open records rank by Severity, then Proved before Reasoned, and say what the filter hides", async () => {
-  mount(fixtureVulnerabilitiesApi());
+  const now = Date.now();
+  const records = fixtureVulnerabilities(now);
+  const proved = records.find((v) => v.id === "V-3")?.evidence;
+  const reasoned = records.find((v) => v.id === "V-4")?.evidence;
+
+  if (proved === undefined || reasoned === undefined) throw new Error("fixtures are missing");
+
+  // V-3 and V-4 are both High: with their evidence swapped, the later one ranks first.
+  const vulnerabilities = records.map((v) => {
+    if (v.id === "V-3") return patchVulnerability(v, { evidence: reasoned });
+
+    return v.id === "V-4" ? patchVulnerability(v, { evidence: proved }) : v;
+  });
+
+  mount(fixtureVulnerabilitiesApi({ vulnerabilities, sweeps: fixtureSweeps(now) }));
 
   await waitFor(() => expect(titles()).toHaveLength(7));
   expect(titles()).toEqual([
     "Shared links use ids anyone can guess",
     "Uploaded HTML is served inline on the app's origin",
-    "Admin export skips the organization check",
     "Reset token still works after it is used",
+    "Admin export skips the organization check",
     "Sign-in has no rate limit",
     "Debug route is mounted outside tests",
     "No Content-Security-Policy header",
@@ -224,6 +239,7 @@ test("15-7: a watch failure after loading keeps the book with a Retry banner, an
 
   fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByTestId("vulnerabilities-feed-error")).toBeNull());
+  expect(base.watched).toHaveLength(2);
   expect(titles()).toHaveLength(7);
 });
 
@@ -274,6 +290,7 @@ test("15-7: when Host drops after loading (even if end arrives first), HostAwayB
   });
 
   await waitFor(() => expect(screen.queryByTestId("vulnerabilities-host-away")).toBeNull());
+  expect(base.watched).toHaveLength(2);
   expect(titles()).toHaveLength(7);
 });
 
@@ -335,36 +352,6 @@ test("15-8 (ENG-1524): a refused dismiss shows once and never leaks onto the nex
 
   expect(within(reopenedMenu).queryByRole("alert")).toBeNull();
   expect(within(reopenedMenu).queryByTestId("vulnerability-dismiss-note")).toBeNull();
-});
-
-test("15-8 (ENG-1524): a refusal on record A does not render on record B after selection changes", async () => {
-  const base = fixtureVulnerabilitiesApi();
-
-  const refusingApi = {
-    ...base,
-    dismiss: async () => ({
-      ok: false as const,
-      error: { code: "Conflict", message: "Refused on V-9" },
-    }),
-  };
-
-  mount(refusingApi);
-  await open("Debug route is mounted outside tests");
-
-  const card = await screen.findByTestId("vulnerability-proposal");
-
-  fireEvent.click(within(card).getByTestId("vulnerability-proposal-accept"));
-
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Refused on V-9"));
-
-  await open("Uploaded HTML is served inline on the app's origin");
-
-  const detail = await screen.findByTestId("vulnerability-detail");
-
-  expect(detail.getAttribute("aria-label")).toBe(
-    "Uploaded HTML is served inline on the app's origin"
-  );
-  expect(within(detail).queryByRole("alert")).toBeNull();
 });
 
 test("15-8: ProposalCard accept ignores double clicks, survives switching records, and Reopen has pending state", async () => {

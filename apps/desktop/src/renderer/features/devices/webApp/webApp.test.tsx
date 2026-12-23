@@ -193,6 +193,9 @@ describe("a new Web App browser", () => {
     expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
   });
 
+  /** Runs what a click or a feed item started; Sonner shows a toast on its next timer. */
+  const settled = () => act(async () => await new Promise((r) => setTimeout(r, 0)));
+
   /** The live toast's text: earlier tests' toasts may still be leaving. */
   const liveToast = (title: string) =>
     waitFor(() => {
@@ -224,28 +227,11 @@ describe("a new Web App browser", () => {
     );
 
     push("studio", [admitted("an-1", browser("d1"))]);
+    await settled();
 
     expect(await liveToast("Web App signed in: Safari, macOS")).toContain("relay away");
     expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
     expect(await liveButton("Unlink")).toBeTruthy();
-  });
-
-  test("a refused acknowledgement is shown again", async () => {
-    fake.answer("webAppAccess.acknowledge", () => ({
-      ok: false,
-      error: { code: "Failed", message: "busy" },
-    }));
-    watch([STUDIO]);
-    push("studio", [admitted("an-1", browser("d1"))]);
-
-    const open = await liveButton("Open devices");
-    act(() => open.click());
-
-    await waitFor(async () =>
-      expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
-        "Couldn't mark it seen on Mac Studio. Try again."
-      )
-    );
   });
 
   /** The live toast's message, under its title. */
@@ -265,8 +251,6 @@ describe("a new Web App browser", () => {
     screen
       .queryAllByRole("button", { name: "Unlink" })
       .filter((b) => b.closest("[data-sonner-toast]")?.getAttribute("data-removed") !== "true");
-
-  const settled = () => act(async () => await new Promise((r) => setTimeout(r, 50)));
 
   test("without user access on its Host it offers no Unlink, acknowledges nothing, says why and stays", async () => {
     access("none");
@@ -339,7 +323,8 @@ describe("a new Web App browser", () => {
     watch([STUDIO]);
     push("studio", [admitted("an-1", browser("d1"))]);
 
-    act(() => void liveButton("Open devices").then((b) => b.click()));
+    const open = await liveButton("Open devices");
+    act(() => open.click());
     await waitFor(async () =>
       expect(await liveMessage("Web App signed in: Safari, macOS")).toStartWith(
         "Couldn't mark it seen on Mac Studio. Try again."

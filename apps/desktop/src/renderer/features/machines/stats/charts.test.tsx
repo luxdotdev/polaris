@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { Sparkline } from "./charts.tsx";
 
@@ -39,11 +39,12 @@ test("turning Reduce Motion off lets the sparkline move again", async () => {
   const update = mount([10, 20]);
   const frozen = bars();
 
-  await act(async () => {
-    document.documentElement.dataset.reduceMotion = "false";
-    // The MutationObserver reports on a microtask.
-    await Promise.resolve();
-  });
   update([10, 20, 90]);
-  expect(bars()).not.toBe(frozen);
+  expect(bars()).toBe(frozen);
+
+  // No sample comes after this: the setting alone redraws it.
+  act(() => {
+    document.documentElement.dataset.reduceMotion = "false";
+  });
+  await waitFor(() => expect(bars()).not.toBe(frozen));
 });

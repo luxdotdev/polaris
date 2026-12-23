@@ -146,6 +146,9 @@ describe("The model picker's Models list (06-11)", () => {
 
     await picker.answer(FAILED);
     await picker.toggle();
+    // Opening asked again on its own: that ask fails too, so only Refresh is left asking.
+    await picker.answer(FAILED);
+    expect(picker.card()).toContain("No answer");
     await picker.refresh();
     expect(picker.card()).not.toContain("No answer");
     expect(picker.card()).toContain("Loading…");

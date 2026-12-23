@@ -114,7 +114,7 @@ test("a refused ask says so, and a new ask drops that line while it is out", asy
 
   fireEvent.click(askButton());
   await answer(REFUSED);
-  await waitFor(() => expect(status()).not.toBe(""));
+  await waitFor(() => expect(status()).toContain("didn’t take the request"));
 
   fireEvent.click(askButton());
   await waitFor(() => expect(bridge.sent("dispatch")).toHaveLength(2));

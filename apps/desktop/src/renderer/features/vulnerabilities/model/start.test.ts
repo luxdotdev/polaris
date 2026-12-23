@@ -11,8 +11,9 @@ test("a new sweep defaults to a runner other than the last sweep's, so it can co
   const sweeps = fixtureSweeps(Date.now());
 
   expect(choices.map((c) => c.key).toSorted()).toEqual(["claude · opus-5.5", "codex · gpt-6.1"]);
-  // S7, the last, ran on claude.
+  // S7, the last, ran on claude; S5 on codex.
   expect(defaultRunner(choices, sweeps)?.key).toBe("codex · gpt-6.1");
+  expect(defaultRunner(choices, sweeps.slice(0, 5))?.key).toBe("claude · opus-5.5");
 });
 
 test("the Reviewer's sessions in a Review Checkout never start a sweep", () => {

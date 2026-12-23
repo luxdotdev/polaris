@@ -149,16 +149,17 @@ describe("a Task in the preview", () => {
   test("an answer to a question that closed goes with it; the open one's stays (02-8)", () => {
     const { constellationId } = target(ASKING);
     const closed = questionKey(FIXTURE_HOST, constellationId, "gone-attempt", "gone-question");
+    const open = questionKey(FIXTURE_HOST, constellationId, `att-${ASKING}-1`, "q-c1");
 
-    questionAnswers.open(closed);
-    questionAnswers.type(closed, "Stale");
+    for (const key of [closed, open]) {
+      questionAnswers.open(key);
+      questionAnswers.type(key, "On archive");
+    }
+
     mount(<TaskPreviewPane target={target(ASKING)} onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
 
-    expect([
-      questionAnswers.get(closed).value,
-      screen.getByLabelText(`Answer ${ASKING}`) !== null,
-    ]).toEqual(["asked", true]);
+    expect(questionAnswers.get(closed).value).toBe("asked");
+    expect(screen.getByLabelText(`Answer ${ASKING}`)).toHaveProperty("value", "On archive");
   });
 });
 
@@ -182,14 +183,21 @@ describe("a session's request in the preview", () => {
   };
 
   test("Answer in the conversation closes Mission Control before it opens the session", () => {
-    const closed: Array<boolean> = [];
+    const steps: Array<string> = [];
 
-    mount(<WaitingCard item={waiting("secret")} onClose={() => closed.push(true)} />);
+    const { navigation } = mount(
+      <WaitingCard item={waiting("secret")} onClose={() => steps.push("closed")} />
+    );
+
+    navigation.store.subscribe(({ sessionId }, before) => {
+      if (sessionId !== before.sessionId) steps.push(`opened ${sessionId}`);
+    });
+
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "Answer in the conversation" }));
     });
 
-    expect(closed).toEqual([true]);
+    expect(steps).toEqual(["closed", `opened ${worker("S9")}`]);
   });
 
   test("Approve carries no ↵: in Mission Control ↵ opens the row", () => {

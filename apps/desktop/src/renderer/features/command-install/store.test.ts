@@ -95,6 +95,7 @@ test("a refresh asked for during an install runs once the install answers (01-5)
   const changing = changeCommandInstall("install", "user");
   const refreshing = refreshCommandInstall();
 
+  expect(bridge.waiting.map((w) => w.method)).toEqual(["commandInstall.change"]);
   bridge.answer("commandInstall.change", { ok: true, value: viewWith("installed", false) });
   await changing;
   await tick();

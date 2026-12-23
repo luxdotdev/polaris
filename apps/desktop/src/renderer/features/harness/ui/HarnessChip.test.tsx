@@ -26,8 +26,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 
-  // A refused send toasts; Sonner keeps toasts across files, numbered from 1.
-  for (let id = 1; id <= 200; id++) dismissToast(id);
+  // A refused send toasts, and Sonner keeps toasts across files.
+  dismissToast();
   resetLive();
   standInBridge(null);
   localStorage.removeItem(MODEL_FILTER_KEY);

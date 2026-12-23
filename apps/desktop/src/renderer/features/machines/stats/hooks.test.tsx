@@ -92,7 +92,9 @@ test("ends in a row back off further; samples reset the backoff", async () => {
 test("a feed that ends once the Host is no longer watched stays closed", async () => {
   const { feeds, hook } = watched();
 
+  expect(feeds()[0]?.closed()).toBe(false);
   hook.rerender({ on: false });
+  expect(feeds()[0]?.closed()).toBe(true);
   act(() => feeds()[0]?.listener.end?.(LOST));
   await tick();
 

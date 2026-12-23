@@ -74,9 +74,12 @@ test("a fix confirmed, found again, fixed and confirmed again keeps both confirm
     fixedBy: SweepId.make("S-4"),
   });
 
-  const confirmations = history(v, cycles)
-    .filter((e) => e.title.includes("no longer finds it"))
-    .map((e) => e.title);
-
-  expect(confirmations).toEqual(["S2 no longer finds it · Fixed", "S4 no longer finds it · Fixed"]);
+  // The fix is a day old: after the first confirmation and the find that reopened it.
+  expect(history(v, cycles).map((e) => e.title)).toEqual([
+    "Found by S1",
+    "S2 no longer finds it · Fixed",
+    "Found by S3 · Found again",
+    "Fix recorded · reset links expire after 30 minutes",
+    "S4 no longer finds it · Fixed",
+  ]);
 });

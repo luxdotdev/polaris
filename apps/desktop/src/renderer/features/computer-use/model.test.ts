@@ -127,6 +127,7 @@ describe("other hosts", () => {
 
   test("the switch is on through setup, and can't be used without a desktop", () => {
     expect(switchOf(mac(false, false))).toEqual({ on: true, disabled: false });
+    expect(switchOf(ComputerUseState.cases.Ready.make({}))).toEqual({ on: true, disabled: false });
     expect(switchOf(ComputerUseState.cases.Off.make({}))).toEqual({ on: false, disabled: false });
     expect(switchOf(ComputerUseState.cases.NoDesktop.make({}))).toEqual({
       on: false,

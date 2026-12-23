@@ -15,6 +15,7 @@ test("uncaught errors and unhandled rejections reach the crash log, until uninst
   window.dispatchEvent(event("unhandledrejection", { reason: "socket closed" }));
   uninstall();
   window.dispatchEvent(event("error", { error: new Error("after") }));
+  window.dispatchEvent(event("unhandledrejection", { reason: "after" }));
 
   expect(reports.map((r) => [r.kind, r.message])).toEqual([
     ["error", "handler threw"],

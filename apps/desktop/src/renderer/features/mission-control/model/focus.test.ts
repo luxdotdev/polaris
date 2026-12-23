@@ -8,6 +8,16 @@ describe("pointer-moved focus rule", () => {
     expect(
       run({ type: "items-changed", ids: ["a", "b"] }, { type: "hover", id: "b" }).focusedId
     ).toBe("a");
+
+    // The pointer moved once and stopped; then rows update under it.
+    const updated = run(
+      { type: "items-changed", ids: ["a", "b"] },
+      { type: "pointer-move" },
+      { type: "items-changed", ids: ["a", "c"] },
+      { type: "hover", id: "c" }
+    );
+
+    expect(updated.focusedId).toBe("a");
   });
 
   test("hover takes focus once the pointer moves", () => {

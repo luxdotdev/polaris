@@ -1,13 +1,14 @@
 /** Mounts the Vulnerabilities view on a fixture api inside the app's providers, for tests. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { resetLive } from "../../harness/live.ts";
 import { UNKNOWN_ACCESS } from "../../harness/model/security.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -59,6 +60,9 @@ export const installVulnerabilitiesLayout = () => {
     resetViews();
     resetRequests();
     resetSweepStarts();
+    // The form's Harness listings, and a refused start's toast, are kept app-wide.
+    resetLive();
+    dismissToast();
     standInBridge(null);
   });
 };

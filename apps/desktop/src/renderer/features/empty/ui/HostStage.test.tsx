@@ -82,9 +82,8 @@ const mount = async (host: HostView, { report, starting = false }: Extra = {}) =
     </AppProvider>
   );
 
-  await act(async () => {
-    await Bun.sleep(5);
-  });
+  // Lands the answers already given; the rest never come.
+  await act(async () => undefined);
 
   return screen;
 };
@@ -147,7 +146,7 @@ describe("The setup card's start row on a live Host (06-6)", () => {
       report: CODEX_READY,
     });
 
-    expect(screen.queryByText("Codex 0.52.0 is ready on Studio")).not.toBeNull();
+    expect(await screen.findByText("Codex 0.52.0 is ready on Studio")).toBeTruthy();
   });
 
   test("while the new-session page waits on it, Start session says it is starting", async () => {

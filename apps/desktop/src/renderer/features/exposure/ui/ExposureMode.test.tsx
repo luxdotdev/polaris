@@ -136,7 +136,8 @@ test("after switching environment, nothing is probed and no origin shows until t
   expect(pill.textContent).toContain("staging.example.test");
   expect(pill.textContent).toContain("remote origin");
   expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", false);
-  fireEvent.click(screen.getByTestId("exposure-probe-button"));
+  // The same key that sent nothing above probes now.
+  fireEvent.keyDown(window, { key: "Enter", metaKey: true });
   await waitFor(() =>
     expect(api.probes).toEqual([{ service: "apps/api", environment: "staging" }])
   );

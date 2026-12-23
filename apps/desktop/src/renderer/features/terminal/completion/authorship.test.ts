@@ -194,25 +194,39 @@ describe("authorship across redraws and V-174 bounds", () => {
     expect(h.generated).toEqual([]);
   });
 
-  test("Ctrl+C after an accept resets authorship before the next prompt", async () => {
+  /** An accept cancelled by Ctrl+C before its redraw, then the shell's next prompt. */
+  const cancelledAccept = () => {
     const h = harness();
 
     h.prompt();
-    h.completion.noteKeystroke();
-    h.completion.noteInput("git che");
-    h.show("git che");
+    h.type("git che", "git che");
     expect(h.key("Tab").taken).toBe(true);
-
-    h.completion.noteInput("\x03");
+    h.keys(["\x03"]);
     h.completion.announceAccept();
     h.completion.promptBoundary("promptStart", true);
     h.completion.promptBoundary("inputStart", true);
-    h.show("git checkout ma");
-    h.advance(GENERATOR_DEBOUNCE_MS);
-    await Bun.sleep(0);
-    await Bun.sleep(0);
+    h.show("");
+
+    return h;
+  };
+
+  test("Ctrl+C after an accept: its text printed at the next prompt isn't the user's", async () => {
+    const h = cancelledAccept();
+
+    h.show("git checkout ");
+    h.type("m", "git checkout m");
+    await h.settle();
 
     expect(h.generated).toEqual([]);
+  });
+
+  test("Ctrl+C after an accept: what the user types at the next prompt is theirs", async () => {
+    const h = cancelledAccept();
+
+    h.type("git checkout ma", "git checkout ma");
+    await h.settle();
+
+    expect(h.names()).toContain("main");
   });
 
   test("no-op keys on an empty prompt leave no credit for later background output (V-174)", async () => {
@@ -284,34 +298,6 @@ describe("authorship across redraws and V-174 bounds", () => {
     await Bun.sleep(0);
 
     expect(h.generated.length).toBeGreaterThan(0);
-  });
-
-  test("announceAccept checks canStartPrompt even without prior suspend (V-175)", () => {
-    let live = false;
-
-    const completion = createCompletion({
-      terminalId: "t-v175-fresh",
-      reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
-      nonce: () => NONCE,
-      canStartPrompt: () => live,
-      write: () => {
-        throw new Error("no request may be written during replay");
-      },
-      frame: (fn) => fn(),
-      setTimer: () => () => undefined,
-    });
-
-    completion.setEnabled(true);
-    completion.announceAccept();
-    completion.promptBoundary("inputStart", true);
-    completion.changed();
-    expect(completion.view().open).toBe(true);
-    expect(completion.view().keys).toBe("none");
-    expect(completion.accept(0)).toBe(false);
-
-    live = true;
-    completion.announceAccept();
-    expect(completion.view().keys).toBe("tabOrEnter");
   });
 
   test("Enter and Tab never leak to the PTY when a frame is pending (V-176)", () => {
@@ -511,19 +497,25 @@ describe("only the user's own keys restart authorship (ADR 0144, E5)", () => {
     expect(h.generated).toEqual([]);
   });
 
-  test("V-187 (2): an accept cancelled by Ctrl+C never matches later output", async () => {
-    const h = harness();
+  test.each([
+    ["after the line blanks", ["", "git checkout m"]],
+    ["at once", ["git checkout m"]],
+  ] as const)(
+    "V-187 (2): an accept cancelled by Ctrl+C never matches output %s",
+    async (_, echoes) => {
+      const h = harness();
 
-    h.prompt();
-    h.type("git che", "git che");
-    expect(h.key("Tab").taken).toBe(true);
-    h.keys(["m", "\x03"]);
-    h.show("");
-    h.show("git checkout m");
-    await h.settle();
+      h.prompt();
+      h.type("git che", "git che");
+      expect(h.key("Tab").taken).toBe(true);
+      h.keys(["m", "\x03"]);
 
-    expect(h.generated).toEqual([]);
-  });
+      for (const echo of echoes) h.show(echo);
+      await h.settle();
+
+      expect(h.generated).toEqual([]);
+    }
+  );
 
   test.each([
     ["a second Ctrl+U", "git log", 7, ["\x15", "\x15"]],

@@ -1,7 +1,7 @@
 import "../../test/dom.testing.ts";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { UserAccessId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import type { HostView, MachineView } from "../../../shared/api.ts";
@@ -32,6 +32,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetUserAccessWatcher();
+  // A refusal's toast is the action's, not the watcher's; Sonner would keep it for the next test.
+  dismissToast();
+  noteHostKinds([]);
   userAccess.setState({}, true);
   standInBridge(null);
 });
@@ -170,7 +173,7 @@ test("a request answered on another desktop app takes its toast down here", asyn
   });
 });
 
-test("a waiting desktop app is not asked about anyone, and a host without enrolment opens no feed", () => {
+test("a host without enrolment opens no feed; one with it says where this desktop app stands", () => {
   const set = watch([host([])]);
 
   expect(fake.feeds("userAccess.watch")).toHaveLength(0);
@@ -178,7 +181,6 @@ test("a waiting desktop app is not asked about anyone, and a host without enrolm
   set([host([CAPABILITY])]);
   act(() => feed().listener.items([waiting]));
 
-  expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   expect(userAccess.getState().pi?.standing).toBe("waiting");
 });
 
@@ -272,6 +274,20 @@ test("a refused approval says who allows this desktop app, or how to ask again",
 
 const TITLE = "Allow MacBook Pro on lucas-rpi?";
 
+/** Sonner shows a toast on its next timer; one set after it runs after it. */
+const settled = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** As `settled`, once Sonner has also taken down what was dismissed, two frames later. */
+const settledDismissals = async () => {
+  await act(
+    async () =>
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))
+      )
+  );
+  await settled();
+};
+
 const toastGone = (title: string) =>
   waitFor(() => {
     const toast = screen.queryByText(title)?.closest("[data-sonner-toast]");
@@ -339,7 +355,7 @@ test("Allow in the toast, then Deny on the host page before the host answers: on
 test("a desktop app that doesn't hold user access is never asked, even if the view lists requests", async () => {
   watch([host([CAPABILITY])]);
   act(() => feed().listener.items([{ ...waiting, requests: [request] }]));
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, 50)));
+  await settled();
 
   expect(screen.queryByText(TITLE)).toBeNull();
 });
@@ -416,15 +432,18 @@ test("an Allow the host refuses asks again in a toast, and a later update of the
     (b) => b.textContent === "Allow"
   );
 
-  await act(async () => {
-    allow?.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  act(() => allow?.click());
+
+  // The one pressed goes; the one that asks again is another toast.
+  await waitFor(() => {
+    const [again, ...others] = liveToasts(TITLE);
+
+    expect(others).toEqual([]);
+    expect(again === undefined || again === toast).toBe(false);
   });
 
-  await waitFor(() => expect(liveToasts(TITLE)).toHaveLength(1));
-
   act(() => feed().listener.items([held([request])]));
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, 50)));
+  await settledDismissals();
 
   expect(liveToasts(TITLE)).toHaveLength(1);
 });

@@ -50,8 +50,11 @@ describe("drawer tabs", () => {
   });
 
   test("removing the active tab activates its left neighbour, else the right one", () => {
-    expect(removeTab(withTabs("a", "b", "c"), "c").active).toBe("b");
-    expect(removeTab({ ...withTabs("a", "b"), active: "a" }, "a").active).toBe("b");
+    const drawer = withTabs("a", "b", "c");
+
+    expect(removeTab(drawer, "c").active).toBe("b");
+    expect(removeTab({ ...drawer, active: "b" }, "b").active).toBe("a");
+    expect(removeTab({ ...drawer, active: "a" }, "a").active).toBe("b");
   });
 
   test("removing the last tab closes the drawer", () => {
@@ -69,6 +72,7 @@ describe("drawer tabs", () => {
 
   test("only tabs with a terminal hold a process", () => {
     expect(holdsProcess(tab("a"))).toBe(true);
+    expect(holdsProcess(tab("a", { status: { kind: "exited", code: 0 } }))).toBe(true);
     expect(holdsProcess(tab("a", { terminalId: null, status: { kind: "opening" } }))).toBe(false);
     expect(holdsProcess(tab("a", { status: { kind: "failed", message: "no" } }))).toBe(false);
   });

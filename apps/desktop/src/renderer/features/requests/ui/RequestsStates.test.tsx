@@ -14,6 +14,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import type { AppState, Connection } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { clearDecisions } from "../../data/approval/decide.ts";
 import { fixtureAppState, HOST, host } from "../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../traces/preview/fixtures.ts";
 import type { RequestsApi } from "../data/api.ts";
@@ -37,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetHandoffs();
+  clearDecisions();
   clearRequestsView(AT);
   clearSendLogView(AT);
   standInBridge(null);

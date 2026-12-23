@@ -1,3 +1,4 @@
+import { HostId, HostInfo } from "@polaris/protocol";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ConnectionStatusView, InstallFlowView, MachineView } from "../../../shared/api.ts";
 import {
@@ -176,6 +177,22 @@ describe("attention cards", () => {
     expect(attentionCard({ ...older, kind: "local" })?.body).toBe(restarts);
     // A WSL distro on the same PC runs the Linux daemon, which hands off.
     expect(attentionCard({ ...older, kind: "wsl" })?.body).not.toBe(restarts);
+
+    // A Windows Host reached over ssh from a Mac, named by its hello.
+    setClientPlatform("darwin");
+
+    const windows = new HostInfo({
+      hostId: HostId.make("pc"),
+      hostname: "pc",
+      platform: "windows-x64",
+      daemonVersion: "0.1.0",
+      homeDir: "C:\\Users\\lucas",
+      startedAt: "2026-10-30T00:00:00.000Z",
+    });
+
+    expect(
+      attentionCard({ ...older, status: older.status && { ...older.status, host: windows } })?.body
+    ).toBe(restarts);
   });
 
   test("the install flow's card wins over the connection's while it runs", () => {
@@ -238,6 +255,21 @@ describe("attention cards", () => {
 
     expect(attentionCard(failed)?.fix).toEqual({ label: "Try again", action: "check" });
 
+    const unsupported = machine({
+      install: install({
+        step: "blocked",
+        problem: { kind: "unsupported", message: "FreeBSD isn't supported.", command: null },
+      }),
+    });
+
+    // Nothing to retry: this build can't run there.
+    expect(attentionCard(unsupported)).toMatchObject({
+      reason: "unsupported",
+      body: "FreeBSD isn't supported.",
+      fix: null,
+      secondary: null,
+    });
+
     const linger = machine({
       install: install({
         step: "ready",
@@ -251,7 +283,12 @@ describe("attention cards", () => {
       }),
     });
 
-    expect(attentionCard(linger)).toMatchObject({ reason: "linger", fix: null });
+    expect(attentionCard(linger)).toMatchObject({
+      reason: "linger",
+      detail: "sudo loginctl enable-linger pi",
+      fix: null,
+      secondary: { action: "copy-detail" },
+    });
     expect(needsUser(machine())).toBe(false);
   });
 });

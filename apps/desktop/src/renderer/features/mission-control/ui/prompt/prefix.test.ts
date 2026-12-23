@@ -15,8 +15,8 @@ const items = [
   session("laptop notes", { title: "laptop notes" }),
   host("laptop"),
   host("build-box"),
-  workspace("billing-api"),
   workspace("webapp"),
+  workspace("billing-api"),
   place("settings-appearance", "Appearance"),
 ];
 

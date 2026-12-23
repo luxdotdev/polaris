@@ -101,7 +101,7 @@ test("on a Mac the picker offers Android's setup; on Linux it never lists iOS", 
     pickerGroups(host(ready, needs("android-sdk")), [sim("iPhone")]).map((g) => g.platform)
   ).toEqual(["ios", "android"]);
   expect(
-    pickerGroups(host(unsupported, ready), [sim("Pixel", "Booted", "android")]).map(
+    pickerGroups(host(unsupported, ready), [sim("iPhone"), sim("Pixel", "Booted", "android")]).map(
       (g) => g.platform
     )
   ).toEqual(["android"]);

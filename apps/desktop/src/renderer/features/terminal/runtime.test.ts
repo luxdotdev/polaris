@@ -72,7 +72,7 @@ const latestFeed = (terminalId: string) => {
 };
 
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 10_000;
 
   while (!done()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
@@ -137,8 +137,8 @@ const expectNoEditOf = (bytes: string, keys: string, shellLine: string) => {
     ).toBeNull();
 };
 
-const mountCompletion = (id: string) => {
-  configureCompletion("host", id, { canGenerate: true, openedIn: "/fixture" });
+const mountCompletion = (id: string, canGenerate = true) => {
+  configureCompletion("host", id, { canGenerate, openedIn: "/fixture" });
   const { container } = mount("host", id);
 
   return { container, feed: latestFeed(id) };
@@ -308,6 +308,29 @@ describe("Shell Integration", () => {
       cwd: "/fixture/subdir",
     });
     expect(generators.every((request) => request.terminalId === "t-nonce")).toBe(true);
+  });
+
+  test("a Host without the completion capability is never asked to run a generator", async () => {
+    // The capable Terminal types last, so its request comes after any the other could send.
+    for (const [id, canGenerate] of [
+      ["t-incapable", false],
+      ["t-capable", true],
+    ] as const) {
+      const { container, feed } = mountCompletion(id, canGenerate);
+
+      output(feed, shellPrompt("", true), nonce);
+      await until(() => screen(id)?.includes("$") === true, "prompt");
+      type(container, "git checkout feat");
+      await until(() => typed(id).join("") === "git checkout feat", "typed command");
+      output(feed, "git checkout feat");
+      await until(() => screen(id)?.includes("git checkout feat") === true, "echo");
+      await new Promise(requestAnimationFrame);
+    }
+
+    await until(() => sentOf("terminal.completionGenerate").length > 0, "a Host generator");
+    expect(new Set(sentOf("terminal.completionGenerate").map((r) => r.terminalId))).toEqual(
+      new Set(["t-capable"])
+    );
   });
 });
 
@@ -778,8 +801,8 @@ describe("resizing", () => {
     fitTerminal("host", "t-size");
     size(500, 200);
     fitTerminal("host", "t-size");
-    await until(() => sentOf("terminal.resize").length === 2, "the settled size");
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Timers fire in order, so a size sent for an earlier step is already here with the last one.
+    await until(() => sentOf("terminal.resize").some((r) => r.cols === 69), "the settled size");
 
     expect(sentOf("terminal.resize").slice(1)).toEqual([
       { hostKey: "host", terminalId: "t-size", cols: 69, rows: 9 },

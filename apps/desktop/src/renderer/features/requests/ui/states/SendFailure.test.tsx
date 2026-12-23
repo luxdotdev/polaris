@@ -11,6 +11,7 @@ import { AppProvider } from "../../../../shell/hooks.ts";
 import type { AppState, Connection } from "../../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
+import { drawerKey, drawers, getDrawer } from "../../../terminal/store.ts";
 import { fixtureAppState, HOST } from "../../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../../traces/preview/fixtures.ts";
 import { isFailedSend } from "../../model/states.ts";
@@ -25,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  drawers.setState({}, true);
   standInBridge(null);
 });
 
@@ -109,8 +111,11 @@ test("Send again sends, and Open a terminal opens one in the Send's checkout", a
 
   expect(again).toBe(1);
   await waitFor(() =>
-    expect(bridge.sent("terminal.open").map((open) => open.cwd)).toEqual([LEDGER_CHECKOUT])
+    expect(getDrawer(drawerKey(HOST, "w-ledger")).tabs).toMatchObject([
+      { cwd: LEDGER_CHECKOUT, terminalId: "term-1" },
+    ])
   );
+  expect(bridge.sent("terminal.open").map((open) => open.cwd)).toEqual([LEDGER_CHECKOUT]);
 });
 
 test("a timeout says how long it waited; a denied Send offers no terminal", () => {

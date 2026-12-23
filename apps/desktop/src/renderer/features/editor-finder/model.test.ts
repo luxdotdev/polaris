@@ -36,13 +36,13 @@ describe("recent", () => {
     const many = Array.from({ length: 25 }, (_, i) => `f${i}`);
 
     expect(withRecent(["a", "b", "c"], "b")).toEqual(["b", "a", "c"]);
-    expect(withRecent(many, "new")).toHaveLength(20);
+    expect(withRecent(many, "new")).toEqual(["new", ...many.slice(0, 19)]);
   });
 
   test("matches every word", () => {
-    expect(matchingRecent(["src/hosts/reconnect.ts", "src/log.ts"], "hosts rec")).toEqual([
-      "src/hosts/reconnect.ts",
-    ]);
+    const recent = ["src/hosts/reconnect.ts", "src/hosts/log.ts", "src/record.ts"];
+
+    expect(matchingRecent(recent, "hosts rec")).toEqual(["src/hosts/reconnect.ts"]);
     expect(matchingRecent(["a", "b"], "")).toEqual(["a", "b"]);
   });
 });

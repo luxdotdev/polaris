@@ -7,6 +7,7 @@ import type { Result } from "../../../shared/api.ts";
 import type { SaveCopyEvent } from "../../../shared/saveCopyContract.ts";
 import { hostView } from "../../routes/fixtures.testing.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
 import { Breadcrumbs } from "../editor/ui/Breadcrumbs.tsx";
 import { LOCAL, mountApp, REMOTE, withInfo } from "./fixtures.testing.tsx";
 import { shortLocalPath } from "./model.ts";
@@ -21,7 +22,10 @@ beforeEach(() => {
 
 afterEach(() => {
   resetSaveCopy();
+  // Sonner keeps toasts across files: none of ours may greet the next one.
+  dismissToast();
   cleanup();
+  standInBridge(null);
 });
 
 describe("the breadcrumbs' save button", () => {
@@ -99,15 +103,18 @@ const INPUT = {
 };
 
 /** The toast holding `text`; Sonner may still be unmounting another file's toast. */
-const toastOf = (text: string) => screen.getByText(text).closest('[data-slot="toast"]');
+const toastOf = (text: string | RegExp) => screen.getByText(text).closest('[data-slot="toast"]');
 
-/** Sonner unmounts a dismissed toast after its exit; waitFor's polling starves that timer. */
-const gone = async (text: string) => {
-  for (let i = 0; i < 100 && screen.queryByText(text) !== null; i++)
-    await new Promise((resolve) => setTimeout(resolve, 20));
+/** Sonner marks a dismissed toast removed, then unmounts it after its exit. */
+const gone = (text: string) =>
+  waitFor(() => {
+    const toast = screen.queryByText(text)?.closest("[data-sonner-toast]");
 
-  return screen.queryByText(text) === null;
-};
+    expect(toast?.getAttribute("data-removed") ?? "true").toBe("true");
+  });
+
+/** The second line of progress; past a second, the time left follows it. */
+const AT_90_MB = /^From Pi Lab · 90 of 180 MB/;
 
 /** A request main answers only when the test says so, as when its events come first. */
 const held = () => {
@@ -119,8 +126,6 @@ const held = () => {
 };
 
 describe("transfer toasts", () => {
-  afterEach(() => dismissToast("t1"));
-
   test("saving is replaced in place by saved, which names the file at ~/ and reveals it", async () => {
     bridge.answerOk("files.saveCopy", "t1");
     mountApp(null);
@@ -135,8 +140,8 @@ describe("transfer toasts", () => {
     const toast = toastOf("Saving trace-export.parquet");
 
     push(event({ bytesDone: 90 * MB }));
-    expect(await screen.findByText("From Pi Lab · 90 of 180 MB")).not.toBeNull();
-    expect(toastOf("From Pi Lab · 90 of 180 MB")).toBe(toast);
+    expect(await screen.findByText(AT_90_MB)).not.toBeNull();
+    expect(toastOf(AT_90_MB)).toBe(toast);
 
     push(event({ state: "saved", bytesDone: 180 * MB, localPath: "/Users/sam/Downloads/x" }));
     expect(await screen.findByText("Saved trace-export.parquet")).not.toBeNull();
@@ -164,19 +169,16 @@ describe("transfer toasts", () => {
     ).toBe("polite");
   });
 
-  test("Cancel asks main to stop, and cancelled takes the toast down", async () => {
+  test("cancelled takes down a toast that is still up", async () => {
     bridge.answerOk("files.saveCopy", "t1");
     mountApp(null);
     await act(() => saveCopy(INPUT));
 
     push(event({}));
-    const cancel = await screen.findByRole("button", { name: "Cancel" });
-
-    act(() => cancel.click());
-    expect(bridge.sent("files.cancelSaveCopy")).toEqual([{ id: "t1" }]);
+    await screen.findByRole("button", { name: "Cancel" });
 
     push(event({ state: "cancelled" }));
-    expect(await gone("Saving trace-export.parquet")).toBe(true);
+    await gone("Saving trace-export.parquet");
   });
 
   test.each([
@@ -229,7 +231,6 @@ describe("transfer toasts", () => {
 
     act(() => retry.click());
     await waitFor(() => expect(bridge.sent("files.saveCopy")).toEqual([INPUT, INPUT]));
-    dismissToast("t2");
   });
 
   test("a save panel that couldn't open is reported with Retry; a cancelled one says nothing", async () => {

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MachineView } from "../../../shared/api.ts";
 import { installFakeBridge, type FakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
 import { TaskConflictCard } from "./Attention.tsx";
 import { attentionCard } from "./model.ts";
 
@@ -12,7 +13,10 @@ beforeEach(() => {
   fake = installFakeBridge();
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 const OTHER_HOME = "C:\\Users\\lucas\\polaris-dev\\.polaris";
 

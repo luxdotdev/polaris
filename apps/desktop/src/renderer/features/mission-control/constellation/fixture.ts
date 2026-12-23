@@ -210,10 +210,10 @@ const loopAttempts = [
 const reading = LoopReading.cases.Count.make({
   count: 3,
   breakdown: [
-    { severity: "critical", count: 0 },
-    { severity: "high", count: 1 },
-    { severity: "medium", count: 2 },
     { severity: "low", count: 4 },
+    { severity: "medium", count: 2 },
+    { severity: "high", count: 1 },
+    { severity: "critical", count: 0 },
   ],
   summary: null,
 });

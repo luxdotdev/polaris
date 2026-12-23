@@ -41,12 +41,13 @@ describe("groupOf", () => {
 test("the filter matches path, handler file or exact method, and keeps the code's order", () => {
   const routes = [
     route("public", "open", "GET", "/healthz"),
-    route("public", null, "POST", "/auth/login"),
     route("public", "open", "GET", "/auth/me"),
+    route("public", null, "POST", "/auth/login"),
   ];
 
-  expect(groupRoutes(routes, "auth").open.map((r) => r.path)).toEqual(["/auth/login", "/auth/me"]);
+  expect(groupRoutes(routes, "auth").open.map((r) => r.path)).toEqual(["/auth/me", "/auth/login"]);
   expect(groupRoutes(routes, "post").open.map((r) => r.path)).toEqual(["/auth/login"]);
+  expect(groupRoutes(routes, "pos").open).toEqual([]);
   expect(groupRoutes(routes, "app.ts").open).toHaveLength(3);
 });
 

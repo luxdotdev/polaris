@@ -5,7 +5,6 @@ import {
   expand,
   folderRows,
   listError,
-  RECENT_FOLDERS,
   tilde,
   up,
   withRecentFolder,
@@ -107,7 +106,7 @@ describe("recent folders", () => {
     expect(recent).toEqual({ local: ["/a", "/b"], studio: ["/s"] });
 
     for (let i = 0; i < 10; i++) recent = withRecentFolder(recent, "local", `/x${i}`);
-    expect(recent.local).toHaveLength(RECENT_FOLDERS);
+    expect(recent.local).toEqual(["/x9", "/x8", "/x7", "/x6", "/x5"]);
   });
 });
 

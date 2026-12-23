@@ -40,6 +40,7 @@ describe("rankQuery", () => {
 
   test("ties go to the session updated most recently; Leads rank with sessions", () => {
     const items = [
+      session("alphabet"),
       session("alpha", { updatedAt: iso(3 * HOUR) }),
       session("alpha", { id: "session:alpha-2", updatedAt: iso(HOUR) }),
       lead("alpha"),
@@ -49,6 +50,7 @@ describe("rankQuery", () => {
       "session:alpha-2",
       "session:alpha",
       "lead:alpha",
+      "session:alphabet",
     ]);
   });
 

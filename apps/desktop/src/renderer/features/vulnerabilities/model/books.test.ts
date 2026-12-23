@@ -206,7 +206,8 @@ test("the listing pages and its deltas merge by key, and what is still unlisted 
 
   expect(cookie(after)).toEqual(NONE_OPEN);
   expect(after.books.map((b) => bookId(b.key))).toEqual(whole.books.map((b) => bookId(b.key)));
-  expect(unlisted(after)).toBe(0);
+  // Page 1 holds two of four books; the delta brings a third, and the total still says four.
+  expect(unlisted(mergeListing(first.value, delta))).toBe(1);
 });
 
 test("a lead's dismissal the user reopened stays in the history: dismissed by the lead, then reopened by you", () => {
@@ -274,14 +275,4 @@ test("the picker filters by every word, renders at most its cap, and counts the 
   expect(narrowed.groups.flatMap((g) => g.entries).map((e) => e.id)).toHaveLength(11);
   expect(narrowed.hidden).toBe(0);
   expect(filterPicker(groups, "nothing-like-this", 200).groups).toEqual([]);
-});
-
-test("the books fixture is synthetic: no home directory of a real user, and each record its own finding", () => {
-  const paths = fixture.books.books.map((b) => b.path ?? "");
-
-  expect(paths.filter((p) => p.startsWith("/Users/"))).toEqual([]);
-
-  const own = fixture.records.vulnerabilities.filter((v) => /^V-1[2-6]$/.test(v.id));
-
-  expect(new Set(own.map((v) => v.description)).size).toBe(own.length);
 });

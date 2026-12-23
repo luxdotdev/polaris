@@ -125,19 +125,12 @@ describe("CodeStream against Highlights' own HTML", () => {
   test.each([
     ["unterminated", SAMPLE],
     ["ending in a newline", `${SAMPLE}\n`],
+    ["after a template literal", "export const port = `${x}:22`;\nconst tag = '<b>&</b>';"],
   ])("a last line %s draws as the whole code does", (_, code) => {
-    for (const chunks of [[1, 1, 1, 5, 9], [code.length], [17, 3, 30]])
+    const oneByOne = Array.from(code, () => 1);
+
+    for (const chunks of [oneByOne, [1, 1, 1, 5, 9], [code.length], [17, 3, 30]])
       expect(drawn(streamed(code, chunks))).toEqual(whole(code));
-  });
-
-  test("an unfinished last line waits as plain text", () => {
-    const stream = new CodeStream("ts", "moonlit");
-
-    expect(drawn(stream.update("let a = 1;\nconst"))).toEqual([
-      ...whole("let a = 1;"),
-      [[DEFAULT, "const"]],
-    ]);
-    stream.dispose();
   });
 
   test.each(["not-a-language", ""])(

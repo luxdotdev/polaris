@@ -87,6 +87,10 @@ describe("where accepting ends", () => {
     expect(acceptEnd({ ...input, choice: { kind: "current" } })).toBe("push");
     expect(acceptEnd({ ...input, repo: null })).toBe("push");
     expect(acceptEnd({ ...input, linked: true })).toBe("push");
+    // A branch that isn't the default one, like a Worktree's, still opens a pull request.
+    expect(acceptEnd({ ...input, choice: { kind: "current" }, current: "polaris/wt" })).toBe(
+      "pull"
+    );
   });
 
   test("no remote commits only", () => {
@@ -263,6 +267,12 @@ describe("archiving on merge or close", () => {
         sessionId: "s2",
         pull: { repo: { owner: "a", name: "b" }, number: 2 },
       },
+      {
+        key: "session:h:s3",
+        hostKey: "h",
+        sessionId: "s3",
+        pull: { repo: { owner: "a", name: "b" }, number: 3 },
+      },
     ];
 
     const states = [
@@ -280,9 +290,19 @@ describe("archiving on merge or close", () => {
         headRefOid: null,
         closedAt: null,
       },
+      {
+        key: "session:h:s3",
+        pullId: "P3",
+        state: "closed" as const,
+        headRefOid: null,
+        closedAt: "x",
+      },
     ];
 
-    expect(toArchive(states, linked, new Set()).map((l) => l.sessionId)).toEqual(["s1"]);
-    expect(toArchive(states, linked, new Set(["session:h:s1"]))).toEqual([]);
+    const archived = (asked: ReadonlySet<string>) =>
+      toArchive(states, linked, asked).map((l) => l.sessionId);
+
+    expect(archived(new Set())).toEqual(["s1", "s3"]);
+    expect(archived(new Set(["session:h:s1"]))).toEqual(["s3"]);
   });
 });

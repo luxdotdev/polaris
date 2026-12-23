@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as P from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -158,15 +158,8 @@ test("14-12: the terminal's output is marked sensitive", async () => {
 });
 
 /** Waits until the surface's xterm has mounted, which is when it would take focus. */
-const xtermMounted = async () => {
-  for (let waited = 0; waited < 2000; waited += 10) {
-    if (surface()?.querySelector("textarea") != null) return;
-
-    await act(async () => Bun.sleep(10));
-  }
-
-  throw new Error("the terminal never mounted");
-};
+const xtermMounted = () =>
+  waitFor(() => expect(surface()?.querySelectorAll("textarea").length).toBe(1));
 
 const focusedInTerminal = () => surface()?.contains(document.activeElement) === true;
 
@@ -203,7 +196,7 @@ test("V-344: a slow Host's terminal never takes focus from a field the user move
   await act(async () => answer());
   await xtermMounted();
 
-  expect(document.activeElement).toBe(other);
+  expect(document.activeElement === other).toBe(true);
   other.remove();
 });
 

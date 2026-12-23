@@ -67,22 +67,19 @@ describe("Harness options", () => {
       permissionModes: ["plan", "auto-edits"] as const,
     };
 
-    const [reported, older] = harnessOptions(report(cursor, probe("claude", "ready")), []);
+    const [reported] = harnessOptions(report(cursor), []);
+    const [older] = harnessOptions(null, [first.capability]);
 
     expect(reported?.permissionModes).toEqual(["plan", "auto-edits"]);
-    expect(older?.permissionModes).toContain("supervised");
+    expect(older?.permissionModes).toEqual(ALL_MODES);
   });
 
   test("every Harness the Host reports appears, in its order, catalogue or not", () => {
-    const all = report(
-      ...HARNESS_CATALOGUE.map((e) => probe(e.kind, "ready")),
-      probe("zed", "ready")
-    );
+    // Not the catalogue's order, so only the Host's own passes.
+    const kinds = ["zed", ...HARNESS_CATALOGUE.map((e) => e.kind).toReversed()];
+    const all = report(...kinds.map((kind) => probe(kind, "ready")));
 
-    expect(harnessOptions(all, []).map((o) => o.kind)).toEqual([
-      ...HARNESS_CATALOGUE.map((e) => e.kind),
-      "zed",
-    ]);
+    expect(harnessOptions(all, []).map((o) => o.kind)).toEqual(kinds);
   });
 
   test("an unknown kind shows by its name, with no docs", () => {
@@ -268,6 +265,7 @@ describe("Harness options", () => {
       { harness: "claude", updatedAt: "2026-09-29T10:00:00.000Z" },
       { harness: "codex", updatedAt: "2026-09-28T10:00:00.000Z" },
       { harness: "claude", updatedAt: "2026-09-30T10:00:00.000Z" },
+      { harness: "claude", updatedAt: "2026-09-27T10:00:00.000Z" },
     ]);
 
     expect([...used]).toEqual([
