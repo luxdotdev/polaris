@@ -16,8 +16,18 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { fromBase64Url, HostSlice, LIVE_HPKE_INFO, PUSH_ENC_BYTES } from "@polaris/protocol/relay";
-import { Effect, Option, Schema } from "effect";
+import {
+  fromBase64Url,
+  HostSlice,
+  LIVE_HPKE_INFO,
+  PUSH_ENC_BYTES,
+  type PushMessage,
+  type PushRegistration,
+  type WakeOutcome,
+} from "@polaris/protocol/relay";
+import { Effect, Option, Schema, Stream } from "effect";
+import { RelayRoute } from "../linkedDevices/route.ts";
+import type { PushTarget } from "../linkedDevices/store.ts";
 import { patchSession } from "../store/model.ts";
 import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
@@ -217,3 +227,43 @@ export const openSlice = async (recipientKey: CryptoKey, sealed: string): Promis
 
   return Schema.decodeUnknownSync(Schema.fromJsonString(HostSlice))(plain);
 };
+
+export const unused = Effect.die("not used by the notifier");
+
+/** A Relay route with one device registered for push, whose wakes answer what `wake` says. */
+export const pushRoute = (options: {
+  readonly wake: (message: PushMessage) => WakeOutcome;
+  readonly registration?: Partial<PushRegistration> | undefined;
+  readonly watchLive?: RelayRoute["Service"]["watchLive"];
+}) =>
+  RelayRoute.of({
+    status: unused,
+    linkInfo: unused,
+    enable: () => unused,
+    setUrl: () => unused,
+    disable: unused,
+    startLink: unused,
+    awaitLink: () => unused,
+    cancelLink: () => unused,
+    add: () => unused,
+    list: unused,
+    watch: Stream.empty,
+    unlink: () => unused,
+    unlinkSelf: () => unused,
+    registerPush: () => unused,
+    unregisterPush: () => unused,
+    pushTargets: () => [
+      // SAFETY: the notifier reads only the device's id and the switches set here.
+      { device: { id: "phone" }, registration: options.registration ?? {} } as PushTarget,
+    ],
+    watchPush: () => () => {},
+    registerLiveActivity: () => unused,
+    unregisterLiveActivity: () => unused,
+    liveTargets: () => [],
+    watchLive: options.watchLive ?? (() => () => {}),
+    sendLive: () => false,
+    host: { hostId: "host-1", hostName: "studio" },
+    wake: (_, message) => Effect.sync(() => options.wake(message)),
+    checkPush: () => unused,
+    wakePeer: () => unused,
+  });

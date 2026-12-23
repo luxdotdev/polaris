@@ -189,9 +189,11 @@ export const routeOf = (response: PushResponse): Route | null => {
   // Older Web App pushes and passkey changes name no session.
   if (kind === "web-app-access") return null;
 
-  return constellationId === undefined || constellationId === null
-    ? { screen: "thread", hostId, sessionId }
-    : { screen: "constellation", hostId, constellationId };
+  if (constellationId !== undefined && constellationId !== null)
+    return { screen: "constellation", hostId, constellationId };
+
+  // A Schedule that starts sessions has none to open when it is skipped, refused or paused.
+  return sessionId === "" ? null : { screen: "thread", hostId, sessionId };
 };
 
 /** The answer an action asks for, or null for a tap or a push that isn't an approval. */
