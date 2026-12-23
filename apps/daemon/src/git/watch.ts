@@ -39,8 +39,9 @@ export const gitDirsOf = async (cwd: string): Promise<GitDirs> => {
     await gitText(cwd, ["rev-parse", "--absolute-git-dir", "--git-common-dir"])
   ).split("\n");
 
+  // Git prints `/` on Windows, where watches report `\`: `realpath` gives the form they compare in.
   // `--git-common-dir` is relative to `cwd` in the main checkout.
-  return { gitDir, commonDir: await realpath(resolve(cwd, common)) };
+  return { gitDir: await realpath(gitDir), commonDir: await realpath(resolve(cwd, common)) };
 };
 
 const tryWatch = (directory: string, changed: (path: string) => void) => {
