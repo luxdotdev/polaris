@@ -10,6 +10,7 @@ import {
 import {
   bearer,
   bearerCredential,
+  bearerKey,
   call,
   callCredential,
   netrcCredential,
@@ -84,7 +85,8 @@ export type Tokens = ReturnType<typeof tokensWith>;
 
 let attributeTokens: Tokens | undefined;
 
-const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(?:"[^"]*"|'[^']*')/g;
+// A value ends at its quote, or with the tag when a `>` inside the value cut the attributes short.
+const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(["'])[^]*?(?:\3|(?=>?$))/g;
 
 // A quoted attribute may break lines around `=` or in its value, which the key rule does not read.
 const hideNamedAttributes = (attributes: string): string =>
@@ -102,6 +104,37 @@ const redactAttributes = (attributes: string): string => {
   return redacted.text;
 };
 
+// Any element: the key rule reads an attribute on one line, so only line-broken ones need this.
+const brokenAttributes = (attributes: string | undefined, offset: number): Range | undefined => {
+  if (attributes === undefined || !/[\r\n]/.test(attributes)) return;
+
+  if (hideNamedAttributes(attributes) === attributes) return;
+
+  return {
+    start: offset,
+    end: offset + attributes.length,
+    replacement: redactAttributes(attributes),
+  };
+};
+
+// Either the word or what follows `=` may be the secret, so the word goes with the key rule's value.
+const keyedBearer = (text: string, offset: number): Range | undefined => {
+  const word = bearerKey(text, offset);
+
+  if (word === undefined) return;
+  const label = text.slice(word.start, word.end).replace(/=+$/, "");
+
+  const value = pairCredential({
+    text,
+    label,
+    before: word.start,
+    offset: word.end,
+    separator: "=",
+  });
+
+  return { start: word.start, end: Math.max(word.end, value?.end ?? word.end) };
+};
+
 // An element's content is hidden and its attributes are scanned, not skipped (V-249).
 const elementRange = (
   text: string,
@@ -111,7 +144,9 @@ const elementRange = (
 ): Range | undefined => {
   const range = xmlCredential(text, name, attributes, offset);
 
-  if (range === undefined || range.start <= offset + 1) return range;
+  if (range === undefined) return brokenAttributes(attributes, offset);
+
+  if (range.start <= offset + 1) return range;
   const opening = text.slice(offset, range.start);
   const safe = redactAttributes(opening);
 
@@ -138,7 +173,9 @@ const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
     return { start: match.index, end: offset };
   }
 
-  if (match[tokens.bearer] !== undefined) return bearerCredential(text, match, offset);
+  if (match[tokens.bearer] !== undefined) {
+    return keyedBearer(text, offset) ?? bearerCredential(text, match, offset);
+  }
 
   if (match[tokens.sql] !== undefined) {
     return sqlCredential(text, match, offset) ?? netrcCredential(text, match, offset);

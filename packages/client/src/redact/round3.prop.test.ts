@@ -30,6 +30,16 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ["V-248", "Bearer password==hunter2", ["hunter2"]],
   ["V-248", "Basic dXNlcjpwYXNzPw==<br>", ["dXNlcjpwYXNzPw"]],
   ["V-248", "Basic dXNlcjpwYXNzPw=.next", ["dXNlcjpwYXNzPw"]],
+  ["V-248", "Bearer password={a: hunter2, b: hunter3}", ["hunter2", "hunter3"]],
+  ["V-248", "Bearer password=[hunter2, hunter3]", ["hunter2", "hunter3"]],
+  ["V-248", "Bearer authorization=Digest hunter2", ["hunter2"]],
+  [
+    "V-249",
+    '<credentials password=\n"a>hunter2" type="x">hunter3</credentials>',
+    ["a>hunter2", "hunter3"],
+  ],
+  ["V-249", '<login user="bob" password\n=\n"hunter2"/>', ["hunter2"]],
+  ["V-249", '<login user="bob" password\n=\n"hunter2">x</login>', ["hunter2"]],
   [
     "V-249",
     '<credentials password\n="hunter2" type="x">hunter3</credentials>',

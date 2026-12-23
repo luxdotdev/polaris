@@ -130,14 +130,19 @@ const keyAhead = (text: string, start: number, end: number): boolean => {
   return sensitive(text.slice(start, end).replace(/=+$/, ""));
 };
 
+/** `Bearer password=x`, or a padded token with text glued on: where the word starts and its `=` ends. */
+export const bearerKey = (text: string, offset: number) => {
+  const start = endOf(spaces, text, offset);
+  const end = endOf(bearerToken, text, start);
+
+  return keyAhead(text, start, end) ? { start, end } : undefined;
+};
+
 export const bearerCredential = (text: string, match: RegExpExecArray, offset: number) => {
   const start = endOf(spaces, text, offset);
   const end = endOf(bearerToken, text, start);
 
   if (text.startsWith(marker, start)) return credential(text, start, valueEnd(text, start, "word"));
-
-  // `Bearer password=x` or a padded token with text glued on: either may be the secret, so both go.
-  if (keyAhead(text, start, end)) return credential(text, start, valueEnd(text, end, "assign"));
 
   return looksLikeCredential(match[0], text.slice(start, end)) ||
     wholeValue(text, match.index, start, end)
