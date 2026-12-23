@@ -21,9 +21,9 @@ import {
   decodeTelemetryReport,
   HISTOGRAM_SPECS,
   bucketIndex,
-  toUtcHour,
 } from "@polaris/telemetry";
-import { Effect, Fiber, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, Predicate, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -32,7 +32,7 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir,
-  waitFor,
+  waitForModel,
 } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -111,6 +111,7 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
 
     const fakes = makeFakes();
     const layer = engineLayer({ filename: stateDbPath, fakes, drivers: [driver] });
+    const hourMs = Date.parse("2026-12-09T10:00:00Z");
 
     const liveAcc = createRollupAccumulator({ fromBeginning: true });
     let capturedCursor: string | null = null;
@@ -118,134 +119,131 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
     const sCustom = SessionId.make("s-custom");
 
     await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const engine = yield* Engine;
-          const store = yield* EventStore;
+      Effect.andThen(
+        TestClock.setTime(hourMs + 1_000),
+        Effect.scoped(
+          Effect.gen(function* () {
+            const engine = yield* Engine;
+            const store = yield* EventStore;
+            const folded = yield* Deferred.make<void>();
 
-          const stream = yield* store.subscribe({
-            filter: isRollupLiveItem,
-            includeConstellation: true,
-          });
+            const stream = yield* store.subscribe({
+              filter: isRollupLiveItem,
+              includeConstellation: true,
+            });
 
-          const consumer = yield* Stream.runForEach(stream, (item) =>
-            Effect.sync(() => {
-              if (Predicate.isTagged(item, "Event")) liveAcc.step(item.envelope);
-            })
-          ).pipe(Effect.forkScoped);
+            const consumer = yield* Stream.runForEach(stream, (item) =>
+              Effect.gen(function* () {
+                if (!Predicate.isTagged(item, "Event")) return;
+                liveAcc.step(item.envelope);
+                const { event } = item.envelope;
 
-          const repo = fakeRepo();
+                if (Predicate.isTagged(event, "TurnEnded") && event.turn.sessionId === sCustom) {
+                  yield* Deferred.succeed(folded, undefined);
+                }
+              })
+            ).pipe(Effect.forkScoped);
 
-          yield* engine.dispatch({
-            commandId: cid(),
-            command: Command.cases.RegisterWorkspace.make({ path: repo, name: "demo" }),
-            deviceLabel: "MacStudio",
-          });
+            const repo = fakeRepo();
 
-          const model = yield* waitFor((m) =>
-            [...m.workspaces.values()].some((w) => w.path === repo)
-          );
+            yield* engine.dispatch({
+              commandId: cid(),
+              command: Command.cases.RegisterWorkspace.make({ path: repo, name: "demo" }),
+              deviceLabel: "MacStudio",
+            });
 
-          const workspace: Workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
+            const model = yield* waitForModel((m) =>
+              [...m.workspaces.values()].some((w) => w.path === repo)
+            );
 
-          // Session 1: catalogue model (claude-opus-5-5).
-          yield* engine.dispatch({
-            commandId: cid(),
-            command: Command.cases.StartSession.make({
-              sessionId: sKnown,
-              workspaceId: workspace.id,
-              harness: "claude",
-              placement: SessionPlacement.cases.InPlace.make({}),
-              permissionMode: "supervised",
-              model: "claude-opus-5-5",
-              effort: null,
-              prompt: "Build the rollup",
-              attachments: [],
-            }),
-            deviceLabel: "MacStudio",
-          });
+            const workspace: Workspace = [...model.workspaces.values()].find(
+              (w) => w.path === repo
+            )!;
 
-          yield* waitFor((m) => m.sessions.get(sKnown)?.session.state === "idle");
-          capturedCursor = (yield* store.model).sessions.get(sKnown)?.session.harnessCursor ?? null;
+            // Session 1: catalogue model (claude-opus-5-5).
+            yield* engine.dispatch({
+              commandId: cid(),
+              command: Command.cases.StartSession.make({
+                sessionId: sKnown,
+                workspaceId: workspace.id,
+                harness: "claude",
+                placement: SessionPlacement.cases.InPlace.make({}),
+                permissionMode: "supervised",
+                model: "claude-opus-5-5",
+                effort: null,
+                prompt: "Build the rollup",
+                attachments: [],
+              }),
+              deviceLabel: "MacStudio",
+            });
 
-          // Session 2: non-catalogue custom model -> must fold to "custom".
-          yield* engine.dispatch({
-            commandId: cid(),
-            command: Command.cases.StartSession.make({
-              sessionId: sCustom,
-              workspaceId: workspace.id,
-              harness: "claude",
-              placement: SessionPlacement.cases.InPlace.make({}),
-              permissionMode: "supervised",
-              model: "internal/private-model-v9",
-              effort: null,
-              prompt: "Run custom model",
-              attachments: [],
-            }),
-            deviceLabel: "MacStudio",
-          });
+            const known = yield* waitForModel(
+              (m) => m.sessions.get(sKnown)?.session.state === "idle"
+            );
 
-          yield* waitFor((m) => m.sessions.get(sCustom)?.session.state === "idle");
+            capturedCursor = known.sessions.get(sKnown)?.session.harnessCursor ?? null;
 
-          // Wait until live consumer has folded both completed Turns.
-          const waitUntilFolded = Effect.gen(function* () {
-            for (let i = 0; i < 100; i += 1) {
-              const reports = liveAcc.buildReports(META);
+            // Session 2: non-catalogue custom model -> must fold to "custom".
+            yield* engine.dispatch({
+              commandId: cid(),
+              command: Command.cases.StartSession.make({
+                sessionId: sCustom,
+                workspaceId: workspace.id,
+                harness: "claude",
+                placement: SessionPlacement.cases.InPlace.make({}),
+                permissionMode: "supervised",
+                model: "internal/private-model-v9",
+                effort: null,
+                prompt: "Run custom model",
+                attachments: [],
+              }),
+              deviceLabel: "MacStudio",
+            });
 
-              const totalTurns = reports.reduce(
-                (sum, r) => sum + r.usage.reduce((s, u) => s + u.turns, 0),
-                0
-              );
+            yield* waitForModel((m) => m.sessions.get(sCustom)?.session.state === "idle");
+            yield* Deferred.await(folded);
 
-              if (totalTurns === 2) return;
-              yield* Effect.sleep("10 millis");
-            }
-          });
+            // The open EventStore has both sidecars and pages written after the WAL header.
+            expect(existsSync(`${stateDbPath}-shm`)).toBe(true);
+            expect(statSync(`${stateDbPath}-wal`).size).toBeGreaterThan(32);
+            const liveReports = liveAcc.buildReports(META);
+            const historicReports = foldStateSqlite(stateDbPath, META, { batchSize: 2 });
 
-          yield* waitUntilFolded;
+            expect(historicReports).toEqual(liveReports);
+            expect(historicReports).toHaveLength(1);
 
-          // The open EventStore has both sidecars and pages written after the WAL header.
-          expect(existsSync(`${stateDbPath}-shm`)).toBe(true);
-          expect(statSync(`${stateDbPath}-wal`).size).toBeGreaterThan(32);
-          const liveReports = liveAcc.buildReports(META);
-          const historicReports = foldStateSqlite(stateDbPath, META, { batchSize: 2 });
+            const report = historicReports[0]!;
+            const decoded = decodeTelemetryReport(report);
 
-          expect(historicReports).toEqual(liveReports);
-          expect(historicReports).toHaveLength(1);
+            expect(checkPlausible(decoded, { now: hourMs + 3_600_000 }).ok).toBe(true);
+            expect(report.onboarding).toEqual([
+              "first-workspace",
+              "first-session",
+              "first-turn-completed",
+            ]);
+            expect(report.features).toEqual([{ feature: "visualizations", count: 2 }]);
 
-          const report = historicReports[0]!;
-          const decoded = decodeTelemetryReport(report);
+            const knownRow = report.usage.find((u) => u.model === "claude-opus-5-5");
+            const customRow = report.usage.find((u) => u.model === "custom");
 
-          expect(checkPlausible(decoded).ok).toBe(true);
-          expect(report.onboarding).toEqual([
-            "first-workspace",
-            "first-session",
-            "first-turn-completed",
-          ]);
-          expect(report.features).toEqual([{ feature: "visualizations", count: 2 }]);
+            expect(knownRow?.turns).toBe(1);
+            expect(knownRow?.outputTokens).toBe(320);
+            expect(knownRow?.generationMs).toBe(4_000);
+            expect(knownRow?.ttftMs?.counts[bucketIndex(HISTOGRAM_SPECS.ttftMs.bounds, 450)!]).toBe(
+              1
+            );
+            expect(
+              knownRow?.tokensPerSec?.counts[bucketIndex(HISTOGRAM_SPECS.tokensPerSec.bounds, 80)!]
+            ).toBe(1);
+            expect(customRow?.turns).toBe(1);
 
-          const knownRow = report.usage.find((u) => u.model === "claude-opus-5-5");
-          const customRow = report.usage.find((u) => u.model === "custom");
-
-          expect(knownRow?.turns).toBe(1);
-          expect(knownRow?.outputTokens).toBe(320);
-          expect(knownRow?.generationMs).toBe(4_000);
-          expect(knownRow?.ttftMs?.counts[bucketIndex(HISTOGRAM_SPECS.ttftMs.bounds, 450)!]).toBe(
-            1
-          );
-          expect(
-            knownRow?.tokensPerSec?.counts[bucketIndex(HISTOGRAM_SPECS.tokensPerSec.bounds, 80)!]
-          ).toBe(1);
-          expect(customRow?.turns).toBe(1);
-
-          yield* Fiber.interrupt(consumer);
-        })
-      ).pipe(Effect.provide(layer))
+            yield* Fiber.interrupt(consumer);
+          })
+        ).pipe(Effect.provide(layer))
+      ).pipe(Effect.provide(TestClock.layer()))
     );
 
     // Seed a read-only usage.sqlite with one Agent Session row and one outside-Polaris row.
-    const nowHour = toUtcHour(Date.now());
-    const nowHourMs = Date.parse(nowHour);
     const usageDb = openUsageDb(usageDbPath);
 
     try {
@@ -262,8 +260,8 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
         [
           "claude",
           nativeId,
-          nowHourMs + 1_000,
-          nowHourMs,
+          hourMs + 1_000,
+          hourMs,
           "claude-opus-5-5",
           12_000,
           80_000,
@@ -276,18 +274,7 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
       usageDb.run(
         `INSERT INTO usage (harness, native, ts, hour, model, input, cache_read, cache_write, output, reasoning)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          "claude",
-          "outside-cli",
-          nowHourMs + 2_000,
-          nowHourMs,
-          "claude-opus-5-5",
-          99_000,
-          0,
-          0,
-          9_999,
-          0,
-        ]
+        ["claude", "outside-cli", hourMs + 2_000, hourMs, "claude-opus-5-5", 99_000, 0, 0, 9_999, 0]
       );
     } finally {
       usageDb.close();
