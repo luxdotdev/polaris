@@ -2,6 +2,7 @@
 import { LEAD_QUESTION_ATTEMPT_ID } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { questionKey } from "../../store/constellation.ts";
+import { questionRef } from "../plan.ts";
 import { attemptSource, workerText, type WorkerText } from "../statusPrivacy.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
@@ -146,7 +147,7 @@ export const watchQuestion = (
     record.questions.get(questionKey(q.attemptId, q.question.id))?.escalated === true;
 
   const label = frameText(watchMessageExcerpt(task), "folded");
-  const id = frameText(watchMessageExcerpt(q.question.id), "folded");
+  const id = questionRef(watchMessageExcerpt(q.question.id));
 
   const source =
     q.attemptId === LEAD_QUESTION_ATTEMPT_ID

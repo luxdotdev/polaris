@@ -18,6 +18,7 @@ import { leadDismissalLines, loopEventLine, loopStatusLines } from "./loop/forma
 import { loopOf } from "./loop/model.ts";
 import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
+import { questionRef } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { type HostSlots, phaseOf, phaseText, slotLine, workerLine } from "./slots.ts";
 import { heldWait } from "./waiting.ts";
@@ -314,7 +315,7 @@ const questionLines = (
       const attempt = record.graph.attempts.find((a) => a.id === attemptId);
       const route = `${attempt?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}`;
 
-      return `Question ${frameText(question.id, "folded")} · ${route}: ${shown(workerText(allow, attempt?.sessionId, question.text))}`;
+      return `Question ${questionRef(question.id)} · ${route}: ${shown(workerText(allow, attempt?.sessionId, question.text))}`;
     });
 
 const proposalLines = (

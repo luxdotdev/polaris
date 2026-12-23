@@ -26,35 +26,74 @@ const call = (commands: ConstellationCommands, name: string, input: Schema.Json)
     .call(input)
     .then((result) => result.content[0]?.text ?? "");
 
-test("a long status stays under 16,000 characters: the graph goes first, then outline lines, each said", async () => {
-  const record = mixedRecord();
+const statusOf = (summary: string, constellation = mixedRecord().graph): ConstellationCommands => ({
+  ...fakeCommands().commands,
+  status: () =>
+    Effect.succeed(
+      new ConstellationResult({
+        summary,
+        next: "Dispatch.",
+        revision: 4,
+        sequence: null,
+        constellation,
+      })
+    ),
+});
 
-  const outline = Array.from({ length: 900 }, (_, i) => `T${i} · a long Task title · ready`).join(
-    "\n"
+const jsonKeys = (text: string) =>
+  Object.keys(
+    Schema.decodeUnknownSync(JsonObject)(text.split("\n").find((line) => line.startsWith("{"))!)
   );
 
-  const commands: ConstellationCommands = {
-    ...fakeCommands().commands,
-    status: () =>
-      Effect.succeed(
-        new ConstellationResult({
-          summary: outline,
-          next: "Dispatch.",
-          revision: 4,
-          sequence: null,
-          constellation: record.graph,
-        })
-      ),
-  };
+const longOutline = Array.from({ length: 900 }, (_, i) => `T${i} · a long Task title · ready`).join(
+  "\n"
+);
 
+/** The mixed graph, with one Task's brief `chars` long: the graph carries it, `tasks` doesn't. */
+const graphWithBrief = (chars: number) => {
+  const { graph } = mixedRecord();
+  const [first, ...rest] = graph.tasks;
+
+  return Constellation.make(
+    Struct.assign(graph, {
+      tasks: [Task.make(Struct.assign(first!, { brief: "b".repeat(chars) })), ...rest],
+    })
+  );
+};
+
+const GRAPH_KEYS = ["tasks", "constellation", "projections", "proposals"];
+
+test.each([
+  ["900 lines", longOutline],
+  ["one 15,000-character title", `"Build" · running\nA · "${"t".repeat(15_000)}" · ready`],
+])("a requested graph that fits stays whole and the outline is cut: %s", async (_name, outline) => {
+  const text = await call(statusOf(outline), "status", { json: true, graph: true });
+
+  expect(text.length).toBeLessThanOrEqual(CAP);
+  expect(jsonKeys(text)).toEqual(GRAPH_KEYS);
+  expect(text).not.toContain("was left out");
+  expect(text).toEndWith("Next: Dispatch.");
+});
+
+test("a graph too big for the cap goes first, then outline lines, each said", async () => {
+  const commands = statusOf(longOutline, graphWithBrief(CAP));
   const text = await call(commands, "status", { json: true, graph: true });
-  const json = text.split("\n").find((line) => line.startsWith("{"))!;
 
   expect(text.length).toBeLessThanOrEqual(CAP);
   expect(text).toContain("The graph (constellation, projections) was left out");
-  expect(Object.keys(Schema.decodeUnknownSync(JsonObject)(json))).toEqual(["tasks", "proposals"]);
+  expect(jsonKeys(text)).toEqual(["tasks", "proposals"]);
   expect(text).toMatch(/… \d+ more lines left out .*narrow it with task, openOnly or since/);
   expect(text).toEndWith("Next: Dispatch.");
+});
+
+test("status stays under the cap at every outline length, with a graph that fits or not", async () => {
+  for (const graph of [mixedRecord().graph, graphWithBrief(CAP)])
+    for (let chars = 1; chars < CAP + 200; chars += 13) {
+      const outline = "o".repeat(chars);
+      const text = await call(statusOf(outline, graph), "status", { json: true, graph: true });
+
+      expect(text.length).toBeLessThanOrEqual(CAP);
+    }
 });
 
 test("V-377: status { json: true } drops JSON before clipping a Lead-dismissal block", async () => {
