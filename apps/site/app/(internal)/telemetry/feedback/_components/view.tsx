@@ -1,10 +1,12 @@
 /** One Feedback record for admins: what was said, from where, how triage read it, and its bundle. */
 import { formatCrashSignature, type FeedbackRecord } from "@polaris/feedback";
 import type { ReactNode } from "react";
-import { devAdmin, SIGN_OUT_PATH } from "../../../../../lib/telemetry/adminSession";
+import { FEEDBACK_INDEX_PATH } from "../../../../api/feedback/_lib/adminUrl";
 import { fmtInt } from "../../_components/format";
 import { Panel } from "../../_components/ui";
 import type { BundleState } from "../_lib/record";
+import { withoutBidi } from "../_lib/text";
+import { FeedbackFrame } from "./frame";
 
 const STATUS: Record<FeedbackRecord["status"], string> = {
   received: "Received",
@@ -36,9 +38,6 @@ function Fields({ rows }: { readonly rows: ReadonlyArray<readonly [string, React
 const Muted = ({ children }: { readonly children: ReactNode }) => (
   <p className="text-body text-text-subtle">{children}</p>
 );
-
-/** Sender text without the controls that could reorder it to read as something else. */
-const withoutBidi = (text: string): string => text.replaceAll(/\p{Bidi_Control}/gu, "").trim();
 
 /** The login identifies the sender; the name is whatever they chose, so it never shares its row. */
 function senderRows(sender: FeedbackRecord["sender"]): ReadonlyArray<readonly [string, string]> {
@@ -190,37 +189,17 @@ export function FeedbackView({
   readonly bundleHref: string | null;
 }) {
   return (
-    <div className="bg-ground text-body text-text-default min-h-screen font-sans">
-      <div className="mx-auto flex max-w-[880px] flex-col gap-3 px-4 py-5 sm:px-6">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="text-title text-text-strong">Feedback</h1>
-            <span className="border-hairline text-caption text-text-subtle rounded-full border px-2 py-0.5">
-              Internal
-            </span>
-            <code className="text-caption text-text-subtle truncate">{record.id}</code>
-          </div>
-          {devAdmin(process.env) === null ? (
-            <form action={SIGN_OUT_PATH} method="post">
-              <button
-                className="rounded-control text-label text-text-subtle hover:bg-fill-hover hover:text-text-default px-3 py-1.5"
-                type="submit"
-              >
-                Sign out all sessions
-              </button>
-            </form>
-          ) : null}
-        </header>
-        <main className="flex flex-col gap-2">
-          <Message record={record} />
-          <Linear linear={record.linear} />
-          <Bundle state={bundle} href={bundleHref} />
-          <div className="grid gap-2 md:grid-cols-2">
-            <Context context={record.context} />
-            <Classification record={record} />
-          </div>
-        </main>
+    <FeedbackFrame
+      detail={<code className="text-caption text-text-subtle truncate">{record.id}</code>}
+      action={{ label: "All feedback", href: FEEDBACK_INDEX_PATH }}
+    >
+      <Message record={record} />
+      <Linear linear={record.linear} />
+      <Bundle state={bundle} href={bundleHref} />
+      <div className="grid gap-2 md:grid-cols-2">
+        <Context context={record.context} />
+        <Classification record={record} />
       </div>
-    </div>
+    </FeedbackFrame>
   );
 }

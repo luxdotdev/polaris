@@ -45,6 +45,10 @@ For local sign-in, run the site on `http://localhost:3000` and point `TELEMETRY_
 local Account Server running with `NODE_ENV=development`. `TELEMETRY_DEV_ADMIN=1` instead skips
 sign-in for local dashboard work; it has no effect in production.
 
+`/telemetry/feedback` lists the newest 100 Feedback of the last 30 days (kind, area, Linear issue,
+age) behind the same sign-in, and the weekly digest's button opens it; `/telemetry/feedback/<id>` is
+one Feedback with its diagnostics bundle.
+
 ## Docs, and the site for agents and search
 
 - **Docs:** `/docs` and `/docs/<slug>`. The table of contents is `components/docs/pages.ts`; each page is `content/docs/<slug>.mdx`, rendered with the components in `mdx-components.tsx`.
