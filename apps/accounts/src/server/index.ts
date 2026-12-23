@@ -39,7 +39,7 @@ export const accountServer = (
   });
 
   const services = Context.make(Accounts, { config, db, auth }).pipe(
-    Context.add(ShareChanges, ShareChanges.make()),
+    Context.add(ShareChanges, ShareChanges.make(events)),
     Context.add(PollClock, pollTiming)
   );
 
