@@ -34,16 +34,16 @@
     ]
   },
   "exit-conditions": {
-    "hash": "5f90901cee9e7378",
+    "hash": "9b977e6570545bd1",
     "questions": [
       "how does a loop know when to stop",
       "repeat rounds until lint passes",
       "keep fixing until there are no high severity security issues",
       "why does my loop keep running after the agent fixed the bug",
       "what does 'exit 1 · 12 errors · was 31' mean",
-      "loop exited early because the lead dismissed some issues",
       "where do i see which vulnerabilities the lead dismissed in a loop",
-      "can a loop stop when all the tests on the claims pass"
+      "can a loop stop when all the tests on the claims pass",
+      "make a running loop fix medium issues too"
     ]
   },
   "commands-run-only-in-auto-mode": {
