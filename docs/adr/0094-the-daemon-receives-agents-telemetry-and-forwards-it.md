@@ -47,7 +47,13 @@ commands Polaris launches, and forwards what it receives to the app's own collec
   doesn't receive each one twice.
 - **Storage.** A separate per-Host SQLite file, never the event log: about 200 MB or 7 days per
   checkout, sampled under pressure but keeping every error span and every trace a Turn links.
-  Sensitive attributes (authorization, cookies, tokens) are redacted on ingest.
+  Sensitive attributes (authorization, cookies, tokens) are redacted on ingest. Redaction fails
+  closed: JavaScriptCore answers "no match" when its regex engine gives up on a long text, so the
+  scanner's pattern ends in an alternative that always matches at the end of the text, and a null
+  means a give-up. The rest of that text is then replaced, never passed through: scanning on from
+  any later point could start in the middle of a value whose key is in the part not read. JSC keeps
+  a pattern that overflowed on its slower interpreter, which gives up on long text, so the next text
+  is scanned with a fresh copy of the pattern (ENG-1516).
 - **Instrumentation.** Opt-in per Workspace, Node only, by `NODE_OPTIONS=--import` of a bundled
   register script, skipped when the project depends on an OpenTelemetry SDK (a preload can't know
   the app will register its own provider later, and the first registration wins). Deno gets
