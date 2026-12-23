@@ -28,6 +28,7 @@ import {
   RiskSummaryRef,
   SecretRejected,
   type SecretRejectedReason,
+  SuggestedReply,
   Sequence,
   SessionId,
   SessionStreamItem,
@@ -131,6 +132,10 @@ export const event = (sequence: number, domain: DomainEvent) =>
       event: domain,
     }),
   });
+
+/** The Suggested Reply for after Turn `index`. */
+export const suggested = (index: number, text = "Go with B.") =>
+  new SuggestedReply({ turnId: TurnId.make(`t-${index}`), text, source: "polaris" });
 
 export const finding = (fields: Partial<RiskFinding> = {}) =>
   new RiskFinding({

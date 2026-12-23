@@ -179,6 +179,10 @@ const userTurnAfter = (state: SessionFold, turn: Turn): CurrentUserTurn | null =
 const restarted = (held: TurnEntry | undefined, turn: Turn): TurnEntry =>
   held?.subagents === undefined ? entryOf(turn) : { ...entryOf(turn), subagents: held.subagents };
 
+/** The Suggested Reply stays only for the Turn it follows; a newer Turn makes it stale. */
+const replyFor = (reply: Session["suggestedReply"], turnId: string) =>
+  reply?.turnId === turnId ? reply : null;
+
 const startTurn =
   (turn: Turn): Fold =>
   (state) => ({
@@ -187,6 +191,7 @@ const startTurn =
       ...state.session,
       turnCount: Math.max(state.session.turnCount, turn.index + 1),
       currentUserTurn: userTurnAfter(state, turn),
+      suggestedReply: replyFor(state.session.suggestedReply, turn.id),
     },
     turns: [
       ...state.turns.filter((entry) => entry.turn.id !== turn.id),
@@ -220,6 +225,12 @@ const foldEvent = (event: DomainEvent): Fold =>
       SessionModelChanged: ({ model, effort, daybreak }) =>
         daybreak === undefined ? patch({ model, effort }) : patch({ model, effort, daybreak }),
       SessionPermissionModeChanged: ({ permissionMode }) => patch({ permissionMode }),
+      SessionReplySuggested:
+        ({ reply }): Fold =>
+        (state) =>
+          (state.turns.at(-1)?.turn.id ?? reply.turnId) === reply.turnId
+            ? patch({ suggestedReply: reply })(state)
+            : state,
       TurnStarted: ({ turn }) => startTurn(turn),
       TurnItemCompleted: ({ turnId, item, subagentId }) =>
         subagentId === null ? completeItem(turnId, item) : unchanged,

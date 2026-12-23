@@ -8,6 +8,7 @@ const colours = appearance.themes.midnight;
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
   Settings: { get: () => undefined },
   ActivityIndicator: Text,
   Keyboard: { dismiss: () => undefined },
