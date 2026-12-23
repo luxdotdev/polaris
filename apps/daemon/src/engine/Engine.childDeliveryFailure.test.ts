@@ -18,11 +18,18 @@ import {
 import { GRACE, layerOn, run } from "./Engine.interrupt.testing.ts";
 import { makeFakes, waitFor, waitUntil } from "./testing.ts";
 
-const scenarios = ["ambiguous", "rejected", "replaced owner", "successor Turn"] as const;
+const scenarios = [
+  "ambiguous",
+  "rejected",
+  "rejected after reconnect",
+  "replaced owner",
+  "successor Turn",
+] as const;
 
 for (const scenario of scenarios) {
   test(`child prompt failure: ${scenario}`, async () => {
-    const { fake, start } = setup({ endChildTurn: scenario === "rejected" });
+    const rejected = scenario === "rejected" || scenario === "rejected after reconnect";
+    const { fake, start } = setup({ endChildTurn: rejected });
     const release = Latch.makeUnsafe(false);
     let owner = fake.server;
 
@@ -39,14 +46,19 @@ for (const scenario of scenarios) {
                 if (options.sessionId !== child || input.prompt === "successor")
                   return session.sendTurn(input);
 
-                if (scenario === "rejected")
-                  return input.prompt === "reject"
-                    ? new HarnessError({
-                        harness: "codex",
-                        message: "Input rejected",
-                        notSubmitted: true,
-                      })
-                    : session.sendTurn(input);
+                if (rejected && input.prompt !== "reject") return session.sendTurn(input);
+
+                if (rejected)
+                  return Effect.suspend(() => {
+                    // The send replaced its own connection (an argv reconnect) before the refusal.
+                    if (scenario === "rejected after reconnect") owner = { restarts: 0 };
+
+                    return new HarnessError({
+                      harness: "codex",
+                      message: "Input rejected",
+                      notSubmitted: true,
+                    });
+                  });
 
                 return session
                   .sendTurn(input)
@@ -79,7 +91,7 @@ for (const scenario of scenarios) {
           );
         }
 
-        if (scenario === "rejected")
+        if (rejected)
           yield* dispatch(
             Command.cases.SendTurn.make({ sessionId: child, prompt: "reject", attachments: [] })
           );
@@ -96,14 +108,14 @@ for (const scenario of scenarios) {
         expect(record.session.backgroundTasks).toEqual([commandTask]);
         expect(record.subagents.has(worker)).toBe(true);
         expect(record.session.subagent?.stopPending === true).toBe(scenario === "ambiguous");
-        expect(record.turns.at(-1)?.status).toBe(scenario === "rejected" ? "failed" : "working");
+        expect(record.turns.at(-1)?.status).toBe(rejected ? "failed" : "working");
 
         if (scenario === "successor Turn") {
           yield* waitUntil(() => fake.latest(child)?.turns.at(-1)?.prompt === "successor");
           expect(record.turns.at(-1)?.prompt).toBe("successor");
         }
 
-        if (scenario === "rejected") {
+        if (rejected) {
           fake
             .latest(child)!
             .emit(
