@@ -26,6 +26,17 @@ export const fmtUnit = (value: number | null, unit: string): string => {
 
 export const fmtShare = (share: number): string => `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%`;
 
+/** How long ago, in its largest whole unit; the exact time belongs beside it. */
+export const fmtAge = (ms: number): string => {
+  const minutes = Math.floor(ms / 60_000);
+
+  if (minutes < 1) return "Just now";
+
+  if (minutes < 60) return `${minutes}m ago`;
+
+  return minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
+};
+
 export const fmtDelta = (pct: number | null): string => {
   if (pct === null) return DASH;
 

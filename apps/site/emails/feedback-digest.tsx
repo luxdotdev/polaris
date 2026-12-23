@@ -247,7 +247,7 @@ const previewDigest: WeeklyDigestData = {
       filedThisWeek: true,
     },
   ],
-  adminUrl: `${site.origin}/telemetry`,
+  adminUrl: `${site.origin}/telemetry/feedback`,
 };
 
 export default function FeedbackDigestEmailPreview() {

@@ -5,6 +5,7 @@ import {
   safeNext,
   SESSION_COOKIE,
   SIGN_IN_PATH,
+  SIGN_OUT_PATH,
 } from "./lib/telemetry/adminSession";
 
 /** The telemetry gate runs before rendering, so a non-admin's 404 is the site's ordinary one. */
@@ -19,9 +20,12 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return directAdapter ? notFound(request) : NextResponse.next();
   }
 
-  if (await lapsedSession(session, process.env)) return toSignIn(request);
+  if (!(await lapsedSession(session, process.env))) return notFound(request);
 
-  return notFound(request);
+  // The sign-out route clears a lapsed cookie; a redirect here would leave it in place.
+  return path === SIGN_OUT_PATH && request.method === "POST"
+    ? NextResponse.next()
+    : toSignIn(request);
 }
 
 const notFound = (request: NextRequest) =>

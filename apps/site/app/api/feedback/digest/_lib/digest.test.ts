@@ -282,7 +282,7 @@ describe("R2 listing and weekly aggregation", () => {
     const digest = aggregateWeeklyDigest(loaded, WINDOW_START_MS, NOW_MS);
 
     expect(digest.weekOfLabel).toBe("Dec 7, 2026");
-    expect(digest.adminUrl).toBe("https://polaris.lux.dev/telemetry");
+    expect(digest.adminUrl).toBe("https://polaris.lux.dev/telemetry/feedback");
     expect(digest.counts).toEqual({
       feedback: 6,
       issuesFiled: 2,
@@ -453,7 +453,7 @@ describe("SES digest sender and F5 light email", () => {
       "https://polaris.lux.dev/telemetry/feedback/2026-12-12_00000000-0000-4000-8000-000000000005"
     );
     expect(html).toContain("Open the feedback admin");
-    expect(html).toContain('href="https://polaris.lux.dev/telemetry"');
+    expect(html).toContain('href="https://polaris.lux.dev/telemetry/feedback"');
     expect(html).toContain("Muse Ember 1.1");
     expect(html).toContain("180 days");
     expect(text).toContain("WEEK OF DEC 7, 2026");
