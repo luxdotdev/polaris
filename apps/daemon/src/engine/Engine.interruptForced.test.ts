@@ -3,8 +3,10 @@
  * stays in flight and blocks the next, until the Harness ends it or the user forces Stop.
  */
 import { describe, expect, test } from "bun:test";
-import { Command, CommandRejected } from "@polaris/protocol";
-import { Duration, Effect, Latch } from "effect";
+import { Command, CommandRejected, type SessionId } from "@polaris/protocol";
+import { Clock, Duration, Effect, Latch, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import { Engine } from "./Engine.ts";
 import {
   confirms,
   dispatch,
@@ -13,30 +15,78 @@ import {
   interrupt,
   layerOn,
   OTHER,
-  run,
   S,
   send,
   session,
   tagsFor,
-  working,
+  working as startWorking,
 } from "./Engine.interrupt.testing.ts";
 import { child, commandTask, setup, tighten, worker } from "./subagentBackground.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { type FakeDriver, makeFakeDriver, makeFakes, waitFor, waitUntil } from "./testing.ts";
 
-const layerFor = (driver: FakeDriver, interruptGrace: Duration.Input = GRACE) =>
-  layerOn(makeFakes(), driver, interruptGrace);
+const layerFor = (driver: FakeDriver) => layerOn(makeFakes(), driver, GRACE);
+
+type Env = Engine | EventStore;
+
+const run = <A, E>(
+  layer: Layer.Layer<Env>,
+  scenario: (
+    expire: Effect.Effect<void>,
+    pending: Set<symbol>,
+    clock: TestClock.TestClock
+  ) => Effect.Effect<A, E, Env>
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make({ warningDelay: "1 minute" });
+        const pending = new Set<symbol>();
+
+        const observed: Clock.Clock = {
+          ...clock,
+          sleep: (duration) =>
+            Duration.toMillis(duration) !== Duration.toMillis(GRACE)
+              ? clock.sleep(duration)
+              : Effect.suspend(() => {
+                  const token = Symbol();
+                  pending.add(token);
+
+                  return clock
+                    .sleep(duration)
+                    .pipe(Effect.ensuring(Effect.sync(() => void pending.delete(token))));
+                }),
+        };
+
+        const expire = waitUntil(() => pending.size > 0, undefined, "Stop grace is armed").pipe(
+          Effect.andThen(clock.adjust(GRACE))
+        );
+
+        return yield* scenario(expire, pending, clock).pipe(
+          Effect.provide(layer.pipe(Layer.provide(Layer.succeed(Clock.Clock)(observed)))),
+          Effect.provideService(Clock.Clock, observed)
+        );
+      })
+    )
+  );
+
+const working = Effect.fnUntraced(function* (driver: FakeDriver, id: SessionId = S) {
+  yield* startWorking(driver, id);
+  yield* waitUntil(() => driver.latest(id)?.turns.length === 1);
+
+  return driver.latest(id)!;
+});
 
 describe("Stop on a shared Harness server", () => {
   test("on a server that closing doesn't stop, the Turn stays in flight and blocks the next", async () => {
     const driver = makeFakeDriver("codex", { sharedServer: () => true });
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (expire, pending, clock) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
+        yield* expire;
 
         const model = yield* waitFor(
           (m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null
@@ -56,7 +106,13 @@ describe("Stop on a shared Harness server", () => {
         // A Stop again asks the Harness again, and still nothing ends or closes.
         yield* interrupt;
         yield* waitUntil(() => harness.interrupts === 2);
-        yield* Effect.sleep(Duration.times(GRACE, 3));
+        // A mode handoff runs in the same lane after the second Stop releases it.
+        yield* dispatch(
+          Command.cases.SetPermissionMode.make({ sessionId: S, permissionMode: "auto" })
+        );
+        yield* waitUntil(() => harness.modes.includes("auto"));
+        expect(pending.size).toBe(0);
+        yield* clock.adjust(Duration.times(GRACE, 3));
         expect(harness.closed).toBe(false);
         expect(driver.server.restarts).toBe(0);
         expect((yield* session).turns[0]).toMatchObject({ status: "working" });
@@ -73,8 +129,7 @@ describe("Stop on a shared Harness server", () => {
   test("a forced Stop restarts the server: the Turn ends, and the session beside it resumes", async () => {
     const driver = makeFakeDriver("codex", { sharedServer: () => true });
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (expire) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         const beside = yield* working(driver, OTHER);
@@ -83,6 +138,7 @@ describe("Stop on a shared Harness server", () => {
         expect(yield* Effect.flip(force)).toBeInstanceOf(CommandRejected);
         yield* interrupt;
         expect(yield* Effect.flip(force)).toBeInstanceOf(CommandRejected);
+        yield* expire;
         yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
         expect(driver.server.restarts).toBe(0);
 
@@ -134,14 +190,14 @@ describe("Stop on a shared Harness server", () => {
         },
       };
 
-      await run(
-        layerFor(driver),
+      await run(layerFor(driver), (expire) =>
         Effect.gen(function* () {
           const harness = yield* start;
           yield* working(driver);
           yield* dispatch(tighten);
           yield* waitFor((m) => m.sessions.get(child)?.session.subagent?.stopPending === true);
           yield* interrupt;
+          yield* expire;
           yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
           yield* force;
           yield* began.await;
@@ -169,8 +225,7 @@ describe("Stop on a shared Harness server", () => {
 
   test("a peer child disconnected before Force Stop is released when its shared owner confirms exit", async () => {
     const { fake, start } = setup({ endChildTurn: false });
-    await run(
-      layerFor(fake),
+    await run(layerFor(fake), (expire) =>
       Effect.gen(function* () {
         const harness = yield* start;
         yield* working(fake);
@@ -179,6 +234,7 @@ describe("Stop on a shared Harness server", () => {
         expect(detached.sessions.get(child)?.session.subagent?.stopPending).toBe(true);
         yield* waitUntil(() => harness.closed);
         yield* interrupt;
+        yield* expire;
         yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
         yield* force;
 
@@ -217,12 +273,12 @@ describe("Stop on a shared Harness server", () => {
         },
       };
 
-      await run(
-        layerFor(driver),
+      await run(layerFor(driver), (expire) =>
         Effect.gen(function* () {
           const harness = yield* start;
           const store = yield* EventStore;
           yield* dispatch(tighten);
+          yield* expire;
           yield* waitFor((m) => m.sessions.get(child)?.turns[0]?.interruptUnconfirmedAt != null);
           const before = harness.interrupts;
           yield* dispatch(Command.cases.Interrupt.make({ sessionId: child, force: true }));
@@ -243,11 +299,11 @@ describe("Stop on a shared Harness server", () => {
   test("InterruptUnconfirmed is held from Clients that didn't announce it too", async () => {
     const driver = makeFakeDriver("codex", { sharedServer: () => true });
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (expire) =>
       Effect.gen(function* () {
         yield* working(driver);
         yield* interrupt;
+        yield* expire;
         yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
 
         expect(yield* tagsFor(["session.interrupt-requested"])).toContain("InterruptUnconfirmed");

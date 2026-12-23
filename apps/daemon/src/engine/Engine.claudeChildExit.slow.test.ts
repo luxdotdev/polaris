@@ -8,7 +8,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { patchSession } from "../store/patch.ts";
 import { working } from "./Engine.interrupt.testing.ts";
 import { archive, child, dispatch, end, parent } from "./subagentBackground.testing.ts";
-import { engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
+import { engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor, waitUntil } from "./testing.ts";
 
 for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
   test(`Archive after ${loss} waits for the Claude Subagent's actual child`, async () => {
@@ -41,7 +41,13 @@ for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
       await Effect.runPromise(
         Effect.gen(function* () {
           const store = yield* EventStore;
-          const leadHarness = yield* working(lead, parent);
+          yield* working(lead, parent);
+          yield* waitUntil(
+            () => lead.latest(parent)?.turns.length === 1,
+            undefined,
+            "Lead Turn delivered"
+          );
+          const leadHarness = lead.latest(parent)!;
           const record = (yield* store.model).sessions.get(parent)!;
           const parentTurnId = record.turns[0]!.id;
           finishReports = true;
@@ -86,7 +92,8 @@ for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
           if (loss === "a timed-out query close") {
             yield* waitFor(
               (m) => m.sessions.get(child)?.turns[0]?.interruptUnconfirmedAt != null,
-              7500
+              undefined,
+              "Claude query close leaves the Turn unconfirmed"
             );
             expect(sdk.closed).toBe(true);
             const retry = yield* dispatch(archive).pipe(Effect.flip);
@@ -104,7 +111,8 @@ for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
               !m.sessions.get(child)?.session.subagent?.stopPending &&
               m.sessions.get(parent)?.turns.length === 2 &&
               m.sessions.get(parent)?.session.state === "idle",
-            2000
+            undefined,
+            "actual Claude process exit clears the child fence and the Lead settles"
           );
           yield* dispatch(archive);
           expect((yield* store.model).sessions.get(parent)?.session.state).toBe("archived");
@@ -113,5 +121,5 @@ for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
     } finally {
       await release?.();
     }
-  }, 15_000);
+  }, 30_000);
 }

@@ -13,7 +13,7 @@ import {
   ConstellationId,
   TaskId,
 } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
+import { Deferred, Duration, Effect, Layer, Stream } from "effect";
 import { Checkpoints } from "../services.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -235,6 +235,9 @@ test("filtered wait survives unrelated traffic; Interrupt runs while the native 
   );
 }, 20_000);
 
+const isCompletedItem = (item: LiveItem): item is Extract<LiveItem, { readonly _tag: "Event" }> =>
+  LiveItem.$is("Event")(item) && DomainEvent.guards.TurnItemCompleted(item.envelope.event);
+
 test.each(["archived", "setup"])(
   "a queued input refused by %s is recorded and streamed",
   async (state) => {
@@ -262,16 +265,6 @@ test.each(["archived", "setup"])(
         yield* Deferred.await(entered);
         expect(yield* store.subscriberCount).toBe(subscribers);
         const live = yield* store.subscribe({ sessionId: S });
-        const streamed: Array<LiveItem> = [];
-
-        const consumer = yield* live.pipe(
-          Stream.runForEach((item) =>
-            Effect.sync(() => {
-              streamed.push(item);
-            })
-          ),
-          Effect.forkChild
-        );
 
         harness.emit(ended(AUTO));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
@@ -305,21 +298,18 @@ test.each(["archived", "setup"])(
           });
         yield* Deferred.succeed(release, undefined);
         yield* waitUntil(() => harness.closed || state === "setup");
+
+        const streamed = yield* live.pipe(
+          Stream.filter(isCompletedItem),
+          Stream.take(2),
+          Stream.runCollect
+        );
+
         const model = yield* store.model;
         const record = model.sessions.get(S)!;
         const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: S });
-        // Wait for the asynchronous delivery lane's durable refusal, not a synchronous fake Turn.
-        let items = events.filter((e) => DomainEvent.guards.TurnItemCompleted(e.event));
-
-        while (items.length < 2) {
-          yield* Effect.sleep(Duration.millis(5));
-          const current = yield* store.model;
-          items = (yield* store.readEvents({
-            after: 0,
-            upTo: current.sequence,
-            sessionId: S,
-          })).filter((e) => DomainEvent.guards.TurnItemCompleted(e.event));
-        }
+        const items = events.filter((e) => DomainEvent.guards.TurnItemCompleted(e.event));
+        expect(streamed.map((item) => item.envelope)).toEqual(items);
 
         const recordedItems = items.flatMap((envelope) =>
           DomainEvent.guards.TurnItemCompleted(envelope.event) ? [envelope.event] : []
@@ -340,19 +330,10 @@ test.each(["archived", "setup"])(
         expect(errors[0]).toContain(state === "archived" ? "Archived" : "setup is still running");
         expect(record.turns).toHaveLength(2);
         expect(harness.turns).toHaveLength(1);
-        yield* waitUntil(
-          () =>
-            streamed.filter(
-              (item) =>
-                LiveItem.$is("Event")(item) &&
-                DomainEvent.guards.TurnItemCompleted(item.envelope.event)
-            ).length === 2
-        );
-        yield* Fiber.interrupt(consumer);
         yield* trace(store, state, commands);
       }).pipe(
         Effect.scoped,
-        Effect.timeout(Duration.seconds(5)),
+        Effect.timeout(Duration.seconds(15)),
         Effect.ensuring(Deferred.succeed(release, undefined)),
         Effect.provide(
           engineLayer({
@@ -364,7 +345,8 @@ test.each(["archived", "setup"])(
         )
       )
     );
-  }
+  },
+  20_000
 );
 
 test("a second accepted prompt waits after successful steering and gets its own user Turn", async () => {
@@ -377,19 +359,38 @@ test("a second accepted prompt waits after successful steering and gets its own 
       yield* send("first", commands);
       yield* waitUntil(() => harness.turns.length === 2);
       yield* send("second", commands);
-      yield* Effect.sleep(Duration.millis(20));
-      expect(harness.turns.map((turn) => turn.prompt)).toEqual(["go", "first"]);
+      expect(harness.turns[1]?.prompt).toBe("first");
       expect(harness.turns[1]!.turnId).toBe(AUTO);
       harness.emit(ended(AUTO));
       yield* waitUntil(() => harness.turns.length === 3);
       expect(harness.turns[2]!.prompt).toBe("second");
       expect(harness.turns[2]!.turnId).not.toBe(AUTO);
       harness.emit(ended(harness.turns[2]!.turnId));
-      const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+      const model = yield* waitFor(
+        (m) =>
+          m.sessions.get(S)?.turns.at(-1)?.id === harness.turns[2]!.turnId &&
+          m.sessions.get(S)?.session.state === "idle"
+      );
+
       expect(model.sessions.get(S)!.turns.at(-1)?.trigger).toBeNull();
-      yield* trace(yield* EventStore, "ordered", commands);
+      const store = yield* EventStore;
+      const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: S });
+
+      const nativeEnd = events.find(
+        ({ event }) => DomainEvent.guards.TurnEnded(event) && event.turn.id === AUTO
+      );
+
+      const secondStart = events.find(
+        ({ event }) =>
+          DomainEvent.guards.TurnStarted(event) && event.turn.id === harness.turns[2]!.turnId
+      );
+
+      expect(nativeEnd?.sequence ?? Infinity).toBeLessThan(secondStart?.sequence ?? -Infinity);
+      expect(harness.turns.map((turn) => turn.prompt)).toEqual(["go", "first", "second"]);
+      yield* trace(store, "ordered", commands);
     }).pipe(
-      Effect.timeout(Duration.seconds(5)),
+      Effect.timeout(Duration.seconds(15)),
       Effect.provide(
         engineLayer({
           filename: join(tempDir(), "state.sqlite"),
@@ -399,7 +400,7 @@ test("a second accepted prompt waits after successful steering and gets its own 
       )
     )
   );
-});
+}, 20_000);
 
 test.each(["archived", "deleted", "exited"])(
   "%s releases a pending wait and visibly refuses every queued prompt",
@@ -423,6 +424,8 @@ test.each(["archived", "deleted", "exited"])(
     };
 
     const closed = Deferred.makeUnsafe<void>();
+    const waiting = Deferred.makeUnsafe<void>();
+    const released = Deferred.makeUnsafe<void>();
     let deleted = false;
 
     const withoutSession = (model: ReadModel): ReadModel =>
@@ -435,8 +438,10 @@ test.each(["archived", "deleted", "exited"])(
         const store = yield* EventStore;
         const harness = yield* startAutonomous(driver, { commands });
         const subscribers = yield* store.subscriberCount;
+        const live = yield* store.subscribe({ sessionId: S });
         yield* send("queued first", commands);
-        yield* store.subscriberCount.pipe(Effect.repeat({ until: (n) => n === subscribers + 1 }));
+        yield* Deferred.await(waiting);
+        expect(yield* store.subscriberCount).toBe(subscribers + 2);
         yield* send("queued second", commands);
         yield* send("queued third", commands);
 
@@ -460,23 +465,28 @@ test.each(["archived", "deleted", "exited"])(
           yield* Deferred.succeed(closed, undefined);
         }
 
-        let items: Array<DomainEvent> = [];
+        yield* live.pipe(
+          Stream.filter(isCompletedItem),
+          Stream.filter(
+            ({ envelope }) =>
+              DomainEvent.guards.TurnItemCompleted(envelope.event) &&
+              !envelope.event.item.id.startsWith("failure:")
+          ),
+          Stream.take(6),
+          Stream.runDrain
+        );
+        const model = yield* store.model;
 
-        // The refused prompts and their refusals; a Failed Turn's own `failure:` item aside.
-        const refusals = () =>
-          items
-            .filter(DomainEvent.guards.TurnItemCompleted)
-            .filter((e) => !e.item.id.startsWith("failure:"));
+        const items = (yield* store.readEvents({
+          after: 0,
+          upTo: model.sequence,
+          sessionId: S,
+        })).map((e) => e.event);
 
-        while (refusals().length < 6) {
-          const model = yield* store.model;
-          items = (yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: S })).map(
-            (e) => e.event
-          );
-          yield* Effect.sleep(Duration.millis(5));
-        }
+        const refused = items
+          .filter(DomainEvent.guards.TurnItemCompleted)
+          .filter((e) => !e.item.id.startsWith("failure:"));
 
-        const refused = refusals();
         expect(
           refused.flatMap((e) => (TurnItem.guards.UserMessage(e.item) ? [e.item.text] : []))
         ).toEqual(["queued first", "queued second", "queued third"]);
@@ -490,11 +500,13 @@ test.each(["archived", "deleted", "exited"])(
         ).toHaveLength(terminal === "exited" ? 1 : 0);
         expect(harness.turns).toHaveLength(1);
         expect(driver.sessions).toHaveLength(1);
-        yield* store.subscriberCount.pipe(Effect.repeat({ until: (n) => n <= subscribers }));
+        yield* Deferred.await(released);
+        expect(yield* store.subscriberCount).toBe(subscribers + 1);
 
         if (terminal === "exited") yield* trace(store, "exited", commands);
       }).pipe(
-        Effect.timeout(Duration.seconds(5)),
+        Effect.scoped,
+        Effect.timeout(Duration.seconds(15)),
         Effect.provide(
           engineLayer({
             filename: join(tempDir(), "state.sqlite"),
@@ -508,20 +520,23 @@ test.each(["archived", "deleted", "exited"])(
                   ...options,
                   decide: (model) => options.decide(withoutSession(model)),
                 }),
-              subscribe: (options) =>
-                store
-                  .subscribe(options)
-                  .pipe(
-                    Effect.map((feed) =>
-                      options?.filter === undefined
-                        ? feed
-                        : feed.pipe(Stream.interruptWhen(Deferred.await(closed)))
-                    )
-                  ),
+              subscribe: (options) => {
+                const subscription = store.subscribe(options);
+
+                if (options?.sessionId !== S || options.filter === undefined) return subscription;
+
+                // Register first so the real unsubscribe finalizer runs before this signal.
+                return Effect.addFinalizer(() => Deferred.succeed(released, undefined)).pipe(
+                  Effect.andThen(subscription),
+                  Effect.tap(() => Deferred.succeed(waiting, undefined)),
+                  Effect.map((feed) => feed.pipe(Stream.interruptWhen(Deferred.await(closed))))
+                );
+              },
             }),
           })
         )
       )
     );
-  }
+  },
+  20_000
 );

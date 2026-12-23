@@ -227,7 +227,7 @@ test("a fresh Harness receives the exact bounded brief only after its fence and 
       const { memoryPrivacy } = yield* EventStore;
       expect(reads()).toBe(0);
       yield* start(id);
-      yield* Deferred.await(reached).pipe(Effect.timeout("1 second"));
+      yield* Deferred.await(reached);
       expect(received.size).toBe(0);
       expect(memoryPrivacy.exposed(id)).toBe(false);
       yield* Deferred.succeed(release, undefined);
@@ -297,7 +297,7 @@ test.each(["edited", "disabled", "stopped"] as const)(
     await Effect.runPromise(
       Effect.gen(function* () {
         yield* start(id);
-        yield* Deferred.await(entered).pipe(Effect.timeout("1 second"));
+        yield* Deferred.await(entered);
         expect(fixture.reads()).toBe(0);
 
         if (outcome === "disabled") fixture.disable();

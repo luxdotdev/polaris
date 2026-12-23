@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   Command,
+  DomainEvent,
+  TurnTrigger,
   PersonId,
   Share,
   ShareId,
@@ -9,7 +11,8 @@ import {
   ShareTarget,
   TurnItem,
 } from "@polaris/protocol";
-import { Effect, Fiber, Predicate, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Predicate, Stream } from "effect";
+import { committedEvent } from "../constellation/events.testing.ts";
 import { Engine } from "./Engine.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
 import { readHistoryTool } from "../mcp/tools/history.ts";
@@ -26,7 +29,6 @@ import {
   PARENT_PROMPT,
   projectEnded,
   recordToolResult,
-  reportTurn,
   respond,
   STARTED_AT,
   startParent,
@@ -35,6 +37,41 @@ import {
 import { makeFakeDriver, makeFakes, tempDir, waitFor, waitUntil } from "./testing.ts";
 
 const testLayer = testLayerFor(makeFakes);
+
+const reportTurn = (index = 1) =>
+  waitFor(
+    (model) =>
+      TurnTrigger.guards.SubagentsReported(model.sessions.get(PARENT)?.turns[index]?.trigger),
+    undefined,
+    "Polaris report Turn"
+  ).pipe(Effect.map((model) => model.sessions.get(PARENT)!.turns[index]!));
+
+const foregroundWait = () => {
+  const ready = Deferred.makeUnsafe<void>();
+  let watching = false;
+
+  const wrap = (store: EventStore["Service"]): EventStore["Service"] => ({
+    ...store,
+    subscribe: (options) =>
+      store
+        .subscribe(options)
+        .pipe(
+          Effect.tap(() =>
+            watching && options?.filter !== undefined && options.sessionId === undefined
+              ? Deferred.succeed(ready, undefined)
+              : Effect.void
+          )
+        ),
+  });
+
+  return {
+    ready: Deferred.await(ready),
+    wrap,
+    watch: () => {
+      watching = true;
+    },
+  };
+};
 
 describe.each([
   ["claude", true],
@@ -184,6 +221,7 @@ test("shortens a long report with a history pointer and holds the overflow prefi
 
 test("a foreground call blocks, then returns the report without adding a parent Turn", async () => {
   const driver = makeFakeDriver("antigravity");
+  const waiting = foregroundWait();
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -191,13 +229,13 @@ test("a foreground call blocks, then returns the report without adding a parent 
         const child = childEvents(parent.session, parent.turns[0]!, "neon", false);
         yield* launchChild(child, driver);
         const store = yield* EventStore;
-        const baseline = yield* store.subscriberCount;
+        waiting.watch();
 
         const call = yield* awaitForegroundReports(PARENT, [
           { sessionId: child.id, name: child.name },
         ]).pipe(Effect.forkScoped);
 
-        yield* store.subscriberCount.pipe(Effect.repeat({ until: (count) => count > baseline }));
+        yield* waiting.ready;
         expect(call.pollUnsafe()).toBeUndefined();
         yield* respond(driver, child, [assistant("Foreground answer")]);
         yield* finish(driver, child.id, child.turn.id);
@@ -210,7 +248,7 @@ test("a foreground call blocks, then returns the report without adding a parent 
         expect(yield* store.subagentReports.pending(PARENT)).toEqual([]);
         expect(driver.latest(PARENT)?.turns.map(({ prompt }) => prompt)).toEqual([PARENT_PROMPT]);
       })
-    ).pipe(Effect.provide(testLayer([driver])))
+    ).pipe(Effect.provide(testLayer([driver], undefined, waiting.wrap)))
   );
 });
 
@@ -224,7 +262,32 @@ test("foreground timeout returns the ready report and hands off only the still-r
       yield* projectEnded([done], () => "Ready immediately");
       yield* launchChild(late, driver);
       const children = [done, late].map(({ id, name }) => ({ sessionId: id, name }));
-      const text = yield* awaitForegroundReports(PARENT, children, 20);
+      const live = yield* Clock.Clock;
+      const armed = yield* Deferred.make<void>();
+      const elapsed = yield* Deferred.make<void>();
+
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+        currentTimeMillis: live.currentTimeMillis,
+        currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+        currentTimeNanos: live.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: live.monotonicTimeNanos,
+        sleep: (duration) =>
+          Duration.toMillis(duration) === 20
+            ? Deferred.succeed(armed, undefined).pipe(Effect.andThen(Deferred.await(elapsed)))
+            : live.sleep(duration),
+      };
+
+      const pending = yield* awaitForegroundReports(PARENT, children, 20).pipe(
+        Effect.provideService(Clock.Clock, clock),
+        Effect.forkChild
+      );
+
+      yield* Deferred.await(armed);
+      expect(pending.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(elapsed, undefined);
+      const text = yield* Fiber.join(pending);
       expect(text).toStartWith("Still running after 45 minutes: late.");
       expect(text).toContain("Ready immediately");
       expect(text).toEndWith("The remaining reports will arrive after this Turn ends.");
@@ -299,25 +362,41 @@ test.each(["return", "archive"] as const)(
     const before = makeFakeDriver("codex");
 
     const child = await Effect.runPromise(
-      Effect.gen(function* () {
-        const parent = yield* startParent(before);
-        const result = childEvents(parent.session, parent.turns[0]!, "neon", true);
-        const taken = childEvents(parent.session, parent.turns[0]!, "foreground", false);
-        yield* projectEnded([result, taken], (i) => (i === 0 ? "Still here" : "Already taken"));
+      Effect.scoped(
+        Effect.gen(function* () {
+          const parent = yield* startParent(before);
+          const result = childEvents(parent.session, parent.turns[0]!, "neon", true);
+          const taken = childEvents(parent.session, parent.turns[0]!, "foreground", false);
+          yield* projectEnded([result, taken], (i) => (i === 0 ? "Still here" : "Already taken"));
 
-        const text = yield* awaitForegroundReports(PARENT, [
-          { sessionId: taken.id, name: taken.name },
-        ]);
+          const text = yield* awaitForegroundReports(PARENT, [
+            { sessionId: taken.id, name: taken.name },
+          ]);
 
-        expect(text).toContain("Already taken");
-        yield* recordToolResult(before, parent.turns[0]!.id, text);
-        const store = yield* EventStore;
-        yield* store.subagentReports
-          .pending(PARENT)
-          .pipe(Effect.repeat({ until: (pending) => pending.length === 1 }));
+          expect(text).toContain("Already taken");
+          const store = yield* EventStore;
+          const parentTurn = parent.turns[0]!.id;
 
-        return result;
-      }).pipe(Effect.provide(testLayer([before], filename)))
+          const committed = yield* committedEvent(
+            (event) =>
+              DomainEvent.guards.TurnItemCompleted(event) &&
+              event.turnId === parentTurn &&
+              event.sessionId === PARENT &&
+              event.item.id === "foreground-tool"
+          );
+
+          expect((yield* store.subagentReports.pending(PARENT)).map(({ turn }) => turn.id)).toEqual(
+            [result.turn.id, taken.turn.id]
+          );
+          yield* recordToolResult(before, parentTurn, text);
+          yield* committed;
+          expect((yield* store.subagentReports.pending(PARENT)).map(({ turn }) => turn.id)).toEqual(
+            [result.turn.id]
+          );
+
+          return result;
+        })
+      ).pipe(Effect.provide(testLayer([before], filename)))
     );
 
     const after = makeFakeDriver("codex");

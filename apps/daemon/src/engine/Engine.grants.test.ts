@@ -78,6 +78,11 @@ const start = (permissionMode: PermissionMode) =>
 
 const prepare = (driver: ReturnType<typeof makeFakeDriver>, tag: TurnCommand) =>
   Effect.gen(function* () {
+    yield* waitUntil(
+      () => driver.latest(sessionId)?.turns.length === 1,
+      undefined,
+      "Initial Turn delivered"
+    );
     const harness = driver.latest(sessionId)!;
     const turnId = harness.turns[0]!.turnId;
     harness.emit(HarnessEvent.CursorAssigned({ cursor: "cursor-grants" }));
@@ -98,15 +103,18 @@ const prepare = (driver: ReturnType<typeof makeFakeDriver>, tag: TurnCommand) =>
         )
       )
     );
-    yield* waitFor(
-      (m) =>
-        m.sessions.get(sessionId)?.session.state ===
-        Match.value(tag).pipe(
-          Match.when("Steer", () => "working"),
-          Match.when("Retry", () => "failed"),
-          Match.orElse(() => "idle")
-        )
+
+    const state = Match.value(tag).pipe(
+      Match.when("Steer", () => "working"),
+      Match.when("Retry", () => "failed"),
+      Match.orElse(() => "idle")
     );
+
+    yield* waitFor((m) => {
+      const session = m.sessions.get(sessionId)?.session;
+
+      return session?.state === state && session.harnessCursor === "cursor-grants";
+    });
   });
 
 const reachesHarness = (driver: ReturnType<typeof makeFakeDriver>, tag: TurnCommand) =>

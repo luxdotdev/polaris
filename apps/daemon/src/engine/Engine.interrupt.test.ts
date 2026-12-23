@@ -2,7 +2,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber, Struct } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Struct } from "effect";
+import { TestClock } from "effect/testing";
+import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   confirms,
@@ -10,16 +12,16 @@ import {
   GRACE,
   interrupt,
   layerOn,
-  run,
   S,
   session,
   tagsFor,
-  working,
+  working as startWorking,
 } from "./Engine.interrupt.testing.ts";
 import {
   cid,
   engineLayer,
   type FakeDriver,
+  type FakeHarnessSession,
   makeFakeDriver,
   makeFakes,
   tempDir,
@@ -27,8 +29,59 @@ import {
   waitUntil,
 } from "./testing.ts";
 
-const layerFor = (driver: FakeDriver, interruptGrace: Duration.Input = GRACE) =>
-  layerOn(makeFakes(), driver, interruptGrace);
+type Env = Engine | EventStore;
+
+const run = <A, E>(
+  layer: Layer.Layer<Env>,
+  scenario: (clock: TestClock.TestClock, pending: Set<symbol>) => Effect.Effect<A, E, Env>
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make({ warningDelay: "1 minute" });
+        const pending = new Set<symbol>();
+
+        const observed: Clock.Clock = {
+          ...clock,
+          sleep: (duration) =>
+            Duration.toMillis(duration) !== Duration.toMillis(GRACE)
+              ? clock.sleep(duration)
+              : Effect.suspend(() => {
+                  const token = Symbol();
+                  pending.add(token);
+
+                  return clock
+                    .sleep(duration)
+                    .pipe(Effect.ensuring(Effect.sync(() => void pending.delete(token))));
+                }),
+        };
+
+        return yield* scenario(clock, pending).pipe(
+          Effect.provide(layer.pipe(Layer.provide(Layer.succeed(Clock.Clock)(observed)))),
+          Effect.provideService(Clock.Clock, observed)
+        );
+      })
+    )
+  );
+
+const layerFor = (driver: FakeDriver) => layerOn(makeFakes(), driver, GRACE);
+
+const working = Effect.fnUntraced(function* (driver: FakeDriver) {
+  yield* startWorking(driver);
+  yield* waitUntil(() => driver.latest(S)?.turns.length === 1);
+
+  return driver.latest(S)!;
+});
+
+const asked = (harness: FakeHarnessSession, count = 1) =>
+  waitUntil(() => harness.interrupts === count, undefined, "the Harness receives Stop");
+
+const settle = (harness: FakeHarnessSession, pending: Set<symbol>) =>
+  Effect.gen(function* () {
+    harness.emit(...confirms(harness));
+    yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+    yield* waitUntil(() => pending.size === 0, undefined, "the settled Stop has no timer");
+  });
 
 describe("Stop", () => {
   test("an admitted Stop still cancels and expires after its Client disconnects", async () => {
@@ -58,8 +111,7 @@ describe("Stop", () => {
       }),
     });
 
-    await run(
-      layer,
+    await run(layer, (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         const engine = yield* Engine;
@@ -77,11 +129,10 @@ describe("Stop", () => {
         yield* Deferred.succeed(finish, undefined);
         yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptRequestedAt != null);
         yield* engine.dispatch(request);
-        yield* waitFor(
-          (m) => m.sessions.get(S)?.turns[0]?.status === "interrupted",
-          1000,
-          "admitted Stop expires after Client disconnect"
-        );
+        yield* asked(harness);
+        yield* waitUntil(() => pending.size > 0);
+        yield* clock.adjust(GRACE);
+        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.status === "interrupted");
         expect(harness.interrupts).toBe(1);
         yield* waitUntil(() => harness.closed);
       }).pipe(Effect.ensuring(Deferred.succeed(finish, undefined)))
@@ -91,8 +142,7 @@ describe("Stop", () => {
   test("a Harness that never ends the Turn is closed after the grace, and the Turn ends Interrupted", async () => {
     const driver = makeFakeDriver("claude");
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (clock, pendingTimers) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
@@ -101,15 +151,17 @@ describe("Stop", () => {
         const pending = (yield* session).turns[0]!;
         expect(pending.status).toBe("working");
         expect(pending.interruptRequestedAt).not.toBeNull();
-        yield* waitUntil(() => harness.interrupts === 1);
+        yield* asked(harness);
+        yield* waitUntil(() => pendingTimers.size > 0);
         expect(harness.closed).toBe(false);
+        yield* clock.adjust(GRACE);
 
         const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
         const stopped = model.sessions.get(S)!.turns[0]!;
         expect(stopped.status).toBe("interrupted");
         expect(stopped.interruptRequestedAt).toBe(pending.interruptRequestedAt);
-        expect(Date.parse(stopped.endedAt!)).toBeGreaterThanOrEqual(
-          Date.parse(stopped.interruptRequestedAt!)
+        expect(Date.parse(stopped.endedAt!) - Date.parse(pending.interruptRequestedAt!)).toBe(
+          Duration.toMillis(GRACE)
         );
         yield* waitUntil(() => harness.closed);
 
@@ -140,16 +192,14 @@ describe("Stop", () => {
       },
     };
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
-        yield* waitFor((m) => {
-          const turn = m.sessions.get(S)?.turns[0];
-
-          return turn?.endedAt != null || turn?.interruptUnconfirmedAt != null;
-        });
+        yield* asked(harness);
+        yield* waitUntil(() => pending.size > 0);
+        yield* clock.adjust(GRACE);
+        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
         expect((yield* session).turns[0]).toMatchObject({ status: "working", endedAt: null });
         expect(harness.closed).toBe(false);
       })
@@ -157,15 +207,16 @@ describe("Stop", () => {
   });
 
   test("a Harness that ends the Turn in time stays open", async () => {
-    const driver = makeFakeDriver("codex", { onInterrupt: confirms });
+    const driver = makeFakeDriver("codex");
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
-        yield* Effect.sleep(Duration.times(GRACE, 3));
+        yield* asked(harness);
+        yield* waitUntil(() => pending.size > 0);
+        yield* settle(harness, pending);
+        yield* clock.adjust(Duration.times(GRACE, 3));
 
         const after = yield* session;
         expect(after.session.state).toBe("idle");
@@ -179,11 +230,17 @@ describe("Stop", () => {
   test("an interrupt call that hangs doesn't hold the session: the next Turn runs", async () => {
     const driver = makeFakeDriver("claude", { interruptReply: Effect.never });
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
+        yield* asked(harness);
+        yield* waitUntil(
+          () => pending.size === 2,
+          undefined,
+          "Stop expiry and call timeout are armed"
+        );
+        yield* clock.adjust(GRACE);
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
         yield* waitUntil(() => harness.closed);
 
@@ -197,27 +254,31 @@ describe("Stop", () => {
   });
 
   test("a Stop soon after another Turn's gets its own grace", async () => {
-    let asked = 0;
+    const driver = makeFakeDriver("codex");
 
-    const driver = makeFakeDriver("codex", {
-      onInterrupt: (harness) => (asked++ === 0 ? confirms(harness) : []),
-    });
-
-    await run(
-      layerFor(driver, Duration.millis(150)),
+    await run(layerFor(driver), (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+        yield* asked(harness);
+        yield* waitUntil(() => pending.size > 0);
+        yield* settle(harness, pending);
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: S, prompt: "next", attachments: [] })
         );
         yield* waitUntil(() => harness.turns[1]?.prompt === "next");
 
-        // Still inside the first Turn's grace: this Stop, unanswered, must end the second Turn.
+        yield* clock.adjust(20);
         yield* interrupt;
+        yield* asked(harness, 2);
+        yield* waitUntil(() => pending.size > 0);
+        yield* clock.adjust(Duration.toMillis(GRACE) - 20);
+        expect((yield* session).turns[1]?.status).toBe("working");
+        expect(harness.closed).toBe(false);
+
+        yield* clock.adjust(20);
         const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
-        expect(model.sessions.get(S)!.turns.map((t) => t.status)).toEqual([
+        expect(model.sessions.get(S)!.turns.map((turn) => turn.status)).toEqual([
           "interrupted",
           "interrupted",
         ]);
@@ -227,37 +288,36 @@ describe("Stop", () => {
   });
 
   test("a second Stop of a continued Turn gets its own grace, not the first Stop's", async () => {
-    let asked = 0;
-    const grace = Duration.millis(150);
+    const driver = makeFakeDriver("codex");
 
-    const driver = makeFakeDriver("codex", {
-      onInterrupt: (harness) => (asked++ === 0 ? confirms(harness) : []),
-    });
-
-    await run(
-      layerFor(driver, grace),
+    await run(layerFor(driver), (clock, pending) =>
       Effect.gen(function* () {
         const harness = yield* working(driver);
         yield* interrupt;
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+        yield* asked(harness);
+        yield* waitUntil(() => pending.size > 0);
+        yield* settle(harness, pending);
         yield* dispatch(Command.cases.Continue.make({ sessionId: S }));
         yield* waitUntil(() => harness.turns.length === 2);
 
-        // Most of the first Stop's grace passes before the same Turn is stopped again.
-        yield* Effect.sleep(Duration.millis(50));
+        yield* clock.adjust(20);
         yield* interrupt;
+        yield* asked(harness, 2);
+        yield* waitUntil(() => pending.size > 0);
         const again = (yield* session).turns[0]!.interruptRequestedAt!;
+        yield* clock.adjust(Duration.toMillis(GRACE) - 20);
+        expect((yield* session).turns[0]?.status).toBe("working");
+        expect(harness.closed).toBe(false);
+
+        yield* clock.adjust(20);
 
         const ended = (yield* waitFor(
-          (m) => m.sessions.get(S)?.session.state === "dormant",
-          3000
+          (m) => m.sessions.get(S)?.session.state === "dormant"
         )).sessions.get(S)!.turns;
 
         expect(ended).toHaveLength(1);
         expect(ended[0]).toMatchObject({ status: "interrupted", interruptRequestedAt: again });
-        expect(Date.parse(ended[0]!.endedAt!) - Date.parse(again)).toBeGreaterThanOrEqual(
-          Duration.toMillis(grace)
-        );
+        expect(Date.parse(ended[0]!.endedAt!) - Date.parse(again)).toBe(Duration.toMillis(GRACE));
       })
     );
   });
@@ -265,8 +325,7 @@ describe("Stop", () => {
   test("InterruptRequested reaches only Clients that announced session.interrupt-requested", async () => {
     const driver = makeFakeDriver("codex", { onInterrupt: confirms });
 
-    await run(
-      layerFor(driver),
+    await run(layerFor(driver), () =>
       Effect.gen(function* () {
         yield* working(driver);
         yield* interrupt;

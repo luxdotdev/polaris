@@ -7,8 +7,8 @@ import {
   SuggestedReplyFallback,
   SuggestedReplySettings,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Stream } from "effect";
-import type { EventStore } from "../store/EventStore.ts";
+import { Deferred, Effect, Fiber, type Layer, Stream } from "effect";
+import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -55,7 +55,9 @@ const startIdleSession = (s: SessionId) =>
   });
 
 const suggestionOf = (s: SessionId) =>
-  waitFor(() => true).pipe(Effect.map((m) => m.sessions.get(s)?.session.suggestedReply ?? null));
+  Effect.flatMap(EventStore, ({ model }) =>
+    Effect.map(model, (m) => m.sessions.get(s)?.session.suggestedReply ?? null)
+  );
 
 describe("Suggested Replies", () => {
   test("a suggestion follows the latest Turn, and a newer Turn makes it stale", async () => {
@@ -133,13 +135,16 @@ describe("Suggested Replies", () => {
         expect(before.settings.enabled).toBe(false);
         expect(before.resolved.source).toBe("auto");
 
+        const subscribed = yield* Deferred.make<void>();
+
         const seen = yield* replies.changes.pipe(
+          Stream.tap(() => Deferred.succeed(subscribed, undefined)),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkChild
         );
 
-        yield* Effect.yieldNow;
+        yield* Deferred.await(subscribed);
         yield* replies.set(chosen);
 
         expect([...(yield* Fiber.join(seen))].map((s) => s.enabled)).toEqual([false, true]);

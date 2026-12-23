@@ -20,6 +20,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -59,7 +60,7 @@ test("Continue after a Daemon restart tells the agent which background work was 
           attachments: [],
         })
       );
-      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+      yield* waitUntil(() => before.latest(sessionId)?.turns.length === 1);
       const harness = before.latest(sessionId)!;
       turnId = harness.turns[0]!.turnId;
       harness.emit(
@@ -82,7 +83,7 @@ test("Continue after a Daemon restart tells the agent which background work was 
       expect(after.sessions).toHaveLength(0);
 
       yield* dispatch(Command.cases.Continue.make({ sessionId }));
-      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+      yield* waitUntil(() => after.latest(sessionId)?.turns.length === 1);
       expect(after.latest(sessionId)!.turns[0]).toMatchObject({
         turnId,
         prompt: [

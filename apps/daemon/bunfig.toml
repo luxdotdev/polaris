@@ -1,2 +1,6 @@
 [test]
-preload = ["../../tooling/test/tmpdir.ts", "./src/developerMode/testPreload.ts"]
+preload = [
+  "../../tooling/test/tmpdir.ts",
+  "./src/developerMode/testPreload.ts",
+  "./src/engine/testTimeout.preload.ts",
+]

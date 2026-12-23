@@ -283,7 +283,9 @@ test("deep nesting has no configured depth cap and cancels the whole subtree", (
   const working = dispatched(record, draft(TaskId.make("N63")));
   expect(state(working, root)).toBe("working");
   const next = apply(record, planCommand([cancel(root)]));
-  expect(next.graph.tasks.every((t) => t.canceled && t.revision === 1)).toBe(true);
+  expect(
+    next.graph.tasks.map(({ id, canceled, revision }) => ({ id, canceled, revision }))
+  ).toEqual(definitions.map(({ id }) => ({ id, canceled: true, revision: 1 })));
 });
 
 test("dependency cycles include implicit parent completion edges through unrelated Tasks", () => {

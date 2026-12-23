@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { BackgroundTask, Command, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Layer } from "effect";
+import { Clock, Deferred, Duration, Effect, Layer } from "effect";
 import { HarnessError, HarnessEvent, type HarnessDriver } from "../harness/HarnessDriver.ts";
 import { Checkpoints } from "../services.ts";
 import type { EventStore } from "../store/EventStore.ts";
@@ -25,6 +25,32 @@ type Env = Engine | EventStore;
 const run = <A, E>(layer: Layer.Layer<Env>, program: Effect.Effect<A, E, Env>) =>
   Effect.runPromise(program.pipe(Effect.provide(layer)));
 
+/** Hold only the deadline under test; readiness and timeouts in the test stay live. */
+const deadline = (milliseconds: number) => {
+  const scheduled = Deferred.makeUnsafe<void>();
+  const expire = Deferred.makeUnsafe<void>();
+  const live = Effect.runSync(Clock.Clock);
+
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) =>
+      Duration.toMillis(duration) === milliseconds
+        ? Deferred.succeed(scheduled, undefined).pipe(Effect.andThen(Deferred.await(expire)))
+        : live.sleep(duration),
+  };
+
+  return { clock, scheduled, expire };
+};
+
+const openingTimeout = 2003;
+
+const interruptGrace = 53;
+
 const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
     engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
@@ -38,13 +64,16 @@ const withOpen = (fake: FakeDriver, open: HarnessDriver["open"]): FakeDriver => 
 const startAndFail = (
   driver: FakeDriver,
   sessionId: SessionId,
-  checkpoints?: Layer.Layer<Checkpoints>
+  checkpoints?: Layer.Layer<Checkpoints>,
+  opening?: Deferred.Deferred<void>
 ) => {
+  const timer = deadline(openingTimeout);
+
   const options = {
     filename: join(tempDir(), "state.sqlite"),
     fakes: makeFakes(),
     drivers: [driver],
-    harnessStartTimeout: Duration.millis(50),
+    harnessStartTimeout: Duration.millis(openingTimeout),
   };
 
   return run(
@@ -67,19 +96,36 @@ const startAndFail = (
           attachments: [],
         })
       );
+
+      if (opening !== undefined) {
+        yield* Deferred.await(opening);
+        yield* Deferred.await(timer.scheduled);
+        yield* Deferred.succeed(timer.expire, undefined);
+      }
+
       const failed = yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "failed");
 
       return failed.sessions.get(sessionId)!;
-    })
+    }).pipe(Effect.provideService(Clock.Clock, timer.clock))
   );
 };
 
-test.each<[string, () => FakeDriver, Layer.Layer<Checkpoints> | undefined, string]>([
+test.each<
+  [
+    string,
+    (opening: Deferred.Deferred<void>) => FakeDriver,
+    Layer.Layer<Checkpoints> | undefined,
+    string,
+  ]
+>([
   [
     "a Harness that never finishes opening names itself and the Host",
-    () => withOpen(makeFakeDriver("codex"), () => Effect.never),
+    (opening) =>
+      withOpen(makeFakeDriver("codex"), () =>
+        Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never))
+      ),
     undefined,
-    `Codex didn't start on ${shortHostName()} after 0 seconds. Check that \`codex --version\` runs there, then retry.`,
+    `Codex didn't start on ${shortHostName()} after 2 seconds. Check that \`codex --version\` runs there, then retry.`,
   ],
   [
     "a Harness that crashes while opening doesn't hang",
@@ -94,7 +140,14 @@ test.each<[string, () => FakeDriver, Layer.Layer<Checkpoints> | undefined, strin
     "The session couldn't start: git: index.lock exists",
   ],
 ])("%s: the start fails with its line", async (_, driver, checkpoints, lastError) => {
-  const record = await startAndFail(driver(), SessionId.make("s-start-fails"), checkpoints);
+  const opening = Deferred.makeUnsafe<void>();
+
+  const record = await startAndFail(
+    driver(opening),
+    SessionId.make("s-start-fails"),
+    checkpoints,
+    lastError.includes("didn't start") ? opening : undefined
+  );
 
   expect(record.session.lastError).toBe(lastError);
   expect(record.turns[0]!.status).toBe("failed");
@@ -107,6 +160,7 @@ test.each([false, true])(
     const fake = makeFakeDriver("codex", { sharedServer: () => true });
     const opening = Deferred.makeUnsafe<void>();
     const resume = Deferred.makeUnsafe<void>();
+    const timer = deadline(interruptGrace);
 
     const driver = withOpen(fake, (options) =>
       Deferred.succeed(opening, undefined).pipe(
@@ -124,7 +178,7 @@ test.each([false, true])(
         filename: join(tempDir(), "state.sqlite"),
         fakes: makeFakes(),
         drivers: [driver],
-        interruptGrace: Duration.millis(50),
+        interruptGrace: Duration.millis(interruptGrace),
       }),
       Effect.gen(function* () {
         yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
@@ -151,7 +205,9 @@ test.each([false, true])(
         const settled = yield* waitFor((m) => {
           const turn = m.sessions.get(sessionId)?.turns[0];
 
-          return turn?.status !== "working" || turn.interruptUnconfirmedAt != null;
+          return (
+            turn !== undefined && (turn.status !== "working" || turn.interruptUnconfirmedAt != null)
+          );
         });
 
         const record = settled.sessions.get(sessionId)!;
@@ -166,7 +222,7 @@ test.each([false, true])(
           expect(fake.latest(sessionId)?.turns).toEqual([]);
           expect(fake.latest(sessionId)?.interrupts).toBe(0);
         }
-      })
+      }).pipe(Effect.provideService(Clock.Clock, timer.clock))
     );
   }
 );
@@ -176,6 +232,7 @@ test("Stop before reusing a Harness ends only the undelivered Turn and keeps bac
   const fake = makeFakeDriver("codex", { sharedServer: () => true });
   const preparing = Deferred.makeUnsafe<void>();
   const resume = Deferred.makeUnsafe<void>();
+  const timer = deadline(interruptGrace);
   let blockCapture = false;
   const task = new BackgroundTask({ id: "watcher", kind: "command", description: "Watch files" });
   await run(
@@ -183,7 +240,7 @@ test("Stop before reusing a Harness ends only the undelivered Turn and keeps bac
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
       drivers: [fake],
-      interruptGrace: Duration.millis(50),
+      interruptGrace: Duration.millis(interruptGrace),
       checkpoints: Layer.succeed(Checkpoints)({
         capture: ({ label }) =>
           blockCapture && label === "before"
@@ -243,6 +300,6 @@ test("Stop before reusing a Harness ends only the undelivered Turn and keeps bac
       expect(harness.closed).toBe(false);
       expect(harness.turns.map((turn) => turn.turnId)).toEqual([first]);
       expect(harness.interrupts).toBe(0);
-    })
+    }).pipe(Effect.provideService(Clock.Clock, timer.clock))
   );
 });

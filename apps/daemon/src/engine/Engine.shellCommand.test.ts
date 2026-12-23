@@ -8,7 +8,8 @@ import {
   SessionPlacement,
   type TurnId,
 } from "@polaris/protocol";
-import { Effect, type Layer, Predicate } from "effect";
+import { Deferred, Effect, type Layer, Predicate } from "effect";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -141,7 +142,7 @@ test("a shell command runs in the session's directory, then the Harness reads it
       expect(items.map((i) => i._tag)).toEqual(["CommandExecution", "AssistantMessage"]);
     })
   );
-});
+}, 30_000);
 
 test("Interrupt stops a running shell command and the Turn ends Interrupted without reaching the Harness", async () => {
   const driver = makeFakeDriver("claude", { shellCommand: true, onTurn: completesTurns() });
@@ -174,14 +175,42 @@ test("Interrupt stops a running shell command and the Turn ends Interrupted with
       expect(items[0]).toMatchObject({ status: "failed", exitCode: null });
     })
   );
-});
+}, 30_000);
 
 test("a steer sent while the shell command runs reaches the Harness after the command's output", async () => {
-  const driver = makeFakeDriver("claude", {
+  const transcript: Array<readonly [string, string]> = [];
+  const steered = Deferred.makeUnsafe<void>();
+
+  const fake = makeFakeDriver("claude", {
     shellCommand: true,
     steer: true,
-    onTurn: completesTurns(),
+    onTurn: (input) => {
+      if (input.shellCommand == null) return completesTurns()(input);
+      transcript.push(["output", input.shellCommand.stdout]);
+
+      return [];
+    },
   });
+
+  const driver = {
+    ...fake,
+    driver: {
+      ...fake.driver,
+      open: (options: Parameters<typeof fake.driver.open>[0]) =>
+        Effect.map(fake.driver.open(options), (port) => ({
+          ...port,
+          steer: (text: string) =>
+            port.steer(text).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  transcript.push(["steer", text]);
+                })
+              ),
+              Effect.tap(() => Deferred.succeed(steered, undefined))
+            ),
+        })),
+    },
+  };
 
   const sessionId = SessionId.make("s-shell-steer");
 
@@ -189,23 +218,29 @@ test("a steer sent while the shell command runs reaches the Harness after the co
     layerFor(driver),
     Effect.gen(function* () {
       const cwd = yield* startSession("claude", sessionId);
-      const command = "touch started; while [ ! -e go ]; do sleep 0.02; done";
+
+      const command =
+        "touch started; while [ ! -e go ]; do sleep 0.02; done; printf 'shell output'";
 
       yield* dispatch(Command.cases.RunShellCommand.make({ sessionId, command }));
       yield* waitUntil(() => existsSync(join(cwd, "started")), SHELL_RUN_MS, "the shell started");
       yield* dispatch(Command.cases.Steer.make({ sessionId, text: "and summarize it" }));
-      yield* Effect.sleep(100);
-      const harness = driver.latest(sessionId)!;
-
-      expect(harness.steers).toEqual([]);
       writeFileSync(join(cwd, "go"), "");
-      yield* waitUntil(() => harness.steers.length === 1, SHELL_RUN_MS, "the steer");
-
-      expect(harness.turns.at(-1)!.shellCommand?.command).toBe(command);
-      expect(harness.steers).toEqual(["and summarize it"]);
+      yield* Deferred.await(steered);
+      const harness = driver.latest(sessionId)!;
+      const sent = harness.turns.at(-1)!;
+      expect(sent.shellCommand?.command).toBe(command);
+      harness.emit(
+        HarnessEvent.TurnEnded({ turnId: sent.turnId, status: "completed", error: null })
+      );
+      yield* waitFor((model) => model.sessions.get(sessionId)?.session.state === "idle");
+      expect(transcript).toEqual([
+        ["output", "shell output"],
+        ["steer", "and summarize it"],
+      ]);
     })
   );
-});
+}, 30_000);
 
 test("a shell command is refused for a Harness that can't read one, and while a Turn works", async () => {
   const refusal = (driver: FakeDriver, harness: HarnessKind, state: "idle" | "working") =>

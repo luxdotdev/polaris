@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Effect, type Layer } from "effect";
+import { Command, DomainEvent, SessionId, SessionPlacement } from "@polaris/protocol";
+import { Clock, Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -26,70 +27,84 @@ const dispatch = (command: Command) =>
 
 const s = SessionId.make("s-pin");
 
-const sequence = Effect.map(
-  Effect.flatMap(EventStore, (store) => store.model),
-  (m) => m.sequence
-);
-
 const pin = (pinned: boolean) => dispatch(Command.cases.PinSession.make({ sessionId: s, pinned }));
 
 describe("pins and origin", () => {
-  test("a pin is a Daemon event that survives a restart; asking twice commits once", async () => {
-    const filename = join(tempDir(), "state.sqlite");
+  test("a pin is a Daemon event that survives a restart; asking twice commits once", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const filename = join(tempDir(), "state.sqlite");
 
-    const layer = () =>
-      engineLayer({ filename, fakes: makeFakes(), drivers: [makeFakeDriver("claude")] });
+          const clock = yield* TestClock.make({ warningDelay: "1 minute" });
+          const firstAt = "2026-01-10T00:00:00.000Z";
+          const againAt = "2026-01-11T00:00:00.000Z";
+          yield* clock.setTime(Date.parse(firstAt));
 
-    await run(
-      layer(),
-      Effect.gen(function* () {
-        yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-        const model = yield* waitFor((m) => m.workspaces.size > 0);
-        const workspace = [...model.workspaces.values()][0]!;
+          const layer = () =>
+            engineLayer({ filename, fakes: makeFakes(), drivers: [makeFakeDriver("claude")] }).pipe(
+              Layer.provide(Layer.succeed(Clock.Clock)(clock))
+            );
 
-        yield* dispatch(
-          Command.cases.StartSession.make({
-            sessionId: s,
-            workspaceId: workspace.id,
-            harness: "claude",
-            placement: SessionPlacement.cases.InPlace.make({}),
-            permissionMode: "supervised",
-            model: null,
-            effort: null,
-            prompt: "Walk through the change",
-            attachments: [],
-            origin: "walkthrough",
-          })
-        );
-        yield* waitFor((m) => m.sessions.has(s));
+          yield* Effect.gen(function* () {
+            yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
+            const model = yield* waitFor((m) => m.workspaces.size > 0);
+            const workspace = [...model.workspaces.values()][0]!;
 
-        yield* pin(true);
-        const pinned = yield* waitFor((m) => m.sessions.get(s)?.session.pinnedAt != null);
-        const at = pinned.sessions.get(s)!.session.pinnedAt;
-        const before = yield* sequence;
+            yield* dispatch(
+              Command.cases.StartSession.make({
+                sessionId: s,
+                workspaceId: workspace.id,
+                harness: "claude",
+                placement: SessionPlacement.cases.InPlace.make({}),
+                permissionMode: "supervised",
+                model: null,
+                effort: null,
+                prompt: "Walk through the change",
+                attachments: [],
+                origin: "walkthrough",
+              })
+            );
+            yield* waitFor((m) => m.sessions.has(s));
 
-        yield* pin(true);
-        expect(yield* sequence).toBe(before);
+            const store = yield* EventStore;
+            yield* pin(true);
+            expect((yield* store.model).sessions.get(s)?.session.pinnedAt).toBe(firstAt);
 
-        yield* pin(false);
-        yield* waitFor((m) => m.sessions.get(s)?.session.pinnedAt === null);
-        yield* pin(true);
-        const again = yield* waitFor((m) => m.sessions.get(s)?.session.pinnedAt != null);
-        expect(again.sessions.get(s)!.session.pinnedAt! >= at!).toBe(true);
-      })
-    );
+            yield* clock.setTime(Date.parse(againAt));
+            expect((yield* pin(true)).sequence).toBeNull();
+            expect((yield* store.model).sessions.get(s)?.session.pinnedAt).toBe(firstAt);
 
-    await run(
-      layer(),
-      Effect.gen(function* () {
-        const model = yield* Effect.flatMap(EventStore, (store) => store.model);
-        const session = model.sessions.get(s)!.session;
+            yield* pin(false);
+            expect((yield* store.model).sessions.get(s)?.session.pinnedAt).toBeNull();
+            yield* pin(true);
+            const modelAfter = yield* store.model;
+            expect(modelAfter.sessions.get(s)?.session.pinnedAt).toBe(againAt);
 
-        expect(session.origin).toBe("walkthrough");
-        expect(session.pinnedAt).not.toBeNull();
-      })
-    );
-  });
+            const log = yield* store.readEvents({
+              after: 0,
+              upTo: modelAfter.sequence,
+              sessionId: s,
+            });
+
+            expect(
+              log
+                .map(({ event }) => event)
+                .filter(DomainEvent.guards.SessionPinned)
+                .map(({ pinnedAt }) => pinnedAt)
+            ).toEqual([firstAt, null, againAt]);
+          }).pipe(Effect.provide(layer()));
+
+          yield* Effect.gen(function* () {
+            const model = yield* Effect.flatMap(EventStore, (store) => store.model);
+            const session = model.sessions.get(s)!.session;
+
+            expect(session.origin).toBe("walkthrough");
+            expect(session.pinnedAt).toBe(againAt);
+          }).pipe(Effect.provide(layer()));
+        })
+      )
+    ));
 
   test("pinning an unknown session is refused", async () => {
     const layer = engineLayer({

@@ -1,18 +1,20 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, TurnItem } from "@polaris/protocol";
-import { Effect, type Layer, Predicate } from "effect";
+import { Effect, type Layer, Predicate, Stream } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { EventStore, LiveItem } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
   engineLayer,
   fakeRepo,
+  type FakeDriver,
   makeFakeDriver,
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -28,7 +30,7 @@ const dispatch = (command: Command) =>
 const HARNESS_ERROR = TurnItem.cases.Error.make({ id: "e1", message: "stream disconnected" });
 
 /** A session working on its first Turn. */
-const start = (sessionId: SessionId) =>
+const start = (sessionId: SessionId, driver: FakeDriver) =>
   Effect.gen(function* () {
     const repo = fakeRepo();
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
@@ -47,7 +49,11 @@ const start = (sessionId: SessionId) =>
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+    yield* waitUntil(
+      () => driver.latest(sessionId)?.turns.length === 1,
+      undefined,
+      "first Turn delivered"
+    );
   });
 
 /** The session's Error item messages, as the log has them. */
@@ -84,7 +90,7 @@ test.each([
         drivers: [driver],
       }),
       Effect.gen(function* () {
-        yield* start(sessionId);
+        yield* start(sessionId, driver);
         const harness = driver.latest(sessionId)!;
         const turnId = harness.turns[0]!.turnId;
 
@@ -108,16 +114,37 @@ test("the Harness's Error item still counts after a Daemon restart and Continue"
 
   await run(
     engineLayer({ filename, fakes, drivers: [before] }),
-    Effect.gen(function* () {
-      yield* start(sessionId);
-      const harness = before.latest(sessionId)!;
-      const turnId = harness.turns[0]!.turnId;
-      harness.emit(
-        HarnessEvent.CursorAssigned({ cursor: "c-failed" }),
-        HarnessEvent.ItemCompleted({ turnId, item: HARNESS_ERROR })
-      );
-      yield* errorMessages(sessionId).pipe(Effect.repeat({ until: (m) => m.length === 1 }));
-    })
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* start(sessionId, before);
+        const store = yield* EventStore;
+        const live = yield* store.subscribe({ sessionId });
+        const harness = before.latest(sessionId)!;
+        const turnId = harness.turns[0]!.turnId;
+        harness.emit(
+          HarnessEvent.CursorAssigned({ cursor: "c-failed" }),
+          HarnessEvent.ItemCompleted({ turnId, item: HARNESS_ERROR })
+        );
+
+        const error = yield* live.pipe(
+          Stream.filter((item) => {
+            if (!LiveItem.$is("Event")(item)) return false;
+            const { event } = item.envelope;
+
+            return (
+              Predicate.isTagged(event, "TurnItemCompleted") &&
+              event.turnId === turnId &&
+              Predicate.isTagged(event.item, "Error") &&
+              event.item.id === HARNESS_ERROR.id
+            );
+          }),
+          Stream.runHead
+        );
+
+        expect(yield* errorMessages(sessionId)).toEqual(["stream disconnected"]);
+        expect(error._tag).toBe("Some");
+      })
+    )
   );
 
   const after = makeFakeDriver("claude");
@@ -126,7 +153,11 @@ test("the Harness's Error item still counts after a Daemon restart and Continue"
     engineLayer({ filename, fakes, drivers: [after] }),
     Effect.gen(function* () {
       yield* dispatch(Command.cases.Continue.make({ sessionId }));
-      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+      yield* waitUntil(
+        () => after.latest(sessionId)?.turns.length === 1,
+        undefined,
+        "Continue delivered"
+      );
       const harness = after.latest(sessionId)!;
       const turnId = harness.turns[0]!.turnId;
       harness.emit(HarnessEvent.TurnEnded({ turnId, status: "failed", error: null }));

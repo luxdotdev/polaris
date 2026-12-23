@@ -28,7 +28,7 @@ import {
   VerdictId,
   type Workspace,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, type Layer, Predicate, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { watchRiskSummary } from "../review/ReviewRpcs.ts";
 import { Engine } from "./Engine.ts";
@@ -524,13 +524,16 @@ describe("Risk Summaries and Verdicts", () => {
 
         expect(missing._tag).toBe("NotFound");
 
+        const initial = yield* Deferred.make<void>();
+
         const fiber = yield* watchRiskSummary(store, summaryId).pipe(
+          Stream.tap(() => Deferred.succeed(initial, undefined)),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkChild
         );
 
-        yield* Effect.sleep("20 millis");
+        yield* Deferred.await(initial);
         yield* record(
           DomainEvent.cases.RiskFindingsRecorded.make({ summaryId, findings: [finding] })
         );

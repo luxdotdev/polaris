@@ -1,15 +1,32 @@
 /** `BackgroundCommand`: refused unless the Turn in flight runs the command; then the live Harness moves it. */
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command, DomainEvent, SessionId, SessionPlacement, TurnItem } from "@polaris/protocol";
-import { Effect, Exit } from "effect";
-import { makeRepo } from "../git/testing.ts";
+import {
+  Command,
+  DomainEvent,
+  SessionId,
+  SessionPlacement,
+  type TurnId,
+  TurnItem,
+} from "@polaris/protocol";
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Option,
+  Predicate,
+  Queue,
+  Result,
+  type Scope,
+  Stream,
+} from "effect";
 import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
   engineLayer,
+  fakeRepo,
   type FakeDriver,
   makeFakeDriver,
   makeFakes,
@@ -43,45 +60,67 @@ const command = (id: string, status: "running" | "completed") =>
 /** A Claude session whose Turn is working, with `bun dev` (item c1) running in it. */
 const withRunningCommand = <A, E>(
   claude: FakeDriver,
+  handedOff: Deferred.Deferred<TurnId>,
   body: (
-    emit: (...events: ReadonlyArray<HarnessEvent>) => void
-  ) => Effect.Effect<A, E, Engine | EventStore>
+    emit: (...events: ReadonlyArray<HarnessEvent>) => void,
+    turnId: TurnId
+  ) => Effect.Effect<A, E, Engine | EventStore | Scope.Scope>
 ) =>
-  Effect.gen(function* () {
-    const repo = yield* Effect.promise(() => makeRepo());
-    yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
-    const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
+  Effect.scoped(
+    Effect.gen(function* () {
+      const repo = fakeRepo();
+      yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
+      const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+      const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
 
-    yield* dispatch(
-      Command.cases.StartSession.make({
-        sessionId,
-        workspaceId: workspace.id,
-        harness: "claude",
-        placement: SessionPlacement.cases.InPlace.make({}),
-        permissionMode: "supervised",
-        model: null,
-        effort: null,
-        prompt: "start the dev server",
-        attachments: [],
-      })
-    );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
-    const harness = claude.latest(sessionId)!;
-    const turnId = harness.turns[0]!.turnId;
-    const emit = (...events: ReadonlyArray<HarnessEvent>) => harness.emit(...events);
-    const before = yield* background(null);
-    const sequence = (yield* waitFor(() => true)).sequence;
+      yield* dispatch(
+        Command.cases.StartSession.make({
+          sessionId,
+          workspaceId: workspace.id,
+          harness: "claude",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt: "start the dev server",
+          attachments: [],
+        })
+      );
+      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+      const turnId = yield* Deferred.await(handedOff);
+      const harness = claude.latest(sessionId)!;
+      const emit = (...events: ReadonlyArray<HarnessEvent>) => harness.emit(...events);
+      const before = yield* background(null);
+      const store = yield* EventStore;
+      const commits = yield* store.subscribe({ sessionId });
 
-    // c0's completion lands after c1's progress, so the engine has seen c1 running.
-    emit(
-      HarnessEvent.ItemUpdated({ turnId, item: command("c1", "running") }),
-      HarnessEvent.ItemCompleted({ turnId, item: command("c0", "completed") })
-    );
-    yield* waitFor((m) => m.sequence > sequence);
+      // c0's completion lands after c1's progress, so it fences that progress in the Harness feed.
+      emit(
+        HarnessEvent.ItemUpdated({ turnId, item: command("c1", "running") }),
+        HarnessEvent.ItemCompleted({ turnId, item: command("c0", "completed") })
+      );
 
-    return { before, after: yield* body(emit) };
-  }).pipe(
+      const marker = yield* commits.pipe(
+        Stream.filter(
+          (item) =>
+            Predicate.isTagged(item, "Event") &&
+            DomainEvent.guards.TurnItemCompleted(item.envelope.event) &&
+            item.envelope.event.turnId === turnId &&
+            item.envelope.event.item.id === "c0"
+        ),
+        Stream.runHead
+      );
+
+      expect(Option.isSome(marker)).toBe(true);
+      const inFlight = yield* store.inFlight(sessionId);
+      expect(inFlight?.turnId).toBe(turnId);
+      const running = inFlight?.items.get("c1");
+      expect(TurnItem.guards.CommandExecution(running) && running.status).toBe("running");
+
+      return { before, after: yield* body(emit, turnId) };
+    })
+  ).pipe(
+    Effect.timeout("20 seconds"),
     Effect.provide(
       engineLayer({
         filename: join(tempDir(), "state.sqlite"),
@@ -91,19 +130,37 @@ const withRunningCommand = <A, E>(
     )
   );
 
+const backgroundHarness = (options: Parameters<typeof makeFakeDriver>[1] = {}) => {
+  const handedOff = Deferred.makeUnsafe<TurnId>();
+
+  const claude = makeFakeDriver("claude", {
+    ...options,
+    onTurn: ({ turnId }) => {
+      Deferred.doneUnsafe(handedOff, Effect.succeed(turnId));
+
+      return [];
+    },
+  });
+
+  return { claude, handedOff };
+};
+
 test("a running command moves to the background, by id or all at once", async () => {
-  const claude = makeFakeDriver("claude");
+  const movedAck = Effect.runSync(Queue.unbounded<void>());
+
+  const { claude, handedOff } = backgroundHarness({
+    backgroundReply: () => Queue.offer(movedAck, undefined).pipe(Effect.as(true)),
+  });
 
   const result = await Effect.runPromise(
-    withRunningCommand(claude, (emit) =>
+    withRunningCommand(claude, handedOff, (emit, turnId) =>
       Effect.gen(function* () {
         const unknown = yield* background("c9");
         const byId = yield* background("c1");
+        yield* Queue.take(movedAck);
         const all = yield* background(null);
+        yield* Queue.take(movedAck);
         const moved = claude.latest(sessionId)!.backgrounded;
-
-        while (moved.length < 2) yield* Effect.sleep("2 millis");
-        const turnId = claude.latest(sessionId)!.turns[0]!.turnId;
         emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
 
@@ -120,31 +177,15 @@ test("a running command moves to the background, by id or all at once", async ()
 }, 30_000);
 
 test("a Harness that can't run commands in the background is refused, and never asked", async () => {
-  const claude = makeFakeDriver("claude", { backgroundCommand: false });
+  const { claude, handedOff } = backgroundHarness({ backgroundCommand: false });
 
-  const result = await Effect.runPromise(withRunningCommand(claude, () => background("c1")));
+  const result = await Effect.runPromise(
+    withRunningCommand(claude, handedOff, () => background("c1"))
+  );
 
   expect(refusal(result.after)).toContain("claude cannot run a command in the background");
   expect(claude.latest(sessionId)!.backgrounded).toEqual([]);
 }, 30_000);
-
-/** The `SessionBackgroundCommandFailed` events committed, once `count` have arrived. */
-const failures = (count: number) =>
-  Effect.gen(function* () {
-    const store = yield* EventStore;
-
-    for (;;) {
-      const model = yield* store.model;
-      const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId });
-
-      const found = events.flatMap(({ event }) =>
-        DomainEvent.guards.SessionBackgroundCommandFailed(event) ? [event] : []
-      );
-
-      if (found.length >= count) return found.map(({ itemId, reason }) => ({ itemId, reason }));
-      yield* Effect.sleep("2 millis");
-    }
-  });
 
 // ENG-389: the Client hears when the Harness finds nothing to move, or refuses.
 test.each<[string, () => Effect.Effect<boolean, HarnessError>, string, string]>([
@@ -170,15 +211,36 @@ test.each<[string, () => Effect.Effect<boolean, HarnessError>, string, string]>(
 ])(
   "an accepted move the Harness %s is recorded for the Client",
   async (_, reply, byId, all) => {
-    const claude = makeFakeDriver("claude", { backgroundReply: reply });
+    const { claude, handedOff } = backgroundHarness({ backgroundReply: reply });
 
     const result = await Effect.runPromise(
-      withRunningCommand(claude, () =>
+      withRunningCommand(claude, handedOff, () =>
         Effect.gen(function* () {
-          yield* background("c1");
-          yield* background(null);
+          const store = yield* EventStore;
 
-          return yield* failures(2);
+          const failMove = (itemId: string | null) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const commits = yield* store.subscribe({ sessionId });
+                expect(Exit.isSuccess(yield* background(itemId))).toBe(true);
+
+                const found = yield* commits.pipe(
+                  Stream.filterMap((item) => {
+                    if (!Predicate.isTagged(item, "Event")) return Result.fail(undefined);
+                    const { event } = item.envelope;
+
+                    return DomainEvent.guards.SessionBackgroundCommandFailed(event)
+                      ? Result.succeed({ itemId: event.itemId, reason: event.reason })
+                      : Result.fail(undefined);
+                  }),
+                  Stream.runHead
+                );
+
+                return Option.getOrThrow(found);
+              })
+            );
+
+          return [yield* failMove("c1"), yield* failMove(null)];
         })
       )
     );

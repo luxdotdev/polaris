@@ -20,6 +20,7 @@ import {
   ctx,
   dispatched,
   draft,
+  foldDecision,
   planned,
   report,
   task,
@@ -184,7 +185,10 @@ test("a Task added while the final Task is in review stops its Accept", () => {
   const refused = decideConstellation(record, acceptCommand(record), ctx());
 
   expect(codes(refused)).toEqual(["E-FINAL-WAITING"]);
-  expect(record.graph.state).toBe("running");
+  expect(refused.events).toEqual([]);
+  const after = foldDecision(record, refused.events);
+  expect(after.graph.state).toBe("running");
+  expect(after.graph.attempts.at(-1)).toMatchObject({ taskId: F, state: "review" });
 });
 
 test("a second final Task is refused with a code naming the existing one, by Add or Edit", () => {

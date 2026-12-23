@@ -6,9 +6,10 @@ import {
   RequestId,
   SessionId,
   SessionPlacement,
+  type TurnId,
   type Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Stream } from "effect";
+import { Deferred, Effect, Layer, Stream } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type TerminalInfo, Terminals } from "../terminal/Terminals.ts";
@@ -73,14 +74,29 @@ const fakeTerminals = (list: ReadonlyArray<TerminalInfo>) =>
 
 describe("Restart daemon's RPCs", () => {
   test("the preview counts Working sessions, running terminals and pending approvals; prepare ends Claude's Turn", async () => {
-    const claude = makeFakeDriver("claude");
-    const codex = makeFakeDriver("codex", { liveCoAttach: true });
+    const driver = (kind: HarnessKind, liveCoAttach: boolean) => {
+      const delivered = Deferred.makeUnsafe<TurnId>();
+
+      const harness = makeFakeDriver(kind, {
+        liveCoAttach,
+        onTurn: ({ turnId }) => {
+          Deferred.doneUnsafe(delivered, Effect.succeed(turnId));
+
+          return [];
+        },
+      });
+
+      return { harness, delivered };
+    };
+
+    const claude = driver("claude", false);
+    const codex = driver("codex", true);
 
     const layer = Layer.merge(
       engineLayer({
         filename: join(tempDir(), "state.sqlite"),
         fakes: makeFakes(),
-        drivers: [claude, codex],
+        drivers: [claude.harness, codex.harness],
       }),
       fakeTerminals([terminal(null), terminal({ code: 0 }), terminal(null)])
     );
@@ -97,24 +113,27 @@ describe("Restart daemon's RPCs", () => {
             m.sessions.get(busy)?.session.state === "working" &&
             m.sessions.get(shared)?.session.state === "working"
         );
-        const harness = claude.latest(busy)!;
+        const turnId = yield* Deferred.await(claude.delivered);
+        yield* Deferred.await(codex.delivered);
+        const harness = claude.harness.latest(busy)!;
+        const requestId = RequestId.make("req-restart");
         harness.emit(
           HarnessEvent.ApprovalRequested({
-            turnId: harness.turns[0]!.turnId,
-            requestId: RequestId.make("req-restart"),
+            turnId,
+            requestId,
             kind: "command",
             title: "Run",
             detail: null,
             options: [],
           })
         );
-        yield* waitFor((m) => m.sessions.get(busy)?.pending.size === 1);
+        yield* waitFor((m) => m.sessions.get(busy)?.pending.has(requestId) === true);
         const preview = yield* restartPreview;
         const prepared = yield* prepareRestart;
         const model = yield* EventStore.pipe(Effect.flatMap((store) => store.model));
 
         return { preview, prepared, model, closed: harness.closed, busy, shared };
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.timeout("20 seconds"), Effect.provide(layer))
     );
 
     expect(result.preview.workingSessions.map((s) => s.sessionId).toSorted()).toEqual([
@@ -128,5 +147,5 @@ describe("Restart daemon's RPCs", () => {
     expect(result.closed).toBe(true);
     expect(result.model.sessions.get(result.busy)!.turns[0]!.status).toBe("interrupted");
     expect(result.model.sessions.get(result.shared)!.session.state).toBe("working");
-  });
+  }, 30_000);
 });

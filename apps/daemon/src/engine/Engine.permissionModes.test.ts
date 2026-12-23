@@ -52,7 +52,7 @@ const setup = () => {
 const registerWorkspace = Effect.gen(function* () {
   const repo = fakeRepo();
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-  const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+  const model = yield* (yield* EventStore).model;
 
   return [...model.workspaces.values()].find((w) => w.path === repo)!.id;
 });
@@ -113,6 +113,10 @@ test("a switch to a mode the Harness can't keep is refused; the record and the H
 
       expect(refused).toBeInstanceOf(CommandRejected);
       expect(refused).toMatchObject({ reason: REFUSAL });
+      expect((yield* (yield* EventStore).model).sessions.get(s)?.session.permissionMode).toBe(
+        "auto-edits"
+      );
+      expect(cursor.latest(s)?.modes).toEqual([]);
 
       // A mode it keeps still switches, so the refusal is the mode's, not the command's.
       yield* dispatch(

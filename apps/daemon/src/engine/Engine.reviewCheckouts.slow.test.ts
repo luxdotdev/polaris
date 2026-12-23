@@ -3,8 +3,7 @@
  * real `ReviewCheckoutGit` over scratch repositories (a local code host with
  * `refs/pull/<n>/head`, a user clone). The Harness is fake.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { forgetHostRewrites } from "../git/review/testing.ts";
+import { afterEach, beforeEach, describe, expect, test as bunTest } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -50,13 +49,23 @@ import {
   waitFor,
 } from "./testing.ts";
 
-afterAll(forgetHostRewrites);
+// Each scenario temporarily supplies a Forge-specific Host Git configuration.
+const test = bunTest.serial;
 
 type Env = Engine | EventStore;
 
 const cleanup: Array<string> = [];
 
+let priorGitConfig: string | undefined;
+
+beforeEach(() => {
+  priorGitConfig = process.env.GIT_CONFIG_GLOBAL;
+});
+
 afterEach(() => {
+  if (priorGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = priorGitConfig;
+
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
 });
 
@@ -117,6 +126,7 @@ const openPr = (workspace: Workspace, head: string, base: string) =>
 /** A code host with PR #7 (one commit on main~1) and a user clone registered as a Workspace. */
 const scenario = async (options: { readonly depth?: number; readonly mainAfter?: number } = {}) => {
   const forge = await createForge();
+  cleanup.push(forge.root);
   const author = await contributor(forge, forge.mainCommits[1] ?? "main");
   write(author, "feature.txt", "v1\n");
   await commitAll(author, "feature v1");
@@ -124,7 +134,7 @@ const scenario = async (options: { readonly depth?: number; readonly mainAfter?:
 
   if (options.mainAfter !== undefined) await pushMainCommits(forge, "later", options.mainAfter);
   const user = await userClone(forge, options.depth === undefined ? {} : { depth: options.depth });
-  cleanup.push(forge.root, user, `${user}.worktrees`);
+  cleanup.push(user, `${user}.worktrees`);
 
   return { forge, author, user, v1 };
 };

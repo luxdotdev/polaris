@@ -5,6 +5,7 @@ import {
   AgentSession,
   Command,
   ConstellationId,
+  DomainEvent,
   type HarnessKind,
   RequestId,
   SessionId,
@@ -109,25 +110,42 @@ test("an Inspector's Harness opens read-only with its verdict server, and its ap
       expect(harness.options.readOnly).toBe(true);
       expect(harness.options.constellations).toEqual([verdictServer]);
 
+      const store = yield* EventStore;
+      const after = (yield* store.model).sequence;
       const requestId = RequestId.make("req-edit");
+      const turnId = harness.turns[0]!.turnId;
       harness.emit(
         HarnessEvent.ApprovalRequested({
-          turnId: harness.turns[0]!.turnId,
+          turnId,
           requestId,
           kind: "command",
           title: "Run rm -rf .",
           detail: null,
           options: [],
-        })
+        }),
+        HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
       );
       yield* waitUntil(() => harness.responses.length === 1);
 
       expect(harness.responses[0]!.requestId).toBe(requestId);
       expect(Predicate.isTagged(harness.responses[0]!.decision, "Deny")).toBe(true);
-      // Nobody watches this session: it never waits in Needs You.
-      expect((yield* (yield* EventStore).model).sessions.get(INSPECTOR)!.session.state).toBe(
-        "working"
+      // The correlated Turn end fences everything the approval emitted.
+
+      const done = yield* waitFor(
+        (m) =>
+          m.sessions
+            .get(INSPECTOR)
+            ?.turns.some((turn) => turn.id === turnId && turn.status === "completed") === true
       );
+
+      const events = yield* store.readEvents({ after, upTo: done.sequence, sessionId: INSPECTOR });
+      expect(events.some(({ event }) => DomainEvent.guards.ApprovalRequested(event))).toBe(false);
+      expect(
+        events.some(
+          ({ event }) =>
+            DomainEvent.guards.SessionStateChanged(event) && event.state === "needs-you"
+        )
+      ).toBe(false);
     }).pipe(Effect.provide(world(codex)))
   );
 });

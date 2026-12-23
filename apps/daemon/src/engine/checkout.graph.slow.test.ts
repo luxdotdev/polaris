@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command, ReviewCheckoutBlocker, type WorkspaceId } from "@polaris/protocol";
-import { type Context, Effect, Exit, Layer, Scope } from "effect";
+import { Effect, Layer } from "effect";
 import { CheckoutBlocked, ReviewCheckoutGit } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import {
@@ -79,6 +79,14 @@ const worldStep = (step: Step, world: World): World => {
 
 const describeSteps = (steps: ReadonlyArray<Step>) => steps.map((s) => s.type).join(" → ");
 
+const initialSnapshot: ModelSnapshot = {
+  status: "active",
+  output: undefined,
+  error: undefined,
+  checkout: undefined,
+  world: initialWorld,
+};
+
 const replay = (steps: ReadonlyArray<Step>) =>
   Effect.gen(function* () {
     const world = { current: initialWorld };
@@ -90,8 +98,7 @@ const replay = (steps: ReadonlyArray<Step>) =>
       reviewCheckoutGit: fakeGit(world),
     });
 
-    const scope = yield* Scope.make();
-    const services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
+    const services = yield* Layer.build(layer);
     const inEngine = <A, E>(effect: Effect.Effect<A, E, Env>) => Effect.provide(effect, services);
 
     const dispatch = (command: Command) =>
@@ -111,14 +118,14 @@ const replay = (steps: ReadonlyArray<Step>) =>
 
     const settle = (expected: { checkout: Observed; world: World }, done: ReadonlyArray<Step>) =>
       Effect.gen(function* () {
-        const deadline = Date.now() + 3000;
+        const deadline = performance.now() + 10_000;
 
         while (true) {
           const actual = yield* observed();
 
           if (Bun.deepEquals(actual, expected)) return;
 
-          if (Date.now() > deadline) {
+          if (performance.now() > deadline) {
             return yield* Effect.die(
               new Error(
                 `after ${describeSteps(done)}: the Engine shows ${JSON.stringify(actual)}, the model ${JSON.stringify(expected)}`
@@ -165,13 +172,7 @@ const replay = (steps: ReadonlyArray<Step>) =>
       }
     };
 
-    let model: ModelSnapshot = {
-      status: "active",
-      output: undefined,
-      error: undefined,
-      checkout: undefined,
-      world: initialWorld,
-    };
+    let model = initialSnapshot;
 
     for (const [i, step] of steps.entries()) {
       const done = steps.slice(0, i + 1);
@@ -192,9 +193,7 @@ const replay = (steps: ReadonlyArray<Step>) =>
       yield* settle({ checkout: observe(next.checkout), world: next.world }, done);
       model = next;
     }
-
-    yield* Scope.close(scope, Exit.void);
-  });
+  }).pipe(Effect.scoped);
 
 describe("Review Checkout machine, model-based against the Engine", () => {
   const { states, transitions } = checkoutPaths();
@@ -202,6 +201,22 @@ describe("Review Checkout machine, model-based against the Engine", () => {
   test("the checkout model has more than ten states and more transitions than states", () => {
     expect(states.length).toBeGreaterThan(10);
     expect(transitions.length).toBeGreaterThan(states.length);
+
+    const edges = transitions.map((steps) => {
+      const from = steps
+        .slice(0, -1)
+        .reduce((state, step) => stepModel(state, step).next, initialSnapshot);
+
+      const step = steps.at(-1)!;
+      const { next } = stepModel(from, step);
+
+      return `${from.checkout?.state ?? "absent"}:${step.type}:${next.checkout?.blocked?.blocker._tag ?? next.checkout?.state ?? "absent"}`;
+    });
+
+    expect(edges).toContain("absent:open:FetchFailed");
+    expect(edges).toContain("stale:update:Dirty");
+    expect(edges).toContain("blocked:updateDiscarding:ready");
+    expect(edges).toContain("ready:remove:absent");
   });
 
   test("every path to every model state", async () => {

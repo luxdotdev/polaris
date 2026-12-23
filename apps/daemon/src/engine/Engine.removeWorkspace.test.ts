@@ -18,6 +18,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -150,9 +151,11 @@ describe("RemoveWorkspace", () => {
         yield* waitFor((m) => !m.workspaces.has(workspace.id));
 
         // The reactor runs after the ack.
-        for (let i = 0; i < 200 && fakes.removedWorkspaces.length === 0; i++) {
-          yield* Effect.sleep("5 millis");
-        }
+        yield* waitUntil(
+          () => fakes.removedWorkspaces.includes(workspace.id),
+          undefined,
+          "attachment cleanup receives the removed Workspace"
+        );
 
         return { workspaceId: workspace.id, snapshot: yield* snapshotSessions };
       })
