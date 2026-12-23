@@ -98,7 +98,7 @@ import { type ClaudeSandbox, describeSandboxFailure, probeClaudeSandbox } from "
 import { shortHostName } from "../../service/hostName.ts";
 import { which } from "../../service/userPath.ts";
 import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
-import { claudeExecutable } from "./executable.ts";
+import { claudeEnv, claudeExecutable } from "./executable.ts";
 import { queryClosure, trackClaudeProcess } from "./processIdentity.ts";
 import { claudeNotInstalled } from "./notInstalled.ts";
 
@@ -346,8 +346,7 @@ const openSession = Effect.fnUntraced(function* (
     settingSources: ["user", "project", "local"],
     additionalDirectories: [join(driver.stagingDir ?? paths().staging, options.sessionId)],
     env: harnessEnv({
-      ...process.env,
-      ...options.environment,
+      ...claudeEnv(options.environment),
       ...traceEnv,
       CLAUDE_AGENT_SDK_CLIENT_APP: driver.clientApp ?? "polaris-daemon",
     }),
