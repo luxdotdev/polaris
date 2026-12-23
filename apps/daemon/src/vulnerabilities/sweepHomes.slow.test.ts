@@ -3,6 +3,7 @@
  * listing files it in, ADR 0129's continuity rule for identity-less legacy Sweeps included.
  */
 import { expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   bookKeyOfSweep,
@@ -42,7 +43,7 @@ const legacySweep = (id: string, cwd: string, startedAt: string) =>
     pairing: null,
   });
 
-const seeded = (root: string, cwd: string, head: string) => [
+const seeded = (root: string, cwd: string, head: string, afterMarker: string) => [
   DomainEvent.cases.WorkspaceRegistered.make({
     workspace: new Workspace({
       id: HOME,
@@ -76,7 +77,7 @@ const seeded = (root: string, cwd: string, head: string) => [
     sweep: legacySweep("S-1", cwd, "2000-01-01T00:00:00.000Z"),
   }),
   // After it: ADR 0129 files it in the live book, though it carries no identity.
-  DomainEvent.cases.SweepStarted.make({ sweep: legacySweep("S-2", cwd, new Date().toISOString()) }),
+  DomainEvent.cases.SweepStarted.make({ sweep: legacySweep("S-2", cwd, afterMarker) }),
 ];
 
 test(
@@ -89,7 +90,8 @@ test(
     try {
       await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
       const head = await gitText(cwd, ["rev-parse", "HEAD"]);
-      await Bun.sleep(20);
+      const markerMade = Math.floor(statSync(join(cwd, ".git")).birthtimeMs);
+      const afterMarker = new Date(markerMade + 1).toISOString();
 
       const seen = await Effect.runPromise(
         Effect.gen(function* () {
@@ -97,7 +99,7 @@ test(
 
           yield* store.commit({
             commandId: null,
-            decide: () => Effect.succeed(seeded(root, cwd, head)),
+            decide: () => Effect.succeed(seeded(root, cwd, head, afterMarker)),
           });
           yield* start(FINDER, "stamped pass");
 

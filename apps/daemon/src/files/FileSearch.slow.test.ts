@@ -235,14 +235,18 @@ for (const useFff of [true, false]) {
             yield* Effect.promise(async () => {
               write(root, "src/new.ts", "new\n");
               await waitFor(() => has("src/new.ts", "created"), "created");
-              await Bun.sleep(100);
-              write(root, "src/new.ts", "changed\n");
-              await waitFor(
-                () =>
-                  has("src/new.ts", "modified") ||
-                  seen.filter((c) => c.path.endsWith("new.ts")).length > 1,
-                "modified"
-              );
+
+              const reports = () => seen.filter((c) => c.path.endsWith("new.ts")).length;
+              const created = reports();
+              const deadline = Date.now() + 8000;
+
+              // fff folds a write within 50 ms of the last into it, so write again until one shows.
+              for (let i = 0; !has("src/new.ts", "modified") && reports() === created; i++) {
+                if (Date.now() > deadline) throw new Error("timed out waiting for modified");
+                write(root, "src/new.ts", `changed ${i}\n`);
+                await until(() => reports() > created, 200);
+              }
+
               rmSync(join(root, "src/new.ts"));
               await waitFor(() => has("src/new.ts", "deleted"), "deleted");
             });
