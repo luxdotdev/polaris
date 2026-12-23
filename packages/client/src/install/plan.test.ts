@@ -240,6 +240,7 @@ describe("planInstall", () => {
         platform: "linux-x64",
         version: "1.2.0",
         sha256: "sha-linux-x64-1.2.0",
+        delivery: Delivery.Upload(),
         reason: "first-install",
       })
     );
@@ -265,6 +266,7 @@ describe("planInstall", () => {
         platform: "linux-x64",
         version: "1.2.0",
         sha256: "sha-linux-x64-1.2.0",
+        delivery: Delivery.Upload(),
         reason: "background",
       })
     );
@@ -319,6 +321,7 @@ describe("musl Hosts", () => {
     platform: "linux-arm64-musl",
     version: "1.2.0",
     sha256: "sha-linux-arm64-musl-1.2.0",
+    delivery: Delivery.Upload(),
     reason: "first-install",
   });
 
@@ -408,7 +411,7 @@ describe("delivery", () => {
     );
   });
 
-  test("approval still names the binary's SHA-256, not the archive's", () => {
+  test("approval names the binary's SHA-256, not the archive's, and the Host's own download", () => {
     const remote = published("linux-x64");
 
     expect(planInstall({ ...linux(), tools: allTools }, [remote], user)).toEqual(
@@ -416,6 +419,7 @@ describe("delivery", () => {
         platform: "linux-x64",
         version: remote.version,
         sha256: remote.sha256,
+        delivery: Delivery.HostFetch({ tool: "curl" }),
         reason: "first-install",
       })
     );

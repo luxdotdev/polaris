@@ -38,8 +38,8 @@ export interface RemoteAgentView {
   readonly sessions: number;
   readonly lastUsedAt: string;
   /**
-   * The Account Server's id for it, which revoking takes; null once it was removed, or while
-   * the route's Account isn't signed in here.
+   * The Account Server's id for it, which revoking takes; null once it was removed, or for
+   * every agent while the view's `accessKnown` is false.
    */
   readonly agentId: string | null;
 }
@@ -54,6 +54,8 @@ export interface RemoteAgentsView {
   readonly account: { readonly login: string; readonly serverLabel: string } | null;
   /** Whether that Account is signed in here, so its agents can be revoked from here. */
   readonly accountHere: boolean;
+  /** Whether the Account Server said which agents can still renew their access; false when it couldn't be read. */
+  readonly accessKnown: boolean;
   readonly grant: RemoteAgentGrant;
   readonly permissionMode: PermissionMode | null;
   /** The name Remote Agents call this Host by; null while off. */

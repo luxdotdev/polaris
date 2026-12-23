@@ -448,6 +448,22 @@ export const outcomeNote = (machine: MachineView): string | null => {
   return null;
 };
 
+/** Where the offered build comes from, under its approval; null with nothing offered. */
+export const offerSource = (machine: MachineView): string | null => {
+  const here = clientCopy().machine;
+
+  switch (machine.install?.offer?.delivery) {
+    case undefined:
+      return null;
+    case "Upload":
+      return `Copied from ${here}, nothing downloaded.`;
+    case "HostFetch":
+      return `Downloaded on ${machine.label} from the Polaris release.`;
+    case "ClientFetch":
+      return `Downloaded to ${here} from the Polaris release, then copied to ${machine.label}.`;
+  }
+};
+
 export const offerFacts = (machine: MachineView) => {
   const offer = machine.install?.offer;
 

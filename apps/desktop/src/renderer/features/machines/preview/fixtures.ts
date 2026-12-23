@@ -98,7 +98,15 @@ const machine = (
   daemon: update,
 });
 
-export type Scene = "all" | "current" | "failures" | "live" | "wsl" | "task" | "states";
+export type Scene =
+  | "all"
+  | "current"
+  | "failures"
+  | "live"
+  | "wsl"
+  | "task"
+  | "approval"
+  | "states";
 
 export const SCENES: ReadonlyArray<Scene> = [
   "all",
@@ -107,6 +115,7 @@ export const SCENES: ReadonlyArray<Scene> = [
   "live",
   "wsl",
   "task",
+  "approval",
   "states",
 ];
 
@@ -410,6 +419,36 @@ const task = (): ReadonlyArray<MachineView> => [
   },
 ];
 
+/** A first install awaiting approval, by how its build would get there (ENG-1113). */
+const asking = (
+  key: string,
+  label: string,
+  offer: NonNullable<NonNullable<MachineView["install"]>["offer"]>
+): MachineView => ({
+  ...machine(
+    key,
+    label,
+    key,
+    attention("polaris-not-installed", "polaris: not found"),
+    daemon({ installedVersion: null, updateAvailable: false })
+  ),
+  install: { step: "approval", activity: null, offer, outcome: null, problem: null },
+});
+
+const approval = (): ReadonlyArray<MachineView> => {
+  const offer = {
+    version: "0.5.0",
+    sha256: "9f2c41d70be3a6f158c2e9d47a10b3e5c6d82f47e19a0c3b5d7f2e86b4a1e41a",
+    sizeBytes: 38_200_000,
+  };
+
+  return [
+    asking("studio", "Mac Studio", { ...offer, platform: "darwin-arm64", delivery: "Upload" }),
+    asking("pi", "Raspberry Pi", { ...offer, platform: "linux-arm64", delivery: "HostFetch" }),
+    asking("vm", "Build VM", { ...offer, platform: "linux-x64", delivery: "ClientFetch" }),
+  ];
+};
+
 /** What "Add a host" is offered on the `wsl` scene; the other scenes are Macs (no WSL). */
 export const WSL_DISTROS: WslDistrosView = {
   status: "distros",
@@ -481,6 +520,8 @@ export const machinesFor = (scene: Scene, now: number): ReadonlyArray<MachineVie
       return wsl();
     case "task":
       return task();
+    case "approval":
+      return approval();
     case "current":
       return current();
     case "failures":

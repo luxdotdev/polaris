@@ -101,12 +101,13 @@ export type InstallPlan = Data.TaggedEnum<{
   InstalledNewer: { readonly installed: string; readonly bundled: string };
   /**
    * First install awaits the user's one-time approval of this exact build
-   * (Needs Attention). Show `platform`, `version` and `sha256`.
+   * (Needs Attention). Show `platform`, `version`, `sha256` and how it gets there.
    */
   NeedsApproval: {
     readonly platform: Platform;
     readonly version: string;
     readonly sha256: string;
+    readonly delivery: Delivery;
     readonly reason: "first-install" | "background";
   };
   /** `windowsShell`: a Windows Host's DefaultShell, which its install commands are written for. */
@@ -182,7 +183,13 @@ export const planInstall = (
     return planUpgrade(probe.installed.version, build, delivery, options, shell);
 
   const needsApproval = (reason: "first-install" | "background") =>
-    InstallPlan.NeedsApproval({ platform, version: build.version, sha256: build.sha256, reason });
+    InstallPlan.NeedsApproval({
+      platform,
+      version: build.version,
+      sha256: build.sha256,
+      delivery,
+      reason,
+    });
 
   if (options.trusted === true) return InstallPlan.Install({ build, delivery, ...shell });
 
