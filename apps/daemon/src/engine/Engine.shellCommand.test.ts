@@ -220,7 +220,7 @@ test("a steer sent while the shell command runs reaches the Harness after the co
       const cwd = yield* startSession("claude", sessionId);
 
       const command =
-        "touch started; while [ ! -e go ]; do sleep 0.02; done; printf 'shell output'";
+        "touch started; while [ -e started ] && [ ! -e go ]; do :; done; printf 'shell output'";
 
       yield* dispatch(Command.cases.RunShellCommand.make({ sessionId, command }));
       yield* waitUntil(() => existsSync(join(cwd, "started")), SHELL_RUN_MS, "the shell started");
