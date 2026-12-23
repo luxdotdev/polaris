@@ -39,10 +39,14 @@ const CLOUD_ISSUER = "https://auth.polaris.lux.dev";
 
 const WINDOW_MS = 15 * 60 * 1000;
 
+/** No shared total here: strangers on many networks could spend it and lock an admin out. */
 const LIMITS = {
-  start: { source: 3, network: 10, total: 100 },
-  callback: { source: 6, network: 20, total: 200 },
+  start: { source: 3, network: 10 },
+  callback: { source: 6, network: 20 },
 };
+
+/** Sessions issued per window, charged only once an admin's code has been accepted. */
+const SESSIONS_PER_WINDOW = 200;
 
 type Action = keyof typeof LIMITS;
 
@@ -77,6 +81,9 @@ const redirect = (location: string) => {
   return result;
 };
 
+const windowPrefix = (action: Action, deps: SignInDeps) =>
+  `polaris:telemetry:pkce:${action}:${Math.floor(deps.now() / WINDOW_MS)}`;
+
 async function rateStatus(
   action: Action,
   request: Request,
@@ -94,17 +101,16 @@ async function rateStatus(
   const digest = (value: string) =>
     createHmac("sha256", secret).update(`limit.${value}`).digest("hex");
 
-  const prefix = `polaris:telemetry:pkce:${action}:${Math.floor(deps.now() / WINDOW_MS)}`;
+  const prefix = windowPrefix(action, deps);
   const limits = LIMITS[action];
 
   const counters = [
     { key: `${prefix}:${digest(source.host)}`, budget: limits.source },
     { key: `${prefix}:network:${digest(source.network)}`, budget: limits.network },
-    { key: `${prefix}:total`, budget: limits.total },
   ];
 
   try {
-    // A refused source spends no network budget; a refused network spends no shared budget.
+    // A refused source spends no network budget.
     for (const { key, budget } of counters) {
       if ((await store.limits.increment(key, WINDOW_MS)).count > budget) return 429;
     }
@@ -229,8 +235,8 @@ export async function finishSignIn(
 
   if (limited !== null) return response(limited);
 
-  const session = await completeSignIn(proof, deps, secret, store).catch(() => null);
-  const result = session === null ? response(404) : redirect(proof.next);
+  const { session, status } = await completeSignIn(proof, deps, secret, store).catch(() => DENIED);
+  const result = session === null ? response(status) : redirect(proof.next);
   result.headers.append("set-cookie", cookieHeader(SIGN_IN_COOKIE, "", SIGN_IN_PATH, 0));
 
   if (session !== null)
@@ -242,19 +248,30 @@ export async function finishSignIn(
   return result;
 }
 
+interface Completed {
+  readonly status: 303 | 404 | 429;
+  readonly session: string | null;
+}
+
+const DENIED: Completed = { status: 404, session: null };
+
 async function completeSignIn(
   proof: { readonly code: string; readonly verifier: string },
   deps: SignInDeps,
   secret: Uint8Array,
   store: AdminStore
-) {
+): Promise<Completed> {
   const personId = await accountPerson(proof.code, proof.verifier, deps);
 
-  if (personId === null || !parseAllowlist(deps.env).has(personId)) return null;
+  if (personId === null || !parseAllowlist(deps.env).has(personId)) return DENIED;
+
+  const total = await store.limits.increment(`${windowPrefix("callback", deps)}:total`, WINDOW_MS);
+
+  if (total.count > SESSIONS_PER_WINDOW) return { status: 429, session: null };
 
   const generation = await store.generationForSignIn();
 
-  return issueSession(secret, personId, generation, deps.now());
+  return { status: 303, session: issueSession(secret, personId, generation, deps.now()) };
 }
 
 export async function signOut(request: Request, deps: SignInDeps) {
