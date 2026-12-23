@@ -3,13 +3,15 @@
  * `polaris mcp-gateway` over synthetic servers (ENG-1378, ENG-1669, ENG-1720).
  */
 import { describe, expect, test } from "bun:test";
-import { ApprovalDecision, type PermissionMode } from "@polaris/protocol";
+import { ApprovalDecision, type PermissionMode, TurnId, TurnItem } from "@polaris/protocol";
 import { Schema } from "effect";
 import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { HarnessEvent } from "../HarnessDriver.ts";
 import { ANTIGRAVITY } from "./harnesses.ts";
 import { permissionPolicy } from "./permissions.ts";
 import * as P from "./protocol.ts";
 import recorded from "./testing/fixtures/antigravity-1.6.3-gateway.json";
+import { newTranslator } from "./translate.ts";
 
 const INJECTED = new Set(["polaris"]);
 
@@ -160,5 +162,195 @@ describe("approvals", () => {
     expect(picked(session()(executor).resolve(remember))).toBe("always");
     expect(picked(session()(command).resolve(remember))).toBe("always");
     expect(picked(session("auto")(command).once)).toBe("allow");
+  });
+});
+
+const TURN = TurnId.make("t");
+
+const decodeUpdate = Schema.decodeUnknownSync(P.SessionUpdate);
+
+const translate = (injected = INJECTED) => {
+  const events: Array<HarnessEvent> = [];
+
+  const translator = newTranslator("/repo", {
+    harness: "antigravity",
+    injected,
+    emit: (event) => events.push(event),
+    onModeChanged: () => {},
+    onConfigOptions: () => {},
+  });
+
+  const items = (tag: "ItemUpdated" | "ItemCompleted") =>
+    events.flatMap((event) =>
+      HarnessEvent.$is(tag)(event) && TurnItem.guards.ToolCall(event.item) ? [event.item] : []
+    );
+
+  return {
+    translator,
+    updated: () => items("ItemUpdated"),
+    completed: () => items("ItemCompleted"),
+  };
+};
+
+const RESULT_TWO =
+  '{"said":"Shown to the user as \\"Two\\"","id":"viz_synthetic_2","title":"Two","bytes":8}';
+
+const batchUpdate = (
+  fields: Pick<Partial<P.ToolCallFields>, "status" | "rawInput" | "rawOutput">
+) => decodeUpdate({ ...recorded.updates.calls[2], ...fields });
+
+describe("items", () => {
+  test("each recorded gateway call shows as the Polaris tools it ran, with their own results", () => {
+    const { translator, updated, completed } = translate();
+
+    for (const update of recorded.updates.calls) translator.update(TURN, decodeUpdate(update));
+
+    expect(updated().map((item) => item.name)).toEqual(completed().map((item) => item.name));
+    expect(completed()).toMatchObject([
+      {
+        name: "polaris.visualize",
+        mcp: { server: "polaris", tool: "visualize" },
+        input: { title: "One", html: "<p>1</p>" },
+        status: "completed",
+      },
+      { name: "polaris.visualize", input: { title: "Two" }, output: RESULT_TWO },
+      { name: "polaris.status", output: "ok status" },
+      {
+        name: "polaris_browser.get_title",
+        mcp: { server: "polaris_browser", tool: "get_title" },
+        output: "Fake Browser Title",
+      },
+    ]);
+    expect(new Set(completed().map((item) => item.id)).size).toBe(4);
+    expect(updated().map((item) => item.id)).toEqual(completed().map((item) => item.id));
+  });
+
+  test("one call's error in a batch fails only its own item", () => {
+    const { translator, completed } = translate();
+
+    translator.update(
+      TURN,
+      batchUpdate({
+        status: "completed",
+        rawOutput:
+          "#1 polaris.visualize: error [9]\ntoo large\n#2 polaris.status: ok [9]\nok status\n#3 polaris_browser.get_title: ok []",
+      })
+    );
+
+    expect(completed()).toMatchObject([
+      { status: "failed", output: "too large" },
+      { status: "completed", output: "ok status" },
+      { status: "completed", output: null },
+    ]);
+  });
+
+  // The shape agy 1.6.3 sent for a batch whose browser call returned an image.
+  test("images agy saved to files don't stop a batch from being split", () => {
+    const file = "[Resource offloaded to file:///home/user/.gemini/brain/media_0.png]";
+    const { translator, completed } = translate();
+
+    translator.update(
+      TURN,
+      batchUpdate({
+        status: "completed",
+        rawOutput: `#1 polaris.visualize: ok [${RESULT_TWO.length}]\n${RESULT_TWO}\n#2 polaris.status: ok [9]\nok status\n#3 polaris_browser.get_title: ok [5]\nTitle\n${file}`,
+      })
+    );
+    translator.update(TURN, {
+      ...requests.batch.toolCall,
+      sessionUpdate: "tool_call_update",
+      toolCallId: "lone",
+      status: "completed",
+      rawInput: calling("polaris_browser.screenshot").toolCall.rawInput,
+      rawOutput: `#1 polaris_browser.screenshot: ok []\n${file}`,
+    });
+
+    expect(completed().map((item) => item.output)).toEqual([
+      RESULT_TWO,
+      "ok status",
+      "Title",
+      file,
+    ]);
+  });
+
+  test("a result that can't be split stays whole on the first item", () => {
+    const { translator, completed } = translate();
+    translator.update(TURN, batchUpdate({ status: "completed", rawOutput: "cut short" }));
+
+    expect(completed().map((item) => [item.status, item.output])).toEqual([
+      ["completed", "cut short"],
+      ["completed", null],
+      ["completed", null],
+    ]);
+  });
+
+  test("a declined batch, or one the Turn's end cut off, closes every item", () => {
+    const declined = translate();
+    const id = recorded.updates.calls[2]!.toolCallId;
+    declined.translator.update(TURN, batchUpdate({}));
+    declined.translator.decline(TURN, id);
+    expect(declined.completed().map((item) => item.status)).toEqual([
+      "declined",
+      "declined",
+      "declined",
+    ]);
+
+    const cut = translate();
+    cut.translator.update(TURN, batchUpdate({}));
+    cut.translator.endTurn(TURN);
+    expect(cut.completed().map((item) => item.status)).toEqual(["failed", "failed", "failed"]);
+  });
+
+  test("a batch rewritten to fewer calls before it ran leaves none of its items running", () => {
+    const { translator, updated, completed } = translate();
+    translator.update(TURN, batchUpdate({}));
+    translator.update(
+      TURN,
+      batchUpdate({
+        status: "completed",
+        rawInput: {
+          ServerName: "polaris",
+          ToolName: "call",
+          Arguments: { calls: [{ tool: "polaris.status" }] },
+        },
+        rawOutput: "#1 polaris.status: ok [9]\nok status",
+      })
+    );
+
+    expect(completed().map((item) => [item.name, item.status])).toEqual([
+      ["polaris.status", "completed"],
+      ["polaris.status", "failed"],
+      ["polaris_browser.get_title", "failed"],
+    ]);
+    expect(completed().map((item) => item.id)).toEqual(updated().map((item) => item.id));
+  });
+
+  test("the gateway's search and another server's tool are MCP calls, not commands", () => {
+    const { translator, completed } = translate();
+    translator.update(TURN, decodeUpdate(recorded.updates.search));
+    translator.update(
+      TURN,
+      decodeUpdate({
+        ...recorded.updates.search,
+        toolCallId: "executor",
+        rawInput: { ServerName: "executor", ToolName: "execute", Arguments: { code: "1" } },
+      })
+    );
+
+    expect(completed()).toMatchObject([
+      { mcp: { server: "polaris", tool: "search" }, input: { query: "visualize" }, title: null },
+      {
+        name: "executor.execute",
+        mcp: { server: "executor", tool: "execute" },
+        input: { code: "1" },
+      },
+    ]);
+  });
+
+  test("a user's own server named polaris isn't read as the gateway", () => {
+    const { translator, completed } = translate(new Set());
+    translator.update(TURN, decodeUpdate(recorded.updates.calls[1]));
+
+    expect(completed()).toMatchObject([{ mcp: { server: "polaris", tool: "call" } }]);
   });
 });
