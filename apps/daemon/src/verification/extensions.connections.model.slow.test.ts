@@ -18,7 +18,7 @@ import {
   replayExtensions,
 } from "../../../../packages/spec/scripts/extensions-replay/index.ts";
 import { startServer } from "../transport/server.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
 
@@ -213,7 +213,8 @@ const exercise = (
 test(
   "socket hello, Grant calls and revocation agree with the connection reference",
   async () => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.array(fc.subarray(PAIRABLE), { minLength: 2, maxLength: 2 }),
         fc.array(step, { minLength: 15, maxLength: 30 }),

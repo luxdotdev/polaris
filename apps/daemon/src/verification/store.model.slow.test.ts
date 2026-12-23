@@ -40,7 +40,7 @@ import {
 } from "effect";
 import fc from "fast-check";
 import { type CommitResult, EventStore, LiveItem, StoreConfig } from "../store/EventStore.ts";
-import { eventually, isPrefix, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 // ── Commands and decisions ──────────────────────────────────────────────────
 
@@ -845,7 +845,8 @@ describe("EventStore, model-based", () => {
   test(
     "group commit, receipts, bounded subscribers and crashes match the reference model",
     async () => {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(
           fc.integer({ min: 1, max: 4 }),
           fc.array(subscriberArb, { minLength: 1, maxLength: 4 }),

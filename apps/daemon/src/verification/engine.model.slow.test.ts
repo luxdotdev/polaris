@@ -68,7 +68,7 @@ import {
   streamSeqs,
 } from "./engine.reference.testing.ts";
 import { type HarnessWhat, reached, viewOfFeed, World } from "./engine.world.testing.ts";
-import { eventually, isPrefix, pbtRuns, pbtSeed, pbtTimeout, sleep } from "./pbt.ts";
+import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout, sleep } from "./pbt.ts";
 import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
@@ -754,7 +754,8 @@ describe("Engine, model-based", () => {
   posixTest(WINDOWS_SQLITE_BUG)(
     "commands, approvals, restarts and Client feeds match the reference model",
     async () => {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(
           fc.integer({ min: 2, max: 6 }),
           fc.commands(commandArbs, { maxCommands: 30, size: "+1" }),

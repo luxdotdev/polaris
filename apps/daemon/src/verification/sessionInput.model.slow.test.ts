@@ -18,7 +18,7 @@ import { deliverLocalInput } from "../constellation/delivery/local.ts";
 import { pendingInputs } from "../constellation/delivery/messages.ts";
 import { applyWorkerDelivery } from "../constellation/delivery/turns.ts";
 import { DeliveryInput } from "../constellation/delivery/inputs.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const runs = pbtRuns(20);
 
@@ -27,7 +27,8 @@ test(
   "Session startup and later arrivals preserve FIFO across canceled waiters",
   async () => {
     let trace = 0;
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.record({
           before: fc.integer({ min: 2, max: 5 }),

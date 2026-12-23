@@ -23,7 +23,7 @@ import { Effect, Exit } from "effect";
 import fc from "fast-check";
 import { tempDir } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const PARENT = SessionId.make("parent");
 
@@ -213,7 +213,8 @@ const exercise = (steps: ReadonlyArray<Step>, via: Ancestry) =>
 test.each(["Starter", "Parent"] as const)(
   "the store agrees with the Share and exposure ordering model for %s ancestry",
   async (via) => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.shuffledSubarray([...variants], { minLength: variants.length }),
         (steps) =>

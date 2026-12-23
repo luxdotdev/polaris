@@ -24,7 +24,7 @@ import { QUEUE_LIMIT } from "../engine/session.queue.ts";
 import { decideSession, type SessionInput } from "../engine/session.ts";
 import { emptyModel, foldSession, type SessionRecord, workingTurn } from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const runs = pbtRuns(500);
 
@@ -489,7 +489,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 test(
   "the session decider queues, starts, cancels and drops Turns as turn-queue.qnt's apply does",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(fc.array(step, { maxLength: 28 }), (steps) => {
         let expected = EMPTY;
         let real: Real = { record: fresh(), ran: [], last: "nothing" };

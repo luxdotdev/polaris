@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { CommandId, SessionId } from "@polaris/protocol";
 import { Effect, Exit, Fiber, Layer, ManagedRuntime, Scope } from "effect";
 import fc from "fast-check";
+import { pbtAssert } from "../verification/pbt.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { HostResources } from "./index.ts";
 import { registerWorkerAdmission } from "./workerAdmission.ts";
@@ -20,7 +21,8 @@ test("blocked admission matches an independent FIFO through randomized waits, wa
   const previous = process.env.POLARIS_HOME;
 
   try {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.array(
           fc.record({

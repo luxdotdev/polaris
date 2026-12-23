@@ -12,7 +12,7 @@ import fc from "fast-check";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { digestOf } from "../userAccess/file.ts";
 import { userAccessRegistry } from "../userAccess/index.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const runs = pbtRuns(300);
 
@@ -247,7 +247,8 @@ const exercise = (steps: ReadonlyArray<Step>) => {
 test(
   "the registry's hellos, streams, allows, denies, revokes and closes agree with the user access spec",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(fc.array(step, { minLength: 10, maxLength: 40 }), (steps) => exercise(steps)),
       { numRuns: runs, ...pbtSeed() }
     );
