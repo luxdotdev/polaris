@@ -12,7 +12,8 @@ import type {
   SDKMessageOrigin,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Predicate, type Schema } from "effect";
+import { Effect, Fiber, Predicate, type Schema, Stream } from "effect";
+import type { HarnessEvent } from "../HarnessDriver.ts";
 import type { QueryFn } from "./ClaudeDriver.ts";
 import { Inbox } from "./inbox.ts";
 
@@ -117,6 +118,8 @@ export class FakeClaude {
   private read = 0;
   private processed = 0;
   private processedWaiters: Array<() => void> = [];
+  private usageWaiters: Array<() => void> = [];
+  private cancelWaiters: Array<() => void> = [];
 
   readonly query: QueryFn = ({ prompt, options }) => {
     this.options = options ?? null;
@@ -179,6 +182,8 @@ export class FakeClaude {
       usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
         this.usageCalls++;
 
+        for (const resolve of this.usageWaiters.splice(0)) resolve();
+
         if (this.usageReply instanceof Error) throw this.usageReply;
 
         // SAFETY: the driver decodes the reply with its own schema before reading it.
@@ -209,6 +214,8 @@ export class FakeClaude {
     const cancelAsyncMessage = async (uuid: string) => {
       this.cancelledMessages.push(uuid);
 
+      for (const resolve of this.cancelWaiters.splice(0)) resolve();
+
       if (this.cancelReply instanceof Error) throw this.cancelReply;
 
       return this.cancelReply;
@@ -230,7 +237,9 @@ export class FakeClaude {
 
   /** Resolves with the n-th (0-based) user message the driver sent. */
   async nextInput(n: number): Promise<SDKUserMessage> {
-    while (this.inputs.length <= n) await new Promise<void>((r) => this.inputWaiters.push(r));
+    const waitInput = (resolve: () => void) => void this.inputWaiters.push(resolve);
+
+    while (this.inputs.length <= n) await new Promise<void>(waitInput);
 
     return this.inputs[n]!;
   }
@@ -238,9 +247,23 @@ export class FakeClaude {
   /** The driver asked for the next frame after processing every frame emitted so far. */
   async waitProcessed(): Promise<void> {
     const target = this.emitted;
+    const waitFrame = (resolve: () => void) => void this.processedWaiters.push(resolve);
 
-    while (this.processed < target)
-      await new Promise<void>((resolve) => this.processedWaiters.push(resolve));
+    while (this.processed < target) await new Promise<void>(waitFrame);
+  }
+
+  /** Resolves once `get_usage` has been called at least `count` times. */
+  async waitUsage(count = 1): Promise<void> {
+    const waitCall = (resolve: () => void) => void this.usageWaiters.push(resolve);
+
+    while (this.usageCalls < count) await new Promise<void>(waitCall);
+  }
+
+  /** Resolves once `cancel_async_message` has been called at least `count` times. */
+  async waitCancel(count = 1): Promise<void> {
+    const waitCall = (resolve: () => void) => void this.cancelWaiters.push(resolve);
+
+    while (this.cancelledMessages.length < count) await new Promise<void>(waitCall);
   }
 
   emit(message: FakeMessage | SDKMessage): void {
@@ -454,6 +477,78 @@ export const inSubagent = <M extends ReturnType<typeof assistant> | ReturnType<t
   parentToolUseId: string,
   message: M
 ): M => ({ ...message, parent_tool_use_id: parentToolUseId });
+
+/** Collects a session's events through one tracked fiber, waking waiters on each event or end. */
+export const collectEvents = (
+  stream: Stream.Stream<HarnessEvent>,
+  options: { readonly map?: (event: HarnessEvent) => HarnessEvent } = {}
+) => {
+  const events: Array<HarnessEvent> = [];
+  const raw: Array<HarnessEvent> = [];
+  let ended = false;
+  const waiters = new Set<() => void>();
+
+  const wake = () => {
+    for (const notify of Array.from(waiters)) notify();
+  };
+
+  const fiber = Effect.runFork(
+    Stream.runForEach(stream, (event) =>
+      Effect.sync(() => {
+        raw.push(event);
+        events.push(options.map === undefined ? event : options.map(event));
+        wake();
+      })
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          ended = true;
+          wake();
+        })
+      )
+    )
+  );
+
+  const waitFor = (predicate: () => boolean, label = "condition", timeoutMs = 15_000) => {
+    if (predicate()) return Promise.resolve();
+
+    const awaitMatch = (resolve: () => void, reject: (error: Error) => void) => {
+      const done = () => {
+        if (!predicate()) return;
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve();
+      };
+
+      const onTimeout = () => {
+        waiters.delete(done);
+        reject(new Error(`timed out waiting for ${label}; events: ${JSON.stringify(events)}`));
+      };
+
+      const timer = setTimeout(onTimeout, timeoutMs);
+
+      waiters.add(done);
+    };
+
+    return new Promise<void>(awaitMatch);
+  };
+
+  /** Yields Effect fiber turns so any event already queued by the driver reaches `events`. */
+  const drain = async () => {
+    await Effect.runPromise(Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow)));
+  };
+
+  const dropResult = () => undefined;
+
+  return {
+    events,
+    raw,
+    isEnded: () => ended,
+    waitFor,
+    drain,
+    join: () => Effect.runPromise(Fiber.await(fiber)).then(dropResult),
+  };
+};
 
 /** A message the fake Claude sends: one of the builders' shapes. */
 export type FakeMessage =

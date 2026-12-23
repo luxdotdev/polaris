@@ -210,7 +210,7 @@ test("an intentional change from auto accepts status arriving before the control
       const q = fake.query(params);
       q.setPermissionMode = async (mode) => {
         fake.emit(status(mode));
-        await Bun.sleep(5);
+        await fake.waitProcessed();
       };
 
       return q;

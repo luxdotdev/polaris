@@ -38,7 +38,8 @@ const agentMessage = {
 };
 
 test("a reply completes again with its call's tokens, timed from the request it answered", async () => {
-  const sent = Date.now() - 3_000;
+  const now = 1_700_000_000_000;
+  const sent = now - 3_000;
 
   const handler = scripted((request, conn) => {
     if (request.method !== "turn/start") return;
@@ -56,17 +57,20 @@ test("a reply completes again with its call's tokens, timed from the request it 
     conn.notify("turn/completed", { threadId: THREAD, turn: turn("t1", "completed") });
   });
 
-  const { events } = await withSession(handler, ({ session, waitFor }) =>
-    Effect.gen(function* () {
-      yield* session.sendTurn({
-        turnId: TurnId.make("turn-1"),
-        prompt: "hi",
-        attachments: [],
-        model: null,
-        effort: null,
-      });
-      yield* waitFor("TurnEnded");
-    })
+  const { events } = await withSession(
+    handler,
+    ({ session, waitFor }) =>
+      Effect.gen(function* () {
+        yield* session.sendTurn({
+          turnId: TurnId.make("turn-1"),
+          prompt: "hi",
+          attachments: [],
+          model: null,
+          effort: null,
+        });
+        yield* waitFor("TurnEnded");
+      }),
+    { now: () => now }
   );
 
   const replies = events
@@ -76,5 +80,5 @@ test("a reply completes again with its call's tokens, timed from the request it 
   expect(replies.map((r) => r.stats?.outputTokens ?? null)).toEqual([null, 120]);
   expect(replies[1]?.stats?.latencyMs).toBe(800);
   // Generation runs from the first token until the usage arrived, on this Host's clock.
-  expect(replies[1]?.stats?.durationMs).toBeGreaterThanOrEqual(2_200);
+  expect(replies[1]?.stats?.durationMs).toBe(2_200);
 });

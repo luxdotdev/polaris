@@ -33,11 +33,16 @@ test("the fallback starts when the preference is turned on after start-up", asyn
 
   const program = Effect.gen(function* () {
     const ref = yield* SubscriptionRef.make(settings(false));
+    const observedOff = yield* Deferred.make<void>();
     const offered = yield* Deferred.make<string>();
 
     const lazy = lazySuggestedRepliesWith(
       {
-        changes: SubscriptionRef.changes(ref),
+        changes: SubscriptionRef.changes(ref).pipe(
+          Stream.tap((current) =>
+            current.enabled ? Effect.void : Deferred.succeed(observedOff, undefined)
+          )
+        ),
         settings: SubscriptionRef.get(ref),
         offer: (_, turnId) => Deferred.succeed(offered, turnId).pipe(Effect.asVoid),
       },
@@ -60,6 +65,7 @@ test("the fallback starts when the preference is turned on after start-up", asyn
         const commit = (batch: ReadonlyArray<DomainEvent>) =>
           commitAll(batch).pipe(Effect.provideContext(built));
 
+        yield* Deferred.await(observedOff);
         yield* commit([
           DomainEvent.cases.WorkspaceRegistered.make({ workspace }),
           DomainEvent.cases.SessionCreated.make({ session: agentSession() }),
@@ -72,7 +78,16 @@ test("the fallback starts when the preference is turned on after start-up", asyn
         yield* SubscriptionRef.set(ref, settings(true));
 
         // The writer loads in the background; a Turn that ends once it follows the log is offered.
-        while ((yield* events.subscriberCount) === 0) yield* Effect.sleep(1);
+        const deadline = Date.now() + 15_000;
+
+        while ((yield* events.subscriberCount) === 0) {
+          if (Date.now() > deadline)
+            return yield* Effect.die(
+              new Error("timed out waiting for lazy suggested reply writer to subscribe")
+            );
+          yield* Effect.sleep("25 millis");
+        }
+
         yield* commit(finished(turn(2)));
 
         return { followedWhileOff, offered: yield* Deferred.await(offered) };
@@ -85,4 +100,4 @@ test("the fallback starts when the preference is turned on after start-up", asyn
   expect(followedWhileOff).toBe(0);
   expect(asked).toEqual(["codex"]);
   expect(offered).toBe(turn(2).id);
-});
+}, 20_000);

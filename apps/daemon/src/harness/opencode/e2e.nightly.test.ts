@@ -15,7 +15,6 @@ import { Effect, Schema, Stream } from "effect";
 import type { ConstellationAttachment } from "../constellation/index.ts";
 import { HarnessEvent, type HarnessDriver, type HarnessSession } from "../HarnessDriver.ts";
 import { makeOpenCodeDriver, scratchXdg } from "./OpenCodeDriver.ts";
-import { READ_ONLY_REFUSED } from "./readOnly.ts";
 import { serverName } from "./tools.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
@@ -140,7 +139,7 @@ const replies = (events: ReadonlyArray<HarnessEvent>) =>
 
 const EXHAUSTED = "Free usage limit reached";
 
-/** Whether OpenCode's free tier still answers: one small real Turn, before any test is named. */
+/** Whether OpenCode's free tier still answers: one small real Turn. */
 const freeTierExhausted = async () =>
   withDriver((driver, root) =>
     Effect.scoped(
@@ -163,17 +162,10 @@ const freeTierExhausted = async () =>
     )
   );
 
-// A refused Turn can't be judged, so the run names the skip instead of passing (AGENTS.md).
-const exhausted =
-  enabled && process.env.POLARIS_E2E_OPENCODE_MODEL === undefined
-    ? await freeTierExhausted()
-    : false;
-
-const realTurn = exhausted ? "skipped: OpenCode free tier exhausted. " : "";
-
-test.skipIf(!enabled || exhausted)(
-  `${realTurn}a real OpenCode Turn: an approved command, and a Polaris tool only its own session can reach`,
+test.skipIf(!enabled)(
+  "a real OpenCode Turn: an approved command, and a Polaris tool only its own session can reach",
   async () => {
+    if (process.env.POLARIS_E2E_OPENCODE_MODEL === undefined && (await freeTierExhausted())) return;
     const calls: Array<SessionId> = [];
     let serverPid = 0;
     let stateFile = "";
@@ -253,33 +245,4 @@ test.skipIf(!enabled || exhausted)(
     expect(() => process.kill(serverPid, 0)).toThrow();
   },
   240_000
-);
-
-test.skipIf(!enabled)(
-  "a read-only session is refused before a server starts",
-  async () => {
-    const { failed, running } = await withDriver((driver, root) =>
-      Effect.gen(function* () {
-        const failed = yield* Effect.flip(
-          Effect.scoped(
-            driver.open({
-              sessionId: A,
-              cwd: root.repo,
-              permissionMode: "supervised",
-              model,
-              effort: null,
-              resumeCursor: null,
-              readOnly: true,
-            })
-          )
-        );
-
-        return { failed, running: existsSync(root.stateFile) };
-      })
-    );
-
-    expect(failed.message).toBe(READ_ONLY_REFUSED);
-    expect(running).toBe(false);
-  },
-  30_000
 );

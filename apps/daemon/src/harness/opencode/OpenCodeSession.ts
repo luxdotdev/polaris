@@ -230,6 +230,8 @@ const catchUp = (
 export interface SessionDeps extends ToolServers {
   readonly server: OpenCodeServer;
   readonly planLimits?: PlanLimitReporter["Service"] | undefined;
+  /** Clock for item timestamps; injectable for tests. */
+  readonly now?: (() => number) | undefined;
 }
 
 export const openSession = (
@@ -245,7 +247,7 @@ export const openSession = (
     const client = clientFor(handle);
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const connected = yield* Deferred.make<void>();
-    const clock = new ItemClock();
+    const clock = new ItemClock(deps.now);
     const limits = limitsReader(client, cwd, deps.planLimits);
     const isTurnEnd = HarnessEvent.$is("TurnEnded");
     let turnEnded = false;

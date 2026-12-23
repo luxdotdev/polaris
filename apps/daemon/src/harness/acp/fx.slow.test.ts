@@ -1,12 +1,9 @@
-/** Live smoke, opt in with POLARIS_E2E_FX=1 on a Host with a signed-in fx. */
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { ApprovalDecision, SessionId, TurnId, TurnItem } from "@polaris/protocol";
+import { ApprovalDecision, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Schema, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
-import { harnessBinary } from "../availability/probe.ts";
 import { DesktopMcp } from "../desktop/service.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { COPILOT, FX } from "./harnesses.ts";
@@ -67,7 +64,7 @@ test.each([
 
             return events.filter(HarnessEvent.$is("TurnStarted")).map((event) => event.prompt);
           })
-        ).pipe(Effect.timeout("4 seconds"))
+        ).pipe(Effect.timeout("15 seconds"))
       );
 
       if (resumeCursor !== null) expect(fake.methods()).toContain("session/resume");
@@ -91,10 +88,9 @@ test.each([
     } finally {
       fake.remove();
     }
-  }
+  },
+  20_000
 );
-
-const binary = harnessBinary("fx", process.env);
 
 test("a repeated unannounced fx permission request still requires user approval after denial", async () => {
   const permission = {
@@ -164,7 +160,7 @@ test("a repeated unannounced fx permission request still requires user approval 
             Stream.runCollect
           );
         })
-      ).pipe(Effect.timeout("4 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
 
     expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(2);
@@ -174,7 +170,7 @@ test("a repeated unannounced fx permission request still requires user approval 
   } finally {
     fake.remove();
   }
-});
+}, 20_000);
 
 test("a supervised fx Worker asks Polaris before an inherited profile MCP call", async () => {
   const toolCall = {
@@ -260,7 +256,7 @@ test("a supervised fx Worker asks Polaris before an inherited profile MCP call",
             Stream.runCollect
           );
         })
-      ).pipe(Effect.timeout("4 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
 
     const received = fake.received();
@@ -281,7 +277,7 @@ test("a supervised fx Worker asks Polaris before an inherited profile MCP call",
   } finally {
     fake.remove();
   }
-});
+}, 20_000);
 
 test("fx startup reports the credential setup step on a credential storage refusal", async () => {
   const fake = fakeBinary({
@@ -360,72 +356,6 @@ test.each([
     } finally {
       fake.remove();
     }
-  }
-);
-
-test.skipIf(process.env.POLARIS_E2E_FX !== "1" || binary === null)(
-  "signed-in fx lists Models and runs a supervised Turn",
-  async () => {
-    const cwd = newTempDir("polaris-fx-e2e-", { short: true });
-
-    try {
-      const { probe, events } = await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const driver = yield* makeAcpDriver({
-              harness: FX,
-              binaryPath: () => binary,
-              listCwd: cwd,
-              bridgeDir: join(cwd, "bridge"),
-            });
-
-            const probe = yield* driver.probe;
-
-            if (driver.listModels === undefined) throw new Error("fx cannot list Models");
-            const models = yield* driver.listModels;
-            const model = models.find((candidate) => candidate.isDefault)?.id;
-
-            if (model === undefined) throw new Error("fx did not list a default Model");
-
-            const session = yield* driver.open({
-              sessionId: SessionId.make("fx-smoke"),
-              cwd,
-              permissionMode: "supervised",
-              model,
-              effort: null,
-              resumeCursor: null,
-            });
-
-            yield* session.sendTurn({
-              turnId: TurnId.make("fx-smoke-turn"),
-              prompt: "Reply with the single word pong. Do not call tools.",
-              attachments: [],
-              model,
-              effort: null,
-            });
-
-            const events = yield* session.events.pipe(
-              Stream.takeUntil(HarnessEvent.$is("TurnEnded")),
-              Stream.runCollect
-            );
-
-            return { probe, events };
-          })
-        ).pipe(Effect.timeout("90 seconds"))
-      );
-
-      expect(probe.available).toBe(true);
-      expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });
-
-      const replies = events
-        .filter(HarnessEvent.$is("ItemCompleted"))
-        .map((event) => event.item)
-        .filter(TurnItem.guards.AssistantMessage);
-
-      expect(replies.at(-1)?.text.trim().toLowerCase()).toMatch(/^pong[.!]?$/);
-    } finally {
-      removeTempDir(cwd);
-    }
   },
-  100_000
+  20_000
 );

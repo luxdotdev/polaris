@@ -8,7 +8,7 @@ import {
   SessionPlacement,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Option, Stream } from "effect";
+import { type Duration, Effect, Option, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { Engine } from "../../engine/Engine.ts";
 import {
@@ -40,9 +40,11 @@ const dispatch = (command: Command) =>
 const send = (sessionId = child) =>
   dispatch(Command.cases.SendTurn.make({ sessionId, prompt: "Check fixtures", attachments: [] }));
 
+const WAIT_MS = 15_000;
+
 const startSessions = Effect.fnUntraced(function* (harness: AcpHarness, mode: PermissionMode) {
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-  const { workspaces } = yield* waitFor((m) => m.workspaces.size === 1);
+  const { workspaces } = yield* waitFor((m) => m.workspaces.size === 1, WAIT_MS);
   yield* dispatch(
     Command.cases.StartSession.make({
       sessionId: parent,
@@ -56,7 +58,12 @@ const startSessions = Effect.fnUntraced(function* (harness: AcpHarness, mode: Pe
       attachments: [],
     })
   );
-  const model = yield* waitFor((m) => m.sessions.get(parent)?.turns[0]?.status === "working");
+
+  const model = yield* waitFor(
+    (m) => m.sessions.get(parent)?.turns[0]?.status === "working",
+    WAIT_MS
+  );
+
   const record = model.sessions.get(parent)!;
 
   const session = patchSession(record.session, {
@@ -85,7 +92,8 @@ const withAgent = (
   harness: AcpHarness,
   scenario: Scenario,
   mode: PermissionMode,
-  check: (fake: FakeBinary) => Effect.Effect<void, unknown, Engine | EventStore>
+  check: (fake: FakeBinary) => Effect.Effect<void, unknown, Engine | EventStore>,
+  options: { readonly legacyModeTimeout?: Duration.Input } = {}
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -99,6 +107,7 @@ const withAgent = (
           harness,
           binaryPath: () => fake.binary,
           bridgeDir: fake.dir,
+          legacyModeTimeout: options.legacyModeTimeout,
         });
 
         yield* startSessions(harness, mode).pipe(
@@ -124,7 +133,7 @@ const modeConfig = (currentValue: string) => ({
   options: ["default", "auto", "plan", "ask"].map((value) => ({ name: value, value })),
 });
 
-const settled = (index: number, timeout?: number) =>
+const settled = (index: number, timeout = WAIT_MS) =>
   waitFor((model) => {
     const turn = model.sessions.get(child)?.turns[index];
 
@@ -195,15 +204,20 @@ test("a capped legacy ACP mode waits for confirmation after the acknowledgement"
 test(
   "a capped legacy ACP mode times out when the acknowledgement has no report",
   () =>
-    withAgent(COPILOT, { setup: legacyModes }, "supervised", (fake) =>
-      Effect.gen(function* () {
-        yield* send();
-        const final = yield* settled(0, 7_000);
-        expect(prompts(fake)).toHaveLength(0);
-        yield* expectModeRefusal(final, 0);
-      })
+    withAgent(
+      COPILOT,
+      { setup: legacyModes },
+      "supervised",
+      (fake) =>
+        Effect.gen(function* () {
+          yield* send();
+          const final = yield* settled(0);
+          expect(prompts(fake)).toHaveLength(0);
+          yield* expectModeRefusal(final, 0);
+        }),
+      { legacyModeTimeout: "50 millis" }
     ),
-  10_000
+  20_000
 );
 
 test("a capped plan cannot run in a supervised native mode", () =>

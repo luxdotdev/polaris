@@ -94,16 +94,23 @@ export const asides: Effect.Effect<ReadonlyArray<Aside>, never, EventStore> = Ef
 );
 
 /** Polls until `ok`, for what a forked answer commits after the RPC returned. */
-export const eventually = <A, R>(read: Effect.Effect<A, never, R>, ok: (a: A) => boolean) =>
+export const eventually = <A, R>(
+  read: Effect.Effect<A, never, R>,
+  ok: (a: A) => boolean,
+  what = "condition"
+) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 400; tries++) {
+    const deadline = Date.now() + 15_000;
+
+    for (;;) {
       const value = yield* read;
 
       if (ok(value)) return value;
-      yield* Effect.sleep("5 millis");
-    }
 
-    return yield* read;
+      if (Date.now() > deadline)
+        return yield* Effect.die(new Error(`eventually timed out waiting for ${what}`));
+      yield* Effect.promise(() => Bun.sleep(5));
+    }
   });
 
 export const statuses = Effect.map(asides, (all) =>

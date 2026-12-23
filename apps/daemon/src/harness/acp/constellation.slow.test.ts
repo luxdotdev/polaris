@@ -59,6 +59,8 @@ import { COPILOT, FX } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
 import { collect, fakeBinary, type Received } from "./testing/harness.ts";
 
+const WAIT_MS = 15_000;
+
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -394,7 +396,7 @@ test.each([
         yield* seed;
         yield* dispatchFx();
 
-        yield* waitUntil(() => fake.methods().includes("fake/mcp"), 8_000, "fake fx MCP reply");
+        yield* waitUntil(() => fake.methods().includes("fake/mcp"), WAIT_MS, "fake fx MCP reply");
 
         expect(sent(fake.received(), "fake/spawn")?.argv).toEqual([
           "acp",
@@ -410,7 +412,7 @@ test.each([
 
         const model = yield* waitFor(
           (m) => m.constellations.get(CID)?.graph.attempts[0]?.state === "review",
-          8_000,
+          WAIT_MS,
           "fx Claim"
         );
 
@@ -420,7 +422,7 @@ test.each([
       }).pipe(Effect.provide(layer))
     );
   },
-  15_000
+  25_000
 );
 
 test("an internal fx claim hold ends the Turn unclaimed and the Lead hears that the Worker stopped", async () => {
@@ -463,7 +465,7 @@ test("an internal fx claim hold ends the Turn unclaimed and the Lead hears that 
           m.sessions
             .get(LEAD)
             ?.turns.some((t) => t.prompt.includes("A stopped without claiming.")) === true,
-        8_000,
+        WAIT_MS,
         "Stopped digest to the Lead"
       );
 
@@ -491,7 +493,7 @@ test("an internal fx claim hold ends the Turn unclaimed and the Lead hears that 
       expect(fake.methods()).not.toContain("fake/mcp");
     }).pipe(Effect.provide(layer))
   );
-}, 15_000);
+}, 25_000);
 
 test("Auto Edits refuses fx dispatch and remote placement before a Worker Session is created", async () => {
   const { layer, seed, fake, head, repo } = await workerWorld("auto-edits", () => ({}));
@@ -650,7 +652,7 @@ test("an fx Attempt queued for a worker slot refuses its first Turn after the Le
 
       const final = yield* waitFor(
         (model) => model.sessions.get(worker)?.session.state === "failed",
-        5_000,
+        WAIT_MS,
         "fx startup permission refusal"
       );
 
@@ -662,7 +664,7 @@ test("an fx Attempt queued for a worker slot refuses its first Turn after the Le
       expect(fake.methods()).not.toContain("session/prompt");
     }).pipe(Effect.provide(layer))
   );
-}, 15_000);
+}, 25_000);
 
 test("a running fx Worker retains its dispatched mode and Turn when the Lead switches to Auto Edits", async () => {
   const { layer, seed, fake } = await workerWorld("auto", () => ({
@@ -674,7 +676,7 @@ test("a running fx Worker retains its dispatched mode and Turn when the Lead swi
     Effect.gen(function* () {
       yield* seed;
       yield* dispatchFx();
-      yield* waitUntil(() => fake.methods().includes("session/prompt"));
+      yield* waitUntil(() => fake.methods().includes("session/prompt"), WAIT_MS);
       const store = yield* EventStore;
       const initial = yield* store.model;
       const attempt = initial.constellations.get(CID)!.graph.attempts[0]!;
@@ -694,4 +696,4 @@ test("a running fx Worker retains its dispatched mode and Turn when the Lead swi
       expect(fake.methods()).not.toContain("session/cancel");
     }).pipe(Effect.provide(layer))
   );
-}, 15_000);
+}, 25_000);

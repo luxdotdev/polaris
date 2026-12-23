@@ -22,6 +22,10 @@ export interface AgentInputOptions {
   readonly onFailure: (cause: unknown) => void;
   readonly retryMs?: number;
   readonly giveUpMs?: number;
+  /** Clock in milliseconds; injectable for tests. */
+  readonly now?: () => number;
+  /** Schedules a retry callback and returns its cancel function; injectable for tests. */
+  readonly schedule?: (fn: () => void, ms: number) => () => void;
 }
 
 export interface AgentInput {
@@ -33,23 +37,31 @@ export interface AgentInput {
 
 const ignore = () => {};
 
+const defaultSchedule = (fn: () => void, ms: number) => {
+  const timer = setTimeout(fn, ms);
+
+  return () => clearTimeout(timer);
+};
+
 export const agentInput = ({
   send,
   onFailure,
   retryMs = 5,
   giveUpMs = 10_000,
+  now = Date.now,
+  schedule = defaultSchedule,
 }: AgentInputOptions): AgentInput => {
   const backlog: Array<string> = [];
   let busy = false;
   let closed = false;
   let stalledAt = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelRetry: (() => void) | undefined;
 
   const close = () => {
     closed = true;
     backlog.length = 0;
-    clearTimeout(timer);
-    timer = undefined;
+    cancelRetry?.();
+    cancelRetry = undefined;
   };
 
   const fail = (cause: unknown) => {
@@ -59,18 +71,23 @@ export const agentInput = ({
   };
 
   const refused = (cause: unknown, direct: boolean) => {
-    if (!isTransient(cause) || Date.now() - (stalledAt ||= Date.now()) >= giveUpMs) {
+    const at = now();
+
+    if (!isTransient(cause) || at - (stalledAt ||= at) >= giveUpMs) {
       if (!direct) return fail(cause);
       backlog.shift();
       throw cause;
     }
 
     busy = true;
-    timer = setTimeout(() => {
-      timer = undefined;
+
+    const retry = () => {
+      cancelRetry = undefined;
       busy = false;
       drain(false);
-    }, retryMs);
+    };
+
+    cancelRetry = schedule(retry, retryMs);
   };
 
   const sent = () => {

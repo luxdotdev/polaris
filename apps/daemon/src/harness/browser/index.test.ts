@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Duration, Effect, Exit, Layer, Logger, ManagedRuntime, Scope } from "effect";
+import { type Duration, Effect, Exit, Fiber, Layer, Logger, ManagedRuntime, Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { CdpRelay, CdpSessionNotLive } from "../../browser/cdpRelay.ts";
 import {
   AgentBrowser,
@@ -20,9 +21,14 @@ const URL = "ws://127.0.0.1:4100/browser/s1/s3cret-token";
 
 const dirs: string[] = [];
 
+const scopes: Array<Scope.Closeable> = [];
+
 const runtimes: Array<ManagedRuntime.ManagedRuntime<BrowserMcp, never>> = [];
 
 afterEach(async () => {
+  for (const scope of scopes.splice(0).reverse())
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+
   for (const runtime of runtimes.splice(0)) await runtime.dispose();
 
   for (const dir of dirs.splice(0)) removeTempDir(dir);
@@ -68,6 +74,7 @@ const harness = (
   /** Opens the session's server in a scope the caller closes. */
   const open = async () => {
     const scope = Effect.runSync(Scope.make());
+    scopes.push(scope);
 
     const server = await runtime.runPromise(
       Effect.gen(function* () {
@@ -81,7 +88,7 @@ const harness = (
   /** Builds the layer, as the Daemon does at start. */
   const start = () => runtime.runPromise(Effect.void);
 
-  return { open, start, logs, dir };
+  return { open, start, logs, dir, runtime };
 };
 
 const configOf = (server: BrowserMcpServer | null) => server?.env["AGENT_BROWSER_CONFIG"] ?? "";
@@ -178,8 +185,7 @@ describe("BrowserMcp", () => {
 
   test("sessions share one background install and get the Browser once it lands", async () => {
     let installs = 0;
-    let finish: (installed: InstalledAgentBrowser) => void = () => {};
-
+    const installDone = Promise.withResolvers<InstalledAgentBrowser>();
     let installed: InstalledAgentBrowser | null = null;
 
     const h = harness(relaying, null, {
@@ -187,11 +193,10 @@ describe("BrowserMcp", () => {
       install: () => {
         installs += 1;
 
-        return new Promise((resolve) => {
-          finish = (done) => {
-            installed = done;
-            resolve(done);
-          };
+        return installDone.promise.then((done) => {
+          installed = done;
+
+          return done;
         });
       },
     });
@@ -201,8 +206,10 @@ describe("BrowserMcp", () => {
     expect([first.server, second.server]).toEqual([null, null]);
     expect(installs).toBe(1);
     expect(h.logs.join("\n")).toContain("later sessions get the Browser");
-    finish({ binary: "/opt/ab" });
-    await Bun.sleep(0);
+    installDone.resolve({ binary: "/opt/ab" });
+    await installDone.promise;
+    await Promise.resolve();
+    await Promise.resolve();
     const third = await h.open();
 
     expect(third.server?.args.at(-1)).toBe("/opt/ab");
@@ -211,18 +218,23 @@ describe("BrowserMcp", () => {
 
   test("a failed install is reported and tried again by the next session", async () => {
     let installs = 0;
+    const firstFailed = Promise.withResolvers<void>();
 
     const h = harness(relaying, null, {
       onDisk: async () => null,
       install: async () => {
         installs += 1;
 
+        if (installs === 1) queueMicrotask(() => firstFailed.resolve());
+
         throw new Error("HTTP 503");
       },
     });
 
     await h.open();
-    await Bun.sleep(0);
+    await firstFailed.promise;
+    await Promise.resolve();
+    await Promise.resolve();
     const { server } = await h.open();
 
     expect(server).toBeNull();
@@ -231,45 +243,71 @@ describe("BrowserMcp", () => {
   });
 
   test("a relay that never answers can't hold the session's open past the setup bound", async () => {
-    const h = harness(
-      relay(() => Effect.never),
-      { binary: "/opt/ab" },
-      undefined,
-      undefined,
-      "50 millis"
+    const dir = newTempDir("browser-mcp-");
+    dirs.push(dir);
+    const logs: string[] = [];
+    const logger = Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)));
+
+    const layer = BrowserMcp.layerAt(() => join(dir, "sessions"), {
+      setupTimeout: "10 seconds",
+    }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          relay(() => Effect.never),
+          AgentBrowser.layerAt({ binary: "/opt/ab" })
+        )
+      ),
+      Layer.provideMerge(Logger.layer([logger]))
     );
 
-    const { server } = await h.open();
+    const server = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const browser = yield* BrowserMcp;
+          const opening = yield* Effect.forkChild(browser.forSession(SESSION));
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("10 seconds");
+
+          return yield* Fiber.join(opening);
+        })
+      ).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
+    );
 
     expect(server).toBeNull();
-    expect(h.logs.join("\n")).toContain("setting up the Browser took too long");
+    expect(logs.join("\n")).toContain("setting up the Browser took too long");
   });
 
   test("a stalled download is cancelled and retried", async () => {
     const signals: AbortSignal[] = [];
+    const secondRejected = Promise.withResolvers<void>();
 
     const h = harness(
       relaying,
       null,
       {
         onDisk: async () => null,
-        install: (options) =>
-          new Promise((_, reject) => {
-            signals.push(options.signal!);
+        install: (options) => {
+          const index = signals.push(options.signal!);
+
+          const attempt = new Promise<InstalledAgentBrowser>((_, reject) => {
             options.signal?.addEventListener("abort", () => reject(new Error("cancelled")));
-          }),
+          });
+
+          if (index === 2) void attempt.catch(() => secondRejected.resolve());
+
+          return attempt;
+        },
       },
-      { attemptTimeoutMs: 20, retryDelaysMs: [5] }
+      { attemptTimeoutMs: 25, retryDelaysMs: [5] }
     );
 
     await h.open();
-
-    while (signals.length < 2 || !signals[1]!.aborted) await Bun.sleep(5);
-    await Bun.sleep(5);
+    await secondRejected.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     await h.open();
 
     expect(signals.slice(0, 2).every((signal) => signal.aborted)).toBe(true);
     expect(h.logs.join("\n")).toContain("installing agent-browser failed (timed out after 0 min)");
     expect(signals).toHaveLength(3);
-  });
+  }, 15_000);
 });

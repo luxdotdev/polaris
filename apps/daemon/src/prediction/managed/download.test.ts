@@ -181,21 +181,31 @@ test("cancelling stops the download and keeps the part for a resume", async () =
   }
 });
 
-/** How far free space may move between two reads while other processes write. */
-const DISK_CHURN_BYTES = 256 * 1024 * 1024;
-
 test("free space is read from the nearest existing ancestor of a folder not yet made", async () => {
   const dir = newTempDir("polaris-free-");
-  const missing = join(dir, "models", "deeper");
 
-  // Other processes (parallel test workers) write to the disk between two reads.
-  const near = async (path: string, ancestor: string) => {
-    const [read, expected] = [await freeBytes(path), await freeBytes(ancestor)];
+  try {
+    const missing = join(dir, "models", "deeper");
+    const visited: Array<string> = [];
 
-    expect(read).toBeGreaterThan(0);
-    expect(Math.abs((read ?? 0) - (expected ?? 0))).toBeLessThan(DISK_CHURN_BYTES);
-  };
+    const read = await freeBytes(missing, async (path) => {
+      visited.push(path);
 
-  await near(missing, dir);
-  await near("/nonexistent-root-xyz/sub", "/");
+      if (path !== dir) throw new Error("ENOENT");
+
+      return { bavail: 1024, bsize: 4096 };
+    });
+
+    expect(visited).toEqual([missing, join(dir, "models"), dir]);
+    expect(read).toBe(1024 * 4096);
+    expect(
+      await freeBytes(missing, async () => {
+        throw new Error("ENOENT");
+      })
+    ).toBeNull();
+    // Real filesystem smoke check on a non-existent child path.
+    expect(await freeBytes(missing)).toBeGreaterThan(0);
+  } finally {
+    removeTempDir(dir);
+  }
 });

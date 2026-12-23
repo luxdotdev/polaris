@@ -132,6 +132,8 @@ export interface ClaudeDriverOptions extends ToolServers, RecallOptions {
   readonly hostName?: string;
   /** Whether the Host's Suggested Replies preference is on (default off). */
   readonly suggestedReplies?: () => boolean;
+  /** Clock for thinking timestamps; injectable for tests. */
+  readonly now?: (() => string) | undefined;
 }
 
 const HARNESS = "claude";
@@ -198,7 +200,7 @@ const openSession = Effect.fnUntraced(function* (
     for (const e of list) emit(e);
   };
 
-  const translator = new ClaudeTranslator(options.cwd, options.resumeCursor, undefined, {
+  const translator = new ClaudeTranslator(options.cwd, options.resumeCursor, driver.now, {
     readPrevious: readPreviousFile(options.cwd),
     emit: emitAll,
   });

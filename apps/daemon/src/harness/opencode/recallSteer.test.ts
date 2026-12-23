@@ -108,13 +108,17 @@ test("a steer already delivered is taken in without asking OpenCode", async () =
 });
 
 test("a steer OpenCode never reports delivered shows at Turn end, placed before the reply that followed it", async () => {
-  const { events } = await withSession((h) =>
-    Effect.gen(function* () {
-      yield* steered(h);
-      yield* Effect.sleep("5 millis");
-      h.emit(ev.text("msg_a1", "ok"), ev.succeeded());
-      yield* h.waitFor("TurnEnded");
-    })
+  let clockMs = Date.parse("2026-01-01T00:00:00.000Z");
+
+  const { events } = await withSession(
+    (h) =>
+      Effect.gen(function* () {
+        yield* steered(h);
+        clockMs += 5_000;
+        h.emit(ev.text("msg_a1", "ok"), ev.succeeded());
+        yield* h.waitFor("TurnEnded");
+      }),
+    { deps: { now: () => clockMs } }
   );
 
   const items = ofTag(events, "ItemCompleted").map((e) => e.item);

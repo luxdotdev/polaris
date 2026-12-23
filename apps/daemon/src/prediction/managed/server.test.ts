@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { ManagedServerPhase, type ManagedServerStatus } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import type { ManagedModel, PinnedFile } from "./catalog.ts";
 import { ManagedServer, IDLE_UNLOAD_MS, type Timers } from "./server.ts";
 import type { ManagedProcess, Spawn } from "./process.ts";
@@ -54,10 +54,19 @@ const fakeClock = () => {
   const pending = new Map<number, { readonly at: number; readonly run: () => void }>();
   let next = 0;
 
+  const pendingWaiters: Array<{ readonly min: number; readonly resolve: () => void }> = [];
+
   const timers: Timers = {
     after: (run, ms) => {
       const id = next++;
       pending.set(id, { at: now + ms, run });
+
+      for (let i = pendingWaiters.length - 1; i >= 0; i--) {
+        if (pending.size >= pendingWaiters[i]!.min) {
+          pendingWaiters[i]!.resolve();
+          pendingWaiters.splice(i, 1);
+        }
+      }
 
       return () => {
         pending.delete(id);
@@ -65,6 +74,11 @@ const fakeClock = () => {
     },
     now: () => now,
   };
+
+  const waitForPending = (min: number) =>
+    pending.size >= min
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => pendingWaiters.push({ min, resolve }));
 
   const advance = async (ms: number) => {
     const until = now + ms;
@@ -85,7 +99,7 @@ const fakeClock = () => {
     now = until;
   };
 
-  return { timers, advance, pending: () => pending.size };
+  return { timers, advance, pending: () => pending.size, waitForPending };
 };
 
 /** Fake llama-server processes: the test decides when each listens or dies. */
@@ -96,6 +110,8 @@ const fakeProcesses = () => {
     killed: boolean;
     healthy: boolean;
   }> = [];
+
+  const spawnWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
 
   const spawn: Spawn = (_command, args) => {
     const exited = Promise.withResolvers<number | null>();
@@ -108,6 +124,13 @@ const fakeProcesses = () => {
     };
 
     spawned.push(entry);
+
+    for (let i = spawnWaiters.length - 1; i >= 0; i--) {
+      if (spawned.length >= spawnWaiters[i]!.count) {
+        spawnWaiters[i]!.resolve();
+        spawnWaiters.splice(i, 1);
+      }
+    }
 
     const child: ManagedProcess = {
       pid: spawned.length,
@@ -134,7 +157,12 @@ const fakeProcesses = () => {
     spawned.at(-1)?.healthy === true &&
     !spawned.at(-1)?.killed;
 
-  return { spawn, health, spawned };
+  const waitForSpawn = (count = 1) =>
+    spawned.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => spawnWaiters.push({ count, resolve }));
+
+  return { spawn, health, spawned, waitForSpawn };
 };
 
 const scratch = () => newTempDir("pl-managed-");
@@ -177,9 +205,31 @@ const make = (dir: string) => {
     rss: async () => 123_456_789,
   });
 
-  server.watch((status) => statuses.push(status));
+  const statusWaiters: Array<{
+    readonly match: (status: ManagedServerStatus) => boolean;
+    readonly resolve: (status: ManagedServerStatus) => void;
+  }> = [];
 
-  return { server, clock, processes, statuses };
+  server.watch((status) => {
+    statuses.push(status);
+
+    for (let i = statusWaiters.length - 1; i >= 0; i--) {
+      if (statusWaiters[i]!.match(status)) {
+        statusWaiters[i]!.resolve(status);
+        statusWaiters.splice(i, 1);
+      }
+    }
+  });
+
+  const waitForStatus = async (match: (status: ManagedServerStatus) => boolean) => {
+    const existing = statuses.at(-1);
+
+    if (existing !== undefined && match(existing)) return existing;
+
+    return new Promise<ManagedServerStatus>((resolve) => statusWaiters.push({ match, resolve }));
+  };
+
+  return { server, clock, processes, statuses, waitForStatus };
 };
 
 const phase = (status: ManagedServerStatus) => status.phase._tag;
@@ -198,33 +248,27 @@ const failureLog = (status: ManagedServerStatus) =>
     Match.orElse(() => null)
   );
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-/** Waits until the server has spawned `count` processes; a loaded CI runner can take longer than one settle. */
-const untilSpawned = async (processes: { readonly spawned: readonly unknown[] }, count = 1) => {
-  for (let i = 0; i < 1000 && processes.spawned.length < count; i++) await settle();
-  expect(processes.spawned.length).toBeGreaterThanOrEqual(count);
-};
-
 /** The status once a model found in the folder has been hashed. */
-const verified = async (server: ManagedServer, dir?: string) => {
-  let status = await server.status(dir);
+const verified = async (
+  server: ManagedServer,
+  waitForStatus: (match: (status: ManagedServerStatus) => boolean) => Promise<ManagedServerStatus>,
+  dir?: string
+) => {
+  const initial = await server.status(dir);
 
-  while (phase(status) === "Verifying") {
-    await settle();
-    status = await server.status(dir);
-  }
+  if (phase(initial) !== "Verifying") return initial;
 
-  return status;
+  return waitForStatus((status) => phase(status) !== "Verifying");
 };
 
 test("setup downloads the build and the model, then the server is stopped until a request", async () => {
   const dir = scratch();
 
   try {
-    const { server, statuses } = make(dir);
+    const { server, statuses, waitForStatus } = make(dir);
     expect(phase(await server.status())).toBe("Absent");
     await server.setup();
+    await waitForStatus((status) => phase(status) === "Stopped");
     expect(phase(await server.status())).toBe("Stopped");
     expect(existsSync(join(dir, "sweep.gguf"))).toBe(true);
     expect(existsSync(join(dir, "llama-b11429", "llama-server"))).toBe(true);
@@ -248,9 +292,9 @@ test("a model already in the chosen folder is verified in the background, then c
 
   try {
     installed(dir);
-    const { server, statuses } = make(dir);
+    const { server, statuses, waitForStatus } = make(dir);
     expect(phase(await server.status(dir))).toBe("Verifying");
-    const status = await verified(server, dir);
+    const status = await verified(server, waitForStatus, dir);
     expect(phase(status)).toBe("Stopped");
     expect(status.endpoint?.url).toBe("http://127.0.0.1:43210");
     expect(statuses.map(phase)).toEqual(["Verifying", "Stopped"]);
@@ -265,11 +309,11 @@ test("a model file with the wrong bytes isn't downloaded, and one changed after 
   try {
     installed(dir);
     writeFileSync(join(dir, "sweep.gguf"), Buffer.from("x".repeat(MODEL_BYTES.length)));
-    const { server, processes } = make(dir);
-    expect(failureReason(await verified(server))).toBe("checksum-mismatch");
+    const { server, processes, waitForStatus } = make(dir);
+    expect(failureReason(await verified(server, waitForStatus))).toBe("checksum-mismatch");
     await server.remove();
     installed(dir);
-    expect(phase(await verified(server))).toBe("Stopped");
+    expect(phase(await verified(server, waitForStatus))).toBe("Stopped");
     writeFileSync(join(dir, "sweep.gguf"), MODEL_BYTES.subarray(1));
 
     const refused = await server.start().then(
@@ -290,10 +334,10 @@ test("the first request starts the server lazily and idling 15 minutes unloads i
 
   try {
     installed(dir);
-    const { server, clock, processes } = make(dir);
-    await verified(server);
+    const { server, clock, processes, waitForStatus } = make(dir);
+    await verified(server, waitForStatus);
     const started = server.start();
-    await untilSpawned(processes);
+    await processes.waitForSpawn(1);
     expect(phase(await server.status())).toBe("Starting");
     expect(processes.spawned[0]?.args).toContain("--alias");
     expect(processes.spawned[0]?.args).toContain("--cache-reuse");
@@ -310,12 +354,13 @@ test("the first request starts the server lazily and idling 15 minutes unloads i
     await clock.advance(IDLE_UNLOAD_MS - 1000);
     expect(phase(await server.status())).toBe("Serving");
     await clock.advance(2000);
-    await settle();
+    await waitForStatus((status) => phase(status) === "Stopped");
     expect(phase(await server.status())).toBe("Stopped");
     expect(processes.spawned[0]?.killed).toBe(true);
 
     const again = server.start();
-    await settle();
+    await processes.waitForSpawn(2);
+    await clock.waitForPending(2);
     expect(processes.spawned).toHaveLength(2);
     processes.spawned[1]!.healthy = true;
     await clock.advance(500);
@@ -331,11 +376,11 @@ test("the load time is reported while it serves and forgotten once it unloads", 
 
   try {
     installed(dir);
-    const { server, clock, processes } = make(dir);
-    await verified(server);
+    const { server, clock, processes, waitForStatus } = make(dir);
+    await verified(server, waitForStatus);
     expect(server.isServing()).toBe(false);
     const started = server.start();
-    await untilSpawned(processes);
+    await processes.waitForSpawn(1);
     expect((await server.status()).loadMs).toBeNull();
     await clock.advance(1000);
     processes.spawned[0]!.healthy = true;
@@ -345,7 +390,7 @@ test("the load time is reported while it serves and forgotten once it unloads", 
     expect((await server.status()).loadMs).toBe(1500);
 
     await clock.advance(IDLE_UNLOAD_MS + 1);
-    await settle();
+    await waitForStatus((status) => phase(status) === "Stopped");
     expect(phase(await server.status())).toBe("Stopped");
     expect((await server.status()).loadMs).toBeNull();
   } finally {
@@ -358,38 +403,49 @@ test("a crash restarts with doubling backoff, then gives up with the server's la
 
   try {
     installed(dir);
-    const { server, clock, processes } = make(dir);
-    await verified(server);
+    const { server, clock, processes, waitForStatus } = make(dir);
+    await verified(server, waitForStatus);
     const started = server.start();
     started.catch(() => {});
-    await untilSpawned(processes);
+    await processes.waitForSpawn(1);
+    await clock.waitForPending(2);
     processes.spawned[0]!.healthy = true;
     await clock.advance(500);
     await started;
 
+    const backoff1 = waitForStatus((status) => phase(status) === "Backoff");
     processes.spawned[0]!.exit(1);
-    await settle();
-    expect((await server.status()).phase).toEqual(
-      cases.Backoff.make({ attempt: 1, retryInMs: 1000 })
-    );
+    expect((await backoff1).phase).toEqual(cases.Backoff.make({ attempt: 1, retryInMs: 1000 }));
     await clock.advance(999);
     expect(processes.spawned).toHaveLength(1);
     await clock.advance(1);
-    await settle();
+    await processes.waitForSpawn(2);
     expect(processes.spawned).toHaveLength(2);
     expect(phase(await server.status())).toBe("Starting");
 
-    processes.spawned[1]!.exit(1);
-    await settle();
-    expect((await server.status()).phase).toEqual(
-      cases.Backoff.make({ attempt: 2, retryInMs: 2000 })
+    const backoff2 = waitForStatus(
+      (status) => Predicate.isTagged(status.phase, "Backoff") && status.phase.attempt === 2
     );
 
-    for (const wait of [2000, 4000, 8000]) {
+    processes.spawned[1]!.exit(1);
+    expect((await backoff2).phase).toEqual(cases.Backoff.make({ attempt: 2, retryInMs: 2000 }));
+
+    let count = 2;
+
+    for (const [index, wait] of ([2000, 4000, 8000] as const).entries()) {
       await clock.advance(wait);
-      await settle();
+      await processes.waitForSpawn(++count);
+
+      const next =
+        index === 2
+          ? waitForStatus((status) => phase(status) === "Failed")
+          : waitForStatus(
+              (status) =>
+                Predicate.isTagged(status.phase, "Backoff") && status.phase.attempt === index + 3
+            );
+
       processes.spawned.at(-1)!.exit(1);
-      await settle();
+      await next;
     }
 
     const status = await server.status();
@@ -406,21 +462,22 @@ test("turning it off stops the process and cancels a pending restart", async () 
 
   try {
     installed(dir);
-    const { server, clock, processes } = make(dir);
-    await verified(server);
+    const { server, clock, processes, waitForStatus } = make(dir);
+    await verified(server, waitForStatus);
     const started = server.start();
     started.catch(() => {});
-    await untilSpawned(processes);
+    await processes.waitForSpawn(1);
+    await clock.waitForPending(2);
     processes.spawned[0]!.healthy = true;
     await clock.advance(500);
     await started;
+    const backedOff = waitForStatus((status) => phase(status) === "Backoff");
     processes.spawned[0]!.exit(1);
-    await settle();
+    await backedOff;
     expect(phase(await server.status())).toBe("Backoff");
     server.stop();
     expect(phase(await server.status())).toBe("Stopped");
     await clock.advance(60_000);
-    await settle();
     expect(processes.spawned).toHaveLength(1);
     expect(clock.pending()).toBe(0);
   } finally {
@@ -433,8 +490,8 @@ test("remove deletes the model and the build and the status is absent again", as
 
   try {
     installed(dir);
-    const { server } = make(dir);
-    expect(phase(await verified(server))).toBe("Stopped");
+    const { server, waitForStatus } = make(dir);
+    expect(phase(await verified(server, waitForStatus))).toBe("Stopped");
     await server.remove();
     expect(phase(await server.status())).toBe("Absent");
     expect(existsSync(join(dir, "sweep.gguf"))).toBe(false);

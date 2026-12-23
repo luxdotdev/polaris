@@ -104,7 +104,12 @@ test("Daemon startup does not import the predictor implementation", async () => 
     { stdout: "pipe", stderr: "pipe" }
   );
 
-  const output = await new Response(child.stdout).text();
-  expect(await child.exited).toBe(0);
+  const [output, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+
+  expect(exitCode, stderr).toBe(0);
   expect(output.trim()).toBe("0");
-});
+}, 20_000);

@@ -15,9 +15,9 @@ const swiftc = process.platform === "darwin" ? Bun.which("swiftc") : null;
 
 const mobile = join(import.meta.dir, "../../../mobile");
 
-const directory = newTempDir("polaris-live-open-");
+let directory: string | null = null;
 
-const driver = join(directory, "driver");
+let driver = "";
 
 const generate = async () => {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
@@ -34,6 +34,8 @@ const generate = async () => {
 
 beforeAll(() => {
   if (swiftc === null) return;
+  directory = newTempDir("polaris-live-open-");
+  driver = join(directory, "driver");
 
   const built = Bun.spawnSync([
     swiftc,
@@ -46,7 +48,9 @@ beforeAll(() => {
   if (built.exitCode !== 0) throw new Error(built.stderr.toString());
 }, 300_000);
 
-afterAll(() => removeTempDir(directory));
+afterAll(() => {
+  if (directory !== null) removeTempDir(directory);
+});
 
 /** What the driver prints per slice: the fields the activity draws, or where opening stopped. */
 const Opened = Schema.Array(

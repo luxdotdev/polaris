@@ -184,26 +184,44 @@ describe("simulator_open without an id", () => {
 
 describe("a call made while another runs", () => {
   test("names the tool to call again, and a failed open heads the next result", async () => {
-    let finish: (result: RunResult) => void = () => {};
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<RunResult>();
+    const firstWait = Promise.withResolvers<void>();
+    const secondWait = Promise.withResolvers<void>();
+    let softWaitCalls = 0;
 
     const { open } = setup({
-      softWaitMs: 50,
-      answer: (args) =>
-        args[0] === "open"
-          ? new Promise((resolve) => {
-              finish = resolve;
-            })
-          : defaultAnswer(args),
+      softWait: () => {
+        softWaitCalls += 1;
+
+        if (softWaitCalls === 1) return firstWait.promise;
+
+        if (softWaitCalls === 2) return secondWait.promise;
+
+        return new Promise<void>(() => {});
+      },
+      answer: (args) => {
+        if (args[0] !== "open") return defaultAnswer(args);
+        started.resolve();
+
+        return finish.promise;
+      },
     });
 
     const { server } = await open();
-    await callTool(server!.url, "simulator_open", { id: UDID });
-    const waiting = await callTool(server!.url, "simulator_tap", { target: "@e1" });
+    const opening = callTool(server!.url, "simulator_open", { id: UDID });
+    await started.promise;
+    firstWait.resolve();
+    await opening;
+
+    const waitingCall = callTool(server!.url, "simulator_tap", { target: "@e1" });
+    secondWait.resolve();
+    const waiting = await waitingCall;
 
     expect(textOf(waiting)).toEndWith(
       "Call simulator_open again to wait for it, then call simulator_tap."
     );
-    finish(failing("Simulator failed to boot"));
+    finish.resolve(failing("Simulator failed to boot"));
     const next = await callTool(server!.url, "simulator_list");
 
     expect(textOf(next)).toStartWith("The earlier simulator_open failed: Simulator failed to boot");

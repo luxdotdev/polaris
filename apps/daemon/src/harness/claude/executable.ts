@@ -33,13 +33,17 @@ const isNode = (program: string) => /^node(\.exe)?$/i.test(win32.basename(progra
  * child's exit, which Bun can lose (ENG-357), so a child gone after its stdout closed exits.
  */
 export const spawnWith =
-  (program: string, start: Start = spawn): NonNullable<Options["spawnClaudeCodeProcess"]> =>
+  (
+    program: string,
+    start: Start = spawn,
+    lostExit?: Parameters<typeof guardExit>[1]
+  ): NonNullable<Options["spawnClaudeCodeProcess"]> =>
   ({ args, cwd, env, signal }) => {
     const options = { cwd, env, signal, stdio: "pipe", windowsHide: true } as const;
     const child = start(executableOf(program), args, options);
     child.stderr.resume();
 
-    return guardExit(child);
+    return guardExit(child, lostExit);
   };
 
 /**

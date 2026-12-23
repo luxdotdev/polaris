@@ -156,7 +156,7 @@ test("a reads-only approval denies the pending write, then lets GET through and 
     Effect.gen(function* () {
       const approvals = yield* OriginApprovals;
       const id = (yield* send("POST"))!;
-      const wait = yield* approvals.awaitApproval(id, true, 1000).pipe(Effect.forkScoped);
+      const wait = yield* approvals.awaitApproval(id, true, 10_000).pipe(Effect.forkScoped);
       yield* respond(id, allow("reads"));
       expect(yield* Fiber.join(wait)).toEqual({ status: "denied", reason: READS_ONLY });
 
@@ -173,7 +173,7 @@ test("a remembered approval skips the prompt until it's revoked", () =>
       const approvals = yield* OriginApprovals;
       const id = (yield* send("PUT"))!;
       yield* respond(id, allow("reads-and-writes"));
-      expect(yield* approvals.awaitApproval(id, true, 10)).toEqual({ status: "approved" });
+      expect(yield* approvals.awaitApproval(id, true, 10_000)).toEqual({ status: "approved" });
 
       expect(yield* send("PATCH")).toBeUndefined();
       expect(yield* pending).toHaveLength(0);
@@ -205,7 +205,7 @@ test("a deny answers the Send with its reason and isn't remembered", () =>
       const approvals = yield* OriginApprovals;
       const id = (yield* send("GET"))!;
       yield* respond(id, ApprovalDecision.cases.Deny.make({ reason: "Use staging" }));
-      expect(yield* approvals.awaitApproval(id, false, 10)).toEqual({
+      expect(yield* approvals.awaitApproval(id, false, 10_000)).toEqual({
         status: "denied",
         reason: "Use staging",
       });

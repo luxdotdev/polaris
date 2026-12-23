@@ -171,7 +171,8 @@ test.each(["Review Stop", "Worker binding revocation"])(
               else yield* tokens.revokeAttempt(attemptId);
 
               const final = yield* waitFor(
-                (model) => model.sessions.get(WORKER)?.turns.at(-1)?.endedAt != null
+                (model) => model.sessions.get(WORKER)?.turns.at(-1)?.endedAt != null,
+                15_000
               );
 
               const items = yield* store.readTurnItems({
@@ -203,10 +204,11 @@ test.each(["Review Stop", "Worker binding revocation"])(
               );
             }).pipe(Effect.provide(layer));
           })
-        ).pipe(Effect.timeout("4 seconds"))
+        ).pipe(Effect.timeout("15 seconds"))
       );
     } finally {
       fake.remove();
     }
-  }
+  },
+  20_000
 );

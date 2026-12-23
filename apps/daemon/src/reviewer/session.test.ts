@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Command, ReviewerChoice, ReviewSubject, SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { Engine } from "../engine/Engine.ts";
 import {
@@ -35,7 +35,22 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
   const dir = tempDir();
   const repo = fakeRepo();
   dirs.push(dir, repo);
-  const driver = makeFakeDriver("codex");
+  const turnStarted = Deferred.makeUnsafe<void>();
+  const interrupted = Deferred.makeUnsafe<void>();
+
+  const driver = makeFakeDriver("codex", {
+    onTurn: () => {
+      Deferred.doneUnsafe(turnStarted, Effect.void);
+
+      return [];
+    },
+    onInterrupt: () => {
+      Deferred.doneUnsafe(interrupted, Effect.void);
+
+      return [];
+    },
+  });
+
   const filename = join(dir, "state.sqlite");
 
   const engine = engineLayer({ filename, fakes: makeFakes(), drivers: [driver] }).pipe(
@@ -63,18 +78,12 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
         prompt: "<!-- polaris:reviewer -->\nreview",
       }).pipe(Effect.flip, Effect.forkChild);
 
-      yield* Effect.promise(async () => {
-        for (let i = 0; i < 200 && driver.sessions[0]?.turns.length !== 1; i++) await Bun.sleep(5);
-
-        if (driver.sessions[0]?.turns.length !== 1) throw new Error("Reviewer didn't start");
-      });
+      yield* Deferred.await(turnStarted);
       yield* TestClock.adjust(TURN_TIMEOUT);
       expect((yield* Fiber.join(fiber)).message).toBe(
         "The Reviewer took too long and was stopped."
       );
-      yield* Effect.promise(async () => {
-        for (let i = 0; i < 200 && driver.sessions[0]?.interrupts !== 1; i++) await Bun.sleep(5);
-      });
+      yield* Deferred.await(interrupted);
       expect(driver.sessions[0]?.interrupts).toBe(1);
       const id = driver.sessions[0]!.options.sessionId;
       expect((yield* store.model).sessions.get(id)?.session.origin).toBe("reviewer");
@@ -92,4 +101,4 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
       Effect.provide(Layer.mergeAll(EventStore.layerSqlite(filename), ReviewerSessions.layer))
     )
   );
-});
+}, 15_000);

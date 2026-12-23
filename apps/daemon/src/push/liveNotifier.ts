@@ -51,105 +51,123 @@ export class LiveHostEvents extends Context.Service<
   );
 }
 
-export const LiveNotifier = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const events = yield* LiveHostEvents;
-    const route = yield* RelayRoute;
-    const context = yield* Effect.context<never>();
-    const runFork = Effect.runForkWith(context);
-    let state: SliceState = emptySlice;
-    let following: Fiber.Fiber<void> | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let seq = 0;
-    /** What the last slice carried, so an unchanged one isn't sent again. */
-    let sent: string | null = null;
-    let sentNeeds: ReadonlySet<string> = new Set();
+export interface LiveNotifierOptions {
+  /** Schedules a debounce flush; returns its cancel function. */
+  readonly schedule?: (fn: () => void, ms: number) => () => void;
+}
 
-    const cancel = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-    };
+const defaultSchedule = (fn: () => void, ms: number) => {
+  const id = setTimeout(fn, ms);
 
-    const sendSlice = (content: SliceContent, alert: boolean) => {
-      const slice = { ...content, seq: ++seq };
-      const active = content.working > 0 || content.needs > 0;
+  return () => clearTimeout(id);
+};
 
-      return Effect.forEach(
-        route.liveTargets(),
-        (target) =>
-          Effect.promise(() => sealSlice(target.registration.pushKey, slice)).pipe(
-            Effect.map((sealed) => route.sendLive(target, { sealed, active, alert }))
-          ),
-        { concurrency: "unbounded", discard: true }
+export const makeLiveNotifier = (options: LiveNotifierOptions = {}) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const schedule = options.schedule ?? defaultSchedule;
+      const events = yield* LiveHostEvents;
+      const route = yield* RelayRoute;
+      const context = yield* Effect.context<never>();
+      const runFork = Effect.runForkWith(context);
+      let state: SliceState = emptySlice;
+      let following: Fiber.Fiber<void> | null = null;
+      let cancelTimer: (() => void) | null = null;
+      let seq = 0;
+      /** What the last slice carried, so an unchanged one isn't sent again. */
+      let sent: string | null = null;
+      let sentNeeds: ReadonlySet<string> = new Set();
+
+      const cancel = () => {
+        cancelTimer?.();
+        cancelTimer = null;
+      };
+
+      const sendSlice = (content: SliceContent, alert: boolean) => {
+        const slice = { ...content, seq: ++seq };
+        const active = content.working > 0 || content.needs > 0;
+
+        return Effect.forEach(
+          route.liveTargets(),
+          (target) =>
+            Effect.promise(() => sealSlice(target.registration.pushKey, slice)).pipe(
+              Effect.map((sealed) => route.sendLive(target, { sealed, active, alert }))
+            ),
+          { concurrency: "unbounded", discard: true }
+        );
+      };
+
+      const flush = (alert: boolean) => {
+        cancel();
+        const content = renderSlice(state, route.host);
+        sent = encodeHostSlice({ ...content, seq: 0 });
+        sentNeeds = new Set(visibleNeedKeys(state));
+        runFork(sendSlice(content, alert));
+      };
+
+      // Nothing working, nothing waiting: what the activity shows once this Daemon has stopped.
+      const sendIdle = () =>
+        sendSlice(renderSlice(emptySlice, route.host), false).pipe(
+          Effect.timeout(IDLE_SLICE_TIMEOUT),
+          Effect.ignore
+        );
+
+      const changed = () => {
+        if (!state.synchronized) return;
+
+        if (opensNeed(sentNeeds, state)) return flush(true);
+
+        if (encodeHostSlice({ ...renderSlice(state, route.host), seq: 0 }) === sent) return;
+        cancelTimer ??= schedule(() => {
+          cancelTimer = null;
+          flush(false);
+        }, LIVE_DEBOUNCE_MS);
+      };
+
+      const onItem = (item: HostStreamItem) =>
+        Effect.sync(() => {
+          const wasSynchronized = state.synchronized;
+          state = sliceItem(state, item);
+
+          // The first slice after subscribing carries what is already open, without an alert.
+          if (!wasSynchronized && state.synchronized) flush(false);
+          else changed();
+        });
+
+      const stop = () => {
+        if (following !== null) runFork(Fiber.interrupt(following));
+        following = null;
+        state = emptySlice;
+        sent = null;
+        sentNeeds = new Set();
+        cancel();
+      };
+
+      // Registrations changed or the relay connected: the relay may lack this Host's slice.
+      const reconcile = () => {
+        const wanted = route.liveTargets().length > 0;
+
+        if (wanted && following === null)
+          following = runFork(Stream.runForEach(events.subscribe(), onItem));
+        else if (!wanted && following !== null) stop();
+        else if (wanted && state.synchronized) flush(false);
+      };
+
+      const unwatch = route.watchLive(reconcile);
+      reconcile();
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => {
+          const sentSome = state.synchronized;
+          unwatch();
+          stop();
+
+          return sentSome ? sendIdle() : Effect.void;
+        })
       );
-    };
+    })
+  );
 
-    const flush = (alert: boolean) => {
-      cancel();
-      const content = renderSlice(state, route.host);
-      sent = encodeHostSlice({ ...content, seq: 0 });
-      sentNeeds = new Set(visibleNeedKeys(state));
-      runFork(sendSlice(content, alert));
-    };
-
-    // Nothing working, nothing waiting: what the activity shows once this Daemon has stopped.
-    const sendIdle = () =>
-      sendSlice(renderSlice(emptySlice, route.host), false).pipe(
-        Effect.timeout(IDLE_SLICE_TIMEOUT),
-        Effect.ignore
-      );
-
-    const changed = () => {
-      if (!state.synchronized) return;
-
-      if (opensNeed(sentNeeds, state)) return flush(true);
-
-      if (encodeHostSlice({ ...renderSlice(state, route.host), seq: 0 }) === sent) return;
-      timer ??= setTimeout(() => flush(false), LIVE_DEBOUNCE_MS);
-    };
-
-    const onItem = (item: HostStreamItem) =>
-      Effect.sync(() => {
-        const wasSynchronized = state.synchronized;
-        state = sliceItem(state, item);
-
-        // The first slice after subscribing carries what is already open, without an alert.
-        if (!wasSynchronized && state.synchronized) flush(false);
-        else changed();
-      });
-
-    const stop = () => {
-      if (following !== null) runFork(Fiber.interrupt(following));
-      following = null;
-      state = emptySlice;
-      sent = null;
-      sentNeeds = new Set();
-      cancel();
-    };
-
-    // Registrations changed or the relay connected: the relay may lack this Host's slice.
-    const reconcile = () => {
-      const wanted = route.liveTargets().length > 0;
-
-      if (wanted && following === null)
-        following = runFork(Stream.runForEach(events.subscribe(), onItem));
-      else if (!wanted && following !== null) stop();
-      else if (wanted && state.synchronized) flush(false);
-    };
-
-    const unwatch = route.watchLive(reconcile);
-    reconcile();
-    yield* Effect.addFinalizer(() =>
-      Effect.suspend(() => {
-        const sentSome = state.synchronized;
-        unwatch();
-        stop();
-
-        return sentSome ? sendIdle() : Effect.void;
-      })
-    );
-  })
-);
+export const LiveNotifier = makeLiveNotifier();
 
 /** The Live Activity notifier on the Engine's Host stream, as the Daemon runs it. */
 export const LiveNotifierLive = LiveNotifier.pipe(Layer.provide(LiveHostEvents.engine));

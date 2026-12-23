@@ -20,15 +20,12 @@ test("an ask cancelled while its question commits still gets its runner, and the
       filename: join(tempDir(), "state.sqlite"),
       // The RPC is cancelled right after the question committed, before its runner is registered.
       afterCommit: () =>
-        Effect.suspend(() => {
+        Effect.sync(() => {
           const fiber = asking;
 
-          if (fiber === null) return Effect.void;
+          if (fiber === null) return;
           asking = null;
-
-          return Effect.forkDetach(Fiber.interrupt(fiber)).pipe(
-            Effect.andThen(Effect.sleep("20 millis"))
-          );
+          fiber.interruptUnsafe();
         }),
     },
     Effect.gen(function* () {
@@ -89,7 +86,7 @@ test("a Stop cancelled while its commit waits for the writer still stops the ans
       const answering = yield* AsideAnswering;
       const { entryId } = yield* service.ask(sessionId, "Status?");
 
-      yield* waitUntil(() => answering.current(sessionId)?.text === "first");
+      yield* waitUntil(() => answering.current(sessionId)?.text === "first", 15_000);
 
       // The writer is busy with a commit whose decide waits for the gate.
       const gate = yield* Deferred.make<void>();
@@ -105,14 +102,14 @@ test("a Stop cancelled while its commit waits for the writer still stops the ans
             ),
         })
       );
-      yield* waitUntil(() => writing);
+      yield* waitUntil(() => writing, 15_000);
       const queuedBefore = commits;
       const stopping = yield* Effect.forkDetach(service.stop(sessionId, entryId));
 
-      yield* waitUntil(() => commits > queuedBefore);
+      yield* waitUntil(() => commits > queuedBefore, 15_000);
       // The RPC is cancelled while its commit is queued behind the busy writer.
       stopping.interruptUnsafe();
-      yield* Effect.sleep("20 millis");
+      yield* Effect.yieldNow;
       yield* Deferred.succeed(gate, undefined);
       yield* Fiber.await(stopping);
       const afterStop = (yield* asides)[0]?.entries[0];

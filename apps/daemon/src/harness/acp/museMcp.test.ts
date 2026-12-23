@@ -152,7 +152,7 @@ posixOnly(
               Stream.runCollect
             );
           })
-        ).pipe(Effect.timeout("2 seconds"))
+        ).pipe(Effect.timeout("15 seconds"))
       );
 
       expect(
@@ -169,5 +169,6 @@ posixOnly(
       config.restore();
       fake.remove();
     }
-  }
+  },
+  20_000
 );

@@ -368,32 +368,29 @@ describe("ClaudeHookReceiver", () => {
 
       const scope = Effect.runSync(Scope.make());
 
-      const session = await Effect.runPromise(
-        driver
-          .open({
-            sessionId: SessionId.make("session-2"),
-            cwd: "/work/repo",
-            permissionMode: "supervised",
-            model: null,
-            effort: null,
-            resumeCursor: null,
-          })
-          .pipe(Scope.provide(scope))
-      );
+      try {
+        const session = await Effect.runPromise(
+          driver
+            .open({
+              sessionId: SessionId.make("session-2"),
+              cwd: "/work/repo",
+              permissionMode: "supervised",
+              model: null,
+              effort: null,
+              resumeCursor: null,
+            })
+            .pipe(Scope.provide(scope))
+        );
 
-      fake.emit(init("cs-2"));
-      let argv: ReadonlyArray<string> = [];
+        fake.emit(init("cs-2"));
+        await fake.waitProcessed();
+        const argv = await Effect.runPromise(session.terminalCommand);
 
-      for (let i = 0; i < 100 && argv.length === 0; i++) {
-        await Bun.sleep(2);
-        const exit = await Effect.runPromiseExit(session.terminalCommand);
-
-        if (Exit.isSuccess(exit)) argv = exit.value;
+        expect(argv.slice(0, 4)).toEqual(["claude", "--resume", "cs-2", "--settings"]);
+        expect(argv[4]).toEndWith(join("hooks", "session-2.json"));
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
       }
-
-      expect(argv.slice(0, 4)).toEqual(["claude", "--resume", "cs-2", "--settings"]);
-      expect(argv[4]).toEndWith(join("hooks", "session-2.json"));
-      await Effect.runPromise(Scope.close(scope, Exit.void));
     });
   });
 });

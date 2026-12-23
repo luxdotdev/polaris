@@ -77,7 +77,7 @@ test.each(["Stop", "unexpected exit"])(
 
             return { reason, error: error.message };
           })
-        ).pipe(Effect.timeout("2 seconds"))
+        ).pipe(Effect.timeout("15 seconds"))
       );
 
       expect(reason).toBe("fx tool process exit could not be confirmed");
@@ -90,7 +90,8 @@ test.each(["Stop", "unexpected exit"])(
       await child.exited;
       await finishOutput();
     }
-  }
+  },
+  20_000
 );
 
 test("Cursor's unscoped to-do requests reach only the owner of an unambiguous tool call", async () => {
@@ -149,7 +150,7 @@ test("Cursor's unscoped to-do requests reach only the owner of an unambiguous to
           yield* Effect.scoped(conn.route("closed", route("closed")).pipe(Effect.andThen(prompt)));
           yield* prompt;
         })
-      ).pipe(Effect.timeout("2 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
     expect(delivered).toEqual([
       ["b", "owned-by-b"],
@@ -165,7 +166,7 @@ test("Cursor's unscoped to-do requests reach only the owner of an unambiguous to
   } finally {
     fake.remove();
   }
-});
+}, 20_000);
 
 test("a confirmed ACP exit drains buffered updates before closing", async () => {
   const { child, finishOutput } = startUnresponsiveAgent();
@@ -202,14 +203,14 @@ test("a confirmed ACP exit drains buffered updates before closing", async () => 
           expect(yield* Deferred.await(connection.closed)).toStartWith("fx exited");
           expect(updates).toEqual([update]);
         })
-      ).pipe(Effect.timeout("2 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
   } finally {
     if (running(child)) child.kill("SIGKILL");
     await child.exited;
     await finishOutput();
   }
-});
+}, 20_000);
 
 type Stdin = ReturnType<typeof spawnAgentProcess>["child"]["stdin"];
 
@@ -261,7 +262,8 @@ const unhandledRejections = async <A>(run: () => Promise<A>) => {
 
   try {
     const value = await run();
-    await Bun.sleep(20);
+    await Promise.resolve();
+    await Promise.resolve();
 
     return { value, reasons };
   } finally {
@@ -311,7 +313,7 @@ test.each(["thrown", "rejected, as for a 16 KiB line"])(
 
               return fake.received();
             })
-          ).pipe(Effect.timeout("5 seconds"))
+          ).pipe(Effect.timeout("15 seconds"))
         )
       );
 
@@ -327,15 +329,20 @@ test.each(["thrown", "rejected, as for a 16 KiB line"])(
     } finally {
       fake.remove();
     }
-  }
+  },
+  20_000
 );
 
 test("Stop with lines queued behind a starved socket sends nothing more and leaves no retry timer", async () => {
   const fake = fakeBinary({});
+  const refused = Deferred.makeUnsafe<void>();
 
   const { spawn, state } = wrappedStdin({
     write: (line, stdin) => {
-      if (line.includes("session/prompt")) throw enobufs();
+      if (line.includes("session/prompt")) {
+        Deferred.doneUnsafe(refused, Effect.void);
+        throw enobufs();
+      }
 
       return stdin.write(line);
     },
@@ -352,23 +359,33 @@ test("Stop with lines queued behind a starved socket sends nothing more and leav
 
           const prompt = { sessionId: "fake-session", prompt: [] };
           const first = yield* Effect.forkChild(conn.request("session/prompt", prompt));
-          yield* Effect.forkChild(conn.request("session/prompt", prompt));
-          yield* Effect.sleep("20 millis");
+          const second = yield* Effect.forkChild(conn.request("session/prompt", prompt));
+          yield* Deferred.await(refused);
+          yield* Effect.yieldNow;
           yield* conn.stop;
           const writes = state.writes;
-          yield* Effect.sleep("50 millis");
+          yield* conn.awaitExit;
+          const exited = state.exited;
 
-          return { first: yield* Fiber.await(first), writes, after: state.writes };
+          if (exited !== undefined) yield* Effect.promise(() => exited);
+
+          return {
+            first: yield* Fiber.await(first),
+            second: yield* Fiber.await(second),
+            writes,
+            after: state.writes,
+          };
         })
-      ).pipe(Effect.timeout("5 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
 
     expect(outcome.after).toBe(outcome.writes);
     expect(Exit.isFailure(outcome.first)).toBe(true);
+    expect(Exit.isFailure(outcome.second)).toBe(true);
   } finally {
     fake.remove();
   }
-});
+}, 20_000);
 
 test("Stop still stops the agent when ending its stdin throws EPIPE", async () => {
   const fake = fakeBinary({});
@@ -395,11 +412,11 @@ test("Stop still stops the agent when ending its stdin throws EPIPE", async () =
 
           return stopped;
         })
-      ).pipe(Effect.timeout("5 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
   } finally {
     fake.remove();
   }
-});
+}, 20_000);

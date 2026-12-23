@@ -38,6 +38,7 @@ const start = async (dedicated = false) => {
 
   const open = async (id: string) => {
     const sessionScope = Effect.runSync(Scope.make());
+    cleanups.push(() => run(Scope.close(sessionScope, Exit.void)));
 
     const session = await run(
       Scope.provide(
@@ -84,7 +85,7 @@ test("only the last session on the agent stops its work by closing; a restart en
 
   await agent.open("s-4");
   expect(agent.initialized()).toHaveLength(3);
-});
+}, 20_000);
 
 test("forcing one dedicated ACP owner ends its process but leaves the other session able to work", async () => {
   const agent = await start(true);
@@ -104,4 +105,4 @@ test("forcing one dedicated ACP owner ends its process but leaves the other sess
   expect(await neighbor.waitFor("TurnEnded")).toMatchObject({ status: "completed" });
   await neighbor.close();
   await target.close();
-});
+}, 20_000);

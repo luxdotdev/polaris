@@ -67,17 +67,38 @@ const streamedInput = (id: string, name: string, json: string, size: number) => 
  * Each frame's events through the real translator, with what a Write's file read emitted
  * while the frame settled (the read resolves before the next frame, as it would in time).
  */
-const run = async (frames: ReadonlyArray<SDKMessage>, readPrevious?: ReadPrevious) => {
+const run = async (
+  frames: ReadonlyArray<SDKMessage>,
+  readPrevious?: ReadPrevious,
+  options: { readonly settleReads?: boolean } = {}
+) => {
   let current: Array<HarnessEvent> = [];
   const emit = (events: ReadonlyArray<HarnessEvent>) => current.push(...events);
-  const files = readPrevious === undefined ? null : { readPrevious, emit };
+  const pending: Array<Promise<Previous>> = [];
+
+  const trackedRead: ReadPrevious | undefined =
+    readPrevious === undefined
+      ? undefined
+      : (path) => {
+          const read = readPrevious(path);
+          pending.push(read);
+
+          return read;
+        };
+
+  const files = trackedRead === undefined ? null : { readPrevious: trackedRead, emit };
   const translator = new ClaudeTranslator("/repo", null, undefined, files);
   translator.beginTurn(TurnId.make("t1"));
   const perFrame: Array<Array<HarnessEvent>> = [];
 
   for (const f of frames) {
     current = translator.onMessage(f);
-    await Bun.sleep(0);
+
+    if (options.settleReads !== false && pending.length > 0) {
+      await Promise.all(pending.splice(0));
+      await Promise.resolve();
+    }
+
     perFrame.push(current);
   }
 
@@ -247,11 +268,13 @@ describe("file tool patches", () => {
 
     const lateEvents = await run(
       [toolUse("w1", "Write", json(write.input)), toolResult("w1", json(write.result))],
-      () => late
+      () => late,
+      { settleReads: false }
     );
 
     resolveLate("old text\n");
-    await Bun.sleep(0);
+    await late;
+    await Promise.resolve();
 
     const written = await run(
       [toolUse("w2", "Write", json(write.input))],

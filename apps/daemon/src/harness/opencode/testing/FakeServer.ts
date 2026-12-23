@@ -5,7 +5,7 @@
  * and call the MCP servers the driver hosts through `mcp`.
  */
 import { type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Schema, Semaphore, Stream } from "effect";
+import { Effect, Fiber, Schema, Semaphore, Stream } from "effect";
 import { HarnessEvent, type HarnessSession, type OpenOptions } from "../../HarnessDriver.ts";
 import { openSession, type SessionDeps } from "../OpenCodeSession.ts";
 import type { Payload, PermissionRuleset } from "../protocol.ts";
@@ -73,7 +73,7 @@ export interface FakeServer {
   readonly decide: (action: string, resource?: string) => "allow" | "ask" | "deny";
   /** An `OpenCodeServer` whose lease hands out this fake. */
   readonly asServer: (passwordFile?: string) => OpenCodeServer;
-  readonly stop: () => void;
+  readonly stop: () => Promise<void>;
 }
 
 export const FAKE_SESSION_ID = "ses_fake1";
@@ -323,10 +323,10 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
       passwordFile,
       running: Effect.succeed(true),
     }),
-    stop: () => {
+    stop: async () => {
       for (const controller of streams) controller.close();
       streams.clear();
-      void server.stop(true);
+      await server.stop(true);
     },
   };
 };
@@ -343,16 +343,16 @@ export const ofTag = <T extends HarnessEvent["_tag"]>(
 
 export const CWD = "/repo";
 
-const cleanup: Array<() => void> = [];
+const cleanup: Array<() => Promise<void> | void> = [];
 
 /** Runs `fn` at the next `stopFakes`. */
-export const onCleanup = (fn: () => void) => {
+export const onCleanup = (fn: () => Promise<void> | void) => {
   cleanup.push(fn);
 };
 
 /** Stops every fake server `withSession` started; call it from `afterEach`. */
-export const stopFakes = () => {
-  for (const fn of cleanup.splice(0)) fn();
+export const stopFakes = async () => {
+  for (const fn of cleanup.splice(0).reverse()) await fn();
 };
 
 export interface Harness {
@@ -360,12 +360,12 @@ export interface Harness {
   readonly fake: FakeServer;
   readonly events: Array<HarnessEvent>;
   readonly emit: (...payloads: ReadonlyArray<unknown>) => void;
-  /** The first event with `tag` (and matching `where`), waiting up to two seconds. */
+  /** The first event with `tag` (and matching `where`), waiting up to 15 seconds. */
   readonly waitFor: <T extends HarnessEvent["_tag"]>(
     tag: T,
     where?: (e: EventOf<T>) => boolean
   ) => Effect.Effect<EventOf<T>>;
-  /** Waits until `ready` holds, up to two seconds. */
+  /** Waits until `ready` holds, up to 15 seconds. */
   readonly until: (ready: () => boolean, what: string) => Effect.Effect<void>;
 }
 
@@ -384,12 +384,11 @@ export interface Options {
 
 const poll = (ready: () => boolean, describe: () => string) =>
   Effect.promise(async () => {
-    for (let i = 0; i < 200; i++) {
-      if (ready()) return;
-      await Bun.sleep(10);
-    }
+    const deadline = performance.now() + 15_000;
 
-    throw new Error(`timed out waiting for ${describe()}`);
+    while (!ready() && performance.now() < deadline) await Bun.sleep(10);
+
+    if (!ready()) throw new Error(`timed out waiting for ${describe()}`);
   });
 
 /** Opens a session against a fake server and runs `body`; the scope closes afterwards. */
@@ -401,6 +400,12 @@ export const withSession = async <A>(
   cleanup.push(fake.stop);
   options.setup?.(fake);
   const events: Array<HarnessEvent> = [];
+  const waiters = new Set<() => void>();
+  let collector: Fiber.Fiber<void> | null = null;
+
+  const wake = () => {
+    for (const notify of Array.from(waiters)) notify();
+  };
 
   const program = Effect.gen(function* () {
     const session = yield* openSession(
@@ -416,8 +421,13 @@ export const withSession = async <A>(
       }
     );
 
-    yield* session.events.pipe(
-      Stream.runForEach((e) => Effect.sync(() => events.push(e))),
+    collector = yield* session.events.pipe(
+      Stream.runForEach((e) =>
+        Effect.sync(() => {
+          events.push(e);
+          wake();
+        })
+      ),
       Effect.forkDetach
     );
 
@@ -425,10 +435,38 @@ export const withSession = async <A>(
       tag: T,
       where: (e: EventOf<T>) => boolean = () => true
     ) =>
-      poll(
-        () => ofTag(events, tag).some(where),
-        () => `${tag}; saw ${events.map((e) => e._tag).join(",")}`
-      ).pipe(Effect.map(() => ofTag(events, tag).find(where)!));
+      Effect.promise(() => {
+        const match = () => ofTag(events, tag).find(where);
+        const existing = match();
+
+        if (existing !== undefined) return Promise.resolve(existing);
+
+        const awaitEvent = (
+          resolve: (event: EventOf<T>) => void,
+          reject: (error: Error) => void
+        ) => {
+          const check = () => {
+            const found = match();
+
+            if (found === undefined) return;
+            clearTimeout(timer);
+            waiters.delete(check);
+            resolve(found);
+          };
+
+          const onTimeout = () => {
+            waiters.delete(check);
+            reject(
+              new Error(`timed out waiting for ${tag}; saw ${events.map((e) => e._tag).join(",")}`)
+            );
+          };
+
+          const timer = setTimeout(onTimeout, 15_000);
+          waiters.add(check);
+        };
+
+        return new Promise<EventOf<T>>(awaitEvent);
+      });
 
     const emit = (...payloads: ReadonlyArray<unknown>) => {
       for (const payload of payloads) fake.emit(payload);
@@ -445,7 +483,8 @@ export const withSession = async <A>(
   });
 
   const result = await Effect.runPromise(Effect.scoped(program));
-  await Bun.sleep(20);
+
+  if (collector !== null) await Effect.runPromise(Fiber.await(collector));
 
   return { result, events, fake };
 };

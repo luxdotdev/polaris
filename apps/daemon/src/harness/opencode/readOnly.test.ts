@@ -23,15 +23,26 @@ afterEach(stopFakes);
  * The work that allows it again must make `grep path=etclink` fail (ADR 0055).
  */
 describe("a read-only OpenCode session", () => {
-  test("is refused with a plain reason, before anything reaches OpenCode", async () => {
+  test("is refused with a plain reason, before a server starts or anything reaches OpenCode", async () => {
     const fake = makeFakeServer();
     onCleanup(fake.stop);
+    let leased = 0;
+    const base = fake.asServer();
+
+    const server = {
+      ...base,
+      lease: Effect.suspend(() => {
+        leased += 1;
+
+        return base.lease;
+      }),
+    };
 
     const failed = await Effect.runPromise(
       Effect.flip(
         Effect.scoped(
           openSession(
-            { server: fake.asServer() },
+            { server },
             {
               sessionId: SessionId.make("reviewer"),
               cwd: CWD,
@@ -50,6 +61,7 @@ describe("a read-only OpenCode session", () => {
       "OpenCode can't keep the reviewer to its checkout yet. Choose Claude Code or Codex as the reviewer."
     );
     expect(failed.message).toBe(READ_ONLY_REFUSED);
+    expect(leased).toBe(0);
     expect(fake.requests).toEqual([]);
   });
 
