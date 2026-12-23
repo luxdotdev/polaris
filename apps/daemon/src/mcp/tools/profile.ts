@@ -67,7 +67,8 @@ export const ProfileInput = Schema.Struct({
   ),
   seconds: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).annotate({
-      description: "With attach or self: seconds to record, 1 to 30, default 5.",
+      description:
+        "Seconds to record, default 5: 1 to 30 with attach, 1 to 10 with self. After a self recording, the next one waits a minute.",
     })
   ),
   process: Schema.optionalKey(

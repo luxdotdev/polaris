@@ -44,6 +44,10 @@ valueless `Provided` decision is committed.**
   every live secret on the Host with `[secret]`; any agent running as the Daemon's user could
   read another session's file. Approval text and Turn errors are redacted too; a streamed delta
   only when the whole secret falls inside it, since the completed item is redacted in full.
+- **A secret the user types.** A shell command the user types (`RunShellCommand`) that holds a
+  live secret is recorded redacted, in the Turn's prompt and `shellCommand` as in its command
+  item, and runs with the value as typed (decided 2026-12-23, ENG-1500). Retry of that Turn
+  starts from the record, so it runs the redacted text.
 - **Clients.** The Desktop App and Mobile App answer. Extensions skip the kind. A push names only
   the label and opens the card; it has no quick action.
 
@@ -53,8 +57,8 @@ valueless `Provided` decision is committed.**
   README mapping and the model-based tests change with it.
 - The value is plaintext on the Host's disk for up to 24 h. Any process running as the Daemon's
   user can read it; "this agent's commands" is a convention, not a sandbox.
-- The Harness keeps its own transcript; if the agent prints the file, Polaris can't redact that
-  copy.
+- The Harness keeps its own transcript; if the agent prints the file, or the user types the value
+  into a shell command the Harness then reads, Polaris can't redact that copy.
 - Codex's MCP `tool_timeout_sec` for the Polaris server must exceed the 1 h maximum.
 - The Live Activity's Needs You takeover can't offer Approve and Deny for a secret; it opens the
   card instead.

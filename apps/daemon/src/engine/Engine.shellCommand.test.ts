@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -10,6 +11,8 @@ import {
 } from "@polaris/protocol";
 import { Deferred, Effect, type Layer, Predicate } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { registerLiveRedaction } from "../secrets/liveRedaction.ts";
+import { sessionRedaction } from "../secrets/sessionRedaction.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -266,4 +269,50 @@ test("a shell command is refused for a Harness that can't read one, and while a 
   expect(await refusal(claude, "claude", "working")).toBe(
     "the session is working; wait for the Turn to end"
   );
+});
+
+test("a live secret the user types into a shell command is redacted where it is recorded, and the command runs with it (ENG-1500)", async () => {
+  const driver = makeFakeDriver("claude", { shellCommand: true, onTurn: completesTurns() });
+  const sessionId = SessionId.make("s-shell-secret");
+  const filename = join(tempDir(), "state.sqlite");
+  const value = "tskey-auth-k3y-never-logged";
+  const typed = (secret: string) => `printf %s ${secret} | wc -c`;
+
+  await run(
+    engineLayer({ filename, fakes: makeFakes(), drivers: [driver] }),
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* startSession("claude", sessionId);
+        yield* registerLiveRedaction(() => sessionRedaction([value]));
+        yield* dispatch(Command.cases.RunShellCommand.make({ sessionId, command: typed(value) }));
+
+        const model = yield* waitFor(
+          (m) =>
+            m.sessions.get(sessionId)?.session.state === "idle" &&
+            m.sessions.get(sessionId)?.turns.length === 2,
+          SHELL_RUN_MS,
+          "the shell command's Turn"
+        );
+
+        const ran = driver.latest(sessionId)!.turns.at(-1)!.shellCommand;
+        expect(ran?.command).toBe(typed(value));
+        expect(ran?.stdout.trim()).toBe(String(value.length));
+
+        const turn = model.sessions.get(sessionId)!.turns[1]!;
+        expect(turn).toMatchObject({
+          prompt: `! ${typed("[secret]")}`,
+          shellCommand: typed("[secret]"),
+        });
+        expect(
+          (yield* itemsOf(turn.id)).find((i) => Predicate.isTagged(i, "CommandExecution"))
+        ).toMatchObject({ command: typed("[secret]") });
+      })
+    )
+  );
+
+  const db = new Database(filename, { readonly: true });
+  const payloads = db.query<{ payload: string }, []>("SELECT payload FROM events").all();
+  db.close();
+  expect(payloads.length).toBeGreaterThan(0);
+  expect(payloads.map(({ payload }) => payload).join("\n")).not.toContain(value);
 });

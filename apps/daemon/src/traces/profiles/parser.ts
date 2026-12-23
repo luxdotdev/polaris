@@ -29,10 +29,13 @@ const boundedArray = <A>(limit: number, isElement: (input: unknown) => input is 
     (input): input is A[] => Array.isArray(input) && input.length <= limit && input.every(isElement)
   );
 
+/** The most call-tree nodes a CPU profile may hold. */
+export const MAX_PROFILE_NODES = 200_000;
+
 const CpuProfile = Schema.Struct({
   startTime: Nonnegative,
   endTime: Nonnegative,
-  nodes: boundedArray(200_000, Schema.is(CpuNode)),
+  nodes: boundedArray(MAX_PROFILE_NODES, Schema.is(CpuNode)),
   samples: boundedArray(2_000_000, (input): input is number => Number.isSafeInteger(input)),
   timeDeltas: boundedArray(2_000_000, (input): input is number => Number.isFinite(input)),
 });

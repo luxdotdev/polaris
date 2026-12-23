@@ -83,7 +83,12 @@ const make = Effect.gen(function* () {
     yield* watchOutsideCommands(rt.store, sources.value, queries.value).pipe(Effect.forkScoped);
   }
 
-  const runStartedTurn = (sessionId: SessionId, envelopes: ReadonlyArray<EventEnvelope>) => {
+  const runStartedTurn = (
+    sessionId: SessionId,
+    envelopes: ReadonlyArray<EventEnvelope>,
+    /** The shell command as typed, when the recorded Turn has a live secret redacted in it. */
+    typed?: string
+  ) => {
     const turn = turnFrom(envelopes);
 
     return turn === undefined
@@ -93,7 +98,7 @@ const make = Effect.gen(function* () {
           turnId: turn.id,
           prompt: turn.prompt,
           attachments: turn.attachments,
-          shellCommand: turn.shellCommand,
+          shellCommand: typed ?? turn.shellCommand,
         });
   };
 
@@ -561,7 +566,8 @@ const make = Effect.gen(function* () {
       ResumeQueue: (command) => runStartedTurn(command.sessionId, committed.result.envelopes),
       Continue: (command) => continueTurn(command.sessionId, committed),
       Retry: (command) => runStartedTurn(command.sessionId, committed.result.envelopes),
-      RunShellCommand: (command) => runStartedTurn(command.sessionId, committed.result.envelopes),
+      RunShellCommand: (command) =>
+        runStartedTurn(command.sessionId, committed.result.envelopes, command.command.trim()),
       CompactSession: (command) => runStartedTurn(command.sessionId, committed.result.envelopes),
       Steer: (command) =>
         Effect.suspend(() => {

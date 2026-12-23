@@ -1,8 +1,8 @@
 import { type DomainEvent, SessionId, Turn, TurnItem, TurnTrigger } from "@polaris/protocol";
 import { createHash } from "node:crypto";
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { framedCallTexts } from "../cli/mcpGateway/callFrames.ts";
+import { framedCallTexts, outputTexts } from "../cli/mcpGateway/callFrames.ts";
 import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../cli/mcpGateway/file.ts";
 import { storeError } from "./errors.ts";
 import { json } from "./json.ts";
@@ -40,26 +40,6 @@ export const addProvisionalSubagentReceipts = Effect.gen(function* () {
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const decodeJson = Schema.decodeUnknownOption(Schema.Json);
-
-const jsonArray = Schema.is(Schema.Array(Schema.Json));
-
-const jsonRecord = Schema.is(Schema.Record(Schema.String, Schema.Json));
-
-const outputTexts = (value: Schema.Json, depth = 0): ReadonlyArray<string> => {
-  if (Predicate.isString(value)) return [value];
-
-  if (depth >= 4) return [];
-
-  if (jsonArray(value)) return value.flatMap((part) => outputTexts(part, depth + 1));
-
-  return jsonRecord(value)
-    ? Object.entries(value).flatMap(([key, part]) =>
-        foregroundOutputFields.has(key) ? outputTexts(part, depth + 1) : []
-      )
-    : [];
-};
-
-const foregroundOutputFields = new Set(["content", "result", "text", "output"]);
 
 const reportToolNames = new Set([
   "subagent",
