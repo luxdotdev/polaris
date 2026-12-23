@@ -62,6 +62,7 @@ import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn 
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
+import { storeRead } from "./errors.ts";
 import { reservedReceiptNamespace } from "./receiptNamespace.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -265,7 +266,7 @@ export class EventStore extends Context.Service<
               ORDER BY sequence`
         ).pipe(
           Effect.map((rows) => rows.map(decodeEventRow)),
-          Effect.mapError(storeError("read events"))
+          storeRead("read events", "EventStore.readEvents")
         );
 
       const readTurnItems = (options: {
@@ -292,7 +293,7 @@ export class EventStore extends Context.Service<
           }
 
           return new Map([...byTurn].map(([turnId, items]) => [turnId, [...items.values()]]));
-        }).pipe(Effect.mapError(storeError("read turn items")));
+        }).pipe(storeRead("read turn items", "EventStore.readTurnItems"));
 
       const readSubagents = (options: {
         readonly turnIds: ReadonlyArray<TurnId>;
@@ -352,7 +353,7 @@ export class EventStore extends Context.Service<
             LIMIT ${options.limit ?? -1}
           ) ORDER BY turn_index`.pipe(
           Effect.map((rows) => rows.map((row) => TurnJson.decode(row.data))),
-          Effect.mapError(storeError("read turns"))
+          storeRead("read turns", "EventStore.readTurns")
         );
 
       const readTurn = (options: { readonly sessionId: SessionId; readonly turnId: TurnId }) =>
