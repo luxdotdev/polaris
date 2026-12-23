@@ -74,9 +74,13 @@ const namedByAttribute = (attributes: string): boolean => {
 
 const attributeAssignment = /[\w:.-]\s*=/;
 
-// `resume <session id>, 40 rows` and `Stream<Session | null>` are text: no attribute, no closer.
+const gluedValue = /[^\s)\]>,;:.({|'"`\\]/y;
+
+// `resume <session id>, 40 rows` is text: no attribute, no closer, and nothing glued to its `>`.
 const isPlaceholder = (text: string, name: string, attrs: string, content: number): boolean => {
   if (/^\s*\/?$/.test(attrs) || attributeAssignment.test(attrs)) return false;
+
+  if (endOf(gluedValue, text, content) > content) return false;
 
   return [...text.slice(content, content + 1024).matchAll(closingTag)].every(
     (closer) => closer[1]?.toLowerCase() !== name.toLowerCase()

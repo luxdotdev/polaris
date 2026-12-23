@@ -195,6 +195,9 @@ test.each<readonly [string, string]>([
   ],
   ["password&#61;hunter2 user&#61;bob", "password&#61;[redacted] user&#61;bob"],
   ["<password required>hunter2</password> ok", "<password required>[redacted]</password> ok"],
+  ["<password required>hunter2", "<password required>[redacted]"],
+  ["<password required>hunter2</user> ok", "<password required>[redacted]</user> ok"],
+  ["<password required> hunter2 </password> ok", "<password required>[redacted]</password> ok"],
 ])("redactText keeps the text around a round-3 credential (%#)", (input, expected) => {
   expect(redactText(input)).toBe(expected);
 });
