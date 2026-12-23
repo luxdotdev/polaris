@@ -50,6 +50,11 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Idempotency key; null for commits that do not need a command receipt. */
   readonly commandId: CommandId | null;
+  /**
+   * A second id that gets the same successful receipt in the same transaction, also when
+   * `commandId` was already receipted: a caller's id for a command keyed by something else.
+   */
+  readonly alsoReceipt?: CommandId | undefined;
   /** Daemon-generated commands must name the namespace of a reserved receipt. */
   readonly internalReceipt?: ReceiptNamespace | undefined;
   /** When requested, decide and any fresh Turn it starts share one assignment read. */

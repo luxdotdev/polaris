@@ -63,6 +63,7 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
+import { commandReceipts, type Receipt } from "./receipts.ts";
 import { reservedReceiptNamespace } from "./receiptNamespace.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -71,7 +72,6 @@ import {
   EventJson,
   type EventRow,
   loadModel,
-  RejectionJson,
   storeError,
   SubagentJson,
   TurnItemJson,
@@ -493,11 +493,6 @@ interface Pending {
 
 type Outcome = Exit.Exit<CommitResult, Rejection | ServiceError>;
 
-interface Receipt {
-  readonly sequence: number | null;
-  readonly rejection: Rejection | null;
-}
-
 /** What the store's commit writes to and publishes on. */
 interface CommitTarget {
   readonly sql: SqlClient.SqlClient;
@@ -538,37 +533,7 @@ const groupCommit = ({
     const context = yield* Effect.context<never>();
     const drainFixture = yield* DrainFixture;
 
-    const findReceipt = (batch: Batch, commandId: CommandId) =>
-      Effect.suspend(() => {
-        const known = batch.receipts.get(commandId);
-
-        if (known !== undefined) return Effect.succeed<Receipt | undefined>(known);
-
-        return sql<{ sequence: number | null; rejection: string | null }>`
-          SELECT sequence, rejection FROM command_receipts WHERE command_id = ${commandId}`.pipe(
-          Effect.map(([row]): Receipt | undefined =>
-            row === undefined
-              ? undefined
-              : {
-                  sequence: row.sequence,
-                  rejection: row.rejection === null ? null : RejectionJson.decode(row.rejection),
-                }
-          ),
-          Effect.mapError(storeError("read a command receipt"))
-        );
-      });
-
-    const writeReceipt = (batch: Batch, commandId: CommandId, receipt: Receipt) => {
-      batch.writes.push(
-        sql`INSERT INTO command_receipts ${sql.insert({
-          command_id: commandId,
-          sequence: receipt.sequence,
-          rejection: receipt.rejection === null ? null : RejectionJson.encode(receipt.rejection),
-          recorded_at: batch.now,
-        })}`
-      );
-      batch.receipts.set(commandId, receipt);
-    };
+    const receipts = commandReceipts(sql);
 
     const rejected = (
       batch: Batch,
@@ -582,7 +547,7 @@ const groupCommit = ({
         Option.isSome(rejection) &&
         !Predicate.isTagged(rejection.value, "ServiceError")
       ) {
-        writeReceipt(batch, commandId, { sequence: null, rejection: rejection.value });
+        receipts.write(batch, commandId, { sequence: null, rejection: rejection.value });
       }
 
       return Exit.failCause(cause);
@@ -657,7 +622,7 @@ const groupCommit = ({
       batch.next = next;
       const sequence = envelopes.at(-1)?.sequence ?? null;
 
-      if (commandId !== null) writeReceipt(batch, commandId, { sequence, rejection: null });
+      if (commandId !== null) receipts.write(batch, commandId, { sequence, rejection: null });
 
       return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: next }));
     });
@@ -678,7 +643,7 @@ const groupCommit = ({
 
         if (reserved !== undefined && options.internalReceipt !== reserved)
           return Exit.fail(storeError("commit command with a reserved id")(commandId));
-        const receipt = yield* findReceipt(batch, commandId);
+        const receipt = yield* receipts.find(batch, commandId);
 
         if (receipt === undefined) return undefined;
 
@@ -687,8 +652,7 @@ const groupCommit = ({
           : Exit.fail(receipt.rejection);
       });
 
-    /** Decide one command against the batch's model so far. */
-    const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
+    const decideCommand = (batch: Batch, options: CommitOptions<Rejection>) =>
       Effect.gen(function* () {
         const { commandId } = options;
         const earlier = yield* answeredEarlier(batch, options);
@@ -715,6 +679,23 @@ const groupCommit = ({
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
           : yield* committed(batch, options, decided.value, transfers, session, assigned);
       });
+
+    /** Decide one command against the batch's model so far. */
+    const decideOne = Effect.fnUntraced(function* (
+      batch: Batch,
+      options: CommitOptions<Rejection>
+    ) {
+      const { alsoReceipt } = options;
+
+      if (alsoReceipt !== undefined && reservedReceiptNamespace(alsoReceipt) !== undefined)
+        return Exit.fail(storeError("commit command with a reserved id")(alsoReceipt));
+      const outcome = yield* decideCommand(batch, options);
+
+      if (alsoReceipt !== undefined && Exit.isSuccess(outcome))
+        yield* receipts.alias(batch, alsoReceipt, outcome.value.sequence);
+
+      return outcome;
+    });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>
       Effect.gen(function* () {
