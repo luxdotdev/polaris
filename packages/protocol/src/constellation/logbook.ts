@@ -18,8 +18,18 @@ import {
   TaskId,
 } from "./domain.ts";
 
-/** Who an entry is from, as a role. `you` is the user; `polaris` is the system. */
-export const LogbookAuthor = Schema.Literals(["worker", "lead", "you", "inspector", "polaris"]);
+/**
+ * Who an entry is from, as a role. `you` is the user; `polaris` is the system. `navigator` is sent
+ * only to Clients with `constellation.logbook-navigator`.
+ */
+export const LogbookAuthor = Schema.Literals([
+  "worker",
+  "lead",
+  "navigator",
+  "you",
+  "inspector",
+  "polaris",
+]);
 
 export type LogbookAuthor = typeof LogbookAuthor.Type;
 

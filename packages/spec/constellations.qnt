@@ -12,7 +12,10 @@ module constellations {
   // `command`: the Daemon runs a command to read it. `run`: the recorded, unread run of the Round
   // (-1: none), started on the accepted Attempts `runOn` at the checkout head `runHead`; `runs` numbers them.
   // `spawned`: the run's process is recorded too. A run is recorded first, with nothing spawned.
-  type Loop = { cap: int, round: int, status: str, checked: bool, handed: bool, auto: bool,
+  // `bar`: what a count condition allows, at most `atMost` open records of Severity rank `severity`
+  // (0 is Critical, a higher rank counts more records) or worse; nothing reads it for the other kinds.
+  type Bar = { severity: int, atMost: int }
+  type Loop = { cap: int, bar: Bar, round: int, status: str, checked: bool, handed: bool, auto: bool,
     command: bool, runId: int, runs: int, runOn: Set[int], runHead: int, spawned: bool }
   type Delivery = { id: int, lead: int }
   type Recovery = { attempt: int, interruption: int }
@@ -72,6 +75,8 @@ module constellations {
     | LeadTurnReopened(int)
     | LeadReplyInput(int)
     | NavigatorMessaged
+    // The Lead's Harness question was answered or withdrawn; the flags say which snapshots had named it.
+    | NavigatorSignalWithdrawn({ prepared: bool, retried: bool })
     | LeadProseCandidate(int)
     | LeadProseChecked(int)
     | NavigatorProseQuestion(int)
@@ -84,7 +89,7 @@ module constellations {
     | FinalWatchNotified(int)
     | QuestionEscalated(int)
     | QuestionAnswered({ id: int, by: str })
-    | LoopDeclared({ task: int, cap: int, auto: bool, command: bool })
+    | LoopDeclared({ task: int, cap: int, auto: bool, command: bool, bar: Bar })
     | LoopDropped(int)
     // `basis`, `head`: the Round's accepted Attempts and the checkout head the reading is of (-1: none).
     | LoopChecked({ task: int, round: int, met: bool, ran: bool, runId: int, basis: Set[int], tip: int })
@@ -97,6 +102,7 @@ module constellations {
     | LoopExited({ task: int, round: int })
     | LoopStopped({ task: int, round: int, cause: str })
     | LoopCapRaised({ task: int, cap: int })
+    | LoopTightened({ task: int, round: int, bar: Bar })
     | LoopRecheckRequested({ task: int, round: int })
     | LoopEnded({ task: int, round: int })
     | LoopHandedUp({ task: int, round: int })
@@ -121,14 +127,14 @@ module constellations {
     navigator: int, finalNav: int, unwatched: Set[int], watched: Set[int], watches: int, routed: Set[int], finalQuestions: Set[int],
     endTimes: int -> int, ceilingTurns: Set[int], replyTurns: Set[int], proseCandidates: Set[int], navSignal: int,
     watchExecutions: int -> WatchExecution, lastWatch: int,
-    steer: SteerIntent, reopened: Set[int],
+    steer: SteerIntent, reopened: Set[int], lateReplies: Set[int],
     retryWatch: int, retryTurns: Set[int], retryQuestions: Set[int], retrySignals: int, pageMore: bool,
     escalated: Set[int], answers: int -> str,
     loops: int -> Loop,
     holds: int -> Hold,
   }
   type PlanOp = Add({ task: int, deps: Set[int], parent: int, gate: bool })
-    | MakeLoop({ task: int, cap: int, auto: bool, command: bool })
+    | MakeLoop({ task: int, cap: int, auto: bool, command: bool, bar: Bar })
     | Edit({ task: int, deps: Set[int], parent: int, gate: bool, revision: int })
     | Cancel({ task: int, revision: int })
   type Remote = { attempt: int, sha: int }
@@ -150,7 +156,7 @@ module constellations {
     inspections: [], loops: Map(), holds: Map(),
     navigator: -1, finalNav: -1, unwatched: Set(), watched: Set(), watches: 0, routed: Set(), finalQuestions: Set(),
     endTimes: Map(), ceilingTurns: Set(), replyTurns: Set(), proseCandidates: Set(), navSignal: 0, escalated: Set(), answers: Map(),
-    steer: noSteer, reopened: Set(), retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0, pageMore: false,
+    steer: noSteer, reopened: Set(), lateReplies: Set(), retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0, pageMore: false,
     watchExecutions: Map(), lastWatch: -1,
   }
 // The event log is durable; projections and pending notification IDs are always re-folded.
@@ -254,18 +260,20 @@ module constellations {
         endTimes: v.endTimes.put(p.id, p.at),
         ceilingTurns: if (p.ceiling) v.ceilingTurns.union(Set(p.id)) else v.ceilingTurns, replyTurns: if (p.reply) v.replyTurns.union(Set(p.id)) else v.replyTurns } else v
     | LeadReplyInput(id) => { ...v, replyTurns: v.replyTurns.union(Set(id)),
-        reopened: if (v.unwatched.contains(id)) v.reopened.union(Set(id)) else v.reopened,
-        retryTurns: v.retryTurns.exclude(Set(id)) }
+        lateReplies: if (v.unwatched.exclude(v.replyTurns).contains(id)) v.lateReplies.union(Set(id)) else v.lateReplies }
     | LeadTurnReopened(id) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.exclude(Set(id)),
         watched: v.watched.exclude(Set(id)), endTimes: v.endTimes.keys().exclude(Set(id)).mapBy(t => v.endTimes.get(t)),
         ceilingTurns: v.ceilingTurns.exclude(Set(id)), proseCandidates: v.proseCandidates.exclude(Set(id)),
         reopened: v.reopened.union(Set(id)), retryTurns: v.retryTurns.exclude(Set(id)) } else v
     | NavigatorMessaged => { ...v, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
+    | NavigatorSignalWithdrawn(p) => { ...v, navSignal: v.navSignal - 1,
+        steer: if (p.prepared) { ...v.steer, signals: v.steer.signals - 1 } else v.steer,
+        retrySignals: if (p.retried) v.retrySignals - 1 else v.retrySignals }
     | LeadProseCandidate(id) => { ...v, proseCandidates: v.proseCandidates.union(Set(id)) }
     | LeadProseChecked(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)) }
     | NavigatorProseQuestion(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | NavigatorWatched(p) => if (p.steered and v.finalNav >= 0) v else coverWatchPage(v, p)
-    | WatchSteerPrepared(p) => { ...v, steer: p, reopened: Set(),
+    | WatchSteerPrepared(p) => { ...v, steer: p, reopened: Set(), lateReplies: Set(),
         retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0 }
     | WatchSteerSettled(p) => settleSteer(v, p.outcome)
     | WatchTurnStarted(p) => {
@@ -285,8 +293,8 @@ module constellations {
     | QuestionAnswered(p) => { ...v, answers: v.answers.put(p.id, p.by), routed: v.routed.exclude(Set(p.id)), finalQuestions: v.finalQuestions.exclude(Set(p.id)) }
     // Loops (ADR 0122): no Loop event touches a Task's deps or parent, so Rounds never change an edge.
     | LoopDeclared(p) => { ...v, loops: v.loops.put(p.task,
-        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, auto: p.auto, command: p.command }
-        else { cap: p.cap, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
+        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, bar: p.bar, auto: p.auto, command: p.command }
+        else { cap: p.cap, bar: p.bar, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
           command: p.command, runId: -1, runs: 0, runOn: Set(), runHead: -1, spawned: false }) }
     | LoopDropped(t) => { ...v, loops: v.loops.keys().exclude(Set(t)).mapBy(l => v.loops.get(l)) }
     // A run is read once: the reading that names it clears it. A reading that names no run (the
@@ -302,6 +310,7 @@ module constellations {
     | LoopStopped(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), status: if (p.cause == "cap") "capped" else "unchecked" }),
         navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | LoopCapRaised(p) => setLoop(v, p.task, { ...v.loops.get(p.task), cap: p.cap })
+    | LoopTightened(p) => setLoop(v, p.task, { ...v.loops.get(p.task), bar: p.bar })
     | LoopRecheckRequested(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "running", checked: false, handed: false })
     | LoopEnded(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "ended", handed: false })
     | LoopHandedUp(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), handed: true }), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
@@ -332,8 +341,9 @@ module constellations {
     val ends = steerEnds(v)
     val accepted = outcome == "accepted"
     val recovered = outcome == "recovered"
-    val covered = if (accepted) ends else if (recovered) ends.exclude(v.replyTurns) else Set()
-    { ...v, steer: noSteer, reopened: Set(),
+    // The text showed a late reply as a routine end: acceptance leaves it owed, recovery retries it.
+    val covered = if (accepted) ends.exclude(v.lateReplies) else if (recovered) ends.exclude(v.replyTurns) else Set()
+    { ...v, steer: noSteer, reopened: Set(), lateReplies: Set(),
       unwatched: v.unwatched.exclude(covered), watched: v.watched.union(covered),
       endTimes: v.endTimes.keys().exclude(covered).mapBy(id => v.endTimes.get(id)),
       ceilingTurns: v.ceilingTurns.exclude(covered),
@@ -575,6 +585,13 @@ module constellations {
     else if (v.loops.get(l).status == "capped")
       [LoopCapRaised({ task: l, cap: cap }), LoopRoundStarted({ task: l, round: v.loops.get(l).round + 1 }), loopNote(v)]
     else [LoopCapRaised({ task: l, cap: cap })]
+  // Stricter: it counts every record the old bar did, allows no more of them, and is another bar.
+  pure def tighter(now: Bar, bar: Bar): bool =
+    bar.severity >= now.severity and bar.atMost <= now.atMost and bar != now
+  // Only a count's bar can be compared, and it only ever tightens. The Round and status stay.
+  pure def tightenEvents(v: View, l: int, bar: Bar): List[EventKind] =
+    if (not(open(v, l)) or v.loops.get(l).auto or v.loops.get(l).command or not(tighter(v.loops.get(l).bar, bar))) []
+    else [LoopTightened({ task: l, round: v.loops.get(l).round, bar: bar })]
   // An ended Loop reads as a plain Parent, so what waits on it may become ready.
   pure def endLoopEvents(v: View, l: int): List[EventKind] = if (not(open(v, l))) []
     else [LoopEnded({ task: l, round: v.loops.get(l).round })].concat(
@@ -866,6 +883,7 @@ module constellations {
     else held.concat(checkEvents(held.foldl(view, (acc, e) => apply(acc, e)), l, met, true, now.runId, now.runOn, now.runHead))
   })
   action raiseCap(l: int, cap: int): bool = commit(OWNER, raiseCapEvents(view, l, cap))
+  action tighten(l: int, bar: Bar): bool = commit(OWNER, tightenEvents(view, l, bar))
   action endLoop(l: int): bool = commit(OWNER, endLoopEvents(view, l))
   action recheck(l: int): bool = commit(OWNER, recheckEvents(view, l))
   action handUpLoop(l: int, caller: int): bool = commit(OWNER, handUpLoopEvents(view, l, caller))
@@ -1024,6 +1042,12 @@ module constellations {
       { ...nav, launched: nav.launched.append(nav.launch), launch: -1 } else nav)
   action watch = watchAt(0)
   action messageNavigator = commit(OWNER, if (view.navigator >= 0 and constellationOpen(view.state)) [NavigatorMessaged] else [])
+  // Signals are counted, not named: a withdrawn one must be one the snapshot named, or one it did not.
+  pure def withdrawable(v: View, prepared: bool, retried: bool): bool = v.navSignal > 0
+    and (if (prepared) v.steer.signals > 0 else v.navSignal > v.steer.signals)
+    and (if (retried) v.retrySignals > 0 else v.navSignal > v.retrySignals)
+  action withdrawQuestion(prepared: bool, retried: bool): bool = commit(OWNER, if (withdrawable(view, prepared, retried))
+    [NavigatorSignalWithdrawn({ prepared: prepared, retried: retried })] else [])
   action watchCeiling = watchAt(DIGEST_CEILING)
   action prepareWatchSteer(id: int, turn: int, at: int): bool =
     if (nav.ready and ownerAvailable and not(nav.away) and view.navigator >= 0 and view.steer.key.id < 0
@@ -1098,7 +1122,7 @@ module constellations {
       holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
       note(t, s), note(t, USER),
-      attachNavigator(s), leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      attachNavigator(s), leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, withdrawQuestion(view.steer.signals > 0, view.retrySignals > 0), navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, s), answer(id, USER), escalate(id, s),
@@ -1159,7 +1183,7 @@ module constellations {
     nondet cap = Set(1, 2).oneOf()
     any {
       plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-        MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto) })]),
+        MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto), bar: { severity: 1, atMost: 1 } })]),
       setState("running"), start(t, s, latest(view, t)), claim(a, rev, 42, false, true),
       acceptChecked(a, rev, 42, met), checkedRun(0, tip, met), recheck(0),
       // One option among the others, so a Round still reaches its cap as often: a check that did
@@ -1180,6 +1204,23 @@ module constellations {
       all { isLoop(view, 0), view.loops.get(0).runId >= 0, not(view.loops.get(0).spawned), any { settleRun(0, met), endLoop(0) } },
       // A restart's sweep: the run of a Loop no check will read again.
       all { isLoop(view, 0), view.loops.get(0).runId >= 0, view.loops.get(0).status == "ended", settleRun(0, met) },
+    }
+  }
+  // A count Loop whose bar is tightened, or refused a looser one, between its Rounds (ENG-1255).
+  action tightenStep = {
+    nondet s = SESSIONS.oneOf()
+    val a = view.attempts.length() - 1
+    val rev = if (a >= 0) view.attempts[a].revision else 1
+    nondet met = Set(true, false).oneOf()
+    nondet severity = Set(0, 1, 2).oneOf()
+    nondet atMost = Set(0, 1, 2).oneOf()
+    any {
+      plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+        MakeLoop({ task: 0, cap: 2, auto: false, command: false, bar: { severity: 1, atMost: 1 } })]),
+      setState("running"), start(1, s, latest(view, 1)), claim(a, rev, 42, false, true),
+      acceptChecked(a, rev, 42, met), checkLoop(0, met, true), checkLoop(0, false, false), recheck(0),
+      all { isLoop(view, 0), tighten(0, { severity: severity, atMost: atMost }) },
+      all { isLoop(view, 0), view.loops.get(0).round > 1, endLoop(0) },
     }
   }
 
@@ -1235,7 +1276,7 @@ module constellations {
     any {
       plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
       attachNavigator(s), start(t, s, latest(view, t)),
-      leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, withdrawQuestion(view.steer.signals > 0, view.retrySignals > 0), navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, view.navigator), answer(id, USER), escalate(id, view.navigator),
@@ -1598,6 +1639,7 @@ module constellations {
         before.navigator >= 0 and before.unwatched.union(before.watched).union(before.proseCandidates).contains(id) }
     | LeadReplyInput(_) => foldEvents(log.slice(0, i)).navigator >= 0
     | NavigatorMessaged => { val before = foldEvents(log.slice(0, i)); before.navigator >= 0 and constellationOpen(before.state) }
+    | NavigatorSignalWithdrawn(p) => withdrawable(foldEvents(log.slice(0, i)), p.prepared, p.retried)
     | LeadProseCandidate(_) => foldEvents(log.slice(0, i)).navigator >= 0
     | LeadProseChecked(id) => foldEvents(log.slice(0, i)).proseCandidates.contains(id)
     | NavigatorProseQuestion(id) => { val before = foldEvents(log.slice(0, i));
@@ -1698,6 +1740,7 @@ module constellations {
     | LoopExited(_) => true
     | LoopStopped(_) => true
     | LoopCapRaised(_) => true
+    | LoopTightened(_) => true
     | LoopRecheckRequested(_) => true
     | LoopEnded(_) => true
     | LoopHandedUp(_) => true
@@ -1778,6 +1821,9 @@ module constellations {
       | LoopDeclared(p) => before.tasks.get(p.task).declared and not(loopStarted(before, p.task)) and p.cap >= 1
       | LoopDropped(t) => isLoop(before, t) and not(loopStarted(before, t))
       | LoopCapRaised(p) => open(before, p.task) and p.cap > before.loops.get(p.task).cap
+      | LoopTightened(p) => open(before, p.task) and p.round == before.loops.get(p.task).round
+        and not(before.loops.get(p.task).auto) and not(before.loops.get(p.task).command)
+        and tighter(before.loops.get(p.task).bar, p.bar)
       | LoopRecheckRequested(p) => open(before, p.task) and before.loops.get(p.task).status == "unchecked"
         and before.loops.get(p.task).runId < 0
       | LoopEnded(p) => open(before, p.task)
@@ -1851,6 +1897,7 @@ module constellations {
     | LoopRoundStarted(p) => (match log[i - 1].kind { | LoopCapRaised(q) => q.task == p.task | _ => false })
     | _ => false
   }))
+  val witnessLoopTightened = log.indices().exists(i => match log[i].kind { | LoopTightened(_) => true | _ => false })
   val witnessLoopHandedUp = view.loops.keys().exists(l => view.loops.get(l).handed)
   // A run was replaced by another: a restart, or a Round that changed under a run.
   val witnessLoopRunReplaced = log.indices().exists(i => match log[i].kind { | LoopCheckStarted(p) => p.replaces >= 0 | _ => false })

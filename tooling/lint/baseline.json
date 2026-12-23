@@ -540,9 +540,6 @@
     "apps/daemon/src/shares/jwks.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/shares/live.ts": {
-      "polaris/named-async-callback": 1
-    },
     "apps/daemon/src/shares/statement.ts": {
       "polaris/named-async-callback": 1
     },

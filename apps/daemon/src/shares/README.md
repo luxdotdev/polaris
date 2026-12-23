@@ -161,7 +161,8 @@ reads and writes, every Host-wide call.
 
 With no live Share nothing runs: no request, no timer, and the JWKS is never fetched. The
 store is opened at start. While a Share is live there is one long-poll per Share (the issuer
-holds it up to 60 s) and one timer, set for the next Share expiry or statement lapse. Presence
+holds it up to 60 s) and one timer, set for the next Share expiry or statement lapse; an expiry
+that passes while the Host settles is still pending, so the timer fires at once. Presence
 is driven by the feeds' own lifetimes.
 
 ## Tests
@@ -170,3 +171,4 @@ is driven by the feeds' own lifetimes.
 `statement.test.ts`, `issuer.test.ts`, `service.test.ts`, `gate.test.ts` and
 `coAuthors.test.ts` (a Teammate's Turn through a real Share gets its trailer) are fast;
 `teammate.slow.test.ts` runs a Teammate's device through a real relay process.
+`../verification/shares.model.slow.test.ts` checks the service against `packages/spec/shares.qnt`.

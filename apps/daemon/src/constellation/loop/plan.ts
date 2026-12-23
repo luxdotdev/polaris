@@ -72,7 +72,7 @@ const validateDefinition = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: 
       `${task.id}'s Tasks have already started`,
       old.loop === null
         ? `Declare a Loop before its children start: map a new parent with loop.`
-        : `Its Rounds have begun: raise its cap or end it with loop, not an edit.`
+        : `Its Rounds have begun: raise its cap, tighten its count or end it with loop, not an edit.`
     );
 };
 

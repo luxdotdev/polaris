@@ -3,7 +3,7 @@
  * the `HarnessEvent`s it (or a followed terminal UI) reports to domain events
  * and session machine inputs.
  */
-import { markDelivery, markReportedStart } from "./scheduleDelivery.ts";
+import { markDelivery, markReportedStart, recordSend } from "./scheduleDelivery.ts";
 import {
   ApprovalQuestion,
   ApprovalRequest,
@@ -38,7 +38,7 @@ import {
   isWatchOutput,
 } from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
-import { shownSoFar } from "../secrets/liveRedaction.ts";
+import { logRedactedError, logRedactedWarning, shownSoFar } from "../secrets/liveRedaction.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
@@ -167,11 +167,7 @@ const make = (
       if (decision === null) return false;
       yield* harness.session
         .respond(e.requestId, decision)
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("answering an approval by policy failed", cause)
-          )
-        );
+        .pipe(Effect.catchCause(logRedactedWarning("answering an approval by policy failed")));
 
       return true;
     });
@@ -268,9 +264,7 @@ const make = (
     entry.session.events.pipe(
       Stream.runForEach((event) =>
         observed(sessionId, entry, event).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logError(`handling ${event._tag} for ${sessionId} failed`, cause)
-          )
+          Effect.catchCause(logRedactedError(`handling ${event._tag} for ${sessionId} failed`))
         )
       ),
       // EOF ends the attachment, not necessarily the native work.
@@ -279,7 +273,7 @@ const make = (
           entry.stopping
             ? Effect.void
             : recorded(sessionId, entry, (at) => onExited(sessionId, entry, null, at)).pipe(
-                Effect.catchCause((cause) => Effect.logError("handling exit failed", cause))
+                Effect.catchCause(logRedactedError("handling exit failed"))
               )
         )
       )
@@ -597,7 +591,7 @@ const make = (
             ? failDelivery(rt, queued, "The queued Turn's worker admission was retired", owner)
             : Effect.void
         ),
-        Effect.catchCause((cause) => Effect.logError("running a queued Turn failed", cause)),
+        Effect.catchCause(logRedactedError("running a queued Turn failed")),
         Effect.forkIn(rt.engineScope)
       );
     });
@@ -740,15 +734,11 @@ const make = (
                 })
               )
             );
-          yield* sendPrompt(
+          const keepHarness = wasLive && entry.driver.kind === "codex";
+          yield* recordSend(
             rt,
-            sessionId,
-            entry,
-            turnInput,
-            delivery,
-            wasLive && entry.driver.kind === "codex"
-          ).pipe(
-            Effect.flatMap((sent) => (sent ? markDelivery(rt, turn, "delivered") : Effect.void))
+            turn,
+            sendPrompt(rt, sessionId, entry, turnInput, delivery, keepHarness)
           );
 
           return true;

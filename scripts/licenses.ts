@@ -12,12 +12,22 @@
  * fails unless `scripts/license-exceptions.json` lists the package with a
  * reason. Notices include each package's licence text and any upstream
  * NOTICE file verbatim (Apache-2.0 §4d).
+ *
+ * What npm doesn't show is audited into a file beside this one and judged here too: Betterleaks'
+ * Go modules, the Simulator's tools, and the Polaris Relay's crates.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Match, Schema } from "effect";
 import { BETTERLEAKS_VERSION } from "../apps/daemon/src/rules/secrets/pin.ts";
 import { auditProblems, GoAudit, renderGoNotices } from "./goLicenses.ts";
+import {
+  lockedCrates,
+  readRelayAudit,
+  RELAY_ALSO_ALLOWED,
+  relayProblems,
+  renderRelayNotices,
+} from "./relayLicenses.ts";
 import {
   readSimulatorAudit,
   renderSimulatorNotices,
@@ -537,7 +547,16 @@ const main = () => {
     failed = true;
   }
 
-  const notices = `${renderNotices(verdicts)}\n${renderGoNotices(goAudit)}\n${renderSimulatorNotices(simulatorAudit)}`;
+  const crates = readRelayAudit();
+  const relayAllowed = new Set([...ALLOWED, ...RELAY_ALSO_ALLOWED]);
+  const crateProblems = relayProblems(crates, lockedCrates(), (id) => isAllowed(id, relayAllowed));
+
+  if (crateProblems.length > 0) {
+    console.error(`The Polaris Relay's crates:\n  ${crateProblems.join("\n  ")}`);
+    failed = true;
+  }
+
+  const notices = `${renderNotices(verdicts)}\n${renderGoNotices(goAudit)}\n${renderSimulatorNotices(simulatorAudit)}\n${renderRelayNotices(crates)}`;
 
   if (check) {
     const current = existsSync(noticesPath) ? readFileSync(noticesPath, "utf8") : "";

@@ -27,11 +27,12 @@ class PageBudget {
     this.left = capacity;
   }
 
+  /** The longest prefix that fits; an item larger than a whole page still gets one to itself. */
   take<T>(items: ReadonlyArray<T>, cost: (item: T) => number): T[] {
     const page: T[] = [];
 
     for (const item of items) {
-      const bytes = cost(item);
+      const bytes = Math.min(cost(item), this.capacity);
 
       if (bytes > this.left) break;
       page.push(item);
@@ -104,8 +105,13 @@ const questionItems = (record: ConstellationRecord, input: PageInput, budget: Pa
 
 const wakeLine = (cause: string, revision: number) => `${cause} (revision ${revision})`;
 
-const recoveredSignalLine = (revision: number, signal: NavigatorSignal, released: boolean) => {
-  const text = watchSignalText(signal, released);
+const recoveredSignalLine = (
+  revision: number,
+  signal: NavigatorSignal,
+  released: boolean,
+  allow: WorkerText | undefined
+) => {
+  const text = watchSignalText(signal, released, allow);
 
   return text === undefined
     ? `- ${wakeLine(signal.cause, revision)}`
@@ -127,7 +133,7 @@ const signalItems = (input: PageInput, budget: PageBudget) => {
   ];
 
   return budget.take(ordered, ({ revision, signal }) =>
-    entryBytes(recoveredSignalLine(revision, signal, released), revision)
+    entryBytes(recoveredSignalLine(revision, signal, released, input.workerText), revision)
   );
 };
 
@@ -186,6 +192,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     final: true,
     questionLines: [],
     leadDismissals: finalDismissals,
+    workerText: input.workerText,
   });
 
   // Reserve space for headings, wake labels and separators that vary with the selected entries.
@@ -212,7 +219,9 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     ...questions.filter(({ recovered }) => recovered).map(({ text }) => `- ${text}`),
     ...signals
       .filter(({ recovered }) => recovered)
-      .map(({ revision, signal }) => recoveredSignalLine(revision, signal, released)),
+      .map(({ revision, signal }) =>
+        recoveredSignalLine(revision, signal, released, input.workerText)
+      ),
     ...turns
       .filter(({ recovered }) => recovered)
       .map(({ end, text }) => `- ${replyLine(end.turnId, text)}`),
@@ -236,6 +245,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     released,
     steered,
     final,
+    workerText: input.workerText,
   };
 
   const render = (status: string) => {

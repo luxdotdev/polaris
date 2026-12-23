@@ -10,7 +10,7 @@ export const PAIRING_PREFIX = "polaris-pair:v1:";
 export const PairingFields = Schema.Struct({
   hostId: Schema.String,
   hostName: Schema.String,
-  /** The gateway (`ws://…` or `wss://…/polaris/rpc`); null for the local Daemon's socket. */
+  /** The gateway (`wss://…/polaris/rpc`, or `ws://` on this machine); null for the local Daemon's socket. */
   url: Schema.NullOr(Schema.String),
   /** The Pairing's token (`pol_ext_…`), presented in `hello`. */
   token: Schema.String,
@@ -48,15 +48,35 @@ const base64UrlToText = (encoded: string): string | null => {
   }
 };
 
-const validUrl = (url: string): boolean => {
-  try {
-    const protocol = new URL(url).protocol;
+const isLoopback = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
-    return protocol === "ws:" || protocol === "wss:";
+/** What is wrong with a gateway URL, or null. The token travels on it, so off this machine it needs TLS. */
+const urlProblem = (url: string | null): string | null => {
+  if (url === null) return null;
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url);
   } catch {
-    return false;
+    return `its url is not ws:// or wss:// (${url})`;
   }
+
+  if (parsed.protocol === "wss:") return null;
+
+  if (parsed.protocol !== "ws:") return `its url is not ws:// or wss:// (${url})`;
+
+  return isLoopback(parsed.hostname)
+    ? null
+    : `its url is ws:// to another machine, which would send its token unencrypted; use wss:// (${url})`;
 };
+
+/** Fails when the pairing's token would travel unencrypted to another machine. */
+export const checkPairing = Effect.fn("checkPairing")(function* (pairing: ParsedPairing) {
+  const problem = urlProblem(pairing.url);
+
+  return problem === null ? pairing : yield* new InvalidPairing({ reason: problem });
+});
 
 /** Reads a pairing string; surrounding whitespace (from a paste) is ignored. */
 export const decodePairing = Effect.fn("decodePairing")(function* (text: string) {
@@ -72,10 +92,7 @@ export const decodePairing = Effect.fn("decodePairing")(function* (text: string)
     Effect.mapError(() => new InvalidPairing({ reason: "its fields are missing or malformed" }))
   );
 
-  if (fields.url !== null && !validUrl(fields.url))
-    return yield* new InvalidPairing({ reason: `its url is not ws:// or wss:// (${fields.url})` });
-
-  return fields;
+  return yield* checkPairing(fields);
 });
 
 /** `decodePairing` for code without Effect: throws `InvalidPairing`. */

@@ -15,6 +15,9 @@ Remote Agents), a few browser pages (`/sign-in`, `/device`, `/oauth/sign-in`, `/
 `/remote-agents`), and the Polaris API under
 `/v1` (an Effect `HttpApi`), on Postgres through Drizzle.
 
+Every page refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`); outside
+Account Settings a page runs no script at all.
+
 **This README is the contract.** Daemons, Clients and Extensions code against it; change it here
 first.
 
@@ -87,6 +90,12 @@ days and renew while used.
      works once, for 60 seconds, and only with its own verifier; a wrong verifier spends it. Anything
      else is 400 `InvalidGrant`.
 
+  When the GitHub sign-in doesn't finish, the browser lands on `/sign-in/failed`, whose Try again
+  repeats the request that started it. Anyone can write that link, so it leads only to `/sign-in`,
+  the Web App's authorization, `/account/sign-in`, `/remote-agents` or `/device`, the last without
+  its code; a Remote Agent's sign-in has no Try again and starts over from the agent. GitHub's `GET`s are asked up to three times when it answers
+  5xx or not at all; after that the page says GitHub didn't answer (502).
+
   `/sign-in/done`, where GitHub returns the browser, issues a code only for a pending sign-in this
   browser started, and only after a GitHub sign-in newer than it.
 - **Without one (fallback).** Better Auth's device authorization flow:
@@ -95,6 +104,9 @@ days and renew while used.
   `POST {iss}/api/auth/device/token {grant_type: "urn:ietf:params:oauth:grant-type:device_code",
   device_code, client_id}` no faster than every 5 s until it returns `{access_token}`, the session
   token. Codes expire after 15 minutes.
+
+A session token never reads another one: Better Auth's `/api/auth/list-sessions`, which answers with
+every session's token, is off (404). Account Settings lists sign-ins without their tokens.
 
 Sign out with `POST {iss}/api/auth/sign-out` and the Bearer token. Signing out, revoking the
 session (`POST {iss}/api/auth/revoke-session`), its expiry, or deleting the person takes every device
@@ -189,6 +201,8 @@ here, which signs the tokens with the statements' keys.
   signed-in login, the gateway, and what consenting means: *this agent can start and follow
   agent sessions on the hosts where you turned remote agents on, and <gateway host> can read
   what it sends and receives*. Any HTTPS metadata document is accepted; there is no allowlist.
+  The page shows only an authorization request this server signed and that hasn't expired
+  (10 minutes); a changed or old link says to connect again from the agent.
   Consent is asked once per client and resource, and again after it is removed.
 - **Access token.** An EdDSA JWT, header `typ: "at+jwt"` and the signing key's `kid`, valid
   **15 minutes** (`accessTokenExpiresIn: 900`):
@@ -214,7 +228,11 @@ here, which signs the tokens with the statements' keys.
 - **Refresh token.** Opaque, 30 days, rotated on every use (a rotated one is honoured for 30 s
   more, for a client that retries), issued with `offline_access`. It dies when the person
   removes the agent, signs out the browser session they connected it in or everywhere, or
-  deletes the Account. The browser session merely expiring leaves it.
+  deletes the Account. The browser session merely expiring leaves it. A spent token's row stays
+  until its own 30 days are over, so replaying it still ends every refresh token that agent holds
+  for the person; each token request then removes up to 100 rows (and 100 client assertions) that
+  expired over an hour ago. The newest one an agent got in a browser session stays as long as that
+  session does, so signing the session out still finds and removes an agent idle for 30 days.
 - **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).

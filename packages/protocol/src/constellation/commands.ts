@@ -10,6 +10,7 @@ import {
   ConstellationQuestion,
   QuestionDraft,
   ConstellationSettings,
+  ExitCondition,
   HarnessSelection,
   HostResource,
   Revision,
@@ -127,11 +128,13 @@ export type SetConstellationStateAction = typeof SetConstellationStateAction.Typ
 /**
  * What the Lead or the user does to a Loop (ADR 0122). `End` starts no new Round and lets
  * running Attempts finish; `RaiseCap` restarts a Loop stopped at its cap; `Recheck` has the
- * Daemon run a check it could not run; `HandUp` is the Lead's alone.
+ * Daemon run a check it could not run; `HandUp` is the Lead's alone. `Tighten` replaces a count
+ * condition with a stricter one for the Rounds still to run, never a looser one (ENG-1255).
  */
 export const LoopAction = Schema.TaggedUnion({
   End: { reason: optionalNullable(Schema.String) },
   RaiseCap: { cap: RoundNumber },
+  Tighten: { until: ExitCondition },
   Recheck: {},
   HandUp: { reason: optionalNullable(Schema.String) },
 });

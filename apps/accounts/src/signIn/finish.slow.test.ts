@@ -29,6 +29,23 @@ const locationOf = (response: Response, base: string) => {
   return new URL(location, base);
 };
 
+/** `/sign-in` as a device opens it; the state holds characters a link must carry intact. */
+const signInUrl = () => {
+  const url = new URL(`${accounts.origin}/sign-in`);
+  url.searchParams.set("redirect_uri", CALLBACK);
+  url.searchParams.set("state", "it's ~a*state&more");
+  url.searchParams.set("code_challenge", challengeOf(verifier));
+  url.searchParams.set("code_challenge_method", "S256");
+
+  return url.toString();
+};
+
+const tryAgainLink = (page: string) => {
+  const href = /<a href="([^"]+)">Try again<\/a>/.exec(page)?.[1];
+
+  return href?.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+};
+
 const begin = async () => {
   const browser = new CookieJar();
 
@@ -111,4 +128,60 @@ test("a fresh browser session for the same person cannot finish a different GitH
   await signInAtGitHub();
   expectRefused(await finish({ cookie }));
   expect((await finish({ cookie: browser.header() })).status).toBe(302);
+});
+
+test("one 502 from GitHub doesn't stop a sign-in", async () => {
+  accounts.github.failNext("/api/v3/user", [502]);
+  const { url } = await accounts.browse(signInUrl(), new CookieJar());
+  expect(url).toStartWith(`${CALLBACK}?code=`);
+});
+
+test("when GitHub stays down the page says so, and Try again finishes the same sign-in", async () => {
+  const jar = new CookieJar();
+  accounts.github.failNext("/api/v3/user/emails", [502, 502, 502]);
+  const { response, url } = await accounts.browse(signInUrl(), jar);
+  const page = await response.text();
+  expect(new URL(url).pathname).toBe("/sign-in/failed");
+  expect(response.status).toBe(502);
+  expect(page).toContain("GitHub didn't answer");
+
+  const again = tryAgainLink(page);
+  expect(again).toBe(signInUrl());
+  const back = new URL((await accounts.browse(again ?? "", jar)).url);
+  expect(`${back.origin}${back.pathname}`).toBe(CALLBACK);
+  expect(back.searchParams.get("state")).toBe("it's ~a*state&more");
+  const exchanged = await accounts.exchange(back.searchParams.get("code") ?? "", verifier);
+  expect(exchanged.status).toBe(200);
+});
+
+/** Where the failure page's Try again leads for `again`, or undefined without one. */
+const retryFrom = async (again: string) => {
+  const url = new URL(`${accounts.origin}/sign-in/failed`);
+  url.searchParams.set("again", again);
+
+  return tryAgainLink(await (await fetch(url)).text());
+};
+
+test.each([
+  "https://evil.example/",
+  "https://evil.example/sign-in",
+  "//evil.example/sign-in",
+  "/\\evil.example",
+  "/.//evil.example",
+  "javascript:0",
+  "/oauth/sign-in?client_id=https://evil.example",
+  "/oauth/consent?client_id=https://evil.example",
+  "/api/auth/oauth2/authorize?client_id=https://evil.example",
+  "/account",
+])("the failure page never links to %s", async (again) => {
+  expect(await retryFrom(again)).toBeUndefined();
+});
+
+test("Try again keeps the Web App's request, and drops a device code someone put in the link", async () => {
+  const web = "/api/auth/oauth2/authorize?client_id=polaris-web-app&state=s";
+
+  expect(await retryFrom(web)).toBe(accounts.origin + web);
+  expect(await retryFrom("/device?user_code=ABCD-EFGH")).toBe(`${accounts.origin}/device`);
+  expect(await retryFrom("/remote-agents")).toBe(`${accounts.origin}/remote-agents`);
+  expect(await retryFrom("/account/sign-in")).toBe(`${accounts.origin}/account/sign-in`);
 });

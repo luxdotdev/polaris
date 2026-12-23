@@ -1,12 +1,14 @@
 //! Live Activities (docs/adr/0088; README: Live Activities). The relay keeps each host's
 //! latest sealed slice per activity token, in memory only, and sends the merged state to
 //! the push service: routine updates at most once per interval per token, a new Needs You
-//! at once with the alert. Slices are opaque; it reads only `active` and `alert`.
+//! at once with the alert. Every routine update spends the budget of a host that changed the
+//! activity since the last; over it, the update waits. Slices are opaque; it reads only `active` and `alert`.
 //!
 //! This is the state alone. It returns what to do as an `Effect`; the server runs them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::limits::HostBudget;
 use crate::wire::{Address, Environment, WakeOutcome};
 
 /// How often a routine update may go to one activity.
@@ -51,6 +53,8 @@ struct Activity {
     last_sent: u64,
     /// The pending timer's number, if one is pending.
     timer: Option<u64>,
+    /// Hosts that changed it since the last push, one of which pays for the next.
+    owing: BTreeSet<Address>,
 }
 
 /// One merged update for the push service.
@@ -103,6 +107,7 @@ pub struct Activities {
     /// Hosts whose socket is gone, and the number of the timer that drops their slices.
     away: HashMap<Address, u64>,
     limits: LiveLimits,
+    budget: HostBudget,
     next: u64,
 }
 
@@ -115,6 +120,9 @@ pub struct LiveLimits {
     pub interval_ms: u64,
     /// How long a host's socket may be gone before its slices leave.
     pub host_gone_ms: u64,
+    /// Routine updates one host may cause, across its activities: a rate and a burst.
+    pub updates_per_minute: f64,
+    pub update_burst: f64,
 }
 
 impl Activities {
@@ -123,6 +131,7 @@ impl Activities {
             activities: HashMap::new(),
             keys_of: HashMap::new(),
             away: HashMap::new(),
+            budget: HostBudget::new(limits.updates_per_minute, limits.update_burst),
             limits,
             next: 0,
         }
@@ -130,6 +139,11 @@ impl Activities {
 
     pub fn size(&self) -> usize {
         self.activities.len()
+    }
+
+    /// Forgets the budgets of hosts idle long enough to have refilled theirs.
+    pub fn sweep(&mut self, now_ms: u64) {
+        self.budget.sweep(now_ms as f64);
     }
 
     fn number(&mut self) -> u64 {
@@ -158,6 +172,7 @@ impl Activities {
             slots: BTreeMap::new(),
             last_sent: 0,
             timer: None,
+            owing: BTreeSet::new(),
         });
 
         activity.slots.insert(put.host, Slot { slice, active: put.active });
@@ -166,7 +181,7 @@ impl Activities {
         if put.alert {
             self.send(&key, Some(put.host), now_ms)
         } else {
-            self.schedule(&key, now_ms)
+            self.schedule(&key, put.host, now_ms)
         }
     }
 
@@ -233,7 +248,7 @@ impl Activities {
             return None;
         }
 
-        self.schedule(key, now_ms)
+        self.schedule(key, host, now_ms)
     }
 
     fn forget(&mut self, host: Address, key: &Key) {
@@ -244,10 +259,10 @@ impl Activities {
         }
     }
 
-    /// Sends now when the interval has passed, or sets the one timer that will.
-    fn schedule(&mut self, key: &Key, now_ms: u64) -> Option<Effect> {
-        let timer = self.number();
+    /// Sends `host`'s change now when the interval has passed, or sets the one timer that will.
+    fn schedule(&mut self, key: &Key, host: Address, now_ms: u64) -> Option<Effect> {
         let activity = self.activities.get_mut(key)?;
+        activity.owing.insert(host);
 
         if activity.timer.is_some() {
             return None;
@@ -255,19 +270,36 @@ impl Activities {
 
         let due = activity.last_sent + self.limits.interval_ms;
 
-        if due <= now_ms {
+        if due <= now_ms { self.settle(key, now_ms) } else { self.wait(key, due - now_ms) }
+    }
+
+    /// Sends an update that is due when a host that owes it can pay, or waits until one can.
+    fn settle(&mut self, key: &Key, now_ms: u64) -> Option<Effect> {
+        let owing = &self.activities.get(key)?.owing;
+        let budget = &mut self.budget;
+
+        if owing.iter().any(|host| budget.take(*host, now_ms as f64)) {
             return self.send(key, None, now_ms);
         }
 
+        let wait_ms = owing.iter().map(|host| budget.wait_ms(host)).min()?;
+
+        self.wait(key, wait_ms)
+    }
+
+    fn wait(&mut self, key: &Key, wait_ms: u64) -> Option<Effect> {
+        let timer = self.number();
+        let activity = self.activities.get_mut(key)?;
         activity.timer = Some(timer);
 
-        Some(Effect::Timer { key: key.clone(), id: activity.id, timer, wait_ms: due - now_ms })
+        Some(Effect::Timer { key: key.clone(), id: activity.id, timer, wait_ms })
     }
 
     /// Sends the merged update, with the alert when `alerting` names the host that raised it.
     fn send(&mut self, key: &Key, alerting: Option<Address>, now_ms: u64) -> Option<Effect> {
         let activity = self.activities.get_mut(key)?;
         activity.timer = None;
+        activity.owing.clear();
         activity.last_sent = now_ms;
 
         Some(Effect::Send(Update {
@@ -280,7 +312,7 @@ impl Activities {
         }))
     }
 
-    /// A timer went off: sends the update unless the timer was cancelled or the activity ended.
+    /// A timer went off: the update is due, unless the timer was cancelled or the activity ended.
     pub fn fired(&mut self, key: &Key, id: u64, timer: u64, now_ms: u64) -> Option<Effect> {
         let activity = self.activities.get(key)?;
 
@@ -288,7 +320,7 @@ impl Activities {
             return None;
         }
 
-        self.send(key, None, now_ms)
+        self.settle(key, now_ms)
     }
 
     /// A push came back. When APNs no longer knows the token the activity ends, and the
@@ -339,7 +371,14 @@ mod tests {
     const GRACE: u64 = 40;
 
     fn limits(max_activities: usize, max_per_host: usize) -> LiveLimits {
-        LiveLimits { max_activities, max_per_host, interval_ms: INTERVAL, host_gone_ms: GRACE }
+        LiveLimits {
+            max_activities,
+            max_per_host,
+            interval_ms: INTERVAL,
+            host_gone_ms: GRACE,
+            updates_per_minute: 600.0,
+            update_burst: 3.0,
+        }
     }
 
     fn activities(max_per_host: usize) -> Activities {
@@ -503,6 +542,63 @@ mod tests {
         sent(live.put(LivePut { token: "c3c3".to_owned(), ..put(2, "y1") }, 1_003));
         assert_eq!(live.put(LivePut { token: "d4d4".to_owned(), ..put(3, "z1") }, 1_004), None);
         assert_eq!(live.size(), 2);
+    }
+
+    fn token(host: u8, token: &str, slice: &str) -> LivePut {
+        LivePut { token: token.to_owned(), ..put(host, slice) }
+    }
+
+    /// Puts a slice under a new token and leaves it, `count` times; how many pushes that made.
+    fn rotate(live: &mut Activities, host: u8, count: usize, now_ms: u64) -> usize {
+        (0..count)
+            .filter(|n| {
+                let name = format!("{host}-{n}");
+                let effect = live.put(token(host, &name, "s"), now_ms);
+                live.put(LivePut { slice: None, ..token(host, &name, "") }, now_ms);
+
+                matches!(effect, Some(Effect::Send(_)))
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_host_that_leaves_and_rejoins_or_rotates_tokens_is_held_to_its_budget() {
+        let mut live = activities(4);
+
+        assert_eq!(rotate(&mut live, 1, 50, 1_000), 3);
+        // Ten a second: one more every 100 ms. Another host has its own budget.
+        assert_eq!(rotate(&mut live, 1, 50, 1_100), 1);
+        assert_eq!(rotate(&mut live, 2, 50, 1_100), 3);
+    }
+
+    #[test]
+    fn an_update_over_budget_waits_and_carries_the_newest_slice() {
+        let mut live = activities(4);
+        rotate(&mut live, 1, 3, 1_000);
+
+        let (key, id, number, wait) = timer(live.put(put(1, "a1"), 1_000));
+        assert_eq!(wait, 100);
+        assert_eq!(live.put(put(1, "a2"), 1_050), None);
+        // Another of its activities took the token first, so this one waits for the next.
+        sent(live.put(token(1, "other", "o1"), 1_100));
+        let (_, _, number, wait) = timer(live.fired(&key, id, number, 1_100));
+        assert_eq!(wait, 100);
+
+        assert_eq!(sent(live.fired(&key, id, number, 1_200)).slices, ["a2"]);
+    }
+
+    #[test]
+    fn a_host_over_budget_does_not_hold_back_another_or_an_alert() {
+        let mut live = activities(4);
+        rotate(&mut live, 1, 3, 1_000);
+        let (key, id, number, _) = timer(live.put(put(1, "a1"), 1_000));
+        rotate(&mut live, 1, 1, 1_100);
+
+        // Host 2 joins the waiting update and pays for it.
+        assert_eq!(live.put(put(2, "b1"), 1_100), None);
+        assert_eq!(sent(live.fired(&key, id, number, 1_100)).slices, ["a1", "b1"]);
+        // An alert spent the wake budget before it got here, so it goes whatever this one holds.
+        assert!(sent(live.put(LivePut { alert: true, ..put(1, "a2") }, 1_100)).alert);
     }
 }
 

@@ -43,7 +43,8 @@ export interface WatchMark {
 const lastMessage = (items: ReadonlyArray<TurnItem> | undefined) =>
   items?.findLast(TurnItem.guards.AssistantMessage)?.text;
 
-const recipient = (record: ConstellationRecord) =>
+/** The attached Navigator, or a released one still owed its final Watch. */
+export const watchRecipient = (record: ConstellationRecord) =>
   record.graph.navigatorSessionId ?? record.watch?.final?.sessionId;
 
 const redeliveredText = (
@@ -72,7 +73,7 @@ const capture = Effect.fnUntraced(function* (
   const model = yield* store.model;
   const record = model.constellations.get(id);
 
-  if (record?.watch == null || recipient(record) !== navigatorId) return null;
+  if (record?.watch == null || watchRecipient(record) !== navigatorId) return null;
   const state = record.watch;
   const currentTime = yield* Clock.currentTimeMillis;
   const deadline = watchWindow(record);
@@ -132,9 +133,10 @@ const capture = Effect.fnUntraced(function* (
     status,
     matches: (fresh: ConstellationRecord | undefined): fresh is ConstellationRecord =>
       fresh !== undefined &&
-      recipient(fresh) === navigatorId &&
+      watchRecipient(fresh) === navigatorId &&
       fresh.graph.revision === record.graph.revision &&
-      fresh.watch?.pending === state.pending,
+      fresh.watch?.pending === state.pending &&
+      fresh.watch.signals === state.signals,
   };
 });
 
@@ -289,7 +291,7 @@ export const deliverWatch = (id: ConstellationId, mark: WatchMark | undefined) =
     const store = yield* EventStore;
     const owner = yield* ConstellationOwner;
     const record = (yield* store.model).constellations.get(id);
-    const navigatorId = record === undefined ? undefined : recipient(record);
+    const navigatorId = record === undefined ? undefined : watchRecipient(record);
 
     if (navigatorId == null || record?.graph.hostId !== owner) return null;
 

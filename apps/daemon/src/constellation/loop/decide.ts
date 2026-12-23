@@ -1,6 +1,6 @@
 /**
  * Loop decisions (ADR 0122): the Daemon's check after a Round and what follows it, and the
- * Lead's or user's End, RaiseCap, Recheck and HandUp. Status changes go through the Loop machine.
+ * Lead's or user's End, RaiseCap, Tighten, Recheck and HandUp. Status changes go through the Loop machine.
  */
 import {
   ConstellationEvent,
@@ -18,6 +18,7 @@ import { Predicate } from "effect";
 import type { GraphCommand } from "../../engine/constellation.inputs.ts";
 import { type LoopInput, loopTransition } from "../../engine/loop.ts";
 import type { GraphDecision } from "../decision.ts";
+import { conditionText } from "./format.ts";
 import {
   basisCurrent,
   checkDue,
@@ -28,6 +29,7 @@ import {
   notRun,
   roundAttempts,
   roundBasis,
+  tighter,
 } from "./model.ts";
 
 const fields = (d: GraphDecision, loop: Loop) => ({
@@ -278,7 +280,7 @@ const refuse = (d: GraphDecision, loop: Loop, input: LoopInput) =>
   d.reject(
     "E-LOOP-STATE",
     `Loop ${loop.taskId} is ${loop.status}; it cannot ${input.type}`,
-    "Read status: end or raise the cap of a running or stopped Loop, recheck one whose check did not run, hand up a stopped one."
+    "Read status: end, tighten or raise the cap of a running or stopped Loop, recheck one whose check did not run, hand up a stopped one."
   );
 
 /** A recheck would run beside a run nobody confirmed ended: it waits for the settlement. */
@@ -319,6 +321,27 @@ const raiseCap = (d: GraphDecision, loop: Loop, cap: number) => {
   if (loop.status === "capped") nextRound(d, loop);
 };
 
+/** A refusal reaches readers who may not have the command's author's text, so it isn't quoted. */
+const currentText = (until: ExitCondition) =>
+  ExitCondition.guards.Command(until) ? "until its command passes" : conditionText(until);
+
+/** A stricter count for the Rounds still to run; the reading of a Round already checked stands. */
+const tighten = (d: GraphDecision, loop: Loop, until: ExitCondition) => {
+  if (loopTransition(loop.status, { type: "Tighten" }) === null)
+    return refuse(d, loop, { type: "Tighten" });
+
+  if (!tighter(loop.until, until))
+    return d.reject(
+      "E-LOOP-LOOSER",
+      `Loop ${loop.taskId} runs ${currentText(loop.until)}; ${conditionText(until)} is not a tighter form of that`,
+      ExitCondition.guards.Count(loop.until)
+        ? "Give a Count with a lower severity, a lower atMost, or both, and neither one higher. To loosen it, end the Loop and plan another."
+        : "Only a Count can be tightened. End the Loop and plan another with the condition you need."
+    );
+
+  d.emit(ConstellationEvent.cases.LoopTightened.make({ ...fields(d, loop), until, ...by(d) }));
+};
+
 const handUp = (d: GraphDecision, loop: Loop, reason: string | null) => {
   if (d.ctx.binding.kind !== "session" || d.ctx.binding.sessionId !== d.record.graph.leadSessionId)
     return d.reject(
@@ -355,6 +378,7 @@ export const loopAction = (d: GraphDecision, command: GraphCommand<"Loop">) => {
         d.emit(ConstellationEvent.cases.LoopEnded.make({ ...fields(d, loop), reason, ...by(d) }));
     },
     RaiseCap: ({ cap }) => raiseCap(d, loop, cap),
+    Tighten: ({ until }) => tighten(d, loop, until),
     Recheck: () => {
       if (loopTransition(loop.status, { type: "Recheck" }) === null)
         refuse(d, loop, { type: "Recheck" });

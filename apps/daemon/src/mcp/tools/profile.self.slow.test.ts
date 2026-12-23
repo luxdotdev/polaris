@@ -569,6 +569,8 @@ test("SR-3: interrupting after Profiler.start resolves runs Profiler.stop and di
 
           return fake.inspector;
         },
+        // This asserts the slots are free straight away, not the wait between recordings.
+        cooldownMs: 0,
       },
     }
   );
@@ -651,6 +653,7 @@ test("V-119/V-121: a hung Profiler.stop against real Profiles disconnects, disca
           return inspector;
         },
         inspectorTimeoutMs: 100,
+        cooldownMs: 0,
       },
     }
   );

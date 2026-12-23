@@ -162,7 +162,7 @@ origin: attach. No registration grants restart or signal authority. Startup cost
 ## Daemon self-profiling (ENG-1394)
 
 `Profiles.self(sessionId, seconds = 5, options?)` records the running Daemon in-process for
-1–30 seconds using `node:inspector`'s `Session` (`Profiler.enable` / `Profiler.start`
+1–10 seconds using `node:inspector`'s `Session` (`Profiler.enable` / `Profiler.start`
 / `Profiler.stop`), without restarting it or opening a network port. It acquires a
 single-flight slot (`E-PROFILE-BUSY` if another self-profile is already recording),
 opens a `Profiles.record(sessionId, { pid: process.pid, command: "polaris daemon",
@@ -172,6 +172,14 @@ Every inspector post (`Profiler.enable`, `Profiler.start`, `Profiler.stop`,
 `Profiler.disable`) has a 5-second timeout; on timeout or interruption, the `Session`
 is disconnected, the partial recording is discarded, and the single-flight and
 recording slots are released.
+
+`Profiler.stop` blocks the Daemon's event loop for longer the longer it recorded (0.33 s after
+10 s and 1.8 s after 30 s under a synthetic busy load on a Mac Studio; V-123, ENG-1407), and
+no timer can fire while it does. Three limits bound that cost before it is paid: a self
+recording is at most 10 seconds (`MAX_SELF_SECONDS`); a new one is refused with
+`E-PROFILE-BUSY` until 60 seconds after the last one's profiler closed, per Daemon, whether
+it was kept or discarded; and a profile over the parser's 200,000 nodes (`MAX_PROFILE_NODES`)
+is refused before it is serialized. The stop block on a Raspberry Pi 4 hasn't been measured.
 
 Self-profiles keep `origin: "attach"` for wire compatibility with older Clients
 (`Profile.origin` is a strict union) and are marked Daemon-side with a private

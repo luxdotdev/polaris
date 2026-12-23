@@ -217,6 +217,11 @@ and `x-polaris-signature`, base64url HMAC-SHA256 under the shared secret over
 (`signPushRequest` in `@polaris/protocol/relay`). The service refuses timestamps more than 60 s
 off and nonces it has seen.
 
+The relay's client offers `X25519MLKEM768` first (rustls on AWS-LC, `prefer-post-quantum`) and
+plain X25519 beside it, so a recorded request, which carries the APNs token, stays closed to a later
+quantum computer wherever the service's edge takes the hybrid group, as Vercel's does. An edge that
+doesn't still connects.
+
 **What it sees.** The relay sees the APNs token, the environment, the payload's size and when
 wakes happen, and which host asked for which device. It cannot read the payload; it logs only
 each wake's outcome and duration (`relay.wake`), never the token, payload or addresses. The push
@@ -234,7 +239,8 @@ device for the same token makes another activity, so a host can't add to or evic
 slices. It sends that to the push service as `{token, environment, live: {event,
 timestamp, state, alert}}`:
 
-- routine updates at most once every 5 s per token (APNs priority 5);
+- routine updates at most once every 5 s per token (APNs priority 5), and within each host's
+  update budget (below);
 - a slice with `alert` (a new Needs You) at once, with the alert, spending the host's wake budget;
   over it, the slice goes as routine;
 - past six hosts, the alerting host's slice is kept first, then those with `active` (work or
@@ -243,6 +249,20 @@ timestamp, state, alert}}`:
   socket has been gone `POLARIS_RELAY_LIVE_HOST_GONE_MS` (a sleeping host stops saying "working");
 - APNs' `unregistered` ends the activity: every host with a slice in it hears
   `live-gone {token, outcome: "unregistered"}`.
+
+**Update budget.** The 5 s interval is per activity, and a host can always make a new one: by
+leaving and rejoining, or with a ticket for another token. So each routine update also spends one
+from the budget of a host that changed the activity since its last push:
+`POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE` (120), with a burst of `POLARIS_RELAY_LIVE_UPDATE_BURST`
+(30), per host relay address, so a reconnect doesn't refill it. 120 a minute is ten devices
+updating every 5 s without a pause. It is apart from the wake budget, so a busy activity never
+costs a host its notifications; alerts spend wakes, not this.
+
+A host over its budget hears nothing: its slice is kept, and the update goes with whatever is
+newest once a token is back (half a second at the default rate). Nothing is lost, so there is
+nothing for a Daemon to do, and `live-gone` keeps its one meaning, that the token is no use. In an
+activity with several hosts, any of those that changed it can pay, so one host over budget doesn't
+hold the others back.
 
 A host holds slices in at most `POLARIS_RELAY_MAX_PEERS` activities, and the relay in at most
 `POLARIS_RELAY_MAX_LIVE_ACTIVITIES` (10,000). A host that disconnects keeps its slice for
@@ -259,6 +279,7 @@ alerted, never the token or the slices.
 | `POLARIS_RELAY_WAKES_PER_MINUTE`, `POLARIS_RELAY_WAKE_BURST` | Per host relay address: 60 a minute, burst 20 |
 | `POLARIS_RELAY_MAX_WAKES_IN_FLIGHT` | Wakes and Live Activity updates waiting on the service at once: 256 |
 | `POLARIS_RELAY_MAX_LIVE_ACTIVITIES` | Live Activities the relay holds slices for at once: 10000 |
+| `POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE`, `POLARIS_RELAY_LIVE_UPDATE_BURST` | Routine Live Activity updates per host relay address: 120 a minute, burst 30. Each at least 1 |
 | `POLARIS_RELAY_LIVE_HOST_GONE_MS` | How long a disconnected host's Live Activity slices stay: 120000 |
 
 Set both push variables or neither; one without the other stops the relay at start.
@@ -305,6 +326,7 @@ logs the key.
 
 | Limit | Default | Env |
 |---|---|---|
+| Handshake timeout: accept to upgrade, plain requests included | 30 s | `POLARIS_RELAY_HANDSHAKE_TIMEOUT_MS` |
 | Auth timeout | 10 s | `POLARIS_RELAY_AUTH_TIMEOUT_MS` |
 | Idle timeout: no traffic, pongs included; the relay pings in between | 60 s | `POLARIS_RELAY_IDLE_TIMEOUT_SECONDS` |
 | Messages per socket | 500/s, burst 1,000 | `POLARIS_RELAY_MESSAGES_PER_SECOND` |
@@ -312,7 +334,7 @@ logs the key.
 | Largest message | 65,611 B | (wire format) |
 | Linked devices per host | 64 | `POLARIS_RELAY_MAX_PEERS` |
 | Bytes queued to a slow receiver before it is closed | 16 MiB | `POLARIS_RELAY_BACKPRESSURE_LIMIT_BYTES` |
-| Sockets per network address | 32 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` |
+| Sockets per network address, and mid-handshake per address without a trusted proxy | 32 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` |
 | Sockets per gateway key, for sockets that proved it instead of the line above | 1,024 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` |
 | New sockets per network address | 1/s, burst 20 | `POLARIS_RELAY_CONNECTS_PER_SECOND_PER_IP`, `…_CONNECT_BURST_PER_IP` |
 | Sockets in all | 10,000 | `POLARIS_RELAY_MAX_CONNECTIONS` |
@@ -334,9 +356,19 @@ keepalive).
 Refused upgrades get HTTP `429` (too many sockets, or too fast, from one address) or `503`
 (the relay is full).
 
-Sockets that have not upgraded are bounded too. As many may be mid-handshake as may be
-connected (`POLARIS_RELAY_MAX_CONNECTIONS`, at least 64); one more is closed unanswered and
-logged as `relay.refused` with `relay-full`. A connection is closed after 32 plain requests.
+Sockets that have not upgraded are bounded too, before the relay has read a request:
+
+- **In all**: as many may be mid-handshake as may be connected (`POLARIS_RELAY_MAX_CONNECTIONS`,
+  at least 64). One more is closed unanswered and logged as `relay.refused` with `relay-full`.
+- **Per network address**: `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP`, counted apart from that
+  address's open sockets, so one source can't fill the pool and keep everyone else out. One more is
+  closed unanswered and logged with `too-many-connections`. This holds only without a trusted
+  proxy: behind one, every socket comes from the proxy and the client's address isn't known until
+  its request is read, so a share would throttle everyone at once.
+- **In time**: a socket has 30 s (`POLARIS_RELAY_HANDSHAKE_TIMEOUT_MS`) from its accept to its
+  upgrade, then it is closed. The one deadline covers every plain request it makes on the way, so a
+  slow client can't renew its place request by request. A connection is also closed after 32 plain
+  requests.
 
 ## Logging
 
@@ -362,7 +394,8 @@ docker build -f apps/relay/Dockerfile -t polaris-relay .   # from the repository
 docker run -p 8080:8080 polaris-relay
 ```
 
-`rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first build.
+`rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first build. AWS-LC is C and
+assembly, so the build needs a C compiler too (no CMake, and no NASM on Windows).
 `bun run --cwd apps/relay start` builds and runs it too. `PORT=0` binds a free port, reported
 in `relay.start`.
 
@@ -408,7 +441,7 @@ README (`@polaris/relay`).
 | `conn.rs` | One socket's write side: its queue, direct writes, backpressure. |
 | `session.rs` | One socket's read side: frames in, forwards out, control, timers, closing. |
 | `server.rs` | Listening, the worker threads, admission, wakes and Live Activity deliveries. |
-| `limits.rs` | Token buckets, and the gate: sockets per address and per gateway key. |
+| `limits.rs` | Token buckets, push budgets per host, sockets mid-handshake, and the gate: sockets per address and per gateway key. |
 | `live.rs`, `push.rs`, `events.rs`, `config.rs` | Live Activities, the push client, log lines, environment. |
 
 ## Tests
@@ -430,8 +463,8 @@ cargo as well.
   record, and an init of the `/2` size is refused by the Host. The relay's clean `SIGTERM` exit
   is checked here too.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
-  signed, only with the device's ticket for that host and within the rate (across
-  reconnects), and nothing they carry is logged.
+  signed, only with the device's ticket for that host and within the rate (wakes across
+  reconnects, Live Activity updates across tokens), and nothing they carry is logged.
 - `abuse.slow.test.ts`: key proof failures, the auth timeout, malformed messages, size,
   message and byte rates, per-address socket caps, and gateway proofs: a valid one lifts the
   cap, a replayed, wrong-key or bad one doesn't, and each key has its own cap.
@@ -442,9 +475,14 @@ cargo as well.
 `cargo test -p polaris-relay` runs the Rust tests: the units (wire, codec, hub, limits, Live
 Activities), and in `tests/sockets.rs` what a WebSocket client library won't send: fragments,
 frames cut across writes, protocol faults, pipelined HTTP and its bounds, a receiver that
-stops reading, the idle ping and timeout, and shutdown. Property tests use the fixed seed in
+stops reading, the idle ping and timeout, and shutdown. `tests/push_tls.rs` reads the
+ClientHello the push client sends. Property tests use the fixed seed in
 `.cargo/config.toml`; `PBT_SEED` overrides it. CI's `relay` job runs them with `cargo fmt --check`
 and clippy with warnings as errors.
+
+`bun run licenses:check` judges every crate in `Cargo.lock` by `scripts/relay-licenses.json`, and
+fails when the two name different crates: after a dependency change, run
+`bun scripts/relayLicenses.ts audit`, then `bun run licenses`, from the repository root.
 
 ## The load generator
 

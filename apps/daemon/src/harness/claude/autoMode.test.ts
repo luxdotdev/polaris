@@ -3,11 +3,16 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Exit, Result, Scope, Stream } from "effect";
+import { Effect, Exit, Fiber, Result, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
-import { AUTO_CHECK_TTL_MS, autoChecks, validateClaudePermissionMode } from "./autoMode.ts";
+import {
+  AUTO_CHECK_TIMEOUT_MS,
+  AUTO_CHECK_TTL_MS,
+  autoChecks,
+  validateClaudePermissionMode,
+} from "./autoMode.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init, status } from "./fakeClaude.ts";
 
@@ -325,5 +330,75 @@ test("a refusal, or a check without a signed-in account, is asked again", () =>
       yield* signedOut.check(cwd);
       yield* signedOut.check(cwd);
       expect(signedOut.starts()).toBe(2);
+    })
+  ));
+
+/** Preflights whose first `silent` processes never answer; `fakes` holds each process started. */
+const slowPreflight = (silent: number) => {
+  const fakes: Array<FakeClaude> = [];
+
+  const driver = {
+    claudePath: () => "/opt/bin/claude",
+    autoChecks: autoChecks(() => null),
+    query: (params: Parameters<FakeClaude["query"]>[0]) => {
+      const fake = new FakeClaude();
+      fake.modelInfos = [info("sonnet", true)];
+      fakes.push(fake);
+      const q = fake.query(params);
+
+      if (fakes.length <= silent) q.supportedModels = () => new Promise(() => {});
+
+      return q;
+    },
+  };
+
+  return {
+    fakes,
+    check: Effect.result(
+      validateClaudePermissionMode(driver, {
+        cwd: "/work/repo",
+        model: "sonnet",
+        permissionMode: "auto",
+      })
+    ),
+  };
+};
+
+test("a preflight that gets no answer in time is closed and tried once more", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      const claude = slowPreflight(1);
+      const checking = yield* Effect.forkChild(claude.check);
+      yield* TestClock.adjust(AUTO_CHECK_TIMEOUT_MS);
+      expect(Result.isSuccess(yield* Fiber.join(checking))).toBe(true);
+      expect(claude.fakes.map((fake) => fake.closed)).toEqual([true, true]);
+    })
+  ));
+
+test("a preflight that never answers stops after its second try and says it timed out", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      const claude = slowPreflight(Number.POSITIVE_INFINITY);
+      const checking = yield* Effect.forkChild(claude.check);
+      yield* TestClock.adjust(AUTO_CHECK_TIMEOUT_MS);
+      yield* TestClock.adjust(AUTO_CHECK_TIMEOUT_MS);
+      const outcome = yield* Fiber.join(checking);
+
+      expect(Result.isFailure(outcome) && outcome.failure).toMatchObject({
+        timedOut: true,
+        message:
+          "Checking Claude's auto permission mode timed out: Claude Code did not answer within 30 seconds, 2 times. It did not refuse the mode or the model.",
+      });
+      expect(claude.fakes.map((fake) => fake.closed)).toEqual([true, true]);
+    })
+  ));
+
+test("a refusal is not tried again", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      const claude = preflights(() => null);
+      claude.support(false);
+      expect(Result.isFailure(yield* claude.check("/work/repo"))).toBe(true);
+      expect(claude.starts()).toBe(1);
     })
   ));

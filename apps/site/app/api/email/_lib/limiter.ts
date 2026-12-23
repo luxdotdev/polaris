@@ -25,6 +25,8 @@ export interface LimitStore {
    * A store with no room for a new `key` counts `overflow` instead; without one it always makes room.
    */
   increment(key: string, ttlMs: number, overflow?: string): Promise<Count>;
+  /** Takes back one `increment` of `key` with the same `ttlMs`, made without an overflow. */
+  refund(key: string, ttlMs: number): Promise<void>;
   /** Sets `key` for `ttlMs` only if it is absent; true when this call set it, false when full. */
   claim(key: string, ttlMs: number): Promise<boolean>;
   /** Removes `key`, so a claim that sent nothing doesn't hold its cooldown. */
@@ -85,6 +87,11 @@ export function memoryStore(now: () => number = Date.now, capacity = 10_000): Li
 
       return add(unbounded, overflow, ttlMs, true);
     },
+    refund: async (key) => {
+      const entry = live(unbounded, key);
+
+      if (entry) entry.count -= 1;
+    },
     claim: async (key, ttlMs) => {
       if (live(claims, key) || full(claims)) return false;
       claims.set(key, { count: 1, expires: now() + ttlMs });
@@ -138,6 +145,15 @@ export function upstashStore(url: string, token: string, fetcher: Fetcher = fetc
       ]);
 
       return { count: decodeIncrement(reply)[1].result, overflowed: false };
+    },
+    // The SET gives a counter that expired since its increment an expiry, so no key outlives it.
+    refund: async (key, ttlMs) => {
+      decodeIncrement(
+        await transact([
+          ["SET", key, "0", "PX", ttlMs, "NX"],
+          ["DECR", key],
+        ])
+      );
     },
     claim: async (key, ttlMs) =>
       decodeClaim(await transact([["SET", key, "1", "PX", ttlMs, "NX"]]))[0].result === "OK",

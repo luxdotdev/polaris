@@ -611,6 +611,14 @@ module constellations_test {
     .then(watch).then(restartAtWatchLaunch).then(daemonReady).then(recoverWatch).then(launchWatch).then(endWatch("completed"))
     .expect(watchState(view) == "completed" and view.watchExecutions.keys().size() == 1
       and view.watches == 1 and view.watched == Set(1) and retryId(view) == -1 and safety)
+  run lateReplyReceiptJoinsTheRecoveredSteerTest = navigated.then(leadTurnEnd(1)).then(leadTurnEnd(2)).then(messageNavigator)
+    .then(prepareWatchSteer(4, 9, 0)).then(leadReplyInput(1)).then(restart).then(daemonReady)
+    .then(settleWatchSteer("recovered"))
+    .expect(view.unwatched == Set(1) and view.watched == Set(2) and view.retryTurns == Set(1) and retryId(view) == 4 and safety)
+  run lateReplyReceiptOutlivesAnAcceptedSteerTest = navigated.then(leadTurnEnd(1)).then(leadTurnEnd(2)).then(messageNavigator)
+    .then(prepareWatchSteer(4, 9, 0)).then(sendWatchSteer).then(leadReplyInput(1)).then(settleWatchSteer("accepted"))
+    .expect(view.unwatched == Set(1) and view.watched == Set(2) and safety)
+    .then(watch).expect(view.watched == Set(1, 2) and safety)
   run finalWatchContinuesSameTurnWithoutNotifyingTwiceTest = navigated.then(setState("completed"))
     .then(watch).then(launchWatch).then(notifyFinalWatch).then(restartAtWatchLaunch).then(daemonReady)
     .expect(view.watches == 1 and watchState(view) == "interrupted" and view.watchExecutions.get(view.lastWatch).notified and safety)
@@ -666,6 +674,18 @@ module constellations_test {
     .expect(view.watches == 1 and view.navSignal == 1 and safety)
     .then(endWatch("completed")).then(watch).then(launchWatch)
     .expect(view.watches == 2 and view.navSignal == 0 and safety)
+  run anAnsweredQuestionIsNoLongerOwedTest = navigated.then(messageNavigator).then(withdrawQuestion(false, false))
+    .expect(view.navSignal == 0).then(watch).expect(view.watches == 0 and safety)
+    .then(messageNavigator).then(messageNavigator).then(withdrawQuestion(false, false)).then(watch).then(launchWatch)
+    .expect(view.watches == 1 and view.navSignal == 0 and safety)
+  run aQuestionAnsweredDuringASteerIsSettledOnceTest = navigated.then(messageNavigator).then(messageNavigator)
+    .then(prepareWatchSteer(4, 9, 0)).then(withdrawQuestion(false, false)).expect(view.navSignal == 2)
+    .then(withdrawQuestion(true, false)).then(sendWatchSteer).then(settleWatchSteer("accepted"))
+    .expect(view.navSignal == 0 and view.steer.signals == 0 and safety)
+  run aRecoveredSteerForgetsAnAnsweredQuestionTest = navigated.then(messageNavigator).then(prepareWatchSteer(4, 9, 0))
+    .then(restart).then(daemonReady).then(settleWatchSteer("recovered")).expect(view.retrySignals == 1)
+    .then(withdrawQuestion(false, true)).expect(view.navSignal == 0 and retryId(view) == -1)
+    .then(watch).expect(view.watches == 0 and safety)
   run routedQuestionAloneArmsTheWindowTest = asked.expect(view.routed == Set(1) and view.unwatched == Set())
     .then(watch).expect(view.watches == 1 and view.routed == Set() and witnessQuestionWake and safety)
     .then(watch).expect(view.watches == 1 and safety)
@@ -695,7 +715,7 @@ module constellations_test {
     Add({ task: 1, deps: Set(), parent: 0, gate: false }),
     Add({ task: 2, deps: Set(1), parent: 0, gate: false }),
     Add({ task: 3, deps: Set(0), parent: -1, gate: true }),
-    MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto) }),
+    MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto), bar: { severity: 1, atMost: 2 } }),
   ])).then(setState("running")).expect(safety)
   // Round 1 with Task 2's Claim still in review: its Accept completes the Round.
   action roundOne(cap: int, auto: bool): bool = looped(cap, auto)
@@ -742,6 +762,33 @@ module constellations_test {
     .expect(view.loops.get(0).status == "running" and view.loops.get(0).round == 2 and view.loops.get(0).cap == 2
       and not(view.loops.get(0).handed) and taskState(view, 1) == "ready" and safety)
 
+  // Loop 0 exits on a count: neither its Claims nor a command.
+  run countLoopIsTightenedAndNeverLoosenedTest = init.then(plan([
+      Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+      MakeLoop({ task: 0, cap: 1, auto: false, command: false, bar: { severity: 1, atMost: 2 } }),
+    ])).then(setState("running")).then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
+    // The same bar, a higher Severity, or a higher bound beside a lower Severity loosens it.
+    .then(tighten(0, { severity: 1, atMost: 2 })).then(tighten(0, { severity: 0, atMost: 0 }))
+    .then(tighten(0, { severity: 3, atMost: 3 }))
+    .expect(view.loops.get(0).bar == { severity: 1, atMost: 2 } and safety)
+    .then(tighten(0, { severity: 2, atMost: 2 }))
+    .expect(view.loops.get(0).bar == { severity: 2, atMost: 2 } and checkDue(view, 0) and witnessLoopTightened and safety)
+    // A Loop stopped at its cap is tightened and stays stopped.
+    .then(checkLoop(0, false, true)).then(tighten(0, { severity: 2, atMost: 0 }))
+    .expect(view.loops.get(0).status == "capped" and view.loops.get(0).bar.atMost == 0 and safety)
+    .then(raiseCap(0, 2)).then(start(1, 2, 0)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43))
+    .then(checkLoop(0, true, true)).then(tighten(0, { severity: 3, atMost: 0 }))
+    .expect(view.loops.get(0).status == "exited" and view.loops.get(0).bar.severity == 2 and safety)
+
+  run commandLoopIsNotTightenedTest = looped(3, false).then(tighten(0, { severity: 3, atMost: 0 }))
+    .expect(view.loops.get(0).bar == { severity: 1, atMost: 2 } and safety)
+
+  run detectsALoosenedLoopTest = init.then(plan([
+      Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: false, bar: { severity: 1, atMost: 0 } }),
+    ])).then(commit(OWNER, [LoopTightened({ task: 0, round: 1, bar: { severity: 2, atMost: 1 } })]))
+    .expect(not(loopActionsValid) and not(safety))
+
   run endedLoopStartsNoRoundAndReadsAsAPlainParentTest = roundOne(3, false).then(accept(1, 2, 42))
     .then(startCheck(0, 7)).then(checkLoop(0, false, true)).expect(not(accepted(view, 0)) and safety)
     .then(endLoop(0))
@@ -759,7 +806,7 @@ module constellations_test {
 
   run fixTaskBelongsToOneRoundTest = init.then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
     ])).then(setState("running"))
     .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .then(plan([Add({ task: 3, deps: Set(), parent: 0, gate: false })]))
@@ -776,7 +823,7 @@ module constellations_test {
   // Loop 0 over Task 1 alone, its Round 1 complete: a command check is due.
   action dueLoop: bool = init.then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
     ])).then(setState("running"))
     .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
     .expect(checkDue(view, 0) and safety)
@@ -862,33 +909,33 @@ module constellations_test {
     .then(setState("running")).then(start(0, 1, -1))
     .then(plan([
       Add({ task: 1, deps: Set(), parent: -1, gate: false }),
-      MakeLoop({ task: 1, cap: 2, auto: false, command: true }),
+      MakeLoop({ task: 1, cap: 2, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
       Edit({ task: 0, deps: Set(), parent: 1, gate: false, revision: 1 }),
     ]))
     .expect(view.tasks.get(0).parent == -1 and not(view.tasks.get(1).declared) and safety)
     .then(plan([
       Add({ task: 1, deps: Set(), parent: -1, gate: false }),
       Add({ task: 2, deps: Set(), parent: 1, gate: false }),
-      MakeLoop({ task: 1, cap: 2, auto: false, command: true }),
+      MakeLoop({ task: 1, cap: 2, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
     ]))
     .then(plan([Edit({ task: 0, deps: Set(), parent: 1, gate: false, revision: 1 })]))
     .expect(view.tasks.get(0).parent == -1 and isLoop(view, 1) and safety)
 
   run planRefusesEmptyNestedMovedAndClosedLoopsTest = init
-    .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false, command: true })]))
+    .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false, command: true, bar: { severity: 1, atMost: 2 } })]))
     .expect(not(view.tasks.get(0).declared) and safety)
     .then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 2, auto: false, command: true }),
+      MakeLoop({ task: 0, cap: 2, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
     ]))
-    .then(plan([Add({ task: 2, deps: Set(), parent: 1, gate: false }), MakeLoop({ task: 1, cap: 2, auto: false, command: true })]))
+    .then(plan([Add({ task: 2, deps: Set(), parent: 1, gate: false }), MakeLoop({ task: 1, cap: 2, auto: false, command: true, bar: { severity: 1, atMost: 2 } })]))
     .expect(not(view.tasks.get(2).declared) and not(isLoop(view, 1)) and safety)
     .then(setState("running")).then(start(1, 1, -1))
     .then(plan([Add({ task: 2, deps: Set(), parent: -1, gate: false }),
       Edit({ task: 1, deps: Set(), parent: 2, gate: false, revision: 1 })]))
     .expect(view.tasks.get(1).parent == 0 and not(view.tasks.get(2).declared) and safety)
     // Once its Tasks started, the Task is no longer a Loop to declare.
-    .then(plan([MakeLoop({ task: 0, cap: 5, auto: true, command: false })])).expect(view.loops.get(0).cap == 2 and safety)
+    .then(plan([MakeLoop({ task: 0, cap: 5, auto: true, command: false, bar: { severity: 1, atMost: 2 } })])).expect(view.loops.get(0).cap == 2 and safety)
     .then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .then(start(1, 1, 0)).then(claim(1, 1, 43, false, true)).then(accept(1, 2, 43)).then(startCheck(0, 7)).then(checkLoop(0, false, true))
     .expect(view.loops.get(0).status == "capped" and safety)
@@ -1146,7 +1193,7 @@ module constellations_property_test {
   // --- Loops (ADR 0122) ---
   action loopDue = init.then(plan([
       Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-      MakeLoop({ task: 0, cap: 3, auto: false, command: true }),
+      MakeLoop({ task: 0, cap: 3, auto: false, command: true, bar: { severity: 1, atMost: 2 } }),
     ])).then(setState("running"))
     .then(start(1, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
     .expect(checkDue(view, 0) and safety)

@@ -38,6 +38,7 @@ import { commentsOf } from "./comments.ts";
 import { queueOf } from "./queuedTurns.ts";
 import { constellationOf } from "./constellation.ts";
 import { foldLeadTurn, project } from "./model.ts";
+import { dropSettledQuestions } from "./navigatorWatch.ts";
 import { withoutConstellationsOf } from "./removal.ts";
 import { replyText } from "./userTurns.ts";
 import { storeError } from "./errors.ts";
@@ -389,6 +390,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   LoopExited: () => () => Effect.void,
   LoopStopped: () => () => Effect.void,
   LoopCapRaised: () => () => Effect.void,
+  LoopTightened: () => () => Effect.void,
   LoopRecheckRequested: () => () => Effect.void,
   LoopEnded: () => () => Effect.void,
   LoopHandedUp: () => () => Effect.void,
@@ -808,5 +810,6 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
 
     for (const envelope of graphEvents) model = foldGraphRow(model, envelope);
 
-    return { ...model, sequence: cut };
+    // The Sessions loaded with today's pending requests, so replay needs no approval rows.
+    return { ...dropSettledQuestions(model), sequence: cut };
   });

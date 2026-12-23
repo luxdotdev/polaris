@@ -1,3 +1,4 @@
+/** The performance budgets that let the Daemon and the Desktop App capture a CPU Profile (ADR 0142). */
 export type BudgetMetric = "turn-latency" | "workspace-switch" | "frame-budget";
 
 export interface ProfileBudgets {

@@ -133,10 +133,17 @@ const searchMatch = (
       tool.name.toLowerCase() === term || `${server}.${tool.name}`.toLowerCase() === term;
 
   const qualifier = server.toLowerCase();
-  const keywords = terms.filter((word) => word !== qualifier);
+  const prefix = `${qualifier}.`;
+
+  // `polaris.sta` names tools by their start; a bare `polaris` or `polaris.` names none.
+  const names = terms.flatMap((word) =>
+    word.startsWith(prefix) && word !== prefix ? [word.slice(prefix.length)] : []
+  );
+
+  const keywords = terms.filter((word) => word !== qualifier && !word.startsWith(prefix));
 
   return (tool) =>
-    keywords.includes(`${qualifier}.${tool.name.toLowerCase()}`) ||
+    names.some((name) => tool.name.toLowerCase().startsWith(name)) ||
     score(keywords, tool.name, tool.description) > 0;
 };
 

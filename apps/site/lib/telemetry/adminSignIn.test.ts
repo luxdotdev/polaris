@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import type { Fetcher } from "../log";
 import {
   hideFromVisitor,
+  issueSession,
   lapsedSession,
   readSession,
   SESSION_COOKIE,
@@ -364,6 +365,44 @@ test("sign-out clears the browser cookie and revokes all signed sessions across 
   expect(await hideFromVisitor("/telemetry/latency", fresh, env, now, worker.store)).toBe(true);
 });
 
+test("signing out a lapsed session clears its cookie and revokes no one (ENG-1492)", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  const later = now + SESSION_TTL_S * 1000;
+  const deps = browser.instance({ now: () => later });
+
+  const secret = new TextEncoder().encode(env.TELEMETRY_ADMIN_SESSION_SECRET);
+  const generation = (await deps.store?.generation()) ?? "";
+  const live = issueSession(secret, "p_other_admin", generation, later);
+  const member = issueSession(secret, "p_member", generation, now);
+
+  const logout = (cookie: string | undefined, origin = SITE_ORIGIN) =>
+    signOut(
+      new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+        method: "POST",
+        headers: { origin, cookie: `${SESSION_COOKIE}=${cookie}` },
+      }),
+      deps
+    );
+
+  for (const refused of [
+    await logout(lapsed, "https://untrusted.example.test"),
+    await logout(member),
+    await logout("garbage"),
+  ]) {
+    expect(refused.status).toBe(404);
+    expect(refused.headers.getSetCookie()).toEqual([]);
+  }
+
+  const response = await logout(lapsed);
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe("/telemetry/sign-in");
+  expect(response.headers.getSetCookie()[0]).toContain(
+    `${SESSION_COOKIE}=; Path=/telemetry; Max-Age=0`
+  );
+  expect(await readSession(live, env, later, deps.store)).toEqual({ personId: "p_other_admin" });
+});
+
 test("production without Redis fails closed, including on an outage", async () => {
   const browser = setup();
   const unconfigured = { ...env, KV_REST_API_TOKEN: undefined };
@@ -413,7 +452,7 @@ test("addresses in one IPv6 /64 share a source budget", async () => {
 test.each([
   ["IPv6 /48", (i: number) => `2001:db8:1:${i.toString(16)}::1`],
   ["IPv4 /24", (i: number) => `198.51.100.${i}`],
-])("one %s can spend only a share of the deployment-wide start budget", async (_, address) => {
+])("one %s has a start budget of its own", async (_, address) => {
   const { instance } = setup();
   const vercel = { ...env, VERCEL: "1" };
 
@@ -427,12 +466,41 @@ test.each([
   expect((await from("2001:db8:2::1")).status).toBe(303);
 });
 
-test("the deployment-wide start limit is shared across instances and networks", async () => {
-  const { instance } = setup();
+/** One start and callback from its own IPv6 /48, so no source or network budget is shared. */
+async function signInFrom(browser: ReturnType<typeof setup>, network: number, personId: string) {
+  const address = `2001:db8:${network.toString(16)}::1`;
+  const started = await start(address, browser.instance());
 
-  for (let i = 1; i <= 100; i++) {
-    expect((await start(`2001:db8:${i.toString(16)}::1`, instance())).status).toBe(303);
+  if (started.status !== 303) return started;
+
+  const callback = browser.accounts.approve(
+    new URL(started.headers.get("location") ?? ""),
+    personId
+  );
+
+  const request = callbackRequest(callback, valueOf(started, SIGN_IN_COOKIE));
+
+  return finishSignIn(request, address, browser.instance());
+}
+
+test("starts and refused callbacks from many networks can't lock an admin out (ENG-1419)", async () => {
+  const browser = setup();
+
+  for (let i = 1; i <= 201; i++) {
+    expect((await signInFrom(browser, i, "p_member")).status).toBe(404);
   }
 
-  expect((await start("198.51.100.101", instance())).status).toBe(429);
+  expect((await signInFrom(browser, 500, "p_admin")).status).toBe(303);
+});
+
+test("sessions issued to admins share one deployment-wide limit", async () => {
+  const browser = setup();
+
+  for (let i = 1; i <= 200; i++) {
+    expect((await signInFrom(browser, i, "p_admin")).status).toBe(303);
+  }
+
+  const refused = await signInFrom(browser, 500, "p_admin");
+  expect(refused.status).toBe(429);
+  expect(valueOf(refused, SESSION_COOKIE)).toBeUndefined();
 });

@@ -463,6 +463,86 @@ async fn sockets_that_have_not_upgraded_are_bounded_and_one_that_leaves_makes_ro
     assert!(healthz().await.starts_with("HTTP/1.1 200 OK"));
 }
 
+/// Opens `count` sockets that each send half a request head, so the relay holds them.
+async fn half_heads(port: u16, count: usize) -> Vec<TcpStream> {
+    let mut waiting = Vec::new();
+
+    for _ in 0..count {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream.write_all(b"GET /healthz HTTP/1.1\r\n").await.unwrap();
+        waiting.push(stream);
+    }
+
+    waiting
+}
+
+/// The reply to a health check sending `headers`, or nothing when the relay hung up on it.
+async fn health(port: u16, headers: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let request = format!("GET /healthz HTTP/1.1\r\n{headers}Connection: close\r\n\r\n");
+    let mut reply = String::new();
+    // A socket the relay drops may be reset before or after the request is written.
+    let _ = stream.write_all(request.as_bytes()).await;
+    let _ = timeout(WAIT, stream.read_to_string(&mut reply)).await.unwrap();
+
+    reply
+}
+
+#[tokio::test]
+async fn one_address_holds_only_its_share_of_sockets_mid_handshake() {
+    let relay = start(|config| config.gate.max_connections_per_ip = 2);
+    let mut waiting = half_heads(relay.port, 2).await;
+
+    assert_eq!(health(relay.port, "").await, "");
+    let refused: Vec<Value> =
+        relay.log.events().into_iter().filter(|event| event["event"] == "relay.refused").collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0]["reason"], "too-many-connections");
+
+    // One that is answered and closed gives its place back.
+    let mut first = waiting.remove(0);
+    first.write_all(b"Connection: close\r\n\r\n").await.unwrap();
+    let mut reply = String::new();
+    timeout(WAIT, first.read_to_string(&mut reply)).await.unwrap().unwrap();
+    assert!(health(relay.port, "").await.starts_with("HTTP/1.1 200 OK"));
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_its_sockets_mid_handshake_have_no_share_to_fill() {
+    let relay = behind_proxy(true, "x-real-ip");
+    let _waiting = half_heads(relay.port, 5).await;
+
+    assert!(health(relay.port, "X-Real-IP: 203.0.113.9\r\n").await.starts_with("HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn requests_answered_one_after_another_do_not_renew_the_handshake_deadline() {
+    let relay = start(|config| config.handshake_timeout_ms = 500);
+    let mut stream = TcpStream::connect(("127.0.0.1", relay.port)).await.unwrap();
+    let mut answered = 0;
+    let mut reply = [0u8; 1024];
+
+    // A request every 50 ms would be served 32 times if each had a deadline of its own.
+    while stream.write_all(b"GET /healthz HTTP/1.1\r\n\r\n").await.is_ok()
+        && matches!(timeout(WAIT, stream.read(&mut reply)).await.unwrap(), Ok(count) if count > 0)
+    {
+        answered += 1;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    assert!(answered < 32, "answered {answered} requests");
+}
+
+#[tokio::test]
+async fn a_head_that_never_ends_is_dropped_at_the_handshake_deadline() {
+    let relay = start(|config| config.handshake_timeout_ms = 200);
+    let mut waiting = half_heads(relay.port, 1).await;
+    let mut reply = String::new();
+    timeout(WAIT, waiting[0].read_to_string(&mut reply)).await.unwrap().unwrap();
+
+    assert_eq!(reply, "");
+}
+
 /// Upgrades a socket sending `headers` (each line ending `\r\n`); the socket and the reply's
 /// status line.
 async fn upgrade_from(port: u16, headers: &str) -> (TcpStream, String) {

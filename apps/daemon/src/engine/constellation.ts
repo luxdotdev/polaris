@@ -1,6 +1,7 @@
 import { expireOnSettlement } from "../constellation/heldMessages.ts";
 import { stopLeadGates } from "../constellation/handover/gates.ts";
 import {
+  type Attempt,
   Constellation,
   ConstellationCommand,
   ConstellationEvent,
@@ -11,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { createMachine, isUnhandled, transition, types } from "xstate";
+import { boundAgentText } from "../constellation/agentText.ts";
 import { claim, currentAttempt, dispatch, review } from "../constellation/attempts.ts";
 import { blockAttempt } from "../constellation/blocked.ts";
 import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
@@ -27,7 +29,7 @@ import {
 } from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { finalAccepted } from "../constellation/final.ts";
-import { plan, taskRef, validateProposedIds } from "../constellation/plan.ts";
+import { plan, taskRef, validateProposedIds, validateQuestionId } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
@@ -36,7 +38,7 @@ import {
   questionKey,
   type ConstellationRecord,
 } from "../store/constellation.ts";
-import type { ConstellationContext } from "./constellation.inputs.ts";
+import type { ConstellationContext, GraphCommand } from "./constellation.inputs.ts";
 import { confinedLeadRefusal, leadAsPairRefusal } from "../constellation/sweeps/leadConfinement.ts";
 
 export const constellationMachine = createMachine({
@@ -182,6 +184,20 @@ const propose = (
   d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
 };
 
+const askAsWorker = (d: GraphDecision, command: GraphCommand<"WorkerAsk">, attempt: Attempt) => {
+  const question = withQuestionId(d.record, attempt.id, command.question);
+
+  if (!validateQuestionId(d, question.id)) return;
+
+  if (d.record.questions.has(questionKey(attempt.id, question.id)))
+    d.reject(
+      "E-QUESTION-EXISTS",
+      `Question ${question.id} already exists`,
+      "Ask without an id; Polaris gives it the next free one."
+    );
+  else ask(d, attempt.id, question);
+};
+
 const worker = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { attemptId: string }>
@@ -218,15 +234,7 @@ const worker = (
   if (Predicate.isTagged(command, "WorkerBlock")) {
     blockAttempt(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerAsk")) {
-    const question = withQuestionId(d.record, attempt.id, command.question);
-
-    if (d.record.questions.has(questionKey(attempt.id, question.id)))
-      d.reject(
-        "E-QUESTION-EXISTS",
-        `Question ${question.id} already exists`,
-        "Ask without an id; Polaris gives it the next free one."
-      );
-    else ask(d, attempt.id, question);
+    askAsWorker(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {
@@ -506,6 +514,7 @@ export const decideConstellation = (
     );
 
   confineLead(d, record, command);
+  boundAgentText(d, command);
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
 

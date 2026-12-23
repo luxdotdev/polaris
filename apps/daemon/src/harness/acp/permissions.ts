@@ -5,6 +5,15 @@
  */
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
 import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
+import {
+  type AgyGatewayCall,
+  agyGatewayCalls,
+  agyPreApproved,
+  agyPreApprovedTarget,
+  isAgyMcpCall,
+  mayBeAgyGateway,
+} from "./agyMcp.ts";
 import { browserPermission } from "./browserCall.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import * as P from "./protocol.ts";
@@ -47,6 +56,58 @@ export interface ApprovalText {
   readonly detail: string | null;
 }
 
+/** The least each batched call shows, however many there are. */
+const MIN_CALL_DETAIL = 200;
+
+const cut = (raw: string, limit: number) => (raw.length > limit ? `${raw.slice(0, limit)}…` : raw);
+
+const inputDetail = (input: P.ToolCallFields["rawInput"]) =>
+  input === undefined || input === null ? null : cut(JSON.stringify(input) ?? "", MAX_DETAIL);
+
+/** The longest cut that fits every input in `total`: what the short ones leave goes to the rest. */
+const fairShare = (lengths: ReadonlyArray<number>, total: number) => {
+  let left = total;
+  let waiting = lengths.length;
+
+  for (const length of [...lengths].sort((a, b) => a - b)) {
+    if (length * waiting > left) return Math.floor(left / waiting);
+    left -= length;
+    waiting -= 1;
+  }
+
+  return total;
+};
+
+/** Each call's own input, so a padded one can't push the others out of the approval (V-510). */
+const batchDetail = (calls: ReadonlyArray<AgyGatewayCall>) => {
+  const whole = JSON.stringify(calls.map(({ name, input }) => ({ tool: name, arguments: input })));
+
+  if (whole.length <= MAX_DETAIL) return { detail: whole, cutTools: new Set<string>() };
+
+  const inputs = calls.map(({ name, input }) => ({ name, raw: JSON.stringify(input) }));
+
+  const share = Math.max(
+    MIN_CALL_DETAIL,
+    fairShare(
+      inputs.map(({ raw }) => raw.length),
+      MAX_DETAIL
+    )
+  );
+
+  const isCut = ({ raw }: { readonly raw: string }) => raw.length > share;
+
+  const lines = inputs.map((call) =>
+    isCut(call)
+      ? `${call.name} (${call.raw.length - share} more characters not shown): ${cut(call.raw, share)}`
+      : `${call.name}: ${call.raw}`
+  );
+
+  return {
+    detail: lines.join("\n"),
+    cutTools: new Set(inputs.flatMap((call) => (isCut(call) ? [call.name] : []))),
+  };
+};
+
 export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   const title = toolCall.title || toolCall.name || "Use a tool";
   const paths = (toolCall.content ?? []).flatMap((c) => (c.type === "diff" ? [c.path] : []));
@@ -58,10 +119,7 @@ export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   if (paths.length > 0 || locations.length > 0)
     return { title, detail: [...new Set([...paths, ...locations])].join("\n") };
 
-  if (toolCall.rawInput === undefined || toolCall.rawInput === null) return { title, detail: null };
-  const raw = JSON.stringify(toolCall.rawInput) ?? "";
-
-  return { title, detail: raw.length > MAX_DETAIL ? `${raw.slice(0, MAX_DETAIL)}…` : raw };
+  return { title, detail: inputDetail(toolCall.rawInput) };
 };
 
 const selected = (option: P.PermissionOption | undefined): P.PermissionResponse =>
@@ -135,6 +193,53 @@ export const permissionDeclined = (
       (option.kind === "reject_once" || option.kind === "reject_always")
   );
 
+interface GatewayRequest {
+  readonly gateway: boolean;
+  /** The inner tools it needs approval for; null when they can't be told, so nothing is remembered. */
+  readonly tools: ReadonlyArray<{ readonly name: string }> | null;
+  /** Tools whose input the approval cut in a batch: an Allow for them is never remembered. */
+  readonly cutTools?: ReadonlySet<string>;
+  /** What the approval shows instead of the wrapper. */
+  readonly shown: ApprovalText | null;
+}
+
+/** agy's gateway runs several Polaris tools under one request, so each is named and remembered. */
+const agyGatewayRequest = (
+  toolCall: P.ToolCallFields,
+  injected: ReadonlySet<string>
+): GatewayRequest => {
+  if (!injected.has(GATEWAY_NAME) || !mayBeAgyGateway(toolCall))
+    return { gateway: false, tools: null, shown: null };
+  const calls = agyGatewayCalls(toolCall);
+
+  if (calls === null) return { gateway: true, tools: null, shown: null };
+
+  const title = [...new Set(calls.map((call) => call.name))].join(", ");
+  const tools = calls.filter((call) => !agyPreApprovedTarget(call.target));
+
+  if (calls.length === 1)
+    return { gateway: true, tools, shown: { title, detail: inputDetail(calls[0].input) } };
+  const { detail, cutTools } = batchDetail(calls);
+
+  return { gateway: true, tools, cutTools, shown: { title, detail } };
+};
+
+const gatewayRequest = (
+  harness: AcpHarness,
+  toolCall: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  injected: ReadonlySet<string>
+): GatewayRequest => {
+  if (harness.kind === "antigravity") return agyGatewayRequest(toolCall, injected);
+  const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
+
+  return {
+    gateway,
+    tools: identity === null ? null : [identity],
+    shown: identity === null ? null : { title: identity.name, detail: inputDetail(identity.input) },
+  };
+};
+
 /** Resolve once, from the original request and the same call's announcement, before asking. */
 export const permissionPolicy = (
   harness: AcpHarness,
@@ -145,28 +250,42 @@ export const permissionPolicy = (
   approvals: BrowserApprovals
 ) => {
   const { toolCall, options } = params;
-  const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
+  const request = gatewayRequest(harness, toolCall, announced, injected);
+  const { gateway, tools, cutTools, shown } = request;
+
+  // agy says an MCP call is a command, which auto would let through (ENG-1378).
+  const kind = harness.kind === "antigravity" && isAgyMcpCall(toolCall) ? "other" : toolCall.kind;
+
+  const preApproved = () =>
+    harness.kind === "antigravity"
+      ? agyPreApproved(toolCall, injected)
+      : harness.preApproved?.(toolCall, injected, announced) === true;
+
+  const remembered = () =>
+    tools !== null && tools.length > 0 && tools.every((tool) => approvals.has(tool));
 
   const automatic = gateway
-    ? mode === "full-access" || approvals.has(identity)
-    : autoAllowed(mode, toolCall.kind) ||
-      harness.preApproved?.(toolCall, injected, announced) === true;
+    ? mode === "full-access" || remembered() || (harness.kind === "antigravity" && preApproved())
+    : autoAllowed(mode, kind) || preApproved();
+
+  /** Records a remembered Allow for each inner tool; the Harness itself is only told once. */
+  const once = (decision: ApprovalDecision) => {
+    const known = allowOnce(options) === null ? null : tools;
+
+    for (const tool of known ?? [])
+      if (cutTools?.has(tool.name) !== true) approvals.once(tool, decision);
+
+    return approvals.once(null, decision);
+  };
 
   return {
     once: automatic ? allowOnce(options) : null,
-    describe: () =>
-      describe(
-        identity === null
-          ? toolCall
-          : { ...toolCall, title: identity.name, rawInput: identity.input }
-      ),
+    describe: () => ({
+      kind: approvalKind(kind),
+      // An inner tool's whole input: a `command` in it isn't the shell command `describe` shows.
+      ...(shown ?? describe(toolCall)),
+    }),
     resolve: (decision: ApprovalDecision) =>
-      permissionResponse(
-        options,
-        gateway
-          ? approvals.once(allowOnce(options) === null ? null : identity, decision)
-          : decision,
-        gateway
-      ),
+      permissionResponse(options, gateway ? once(decision) : decision, gateway),
   };
 };

@@ -1,8 +1,10 @@
 /** What the Navigator is owed, folded from graph and Lead Session events (ADR 0124). */
 import {
   type ConstellationEvent,
+  type ConstellationId,
   type DomainEvent,
   MessageTarget,
+  type RequestId,
   type SessionId,
   type TurnId,
 } from "@polaris/protocol";
@@ -12,6 +14,8 @@ import {
   isWatchNews,
   leadTurnContent,
 } from "../constellation/delivery/watchContent.ts";
+import type { ConstellationRecord } from "./constellation.ts";
+import type { ReadModel } from "./model.ts";
 
 type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
 
@@ -74,6 +78,7 @@ interface PendingLeadTurn extends LeadTurnEnd {
 }
 
 interface LeadProseCandidate extends LeadTurnEnd {
+  readonly sessionId: SessionId;
   readonly previewless: boolean;
   readonly ifReadable: "ceiling" | "rider" | null;
 }
@@ -100,10 +105,18 @@ export interface NavigatorSignal {
     | "Navigator re-ask";
   readonly at: string;
   readonly text?: string;
+  /** The Lead Session that wrote `text`; absent on the Daemon's own words. */
+  readonly from?: SessionId;
+  /** The Harness question `text` relays: the signal lasts only while it is pending. */
+  readonly requestId?: RequestId;
   readonly immediate?: boolean;
 }
 
-const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null => {
+const signalOf = (
+  event: ConstellationEvent,
+  at: string,
+  lead: SessionId
+): NavigatorSignal | null => {
   if (
     Predicate.isTagged(event, "LeadChanged") ||
     Predicate.isTagged(event, "LeadHandoverRequested")
@@ -119,7 +132,13 @@ const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null
     if (event.navigatorReask === true)
       return { cause: "Navigator re-ask", at, text: event.text, immediate: true };
 
-    if (event.by === "lead") return { cause: "Lead message", at, text: event.text };
+    if (event.by === "lead") {
+      const signal = { cause: "Lead message", at, text: event.text, from: lead } as const;
+
+      return event.harnessRequestId === undefined
+        ? signal
+        : { ...signal, requestId: event.harnessRequestId };
+    }
   }
 
   return Predicate.isTagged(event, "QuestionEscalated") ||
@@ -145,7 +164,12 @@ const trackProse = (
   )
     return watch.proseCandidates;
 
-  return new Map(watch.proseCandidates).set(turnId, { ...end, previewless, ifReadable });
+  return new Map(watch.proseCandidates).set(turnId, {
+    ...end,
+    sessionId: turn.sessionId,
+    previewless,
+    ifReadable,
+  });
 };
 
 /** A Turn end is a Session fact, not a Constellation revision. */
@@ -218,6 +242,40 @@ export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): Navigat
   return { ...watch, pending, watched, lateReplies, proseCandidates };
 };
 
+/** Drops the signals of Harness questions no longer pending: answered, or withdrawn. */
+const withoutSettledQuestions = (
+  watch: NavigatorWatch,
+  isPending: (sessionId: SessionId | undefined, requestId: RequestId) => boolean
+): NavigatorWatch => {
+  const signals = new Map(
+    [...watch.signals].filter(
+      ([, { from, requestId }]) => requestId === undefined || isPending(from, requestId)
+    )
+  );
+
+  return signals.size === watch.signals.size ? watch : { ...watch, signals };
+};
+
+/** A Navigator is no longer owed a Lead's Harness question once nothing waits on it (ADR 0124). */
+export const dropSettledQuestions = (model: ReadModel): ReadModel => {
+  let constellations: Map<ConstellationId, ConstellationRecord> | undefined;
+
+  for (const [id, record] of model.constellations) {
+    if (record.watch === null) continue;
+
+    const watch = withoutSettledQuestions(
+      record.watch,
+      (from, requestId) =>
+        from !== undefined && model.sessions.get(from)?.pending.has(requestId) === true
+    );
+
+    if (watch !== record.watch)
+      (constellations ??= new Map(model.constellations)).set(id, { ...record, watch });
+  }
+
+  return constellations === undefined ? model : { ...model, constellations };
+};
+
 export const userQuestionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
@@ -227,16 +285,23 @@ const dropCoveredProse = (watch: NavigatorWatch, pending: ReadonlyMap<TurnId, Pe
   return new Map([...watch.proseCandidates].filter(keep));
 };
 
+/** The same Turn end, though a late input receipt may since have made it a reply. */
+export const sameLeadEnd = (end: LeadTurnEnd, other: LeadTurnEnd | undefined) =>
+  end.endSequence === other?.endSequence;
+
 const coveredTurns = (watch: NavigatorWatch, intent: SteerIntent, recovered: boolean) => {
   const pending = new Map(watch.pending);
   const watched = new Set(watch.watched);
   const replies = new Map<TurnId, PendingLeadTurn>();
 
-  for (const [turnId, ended] of intent.turns) {
-    if (pending.get(turnId) !== ended) continue;
+  for (const [turnId, captured] of intent.turns) {
+    const ended = pending.get(turnId);
+
+    if (ended === undefined || !sameLeadEnd(captured, ended)) continue;
 
     if (recovered && ended.reply) replies.set(turnId, ended);
-    else {
+    // An accepted steer did not present this end as a reply, so it stays owed as one.
+    else if (ended.reply === captured.reply) {
       pending.delete(turnId);
       watched.add(turnId);
     }
@@ -478,6 +543,8 @@ const foldActiveWatch = (
 
   if (Predicate.isTagged(event, "OperatorMessageSent") && event.detectedQuestion !== undefined) {
     const proseCandidates = new Map(watch.proseCandidates);
+    // A handover since that Turn ended leaves its text the former Lead's.
+    const from = proseCandidates.get(event.detectedQuestion.turnId)?.sessionId ?? lead;
     proseCandidates.delete(event.detectedQuestion.turnId);
 
     return {
@@ -488,6 +555,7 @@ const foldActiveWatch = (
         cause: "apparent user question",
         at,
         text: event.text,
+        from,
         immediate: true,
       }),
     };
@@ -500,7 +568,7 @@ const foldActiveWatch = (
   )
     return { ...watch, inFlightInputs: new Set([...watch.inFlightInputs, event.id]) };
 
-  const signal = signalOf(event, at);
+  const signal = signalOf(event, at, lead);
 
   return signal === null
     ? watch

@@ -48,11 +48,28 @@ const validateWaitCycles = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
 /** A Task id as a refusal shows it: bare when valid, quoted when a proposal or legacy record carries any other text. */
 export const taskRef = (id: string) => (taskIdPattern.test(id) ? id : frameInline(id));
 
-/** A question id names the question in refusals and answers, so it follows the Task id rule. */
-export const questionIdPattern = taskIdPattern;
+const MAX_QUESTION_ID = 128;
+
+/** A question id names the question in refusals, answers and receipts: the Task id rule, kept short. */
+const validQuestionId = (id: string) => id.length <= MAX_QUESTION_ID && taskIdPattern.test(id);
+
+const clipId = (id: string) =>
+  id.length <= MAX_QUESTION_ID ? id : `${id.slice(0, MAX_QUESTION_ID)}…`;
 
 /** A question id as a refusal shows it: bare when valid, quoted when a legacy record holds other text. */
-export const questionRef = (id: string) => (questionIdPattern.test(id) ? id : frameInline(id));
+export const questionRef = (id: string) => (validQuestionId(id) ? id : frameInline(clipId(id)));
+
+/** Refuses a question id a worker chose that breaks the rule; true when it may be used. */
+export const validateQuestionId = (d: GraphDecision, id: string) => {
+  if (validQuestionId(id)) return true;
+  d.reject(
+    "E-QUESTION-ID",
+    `Question id ${questionRef(id)} may contain only letters, digits, - and _, at most ${MAX_QUESTION_ID} of them`,
+    "Give each question an id such as q1."
+  );
+
+  return false;
+};
 
 /** A new Task id names worktree and branch path components, so dispatch could not use any other (ENG-741). */
 export const validateTaskId = (d: GraphDecision, id: string, fix: string) => {

@@ -356,7 +356,7 @@ describe("a device leaves the Share when its session ends", () => {
     return { inviteId, hostCapability, token, etag: listed.headers.get("etag") ?? "" };
   };
 
-  test("signing out drops the device and its statements, and a waiting Host sees it at the next recheck", async () => {
+  test("signing out drops the device and its statements, and wakes a waiting Host at once (ENG-1747)", async () => {
     const { inviteId, hostCapability, token, etag } = await acceptOnNewSession();
 
     const waiting = devices(inviteId, hostCapability, { "if-none-match": etag }, 30);
@@ -368,7 +368,7 @@ describe("a device leaves the Share when its session ends", () => {
     });
 
     expect(signedOut.status).toBe(200);
-    accounts.polls.recheck();
+    // The poll clock stands still, so only the sign-out itself can wake the Host.
     const after = await waiting;
     expect(after.status).toBe(200);
     expect(await after.json()).toEqual([]);

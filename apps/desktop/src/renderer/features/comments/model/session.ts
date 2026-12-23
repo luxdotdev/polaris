@@ -48,6 +48,7 @@ export const actorName = (actor: Actor, viewer: ActorViewer): string =>
     RemoteAgent: (a) => a.name,
     // An agent may have made it: never the viewer (comments.ts, commentAuthorName).
     Schedule: () => "a schedule",
+    AgentSession: () => "an agent",
   });
 
 /** The prompt's author slot: a Teammate or the owner by name, an Extension or device as "from …". */
@@ -60,6 +61,7 @@ export const turnAuthorLabel = (actor: Actor, viewer: ActorViewer): string =>
     RemoteAgent: (a) => `from ${a.name}`,
     // An agent may have made the Schedule, so its Turn is never labelled as the viewer's.
     Schedule: () => "a schedule",
+    AgentSession: () => "an agent",
   });
 
 /** The UI's Turn number for a Turn id ("turn 25"), or null for one not loaded. */

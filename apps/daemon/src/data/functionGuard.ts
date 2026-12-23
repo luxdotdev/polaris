@@ -1,6 +1,7 @@
 /** Catalog checks run on the same read-only reservation as the user's statement. */
 import type { TransactionSQL } from "bun";
 import { DataError } from "@polaris/protocol";
+import { Option, Schema } from "effect";
 import {
   attributeNames,
   deniedFunction,
@@ -61,6 +62,20 @@ const refuse = () => {
     code: "E-DATA-READ-ONLY",
     message: "This statement calls a function that can act outside its transaction.",
     fix: "Remove the privileged function and connect with a SELECT-only database user.",
+  });
+};
+
+/** MySQL's "command denied" for a table. */
+const deniedTable = Schema.decodeUnknownOption(Schema.Struct({ errno: Schema.Literal(1142) }));
+
+export const unreadableCatalog = (error: Error): never => {
+  if (Option.isNone(deniedTable(error))) throw error;
+
+  throw new DataError({
+    code: "E-DATA-READ-ONLY",
+    message:
+      "Polaris can't check the functions in this statement: this database user can't read MySQL's lists of loadable functions.",
+    fix: "Ask a database admin to grant this user SELECT on mysql.func and on performance_schema.user_defined_functions, or remove function calls from this statement.",
   });
 };
 
@@ -135,7 +150,7 @@ const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: bo
       fix: "Turn performance_schema on, or remove function calls from this statement.",
     });
 
-  return tx<Array<{ name: string }>>`SELECT f.name FROM (
+  return await tx<Array<{ name: string }>>`SELECT f.name FROM (
       SELECT name FROM mysql.func
       UNION ALL SELECT udf_name FROM performance_schema.user_defined_functions
       UNION ALL SELECT ROUTINE_NAME FROM information_schema.ROUTINES
@@ -144,7 +159,7 @@ const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: bo
     JOIN JSON_TABLE(${JSON.stringify(names)}, '$[*]' COLUMNS (called VARCHAR(255) PATH '$')) c
       ON CONVERT(f.name USING utf8mb3) COLLATE utf8mb3_general_ci
         = CONVERT(c.called USING utf8mb3) COLLATE utf8mb3_general_ci
-    LIMIT 1`;
+    LIMIT 1`.catch(unreadableCatalog);
 };
 
 export async function guardFunctions(

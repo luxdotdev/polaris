@@ -3,8 +3,6 @@
  * probe, Harness capabilities, an old Turn), decide and commit, ack, then fork
  * the command's reactor, serialized per session.
  */
-import { statSync } from "node:fs";
-import { join } from "node:path";
 import {
   Actor,
   type AttemptId,
@@ -45,7 +43,8 @@ import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
 import { admitAttributedText } from "../store/attributedText.ts";
 import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
+import { reservedReceiptNamespace } from "../store/receipts.ts";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
@@ -124,21 +123,9 @@ export type Dispatch = (
   CommandRejected | NotFound | NotGranted
 >;
 
-const probePath = (path: string) => {
-  try {
-    if (!statSync(path).isDirectory()) return { isDirectory: false, isGitRepo: false };
-    let isGitRepo = false;
-
-    try {
-      statSync(join(path, ".git"));
-      isGitRepo = true;
-    } catch {}
-
-    return { isDirectory: true, isGitRepo };
-  } catch {
-    return null;
-  }
-};
+/** What is at `path`; the probe is loaded on first use. */
+const probed = (path: string) =>
+  Effect.promise(async () => (await import("./pathProbe.ts")).probePath(path));
 
 /** Commands that start a Turn: they wait at the session's boundary and need worker admission. */
 const TURN_COMMANDS = [
@@ -151,6 +138,15 @@ const TURN_COMMANDS = [
 ] as const;
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
+
+/** A user's shell command as the log keeps it: a live secret typed into it is redacted (ADR 0089). */
+const recordedCommand = (command: Command): Command => {
+  const live = Predicate.isTagged(command, "RunShellCommand") ? liveRedaction() : null;
+
+  return live === null || !Predicate.isTagged(command, "RunShellCommand")
+    ? command
+    : Command.cases.RunShellCommand.make({ ...command, command: live.text(command.command) });
+};
 
 type PromptControl = Extract<
   Command,
@@ -519,6 +515,9 @@ const make = Effect.gen(function* () {
 
     reset?.onSubmit();
 
+    // The decider records this form; the reactor runs the command as the user typed it.
+    const recorded = recordedCommand(command);
+
     const decideCommand = (model: ReadModel, assigned: AttemptId | null | undefined) => {
       before = model;
       const unadmitted = input.admit?.(model) ?? null;
@@ -541,10 +540,10 @@ const make = Effect.gen(function* () {
           rt.launchingArgvMode.get(argvSession) ??
           rt.live.get(argvSession)?.session.runningPermissionMode?.();
 
-        return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
+        return decide(model, recorded, { ...ctx, argvMode: { running: running ?? null } });
       }
 
-      const decision = decide(model, command, ctx);
+      const decision = decide(model, recorded, ctx);
 
       if (needsStopPreflight(command))
         return decision.pipe(
@@ -643,7 +642,9 @@ const make = Effect.gen(function* () {
           : TurnId.make(`turn_${crypto.randomUUID()}`),
       newWorkspaceId: WorkspaceId.make(`ws_${crypto.randomUUID()}`),
       attachments: yield* resolveAttachments(commandId, command),
-      pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,
+      pathProbe: Predicate.isTagged(command, "RegisterWorkspace")
+        ? yield* probed(command.path)
+        : null,
       canSteer: yield* driverCan(command, "Steer", "steer"),
       canSteerAttachments: yield* driverCan(command, "Steer", "steerAttachments"),
       daybreakCheck: yield* daybreakCheck(command),

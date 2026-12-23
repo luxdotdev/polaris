@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, setSystemTime } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -10,8 +10,11 @@ import {
   GATEWAY_REGISTRATION_SCOPE,
   RemoteAgentTokenClaims,
 } from "@polaris/protocol";
+import { eq, isNotNull, lt } from "drizzle-orm";
 import { Schema } from "effect";
 import { decodeJwt, decodeProtectedHeader } from "jose";
+import { oauthClientAssertion, oauthRefreshToken } from "./db/oauth.ts";
+import { user as userTable } from "./db/schema.ts";
 import { challengeOf } from "./signIn/index.ts";
 import type { FakeGitHubUser } from "./testing/fakeGitHub.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "./testing/harness.ts";
@@ -268,6 +271,101 @@ test("the consent page names the client's real host, the signed-in person and th
   expect(forged.response.status).toBe(403);
 });
 
+test("the consent page shows nothing of a request that was changed or has expired", async () => {
+  const browser = browserFor(grace);
+  const landed = new URL((await browser.follow(claudeAuthorization(verifier()))).url);
+  expect(landed.pathname).toBe("/oauth/consent");
+
+  const changed = (change: (query: URLSearchParams) => void) => {
+    const url = new URL(landed);
+    change(url.searchParams);
+
+    return url.toString();
+  };
+
+  const links = [
+    changed((query) => query.set("scope", REMOTE_AGENT_SCOPE)),
+    changed((query) => query.set("resource", OTHER_GATEWAY)),
+    changed((query) => query.append("resource", OTHER_GATEWAY)),
+    changed((query) => query.delete("sig")),
+  ];
+
+  for (const link of links) {
+    const { response } = await browser.follow(link);
+    const page = await response.text();
+    expect(response.status).toBe(400);
+    expect(page).toContain("Connect again from the agent.");
+    expect(page).not.toContain("Claude");
+  }
+
+  // The unchanged link still works until its own expiry passes.
+  expect((await browser.follow(landed.toString())).response.status).toBe(200);
+  setSystemTime(new Date((Number(landed.searchParams.get("exp")) + 1) * 1000));
+
+  try {
+    expect((await browser.follow(landed.toString())).response.status).toBe(400);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a sign-in link whose signed request was changed says to start again", async () => {
+  const signedOut = personBrowser(accounts.origin, accounts.github.url);
+
+  const authorize = await fetch(claudeAuthorization(verifier()), {
+    redirect: "manual",
+    headers: { accept: "text/html" },
+  });
+
+  const link = new URL(authorize.headers.get("location") ?? "", accounts.origin);
+  expect(link.pathname).toBe("/oauth/sign-in");
+  link.searchParams.set("scope", REMOTE_AGENT_SCOPE);
+
+  const { response } = await signedOut.follow(link.toString());
+  expect(response.status).toBe(400);
+  expect(await response.text()).toContain("This sign-in link has expired or was changed.");
+});
+
+test("no page a browser can open here may be framed", async () => {
+  const browser = browserFor(grace);
+  const consent = await browser.follow(claudeAuthorization(verifier()));
+  expect(new URL(consent.url).pathname).toBe("/oauth/consent");
+
+  const paths = [
+    "/sign-in",
+    "/sign-in/done",
+    "/sign-in/failed",
+    "/device",
+    "/device?user_code=ABCDEFGH",
+    "/oauth/signed-in",
+    "/oauth/consent",
+    "/remote-agents",
+    "/api/auth/error?error=state_mismatch",
+  ];
+
+  const opened = await Promise.all(
+    paths.map((path) => browser.follow(`${accounts.origin}${path}`))
+  );
+
+  for (const { response, url } of [consent, ...opened]) {
+    const headers = {
+      url,
+      type: response.headers.get("content-type"),
+      frame: response.headers.get("x-frame-options"),
+      framedBy: /frame-ancestors [^;]+/.exec(
+        response.headers.get("content-security-policy") ?? ""
+      )?.[0],
+    };
+
+    expect(headers).toEqual({
+      url,
+      type: "text/html; charset=utf-8",
+      frame: "DENY",
+      framedBy: "frame-ancestors 'none'",
+    });
+  }
+});
+
 test("revoking a Remote Agent stops its refresh, and the list shows it by client name until then", async () => {
   const user: FakeGitHubUser = { ...ada, id: 503, login: "revoker" };
   const tokens = await connectClaude(browserFor(user));
@@ -372,6 +470,44 @@ test("signing out everywhere removes the person's Remote Agents", async () => {
   expect((await refresh(tokens.refresh_token ?? "")).status).toBe(400);
 });
 
+test("signing out removes an agent whose refresh token expired and was swept", async () => {
+  const { db } = accounts;
+  const user: FakeGitHubUser = { ...ada, id: 511, login: "idler" };
+  const browser = browserFor(user);
+  const tokens = await connectClaude(browser);
+  await refresh(tokens.refresh_token ?? "");
+
+  const mine = eq(
+    oauthRefreshToken.userId,
+    db.select({ id: userTable.id }).from(userTable).where(eq(userTable.login, "idler"))
+  );
+
+  // The agent then sits idle for its refresh token's 30 days.
+  await db
+    .update(oauthRefreshToken)
+    .set({ expiresAt: hoursFromNow(-2) })
+    .where(mine);
+  await connectClaude(browserFor({ ...grace, id: 512, login: "passer-by" }));
+  // Of the spent token's row and its successor's, the sweep leaves the one sign-out needs.
+  expect(await db.$count(oauthRefreshToken, mine)).toBe(1);
+
+  const out = await fetch(`${accounts.origin}/api/auth/sign-out`, {
+    method: "POST",
+    headers: {
+      cookie: browser.jar.header(),
+      origin: accounts.origin,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+
+  expect(out.status).toBe(200);
+  expect(await db.$count(oauthRefreshToken, mine)).toBe(0);
+  expect((await connectClaude(browserFor(user))).consentPage).toContain(
+    "Connect Claude to Polaris?"
+  );
+});
+
 test("a registration token is for one configured gateway, and no gateway admits it", async () => {
   const session = await signedInToken({ ...grace, id: 508, login: "registrar" });
 
@@ -414,4 +550,46 @@ test("a statement is never accepted as a gateway token", async () => {
   );
 
   expect(await gatewayStatus(jwt)).toBe(401);
+});
+
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+
+test("issuing a token clears long-expired rows a batch at a time and keeps every row still in use", async () => {
+  const { db } = accounts;
+  const first = await connectClaude(browserFor({ ...ada, id: 510, login: "sweeper" }));
+
+  const seed = (prefix: string, count: number, hours: number) =>
+    db.insert(oauthClientAssertion).values(
+      Array.from({ length: count }, (_, n) => ({
+        id: `${prefix}-${n}`,
+        expiresAt: hoursFromNow(hours),
+      }))
+    );
+
+  await seed("old", 150, -2);
+  await seed("just-expired", 1, -0.5);
+  await seed("live", 1, 1);
+
+  const second = await readJson(await refresh(first.refresh_token ?? ""), TokenResponse);
+  expect(await db.$count(oauthClientAssertion)).toBe(52);
+
+  // The spent token's row, once its own 30 days are over, goes; its successor doesn't.
+  await db
+    .update(oauthRefreshToken)
+    .set({ expiresAt: hoursFromNow(-2) })
+    .where(isNotNull(oauthRefreshToken.rotatedAt));
+  const third = await readJson(await refresh(second.refresh_token ?? ""), TokenResponse);
+
+  const left = await db.select({ id: oauthClientAssertion.id }).from(oauthClientAssertion);
+  expect(left.map((row) => row.id).toSorted()).toEqual(["just-expired-0", "live-0"]);
+  const expired = lt(oauthRefreshToken.expiresAt, new Date());
+  expect(await db.$count(oauthRefreshToken, expired)).toBe(0);
+
+  // An unexpired spent token still gives its thief away: replaying it ends the whole family.
+  await db
+    .update(oauthRefreshToken)
+    .set({ rotationReplayExpiresAt: hoursFromNow(-1) })
+    .where(isNotNull(oauthRefreshToken.rotatedAt));
+  expect((await refresh(second.refresh_token ?? "")).status).toBe(400);
+  expect((await refresh(third.refresh_token ?? "")).status).toBe(400);
 });

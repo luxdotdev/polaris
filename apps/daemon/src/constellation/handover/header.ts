@@ -10,6 +10,7 @@ import {
   allowsSources,
   attemptSource,
   claimMetadata,
+  constellationName,
   withheldQuestion,
   sourcedText,
   workerText,
@@ -56,7 +57,7 @@ export const handoverHeader = (
   const source = (id: AttemptId) => attemptSource(graph.attempts, id);
 
   return [
-    `Polaris handover · ${graph.name} · revision ${graph.revision}`,
+    `Polaris handover · ${constellationName(record, allow)} · revision ${graph.revision}`,
     `You are the new Lead (${to}), replacing ${graph.leadSessionId}. Existing workers continue their Attempts.`,
     statusOutline(record, sessions, undefined, { workerText: allow }),
     ...gateLines(record, allow),

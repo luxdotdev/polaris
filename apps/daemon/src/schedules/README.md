@@ -54,7 +54,8 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   admission, the Turn and `ScheduleHandedOff` commit together. The pending record keeps the exact
   message, placement, session and Turn ids. Fired, Failed and Skipped settle only their firing id.
 - The Daemon never re-sends an admitted firing on boot (ADR 0004). A confirmed send, Harness
-  start for that Turn, or completed Turn is Fired. A terminal start failure or queue cancellation
+  start for that Turn (not Codex's, which may be a Turn typed in its TUI), or completed Turn is Fired.
+  A Turn that ends while its send's receipt is being written waits for it (`confirmingDelivery`). A terminal start failure or queue cancellation
   is a failed start; opening alone is not delivery. Without evidence the outcome is `interrupted`
   and the failure count is unchanged. Only occurrences not yet admitted get missed-time grace.
 - Three consecutive failed or refused firings pause an active Schedule (`failures`). A one-off is
@@ -72,7 +73,12 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   run now are the maker's chain's or the user's (`FOREIGN_CHAIN_REFUSAL`). An own-session
   Schedule is its session's: the rest of the chain may only pause or cancel it
   (`OTHER_SESSION_REFUSAL`), and no change points a Schedule into another session. A Schedule the user
-  paused is resumed or run only by the user, and paused Schedules count against the agent limit.
+  paused (or paused again after an agent or a failure did) is resumed or run only by the user, checked
+  again inside the commit (`refusedAtCommit`). While it stays paused, an agent's cancel of
+  it, any create in its maker's Starter chain, and any change there that gives another Schedule a
+  different message, rule, zone or target, or reopens a done one, asks the user even with the
+  `schedule` Grant remembered (`SessionAction.ask`), and asks again when the pause is newer than the answer
+  (`userPaused`, read again inside the commit; V-508). Paused Schedules count against the agent limit.
   A firing's sessions carry the maker's chain (`Starter.Schedule.chain`) and share one running
   budget per chain. `withheld.ts` refuses a pair of running paired Sweeps and an Inspector.
 - One Schedule the pass can't evaluate is paused `invalid` (`live.ts`); a pass that fails anyway

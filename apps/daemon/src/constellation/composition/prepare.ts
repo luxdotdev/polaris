@@ -97,7 +97,9 @@ const validateWorkerHarness = Effect.fnUntraced(function* (
         finding(
           "E-HARNESS-PERMISSIONS",
           error.message,
-          "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
+          error.timedOut === true
+            ? "Retry the same dispatch. This host may be under heavy load: if it times out again, wait for running work to finish first."
+            : "Pick a permission mode and model this harness supports for the lead, or another harness, then retry dispatch."
         ),
       ])
     )

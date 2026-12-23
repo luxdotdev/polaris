@@ -317,6 +317,11 @@ describe("polarisToolView", () => {
       "Raised the cap of L1 to 6 rounds",
       "the next round starts",
     ],
+    [
+      '{"task":"L1","action":{"_tag":"Tighten","until":{"_tag":"Count","of":{"_tag":"OpenVulnerabilities","severity":"medium"},"atMost":0}}}',
+      "Tightened L1 to no open vulnerability ≥ Medium",
+      "the next check reads it",
+    ],
     ['{"task":"L1","action":{"_tag":"Recheck"}}', "Rechecked L1", null],
     [
       '{"task":"L1","action":{"_tag":"HandUp","reason":"Raise or end?"}}',

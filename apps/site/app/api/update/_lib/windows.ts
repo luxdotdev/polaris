@@ -5,6 +5,7 @@ import { errorInfo, withWideEvent, type WideEvent } from "../../../../lib/log";
 import {
   latestRelease,
   releaseAssetNamed,
+  releaseAssetSha256,
   releasesPage,
   requestChannel,
   invalidChannel,
@@ -19,6 +20,9 @@ import { requestFields } from "./telemetry.ts";
 const headers = { "Cache-Control": "no-store" };
 
 const unavailable = releaseUnavailable;
+
+/** The package's SHA-256, beside the body: Squirrel's RELEASES line has room for a SHA-1 only. */
+const SHA256_HEADER = "X-Polaris-SHA256";
 
 /** Preserve Squirrel's hash and byte length; only a validated full-package URL reaches the Client. */
 export const windowsReleases = (
@@ -96,9 +100,19 @@ export const createWindowsRoutes = (deps: Dependencies) => ({
           const body = windowsReleases(release, arch, await response.text());
           event.update = "available";
 
-          return new Response(body, {
-            headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+          const sha256 = releaseAssetSha256(
+            release,
+            windowsAssetName(release.version.text, arch, "nupkg")
+          );
+
+          const answer = new Headers({
+            ...headers,
+            "Content-Type": "text/plain; charset=utf-8",
           });
+
+          if (sha256 !== null) answer.set(SHA256_HEADER, sha256);
+
+          return new Response(body, { headers: answer });
         } catch (error) {
           event.failure = "release_unavailable";
           event.error = errorInfo(error);

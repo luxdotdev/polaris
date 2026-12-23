@@ -6,6 +6,7 @@ import {
   AttemptId,
   CheckReceipt,
   Claim,
+  CountSource,
   ExitCondition,
   LoopAction,
   LoopReading,
@@ -37,6 +38,7 @@ import {
   referenceRoundComplete,
   referenceRoundIds,
   referenceRun,
+  referenceTighter,
 } from "./constellation.loopReference.testing.ts";
 import {
   emptyReference,
@@ -44,6 +46,7 @@ import {
   latest,
   observeFold,
   observeReference,
+  type RefBar,
   type Reference,
   type RefLoop,
 } from "./constellation.reference.testing.ts";
@@ -63,7 +66,7 @@ const TASKS = [C1, C2, F] as const;
 
 const COMMAND = "bun run lint";
 
-type Kind = "command" | "checks";
+type Kind = "command" | "checks" | "count";
 
 type Decision = ReturnType<typeof decideConstellation>;
 
@@ -230,14 +233,27 @@ const check = (
   const ran = reading !== "unrun";
   const recorded = loop.runs.get(loop.round)?.id ?? null;
 
-  const read = LoopReading.cases.Command.make({
-    command: COMMAND,
-    exitCode: EXIT[reading],
-    summary: reading,
-  });
+  const atMost = loop.bar?.atMost ?? 0;
+
+  const read =
+    kind === "count"
+      ? LoopReading.cases.Count.make({
+          count: ran ? atMost + (reading === "met" ? 0 : 1) : null,
+          breakdown: [],
+          summary: null,
+        })
+      : LoopReading.cases.Command.make({
+          command: COMMAND,
+          exitCode: EXIT[reading],
+          summary: reading,
+        });
 
   // A command that ran is read by the run recorded for the Round, of the Round as it stands.
-  const fenced = skew === undefined && (!ran || referenceRun(ref, loop) !== null);
+  // A count has no run and no head to match.
+  const fenced =
+    kind === "count"
+      ? skew === undefined || skew === "head"
+      : skew === undefined && (!ran || referenceRun(ref, loop) !== null);
 
   return {
     decide: (record) =>
@@ -255,7 +271,7 @@ const check = (
       ),
     // The journal never reads a checks Loop: the fold does, with the Accept.
     expected:
-      kind === "command" && due(ref, loop) && fenced
+      kind !== "checks" && due(ref, loop) && fenced
         ? after(loop, reading)
         : { code: "E-LOOP-CHECK" },
   };
@@ -328,6 +344,37 @@ const raiseCap = (loop: RefLoop): Step => {
     loop.status === "capped"
       ? { code: null, status: "running", round: loop.round + 1, heard: "round" }
       : { code: null, status: loop.status, round: loop.round, heard: null }
+  );
+};
+
+const count = ({ severity, atMost }: RefBar) =>
+  ExitCondition.cases.Count.make({
+    of: CountSource.cases.OpenVulnerabilities.make({ severity }),
+    atMost,
+  });
+
+/** The first and only tightening op; its bar comes from the step's index. */
+const TIGHTEN = 28;
+
+const BARS: ReadonlyArray<RefBar> = [
+  { severity: "high", atMost: 1 },
+  { severity: "medium", atMost: 3 },
+  { severity: "medium", atMost: 1 },
+  { severity: "critical", atMost: 0 },
+  { severity: "low", atMost: 0 },
+];
+
+const tighten = (loop: RefLoop, index: number): Step => {
+  const bar = BARS[index % BARS.length]!;
+  const action = LoopAction.cases.Tighten.make({ until: count(bar) });
+
+  if (!OPEN.has(loop.status)) return act(action, closed);
+
+  return act(
+    action,
+    referenceTighter(loop.bar, bar)
+      ? { code: null, status: loop.status, round: loop.round, heard: null }
+      : { code: "E-LOOP-LOOSER" }
   );
 };
 
@@ -459,6 +506,8 @@ const step = (ref: Reference, op: number, index: number, kind: Kind): Step => {
 
   if (op === SETTLE) return settle(ref);
 
+  if (op === TIGHTEN) return tighten(ref.loops.get(L)!, index);
+
   if (op > START) return skewed(ref, kind, index, op);
 
   return op === 17 ? mapFix(ref) : loopAction(ref, op);
@@ -536,6 +585,8 @@ const reached = (record: ConstellationRecord, ref: Reference, seen: Set<string>)
 
   seen.add(loop.status);
 
+  if (loop.bar?.severity === "low") seen.add("tightened");
+
   if (record.promoted.has(G)) seen.add("gate");
 
   if (ref.tasks.get(F)?.round != null) seen.add("fix");
@@ -554,11 +605,14 @@ const writeTrace = (
   );
 };
 
+const UNTIL: Record<Kind, ExitCondition> = {
+  command: ExitCondition.cases.Command.make({ command: COMMAND }),
+  checks: ExitCondition.cases.Checks.make({}),
+  count: count({ severity: "high", atMost: 3 }),
+};
+
 const planned = (kind: Kind, cap: number) => {
-  const until =
-    kind === "command"
-      ? ExitCondition.cases.Command.make({ command: COMMAND })
-      : ExitCondition.cases.Checks.make({});
+  const until = UNTIL[kind];
 
   return decideConstellation(
     undefined,
@@ -616,13 +670,13 @@ const run = (operations: ReadonlyArray<number>, kind: Kind, cap = 2) => {
 
 const RUNS = pbtRuns(100);
 
-test.each(["command", "checks"] as const)(
+test.each(["command", "checks", "count"] as const)(
   "Loop sequences (%s): the real decider and fold agree with independent Round guards and what the Lead hears",
   (kind) => {
     pbtAssert(
       import.meta.path,
       fc.property(
-        fc.array(fc.integer({ min: 0, max: 27 }), { minLength: 30, maxLength: 120 }),
+        fc.array(fc.integer({ min: 0, max: TIGHTEN }), { minLength: 30, maxLength: 120 }),
         (operations) => {
           run(operations, kind);
         }
@@ -699,4 +753,14 @@ test("a check that did not run keeps the run nobody settled, and a recheck waits
 
   expect([...run(kept, "command")].sort()).toEqual(["running", "unchecked"]);
   expect([...run([...kept, RUN, 9], "command")]).toContain("exited");
+});
+
+test("the model tightens a running and a capped count Loop, and refuses a looser bar", () => {
+  // The bar is the step's index: 6 gives Medium 3, 8 Critical 0 (refused), 9 Low 0.
+  const tightened = run([...ROUND, 28, 28, 28, 28, 10, ...ROUND, 9], "count");
+
+  expect([...tightened].sort()).toEqual(["exited", "gate", "round", "running", "tightened"]);
+  const stopped = run([...ROUND, 10, 28, 28, 28], "count", 1);
+
+  expect(["capped", "tightened"].filter((seen) => !stopped.has(seen))).toEqual([]);
 });

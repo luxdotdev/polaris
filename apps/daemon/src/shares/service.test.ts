@@ -597,6 +597,37 @@ test("a Share that expires ends its session, stops admitting its device and logs
   );
 });
 
+test("a Share whose expiry passes while its Host is taking in a new device list still ends its session and unlists its device", async () => {
+  const clock = frozenClock();
+  const server = await issuer(clock.now);
+  const { listed: phone, serve } = withSession();
+
+  await onHost(
+    tempDir("pl-shares-"),
+    server,
+    Effect.gen(function* () {
+      const shares = yield* Shares;
+      const soon = new Date(clock.now() + 150).toISOString();
+      yield* shares.create(invite(server, { expiresAt: soon }), OWNER);
+      const opened = Promise.withResolvers<DeviceSession>();
+
+      // The peers change halfway through the Host's settle: after it looked for expired Shares.
+      const stop = shares.guests.watch(() => {
+        stop();
+        opened.resolve(serve(shares));
+        clock.advance(150);
+      });
+
+      server.list(INVITE, [phone]);
+      const session = yield* Effect.promise(() => opened.promise).pipe(within("the device"));
+      yield* ends(session, "the expired Share's session to end");
+      yield* peersReach(0, "the expired Share's device to be unlisted");
+
+      expect((yield* shares.list(null))[0]?.log.at(-1)?._tag).toBe("Expired");
+    })
+  );
+});
+
 test("a Share is refused for a wrong capability, an unreachable or insecure issuer, a bad expiry and a Worker", async () => {
   const server = await issuer();
 

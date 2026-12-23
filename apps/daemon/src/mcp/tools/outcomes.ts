@@ -12,7 +12,11 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { frameLine } from "../../constellation/delivery/framing.ts";
-import { leadDismissalLines, type ListedDismissal } from "../../constellation/loop/format.ts";
+import {
+  conditionText,
+  leadDismissalLines,
+  type ListedDismissal,
+} from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
@@ -170,6 +174,7 @@ export const looped = (result: ConstellationResult, task: TaskId, action: LoopAc
     Match.valueTags(action, {
       End: () => `Ended Loop ${task}: it starts no more rounds.`,
       RaiseCap: (a) => `Raised Loop ${task}'s cap to ${a.cap} rounds.`,
+      Tighten: (a) => `Tightened Loop ${task}: it now runs ${conditionText(a.until)}.`,
       Recheck: () => `Rechecking Loop ${task}'s exit condition.`,
       HandUp: () => `Handed Loop ${task} to the user.`,
     })

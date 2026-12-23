@@ -358,3 +358,43 @@ test("a departed Navigator's previously authorized graph feed still excludes its
     }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );
 });
+
+test("before Shares are bound, an exposed session joins no graph and hands nothing on; other writes commit", async () => {
+  const file = join(tempDir(), "state.sqlite");
+  const layer = EventStore.layerSqlite(file);
+  const other = SessionId.make("unrelated-navigator");
+  const fork = SessionId.make("fork");
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      yield* commit(store, created(PARENT), created(LEAD), created(other), seedGraph);
+      store.memoryPrivacy.bindShares(Effect.succeed([]));
+      yield* expose(store, PARENT);
+    }).pipe(Effect.provide(layer))
+  );
+
+  // A restarted Daemon loads the fences before `ShareTargetsLive` binds the Shares.
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+
+      const refused = (event: DomainEvent) =>
+        Effect.map(Effect.exit(commit(store, event)), Exit.isFailure);
+
+      expect(yield* refused(attach(PARENT))).toBe(true);
+      expect(yield* refused(created(fork, PARENT))).toBe(true);
+      expect((yield* store.model).sessions.has(fork)).toBe(false);
+
+      yield* commit(store, created(CHILD));
+      yield* commit(store, attach(other));
+      expect((yield* store.model).constellations.get(GRAPH)?.graph.navigatorSessionId).toBe(other);
+
+      store.memoryPrivacy.bindShares(Effect.succeed([]));
+      yield* commit(store, created(fork, PARENT));
+      expect(store.memoryPrivacy.exposed(fork)).toBe(true);
+      yield* commit(store, attach(PARENT));
+      expect((yield* store.model).constellations.get(GRAPH)?.graph.navigatorSessionId).toBe(PARENT);
+    }).pipe(Effect.provide(layer))
+  );
+});

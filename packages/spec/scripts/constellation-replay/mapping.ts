@@ -1,11 +1,16 @@
 import { checkedProse, promoteLateEnds } from "./leadTurns.ts";
+import { OwedSignals } from "./signals.ts";
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
 import type { DomainEvent } from "../../../protocol/src/events.ts";
 import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
-import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
+import {
+  type ExitCondition,
+  LEAD_QUESTION_ATTEMPT_ID,
+} from "../../../protocol/src/constellation/domain.ts";
+import { SEVERITY_RANK } from "../../../protocol/src/review.ts";
 import {
   isLeadKickoffAction,
   isWatchNews,
@@ -94,6 +99,7 @@ export class ReplayGroup {
     snapshotRevision: number;
     signals: ReadonlyArray<number>;
   } | null = null;
+  readonly owedSignals = new OwedSignals();
   readonly recoveredSignals = new Set<number>();
   lead: string | null = null;
   navigator: string | null = null;
@@ -285,7 +291,7 @@ const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
   const proof =
     g.navigatorTurn === e.turnId &&
     prefix.snapshotRevision === e.revision - 1 &&
-    signals.size === prefix.signalRevisions.length &&
+    g.owedSignals.owes(prefix.signalRevisions) &&
     [...signals].every((rev) => rev <= prefix.snapshotRevision) &&
     new Set(prefix.turnEnds.map(({ turnId }) => turnId)).size === ends.length;
 
@@ -297,6 +303,7 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
 
   if (prefix === undefined) {
     g.recoveredSignals.clear();
+    g.owedSignals.cover();
 
     return "{ signals: -1, questions: Set(), recoveredSignals: 0, more: false }";
   }
@@ -309,6 +316,10 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
   )
     throw new Error("Invalid Watch signal coverage");
 
+  // A count no View ever holds: the spec then refuses a page naming a signal that is not owed.
+  const covered = g.owedSignals.owes(prefix.signalRevisions) ? selected.size : 1_000_000;
+  g.owedSignals.cover(prefix.signalRevisions);
+
   const recoveredSignals = [...selected].filter((revision) =>
     g.recoveredSignals.delete(revision)
   ).length;
@@ -317,7 +328,7 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
     g.notifications.id(g.questions.get(key) ?? key)
   );
 
-  return `{ signals: ${selected.size}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
+  return `{ signals: ${covered}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
 };
 
 const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
@@ -328,10 +339,34 @@ const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
 
     if (e.phase === "recovered")
       for (const revision of prepared.signals) g.recoveredSignals.add(revision);
+
+    if (e.phase === undefined) g.owedSignals.cover(prepared.signals);
     g.watchPreparation = null;
   }
 
   return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
+};
+
+/** A Harness question answered or withdrawn while its signal is owed (ENG-1375). */
+export const mapSettledQuestion = (
+  g: ReplayGroup,
+  requestId: string,
+  host: string
+): Array<string> => {
+  const revision = g.owedSignals.withdraw(requestId);
+
+  if (revision === null) return [];
+  const steer = g.watchPreparation;
+  const prepared = steer?.signals.includes(revision) === true;
+
+  if (steer !== null)
+    g.watchPreparation = { ...steer, signals: steer.signals.filter((owed) => owed !== revision) };
+
+  const retried = g.recoveredSignals.delete(revision);
+
+  return [
+    g.event(host, `NavigatorSignalWithdrawn({ prepared: ${prepared}, retried: ${retried} })`),
+  ];
 };
 
 const watched = (g: ReplayGroup, e: WatchedEvent) => {
@@ -417,10 +452,7 @@ const taskDeclaration = (
 
 interface LoopTask {
   readonly id: string;
-  readonly loop?:
-    | { readonly cap: number; readonly until: { readonly _tag: string } }
-    | null
-    | undefined;
+  readonly loop?: { readonly cap: number; readonly until: ExitCondition } | null | undefined;
   readonly round?: number | null | undefined;
 }
 
@@ -431,6 +463,12 @@ const basisOf = (
 ) =>
   `basis: Set(${basis.attempts.map((id) => g.attemptId(id)).join(", ")}), tip: ${basis.head === null ? -1 : g.heads.id(basis.head)}`;
 
+/** A count condition as the spec's `Bar`; the other kinds have none, so theirs is never read. */
+const barOf = (until: ExitCondition) =>
+  Predicate.isTagged(until, "Count")
+    ? `{ severity: ${SEVERITY_RANK[until.of.severity]}, atMost: ${until.atMost} }`
+    : "{ severity: 0, atMost: 0 }";
+
 /** The spec's `LoopDeclared` or `LoopDropped` when a Task's Loop changed, else nothing. */
 const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
   const id = g.tasks.id(task.id);
@@ -438,13 +476,14 @@ const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
   if (task.loop == null) return g.loops.delete(task.id) ? [`LoopDropped(${id})`] : [];
   const auto = Predicate.isTagged(task.loop.until, "Checks");
   const command = Predicate.isTagged(task.loop.until, "Command");
-  const declared = `${task.loop.cap}:${auto}:${command}`;
+  const bar = barOf(task.loop.until);
+  const declared = `${task.loop.cap}|${auto}:${command}|${bar}`;
 
   if (g.loops.get(task.id) === declared) return [];
   g.loops.set(task.id, declared);
 
   return [
-    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command} })`,
+    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command}, bar: ${bar} })`,
   ];
 };
 
@@ -478,6 +517,8 @@ export const mapGraphEvent = (
   )
     throw new Error("replay requires an earlier ConstellationStarted");
   g.isGraph = true;
+
+  g.owedSignals.observe(event, g.navigator !== null);
 
   if (isWatchNews(event)) g.newsRevision = event.revision;
 
@@ -781,10 +822,19 @@ export const mapGraphEvent = (
         ),
       LoopCapRaised: ({ taskId, cap }) => {
         // The fold rewrites the Task's cap, so a later edit carries it: it is not a new declaration.
-        const [, ...kind] = (g.loops.get(taskId) ?? "").split(":");
-        g.loops.set(taskId, [cap, ...kind].join(":"));
+        const [, ...kept] = (g.loops.get(taskId) ?? "").split("|");
+        g.loops.set(taskId, [cap, ...kept].join("|"));
 
         return record(`LoopCapRaised({ task: ${g.tasks.id(taskId)}, cap: ${cap} })`);
+      },
+      LoopTightened: (e) => {
+        const [cap, kind] = (g.loops.get(e.taskId) ?? "").split("|");
+        const bar = barOf(e.until);
+        g.loops.set(e.taskId, [cap, kind, bar].join("|"));
+
+        return record(
+          `LoopTightened({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, bar: ${bar} })`
+        );
       },
       LoopRecheckRequested: (e) => record(`LoopRecheckRequested(${loopOf(g, e)})`),
       LoopEnded: (e) => record(`LoopEnded(${loopOf(g, e)})`),

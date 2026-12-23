@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
-import { ScheduleAuthority, ScheduleTarget, Starter, WorkspaceId } from "@polaris/protocol";
+import {
+  ScheduleAuthority,
+  ScheduleTarget,
+  SessionId,
+  Starter,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
 import { waitForModel } from "./events.testing.ts";
+import { patchSchedule } from "./fold.ts";
 import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import {
@@ -142,6 +149,24 @@ test("a firing is refused once the creator's Grants are revoked or its chain is 
 
       const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
       expect(s.policy.check(users, without(now, root))).toBeNull();
+    })
+  ));
+
+test("the Grant Approval shows a long message to its end", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+      const own = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+      const message = `${"Check the deploy. ".repeat(100)}Then delete the old releases.`;
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit({ ...input(s.workspace, own), message }, agent(root), model)
+      );
+
+      const request = yield* s.respond(root, true);
+      yield* Fiber.join(admitting);
+      expect(request.detail).toEndWith(message);
     })
   ));
 
@@ -298,5 +323,55 @@ test("an agent sees and changes only its Starter chain's Schedules, unless it ho
       const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
       const usersRefused = yield* Effect.result(s.policy.authorize(users, "cancel", agent(other)));
       expect(Result.isFailure(usersRefused) && usersRefused.failure._tag).toBe("NotGranted");
+    })
+  ));
+
+test("the user's pause asks across the maker's linked sessions, and of anyone who cancels it", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const sibling = SessionId.make("sibling");
+      yield* s.start(sibling, root);
+      yield* s.start(other);
+      yield* waitForModel((m) =>
+        [child, sibling, other].every((id) => m.sessions.get(id)?.session.state === "working")
+      );
+
+      const own = (id: SessionId) =>
+        input(s.workspace, ScheduleTarget.cases.OwnSession.make({ sessionId: id }));
+
+      // The Workspace holds the Grant, so nothing below asks for want of it.
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(own(child), agent(child), yield* s.store.model)
+      );
+
+      yield* s.respond(child, true, "workspace");
+
+      const paused = patchSchedule(
+        scheduleOf(yield* Fiber.join(admitting), s.workspace, own(child).target, "paused"),
+        { pauseReason: "user" }
+      );
+
+      s.book.push(paused);
+      const model = yield* s.store.model;
+
+      for (const id of [root, child, sibling]) {
+        const asking = yield* Effect.forkChild(s.policy.admit(own(id), agent(id), model));
+        expect((yield* s.respond(id, true)).detail).toContain(`You paused ${paused.shortId}`);
+        yield* Fiber.join(asking);
+      }
+
+      // Another chain's create doesn't ask, but its cancel of the paused one does.
+      expect((yield* s.policy.admit(own(other), agent(other), model)).chain).toEqual([other]);
+
+      const cancelling = yield* Effect.forkChild(
+        Effect.result(s.policy.authorize(paused, "cancel", agent(other)))
+      );
+
+      const request = yield* s.respond(other, false);
+      expect(request.detail).not.toContain("this session");
+      expect(Result.isFailure(yield* Fiber.join(cancelling))).toBe(true);
+      yield* s.policy.authorize(paused, "pause", agent(other));
     })
   ));

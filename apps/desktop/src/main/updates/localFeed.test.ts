@@ -19,6 +19,7 @@ const update: OfferedUpdate = {
   file: "Polaris-0.5.0-arm64-mac.zip",
   bytes: null,
   sha1: null,
+  sha256: null,
   name: "October release",
   notes: "notes",
   pubDate: "2026-10-02T00:00:00Z",

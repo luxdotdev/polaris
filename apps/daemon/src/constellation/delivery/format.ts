@@ -6,9 +6,11 @@ import type {
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { clipText } from "../agentText.ts";
 import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
+import { questionRef } from "../plan.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
 import { userName } from "../userName.ts";
@@ -105,7 +107,7 @@ const settledLine = (
   return `${task}: ${i.state}.`;
 };
 
-export const notificationLine = (record: ConstellationRecord, n: ConstellationNotification) => {
+const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => {
   const worker = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
   return Match.value(n.item).pipe(
@@ -127,7 +129,7 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
     Match.tag(
       "Question",
       (i) =>
-        `${worker(i.attemptId)} asks ${i.question.to} (questionId ${line(i.question.id)}${i.question.blocking ? ", blocking" : ""}): ${line(i.question.text)}`
+        `${worker(i.attemptId)} asks ${i.question.to} (questionId ${questionRef(i.question.id)}${i.question.blocking ? ", blocking" : ""}): ${line(i.question.text)}`
     ),
     Match.tag("Proposal", (i) => {
       const task = record.proposals.get(i.proposalId)?.task;
@@ -155,11 +157,38 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
     Match.tag(
       "QuestionAnswered",
       (i) =>
-        `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${line(i.questionId)}: ${line(i.text)}`
+        `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${questionRef(i.questionId)}: ${line(i.text)}`
     ),
     Match.tag("Loop", (i) => loopNotificationLine(record, i)),
     Match.exhaustive
   );
+};
+
+/** One update's share of a digest: a question, reason or proposal of ordinary size is whole. */
+const LINE_CHARS = 8_000;
+
+export const notificationLine = (record: ConstellationRecord, n: ConstellationNotification) =>
+  clipText(fullLine(record, n), LINE_CHARS, "status or logbook_read has the rest");
+
+/** What a digest's updates may hold together. */
+const DIGEST_CHARS = 64_000;
+
+const fitLines = (lines: ReadonlyArray<string>) => {
+  let used = 0;
+
+  const over = lines.findIndex((text) => {
+    used += text.length + 1;
+
+    return used > DIGEST_CHARS;
+  });
+
+  if (over === -1) return lines;
+  const left = lines.length - over;
+
+  return [
+    ...lines.slice(0, over),
+    `${left} more ${left === 1 ? "update was" : "updates were"} left out for length; read status.`,
+  ];
 };
 
 /** User questions and incidental steering remain queued until a Lead-worthy item arrives. */
@@ -239,7 +268,8 @@ export const digestPrompt = (
   lines: ReadonlyArray<string> = record.graph.pendingNotifications.map((n) =>
     notificationLine(record, n)
   ),
-  steered = false
+  steered = false,
+  name = record.graph.name
 ) =>
   [
     ...(steered
@@ -247,8 +277,8 @@ export const digestPrompt = (
           "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
         ]
       : []),
-    `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
-    ...lines,
+    `Polaris · ${inline(name)} · revision ${record.graph.revision}`,
+    ...fitLines(lines),
     ...(audit === null ? [] : auditLines(audit, record)),
     "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",
   ].join("\n");

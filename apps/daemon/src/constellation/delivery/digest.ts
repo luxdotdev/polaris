@@ -13,7 +13,7 @@ import { serialInput, startupReceipted } from "./boundary.ts";
 import { digestPrompt } from "./format.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { journalContext } from "./journal.ts";
-import { digestLines, withholdTransfer } from "./privateResults.ts";
+import { digestLines, digestName, withholdTransfer } from "./privateResults.ts";
 import { newTurn, startedTurn, takesDelivery } from "./turns.ts";
 
 const journal = (
@@ -98,7 +98,13 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (
           });
 
           if (session.rejection !== null) return [];
-          steerPrompt = digestPrompt(graph, audit, yield* digestLines(graph, protect), true);
+          steerPrompt = digestPrompt(
+            graph,
+            audit,
+            yield* digestLines(graph, protect),
+            true,
+            yield* digestName(graph, protect)
+          );
 
           return yield* journal(
             graph,
@@ -120,7 +126,14 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (
 
         if (!takesDelivery(record, draft)) return [];
 
-        const prompt = digestPrompt(graph, audit, yield* digestLines(graph, protect));
+        const prompt = digestPrompt(
+          graph,
+          audit,
+          yield* digestLines(graph, protect),
+          false,
+          yield* digestName(graph, protect)
+        );
+
         const turn = newTurn(record.session, prompt, now, draft.id, trigger);
 
         const session = decideSession(record, { type: "turn.send", turn });

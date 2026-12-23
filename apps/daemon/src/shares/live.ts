@@ -33,6 +33,12 @@ import { type ShareStoreError, ShareStore, type StoredShare } from "./store.ts";
 /** Timers longer than this fire at once in Bun and Node; a longer wait is taken in steps. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+const startTimeout = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
+
+  return () => clearTimeout(timer);
+};
+
 const refused = (reason: ShareRefused["reason"]) => new ShareRefused({ reason });
 
 const rejected = (reason: StatementRejected["reason"]) => new StatementRejected({ reason });
@@ -81,6 +87,7 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
   const runFork = Effect.runForkWith(context);
   const now = options.now ?? Date.now;
   const request = options.fetch ?? fetch;
+  const startTimer = options.startTimer ?? startTimeout;
   const verifier = statementVerifier({ fetch: options.fetch, now, skewMs: options.skewMs });
   const stamp = () => new Date(now()).toISOString();
 
@@ -99,7 +106,7 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
   const peerListeners = new Set<() => void>();
   const presence = sharePresence();
   let targets = NO_TARGETS;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelTimer: (() => void) | null = null;
   let listed = "";
 
   const log = (message: string) => runFork(Effect.logWarning(`shares: ${message}`));
@@ -225,19 +232,22 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
     }
   };
 
+  /** Counts each expiry not logged yet, not only live Shares: one may pass while settle runs. */
   const arm = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    cancelTimer?.();
+    cancelTimer = null;
 
     const next = Math.min(
       table.nextLapse() ?? Number.POSITIVE_INFINITY,
-      ...live().map(({ share }) => Date.parse(share.expiresAt))
+      ...[...shares.values()].flatMap(({ share, expiredLogged }) =>
+        share.revokedAt === null && !expiredLogged ? [Date.parse(share.expiresAt)] : []
+      )
     );
 
     if (!Number.isFinite(next)) return;
-    timer = setTimeout(
+    cancelTimer = startTimer(
       () => {
-        timer = null;
+        cancelTimer = null;
         settle();
       },
       Math.min(MAX_TIMER_MS, Math.max(1, next - now() + 1))
@@ -419,7 +429,7 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
-      if (timer !== null) clearTimeout(timer);
+      cancelTimer?.();
       table.stop();
     })
   );

@@ -78,7 +78,7 @@ export const commentEventFields = {
   CommentOutdated: { sessionId: SessionId, commentId: CommentId, turnId: TurnId },
 };
 
-/** Whether two Actors are the same one: the same Pairing, Linked Device or person. */
+/** Whether two Actors are the same one: the same Pairing, Linked Device, person or Agent Session. */
 export const sameActor = (a: Actor, b: Actor): boolean =>
   Actor.match(a, {
     Client: () => Predicate.isTagged(b, "Client"),
@@ -87,6 +87,7 @@ export const sameActor = (a: Actor, b: Actor): boolean =>
     Teammate: (x) => Predicate.isTagged(b, "Teammate") && b.personId === x.personId,
     RemoteAgent: (x) => Predicate.isTagged(b, "RemoteAgent") && b.clientId === x.clientId,
     Schedule: (x) => Predicate.isTagged(b, "Schedule") && b.scheduleId === x.scheduleId,
+    AgentSession: (x) => Predicate.isTagged(b, "AgentSession") && b.sessionId === x.sessionId,
   });
 
 /**
@@ -118,6 +119,7 @@ export const commentAuthorName = (author: Actor): string =>
     Teammate: (a) => a.name,
     RemoteAgent: (a) => a.name,
     Schedule: () => "a schedule",
+    AgentSession: () => "an agent",
   });
 
 const anchorQuote = (anchor: CommentAnchor): string =>

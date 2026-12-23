@@ -11,6 +11,7 @@ Pure TypeScript + Effect + standard Web APIs (Hermes-safe).
 - `src/models.ts` — closed Harness and Model catalogues and `custom` folding.
 - `src/performanceClass.ts` — hardware classification (`low` / `mid` / `high`).
 - `src/consent.ts` — tiers, channel defaults, notice hold, and `resolveConsent`.
+- `src/profileBudget.ts` — the performance budgets that trigger a CPU Profile, shared by the Daemon and the Desktop App.
 - `src/histograms.ts` — fixed-bucket histogram definitions, recording, merging and quantile interpolation.
 - `src/schema.ts` — `TelemetryReport` (hourly rollup and daily idle Daemon heartbeat) with zero free-string fields.
 - `src/plausibility.ts` — pure `checkPlausible` bounds enforced by the ingest route.

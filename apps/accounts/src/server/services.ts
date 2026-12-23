@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, Schema } from "effect";
+import { Context, Deferred, Effect, Schema, type Scope } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
@@ -17,6 +17,13 @@ export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
 export const store = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new StoreError({ cause }) });
 
+interface Waiting {
+  readonly signal: Deferred.Deferred<void>;
+  readonly stop: () => void;
+  /** The polls holding this signal; the last to leave takes the listener with it. */
+  polls: number;
+}
+
 /**
  * Wakes long-polls when a Share's devices change. In-process only: a long-poll on another
  * instance sees the change at its next recheck.
@@ -24,34 +31,67 @@ export const store = <A>(run: () => Promise<A>) =>
 export class ShareChanges extends Context.Service<
   ShareChanges,
   {
-    /** The signal for the next change to `inviteId`; take it before reading, then await it. */
-    readonly next: (inviteId: string) => Effect.Effect<Deferred.Deferred<void>>;
+    /**
+     * The signal for the next change to `inviteId`, or to `inviteeId`'s sessions (a sign-out drops
+     * their devices); take it before reading, then await it. Held until the scope closes.
+     */
+    readonly next: (
+      inviteId: string,
+      inviteeId: string
+    ) => Effect.Effect<Deferred.Deferred<void>, never, Scope.Scope>;
     readonly changed: (inviteId: string) => Effect.Effect<void>;
   }
 >()("@polaris/accounts/ShareChanges") {
-  static readonly make = (): ShareChanges["Service"] => {
-    const waiting = new Map<string, Deferred.Deferred<void>>();
+  /** `people` dispatches an event named by a person's id when their sessions end. */
+  static readonly make = (people: EventTarget): ShareChanges["Service"] => {
+    const waiting = new Map<string, Waiting>();
+
+    const drop = (inviteId: string, entry: Waiting) => {
+      if (waiting.get(inviteId) !== entry) return;
+      waiting.delete(inviteId);
+      entry.stop();
+    };
+
+    const wake = (inviteId: string) => {
+      const entry = waiting.get(inviteId);
+
+      if (entry === undefined) return;
+      drop(inviteId, entry);
+      Deferred.doneUnsafe(entry.signal, Effect.void);
+    };
+
+    const listen = (inviteId: string, inviteeId: string): Waiting => {
+      const onEnded = () => wake(inviteId);
+      people.addEventListener(inviteeId, onEnded);
+
+      const entry: Waiting = {
+        signal: Deferred.makeUnsafe<void>(),
+        stop: () => people.removeEventListener(inviteeId, onEnded),
+        polls: 0,
+      };
+
+      waiting.set(inviteId, entry);
+
+      return entry;
+    };
 
     return {
-      next: (inviteId) =>
-        Effect.sync(() => {
-          const existing = waiting.get(inviteId);
+      next: (inviteId, inviteeId) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const entry = waiting.get(inviteId) ?? listen(inviteId, inviteeId);
+            entry.polls += 1;
 
-          if (existing !== undefined) return existing;
-          const created = Deferred.makeUnsafe<void>();
-          waiting.set(inviteId, created);
+            return entry;
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              entry.polls -= 1;
 
-          return created;
-        }),
-      changed: (inviteId) =>
-        Effect.suspend(() => {
-          const signal = waiting.get(inviteId);
-          waiting.delete(inviteId);
-
-          return signal === undefined
-            ? Effect.void
-            : Deferred.succeed(signal, undefined).pipe(Effect.asVoid);
-        }),
+              if (entry.polls === 0) drop(inviteId, entry);
+            })
+        ).pipe(Effect.map(({ signal }) => signal)),
+      changed: (inviteId) => Effect.sync(() => wake(inviteId)),
     };
   };
 }

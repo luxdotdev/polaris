@@ -407,6 +407,7 @@ const fold = (event: DomainEvent): Fold =>
       LoopExited: () => same,
       LoopStopped: () => same,
       LoopCapRaised: () => same,
+      LoopTightened: () => same,
       LoopRecheckRequested: () => same,
       LoopEnded: () => same,
       LoopHandedUp: () => same,

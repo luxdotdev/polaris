@@ -7,6 +7,7 @@ import type {
   TelemetryEnv,
 } from "@polaris/telemetry/consent";
 import type { ProfileId } from "@polaris/telemetry/report";
+import type { PendingProfile } from "./profileBudget.ts";
 import { Clock, Context, Effect, Layer, Option } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { hostTelemetryConsent } from "../consent/index.ts";
@@ -23,7 +24,7 @@ import { observeProfileBudget, type BudgetObservation } from "./measure.ts";
 const ignoreDiagnosticsError = () => {};
 
 interface DiagnosticsWiring extends DaemonDiagnosticsController {
-  readonly peekProfileForReport: () => Promise<ProfileId | null>;
+  readonly peekProfileForReport: (at: number) => Promise<PendingProfile | null>;
   readonly profileQueued: (profile: ProfileId) => void;
   readonly resetWithIdentity: <A>(rotate: () => Promise<A>) => Promise<A>;
 }
@@ -222,17 +223,15 @@ const makeLazyController = (
         ? ctrl.reportBudgetBreach(sample)
         : { status: "skipped", reason: "aborted" };
     },
-    takeUploadedProfileId: (hour) =>
-      active() ? (runtime?.takeUploadedProfileId(hour) ?? null) : null,
-    peekProfileForReport: async () => {
+    peekProfileForReport: async (at) => {
       if (!active() || !consent.send || !consent.tiers.cpuProfiles || !existsSync(profilePath))
         return null;
-      const at = generation;
+      const started = generation;
       const ctrl = await load();
 
-      return at === generation && active() ? ctrl.peekUploadedProfileId() : null;
+      return started === generation && active() ? ctrl.peekUploadedProfile(at) : null;
     },
-    peekUploadedProfileId: () => (active() ? (runtime?.peekUploadedProfileId() ?? null) : null),
+    peekUploadedProfile: (at) => (active() ? (runtime?.peekUploadedProfile(at) ?? null) : null),
     profileQueued: (profile) => runtime?.profileQueued(profile),
     pendingCrashCount: () => (consent.tiers.crashReports ? (queue?.read(now()).length ?? 0) : 0),
     updateConsent: (next) => {

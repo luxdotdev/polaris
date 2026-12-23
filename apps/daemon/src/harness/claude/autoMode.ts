@@ -14,21 +14,15 @@ const failure = (message: string, cause?: unknown) =>
     cause === undefined ? { harness: "claude", message } : { harness: "claude", message, cause }
   );
 
-/** Ask the running binary, including its account and alias resolution, rather than pinning a model list. */
-export const validateAutoModel = Effect.fn("Claude.validateAutoModel")(function* (
-  q: Pick<Query, "supportedModels">,
-  model: string | null
-) {
-  const models = yield* Effect.tryPromise({
+const listedModels = (q: Pick<Query, "supportedModels">) =>
+  Effect.tryPromise({
     try: () => q.supportedModels(),
     catch: (cause) => failure("Could not verify Claude's auto permission mode", cause),
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: "30 seconds",
-      orElse: () => Effect.fail(failure("Claude Code took too long to verify auto model support")),
-    })
-  );
+  });
 
+type ListedModels = Effect.Success<ReturnType<typeof listedModels>>;
+
+const refuseUnsupported = Effect.fnUntraced(function* (models: ListedModels, model: string | null) {
   const selected = model ?? "default";
   const info = models.find((row) => row.value === selected || row.resolvedModel === selected);
   const name = info?.displayName ?? selected;
@@ -42,8 +36,35 @@ export const validateAutoModel = Effect.fn("Claude.validateAutoModel")(function*
   );
 });
 
+/** Ask the running binary, including its account and alias resolution, rather than pinning a model list. */
+export const validateAutoModel = Effect.fn("Claude.validateAutoModel")(function* (
+  q: Pick<Query, "supportedModels">,
+  model: string | null
+) {
+  const models = yield* listedModels(q).pipe(
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () => Effect.fail(failure("Claude Code took too long to verify auto model support")),
+    })
+  );
+
+  yield* refuseUnsupported(models, model);
+});
+
 /** How long a passed preflight stands; `messageAutoFallback` still stops a session that loses auto. */
 export const AUTO_CHECK_TTL_MS = 120_000;
+
+/** How long one preflight may take, and how many are tried: only a timeout is tried again (ENG-1167). */
+export const AUTO_CHECK_TIMEOUT_MS = 30_000;
+
+export const AUTO_CHECK_TRIES = 2;
+
+const timedOut = () =>
+  new HarnessError({
+    harness: "claude",
+    message: `Checking Claude's auto permission mode timed out: Claude Code did not answer within ${AUTO_CHECK_TIMEOUT_MS / 1000} seconds, ${AUTO_CHECK_TRIES} times. It did not refuse the mode or the model.`,
+    timedOut: true,
+  });
 
 const textOf = (path: string) => {
   try {
@@ -122,7 +143,7 @@ export const validateClaudePermissionMode = Effect.fn("Claude.validatePermission
 
   if (requested.model !== null) options.model = requested.model;
 
-  yield* Effect.acquireUseRelease(
+  const probe = Effect.acquireUseRelease(
     Effect.try({
       try: () => {
         const inbox = new Inbox<never>();
@@ -132,7 +153,8 @@ export const validateClaudePermissionMode = Effect.fn("Claude.validatePermission
       catch: (cause) => failure("Could not verify Claude's auto permission mode", cause),
     }),
     ({ q }) =>
-      validateAutoModel(q, requested.model).pipe(
+      listedModels(q).pipe(
+        Effect.flatMap((models) => refuseUnsupported(models, requested.model)),
         Effect.andThen(
           Effect.tryPromise({
             try: () => q.setPermissionMode("auto"),
@@ -148,10 +170,13 @@ export const validateClaudePermissionMode = Effect.fn("Claude.validatePermission
       })
   ).pipe(
     Effect.timeoutOrElse({
-      duration: "30 seconds",
-      orElse: () =>
-        Effect.fail(failure("Claude Code took too long to verify the auto permission mode")),
+      duration: AUTO_CHECK_TIMEOUT_MS,
+      orElse: () => Effect.fail(timedOut()),
     })
+  );
+
+  yield* probe.pipe(
+    Effect.retry({ times: AUTO_CHECK_TRIES - 1, while: (error) => error.timedOut === true })
   );
 
   if (key !== null) driver.autoChecks.pass(key, yield* Clock.currentTimeMillis);

@@ -124,6 +124,8 @@ const edited = (step: Step, task: Task): ReadonlyArray<LogbookEntry> => {
 const operatorAuthor = (step: Step, e: Event<"OperatorMessageSent">): LogbookAuthor => {
   if (e.by === "user" || e.actor !== null) return "you";
 
+  if (e.by === "navigator") return "navigator";
+
   if (e.by === "lead" || e.questionId === null || !Predicate.isTagged(e.target, "Worker"))
     return "lead";
 
@@ -363,6 +365,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     LoopExited: () => none,
     LoopStopped: () => none,
     LoopCapRaised: () => none,
+    LoopTightened: () => none,
     LoopRecheckRequested: () => none,
     LoopEnded: () => none,
     LoopHandedUp: () => none,

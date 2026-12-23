@@ -1,0 +1,400 @@
+{
+  "permissions": {
+    "search": {
+      "sessionId": "session-1",
+      "toolCall": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_12706234723248807166",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "query": "visualize"
+          },
+          "ServerName": "polaris",
+          "ToolName": "search"
+        },
+        "status": "pending",
+        "kind": "execute",
+        "title": "MCP Tool search",
+        "rawInput": {
+          "Arguments": {
+            "query": "visualize"
+          },
+          "ServerName": "polaris",
+          "ToolName": "search"
+        }
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ]
+    },
+    "visualize": {
+      "sessionId": "session-1",
+      "toolCall": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_8634773003223274054",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "pending",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        }
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ]
+    },
+    "batch": {
+      "sessionId": "session-1",
+      "toolCall": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_13471778542473116641",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "pending",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        }
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ],
+      "_meta": {
+        "antigravity": {
+          "autoReview": {
+            "decision": "escalated",
+            "mode": "auto",
+            "trigger": {
+              "type": "default_fallback"
+            }
+          }
+        }
+      }
+    }
+  },
+  "updates": {
+    "search": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_12706234723248807166",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "query": "visualize"
+        },
+        "ServerName": "polaris",
+        "ToolName": "search"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "MCP Tool search",
+      "rawInput": {
+        "Arguments": {
+          "query": "visualize"
+        },
+        "ServerName": "polaris",
+        "ToolName": "search"
+      },
+      "rawOutput": "polaris.visualize: Draw a visualization.\n  input: {\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"html\":{\"type\":\"string\"}},\"required\":[\"title\",\"html\"]}",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "polaris.visualize: Draw a visualization.\n  input: {\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"html\":{\"type\":\"string\"}},\"required\":[\"title\",\"html\"]}"
+          }
+        }
+      ]
+    },
+    "calls": [
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_6893908098060532857",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "in_progress",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_6893908098060532857",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "completed",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>1</p>",
+                  "title": "One"
+                },
+                "tool": "polaris.visualize"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "rawOutput": "#1 polaris.visualize: ok [86]\n{\"said\":\"Shown to the user as \\\"One\\\"\",\"id\":\"viz_synthetic_1\",\"title\":\"One\",\"bytes\":8}",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "#1 polaris.visualize: ok [86]\n{\"said\":\"Shown to the user as \\\"One\\\"\",\"id\":\"viz_synthetic_1\",\"title\":\"One\",\"bytes\":8}"
+            }
+          }
+        ]
+      },
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_3914000697621306374",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>2</p>",
+                  "title": "Two"
+                },
+                "tool": "polaris.visualize"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "in_progress",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>2</p>",
+                  "title": "Two"
+                },
+                "tool": "polaris.visualize"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_3914000697621306374",
+        "name": "call_mcp_tool",
+        "args": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>2</p>",
+                  "title": "Two"
+                },
+                "tool": "polaris.visualize"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "status": "completed",
+        "kind": "execute",
+        "title": "MCP Tool call",
+        "rawInput": {
+          "Arguments": {
+            "calls": [
+              {
+                "arguments": {
+                  "html": "<p>2</p>",
+                  "title": "Two"
+                },
+                "tool": "polaris.visualize"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris.status"
+              },
+              {
+                "arguments": {},
+                "tool": "polaris_browser.get_title"
+              }
+            ]
+          },
+          "ServerName": "polaris",
+          "ToolName": "call"
+        },
+        "rawOutput": "#1 polaris.visualize: ok [86]\n{\"said\":\"Shown to the user as \\\"Two\\\"\",\"id\":\"viz_synthetic_2\",\"title\":\"Two\",\"bytes\":8}\n#2 polaris.status: ok [9]\nok status\n#3 polaris_browser.get_title: ok [18]\nFake Browser Title",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "#1 polaris.visualize: ok [86]\n{\"said\":\"Shown to the user as \\\"Two\\\"\",\"id\":\"viz_synthetic_2\",\"title\":\"Two\",\"bytes\":8}\n#2 polaris.status: ok [9]\nok status\n#3 polaris_browser.get_title: ok [18]\nFake Browser Title"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -5,9 +5,16 @@ import { Duration, Effect, Schedule, Stream } from "effect";
 import { ProfileError, type SessionId } from "@polaris/protocol";
 import type { DeveloperModeState } from "../../developerMode/service.ts";
 import { DAEMON_SERVICE } from "../self/tracer.ts";
+import { MAX_PROFILE_NODES } from "./parser.ts";
 import type { Profiles } from "./service.ts";
 
 const MAX_SELF_PROFILE_BYTES = 64 * 1024 * 1024;
+
+/** Profiler.stop blocks the event loop for longer the longer it recorded (ENG-1407). */
+export const MAX_SELF_SECONDS = 10;
+
+/** The wait between one self-profile's end and the next one's start, per Daemon. */
+const SELF_COOLDOWN_MS = 60_000;
 
 const DEFAULT_INSPECTOR_TIMEOUT_MS = 5_000;
 
@@ -30,6 +37,10 @@ export interface SelfProfilerDeps {
   readonly createSession?: () => InspectorSession;
   readonly inspectorTimeoutMs?: number;
   readonly maxBytes?: number;
+  readonly maxNodes?: number;
+  readonly cooldownMs?: number;
+  /** Milliseconds that never step back, unlike the wall clock. */
+  readonly now?: () => number;
   readonly developerMode?: DeveloperModeState["Service"];
   readonly pollMs?: number;
   readonly secondMs?: number;
@@ -89,6 +100,23 @@ const selfBusy = () =>
     code: "E-PROFILE-BUSY",
     message: "A Daemon self-profile is already recording.",
     fix: "Wait for the current self-profile to finish, then retry.",
+  });
+
+const selfCoolingDown = (remainingMs: number) => {
+  const seconds = Math.ceil(remainingMs / 1_000);
+
+  return new ProfileError({
+    code: "E-PROFILE-BUSY",
+    message: "A Daemon self-profile ended less than a minute ago.",
+    fix: `Wait ${seconds} ${seconds === 1 ? "second" : "seconds"}, then retry.`,
+  });
+};
+
+const selfTooLarge = () =>
+  new ProfileError({
+    code: "E-PROFILE-INVALID",
+    message: "The CPU profile is malformed or exceeds the capture limits.",
+    fix: "Record for fewer seconds and retry.",
   });
 
 const withTimeout = <A>(
@@ -205,7 +233,7 @@ const startInspectorSession = async (createSession: () => InspectorSession, time
       try {
         const { profile } = await postStop(session, timeoutMs);
 
-        return JSON.stringify(profile);
+        return profile;
       } catch (error) {
         if (error instanceof InspectorTimeoutError) timedOut = true;
         throw error;
@@ -263,10 +291,17 @@ export const selfProfiler = (
   const maxBytes = deps.maxBytes ?? MAX_SELF_PROFILE_BYTES;
   const pollMs = deps.pollMs ?? DEFAULT_GATE_POLL_MS;
   const secondMs = deps.secondMs ?? 1_000;
+  const maxNodes = deps.maxNodes ?? MAX_PROFILE_NODES;
+  const cooldownMs = deps.cooldownMs ?? SELF_COOLDOWN_MS;
+  const now = deps.now ?? (() => performance.now());
+  let endedAt: number | null = null;
 
   const acquireSlot = Effect.acquireRelease(
     Effect.suspend(() => {
       if (active) return Effect.fail(selfBusy());
+      const remaining = endedAt === null ? 0 : endedAt + cooldownMs - now();
+
+      if (remaining > 0) return Effect.fail(selfCoolingDown(remaining));
       active = true;
 
       return Effect.void;
@@ -279,11 +314,11 @@ export const selfProfiler = (
 
   return <E = never>(sessionId: SessionId, seconds: number = 5, options?: SelfProfileOptions<E>) =>
     Effect.gen(function* () {
-      if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30)
+      if (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_SELF_SECONDS)
         return yield* new ProfileError({
           code: "E-PROFILE-INVALID",
-          message: "Profile duration must be between 1 and 30 seconds.",
-          fix: "Pass seconds between 1 and 30.",
+          message: `A Daemon self-profile records for 1 to ${MAX_SELF_SECONDS} seconds.`,
+          fix: `Pass seconds between 1 and ${MAX_SELF_SECONDS}.`,
         });
 
       const checkGate: Effect.Effect<void, ProfileError | E> = Effect.gen(function* () {
@@ -306,7 +341,17 @@ export const selfProfiler = (
             self: true,
           });
 
+          let ran = false;
+
+          // Registered first, so the wait starts once the profiler has stopped and closed.
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (ran) endedAt = now();
+            })
+          );
+
           const inspector = yield* openInspector(createSession, timeoutMs);
+          ran = true;
 
           yield* Effect.raceFirst(
             Effect.sleep(Duration.millis(seconds * secondMs)),
@@ -318,7 +363,7 @@ export const selfProfiler = (
             )
           );
 
-          const payload = yield* Effect.tryPromise({
+          const profile = yield* Effect.tryPromise({
             try: inspector.stop,
             catch: (error) =>
               error instanceof InspectorTimeoutError ? selfTimedOut() : selfStopFailed(),
@@ -326,12 +371,16 @@ export const selfProfiler = (
 
           yield* checkGate;
 
-          if (Buffer.byteLength(payload) > maxBytes)
-            return yield* new ProfileError({
-              code: "E-PROFILE-INVALID",
-              message: "The CPU profile is malformed or exceeds the capture limits.",
-              fix: "Record for fewer seconds and retry.",
-            });
+          // Counted before serializing, so an oversized profile costs no second copy.
+          if (!Array.isArray(profile.nodes) || profile.nodes.length > maxNodes)
+            return yield* selfTooLarge();
+
+          const payload = yield* Effect.try({
+            try: () => JSON.stringify(profile),
+            catch: selfStopFailed,
+          });
+
+          if (Buffer.byteLength(payload) > maxBytes) return yield* selfTooLarge();
 
           yield* Effect.tryPromise({
             try: () =>

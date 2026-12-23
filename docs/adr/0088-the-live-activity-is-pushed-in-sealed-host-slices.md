@@ -49,7 +49,8 @@ extension opens them.**
 - **Merging.** Each Daemon sends its new slice to the Relay, never to APNs directly. The Relay
   keeps the latest slice per (activity token, Host) in memory and treats them as opaque. A
   Host's socket is ordered, so the latest to arrive is that Host's newest; `seq` lets the
-  extension tell too. It then sends one merged push. Routine updates are coalesced to at most one every 5 s per token at `apns-priority: 5`.
+  extension tell too. It then sends one merged push. Routine updates are coalesced to at most one every 5 s per token at `apns-priority: 5`,
+  and each spends a per-Host budget, so new tokens don't get a Host past the interval (ENG-865).
   A slice that opens a Needs You goes out at once at priority 10 with a generic alert ("An agent
   session needs you."). Past six Hosts (4 KB), the Relay keeps those with work or Needs You. A
   Host's slice is dropped when the device stops ticketing that Host. If the Relay restarts, the

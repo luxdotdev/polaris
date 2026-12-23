@@ -8,12 +8,7 @@
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import {
-  BROWSER_GATEWAY,
-  GATEWAY_NAME,
-  GATEWAY_TOOLS,
-  parseTarget,
-} from "../../cli/mcpGateway/file.ts";
+import { BROWSER_GATEWAY, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
 export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx" | "muse";
@@ -82,47 +77,6 @@ export interface AcpHarness {
   readonly refusedModes?: Partial<Record<PermissionMode, string>>;
 }
 
-/** The gateway's call input as agy's raw input carries it: the tools each call names. */
-const GatewayCalls = Schema.Struct({
-  calls: Schema.NonEmptyArray(Schema.Struct({ tool: Schema.String })),
-});
-
-const decodeGatewayCalls = Schema.decodeUnknownOption(GatewayCalls);
-
-/** What Polaris allows itself, as for Codex: `visualize`, and computer use, which gates its apps. */
-const preApprovedTarget = (name: string) => {
-  const target = parseTarget(name);
-
-  return (
-    target !== null &&
-    (target.server === "polaris_desktop" ||
-      (/^polaris(?:_\d+)?$/.test(target.server) && target.tool === "visualize"))
-  );
-};
-
-const AGY_GATEWAY = `mcp_${GATEWAY_NAME}_`;
-
-/**
- * agy names an MCP tool `mcp_<server>_<tool>` (1.5.21). Through the gateway, `search` and
- * `describe` only read; `call` is allowed when every call in it targets a pre-approved tool.
- */
-export const agyPreApproved = (
-  toolCall: P.ToolCallFields,
-  injected: ReadonlySet<string>
-): boolean => {
-  if ((toolCall.kind != null && toolCall.kind !== "other") || !injected.has(GATEWAY_NAME))
-    return false;
-  const name = toolCall.name ?? "";
-
-  if (name === AGY_GATEWAY + GATEWAY_TOOLS.search || name === AGY_GATEWAY + GATEWAY_TOOLS.describe)
-    return true;
-
-  if (name !== AGY_GATEWAY + GATEWAY_TOOLS.call) return false;
-  const input = decodeGatewayCalls(toolCall.rawInput);
-
-  return Option.isSome(input) && input.value.calls.every((call) => preApprovedTarget(call.tool));
-};
-
 export const ANTIGRAVITY: AcpHarness = {
   kind: "antigravity",
   binary: "agy",
@@ -135,7 +89,7 @@ export const ANTIGRAVITY: AcpHarness = {
   resumeArgs: (cursor) => ["--conversation", cursor],
   // polaris_browser is the session's browser.
   hiddenCommands: ["browser"],
-  preApproved: agyPreApproved,
+  // Its MCP calls are read, and pre-approved, in `agyMcp.ts`, which loads with the driver.
   toolGateway: true,
 };
 

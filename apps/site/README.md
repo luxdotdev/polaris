@@ -35,12 +35,19 @@ token (`KV_REST_API_URL` / `KV_REST_API_TOKEN` or `UPSTASH_REDIS_REST_URL` / `UP
 On the Account Server, set `TELEMETRY_ADMIN_REDIRECT_URI=https://polaris.lux.dev/telemetry/sign-in/callback`.
 Missing gate configuration keeps every `/telemetry` URL a 404 and logs a startup warning. Sign-in
 limits use Vercel's source header or the actual socket peer (the reverse proxy's address if there
-is one); caller-supplied forwarding headers aren't used. **Sign out all sessions** revokes every
-site telemetry session, not anyone's Polaris Cloud sign-in.
+is one); caller-supplied forwarding headers aren't used. Starts and callbacks have no
+deployment-wide limit, so strangers can't spend an admin's sign-in; only sessions issued to admins
+share one. **Sign out all sessions** revokes every
+site telemetry session, not anyone's Polaris Cloud sign-in; from a session past its 12 hours it only
+clears that browser's cookie.
 
 For local sign-in, run the site on `http://localhost:3000` and point `TELEMETRY_ACCOUNT_ISSUER` at a
 local Account Server running with `NODE_ENV=development`. `TELEMETRY_DEV_ADMIN=1` instead skips
 sign-in for local dashboard work; it has no effect in production.
+
+`/telemetry/feedback` lists the newest 100 Feedback of the last 30 days (kind, area, Linear issue,
+age) behind the same sign-in, and the weekly digest's button opens it; `/telemetry/feedback/<id>` is
+one Feedback with its diagnostics bundle.
 
 ## Docs, and the site for agents and search
 
