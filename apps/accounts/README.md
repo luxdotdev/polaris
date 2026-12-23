@@ -15,6 +15,9 @@ Remote Agents), a few browser pages (`/sign-in`, `/device`, `/oauth/sign-in`, `/
 `/remote-agents`), and the Polaris API under
 `/v1` (an Effect `HttpApi`), on Postgres through Drizzle.
 
+Every page refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`); outside
+Account Settings a page runs no script at all.
+
 **This README is the contract.** Daemons, Clients and Extensions code against it; change it here
 first.
 

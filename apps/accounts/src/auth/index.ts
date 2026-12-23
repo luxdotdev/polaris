@@ -55,6 +55,8 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
       },
     },
     telemetry: { enabled: false },
+    // Its own error page is Better Auth's, and can be framed.
+    onAPIError: { errorURL: `${config.origin}/sign-in/failed` },
     session: {
       additionalFields: {
         clientKind: { type: "string", required: false, input: false },

@@ -7,10 +7,29 @@ import { finishPending, signInRequestOf, startPending } from "../signIn/index.ts
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const STYLE =
+  "body{font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.4rem .9rem;margin-right:.5rem}ul{padding:0;list-style:none}li{margin:1rem 0}.subtle{color:GrayText}";
+
+const HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  // No form-action: Chromium applies it to the redirect after Connect, which goes to the client.
+  "content-security-policy": [
+    "default-src 'none'",
+    `style-src 'sha256-${new Bun.CryptoHasher("sha256").update(STYLE).digest("base64")}'`,
+    "img-src https:",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+};
+
+/** The shell of every browser page outside Account Settings: no script, and never in a frame. */
 export const html = (title: string, body: string, status = 200) =>
   new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.4rem .9rem;margin-right:.5rem}ul{padding:0;list-style:none}li{margin:1rem 0}.subtle{color:GrayText}</style></head><body>${body}</body></html>`,
-    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`,
+    { status, headers: HEADERS }
   );
 
 const SignInResponse = Schema.Struct({ url: Schema.String });

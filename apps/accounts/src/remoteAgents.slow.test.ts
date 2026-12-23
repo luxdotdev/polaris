@@ -306,6 +306,46 @@ test("the consent page shows nothing of a request that was changed or has expire
   }
 });
 
+test("no page a browser can open here may be framed", async () => {
+  const browser = browserFor(grace);
+  const consent = await browser.follow(claudeAuthorization(verifier()));
+  expect(new URL(consent.url).pathname).toBe("/oauth/consent");
+
+  const paths = [
+    "/sign-in",
+    "/sign-in/done",
+    "/sign-in/failed",
+    "/device",
+    "/device?user_code=ABCDEFGH",
+    "/oauth/signed-in",
+    "/oauth/consent",
+    "/remote-agents",
+    "/api/auth/error?error=state_mismatch",
+  ];
+
+  const opened = await Promise.all(
+    paths.map((path) => browser.follow(`${accounts.origin}${path}`))
+  );
+
+  for (const { response, url } of [consent, ...opened]) {
+    const headers = {
+      url,
+      type: response.headers.get("content-type"),
+      frame: response.headers.get("x-frame-options"),
+      framedBy: /frame-ancestors [^;]+/.exec(
+        response.headers.get("content-security-policy") ?? ""
+      )?.[0],
+    };
+
+    expect(headers).toEqual({
+      url,
+      type: "text/html; charset=utf-8",
+      frame: "DENY",
+      framedBy: "frame-ancestors 'none'",
+    });
+  }
+});
+
 test("revoking a Remote Agent stops its refresh, and the list shows it by client name until then", async () => {
   const user: FakeGitHubUser = { ...ada, id: 503, login: "revoker" };
   const tokens = await connectClaude(browserFor(user));
