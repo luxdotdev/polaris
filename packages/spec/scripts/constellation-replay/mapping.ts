@@ -347,6 +347,28 @@ const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
   return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
 };
 
+/** A Harness question answered or withdrawn while its signal is owed (ENG-1375). */
+export const mapSettledQuestion = (
+  g: ReplayGroup,
+  requestId: string,
+  host: string
+): Array<string> => {
+  const revision = g.owedSignals.withdraw(requestId);
+
+  if (revision === null) return [];
+  const steer = g.watchPreparation;
+  const prepared = steer?.signals.includes(revision) === true;
+
+  if (steer !== null)
+    g.watchPreparation = { ...steer, signals: steer.signals.filter((owed) => owed !== revision) };
+
+  const retried = g.recoveredSignals.delete(revision);
+
+  return [
+    g.event(host, `NavigatorSignalWithdrawn({ prepared: ${prepared}, retried: ${retried} })`),
+  ];
+};
+
 const watched = (g: ReplayGroup, e: WatchedEvent) => {
   if (e.steered && e.phase === "prepared") {
     if (e.prefix !== undefined)

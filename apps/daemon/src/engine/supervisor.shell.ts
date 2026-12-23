@@ -8,6 +8,7 @@ import type { SessionId, TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ShellCommandRun, TurnInput } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
+import { logRedactedWarning } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime } from "./runtime.ts";
 import { deliveryOwner, failDelivery, sendPrompt } from "./supervisor.delivery.ts";
 import { beginShellJob, endShellJob, runShellJob, type ShellJob } from "./shellCommands.ts";
@@ -52,7 +53,7 @@ export const shellTurns = (
       for (const { id, text, attachments } of job.steers)
         yield* live.session
           .steer(text, attachments, id)
-          .pipe(Effect.catch((error) => Effect.logWarning(`a held steer: ${error.message}`)));
+          .pipe(Effect.catchCause(logRedactedWarning("a steer held for the shell command failed")));
     });
 
   /** Runs the command, then delivers it; forked, so the caller's lock is released meanwhile. */

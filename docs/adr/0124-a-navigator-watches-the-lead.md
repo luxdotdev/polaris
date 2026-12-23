@@ -69,7 +69,10 @@ has a Navigator attached and started with Navigator enabled, its current Lead's 
 its own `notify` are quiet. A Harness question still exists in the Lead transcript, but does not
 raise a banner, push, Live Activity alert or Needs You badge. Since it also ends no Turn, the
 Navigator is told of it as a Lead message with its options, once per request (ENG-1375), and
-sends the user to the Lead's transcript, the only place it can be answered. A typed question routed to the user
+sends the user to the Lead's transcript, the only place it can be answered. Once the question is
+answered or withdrawn, no later Watch carries it. The Lead's text in a Watch passes the same
+Shared Memory admission as a worker's: text from a Lead that read private memory is withheld from
+a Navigator that may not see it, which is told only that the text is private. A typed question routed to the user
 by escalation or fallback still reaches them, as do explicit hand-ups, pending Approvals, Secret
 Requests and a Turn waiting on Continue. Failure and Stop signals are not suppressed when the
 Lead has no Navigator. Release, detachment and Lead handover take effect from the committed
