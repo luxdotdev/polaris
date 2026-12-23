@@ -8,7 +8,15 @@ import { Predicate, Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 import type { Capability } from "./capabilities.ts";
 import { NotFound } from "./errors.ts";
-import { LinkedDeviceId, PairingId, PersonId, ScheduleId, ShareId, Timestamp } from "./ids.ts";
+import {
+  LinkedDeviceId,
+  PairingId,
+  PersonId,
+  ScheduleId,
+  SessionId,
+  ShareId,
+  Timestamp,
+} from "./ids.ts";
 
 /**
  * One thing a Pairing or a Share allows: the Grant literal names are a contract with
@@ -58,9 +66,10 @@ export class Pairing extends Schema.Class<Pairing>("Pairing")({
 
 /**
  * Who sent a command: a token-less Client (the Desktop App), a paired Extension, a Linked
- * Device over the Polaris Relay, a Teammate acting through a Share (ADR 0112), or a Schedule's
- * firing (ADR 0145). Clients without `actor.linked-device`, `actor.teammate`, `actor.remote-agent`
- * or `schedules` read that variant as Client.
+ * Device over the Polaris Relay, a Teammate acting through a Share (ADR 0112), a Schedule's
+ * firing (ADR 0145), or an Agent Session writing a Comment (ADR 0113). Clients without
+ * `actor.linked-device`, `actor.teammate`, `actor.remote-agent`, `schedules` or
+ * `actor.agent-session` read that variant as Client.
  */
 export const Actor = Schema.TaggedUnion({
   Client: {},
@@ -72,6 +81,8 @@ export const Actor = Schema.TaggedUnion({
   RemoteAgent: { clientId: Schema.String, name: Schema.String },
   /** A Schedule's firing (ADR 0145): the Turn it sent, and the time its rule named. */
   Schedule: { scheduleId: ScheduleId, scheduledFor: Timestamp },
+  /** The agent of `sessionId`, on the Comments it adds, edits, resolves and reopens. */
+  AgentSession: { sessionId: SessionId },
 });
 
 export type Actor = typeof Actor.Type;
@@ -94,6 +105,9 @@ export const actorFor = (actor: Actor, capabilities: ReadonlyArray<Capability>):
 
   if (Predicate.isTagged(actor, "Schedule"))
     return capabilities.includes("schedules") ? actor : CLIENT_ACTOR;
+
+  if (Predicate.isTagged(actor, "AgentSession"))
+    return capabilities.includes("actor.agent-session") ? actor : CLIENT_ACTOR;
 
   return actor;
 };

@@ -246,6 +246,13 @@ describe("old Clients", () => {
     expect(actorFor(actor, ["schedules"])).toBe(actor);
   });
 
+  test("read an agent's Comment as a Client's unless they announced actor.agent-session", () => {
+    const actor = Actor.cases.AgentSession.make({ sessionId: session });
+
+    expect(actorFor(actor, ["schedules"])).toEqual(Actor.cases.Client.make({}));
+    expect(actorFor(actor, ["actor.agent-session"])).toBe(actor);
+  });
+
   test("send feedback that names no Comments", () => {
     const wire =
       '{"_tag":"SendFeedback","sessionId":"s1","feedback":{"message":null,"comments":[]},"attachments":[]}';

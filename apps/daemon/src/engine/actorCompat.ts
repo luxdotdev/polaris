@@ -1,6 +1,6 @@
 /**
- * A Client that didn't announce `actor.linked-device` or `actor.teammate` can't decode that
- * Actor, so it reads a Linked Device's or a Teammate's actions as a Client's (`actorFor`, ADR 0083).
+ * A Client that didn't announce an Actor variant's capability (`actor.teammate`, `schedules`…)
+ * can't decode it, so it reads those actions as a Client's (`actorFor`, ADR 0083).
  */
 import {
   type Actor,
@@ -156,7 +156,8 @@ const decodesEveryActor = (capabilities: ReadonlyArray<Capability>) =>
   capabilities.includes("actor.linked-device") &&
   capabilities.includes("actor.teammate") &&
   capabilities.includes("actor.remote-agent") &&
-  capabilities.includes("schedules");
+  capabilities.includes("schedules") &&
+  capabilities.includes("actor.agent-session");
 
 const rewriteFor = (capabilities: ReadonlyArray<Capability>): Rewrite =>
   Object.assign((actor: Actor) => actorFor(actor, capabilities), {
