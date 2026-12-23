@@ -18,6 +18,7 @@ import { hostSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
 import { makeTerminalsWith, TerminalItem, Terminals } from "./Terminals.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const oscPattern = new RegExp(`${OSC_PREFIX[0]}\\](?:7|133|6973);[^${OSC_BEL}]*${OSC_BEL}`, "g");
 
@@ -128,19 +129,20 @@ const interact = Effect.fnUntraced(function* (
 
   const waitFor = (text: string, from = 0, stripOsc = false) =>
     Effect.gen(function* () {
-      for (let i = 0; i < 150; i++) {
-        const chunk = output.slice(from);
-
-        if ((stripOsc ? chunk.replace(oscPattern, "") : chunk).includes(text)) return chunk;
-        yield* Effect.sleep("20 millis");
-      }
-
       const redact = (value: string) =>
         nonce === undefined ? value : value.replaceAll(nonce, "<nonce>");
 
-      throw new Error(
-        `Missing ${JSON.stringify(redact(text))} in ${JSON.stringify(redact(output.slice(from)))}`
+      const arrived = stillWaiting(
+        () => `${JSON.stringify(redact(text))} in ${JSON.stringify(redact(output.slice(from)))}`
       );
+
+      const shown = () =>
+        stripOsc ? output.slice(from).replace(oscPattern, "") : output.slice(from);
+
+      while (!shown().includes(text)) yield* Effect.sleep("20 millis");
+      arrived();
+
+      return output.slice(from);
     });
 
   const osc = (code: number, data: string) => `\x1b]${code};${data};polaris-nonce=${nonce}\x07`;

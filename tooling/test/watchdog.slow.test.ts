@@ -19,7 +19,7 @@ const alive = (pid: number) => {
 
 /** The killed `pid` if it outlives 10 s, as `ps` shows it; it lingers until it is reaped. */
 const survivor = async (pid: number) => {
-  for (let tries = 0; tries < 200 && alive(pid); tries++) await Bun.sleep(50);
+  while (alive(pid)) await Bun.sleep(50);
 
   if (!alive(pid)) return null;
 

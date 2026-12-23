@@ -41,10 +41,9 @@ const command = (value: Command) => ({
   command: value,
 });
 
-const waitUntil = (ready: () => boolean, duration: number) =>
+const waitUntil = (ready: () => boolean) =>
   Effect.suspend(() => (ready() ? Effect.void : Effect.fail(new Error("Waiting for Host")))).pipe(
-    Effect.retry({ schedule: Schedule.spaced("20 millis") }),
-    Effect.timeout(duration)
+    Effect.retry({ schedule: Schedule.spaced("20 millis") })
   );
 
 const start = Effect.fnUntraced(function* (accounts: Accounts, relayUrl: string, legacy: boolean) {
@@ -271,7 +270,7 @@ const exercise = Effect.fnUntraced(function* () {
 
   const connection = yield* open(browser, pool, hostId);
   const legacy = yield* open(browser, pool, old.hostId);
-  yield* waitUntil(() => connection.live() !== null, 20000);
+  yield* waitUntil(() => connection.live() !== null);
   const live = connection.live();
 
   if (!live) throw new Error("Lost Web App connection");
@@ -280,7 +279,7 @@ const exercise = Effect.fnUntraced(function* () {
   if (!linked) throw new Error("Browser never linked");
   expect(linked.kind).toBe("web-app");
   yield* work(live.client, linked).pipe(Effect.timeout("10 seconds"));
-  yield* waitUntil(() => legacy.view().status.state === "needs-attention", 20000);
+  yield* waitUntil(() => legacy.view().status.state === "needs-attention");
   expect(legacy.view().status.failure).toMatchObject({
     reason: "protocol-mismatch",
     older: "daemon",
@@ -302,7 +301,7 @@ const exercise = Effect.fnUntraced(function* () {
   ).toMatchObject({ reason: "person" });
   expect((yield* live.client["devices.list"]()).map((device) => device.id)).toEqual([linked.id]);
   yield* desktop["devices.unlink"]({ id: linked.id });
-  yield* waitUntil(() => live.signal.aborted, 20000);
+  yield* waitUntil(() => live.signal.aborted);
 
   // A call that hangs until the timeout is a success (`None`), so it can't pass for a refusal.
   const after = yield* Effect.exit(

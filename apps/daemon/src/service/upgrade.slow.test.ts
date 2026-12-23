@@ -66,13 +66,8 @@ const info = (socketPath: string): Promise<Info> =>
     }).catch(reject);
   });
 
-const waitFor = async (condition: () => boolean, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(20);
-  }
+const waitFor = async (condition: () => boolean) => {
+  while (!condition()) await Bun.sleep(20);
 };
 
 const alive = (pid: number) => {
@@ -251,10 +246,8 @@ execveOnly("execve hand-off", () => {
       stdio: ["ignore", "ignore", "ignore"],
     });
 
-    const deadline = Date.now() + 10_000;
-
-    // Spin, not sleep: the signal must land right after the pid file is written.
-    while (!existsSync(pidFile) && Date.now() < deadline) {}
+    // No pause, only a turn, so the test can time out: the signal must land right after the pid file.
+    while (!existsSync(pidFile)) await new Promise((resolve) => setImmediate(resolve));
 
     process.kill(daemon.pid, "SIGUSR2");
     const booted = daemon;

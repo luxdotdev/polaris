@@ -135,14 +135,9 @@ export const fakeHost = (idleMs = 300, { android = false } = {}): FakeHost => {
   };
 };
 
-/** Polls `check` every 10 ms until it holds, failing after `timeoutMs`: generous, for a loaded test run. */
-export const until = async (check: () => boolean, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await Bun.sleep(10);
-  }
+/** Polls `check` every 10 ms until it holds; the test's own timeout is the only limit. */
+export const until = async (check: () => boolean) => {
+  while (!check()) await Bun.sleep(10);
 };
 
 export const alive = (pid: number | null) => {

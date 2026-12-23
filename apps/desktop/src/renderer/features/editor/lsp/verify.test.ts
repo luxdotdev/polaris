@@ -206,12 +206,7 @@ const held = (f: ReturnType<typeof coordinatorFixture>) => {
 };
 
 const opened = async (f: ReturnType<typeof coordinatorFixture>) => {
-  for (
-    let i = 0;
-    i < 100 && !syncs(f).some(([tag]) => tag === "Open" && f.service.requests.length > 0);
-    i++
-  )
-    await flush(1);
+  while (!syncs(f).some(([tag]) => tag === "Open" && f.service.requests.length > 0)) await flush(1);
 };
 
 test("Editor requests wait while a shadow is open, so no answer can mention it", async () => {

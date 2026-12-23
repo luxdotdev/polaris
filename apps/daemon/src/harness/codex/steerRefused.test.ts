@@ -42,7 +42,6 @@ const WAIT_MS = 15_000;
 const items = (count: number) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
-    const deadline = Date.now() + WAIT_MS;
 
     for (;;) {
       const model = yield* store.model;
@@ -54,10 +53,6 @@ const items = (count: number) =>
 
       if (found.length >= count) return found;
 
-      if (Date.now() > deadline)
-        return yield* Effect.die(
-          new Error(`timed out waiting for ${count} items (saw ${found.length})`)
-        );
       yield* Effect.sleep(Duration.millis(5));
     }
   });

@@ -26,7 +26,7 @@ const opened = async (configure: (service: EditorProviderFixture) => void) => {
   const target = { hostKey: "reuse", workspaceId: f.workspaceId, path: file.path };
   const formatting = createAppFormatting(() => f.app);
 
-  for (let count = 0; count < 100 && formatting.canFormat?.(target) !== true; count++)
+  while (formatting.canFormat?.(target) !== true)
     await new Promise((resolve) => setTimeout(resolve, 1));
 
   let disk = "";
@@ -150,10 +150,8 @@ test("a Trust change made elsewhere reaches the popover when it replaces the con
     o.f.service.trustStatus = trusted;
     o.f.replace(o.file);
 
-    for (let count = 0; count < 100; count++) {
-      if (Object.values(trustStore.getState().statuses).some((s) => s.trust.revision === 9)) break;
+    while (!Object.values(trustStore.getState().statuses).some((s) => s.trust.revision === 9))
       await new Promise((resolve) => setTimeout(resolve, 1));
-    }
 
     expect(o.f.requests).toContain("languages.trust.inspect");
     expect(Object.values(trustStore.getState().statuses)).toContainEqual(trusted);

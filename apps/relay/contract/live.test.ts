@@ -16,6 +16,7 @@ import {
   startTestRelay,
   type TestRelay,
 } from "./testing/relay.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const TOKEN = "b2".repeat(40);
 
@@ -27,14 +28,13 @@ const OTHER_SLICE = "YW5vdGhlci1ob3N0cy1zZWFsZWQtc2xpY2U";
 
 const decodeLive = Schema.decodeUnknownSync(Schema.fromJsonString(LivePushRequest));
 
-/** Polls until `check` holds; the deadline is only a hang guard. */
+/** Polls until `check` holds. */
 const until = async (check: () => boolean, what: string) => {
-  const deadline = Date.now() + 12_000;
+  const arrived = stillWaiting(() => what);
 
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`never happened: ${what}`);
-    await Bun.sleep(10);
-  }
+  while (!check()) await Bun.sleep(10);
+
+  arrived();
 };
 
 describe("through the relay", () => {

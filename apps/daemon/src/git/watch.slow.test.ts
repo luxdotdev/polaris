@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { Effect, Exit, Layer, Option, Queue, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../files/testing.ts";
@@ -8,7 +8,13 @@ import { gitText } from "./git.ts";
 import { GitRpcs, GitRpcsLive } from "./GitRpcs.ts";
 import { gitStatus } from "./status.ts";
 import { makeRepo, removeTempDir, tempDir, write } from "./testing.ts";
+import { nativeWatchesLive } from "../files/fsevents.ts";
+import { subscribeDirectoryChanges } from "../files/watch.ts";
 import { gitDirsOf, watchGitState } from "./watch.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
+
+/** Not a name `git.watch` counts as git's state. */
+const MARKER = "polaris-marker";
 
 const cleanup: Array<() => void> = [];
 
@@ -21,40 +27,89 @@ afterEach(() => {
  * it: a native watch may start some time after it is asked for.
  */
 const armed = async (gitDir: string, seen: () => boolean) => {
-  const deadline = Date.now() + 10_000;
+  const arrived = stillWaiting(() => "the watch to report a change");
 
   while (!seen()) {
-    if (Date.now() > deadline) throw new Error("the watch never reported a change");
     writeFileSync(join(gitDir, "ORIG_HEAD"), `${Date.now()}\n`);
     await Bun.sleep(20);
   }
+
+  arrived();
+};
+
+/**
+ * Follows `dir` beside the watch under test. The returned function writes a file git's state doesn't
+ * include: a directory's changes are reported in order, so once that one is, all earlier ones were.
+ * It gives `counted()` at that moment, and resolves after the recheck that ends each burst.
+ */
+const follow = (dir: string, counted: () => number) => {
+  let marks = 0;
+  let countAtMark: number | null = null;
+  let rechecked = false;
+
+  cleanup.push(
+    subscribeDirectoryChanges(dir, (path) => {
+      if (basename(path).startsWith(MARKER)) {
+        countAtMark ??= counted();
+        rechecked = false;
+      } else if (path === dir) rechecked = countAtMark !== null;
+    })
+  );
+
+  return async () => {
+    countAtMark = null;
+
+    // Bun can drop a change read within 1 ms of another, so a mark is written again after 2 s.
+    for (let turn = 0; countAtMark === null; turn++) {
+      if (turn % 100 === 0) writeFileSync(join(dir, `${MARKER}-${marks++}`), "");
+      await Bun.sleep(20);
+    }
+
+    const count = countAtMark;
+
+    while (!rechecked) await Bun.sleep(5);
+
+    return count;
+  };
 };
 
 /** Watches `cwd` and counts changes, once it reports them and setup's own have stopped. */
 const watching = async (cwd: string) => {
   let count = 0;
   const dirs = await gitDirsOf(cwd);
-  const stop = watchGitState(dirs, () => count++);
-  cleanup.push(stop);
+  const logs = join(dirs.gitDir, "logs");
+  let release: (() => void) | null = watchGitState(dirs, () => count++);
+  const mark = follow(dirs.gitDir, () => count);
+  let markLogs: (() => Promise<number>) | null = null;
   // Changes since the last `next`: on Windows they arrive while the git call is still running.
   let seen = 0;
 
   const watch = {
-    count: () => count,
-    /** Resolves true once a change has arrived, false after `ms` without one. */
-    next: async (ms = 3000) => {
-      for (let waited = 0; waited < ms && count === seen; waited += 20) await Bun.sleep(20);
-
-      const arrived = count > seen;
+    /** Resolves once a change has arrived; none leaves the test here until it times out. */
+    next: async () => {
+      while (count === seen) await Bun.sleep(20);
       seen = count;
-
-      return arrived;
+    },
+    /** Resolves once every change made so far has been counted. */
+    settle: async () => {
+      if (existsSync(logs)) markLogs ??= follow(logs, () => count);
+      // A watch that just opened makes the others recheck.
+      await nativeWatchesLive();
+      await markLogs?.();
+      await mark();
+      seen = count;
+    },
+    /** How many changes were counted since `settle`, every one made so far included. */
+    sinceSettled: async () => (await mark()) - seen,
+    stop: () => {
+      release?.();
+      release = null;
     },
   };
 
+  cleanup.push(watch.stop);
   await armed(dirs.gitDir, () => count > 0);
-
-  while (await watch.next(150));
+  await watch.settle();
 
   return watch;
 };
@@ -84,7 +139,7 @@ describe("watchGitState", () => {
 
     await gitText(root, args);
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
   });
 
   test("an external git fetch that brings commits is seen, so behind moves", async () => {
@@ -114,7 +169,7 @@ describe("watchGitState", () => {
 
     await gitText(root, ["fetch", "-q", "origin"]);
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
     expect((await gitStatus(root)).behind).toBe(1);
   });
 
@@ -127,7 +182,7 @@ describe("watchGitState", () => {
 
     await gitStatus(root);
 
-    expect(await watch.next(400)).toBe(false);
+    expect(await watch.sinceSettled()).toBe(0);
   });
 
   test("a linked worktree's git dir, outside its root, is watched", async () => {
@@ -140,7 +195,7 @@ describe("watchGitState", () => {
 
     await gitText(linked, ["add", "a.txt"]);
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
   });
 
   test("a Workspace in a subfolder of the repository is watched", async () => {
@@ -151,7 +206,7 @@ describe("watchGitState", () => {
     write(root, "a.txt", "two\n");
     await gitText(root, ["add", "a.txt"]);
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
   });
 
   test("an empty commit, which moves only HEAD's reflog and the branch ref, is seen", async () => {
@@ -165,7 +220,7 @@ describe("watchGitState", () => {
     // Only HEAD's reflog and the branch ref move on an empty commit.
     await gitText(root, ["commit", "-q", "--allow-empty", "-m", "second"]);
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
   });
 
   test("a reflog that appears after the watch opens is watched too", async () => {
@@ -173,29 +228,30 @@ describe("watchGitState", () => {
     cleanup.push(() => removeTempDir(root));
     const watch = await watching(root);
 
-    // The first commit creates .git/logs; settle its own events before the reflog moves.
+    // The first commit creates .git/logs. `settle` opens a watch right after it, for which macOS can
+    // drop that event: the recheck that follows must find the folder.
     write(root, "a.txt", "one\n");
     await gitText(root, ["add", "a.txt"]);
     await gitText(root, ["commit", "-qm", "first"]);
-    expect(await watch.next()).toBe(true);
+    await watch.next();
 
-    while (await watch.next(150));
+    await watch.settle();
 
     // Only the reflog moves: a real commit also rewrites the index, which hides a dead logs watch.
     appendFileSync(join(root, ".git", "logs", "HEAD"), "moved\n");
 
-    expect(await watch.next()).toBe(true);
+    await watch.next();
   });
 
   test("stopping releases the watch", async () => {
     const root = await repo();
     const watch = await watching(root);
-    cleanup.pop()?.();
+    watch.stop();
 
     write(root, "a.txt", "two\n");
     await gitText(root, ["add", "a.txt"]);
 
-    expect(await watch.next(400)).toBe(false);
+    expect(await watch.sinceSettled()).toBe(0);
   });
 });
 
@@ -221,7 +277,7 @@ describe("git.watch", () => {
 
           yield* Effect.promise(() => gitText(root, ["add", "a.txt"]));
 
-          return yield* Queue.take(items).pipe(Effect.timeout("3 seconds"));
+          return yield* Queue.take(items);
         }).pipe(Effect.provide(handlers))
       )
     );
@@ -238,10 +294,7 @@ describe("git.watch", () => {
         Effect.gen(function* () {
           const client = yield* RpcTest.makeClient(GitRpcs);
 
-          return yield* client["git.watch"]({ cwd: plain }).pipe(
-            Stream.runHead,
-            Effect.timeout("3 seconds")
-          );
+          return yield* client["git.watch"]({ cwd: plain }).pipe(Stream.runHead);
         }).pipe(Effect.provide(handlers))
       )
     );

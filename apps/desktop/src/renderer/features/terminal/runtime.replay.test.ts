@@ -6,6 +6,7 @@ import type { PolarisApi, SubscriptionListener, TerminalItem } from "../../../sh
 import { standInBridge } from "../bridge.ts";
 import { completionOf } from "./completion/index.ts";
 import { disposeTerminal, mountTerminal } from "./runtime.ts";
+import { stillWaiting } from "../../../../../../tooling/test/stillWaiting.ts";
 
 interface Feed {
   readonly hostKey: string;
@@ -51,12 +52,11 @@ const typed = (terminalId: string) =>
   );
 
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 10_000;
+  const arrived = stillWaiting(() => label);
 
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  arrived();
 };
 
 const parsedOutput = async (id: string, text: string) => {

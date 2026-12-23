@@ -108,8 +108,7 @@ export const waitForForegroundReceipt = (store: EventStore["Service"], sessionId
     Effect.repeat({
       until: (reports) => reports.length === 0,
       schedule: Schedule.spaced("10 millis"),
-    }),
-    Effect.timeout("10 seconds")
+    })
   );
 
 export const recordParentItem = Effect.fnUntraced(function* <A, E, R>(

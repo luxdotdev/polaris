@@ -102,7 +102,7 @@ test("hangs", () => {
     const marker = join(dir, "test.pid");
 
     try {
-      for (let tries = 0; tries < 200 && !existsSync(marker); tries++) await Bun.sleep(50);
+      while (!existsSync(marker)) await Bun.sleep(50);
       const pids = [...directChildren(child.pid), Number(readFileSync(marker, "utf8"))];
 
       expect(pids).toHaveLength(availableParallelism() + 2);
@@ -111,7 +111,7 @@ test("hangs", () => {
       expect(await child.exited).toBe(130);
 
       // A killed orphan stays visible until init reaps it, which a loaded machine can delay.
-      for (let tries = 0; tries < 200 && pids.some(alive); tries++) await Bun.sleep(50);
+      while (pids.some(alive)) await Bun.sleep(50);
       expect(pids.flatMap((pid) => (alive(pid) ? [describeProcess(pid)] : []))).toEqual([]);
     } finally {
       child.kill("SIGTERM");

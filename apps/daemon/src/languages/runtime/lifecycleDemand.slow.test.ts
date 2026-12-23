@@ -13,12 +13,7 @@ import { openFileWatchCount } from "../../files/watch.ts";
 import { fixture } from "./fixtures.testing.ts";
 
 async function until(check: () => boolean | Promise<boolean>) {
-  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
-    if (await check()) return;
-    await Bun.sleep(5);
-  }
-
-  throw new Error("Lifecycle deadline");
+  while (!(await check())) await Bun.sleep(5);
 }
 
 async function closeDocument(

@@ -164,21 +164,10 @@ export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<t
 /** Real time, though a world runs on a TestClock. */
 const liveClock = Clock.Clock.defaultValue();
 
-/** Poll a positive condition; the monotonic deadline is only a hang guard. */
-export const wait = Effect.fnUntraced(function* (
-  predicate: () => Effect.Effect<boolean>,
-  timeoutMs: number = 10_000
-) {
-  const deadline = performance.now() + timeoutMs;
-
-  do {
-    if (yield* predicate()) return;
+/** Polls a condition that must come true; the test's own timeout is the only limit. */
+export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<boolean>) {
+  while (!(yield* predicate()))
     yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
-  } while (performance.now() < deadline);
-
-  if (yield* predicate()) return;
-
-  throw new Error("delivery did not settle");
 });
 
 export const setup = Effect.fnUntraced(function* (

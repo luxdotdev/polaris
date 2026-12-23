@@ -312,6 +312,7 @@ export class EffectStepScheduler implements HostScheduler {
     const deadline = performance.now() + this.ioDeadlineMs;
     const budget: QuantaBudget = { left: this.maxQuanta };
 
+    // oxlint-disable-next-line polaris/no-capped-poll -- `ioDeadlineMs` is this scheduler's own contract: it reports `io`
     for (;;) {
       const outcome = await this.pumpAsync(() => false, budget);
 

@@ -6,6 +6,7 @@ import { processCreated, writePrivateFile } from "../../platform/windowsNative.t
 import { readAppServerState, stopAppServer, tokenFileOf } from "./AppServer.ts";
 import { ownsListen, serverArgs } from "./windowsServer.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const windowsOnly = test.skipIf(process.platform !== "win32");
 
@@ -59,15 +60,11 @@ describe("a server a previous Daemon left", () => {
 
       try {
         const createdAt = async (pid: number) => {
-          const deadline = Date.now() + 10_000;
-
           for (;;) {
             const created = processCreated(pid);
 
             if (created !== null) return created;
 
-            if (Date.now() > deadline)
-              throw new Error(`processCreated(${pid}) never became available`);
             await Bun.sleep(20);
           }
         };
@@ -102,13 +99,13 @@ describe("a server a previous Daemon left", () => {
           ours: RECORDED_PID,
         });
 
-        const exitDeadline = Date.now() + 10_000;
+        const arrived = stillWaiting(
+          () => `ours listener pid ${children.ours.pid} still running after stop`
+        );
 
-        while (isRunning(children.ours.pid)) {
-          if (Date.now() > exitDeadline)
-            throw new Error(`ours listener pid ${children.ours.pid} still running after stop`);
-          await Bun.sleep(20);
-        }
+        while (isRunning(children.ours.pid)) await Bun.sleep(20);
+
+        arrived();
 
         expect(
           Object.fromEntries(

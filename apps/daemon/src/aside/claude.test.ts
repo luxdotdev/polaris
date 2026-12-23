@@ -79,7 +79,7 @@ say({type:'result',subtype:'success',is_error:false,result:'Parsing files.'});
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   });
-}, 15_000);
+});
 
 test.each([
   [
@@ -119,14 +119,10 @@ setInterval(() => {}, 1000);
     Effect.scoped(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkScoped(collect(binary, root).answer);
-        const deadline = Date.now() + 12_000;
 
         while (!(yield* Effect.promise(() => Bun.file(join(root, "started")).exists()))) {
           if (fiber.pollUnsafe() !== undefined)
             return yield* Effect.die(new Error("Claude Aside exited before writing started pid"));
-
-          if (Date.now() > deadline)
-            return yield* Effect.die(new Error("timed out waiting for Claude Aside to start"));
           yield* Effect.sleep(10);
         }
 
@@ -139,4 +135,4 @@ setInterval(() => {}, 1000);
       })
     )
   );
-}, 15_000);
+});

@@ -16,6 +16,7 @@ import { posixTest } from "../../platform/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { harnessProcesses } from "../processIdentity.ts";
 import { startServer } from "../../transport/server.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const dirs: Array<string> = [];
 
@@ -235,13 +236,11 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(Number.isInteger(old) && old > 0).toBe(true);
       process.kill(old, "SIGKILL");
 
-      const deadline = Date.now() + 10_000;
+      const arrived = stillWaiting(() => `Codex app-server pid ${old} did not exit after SIGKILL`);
 
-      while (isOurAppServer(old, socketPath)) {
-        if (Date.now() > deadline)
-          throw new Error(`Codex app-server pid ${old} did not exit after SIGKILL`);
-        await Bun.sleep(20);
-      }
+      while (isOurAppServer(old, socketPath)) await Bun.sleep(20);
+
+      arrived();
 
       await connectOnce(options);
       expect(recordedPid(stateFile)).not.toBe(old);

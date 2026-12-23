@@ -157,12 +157,7 @@ const bind = () =>
 let unbind = bind();
 
 const waitUntil = async (predicate: () => boolean) => {
-  const start = performance.now();
-
-  while (!predicate()) {
-    if (performance.now() - start > 5000) throw new Error("Fixture condition timed out");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  while (!predicate()) await new Promise((resolve) => setTimeout(resolve, 5));
 };
 
 const open = async () => {

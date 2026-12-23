@@ -25,9 +25,7 @@ const native = test.skipIf(process.platform !== "darwin" && process.platform !==
 
 const node = Bun.which("node")!;
 
-const until = async <A>(read: () => A | Promise<A>, ms = 5000): Promise<NonNullable<A>> => {
-  const deadline = Date.now() + ms;
-
+const until = async <A>(read: () => A | Promise<A>): Promise<NonNullable<A>> => {
   for (;;) {
     try {
       const value = await read();
@@ -35,7 +33,6 @@ const until = async <A>(read: () => A | Promise<A>, ms = 5000): Promise<NonNulla
       if (value !== undefined && value !== null) return value;
     } catch {}
 
-    if (Date.now() > deadline) throw new Error("condition not reached");
     await Bun.sleep(20);
   }
 };

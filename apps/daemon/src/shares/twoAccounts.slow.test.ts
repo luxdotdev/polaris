@@ -14,7 +14,7 @@ import {
   ShareTarget,
 } from "@polaris/protocol";
 import { fromBase64Url, toBase64Url } from "@polaris/protocol/relay";
-import { Effect, Option, Redacted } from "effect";
+import { Effect, Option, Redacted, Schedule } from "effect";
 import {
   DeviceSocket,
   makeDevice,
@@ -115,23 +115,18 @@ test("one device signed in to two Accounts holds a connection as each person, an
       const hostKey = Option.getOrThrow(fromBase64Url(host.status.hostNoiseKey));
 
       /** A session whose handshake names `claim`; null when the Host never answers. */
-      const connect = (claim: Uint8Array | undefined, tries = 1) =>
+      const connect = (claim: Uint8Array | undefined) =>
         Effect.gen(function* () {
-          for (let attempt = 0; attempt < tries; attempt++) {
-            const transport = yield* Effect.promise(() => mux.open(hostKey, laptop.noise, claim));
+          const transport = yield* Effect.promise(() => mux.open(hostKey, laptop.noise, claim));
 
-            if (transport !== null) return (yield* connectRpcWith(Probe, transport)).client;
-          }
-
-          return null;
+          return transport === null ? null : (yield* connectRpcWith(Probe, transport)).client;
         });
 
       const connected = (claim: Uint8Array | undefined) =>
-        Effect.map(connect(claim, 8), (client) => {
-          if (client === null) throw new Error("the Teammate's device was refused");
-
-          return client;
-        });
+        Effect.promise(() => mux.opened(hostKey, laptop.noise, claim)).pipe(
+          Effect.flatMap((transport) => connectRpcWith(Probe, transport)),
+          Effect.map((connection) => connection.client)
+        );
 
       const asPersonal = encodeTeammateInit({ issuer: server.issuer, personId: PERSON });
       const asWork = encodeTeammateInit({ issuer: workServer.issuer, personId: WORK });
@@ -163,7 +158,7 @@ test("one device signed in to two Accounts holds a connection as each person, an
       );
 
       expect(refused).toBeInstanceOf(StatementRejected);
-      expect(yield* cutOff(crossed, "3 seconds")).toBe(true);
+      yield* cutOff(crossed);
 
       // A Client that names nobody is neither person here, whichever statement it presents.
       for (const presented of [personalStatement, workStatement]) {
@@ -174,7 +169,7 @@ test("one device signed in to two Accounts holds a connection as each person, an
         expect(nobody).toBeInstanceOf(StatementRejected);
         expect(nobody).toMatchObject({ reason: "person" });
         expect(nobody.message).toBe("This host could not confirm who you are");
-        expect(yield* cutOff(unnamed, "3 seconds")).toBe(true);
+        yield* cutOff(unnamed);
       }
 
       // A claim the issuers don't back gets no answer: a person at the other's issuer, a stranger.
@@ -214,7 +209,8 @@ test("the Client's relay device holds a session as each Account to one Host at o
             teammate,
           })
           .pipe(
-            Effect.retry({ times: 10 }),
+            // Refused until the Host lists the device: ask until it does.
+            Effect.retry(Schedule.spaced("20 millis")),
             Effect.flatMap((transport) => connectRpcWith(Probe, transport)),
             Effect.map((connection) => connection.client)
           );

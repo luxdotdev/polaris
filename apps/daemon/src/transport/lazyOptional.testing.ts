@@ -324,7 +324,7 @@ const origins = async (first: "rpc" | "checkpoint" | "mcp") => {
 
           const sessions = yield* traced.pipe(
             Effect.filterOrFail((found) => found.length > 0),
-            Effect.retry({ times: 200, schedule: Schedule.spaced(10) })
+            Effect.retry(Schedule.spaced(10))
           );
 
           assert.deepEqual(
@@ -491,7 +491,7 @@ const migrations = async () => {
         yield* seed.pipe(Effect.provide(context));
         yield* Effect.suspend(() =>
           existsSync(join(root, "data.sqlite")) ? Effect.void : Effect.fail("not active")
-        ).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced(10) }));
+        ).pipe(Effect.retry(Schedule.spaced(10)));
       })
     )
   );

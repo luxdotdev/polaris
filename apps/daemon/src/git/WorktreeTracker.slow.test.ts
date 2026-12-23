@@ -6,6 +6,7 @@ import { type WorktreeInfo, WorktreeTracker } from "../services.ts";
 import { gitText, runGitRaw } from "./git.ts";
 import { commitAll, makeRepo, removeTempDir, tempDir, write } from "./testing.ts";
 import { parseWorktreeList, watchWorktrees, WorktreeTrackerLive } from "./WorktreeTracker.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const cleanup: Array<string> = [];
 
@@ -303,14 +304,11 @@ describe("WorktreeTracker", () => {
     const seen: Array<ReadonlyArray<WorktreeInfo>> = [];
 
     const waitFor = async (predicate: (list: ReadonlyArray<WorktreeInfo>) => boolean) => {
-      const deadline = Date.now() + 5000;
+      const arrived = stillWaiting(() => `a worktree list; saw ${JSON.stringify(seen)}`);
 
-      while (Date.now() < deadline) {
-        if (seen.some(predicate)) return;
-        await Bun.sleep(25);
-      }
+      while (!seen.some(predicate)) await Bun.sleep(20);
 
-      throw new Error(`timed out; saw ${JSON.stringify(seen)}`);
+      arrived();
     };
 
     const fiber = Effect.runFork(
@@ -345,14 +343,11 @@ describe("WorktreeTracker", () => {
     const seen: Array<ReadonlyArray<WorktreeInfo>> = [];
 
     const waitFor = async (predicate: (list: ReadonlyArray<WorktreeInfo>) => boolean) => {
-      const deadline = Date.now() + 5000;
+      const arrived = stillWaiting(() => `a worktree list; saw ${JSON.stringify(seen)}`);
 
-      while (Date.now() < deadline) {
-        if (seen.some(predicate)) return;
-        await Bun.sleep(25);
-      }
+      while (!seen.some(predicate)) await Bun.sleep(20);
 
-      throw new Error(`timed out; saw ${JSON.stringify(seen)}`);
+      arrived();
     };
 
     const fiber = Effect.runFork(
@@ -394,14 +389,11 @@ describe("WorktreeTracker", () => {
     const seen: Array<ReadonlyArray<WorktreeInfo>> = [];
 
     const waitFor = async (predicate: (list: ReadonlyArray<WorktreeInfo>) => boolean) => {
-      const deadline = Date.now() + 5000;
+      const arrived = stillWaiting(() => `a worktree list; saw ${JSON.stringify(seen)}`);
 
-      while (Date.now() < deadline) {
-        if (seen.some(predicate)) return;
-        await Bun.sleep(25);
-      }
+      while (!seen.some(predicate)) await Bun.sleep(20);
 
-      throw new Error(`timed out; saw ${JSON.stringify(seen)}`);
+      arrived();
     };
 
     const fiber = Effect.runFork(

@@ -22,10 +22,7 @@ test("the log says which socket opened, and how it ended when the Daemon stopped
     for await (const view of polaris.subscribeHost(daemon.hostId)) if (view.connected) break;
     await daemon.stop();
 
-    const deadline = Date.now() + 10_000;
-
-    while (!lines.some((line) => line.startsWith("socket")) && Date.now() < deadline)
-      await Bun.sleep(50);
+    while (!lines.some((line) => line.startsWith("socket"))) await Bun.sleep(50);
     await polaris.close();
   } finally {
     await daemon.stop();

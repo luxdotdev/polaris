@@ -30,6 +30,7 @@ import {
 } from "./checkout.testing.ts";
 import { Engine } from "./Engine.ts";
 import { cid, engineLayer, fakeRepo, makeFakeDriver, makeFakes, tempDir } from "./testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 type Env = Engine | EventStore;
 
@@ -118,20 +119,17 @@ const replay = (steps: ReadonlyArray<Step>) =>
 
     const settle = (expected: { checkout: Observed; world: World }, done: ReadonlyArray<Step>) =>
       Effect.gen(function* () {
-        const deadline = performance.now() + 10_000;
+        let actual: typeof expected | null = null;
+
+        const settled = stillWaiting(
+          () =>
+            `after ${describeSteps(done)}: the Engine shows ${JSON.stringify(actual)}, the model ${JSON.stringify(expected)}`
+        );
 
         while (true) {
-          const actual = yield* observed();
+          actual = yield* observed();
 
-          if (Bun.deepEquals(actual, expected)) return;
-
-          if (performance.now() > deadline) {
-            return yield* Effect.die(
-              new Error(
-                `after ${describeSteps(done)}: the Engine shows ${JSON.stringify(actual)}, the model ${JSON.stringify(expected)}`
-              )
-            );
-          }
+          if (Bun.deepEquals(actual, expected)) return settled();
 
           yield* Effect.sleep(2);
         }

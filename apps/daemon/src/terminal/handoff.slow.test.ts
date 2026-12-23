@@ -120,13 +120,8 @@ const call = <A>(request: FixtureRequest, reply: Schema.ConstraintDecoder<A>): P
     socket.once("close", () => reject(new Error(`${request.op}: closed before answering`)));
   });
 
-const waitFor = async (condition: () => boolean | Promise<boolean>, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(30);
-  }
+const waitFor = async (condition: () => boolean | Promise<boolean>) => {
+  while (!(await condition())) await Bun.sleep(30);
 };
 
 const readUntil = async (id: string, needle: string | RegExp, from = 0) => {

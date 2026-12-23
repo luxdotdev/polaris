@@ -44,12 +44,8 @@ const slowScript = (dir: string, name: string, body: string) => {
   };
 };
 
-const until = async (check: () => boolean, ms: number) => {
-  const end = Date.now() + ms;
-
-  while (!check() && Date.now() < end) await Bun.sleep(20);
-
-  return check();
+const until = async (check: () => boolean) => {
+  while (!check()) await Bun.sleep(20);
 };
 
 describe("an interrupted git call", () => {
@@ -65,7 +61,7 @@ describe("an interrupted git call", () => {
 
     const fiber = Effect.runFork(read);
 
-    expect(await until(() => existsSync(pidFile), 10_000)).toBe(true);
+    await until(() => existsSync(pidFile));
     const hook = Number(readFileSync(pidFile, "utf8").trim());
     expect(gitChildren().length).toBeGreaterThan(0);
 
@@ -73,7 +69,7 @@ describe("an interrupted git call", () => {
 
     // git is reaped before the Effect ends; its hook, killed with it, may take a moment more.
     expect(gitChildren()).toEqual([]);
-    expect(await until(() => !isRunning(hook), 2_000)).toBe(true);
+    await until(() => !isRunning(hook));
   }, 20_000);
 
   describe("a ref transaction", () => {
@@ -117,7 +113,7 @@ describe("an interrupted git call", () => {
         })
       );
 
-      expect(await until(started, 10_000)).toBe(true);
+      await until(started);
       await Effect.runPromise(Fiber.interrupt(fiber));
 
       expect(await written(repo, refs)).toEqual([true, true]);
@@ -141,7 +137,7 @@ describe("an interrupted git call", () => {
           )
         );
 
-        expect(await until(started, 10_000)).toBe(true);
+        await until(started);
         await Effect.runPromise(Fiber.interrupt(fiber));
 
         expect(gitChildren()).toEqual([]);

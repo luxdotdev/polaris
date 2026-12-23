@@ -42,13 +42,8 @@ afterEach(() => {
   removeTempDir(root);
 });
 
-const waitFor = async (condition: () => boolean, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(25);
-  }
+const waitFor = async (condition: () => boolean) => {
+  while (!condition()) await Bun.sleep(25);
 };
 
 const alive = (pid: number) => {

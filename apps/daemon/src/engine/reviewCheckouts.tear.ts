@@ -104,10 +104,12 @@ const tick = () =>
   });
 
 const settleApp = async (app: App): Promise<void> => {
-  const deadline = Date.now() + 2000;
+  // A trial must reject for Tear to shrink it, so this gives up: 10 s is only a hang guard.
+  const deadline = Date.now() + 10_000;
   let stable = 0;
   let lastKey = "";
 
+  // oxlint-disable-next-line polaris/no-capped-poll -- see above
   while (Date.now() < deadline) {
     const model = await runIn(
       app,
@@ -134,6 +136,8 @@ const settleApp = async (app: App): Promise<void> => {
 
     await tick();
   }
+
+  throw new Error(`the checkout never settled: ${lastKey}`);
 };
 
 const dispatchCmd = (app: App, command: Command): Promise<Reply> =>

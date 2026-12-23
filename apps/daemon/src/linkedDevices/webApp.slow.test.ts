@@ -199,8 +199,7 @@ const boundHost = Effect.fnUntraced(function* (devices: ReadonlyArray<TestDevice
     Effect.repeat({
       until: (status) => status.connected && status.issuerSeenAt !== null,
       schedule: Schedule.spaced("25 millis"),
-    }),
-    Effect.timeout("10 seconds")
+    })
   );
 
   const announcements = (ready: (items: ReadonlyArray<WebAppAnnouncement>) => boolean) =>

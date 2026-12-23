@@ -113,12 +113,7 @@ function alive(pid: number) {
 }
 
 async function reaped(pid: number) {
-  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
-    if (!alive(pid)) return;
-    await Bun.sleep(10);
-  }
-
-  throw new Error(`Fixture child ${pid} is still running`);
+  while (alive(pid)) await Bun.sleep(10);
 }
 
 posixTools(

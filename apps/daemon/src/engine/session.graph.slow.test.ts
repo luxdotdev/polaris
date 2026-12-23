@@ -63,6 +63,7 @@ import {
   stepModel,
 } from "./session.testing.ts";
 import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const PARENT = SessionId.make("s-parent");
 
@@ -196,24 +197,23 @@ const replay = (
     /** Wait for the Engine to show `expected` (its reactors run after the ack). */
     const settle = (expected: Observed, done: ReadonlyArray<Step>) =>
       Effect.gen(function* () {
-        const deadline = performance.now() + 10_000;
+        let actual: Observed | null = null;
+
+        const settled = stillWaiting(
+          () =>
+            `after ${done.map((s) => s.type).join(" → ")}: the Engine shows ${JSON.stringify(actual)}, the machine ${JSON.stringify(expected)}`
+        );
 
         while (true) {
           const current = yield* record();
-          const actual = observe(current, harnessLive());
+          actual = observe(current, harnessLive());
 
           if (Bun.deepEquals(actual, expected)) {
             checkSessionSafety(current, done.map((s) => s.type).join(" → "));
 
-            return;
-          }
+            settled();
 
-          if (performance.now() > deadline) {
-            return yield* Effect.die(
-              new Error(
-                `after ${done.map((s) => s.type).join(" → ")}: the Engine shows ${JSON.stringify(actual)}, the machine ${JSON.stringify(expected)}`
-              )
-            );
+            return;
           }
 
           yield* Effect.sleep(2);

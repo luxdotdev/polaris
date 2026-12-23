@@ -33,8 +33,6 @@ export interface RelayConfig {
   readonly liveHostGoneMs: number;
 }
 
-const START_TIMEOUT_MS = 10_000;
-
 /** The variables that give a relay process `config`. */
 const environment = (config: RelayConfig) => ({
   PORT: String(config.port),
@@ -60,6 +58,9 @@ const environment = (config: RelayConfig) => ({
   POLARIS_RELAY_MAX_LIVE_ACTIVITIES: String(config.maxLiveActivities),
   POLARIS_RELAY_LIVE_HOST_GONE_MS: String(config.liveHostGoneMs),
 });
+
+/** Also how a relay that exits at once shows: the wait never yields, so Bun can't set its `exitCode`. */
+const START_TIMEOUT_MS = 30_000;
 
 /** The whole lines of a relay's log, as the events the suite asserts on (no `time`). */
 const parse = (log: string): Array<WideEvent> =>
@@ -101,15 +102,16 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
   });
 
   const read = () => parse(readFileSync(log, "utf8"));
-  const deadline = Date.now() + START_TIMEOUT_MS;
   let port: number | undefined;
+  const deadline = Date.now() + START_TIMEOUT_MS;
 
+  // oxlint-disable-next-line polaris/no-capped-poll -- this never yields, so no test timeout could end it
   while (port === undefined) {
     port = read().find((event) => event.event === "relay.start")?.port;
 
     if (port !== undefined) break;
 
-    if (child.exitCode !== null || Date.now() > deadline)
+    if (Date.now() > deadline)
       throw new Error(`the relay did not start: ${binary}\n${readFileSync(errors, "utf8")}`);
     Bun.sleepSync(2);
   }

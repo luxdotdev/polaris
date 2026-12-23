@@ -48,11 +48,10 @@ describe("systemProbe on this Host", () => {
   test("reads plausible memory, disk and CPU, and CPU time moves", async () => {
     const probe = systemProbe(tmpdir());
     const first = probe.read();
-    const deadline = Date.now() + 10_000;
     let second = probe.read();
 
     // The kernel counts CPU time in ticks: read again until one has passed.
-    while (second.cpu.total <= first.cpu.total && Date.now() < deadline) {
+    while (second.cpu.total <= first.cpu.total) {
       await Bun.sleep(5);
       second = probe.read();
     }

@@ -47,7 +47,7 @@ const setup = async () => {
   });
 
   const next = async () => {
-    for (let i = 0; i < 100 && events.length === 0; i++) await Bun.sleep(1);
+    while (events.length === 0) await Bun.sleep(1);
     const event = events.pop();
 
     if (event === undefined || !Schema.is(P.LanguageContextEvent.cases.ServerRequest)(event))

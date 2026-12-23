@@ -149,14 +149,12 @@ const waitIndexed = (sessionId: SessionId, turnId: TurnId) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
 
-    for (let i = 0; i < 1000; i++) {
+    for (;;) {
       const done = yield* store.origins.indexedTurns([sessionId]);
 
       if (done.has(turnKey(sessionId, turnId))) return;
       yield* Effect.sleep("10 millis");
     }
-
-    return yield* Effect.die(new Error(`${turnId} was never fingerprinted`));
   });
 
 const query = (blamed: Blamed): ReadonlyArray<OriginLineQuery> =>
@@ -439,8 +437,7 @@ describe("Origins", () => {
         const store = yield* EventStore;
         yield* waitIndexed(sid, turnId!);
 
-        for (let i = 0; i < 500 && !(yield* store.origins.backfillDone); i++)
-          yield* Effect.sleep("10 millis");
+        while (!(yield* store.origins.backfillDone)) yield* Effect.sleep("10 millis");
         expect(yield* store.origins.backfillDone).toBe(true);
 
         const model = yield* store.model;
@@ -533,11 +530,10 @@ describe("Origins", () => {
         yield* dispatch(
           Command.cases.SetWorkspaceHidden.make({ workspaceId: workspace.id, hidden: true })
         );
-        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false, 3000);
+        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false);
         yield* waitIndexed(sid, turnId!);
 
-        for (let i = 0; i < 300 && !(yield* store.origins.backfillDone); i++)
-          yield* Effect.sleep("10 millis");
+        while (!(yield* store.origins.backfillDone)) yield* Effect.sleep("10 millis");
         expect(yield* store.origins.backfillDone).toBe(true);
       })
     );

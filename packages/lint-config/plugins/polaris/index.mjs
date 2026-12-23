@@ -1,6 +1,7 @@
 // oxlint JS plugin: Polaris's own rules, shared by every workspace.
 // See packages/lint-config/README.md.
 
+import { noCappedPoll } from "./cappedPoll.mjs";
 import { noFixedSleep } from "./fixedSleep.mjs";
 import { childEnvRule } from "./childEnv.mjs";
 import { noPtrArgument } from "./ptrArgument.mjs";
@@ -174,6 +175,7 @@ export default {
   meta: { name: "polaris" },
   rules: {
     "no-fixed-sleep": noFixedSleep,
+    "no-capped-poll": noCappedPoll,
     "no-stopwatch-assertion": noStopwatchAssertion,
     "no-test-math-random": noTestMathRandom,
     "seed-fast-check": seedFastCheck,

@@ -33,6 +33,7 @@ import { TestClock } from "effect/testing";
 import { startServer } from "./server.ts";
 import { localEndpoint } from "@polaris/protocol/endpoint";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 /** How the next attempt ends: it connects (none) or fails with the failure. */
 type Outcome = Option.Option<ConnectFailure>;
@@ -100,22 +101,17 @@ const replay = (steps: ReadonlyArray<ConnectionStep>) =>
 
     const settle = (expected: ObservedConnection, done: ReadonlyArray<ConnectionStep>) =>
       Effect.gen(function* () {
-        const deadline = Date.now() + 3000;
+        let actual: ObservedConnection | null = null;
+
+        const settled = stillWaiting(
+          () =>
+            `after ${done.map((s) => (s.type === "fail" ? `fail(${s.reason})` : s.type)).join(" → ") || "start"}: the HostConnection shows ${JSON.stringify(actual)}, the machine ${JSON.stringify(expected)}`
+        );
 
         while (true) {
-          const actual = yield* observed;
+          actual = yield* observed;
 
-          if (Bun.deepEquals(actual, expected)) return;
-
-          if (Date.now() > deadline) {
-            const path = done.map((s) => (s.type === "fail" ? `fail(${s.reason})` : s.type));
-
-            return yield* Effect.die(
-              new Error(
-                `after ${path.join(" → ") || "start"}: the HostConnection shows ${JSON.stringify(actual)}, the machine ${JSON.stringify(expected)}`
-              )
-            );
-          }
+          if (Bun.deepEquals(actual, expected)) return settled();
 
           yield* Effect.sleep(1).pipe(Effect.provideService(Clock.Clock, liveClock));
         }

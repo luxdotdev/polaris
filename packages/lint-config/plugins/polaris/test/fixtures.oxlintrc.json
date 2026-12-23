@@ -8,6 +8,7 @@
   "rules": {
     "polaris/no-long-comment": "error",
     "polaris/no-fixed-sleep": "error",
+    "polaris/no-capped-poll": "error",
     "polaris/no-stopwatch-assertion": "error",
     "polaris/no-test-math-random": "error",
     "polaris/seed-fast-check": "error",

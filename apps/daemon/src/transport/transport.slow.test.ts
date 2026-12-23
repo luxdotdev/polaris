@@ -431,7 +431,7 @@ describe("transport", () => {
     expect(seen.connections).toBe(6);
 
     for (const r of seen.results) expect(r).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  }, 15_000);
+  });
 
   test("reconnects and resumes the host stream with no gaps or duplicates", async () => {
     const result = await run(
@@ -539,7 +539,7 @@ describe("transport", () => {
 
     expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Event", "Synchronized"]);
     expect(first.map((i) => Number(sequenceOf(i)))).toEqual([3, 4, 4]);
-  }, 10_000);
+  });
 
   test("a subscriber joining a live upstream replays its snapshot and synchronization", async () => {
     const opens: Array<number | null> = [];
@@ -571,7 +571,7 @@ describe("transport", () => {
     expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Synchronized"]);
     expect(first.map((i) => Number(sequenceOf(i)))).toEqual([1, 1]);
     expect(opens).toEqual([null]);
-  }, 10_000);
+  });
 
   test("session streams surface NotFound", async () => {
     const error = await run(
@@ -606,7 +606,7 @@ describe("transport", () => {
     expect(result.second).toBeInstanceOf(DaemonAlreadyRunning);
     expect(result.child.code).toBe(75);
     expect(result.child.stderr).toContain("already running");
-  }, 15_000);
+  });
 
   noStaleFile("takes over a stale socket left by a killed Daemon", async () => {
     const path = socketOf(home);
@@ -648,7 +648,7 @@ describe("transport", () => {
     );
 
     expect(result.failure?.reason).toBe("daemon-not-running");
-  }, 15_000);
+  });
 
   test("another module's handlers get their connection's BlobChannel (git.diff)", async () => {
     const repo = join(home, "repo");
@@ -799,7 +799,7 @@ describe("transport", () => {
       const daemon = spawn("bun", [MAIN, "serve"], { env, stdio: "ignore" });
 
       try {
-        for (let i = 0; i < 100 && !existsSync(join(home, "daemon.pid")); i++) await Bun.sleep(50);
+        while (!existsSync(join(home, "daemon.pid"))) await Bun.sleep(50);
 
         const host = await run(
           Effect.gen(function* () {

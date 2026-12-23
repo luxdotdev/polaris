@@ -68,7 +68,8 @@ import {
   streamSeqs,
 } from "./engine.reference.testing.ts";
 import { type HarnessWhat, reached, viewOfFeed, World } from "./engine.world.testing.ts";
-import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout, sleep } from "./pbt.ts";
+import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { settlesInProperty } from "./propertyWait.testing.ts";
 import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
@@ -736,7 +737,7 @@ describe("Engine, model-based", () => {
     if (TRACE_DIR === undefined) return;
     mkdirSync(TRACE_DIR, { recursive: true });
     writeFileSync(join(TRACE_DIR, "engine-cancelled-reconnect.json"), JSON.stringify(trace));
-  }, 10_000);
+  });
 
   // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
   posixTest(WINDOWS_SQLITE_BUG)(
@@ -806,17 +807,10 @@ describe("Engine, model-based", () => {
               // catches up with its whole stream.
               for (const fs of world.feeds) Latch.openUnsafe(fs.gate);
 
-              const deadline = Date.now() + 5000;
-
-              while ((await feedsBehind(world)).length > 0) {
-                if (Date.now() > deadline) {
-                  throw new Error(
-                    `feeds did not catch up: ${(await feedsBehind(world)).join(", ")}`
-                  );
-                }
-
-                await sleep(5);
-              }
+              await settlesInProperty(
+                async () => (await feedsBehind(world)).length === 0,
+                async () => `feeds to catch up: ${(await feedsBehind(world)).join(", ")}`
+              );
 
               await checkInvariants(world);
               const log = await world.readLog();

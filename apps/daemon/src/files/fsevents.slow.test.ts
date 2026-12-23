@@ -1,9 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, test } from "bun:test";
 import { join } from "node:path";
 import { removeTempDir, tempDir, write } from "../git/testing.ts";
 import { nativeWatchesLive } from "./fsevents.ts";
 import { watchRoot } from "./search/watch.ts";
 import { subscribeDirectoryChanges } from "./watch.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const roots: Array<string> = [];
 
@@ -22,13 +23,13 @@ const directory = (prefix: string) => {
   return path;
 };
 
-const waitFor = async (predicate: () => boolean) => {
-  for (let i = 0; i < 100; i++) {
-    if (predicate()) return true;
-    await Bun.sleep(20);
-  }
+/** A creation that is never reported leaves the test here until it times out; `what` names it. */
+const waitFor = async (predicate: () => boolean, what: string) => {
+  const arrived = stillWaiting(() => what);
 
-  return false;
+  while (!predicate()) await Bun.sleep(20);
+
+  arrived();
 };
 
 // Bun on macOS rebuilds its one FSEvents stream whenever any watch opens or closes (ENG-370).
@@ -49,7 +50,6 @@ test.skipIf(process.platform !== "darwin")(
     await nativeWatchesLive();
 
     let other: (() => void) | null = null;
-    const missed: Array<string> = [];
 
     // Without the rescan, a few of these creations in each live watch are never reported.
     for (let i = 0; i < 30; i++) {
@@ -67,14 +67,11 @@ test.skipIf(process.platform !== "darwin")(
       write(tab, `created-${i}.ts`, "");
       const created = join(tree, `created-${i}.ts`);
 
-      if (!(await waitFor(() => treeSeen.includes(created) || treeSeen.includes(tree))))
-        missed.push(`tree ${i}`);
-
-      if (!(await waitFor(() => tabSeen > 0))) missed.push(`tab ${i}`);
+      await waitFor(() => treeSeen.includes(created) || treeSeen.includes(tree), `tree ${i}`);
+      await waitFor(() => tabSeen > 0, `tab ${i}`);
     }
 
     other?.();
-    expect(missed).toEqual([]);
   },
   240_000
 );

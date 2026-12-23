@@ -50,6 +50,7 @@ import { WorkingTreeFallback } from "../git/diffScope.ts";
 import { RequestShare } from "./connection.ts";
 import { type FakeIssuer, startFakeIssuer, type StatementOptions } from "./issuer.testing.ts";
 import { Shares } from "./service.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 export const PERSON = PersonId.make("p1");
 
@@ -176,14 +177,12 @@ export const daemon = (scope: Scope.Scope) =>
     yield* desktop.client.hello({ ...hello, ...TEST_USER_KEY });
     yield* desktop.client["relayRoute.enable"]({});
 
-    for (let i = 0; i < 600; i++) {
+    for (;;) {
       const status: RelayRouteStatus = yield* desktop.client["relayRoute.status"]();
 
       if (status.connected) return { desktop: desktop.client, status };
       yield* Effect.sleep("25 millis");
     }
-
-    throw new Error("the route never connected");
   });
 
 export type Host = Effect.Success<ReturnType<typeof daemon>>;
@@ -231,7 +230,7 @@ export const shareWith = (
   });
 
 /** Opens the device's session to the Host and a Teammate's client over it; null when refused. */
-export const open = (host: Host, device: TestDevice, tries = 6) =>
+export const open = (host: Host, device: TestDevice, tries?: number) =>
   Effect.gen(function* () {
     const socket = yield* Effect.promise(() => DeviceSocket.connect(relay.url, device.identity));
 
@@ -293,27 +292,27 @@ export const outcome = (client: Teammate, command: Command) =>
     Effect.map((error) => (error instanceof CommandRejected ? decodeRan(error.reason) : error._tag))
   );
 
-/** Whether the connection is gone: a call on it fails or never answers. */
-export const cutOff = (client: Teammate, within: `${number} seconds`) =>
+/** Whether the Host still serves the connection: it answers with a typed refusal of the statement. */
+export const served = (client: Teammate) =>
+  Effect.exit(client["account.refreshStatement"]({ statement: Redacted.make("x") })).pipe(
+    Effect.map(
+      (answer) =>
+        Exit.isFailure(answer) && JSON.stringify(answer.cause).includes("StatementRejected")
+    )
+  );
+
+/** Waits until the connection is gone: a call on it fails or never answers. */
+export const cutOff = (client: Teammate) =>
   Effect.gen(function* () {
-    const deadline = Date.now() + Number.parseInt(within, 10) * 1000;
+    const arrived = stillWaiting(() => "the Host to drop the Teammate's connection");
 
-    while (Date.now() < deadline) {
-      const answer = yield* Effect.exit(
-        client["account.refreshStatement"]({ statement: Redacted.make("x") }).pipe(
-          Effect.timeout("400 millis")
-        )
-      );
+    const live = served(client).pipe(
+      Effect.timeoutOrElse({ duration: "400 millis", orElse: () => Effect.succeed(false) })
+    );
 
-      // A live connection answers with a typed refusal of the statement.
-      const live =
-        Exit.isFailure(answer) && JSON.stringify(answer.cause).includes("StatementRejected");
+    while (yield* live) yield* Effect.sleep("50 millis");
 
-      if (!live) return true;
-      yield* Effect.sleep("50 millis");
-    }
-
-    return false;
+    arrived();
   });
 
 export const scoped = <A, E>(body: (scope: Scope.Scope) => Effect.Effect<A, E, Scope.Scope>) =>

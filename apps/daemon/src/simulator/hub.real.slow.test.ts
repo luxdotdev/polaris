@@ -67,8 +67,8 @@ const settledBarrier = (endpoint: SimulatorAttachItem, id: string) =>
   Effect.promise(() => inputBarrier(endpoint, id)).pipe(
     Effect.filterOrFail((verdict) => verdict !== "unknown"),
     // Spaced: the hub refuses a ninth input socket, so back-to-back retries would keep it full.
-    Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    Effect.orElseSucceed(() => "unknown" as const)
+    Effect.retry(Schedule.spaced("1 second")),
+    Effect.orDie
   );
 
 const isSnapshot = (item: SimulatorWatchItem) => Predicate.isTagged(item, "Snapshot");
@@ -134,19 +134,19 @@ describe.skipIf(target === null || offCi)(
                 Effect.forkScoped
               );
 
-              yield* Effect.promise(() => until(() => items.length === 1, 120_000));
+              yield* Effect.promise(() => until(() => items.length === 1));
               const first = items[0]!;
               expect(yield* settledBarrier(first, id)).toBe("live");
 
               yield* hub.restart;
-              yield* Effect.promise(() => until(() => items.length === 2, 120_000));
+              yield* Effect.promise(() => until(() => items.length === 2));
               expect(items[1]!.token).not.toBe(first.token);
               expect(yield* settledBarrier(items[1]!, id)).toBe("live");
 
               // Detached and idle: the hub stops and shuts down the Simulator Polaris booted.
               yield* Fiber.interrupt(attach);
               const supervisor = SimulatorHubLive.testing.supervisorOf(hub)!;
-              yield* Effect.promise(() => until(() => supervisor.pid === null, 180_000));
+              yield* Effect.promise(() => until(() => supervisor.pid === null));
               expect((yield* Effect.promise(() => stateOf(id)))?.booted).toBe(false);
 
               yield* hub.boot(id);
@@ -179,10 +179,10 @@ describe.skipIf(target === null || offCi)(
             const hub = yield* SimulatorHub;
             yield* hub.agentBooted(id);
             yield* Effect.promise(() =>
-              until(() => simctl("list", "devices").out.includes(`${id}) (Shutdown)`), 300_000)
+              until(() => simctl("list", "devices").out.includes(`${id}) (Shutdown)`))
             );
             const supervisor = SimulatorHubLive.testing.supervisorOf(hub)!;
-            yield* Effect.promise(() => until(() => supervisor.pid === null, 120_000));
+            yield* Effect.promise(() => until(() => supervisor.pid === null));
           }).pipe(Effect.provide(layer))
         );
       } finally {

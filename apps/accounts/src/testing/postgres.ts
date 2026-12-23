@@ -1,4 +1,5 @@
 import { SQL } from "bun";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const CONTAINER = "polaris-accounts-test-pg";
 
@@ -54,14 +55,16 @@ const createContainer = async () => {
  * processes race here: one may have created the container and not yet started it, so this polls.
  */
 const publishedPort = async () => {
-  const deadline = Date.now() + 120_000;
+  const published = stillWaiting(() => "the test Postgres container to publish a port");
 
   for (;;) {
     const port = await containerPort();
 
-    if (port !== undefined) return port;
+    if (port !== undefined) {
+      published();
 
-    if (Date.now() > deadline) throw new Error("the test Postgres container published no port");
+      return port;
+    }
 
     const started = await docker("start", CONTAINER);
 

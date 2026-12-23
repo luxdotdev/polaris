@@ -38,7 +38,6 @@ import { HostSecrets } from "../secrets/index.ts";
 import { ServerRpcs } from "../transport/rpcs.ts";
 import { startServer } from "../transport/server.ts";
 import { PushHostEvents, PushNotifier } from "./notifier.ts";
-import { SETTLE_MS } from "./plan.ts";
 import {
   approvalRequested,
   event,
@@ -52,6 +51,7 @@ import {
 import { openPush, pushSuite } from "./seal.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const decodeApnsBody = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ aps: Schema.Unknown, p: Schema.String }))
@@ -170,17 +170,19 @@ afterAll(async () => {
 
 const waitFor = async <A>(
   probe: () => A | undefined | Promise<A | undefined>,
-  what: string,
-  ms = 10_000
+  what: string
 ): Promise<A> => {
-  const deadline = Date.now() + ms;
+  const arrived = stillWaiting(() => what);
 
   for (;;) {
     const found = await probe();
 
-    if (found !== undefined) return found;
+    if (found !== undefined) {
+      arrived();
 
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      return found;
+    }
+
     await Bun.sleep(25);
   }
 };
@@ -456,7 +458,7 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
         feed(turnEnded("t1", "All green"));
 
         const finished = yield* Effect.promise(() =>
-          waitFor(() => apnsHits[2], "the finished Turn push", SETTLE_MS + 10_000)
+          waitFor(() => apnsHits[2], "the finished Turn push")
         );
 
         const turnPush = yield* Effect.promise(() =>

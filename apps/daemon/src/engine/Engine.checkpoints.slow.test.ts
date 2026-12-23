@@ -326,7 +326,7 @@ fi
     }).pipe(Layer.provide(Logger.layer([logger])));
 
     const missingIs = (workspace: Workspace, missing: boolean) =>
-      waitFor((m) => m.workspaces.get(workspace.id)?.missing === missing, 3000);
+      waitFor((m) => m.workspaces.get(workspace.id)?.missing === missing);
 
     try {
       await run(
@@ -339,10 +339,9 @@ fi
           yield* missingIs(workspace, true);
           logs.length = 0;
           yield* archive(gone);
-          const swept = Date.now() + 3000;
 
           // A sweep after Archive skips it, and nothing runs git there.
-          while (!logs.some((line) => line.includes("skips 1 missing")) && Date.now() < swept) {
+          while (!logs.some((line) => line.includes("skips 1 missing"))) {
             yield* Effect.sleep(Duration.millis(20));
           }
 
@@ -352,9 +351,8 @@ fi
           renameSync(away, repo);
           yield* createRefs(repo, gone, turns);
           yield* missingIs(workspace, false);
-          const deadline = Date.now() + 3000;
 
-          while ((yield* refsOf(repo, gone)).length > 0 && Date.now() < deadline) {
+          while ((yield* refsOf(repo, gone)).length > 0) {
             yield* Effect.sleep(Duration.millis(20));
           }
 

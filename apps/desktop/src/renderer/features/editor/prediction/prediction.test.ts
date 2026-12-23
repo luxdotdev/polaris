@@ -121,7 +121,7 @@ test("LSP popup hides the ghost and takes acceptance", async () => {
   view.dispatch({ effects: setGhost.of({ at: 2, text: "ternate" }) });
   startCompletion(view);
 
-  for (let i = 0; i < 40 && view.dom.querySelector(".cm-tooltip-autocomplete") === null; i++)
+  while (view.dom.querySelector(".cm-tooltip-autocomplete") === null)
     await new Promise((resolve) => setTimeout(resolve, 10));
   expect(view.dom.querySelector(".cm-tooltip-autocomplete")).not.toBeNull();
   expect(view.dom.querySelector(".cm-prediction-inline")).toBeNull();

@@ -10,6 +10,7 @@ import { HarnessEvent, type HarnessSession, type OpenOptions } from "../../Harne
 import { openSession, type SessionDeps } from "../OpenCodeSession.ts";
 import type { Payload, PermissionRuleset } from "../protocol.ts";
 import type { OpenCodeServer } from "../Server.ts";
+import { stillWaiting } from "../../../../../../tooling/test/stillWaiting.ts";
 
 export interface RecordedRequest {
   readonly method: string;
@@ -384,11 +385,11 @@ export interface Options {
 
 const poll = (ready: () => boolean, describe: () => string) =>
   Effect.promise(async () => {
-    const deadline = performance.now() + 15_000;
+    const arrived = stillWaiting(describe);
 
-    while (!ready() && performance.now() < deadline) await Bun.sleep(10);
+    while (!ready()) await Bun.sleep(10);
 
-    if (!ready()) throw new Error(`timed out waiting for ${describe()}`);
+    arrived();
   });
 
 /** Opens a session against a fake server and runs `body`; the scope closes afterwards. */

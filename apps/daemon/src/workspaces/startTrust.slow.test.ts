@@ -28,7 +28,7 @@ const daemon = (home: string) =>
 
 const awaitSocket = (path: string) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 800 && !existsSync(path); i++) yield* Effect.sleep("25 millis");
+    while (!existsSync(path)) yield* Effect.sleep("25 millis");
   });
 
 test.skipIf(process.platform === "win32")(

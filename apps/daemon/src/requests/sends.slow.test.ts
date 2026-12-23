@@ -84,17 +84,11 @@ const writeLedger = async (root: string, base: string) => {
 const SLOW_TEST_MS = 30_000;
 
 const spansOf = async (f: TraceFixture, traceId: string, count: number) => {
-  const deadline = Date.now() + 15_000;
-
   for (;;) {
     const detail = await Effect.runPromise(f.store.get(f.root, traceId));
 
     if (detail.spans.length >= count) return detail;
 
-    if (Date.now() > deadline)
-      throw new Error(
-        `timed out waiting for ${count} spans on trace ${traceId} (saw ${detail.spans.length})`
-      );
     await Bun.sleep(25);
   }
 };

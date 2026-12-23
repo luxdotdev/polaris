@@ -4,29 +4,25 @@ import { CommandId, type HostResourcesSnapshot } from "@polaris/protocol";
 import { Exit, Fiber, Layer, ManagedRuntime } from "effect";
 import fc from "fast-check";
 import { pbtAssert } from "../verification/pbt.ts";
+import { settlesInProperty } from "../verification/propertyWait.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { HostResources } from "./index.ts";
 import { recordResourceTrace } from "./trace.testing.ts";
 import { processIdentity } from "./process.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 
-const waitForRequest = async (
-  snapshot: () => Promise<HostResourcesSnapshot>,
-  requestId: string
-) => {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const state = await snapshot();
+const waitForRequest = (snapshot: () => Promise<HostResourcesSnapshot>, requestId: string) =>
+  settlesInProperty(
+    async () => {
+      const state = await snapshot();
 
-    if (
-      state.resourceLeases.some((lease) => lease.id === requestId) ||
-      state.waiting.some((waiter) => waiter.requestId === requestId)
-    )
-      return;
-    await Bun.sleep(5);
-  }
-
-  throw new Error("request was not queued or granted");
-};
+      return (
+        state.resourceLeases.some((lease) => lease.id === requestId) ||
+        state.waiting.some((waiter) => waiter.requestId === requestId)
+      );
+    },
+    () => "the request to be queued or granted"
+  );
 
 /** A hang guard for fixed, seeded work: 3 s alone, 9 s beside 48 busy loops, past 30 s in a loaded parallel run (`ps` per waiter). */
 const MODEL_RUN_MS = 120_000;

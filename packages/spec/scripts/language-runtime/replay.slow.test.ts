@@ -27,11 +27,9 @@ const tracePath = join(traceDir, "lifecycle.trace.json");
 // A Quint replay takes seconds on a loaded runner and some tests run three.
 const REPLAY_TEST_MS = 120_000;
 
-/** Waits for what a real process does next; the assertion after it reports a miss. */
+/** Waits for what a real process does next. */
 const until = async (done: () => boolean | Promise<boolean>) => {
-  const deadline = Date.now() + 30_000;
-
-  while (!(await done()) && Date.now() < deadline) await Bun.sleep(5);
+  while (!(await done())) await Bun.sleep(5);
 };
 
 test(

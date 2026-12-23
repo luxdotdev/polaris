@@ -15,10 +15,8 @@ const pingArgv = (seconds: number) => [
   `${system32("PING.EXE")} -n ${seconds} 127.0.0.1`,
 ];
 
-const waitUntil = async (done: () => boolean, ms = 5000) => {
-  for (let waited = 0; waited < ms && !done(); waited += 50) await Bun.sleep(50);
-
-  return done();
+const waitUntil = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(50);
 };
 
 const logged = (file: string) => {
@@ -53,9 +51,9 @@ describe("Windows natives", () => {
       const job = spawnInJob({ argv: pingArgv(30), env: process.env, logFile: join(dir, "log") });
 
       try {
-        expect(await waitUntil(() => job.pids().length >= 2)).toBe(true);
+        await waitUntil(() => job.pids().length >= 2);
         // Its stdout reaches the log, appended; ping's first line can trail the spawn.
-        expect(await waitUntil(() => logged(join(dir, "log")).includes("127.0.0.1"))).toBe(true);
+        await waitUntil(() => logged(join(dir, "log")).includes("127.0.0.1"));
         const pids = job.pids();
 
         expect(pids).toContain(job.pid);
@@ -93,7 +91,7 @@ setInterval(() => {}, 1000);`
       expect(pids.filter(isRunning).length).toBeGreaterThanOrEqual(2);
       // TerminateProcess: no finalizer runs, as when the Daemon is killed.
       parent.kill("SIGKILL");
-      expect(await waitUntil(() => pids.filter(isRunning).length === 0)).toBe(true);
+      await waitUntil(() => pids.filter(isRunning).length === 0);
     } finally {
       parent.kill("SIGKILL");
       await removeTempDirSettled(dir);

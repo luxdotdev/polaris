@@ -54,7 +54,7 @@ const hidden = (line: string) =>
 
 const TIMEOUT = /^--timeout(?:=|$)/;
 
-const DEFAULT_TIMEOUT = "--timeout=15000";
+const DEFAULT_TIMEOUT = "--timeout=60000";
 
 const NO_TESTS_OK = "--pass-with-no-tests";
 

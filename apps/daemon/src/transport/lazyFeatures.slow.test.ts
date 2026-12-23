@@ -497,8 +497,7 @@ test("a Turn that changes files starts its Rules-only Risk Summary, loading the 
             Effect.repeat({
               until: (found) => found !== null,
               schedule: Schedule.spaced("100 millis"),
-            }),
-            Effect.timeout("20 seconds")
+            })
           );
         })
       )

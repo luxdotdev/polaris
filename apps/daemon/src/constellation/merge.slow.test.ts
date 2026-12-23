@@ -333,8 +333,7 @@ describe("Accept's merge with commit.gpgSign", () => {
     const fiber = Effect.runFork(mergeClaim(s.graph, s.attempt, s.root, s.head));
 
     try {
-      for (let waited = 0; ran("slow") === null && waited < HEAVY_GIT_MS; waited += 20)
-        await Bun.sleep(20);
+      while (ran("slow") === null) await Bun.sleep(20);
       expect(ran("slow")).not.toBeNull();
     } finally {
       await Effect.runPromise(Fiber.interrupt(fiber));

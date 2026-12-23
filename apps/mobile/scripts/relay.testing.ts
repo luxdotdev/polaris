@@ -8,6 +8,7 @@ import { relayBinary } from "@polaris/relay/testing/binary";
 import { socketTransport } from "@polaris/sdk";
 import { launchDaemon, TEST_USER_KEY, type TestDaemon } from "@polaris/sdk/testing";
 import { Effect, Exit, Redacted, Scope } from "effect";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 // Built here, as the file loads, so no test's timeout pays for a cold build.
 const RELAY = relayBinary();
@@ -76,13 +77,12 @@ export const relayProcess = (port = freePort()): TestRelay => {
 };
 
 /** Waits until the Daemon's relay socket proved its key. */
-export const connectedTo = async (client: DaemonClient, ms = 20_000) => {
-  const deadline = Date.now() + ms;
+export const connectedTo = async (client: DaemonClient) => {
+  const arrived = stillWaiting(() => "the Daemon never connected to the relay");
 
-  while (!(await Effect.runPromise(client["relayRoute.status"]())).connected) {
-    if (Date.now() > deadline) throw new Error("the Daemon never connected to the relay");
-    await Bun.sleep(50);
-  }
+  while (!(await Effect.runPromise(client["relayRoute.status"]())).connected) await Bun.sleep(50);
+
+  arrived();
 };
 
 export interface RelayDaemon {
