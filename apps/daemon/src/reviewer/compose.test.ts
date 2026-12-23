@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tempDir } from "../engine/testing.ts";
 import { gitText } from "../git/git.ts";
@@ -47,5 +48,6 @@ describe("composing an Agent Session's change from its Turns", () => {
     );
     expect(await gitText(dir, ["show", `${change.base}:a.txt`])).toBe("a0");
     expect(await gitText(dir, ["show", `${change.head}:a.txt`])).toBe("a2");
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("polaris-compose-"))).toEqual([]);
   }, 30_000);
 });

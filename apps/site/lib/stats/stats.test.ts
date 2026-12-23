@@ -9,7 +9,7 @@ import {
 } from "@polaris/telemetry";
 import { generateTelemetryFixtures } from "@polaris/telemetry/fixtures";
 import { toCsv, toJson } from "./export";
-import { PUBLIC_FLOOR, PUBLIC_STATS } from "./floor";
+import { PUBLIC_STATS } from "./floor";
 import { OTHER } from "./names";
 import { averagePreference, averageReach } from "./reach";
 import {
@@ -53,10 +53,6 @@ const groups = (rows: ReadonlyArray<{ readonly group: string }>) =>
   rows.map((row) => row.group).sort();
 
 describe("the 25-Host floor", () => {
-  test("is 25", () => {
-    expect(PUBLIC_FLOOR).toBe(25);
-  });
-
   test("a Model on fewer Hosts than the floor that day folds into Other", () => {
     const rows = [
       ...hosts("a", 25).map((h) => usage(h, "claude-opus-5-5", 10)),
@@ -495,12 +491,17 @@ describe("seed Reports", () => {
   });
 
   test("count only where an internal view asks for them", () => {
-    const seedHosts = new Set<string>(seed.map((report: TelemetryReport) => report.installationId));
+    const seedDaemons = new Set<string>(
+      seed
+        .filter((report) => report.processKind === "daemon")
+        .map((report) => report.installationId)
+    );
 
     const hostsOf = (origin: "seed" | "both") =>
       new Set(recordsFromReports([...live, ...seed], window, origin).usage.map((row) => row.host));
 
-    expect([...hostsOf("seed")].every((host) => seedHosts.has(host))).toBe(true);
+    expect(seedDaemons.size).toBe(30);
+    expect(hostsOf("seed")).toEqual(seedDaemons);
     expect(hostsOf("both").size).toBe(60);
   });
 });

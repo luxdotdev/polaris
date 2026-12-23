@@ -140,8 +140,9 @@ describe("every well-formed submission looks the same from outside", () => {
   );
 
   test("the reply goes out before validation or sending has settled", async () => {
-    let release = () => {};
-
+    const validating = Promise.withResolvers<void>();
+    const verdict = Promise.withResolvers<boolean>();
+    const order: string[] = [];
     const tasks: Array<() => Promise<Level | void>> = [];
 
     const handler = createEmailHandler({
@@ -149,12 +150,18 @@ describe("every well-formed submission looks the same from outside", () => {
       admit: async () => "admitted",
       preview: false,
       validator: {
-        validate: () =>
-          new Promise((resolve) => {
-            release = () => resolve(true);
-          }),
+        validate: () => {
+          validating.resolve();
+
+          return verdict.promise;
+        },
       },
-      transport: () => ({ preview: false, send: async () => {} }),
+      transport: () => ({
+        preview: false,
+        send: async () => {
+          order.push("sent");
+        },
+      }),
     });
 
     const event: WideEvent = {};
@@ -171,10 +178,11 @@ describe("every well-formed submission looks the same from outside", () => {
 
     expect(response.status).toBe(202);
     const settled = Promise.all(tasks.map((task) => task()));
-    await Promise.resolve();
-    expect(event.delivery).toBeUndefined();
-    release();
+    await validating.promise;
+    order.push("verdict");
+    verdict.resolve(true);
     await settled;
+    expect(order).toEqual(["verdict", "sent"]);
     expect(event.delivery).toBe("sent");
   });
 

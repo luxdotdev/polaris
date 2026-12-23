@@ -170,20 +170,26 @@ describe("the first run's screens", () => {
   });
 });
 
-const mountedApp = (): MountedWebApp => {
+const mountedApp = async (): Promise<MountedWebApp> => {
   installFakeBridge().answerOk("cache.get", []);
   const api = rawBridge();
 
   if (api === null) throw new Error("expected the fake bridge");
   const connection = connect(api);
+  const cacheRead = Promise.withResolvers<void>();
+  const stop = connection.store.subscribe(() => cacheRead.resolve());
+
+  // The cached Hosts land before anything renders, so no update reaches React outside act.
+  await cacheRead.promise;
+  stop();
   const navigation = createNavigation({ app: connection.store, storage: null });
 
   return { connection, navigation, unmount: () => navigation.dispose() };
 };
 
 describe("Your hosts over the stage", () => {
-  test("a Host that Needs Attention shows its card and the others their state", () => {
-    const app = mountedApp();
+  test("a Host that Needs Attention shows its card and the others their state", async () => {
+    const app = await mountedApp();
 
     render(
       <HostsOverlay
@@ -204,8 +210,8 @@ describe("Your hosts over the stage", () => {
     app.unmount();
   });
 
-  test("Open Orchestrate goes to Orchestrate and closes it", () => {
-    const app = mountedApp();
+  test("Open Orchestrate goes to Orchestrate and closes it", async () => {
+    const app = await mountedApp();
     const done = mock(() => undefined);
 
     app.navigation.actions.setMode("review");
@@ -226,8 +232,8 @@ describe("Your hosts over the stage", () => {
     app.unmount();
   });
 
-  test("going anywhere from the title bar closes it, so it never covers the page asked for", () => {
-    const app = mountedApp();
+  test("going anywhere from the title bar closes it, so it never covers the page asked for", async () => {
+    const app = await mountedApp();
     const done = mock(() => undefined);
 
     render(
@@ -252,7 +258,7 @@ describe("Your hosts over the stage", () => {
 test.each(["Your hosts", "Mission Control"])(
   "%s closes the Web App even if upstream sign-out fails",
   async (path) => {
-    const app = mountedApp();
+    const app = await mountedApp();
     const commands = createCommandRegistry();
     const auth = authWith(async () => session);
     const overlay = document.createElement("div");

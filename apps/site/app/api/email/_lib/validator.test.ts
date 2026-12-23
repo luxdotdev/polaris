@@ -121,7 +121,7 @@ const outcomes: Array<{ label: string; response: unknown; sends: boolean; outcom
     sends: true,
     outcome: "accepted",
   },
-  ...["HIGH", "MEDIUM", "LOW"].map((role) => {
+  ...["HIGH", "MEDIUM"].map((role) => {
     const response = good();
     response.MailboxValidation.Evaluations.IsRoleAddress = verdict(role);
 
@@ -139,32 +139,27 @@ const outcomes: Array<{ label: string; response: unknown; sends: boolean; outcom
   // Disposable must be LOW; mailbox may be MEDIUM (Gmail and others block probing); the rest HIGH.
   ...(
     [
-      ["HasValidSyntax", "LOW", false, "invalid"],
-      ["HasValidSyntax", "MEDIUM", false, "uncertain"],
-      ["HasValidSyntax", "HIGH", true, "accepted"],
-      ["HasValidDnsRecords", "LOW", false, "invalid"],
-      ["HasValidDnsRecords", "MEDIUM", false, "uncertain"],
-      ["HasValidDnsRecords", "HIGH", true, "accepted"],
-      ["MailboxExists", "LOW", false, "invalid"],
-      ["MailboxExists", "MEDIUM", true, "accepted"],
-      ["MailboxExists", "HIGH", true, "accepted"],
-      ["IsDisposable", "LOW", true, "accepted"],
-      ["IsDisposable", "MEDIUM", false, "uncertain"],
-      ["IsDisposable", "HIGH", false, "invalid"],
+      ["HasValidSyntax", "LOW", "invalid"],
+      ["HasValidSyntax", "MEDIUM", "uncertain"],
+      ["HasValidDnsRecords", "LOW", "invalid"],
+      ["HasValidDnsRecords", "MEDIUM", "uncertain"],
+      ["MailboxExists", "LOW", "invalid"],
+      ["IsDisposable", "MEDIUM", "uncertain"],
+      ["IsDisposable", "HIGH", "invalid"],
     ] as const
-  ).map(([field, value, sends, outcome]) => {
+  ).map(([field, value, outcome]) => {
     const response = good();
     const evaluations = { ...response.MailboxValidation.Evaluations, [field]: verdict(value) };
 
     return {
       label: `${field} ${value}`,
       response: { MailboxValidation: { ...response.MailboxValidation, Evaluations: evaluations } },
-      sends,
+      sends: false,
       outcome,
     };
   }),
   ...[null, {}, "malformed JSON", { MailboxValidation: {} }].map((response) => ({
-    label: "missing or malformed response",
+    label: `missing or malformed response ${JSON.stringify(response)}`,
     response,
     sends: false,
     outcome: "unavailable",
@@ -178,7 +173,7 @@ const outcomes: Array<{ label: string; response: unknown; sends: boolean; outcom
     "IsRandomInput",
   ].flatMap((field) =>
     [undefined, verdict("UNKNOWN"), verdict("true"), verdict(email)].map((value) => ({
-      label: `${field} missing/unrecognized`,
+      label: `${field} missing/unrecognized (${value?.ConfidenceVerdict})`,
       response: {
         MailboxValidation: {
           ...good().MailboxValidation,
@@ -190,7 +185,7 @@ const outcomes: Array<{ label: string; response: unknown; sends: boolean; outcom
     }))
   ),
   ...[undefined, verdict("UNKNOWN"), verdict(email)].map((value) => ({
-    label: "overall missing/unrecognized",
+    label: `overall missing/unrecognized (${value?.ConfidenceVerdict})`,
     response: { MailboxValidation: { ...good().MailboxValidation, IsValid: value } },
     sends: false,
     outcome: "unavailable",
@@ -282,7 +277,8 @@ describe("SES Insights route mapping", () => {
     expect(f.sent()).toBe(0);
     expect(f.destroyed()).toBe(1);
     finish?.(good());
-    await Promise.resolve();
+    // Nothing past the late answer waits on I/O, so one macrotask runs all of it.
+    await new Promise((resolve) => setImmediate(resolve));
     expect(f.sent()).toBe(0);
     expect(f.counters.snapshot()).toEqual({
       accepted: 0,

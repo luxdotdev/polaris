@@ -74,23 +74,30 @@ const parse = (log: string): Array<WideEvent> =>
       return event;
     });
 
+/** How a relay ended: its exit code, and what it wrote to stderr. */
+export interface Stopped {
+  readonly exitCode: number;
+  readonly stderr: string;
+}
+
 export interface ProcessRelay {
   readonly port: number;
   readonly events: ReadonlyArray<WideEvent>;
-  readonly stop: () => Promise<void>;
+  readonly stop: () => Promise<Stopped>;
 }
 
 /**
- * Starts `binary` and waits, without yielding, for its start line. Its stdout is a file, so
+ * Starts `binary` and waits, without yielding, for its start line. Its output goes to files, so
  * `events` reads everything the relay has written by the time it is asked.
  */
 export const startProcessRelay = (binary: string, config: RelayConfig): ProcessRelay => {
   const log = join(tmpdir(), `polaris-relay-${crypto.randomUUID()}.log`);
+  const errors = `${log}.stderr`;
 
   const child = Bun.spawn([binary], {
     env: { ...process.env, ...environment(config) },
     stdout: Bun.file(log),
-    stderr: "inherit",
+    stderr: Bun.file(errors),
   });
 
   const read = () => parse(readFileSync(log, "utf8"));
@@ -103,11 +110,12 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
     if (port !== undefined) break;
 
     if (child.exitCode !== null || Date.now() > deadline)
-      throw new Error(`the relay did not start: ${binary}`);
+      throw new Error(`the relay did not start: ${binary}\n${readFileSync(errors, "utf8")}`);
     Bun.sleepSync(2);
   }
 
   let final: ReadonlyArray<WideEvent> | null = null;
+  let stopped: Stopped | null = null;
 
   return {
     port,
@@ -115,11 +123,20 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
       return final ?? read();
     },
     stop: async () => {
-      if (final !== null) return;
+      if (stopped !== null) return stopped;
       child.kill("SIGTERM");
-      await child.exited;
+      const exitCode = await child.exited;
+
+      // A second caller may have finished while this one waited for the exit.
+      if (stopped !== null) return stopped;
       final = read();
-      rmSync(log, { force: true });
+      stopped = { exitCode, stderr: readFileSync(errors, "utf8") };
+
+      if (stopped.stderr !== "") process.stderr.write(stopped.stderr);
+
+      for (const file of [log, errors]) rmSync(file, { force: true });
+
+      return stopped;
     },
   };
 };

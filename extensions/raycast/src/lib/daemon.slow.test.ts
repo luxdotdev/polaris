@@ -14,6 +14,23 @@ let daemon: TestDaemon;
 
 const opened: Array<PolarisClient> = [];
 
+const callerHome = process.env.POLARIS_HOME;
+
+/** Holds a port that hangs up on every connection, so nothing else can answer there. */
+const hangsUp = Bun.listen({
+  hostname: "127.0.0.1",
+  port: 0,
+  socket: { open: (socket) => void socket.end(), data: () => {} },
+});
+
+const nowhere = encodePairing({
+  hostId: "studio",
+  hostName: "Mac Studio",
+  url: `ws://127.0.0.1:${hangsUp.port}/polaris/rpc`,
+  token: "pol_ext_nothing",
+  name: "Raycast",
+});
+
 beforeAll(async () => {
   daemon = await launchDaemon();
   // Local pairings open `$POLARIS_HOME/daemon.sock`.
@@ -22,6 +39,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all(opened.map((client) => client.close()));
+  hangsUp.stop(true);
+
+  if (callerHome === undefined) delete process.env.POLARIS_HOME;
+  else process.env.POLARIS_HOME = callerHome;
   await daemon.stop();
 });
 
@@ -150,14 +171,6 @@ describe("Connection States", () => {
   }, 30_000);
 
   test("a Host nothing answers for is Offline, and the command shows why instead of its list", async () => {
-    const nowhere = encodePairing({
-      hostId: "studio",
-      hostName: "Mac Studio",
-      url: "ws://127.0.0.1:9/polaris/rpc",
-      token: "pol_ext_nothing",
-      name: "Raycast",
-    });
-
     const polaris = await client(nowhere);
     const views = await until(polaris.subscribeHosts(), () => true);
 
@@ -167,14 +180,6 @@ describe("Connection States", () => {
   }, 30_000);
 
   test("one reachable Host is enough to show the command", async () => {
-    const nowhere = encodePairing({
-      hostId: "studio",
-      hostName: "Mac Studio",
-      url: "ws://127.0.0.1:9/polaris/rpc",
-      token: "pol_ext_nothing",
-      name: "Raycast",
-    });
-
     const polaris = await client(await daemon.pair("Raycast", ["read"]), nowhere);
     const views = await until(polaris.subscribeHosts(), (v) => v.length === 2);
 
@@ -198,8 +203,11 @@ describe("Connection States", () => {
 
     expect(await next()).toBe("connected");
     await daemon.restart();
-    expect(await next()).toBe("reconnecting");
     let after = await next();
+
+    // The Host's last events before it stops arrive as Connected views.
+    while (after === "connected") after = await next();
+    expect(after).toBe("reconnecting");
 
     // Each retry re-emits the last view, still Reconnecting.
     while (after === "reconnecting") after = await next();

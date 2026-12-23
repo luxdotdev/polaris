@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import pathlib
+import signal
 import subprocess
 import sys
 import tarfile
@@ -33,6 +34,15 @@ bounded = load('bounded', source / 'bounded-build.py')
 stage = load('stage', source / 'stage-rust-analyzer-build.py')
 
 
+class ReadyBudget(bounded.Budget):
+    """Its deadline passes when the program under test writes `ready`, never while it starts."""
+
+    def check(self, extra=0):
+        if (self.root / 'ready').exists():
+            self.deadline = 0
+        super().check(extra)
+
+
 class BoundedBuildTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='k3-synthetic-build-', dir='/tmp')
@@ -41,7 +51,7 @@ class BoundedBuildTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def run_script(self, body, seconds=2, maximum=1024**2, file_limit=1024**2):
+    def run_script(self, body, seconds=30, maximum=1024**2, file_limit=1024**2):
         budget = bounded.Budget(self.root, maximum, 0, 0, seconds)
         return bounded.run([sys.executable, '-c', body], self.root,
                            {'PATH': '/usr/bin:/bin'}, budget, file_limit=file_limit)
@@ -53,8 +63,14 @@ class BoundedBuildTests(unittest.TestCase):
             self.assertTrue(result['processGroupReaped'])
 
     def test_deadline_kills_term_ignoring_process_and_descendant(self):
-        result = self.run_script('import os,signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);os.fork();time.sleep(30)', seconds=0.2)
+        body = ('import os,pathlib,signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
+                'if os.fork(): pathlib.Path("ready").touch()\n'
+                'time.sleep(30)')
+        budget = ReadyBudget(self.root, 1024**2, 0, 0, 30)
+        result = bounded.run([sys.executable, '-c', body], self.root, {'PATH': '/usr/bin:/bin'}, budget)
+        self.assertTrue((self.root / 'ready').exists())
         self.assertIn('deadline', result['stopReason'])
+        self.assertEqual(result['exitCode'], -signal.SIGKILL)
         self.assertTrue(result['processGroupReaped'])
 
     def test_file_size_and_aggregate_bytes_stop_fault_fixture(self):
@@ -85,7 +101,7 @@ class BoundedBuildTests(unittest.TestCase):
                 else:
                     info.size = 1
                     stream.addfile(info, io.BytesIO(b'x'))
-            budget = bounded.Budget(self.root, 1024**2, 0, 0, 2)
+            budget = bounded.Budget(self.root, 1024**2, 0, 0, 30)
             with self.assertRaisesRegex(ValueError, 'Unsafe|Escaping|links'):
                 stage.extract(archive, self.root / ('output' + str(index)), budget)
 
@@ -100,7 +116,7 @@ class BoundedBuildTests(unittest.TestCase):
             link.linkname = 'LICENSE'
             stream.addfile(link)
         output = self.root / 'internal'
-        budget = bounded.Budget(self.root, 1024**2, 0, 0, 2)
+        budget = bounded.Budget(self.root, 1024**2, 0, 0, 30)
         files = stage.extract(path, output, budget)
         self.assertEqual(files['legal-link'], files['LICENSE'])
         budget.check()
@@ -189,8 +205,8 @@ class BoundedBuildTests(unittest.TestCase):
                 if calls[0] == 2:
                     time.sleep(0.2)
                 return observed
-            budget = bounded.Budget(self.root, 64000 if fault == 'growth' else 1024**2, 0, 0, 2 if fault == 'growth' else 0.25, stop_bytes=48000 if fault == 'growth' else 1024**2)
-            body = ('import pathlib,time\nfor n in range(100):\n pathlib.Path("growth-"+str(n)).write_bytes(b"x"*16384)\n time.sleep(.01)' if fault == 'growth' else 'import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(30)')
+            budget = ReadyBudget(self.root, 64000 if fault == 'growth' else 1024**2, 0, 0, 30, stop_bytes=48000 if fault == 'growth' else 1024**2)
+            body = ('import pathlib,time\nfor n in range(100):\n pathlib.Path("growth-"+str(n)).write_bytes(b"x"*16384)\n time.sleep(.01)' if fault == 'growth' else 'import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);open("ready","w").close();time.sleep(30)')
             with patch.object(bounded, 'usage', side_effect=slow_scan):
                 result = bounded.run([sys.executable, '-c', body], self.root, {'PATH': '/usr/bin:/bin'}, budget, log_name=fault + '.log')
             self.assertIn('byte budget' if fault == 'growth' else 'deadline', result['stopReason'])
@@ -203,7 +219,7 @@ class BoundedBuildTests(unittest.TestCase):
         def disk(root):
             return SimpleNamespace(free=0 if (self.root / 'compiler-started').exists() else 1000000)
         with patch.object(bounded.shutil, 'disk_usage', side_effect=disk):
-            budget = bounded.Budget(self.root, 1024**2, 0, 1024, 2)
+            budget = bounded.Budget(self.root, 1024**2, 0, 1024, 30)
             body = 'import pathlib,time;pathlib.Path("compiler-started").write_text("synthetic");time.sleep(30)'
             result = bounded.run([sys.executable, '-c', body], self.root, {'PATH': '/usr/bin:/bin'}, budget)
         self.assertIn('free-space floor', result['stopReason'])
@@ -219,14 +235,14 @@ class BoundedBuildTests(unittest.TestCase):
                'K3_CLANG': str(driver), 'K3_CLANG_SHA256': hashlib.sha256(driver.read_bytes()).hexdigest()}
         command = [sys.executable, str(source / 'record-rust-link.py'), '-o', str(self.root / 'synthetic-output')]
         for _ in range(2):
-            result = subprocess.run(command, env=env, capture_output=True, timeout=2)
+            result = subprocess.run(command, env=env, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
         records = [json.loads(p.read_text()) for p in (self.root / 'links').glob('*.json')]
         self.assertEqual(len(records), 2)
         self.assertNotEqual(records[0]['map'], records[1]['map'])
         self.assertTrue(all(pathlib.Path(row['map']).read_text() == 'synthetic map' for row in records))
         driver.write_text('drift')
-        self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=2).returncode, 0)
+        self.assertNotEqual(subprocess.run(command, env=env, capture_output=True, timeout=30).returncode, 0)
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Darwin execution sandbox fixture')
     def test_sandbox_denies_network_and_external_writes(self):
@@ -241,7 +257,7 @@ class BoundedBuildTests(unittest.TestCase):
                 'try: socket.socket().bind(("127.0.0.1",0))\n'
                 'except PermissionError: pass\n'
                 'else: raise RuntimeError("network escaped")\n')
-        budget = bounded.Budget(self.root, 1024**2, 0, 0, 2)
+        budget = bounded.Budget(self.root, 1024**2, 0, 0, 30)
         result = bounded.run(['/usr/bin/sandbox-exec', '-f', str(profile), sys.executable, '-c', body],
                              self.root, {'PATH': '/usr/bin:/bin'}, budget)
         self.assertEqual(result['exitCode'], 0, (self.root / 'build.log').read_text())

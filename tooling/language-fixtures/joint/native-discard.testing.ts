@@ -22,7 +22,7 @@ const check = (condition: boolean, message: string) => {
   if (!condition) throw new Error(message);
 };
 
-/** Port of R1 discard.testing.ts; storage is native isolated-profile IDB/localStorage. */
+/** Port of R1's discard proof; storage is native isolated-profile IDB/localStorage. */
 const run = async () => {
   resetBuffers();
   const f = fixture();

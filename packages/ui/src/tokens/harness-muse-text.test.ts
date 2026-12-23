@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
 import { midnight, moonlit } from "./index";
 
 const channel = (value: number) => {
@@ -33,15 +35,32 @@ const contrast = (foreground: string, background: string) => {
   return ((values[0] ?? 0) + 0.05) / ((values[1] ?? 0) + 0.05);
 };
 
+const composer = readFileSync(
+  new URL("../components/polaris/composer.tsx", import.meta.url),
+  "utf8"
+);
+
+/** The white overlay's alpha on the composer's chip in dark themes, for one state's class prefix. */
+const chipOverlay = (prefix: string) => {
+  const chip = /export const CHIP =\s*"([^"]*)"/.exec(composer)?.[1] ?? "";
+  const start = `${prefix}bg-[light-dark(`;
+  const fill = chip.split(" ").find((name) => name.startsWith(start));
+  const alpha = /,#ffffff([0-9a-f]{2})\)\]$/.exec(fill ?? "")?.[1];
+
+  if (alpha === undefined) throw new Error(`no ${start} overlay on the composer's chip`);
+
+  return Number.parseInt(alpha, 16) / 255;
+};
+
 describe("Muse text on the Working composer chip", () => {
   test.each([
     ["Moonlit", moonlit],
     ["Midnight", midnight],
   ])("clears 4.5:1 in rest and hover/open in %s", (_theme, tokens) => {
-    const resting = composite("#ffffff", tokens.surfaceRaised, 13 / 255);
-    const hovered = composite("#ffffff", tokens.surfaceRaised, 23 / 255);
+    for (const state of ["", "hover:", "data-[state=open]:"]) {
+      const chip = composite("#ffffff", tokens.surfaceRaised, chipOverlay(state));
 
-    expect(contrast(tokens.harnessMuseText, resting)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(tokens.harnessMuseText, hovered)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(tokens.harnessMuseText, chip)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

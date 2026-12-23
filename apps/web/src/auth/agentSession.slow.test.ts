@@ -302,9 +302,14 @@ const exercise = Effect.fnUntraced(function* () {
   ).toMatchObject({ reason: "person" });
   expect((yield* live.client["devices.list"]()).map((device) => device.id)).toEqual([linked.id]);
   yield* desktop["devices.unlink"]({ id: linked.id });
-  const after = yield* Effect.exit(live.client["devices.list"]().pipe(Effect.timeout("2 seconds")));
+  yield* waitUntil(() => live.signal.aborted, 20000);
+
+  // A call that hangs until the timeout is a success (`None`), so it can't pass for a refusal.
+  const after = yield* Effect.exit(
+    live.client["devices.list"]().pipe(Effect.timeoutOption("10 seconds"))
+  );
+
   expect(Exit.isFailure(after)).toBe(true);
-  yield* waitUntil(() => live.signal.aborted, 5000);
 });
 
 test("a passkey opens a bound Host for Turns and approvals; older Hosts, another person and Desktop unlink stop access", async () => {

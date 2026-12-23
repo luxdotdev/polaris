@@ -184,23 +184,20 @@ test("an offline Host fails at once with a fix, and nothing of the call is logge
   const client = await gw.client(ada.access);
   const secret = "PROMPT-SHOULD-NEVER-BE-KEPT";
 
-  const started = Date.now();
-
   const result = await client.callTool({
     name: "delegate",
     arguments: { host: "RPI", workspace: "polaris", prompt: secret },
   });
 
-  const took = Date.now() - started;
   await client.close();
 
   expect(result.isError).toBe(true);
+  // A call that waited for the Host's handshake would be E-HOST-TIMEOUT.
   expect(textOf(result)).toContain(
     "E-HOST-OFFLINE: rpi is offline, or remote agents were turned off there"
   );
   expect(textOf(result)).toContain("Nothing was sent and nothing is queued");
   expect(textOf(result)).toEndWith('Next: tell the user; call again after they have."}]');
-  expect(took).toBeLessThan(1_000);
 
   expect(JSON.stringify(gw.lines)).not.toContain(secret);
   expect(JSON.stringify(gw.lines)).not.toContain(ada.access);
@@ -371,12 +368,22 @@ test("registering a Host ID again with a new Host closes the old link; calls rea
 
   await client.callTool(delegate);
   await gw.register(ada.registration, after, "moved", hostId);
+  // Closed by the registration; an idle close would say "idle".
+  await until(() =>
+    gw.lines.some(
+      (line) =>
+        line.event === "gateway.link" &&
+        line.host === hostId &&
+        line.change === "closed" &&
+        line.why === "error"
+    )
+  );
   await client.callTool(delegate);
   await client.close();
 
   expect(before.received).toHaveLength(1);
   expect(after.received).toHaveLength(1);
-});
+}, 30_000);
 
 test("a body over the cap is refused before it is read in full", async () => {
   const ada = await person();
@@ -427,4 +434,4 @@ test("a link closes its relay socket once idle, and the next call opens a new on
   await client.callTool({ name: "delegate", arguments: { workspace: "w", prompt: "p" } });
   expect(studio.handshakes).toBe(2);
   await client.close();
-});
+}, 30_000);

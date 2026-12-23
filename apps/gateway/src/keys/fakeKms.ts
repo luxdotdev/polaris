@@ -31,6 +31,8 @@ export interface FakeKms {
   keyState: string;
   /** Hold every request open until its client gives up. */
   hang: boolean;
+  /** Called when `hang` holds a request. */
+  onHeld: () => void;
   readonly close: () => void;
 }
 
@@ -127,6 +129,7 @@ export const fakeKms = async (): Promise<FakeKms> => {
     deny: new Set(),
     keyState: "Enabled",
     hang: false,
+    onHeld: () => {},
     close: () => void server.stop(true),
   };
 
@@ -181,7 +184,10 @@ export const fakeKms = async (): Promise<FakeKms> => {
       const body = await request.text();
 
       if (kms.hang)
-        await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+        await new Promise((resolve) => {
+          request.signal.addEventListener("abort", resolve);
+          kms.onHeld();
+        });
 
       const action = Option.getOrNull(
         decodeAction((request.headers.get("x-amz-target") ?? "").replace("TrentService.", ""))

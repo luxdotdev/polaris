@@ -20,7 +20,7 @@ export type DaemonPlatform = (typeof DAEMON_PLATFORMS)[number];
 const isDaemonPlatform = Schema.is(Schema.Literals(DAEMON_PLATFORMS));
 
 /** The Release asset holding one platform's Daemon (polaris and betterleaks). */
-export const daemonAssetName = (version: string, platform: DaemonPlatform) =>
+const daemonAssetName = (version: string, platform: DaemonPlatform) =>
   `polaris-daemon-${version}-${platform}.tar.gz`;
 
 export const daemonAssetUrl = (version: string, platform: DaemonPlatform) =>

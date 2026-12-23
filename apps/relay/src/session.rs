@@ -17,7 +17,7 @@ use crate::events::Event;
 use crate::hub::Hub;
 use crate::limits::TokenBucket;
 use crate::live::LivePut;
-use crate::server::{Relay, Upgrade};
+use crate::server::{Due, Relay, Upgrade};
 use crate::wire::{
     self, Address, Auth, ClientControl, GatewayProof, HEADER_BYTES, Live, MAX_RELAY_MESSAGE_BYTES,
     NONCE_BYTES, Role, Wake, WakeOutcome, close,
@@ -265,20 +265,17 @@ impl Session {
             return Some(AUTH_TIMEOUT);
         }
 
-        let idle = self.relay.idle?;
-        let quiet = now.duration_since(self.last_heard);
+        match self.relay.idle?.due(now.duration_since(self.last_heard), self.pinged) {
+            Due::Nothing => None,
+            Due::Drop => Some(Ending::Dropped { by: "idle" }),
+            Due::Ping => {
+                let _flush = Flush;
+                self.pinged = true;
+                self.conn.ping();
 
-        if quiet >= idle.drop {
-            return Some(Ending::Dropped { by: "idle" });
+                None
+            }
         }
-
-        if quiet >= idle.ping && !self.pinged {
-            let _flush = Flush;
-            self.pinged = true;
-            self.conn.ping();
-        }
-
-        None
     }
 
     fn heard(&mut self, now: Instant) {

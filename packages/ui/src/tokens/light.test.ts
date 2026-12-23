@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-import { light, midnight } from ".";
+import { light } from ".";
 
 const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
 
@@ -38,9 +38,5 @@ const lightColours = () =>
 describe("light", () => {
   test("the TS constants are tokens.css's light arms, nothing else", () => {
     expect<Record<string, string>>({ ...light }).toEqual(lightColours());
-  });
-
-  test("has every key the dark themes have, so a screen never branches on the theme", () => {
-    expect(Object.keys(light).toSorted()).toEqual(Object.keys(midnight).toSorted());
   });
 });

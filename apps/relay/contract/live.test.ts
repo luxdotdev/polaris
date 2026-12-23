@@ -27,8 +27,14 @@ const OTHER_SLICE = "YW5vdGhlci1ob3N0cy1zZWFsZWQtc2xpY2U";
 
 const decodeLive = Schema.decodeUnknownSync(Schema.fromJsonString(LivePushRequest));
 
-const until = async (check: () => boolean) => {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
+/** Polls until `check` holds; the deadline is only a hang guard. */
+const until = async (check: () => boolean, what: string) => {
+  const deadline = Date.now() + 12_000;
+
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`never happened: ${what}`);
+    await Bun.sleep(10);
+  }
 };
 
 describe("through the relay", () => {
@@ -41,7 +47,12 @@ describe("through the relay", () => {
     await relay.stop();
   });
 
-  const withService = (outcome: WakeOutcome, config: Partial<RelayConfig> = {}) => {
+  /** A push service answering `outcome`, once `answer` resolves. */
+  const withService = (
+    outcome: WakeOutcome,
+    config: Partial<RelayConfig> = {},
+    answer: Promise<void> = Promise.resolve()
+  ) => {
     const received: Array<{ body: LivePushRequest; verified: boolean }> = [];
 
     service = Bun.serve({
@@ -64,6 +75,7 @@ describe("through the relay", () => {
         );
 
         received.push({ body: decodeLive(body), verified });
+        await answer;
 
         return Response.json({ outcome }, { status: outcome === "unregistered" ? 410 : 200 });
       },
@@ -100,11 +112,13 @@ describe("through the relay", () => {
     const device = await identify();
     const host = await TestParty.connect(relay.url, "host", { peers: [device.address] });
 
+    const before = Math.floor(Date.now() / 1000);
     host.sendText(frame(device, host));
-    await until(() => received.length > 0);
+    await until(() => received.length > 0, "the push");
     const sentAt = received[0]?.body.live.timestamp ?? 0;
 
-    expect(Math.abs(sentAt - Date.now() / 1000)).toBeLessThan(5);
+    expect(sentAt).toBeGreaterThanOrEqual(before);
+    expect(sentAt).toBeLessThanOrEqual(Date.now() / 1000);
     expect(received).toEqual([
       {
         body: {
@@ -112,7 +126,7 @@ describe("through the relay", () => {
           environment: "sandbox",
           live: {
             event: "update",
-            timestamp: received[0]?.body.live.timestamp ?? 0,
+            timestamp: sentAt,
             state: { v: 1, slices: [SLICE] },
             alert: false,
           },
@@ -120,6 +134,7 @@ describe("through the relay", () => {
         verified: true,
       },
     ]);
+    await until(() => relay.events.some((e) => e.event === "relay.live"), "the push's log line");
     await host.close();
     const logged = JSON.stringify(relay.events);
 
@@ -127,21 +142,22 @@ describe("through the relay", () => {
   });
 
   test("a host that disconnects leaves the activity after the grace; the next update goes without it", async () => {
-    const received = withService("sent", { liveHostGoneMs: 0 });
+    const received = withService("sent", { liveHostGoneMs: 0, wakeBurst: 10_000 });
     const device = await identify();
     const gone = await TestParty.connect(relay.url, "host", { peers: [device.address] });
     const stays = await TestParty.connect(relay.url, "host", { peers: [device.address] });
 
     gone.sendText(frame(device, gone));
-    await until(() => received.length > 0);
+    await until(() => received.length > 0, "the first push");
+    expect(received[0]?.body.live.state.slices).toEqual([SLICE]);
     await gone.close();
-    // The relay logs the closed connection after it starts the host's (here 0 ms) grace.
-    await until(() => relay.events.some((e) => e.event === "relay.connection"));
-    await Bun.sleep(10);
-    stays.sendText(frame(device, stays, signLiveTicket, { slice: OTHER_SLICE, alert: true }));
-    await until(() => received.length > 1);
 
-    expect(received.map(({ body }) => body.live.state.slices)).toEqual([[SLICE], [OTHER_SLICE]]);
+    // Nothing tells when the grace (here 0 ms) has run out, so alerts, which go at once, ask.
+    await until(() => {
+      stays.sendText(frame(device, stays, signLiveTicket, { slice: OTHER_SLICE, alert: true }));
+
+      return received.some(({ body }) => body.live.state.slices.join() === OTHER_SLICE);
+    }, "an update without the host that left");
     await stays.close();
   });
 
@@ -162,16 +178,23 @@ describe("through the relay", () => {
   });
 
   test("when APNs no longer knows the token, every host in the activity hears live-gone", async () => {
-    withService("unregistered");
+    const { promise: answer, resolve: answerNow } = Promise.withResolvers<void>();
+    const received = withService("unregistered", {}, answer);
     const device = await identify();
     const studio = await TestParty.connect(relay.url, "host", { peers: [device.address] });
     const laptop = await TestParty.connect(relay.url, "host", { peers: [device.address] });
 
     studio.sendText(frame(device, studio));
+    await until(() => received.length > 0, "the push");
     laptop.sendText(frame(device, laptop));
+    // The relay answers in order, so once it answers this the laptop is in the activity too.
+    laptop.sendRecord(laptop.address ?? device.address, new Uint8Array());
+    await laptop.control("unreachable");
+    answerNow();
 
     expect((await studio.control("live-gone")).outcome).toBe("unregistered");
     expect((await laptop.control("live-gone")).outcome).toBe("unregistered");
+    expect(received).toHaveLength(1);
     await Promise.all([studio.close(), laptop.close()]);
   });
 });

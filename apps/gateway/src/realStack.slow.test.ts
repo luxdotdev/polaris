@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type Accounts, readJson, startAccounts } from "@polaris/accounts/src/testing/harness.ts";
-import { postgresSuite } from "@polaris/accounts/src/testing/postgresTests.ts";
+import { postgresSuite, postgresUnavailable } from "@polaris/accounts/src/testing/postgresTests.ts";
 import {
   fakeInternet,
   memoryProvider,
@@ -16,6 +16,9 @@ import { defaultHandlers } from "./testing/hosts.ts";
 import { reserveGateway, type StartedGateway } from "./testing/gateway.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
+
+// Built as the file loads, so the hook's timeout never pays for a cold build.
+const binary = postgresUnavailable() === null ? relayBinary() : "";
 
 const ada = {
   id: 701,
@@ -60,14 +63,18 @@ let gw: StartedGateway;
 const hosts: Array<FakeHost> = [];
 
 beforeAll(async () => {
-  const binary = relayBinary();
   accounts = await startAccounts({
     mcpResources: [reserved.resource],
     fetchClientMetadata: fakeInternet().fetchClientMetadata,
   });
   relay = startProcessRelay(binary, RELAY);
   const relayUrl = `ws://127.0.0.1:${relay.port}/v1`;
-  gw = await reserved.start({ issuer: accounts.origin, relayUrls: [relayUrl] });
+  gw = await reserved.start({
+    issuer: accounts.origin,
+    relayUrls: [relayUrl],
+    // The real wait is random, and one past a call's deadline reads its Host as offline.
+    backoff: () => 100,
+  });
 
   for (let i = 0; i < HOSTS; i++) hosts.push(await startFakeHost(relayUrl, defaultHandlers));
 }, 120_000);

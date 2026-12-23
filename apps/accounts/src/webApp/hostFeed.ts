@@ -34,7 +34,7 @@ const snapshot = async (ctx: WebContext, userId: string) => {
 
 /** A Host receives only its Account's live browser keys and passkeys, never a statement. */
 export const hostFeed = async (ctx: WebContext, request: Request, hostId: string, hash: string) => {
-  const deadline = Date.now() + waitMillis(request.url);
+  const deadline = ctx.pollTiming.now() + waitMillis(request.url);
   const matches = and(eq(webHost.hostId, hostId), eq(webHost.capabilityHash, hash));
 
   const [host] = await ctx.db
@@ -53,7 +53,7 @@ export const hostFeed = async (ctx: WebContext, request: Request, hostId: string
     const notify = () => wake.resolve();
     ctx.events.addEventListener(userId, notify);
     request.signal.addEventListener("abort", notify);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
 
     try {
       const { body, etag } = await snapshot(ctx, userId);
@@ -64,14 +64,14 @@ export const hostFeed = async (ctx: WebContext, request: Request, hostId: string
       const headers = { etag, "cache-control": "no-store", "content-type": "application/json" };
 
       if (previous !== etag) return new Response(body, { headers });
-      const remaining = deadline - Date.now();
+      const remaining = deadline - ctx.pollTiming.now();
 
       if (remaining <= 0 || request.signal.aborted)
         return new Response(null, { status: 304, headers });
-      timer = setTimeout(notify, Math.min(remaining, RECHECK_MS));
+      cancel = ctx.pollTiming.after(Math.min(remaining, RECHECK_MS), notify);
       await wake.promise;
     } finally {
-      clearTimeout(timer);
+      cancel?.();
       request.signal.removeEventListener("abort", notify);
       ctx.events.removeEventListener(userId, notify);
     }

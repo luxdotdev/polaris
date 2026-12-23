@@ -58,6 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   disconnect();
+  settingsStore.setState(settingsStore.getInitialState(), true);
   standInBridge(null);
 });
 
@@ -127,7 +128,7 @@ const hostWrites = () =>
   );
 
 describe("Settings → Sessions on each Client", () => {
-  test("the Web App hides the settings Hosts can't take from it, and writes none", async () => {
+  test("the Web App hides the settings Hosts can't take from it, and writes none", () => {
     mount("web");
 
     for (const title of HOST_CARDS) expect(hasCard(title)).toBe(false);
@@ -149,11 +150,9 @@ describe("Settings → Sessions on each Client", () => {
     expect(screen.queryByText(/your phone has its own switches/)).toBeNull();
     expect(screen.getByRole("switch", { name: "Open output on a turn's first edit" })).toBeTruthy();
 
+    // A publisher reads the Host in the effect that starts it, so `act` has run every one.
     act(() => {
       fireEvent.click(screen.getByRole("switch", { name: "Advanced view" }));
-    });
-    await act(async () => {
-      await Bun.sleep(0);
     });
 
     expect(fake.sent("settings.setSessions")).toEqual([{ patch: { advancedView: true } }]);

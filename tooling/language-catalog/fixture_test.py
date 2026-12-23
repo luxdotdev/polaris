@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import fixture
 from fixture import temporary_root, npm_environment, server_environment, start, stop, run, group_exists
 
 
@@ -76,8 +77,15 @@ while True: time.sleep(.1)
     def test_installer_timeout_reaps_group(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as name:
             root = pathlib.Path(name)
-            command = [sys.executable, '-c', "import os,time; open('pid', 'w').write(str(os.getpid())); time.sleep(10)"]
-            with self.assertRaises(subprocess.TimeoutExpired):
+            command = [sys.executable, '-c', "import os,time; open('pid', 'w').write(str(os.getpid())); time.sleep(30)"]
+
+            def start_ready(*args):
+                # The timeout under test starts only once the installer is running.
+                process = start(*args)
+                wait_for_text(root / 'pid', 30)
+                return process
+
+            with patch.object(fixture, 'start', start_ready), self.assertRaises(subprocess.TimeoutExpired):
                 run(command, root, npm_environment(root), .2)
             self.assertFalse(group_exists(int((root / 'pid').read_text())))
 

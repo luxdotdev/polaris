@@ -93,6 +93,7 @@ export const startFakeRelay = () => {
 
   const server = Bun.serve<Party>({
     port: 0,
+    hostname: "127.0.0.1",
     fetch: (request, srv) => {
       if (new URL(request.url).pathname !== "/v1")
         return new Response("not found", { status: 404 });

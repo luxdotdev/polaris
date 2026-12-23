@@ -109,6 +109,16 @@ const open = async (glasses: FakeGlasses, title: string) => {
   }, title);
 };
 
+/**
+ * Waits for the session's approval on the glasses. The request and the state change are two
+ * updates, each redrawing the page, and a tap between them is dropped, so it waits for both.
+ */
+const asked = (glasses: FakeGlasses, title: string, line: string) =>
+  glasses.until(
+    (g) => g.text().startsWith(`${title}\nNeeds you · `) && g.text().includes(line),
+    line
+  );
+
 const launch = async (
   grant: Parameters<TestDaemon["pair"]>[1],
   wrap: (client: PolarisClient) => PolarisClient = (client) => client
@@ -137,10 +147,7 @@ test("lists the Host's sessions, jumps to a new approval and approves it from th
   const waiting = await startSession(bench(APPROVAL));
   const title = await titleOf(waiting);
 
-  await glasses.until(
-    (g) => g.text().startsWith(title) && g.text().includes("Approval: "),
-    "the approval"
-  );
+  await asked(glasses, title, "Approval: ");
   expect(app.state().screen).toEqual({
     kind: "session",
     key: { hostId: daemon.hostId, sessionId: waiting },
@@ -172,7 +179,7 @@ test.each([
 
     const title = await titleOf(waiting);
 
-    await glasses.until((g) => g.text().startsWith(title) && g.text().includes(c.line), c.line);
+    await asked(glasses, title, c.line);
     glasses.send({ kind: "click", index: 0 });
     await glasses.until((g) => g.rows()[0] === "Allow once", "the menu");
     expect(glasses.rows().slice(0, 2)).toEqual(["Allow once", "Deny"]);
@@ -190,10 +197,7 @@ test("a pairing without the approve Grant says which Grant to pair again with", 
   const waiting = await startSession(bench(APPROVAL));
   const title = await titleOf(waiting);
 
-  await glasses.until(
-    (g) => g.text().startsWith(title) && g.text().includes("Approval: "),
-    "the approval"
-  );
+  await asked(glasses, title, "Approval: ");
   glasses.send({ kind: "click", index: 0 });
   await glasses.until((g) => g.rows()[0] === "Approve", "the menu");
   glasses.send({ kind: "click", index: 0 });
@@ -208,11 +212,16 @@ test("a pairing without the approve Grant says which Grant to pair again with", 
 }, 60_000);
 
 describe("voice", () => {
-  /** The speech provider's side: hears the glasses' audio and reports how much arrived. */
+  /** The speech provider's side: hears the glasses' audio, and notes each Turn as it is sent. */
   const fakeProvider =
-    (heard: Array<number>) =>
+    (heard: Array<number>, sent: Array<string>) =>
     (client: PolarisClient): PolarisClient => ({
       ...client,
+      sendTurn: (hostId, sessionId, text, options) => {
+        sent.push(text);
+
+        return client.sendTurn(hostId, sessionId, text, options);
+      },
       transcribe: async function* (_hostId: string, audio: AsyncIterable<Uint8Array>) {
         let bytes = 0;
 
@@ -237,25 +246,20 @@ describe("voice", () => {
     await glasses.until((g) => g.rows().join() === "Send,Retry,Cancel", "the transcript");
   };
 
-  const turnsOf = async (sessionId: string) =>
-    (await hostView(() => true)).sessions.find((s) => s.session.id === sessionId)?.session
-      .turnCount ?? -1;
-
   test("streams the glasses' audio, shows the transcript, and sends it only on Send", async () => {
     const sessionId = await startSession(bench(QUICK));
     const heard: Array<number> = [];
-    const { glasses } = await launch(["read", "turn"], fakeProvider(heard));
+    const sent: Array<string> = [];
+    const { glasses } = await launch(["read", "turn"], fakeProvider(heard, sent));
 
     await toVoice(glasses, sessionId);
     expect(heard).toEqual([6400]);
     expect(glasses.microphoneOn()).toBe(false);
     expect(glasses.text()).toBe("run the tests");
 
-    const before = await turnsOf(sessionId);
-
     glasses.send({ kind: "click", index: 2 });
     await glasses.until((g) => g.text().includes("Tap: actions"), "the session");
-    expect(await turnsOf(sessionId)).toBe(before);
+    expect(sent).toEqual([]);
 
     glasses.send({ kind: "long-press" });
     await glasses.until((g) => g.microphoneOn(), "listening again");
@@ -263,6 +267,7 @@ describe("voice", () => {
     await glasses.until((g) => g.rows()[0] === "Send", "the transcript");
     glasses.send({ kind: "click", index: 0 });
     await glasses.until((g) => g.text().includes("\nSent"), "sent");
+    expect(sent).toEqual(["run the tests"]);
     await hostView((view) =>
       view.sessions.some((s) => s.session.id === sessionId && s.lastTurnPreview === "run the tests")
     );

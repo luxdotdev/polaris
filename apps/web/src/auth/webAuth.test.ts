@@ -3,7 +3,7 @@ import { decodeWebAppInit, PROTOCOL_VERSION } from "@polaris/protocol";
 import { toBase64Url } from "@polaris/protocol/relay";
 import { Option } from "effect";
 import { IDBFactory } from "fake-indexeddb";
-import { FakeRelayHost } from "../bridge/fakeHost.testing.ts";
+import { FakeRelayHost, waitFor } from "../bridge/fakeHost.testing.ts";
 import { createRelayBridge } from "../bridge/index.ts";
 import { RelaySocketPool } from "../bridge/hostConnection.ts";
 import { createBrowserLocalState } from "../bridge/localState.ts";
@@ -42,18 +42,21 @@ const setup = async (proofLifetime = 900_000) => {
   let status = 200;
   let logout = 204;
   let lastInput: object | undefined;
-  const listeners = new Set<(generation?: string) => void>();
+  const listeners = new Set<(generation?: string) => void | Promise<void>>();
 
-  const refreshes = new Set<() => void>();
+  const refreshes = new Set<() => void | Promise<void>>();
   let offline = false;
   let pending: Promise<Response> | undefined;
   const localStorage = new RendererStorage();
 
   const requestTabLock = tabLocks();
 
+  const settle = (checks: ReadonlyArray<() => void | Promise<void>>) =>
+    Promise.all(checks.map(async (check) => check()));
+
   const tab = () => {
     const sessionStorage = new RendererStorage();
-    const events = new Set<() => void>();
+    const events = new Set<() => void | Promise<void>>();
 
     const auth = createWebAuth(() => ({
       storage: { localStorage, sessionStorage },
@@ -102,16 +105,15 @@ const setup = async (proofLifetime = 900_000) => {
         };
       },
       broadcast: (scope) => {
-        for (const listener of listeners) listener(scope);
+        for (const listener of listeners) void listener(scope);
       },
     }));
 
     return {
       auth,
       sessionStorage,
-      refresh: () => {
-        for (const event of events) event();
-      },
+      /** Resolves once this tab has applied what it found. */
+      refresh: () => settle([...events]),
     };
   };
 
@@ -143,12 +145,8 @@ const setup = async (proofLifetime = 900_000) => {
     setOffline: (value: boolean) => {
       offline = value;
     },
-    announceSignIn: () => {
-      for (const listener of listeners) listener(generation);
-    },
-    focus: () => {
-      for (const refresh of refreshes) refresh();
-    },
+    announceSignIn: () => settle([...listeners].map((listener) => () => listener(generation))),
+    focus: () => settle([...refreshes]),
     watchers: () => [listeners.size, refreshes.size],
     deferCheck: () => {
       const check = Promise.withResolvers<Response>();
@@ -270,7 +268,7 @@ test.each(["reload", "focus", "normal"])(
         browser.setOffline(false);
 
         if (mode === "focus") {
-          browser.focus();
+          await browser.focus();
           await completed.promise;
         } else expect(await browser.tab().auth.open(() => {})).toEqual({ needs: "sign-in" });
       }
@@ -346,11 +344,7 @@ test("IndexedDB retains an unexportable X25519 key; it proves the registered ide
   });
 
   try {
-    const deadline = Date.now() + 1500;
-
-    while (bridge.hostViews()[0]?.status.state !== "connected" && Date.now() < deadline)
-      await Bun.sleep(5);
-    expect(bridge.hostViews()[0]?.status.state).toBe("connected");
+    await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
     const init = host.inits[0];
 
     if (!init) throw new Error("Missing handshake");
@@ -412,8 +406,7 @@ test("two browser-limit retries leave only the recovered session watching offlin
     browser.localStorage.set(draft, "keep");
     const watchers = browser.watchers();
     browser.setOffline(true);
-    browser.focus();
-    await Bun.sleep(0);
+    await browser.focus();
     expect({ watchers, expired, draft: browser.localStorage.get(draft) }).toEqual({
       watchers: [1, 1],
       expired: [],
@@ -465,16 +458,14 @@ test.each(["other-tab", "browser-limit", "passkey"])(
       waiting.sessionStorage.set("navigation", "keep");
 
       browser.setOffline(true);
-      waiting.refresh();
-      await Bun.sleep(0);
+      await waiting.refresh();
       expect(browser.localStorage.get(draft)).toBe("unsent review");
-      browser.announceSignIn();
-      await Bun.sleep(0);
+      await browser.announceSignIn();
       browser.setOffline(false);
       const check = browser.deferCheck();
-      waiting.refresh();
+      const checked = waiting.refresh();
       check.resolve(new Response(null, { status: 503 }));
-      await Bun.sleep(0);
+      await checked;
       expect(state).toBe(before);
       expect(expired).toEqual([]);
       expect(browser.localStorage.get(draft)).toBe("unsent review");
@@ -486,8 +477,7 @@ test.each(["other-tab", "browser-limit", "passkey"])(
       else {
         if (needs === "browser-limit") browser.replace();
         else browser.lose("session");
-        waiting.refresh();
-        await Bun.sleep(0);
+        await waiting.refresh();
       }
 
       expect(state._tag).toBe("SignIn");
@@ -510,9 +500,9 @@ test("a missing session header during directory refresh is not a confirmed sign-
     if ("needs" in session) throw new Error(session.needs);
     browser.localStorage.set(draft, "keep");
     const check = browser.deferCheck();
-    browser.refresh();
+    const checked = browser.refresh();
     check.resolve(new Response(null, { status: 204 }));
-    await Bun.sleep(0);
+    await checked;
     expect(browser.localStorage.get(draft)).toBe("keep");
     expect(session.hosts.hosts()).toHaveLength(1);
     browser.setOffline(true);
@@ -538,7 +528,7 @@ test.each(["401", "offline"])(
 
       if (!("needs" in gap) || gap.needs !== "passkey") throw new Error("Expected passkey");
       const check = browser.deferCheck();
-      browser.focus();
+      const checked = browser.focus();
       gap.close();
       browser.retry();
       const session = await browser.auth.open((reason) => expired.push(reason));
@@ -548,7 +538,7 @@ test.each(["401", "offline"])(
 
       if (result === "401") check.resolve(new Response(null, { status: 401 }));
       else check.reject(new Error("Offline"));
-      await Bun.sleep(0);
+      await checked;
       expect(expired).toEqual([]);
       expect(browser.sessionStorage.get("navigation")).toBe("keep");
       session.close();

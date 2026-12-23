@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { CrashSignature, LinearIssueIdentifier } from "@polaris/feedback";
 import { CRASH_ROLLING_WINDOW_DAYS } from "./axiom";
 import { crashCommentUuid, crashIssueUuid, priorityForHosts } from "./format";
-import { MAX_ISSUES_OPENED_PER_DAY, MIN_HOSTS_TO_OPEN, syncDailyCrashes } from "./sync";
+import { MIN_HOSTS_TO_OPEN, syncDailyCrashes } from "./sync";
 import {
   DAY,
   META,
@@ -204,7 +204,24 @@ test("V-448: caps newly opened issues per UTC day and prioritizes highest affect
     skipped: 1,
   });
   expect(created.map((issue) => issue.id)).toEqual([crashIssueUuid(sigB), crashIssueUuid(sigC)]);
-  expect(MAX_ISSUES_OPENED_PER_DAY).toBe(10);
+});
+
+test("a run opens at most ten issues by default", async () => {
+  const { tracker, created } = fakeTracker();
+
+  const signatures = Array.from({ length: 11 }, (_, i) =>
+    CrashSignature.make((i + 1).toString(16).padStart(32, "0"))
+  );
+
+  const result = await syncDailyCrashes({
+    day: DAY,
+    crashes: { summaries: async () => signatures.map((signature) => summaryOf(signature)) },
+    isReleased: async () => true,
+    tracker,
+  });
+
+  expect(result).toMatchObject({ opened: 10, skipped: 1 });
+  expect(created).toHaveLength(10);
 });
 
 test("rolling window reconciles missed days and late arrivals exactly once without double counting", async () => {

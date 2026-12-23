@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Redacted } from "effect";
 import { rejection } from "../testing/until.ts";
 import { type FakeKms, fakeKms } from "./fakeKms.ts";
@@ -78,15 +78,23 @@ describe("AWS KMS key vault", () => {
   });
 
   test("a KMS that does not answer fails an open within the timeout", async () => {
-    const vault = await vaultFor(Redacted.make(kms.aliasArn), kms.env, { timeoutMs: 200 });
-    const sealed = await vault.seal(new Uint8Array(64), "link");
-    kms.hang = true;
-    const started = performance.now();
+    const timer = new AbortController();
+    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
 
-    expect(await failure(vault.open(sealed, "link"))).toContain(
-      "did not answer kms:Decrypt within 0.2 s"
-    );
-    expect(performance.now() - started).toBeLessThan(1_000);
+    try {
+      const vault = await vaultFor(Redacted.make(kms.aliasArn), kms.env, { timeoutMs: 200 });
+      const sealed = await vault.seal(new Uint8Array(64), "link");
+      kms.hang = true;
+      // The time runs out only once KMS holds the request.
+      kms.onHeld = () => timer.abort(new DOMException("timed out", "TimeoutError"));
+
+      expect(await failure(vault.open(sealed, "link"))).toContain(
+        "did not answer kms:Decrypt within 0.2 s"
+      );
+      expect(timeout).toHaveBeenLastCalledWith(200);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   test("each vault says which vault sealed a blob it cannot open", async () => {

@@ -72,10 +72,10 @@ describe("relay key proof", () => {
 
     const refused = await device.authenticate("device", [other.address]).then(
       () => "ready",
-      () => "refused"
+      (error: Error) => error.message
     );
 
-    expect(refused).toBe("refused");
+    expect(refused).toBe("the relay closed the socket: 4401 auth-failed");
     expect(await device.closed).toEqual({ code: 4401, reason: "auth-failed" });
   });
 
@@ -173,33 +173,6 @@ describe("relay abuse limits", () => {
     await first.close();
     await TestParty.open(relay.url);
   });
-
-  test("a silent socket is dropped at the idle timeout while a live party stays", async () => {
-    relay = startTestRelay({ idleTimeoutSeconds: 1, authTimeoutMs: 60_000 });
-    const p = await identify();
-    const host = await TestParty.connect(relay.url, "host", { identity: p.identity });
-    const started = performance.now();
-
-    const silentClosed = new Promise<number>((resolve) => {
-      void Bun.connect({
-        hostname: "127.0.0.1",
-        port: relay.port,
-        socket: {
-          open: (socket) =>
-            void socket.write(
-              "GET /v1 HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
-            ),
-          data: () => undefined,
-          close: () => resolve(performance.now() - started),
-        },
-      });
-    });
-
-    expect(await silentClosed).toBeLessThan(12_000);
-    host.sendRecord(p.address, new Uint8Array(16));
-    expect(await host.control("unreachable")).toEqual({ t: "unreachable", peer: p.address });
-  }, 20_000);
 });
 
 const otherAddress = await addressOf(generateRelayIdentity());

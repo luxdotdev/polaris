@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { expect, spyOn, test } from "bun:test";
 import { CrashSignature } from "@polaris/feedback";
 import { Schema } from "effect";
@@ -33,45 +32,23 @@ const ENG_LABELS = new Map([
   ["Regression", "lbl-regression"],
 ]);
 
-test("vercel.json registers the daily crash cron beside the telemetry refresh cron", () => {
-  const raw = readFileSync(new URL("../../../../../vercel.json", import.meta.url), "utf8");
+test("the open budget sends its day, cap and expiry, and opens only on the store's yes", async () => {
+  const replies = [
+    Response.json({ result: 1 }),
+    Response.json({ result: 0 }),
+    new Response("down", { status: 503 }),
+  ];
 
-  const config = Schema.decodeUnknownSync(
-    Schema.fromJsonString(
-      Schema.Struct({
-        crons: Schema.Array(Schema.Struct({ path: Schema.String, schedule: Schema.String })),
-      })
-    )
-  )(raw);
-
-  const paths = config.crons.map((entry) => entry.path);
-
-  expect(paths).toContain("/api/telemetry/refresh-releases");
-  const crashCron = config.crons.find((entry) => entry.path === "/api/feedback/crashes");
-
-  expect(crashCron?.schedule).toMatch(/^\d{1,2} \d{1,2} \* \* \*$/);
-});
-
-test("upstashOpenBudget enforces the daily cap atomically across runs", async () => {
-  const counts = new Map<string, number>();
-
-  const decodeCmd = Schema.decodeUnknownSync(
-    Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Number])))
-  );
+  const commands: unknown[] = [];
 
   const fetcher = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
-      const cmd = decodeCmd(await new Request(input, init).text());
+      const request = new Request(input, init);
 
-      expect(cmd[0]).toBe("EVAL");
-      const key = String(cmd[3]);
-      const limit = Number(cmd[4]);
-      const current = counts.get(key) ?? 0;
+      expect(request.headers.get("authorization")).toBe("Bearer token");
+      commands.push(await request.json());
 
-      if (current >= limit) return Response.json({ result: 0 });
-      counts.set(key, current + 1);
-
-      return Response.json({ result: 1 });
+      return replies.shift() ?? Response.error();
     },
     { preconnect: globalThis.fetch.preconnect }
   );
@@ -79,8 +56,22 @@ test("upstashOpenBudget enforces the daily cap atomically across runs", async ()
   const budget = upstashOpenBudget("https://redis.test", "token", fetcher);
 
   expect(await budget.consume(DAY, 2)).toBe(true);
-  expect(await budget.consume(DAY, 2)).toBe(true);
   expect(await budget.consume(DAY, 2)).toBe(false);
+
+  const refused = await budget.consume(DAY, 2).then(
+    () => null,
+    (error: Error) => error.message
+  );
+
+  expect(refused).toBe("Crash open budget store refused a command");
+  expect(commands[0]).toEqual([
+    "EVAL",
+    expect.any(String),
+    1,
+    `polaris:feedback:crashes:opened:${DAY}`,
+    2,
+    172_800,
+  ]);
 });
 
 test("CRON_SECRET protects the route with constant-time 404 rejection and sanitized 503 errors", async () => {
@@ -164,10 +155,20 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
   const redisCommands: Array<Array<unknown>> = [];
   const linearMutations: Array<{ query: string; variables: unknown }> = [];
 
+  // Every reply carries a Host ID and frames nobody asked for, so a leak into Linear would show.
   const tabular = (fields: ReadonlyArray<string>, columns: ReadonlyArray<ReadonlyArray<unknown>>) =>
     Response.json({
       status: { isPartial: false },
-      tables: [{ fields: fields.map((name) => ({ name })), columns }],
+      tables: [
+        {
+          fields: [...fields, "host", "frames"].map((name) => ({ name })),
+          columns: [
+            ...columns,
+            columns[0]?.map(() => SECRET_ID),
+            columns[0]?.map(() => "Scrubbed stack"),
+          ],
+        },
+      ],
     });
 
   const DecodeApl = Schema.decodeUnknownSync(

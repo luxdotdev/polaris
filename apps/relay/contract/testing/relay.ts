@@ -9,7 +9,7 @@ import {
 } from "@polaris/protocol/relay/party";
 import { relayBinary } from "./binary.ts";
 import type { WideEvent } from "./events.ts";
-import { type RelayConfig, startProcessRelay } from "./processRelay.ts";
+import { type RelayConfig, startProcessRelay, type Stopped } from "./processRelay.ts";
 
 export type { RelayConfig } from "./processRelay.ts";
 
@@ -17,13 +17,13 @@ export interface TestRelay {
   readonly port: number;
   readonly url: string;
   readonly events: ReadonlyArray<WideEvent>;
-  readonly stop: () => Promise<void>;
+  readonly stop: () => Promise<Stopped>;
 }
 
 // Built as the file loads, so no test's timeout pays for a cold build.
 const binary = relayBinary();
 
-/** The relay's defaults (README: Limits and close codes), with room to connect freely and short waits. */
+/** The relay's defaults (README: Limits and close codes), with room to connect freely. */
 export const testConfig: RelayConfig = {
   port: 0,
   hostname: "127.0.0.1",
@@ -35,7 +35,8 @@ export const testConfig: RelayConfig = {
   maxPeers: 4,
   messagesPerSecond: 100,
   bytesPerSecond: 8 * 1024 * 1024,
-  authTimeoutMs: 1_000,
+  // Long, so a busy machine closes no socket a test left unproven; a test of it sets its own.
+  authTimeoutMs: 60_000,
   idleTimeoutSeconds: 60,
   backpressureLimitBytes: 16 * 1024 * 1024,
   push: null,

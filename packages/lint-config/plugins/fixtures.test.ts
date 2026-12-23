@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Schema } from "effect";
 
-const OXLINT = join(import.meta.dir, "../../../node_modules/.bin/oxlint");
+const BIN = join(import.meta.dir, "../../../node_modules/.bin");
+
+/** A tool's launcher; on Windows Bun writes it as `<name>.exe`. */
+const bin = (name: string) => join(BIN, process.platform === "win32" ? `${name}.exe` : name);
+
+const OXLINT = bin("oxlint");
+
+/** Outside the repo oxlint finds its type-aware `tsgolint` only on PATH, which plain `bun test` leaves out. */
+const env = { ...process.env, OXLINT_TSGOLINT_PATH: bin("tsgolint") };
 
 const Report = Schema.Struct({
   diagnostics: Schema.Array(
@@ -22,7 +30,7 @@ const Report = Schema.Struct({
 const SPAWN_TIMEOUT_MS = 30_000;
 
 /** Runs oxlint on one plugin's fixtures with that plugin's fixture config. */
-function lintFixtures(plugin: string) {
+function runFixtures(plugin: string) {
   const dir = join(import.meta.dir, plugin, "test");
 
   const run = Bun.spawnSync(
@@ -33,6 +41,17 @@ function lintFixtures(plugin: string) {
   const report = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(run.stdout.toString());
 
   return report.diagnostics;
+}
+
+const reports = new Map<string, ReturnType<typeof runFixtures>>();
+
+/** One plugin's fixture report: the fixtures never change during a run, so oxlint runs once. */
+function lintFixtures(plugin: string) {
+  const report = reports.get(plugin) ?? runFixtures(plugin);
+
+  reports.set(plugin, report);
+
+  return report;
 }
 
 /** Each security rule's reports as `file:line`, sorted. */
@@ -116,8 +135,9 @@ describe("custom oxlint plugins", () => {
         (d) => d.code === "polaris(no-long-comment)"
       );
 
-      expect(diagnostics.filter((d) => !d.filename.endsWith("long-comment.ts"))).toEqual([]);
-      expect(diagnostics).toHaveLength(4);
+      expect(
+        diagnostics.map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`).toSorted()
+      ).toEqual(lines("fixtures/long-comment.ts", [1, 6, 11, 17]).toSorted());
     },
     SPAWN_TIMEOUT_MS
   );
@@ -194,11 +214,9 @@ describe("custom oxlint plugins", () => {
         (d) => d.code === "polaris(await-expect-promise)"
       );
 
-      expect(diagnostics.map((d) => d.filename)).toEqual([
-        "fixtures/unawaited-expect.ts",
-        "fixtures/unawaited-expect.ts",
-        "fixtures/unawaited-expect.ts",
-      ]);
+      expect(diagnostics.map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`)).toEqual(
+        lines("fixtures/unawaited-expect.ts", [7, 8, 9])
+      );
     },
     SPAWN_TIMEOUT_MS
   );
@@ -291,6 +309,7 @@ describe("custom oxlint plugins", () => {
 
       const daemonRun = Bun.spawnSync([OXLINT, "-c", daemonConfig, "--format", "json", "."], {
         cwd: root,
+        env,
       });
 
       const daemonReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(
@@ -305,7 +324,7 @@ describe("custom oxlint plugins", () => {
 
       const sharedRun = Bun.spawnSync(
         [OXLINT, "-c", sharedConfig, "--format", "json", "src/hot.ts"],
-        { cwd: root }
+        { cwd: root, env }
       );
 
       const sharedReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(

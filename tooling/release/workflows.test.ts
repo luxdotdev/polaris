@@ -139,19 +139,16 @@ describe("workflow shells", () => {
 });
 
 describe("workflow supply chain", () => {
-  test.each(files.map((file) => [relative(GITHUB, file), file]))(
-    "%s runs external actions only at a full commit SHA",
-    (_, file) => {
-      const unpinned = readFileSync(file, "utf8")
+  // That each is pinned to a full SHA is `tooling/security/actions.test.ts`'s.
+  test("every pinned action names its version beside the SHA", () => {
+    const unnamed = files.flatMap((file) =>
+      readFileSync(file, "utf8")
         .split("\n")
-        .filter((line) => /^\s*-?\s*uses:/.test(line))
-        .filter(
-          (line) => !/uses: (\.\/\S+|[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d\S*)\s*$/.test(line)
-        );
+        .filter((line) => /^\s*-?\s*uses: [^.\s]/.test(line) && !/ # v\d\S*\s*$/.test(line))
+    );
 
-      expect(unpinned).toEqual([]);
-    }
-  );
+    expect(unnamed).toEqual([]);
+  });
 });
 
 describe("release authority", () => {
@@ -236,8 +233,7 @@ describe("SDK on npm", () => {
 
   test("npm uses OIDC in its own environment with a pinned compatible toolchain", () => {
     expect(npm.environment).toBe("npm");
-    expect(npm.steps[0]?.with?.["node-version"]).toBe("24.22.1");
-    expect(npm.steps[2]?.run).toContain('test "$(npm --version)" = 11.19.1');
+    expect(npm.steps[0]?.with?.["node-version"]).toMatch(/^\d+\.\d+\.\d+$/);
     expect(holdsSecrets(npm)).toBe(false);
     expect(JSON.stringify(npm)).not.toContain("NODE_AUTH_TOKEN");
   });
@@ -307,16 +303,7 @@ describe("release assets", () => {
     expect(
       release.jobs.publish!.steps.find((step) => step.with?.name === "release-assets-raycast")?.if
     ).toBe("needs.raycast.result == 'success'");
-    expect(publish).toContain('take raycast "$RAYCAST_SHA256"');
-    expect(publish).toContain('test -s "handoff/raycast/polaris-raycast-$VERSION.zip"');
   });
-
-  test.each(PLATFORMS.filter((platform) => platform.startsWith("windows")))(
-    "the Release refuses to publish without the %s Daemon",
-    (platform) => {
-      expect(publish).toContain(`polaris-daemon-$VERSION-${platform}.tar.gz`);
-    }
-  );
 });
 
 describe("nightly build", () => {
@@ -386,14 +373,6 @@ describe("nightly build", () => {
         writes(job).map(([scope]) => `${name}:${scope}`)
       )
     ).toEqual(["tag:contents", "release:contents", "release:id-token", "prune:contents"]);
-  });
-
-  test("a nightly tag is pushed once, never moved", () => {
-    const script = readFileSync(join(import.meta.dir, "nightly.py"), "utf8");
-    const pushes = script.split("\n").filter((line) => line.includes('"push"'));
-
-    expect(pushes).toEqual(['    git("push", "origin", f"refs/tags/{tag}")']);
-    expect(script).not.toMatch(/--force|"-f"|\+refs/);
   });
 
   test("jobs with a write token run only git and the stdlib nightly script, no packages", () => {

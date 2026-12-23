@@ -1,7 +1,8 @@
-import { Deferred, Duration, Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { shareDevices } from "../invites/index.ts";
 import { findPerson } from "../people/index.ts";
+import { PollClock } from "../server/pollClock.ts";
 import { ShareChanges } from "../server/services.ts";
 import { signStatement } from "../statements/index.ts";
 
@@ -59,12 +60,13 @@ const fullResponse = Effect.fn(function* (inviteId: string, etag: string) {
 export const devicesResponse = Effect.fn("devicesResponse")(function* (inviteId: string) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const changes = yield* ShareChanges;
+  const clock = yield* PollClock;
   const ifNoneMatch = request.headers["if-none-match"];
-  const deadline = Date.now() + waitSeconds(request.url) * 1000;
+  const deadline = clock.now() + waitSeconds(request.url) * 1000;
 
   while (true) {
     const signal = yield* changes.next(inviteId);
-    const now = Date.now();
+    const now = clock.now();
     const { version, devices } = yield* shareDevices(inviteId);
     const etag = etagOf(version, devices, now);
 
@@ -73,6 +75,13 @@ export const devicesResponse = Effect.fn("devicesResponse")(function* (inviteId:
     const remaining = Math.min(deadline - now, RECHECK_MS, untilRefresh);
 
     if (deadline - now <= 0) return HttpServerResponse.empty({ status: 304, headers: { etag } });
-    yield* Deferred.await(signal).pipe(Effect.timeoutOption(Duration.millis(remaining)));
+    yield* Effect.raceFirst(
+      Deferred.await(signal),
+      Effect.callback<void>((resume) => {
+        const cancel = clock.after(remaining, () => resume(Effect.void));
+
+        return Effect.sync(cancel);
+      })
+    );
   }
 }, Effect.orDie);

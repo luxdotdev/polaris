@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { forgetHostRewrites } from "./testing.ts";
 import { gitText, resolveCommit } from "../git.ts";
 import { commitAll, HEAVY_GIT_MS, removeTempDirSettled, write } from "../testing.ts";
@@ -61,6 +63,11 @@ const setup = async () => {
       base: reviewRef("7", "base"),
       forceFallback,
     });
+
+    // A replay's private index is gone whether it applied, conflicted or never ran.
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("polaris-interdiff-"))).toEqual(
+      []
+    );
 
     const changed = result.from === null ? null : await gitText(user, ["diff", result.from, head]);
 

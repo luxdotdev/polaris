@@ -8,7 +8,7 @@ import { Schema } from "effect";
 import type { WideEvent } from "../../../../../lib/log";
 import { parseListObjectsV2Xml } from "../../_lib/store";
 import { aggregateWeeklyDigest, isEmptyDigest } from "./aggregate";
-import { createFeedbackDigestHandler, DIGEST_WINDOW_MS } from "./handler";
+import { createFeedbackDigestHandler, DIGEST_WINDOW_MS, type DigestDependencies } from "./handler";
 import { loadWeekRecords, utcDayPrefixes, type DigestBucket } from "./r2";
 import { createDigestSender, DIGEST_FROM } from "./send";
 import {
@@ -232,18 +232,17 @@ const VercelConfig = Schema.fromJsonString(
 const decodeVercelConfig = Schema.decodeUnknownSync(VercelConfig);
 
 describe("vercel.json cron registration", () => {
-  test("registers /api/feedback/digest on Mondays in UTC", () => {
+  test("registers the telemetry refresh, a daily crash sync and the Monday digest", () => {
     const vercelJsonPath = join(import.meta.dir, "../../../../../vercel.json");
     const parsed = decodeVercelConfig(readFileSync(vercelJsonPath, "utf8"));
 
-    const entry = parsed.crons.find((cron) => cron.path === "/api/feedback/digest");
-
-    expect(entry).toEqual({ path: "/api/feedback/digest", schedule: "0 14 * * 1" });
     expect(parsed.crons.map((cron) => cron.path)).toEqual([
       "/api/telemetry/refresh-releases",
       "/api/feedback/crashes",
       "/api/feedback/digest",
     ]);
+    expect(parsed.crons[1]?.schedule).toMatch(/^\d{1,2} \d{1,2} \* \* \*$/);
+    expect(parsed.crons[2]?.schedule).toBe("0 14 * * 1");
   });
 });
 
@@ -504,8 +503,7 @@ describe("GET /api/feedback/digest handler", () => {
     let summarizeCalls = 0;
     let sendCalls = 0;
 
-    const handler = createFeedbackDigestHandler({
-      cronSecret: "cron-secret-value",
+    const deps: Omit<DigestDependencies, "cronSecret"> = {
       store: () => {
         storeReads++;
 
@@ -522,8 +520,9 @@ describe("GET /api/feedback/digest handler", () => {
         },
       }),
       now: () => NOW_MS,
-    });
+    };
 
+    const handler = createFeedbackDigestHandler({ ...deps, cronSecret: "cron-secret-value" });
     const unauthEvent: WideEvent = {};
 
     const missingAuth = await handler(
@@ -542,6 +541,15 @@ describe("GET /api/feedback/digest handler", () => {
     );
 
     expect(wrongAuth.status).toBe(404);
+
+    const unconfigured = await createFeedbackDigestHandler({ ...deps, cronSecret: undefined })(
+      new Request("https://polaris.lux.dev/api/feedback/digest", {
+        headers: { authorization: "Bearer undefined" },
+      }),
+      {}
+    );
+
+    expect(unconfigured.status).toBe(404);
     expect(storeReads).toBe(0);
     expect(summarizeCalls).toBe(0);
     expect(sendCalls).toBe(0);
