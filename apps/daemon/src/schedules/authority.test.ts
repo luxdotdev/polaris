@@ -139,6 +139,56 @@ test("an agent schedules a session with Daybreak only from a session that has it
     })
   ));
 
+test("without Daybreak an agent can't send its chain's Daybreak Schedule, nor its maker fire it", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const plain = yield* s.store.model;
+      const { start } = newSession();
+      const daybreak = { model: "gpt-6-sol", daybreak: true };
+      const target = ScheduleTarget.cases.NewSession.make({ start: { ...start, ...daybreak } });
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace), agent(root), plain)
+      );
+
+      yield* s.respond(root, true, "session");
+      const schedule = scheduleOf(yield* Fiber.join(admitting), s.workspace, target);
+      const now = yield* s.store.model;
+      const on = patched(now, root, daybreak);
+      const off = patched(now, root, { ...daybreak, daybreak: false });
+
+      const refused = (model: typeof now, action: "change" | "resume" | "runNow" | "pause") =>
+        s.policy.refusedAtCommit(
+          model,
+          schedule,
+          action,
+          agent(root),
+          action === "change" ? { message: "Later" } : undefined
+        )?.reason ?? null;
+
+      for (const action of ["change", "resume", "runNow"] as const) {
+        expect(refused(off, action)).toContain("with Daybreak");
+        expect(refused(on, action)).toBeNull();
+      }
+
+      expect(refused(off, "pause")).toBeNull();
+
+      // Taking Daybreak off the Schedule is a narrowing the same agent may make.
+      const plainTarget = ScheduleTarget.cases.NewSession.make({
+        start: { ...start, model: "gpt-6-sol" },
+      });
+
+      expect(
+        s.policy.refusedAtCommit(off, schedule, "change", agent(root), { target: plainTarget })
+      ).toBeNull();
+
+      expect(s.policy.check(schedule, on)).toBeNull();
+      expect(s.policy.check(schedule, off)).toMatchObject({ reason: "revoked" });
+    })
+  ));
+
 test("a firing is refused once the creator's Grants are revoked or its chain is gone", () =>
   run(
     Effect.gen(function* () {
