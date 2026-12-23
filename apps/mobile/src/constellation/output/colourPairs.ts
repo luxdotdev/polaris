@@ -19,6 +19,13 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
     "textDefault",
     "needsYouText",
   ]),
+  ...onAnySurface(
+    CONSTELLATION_TAB,
+    "the strip's segments",
+    "exempt",
+    ["accepted", "failed", "needsYou", "textDefault", "textSubtle", "fillSelected"],
+    { reason: "the rows under it carry every Task and its state" }
+  ),
   // The tab sits on the output pane's second half, which is panel (duo/DuoShell.tsx).
   ...pairsOf(CONSTELLATION_TAB, "the needs you chip", "text", ["needsYouText"], ["needsYouFill"], {
     under: "panel",

@@ -2,8 +2,14 @@
  * Why a new session's Send is off, as the line beside the composer shows it in both layouts, and the
  * StartSession choices the first send carries. Pure: `useNewSession` and the screen call these.
  */
-import { type SessionId, type ConnectionState, WorkspaceId } from "@polaris/protocol";
+import {
+  type SessionId,
+  type ConnectionState,
+  type Workspace,
+  WorkspaceId,
+} from "@polaris/protocol";
 import type { AttachmentId } from "@polaris/protocol";
+import { MISSING_WORKSPACE } from "../home/model/format.ts";
 import { forkBlocker, ForkView } from "./forkSource.ts";
 import type { SheetHost, StartChoices, Target } from "./model.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
@@ -33,15 +39,24 @@ const harnessBlocker = (choice: Choice): string | null => {
   return choice.awaitingModel ? "Checking models…" : null;
 };
 
+type Place = Pick<Workspace, "missing"> | null;
+
+/** Nothing can start in a folder that isn't there, as the Desktop App's chip menu has it. */
+const folderGone = (host: SheetHost | null, workspace: Place) =>
+  host?.connected === true && workspace?.missing === true;
+
 /** Why Send is off ("" when the prompt is only empty); null when it can send. */
 export const sendBlocker = (
   host: SheetHost | null,
+  workspace: Place,
   prompt: string,
   choice: Choice,
   staging: boolean,
   view: StartView,
   fork: ForkView = ForkView.Off()
 ): string | null => {
+  if (folderGone(host, workspace) && !StartView.$is("Starting")(view)) return MISSING_WORKSPACE;
+
   const reason = StartView.$match(view, {
     NoWorkspace: () => "Add a workspace on the Mac first",
     HostAway: ({ hostName }) => (host === null ? `${hostName} isn't connected` : awayLine(host)),
@@ -63,6 +78,8 @@ export const sendBlocker = (
 export type Blocker =
   /** The picked Host isn't connected: its state, and the workspace sheet to pick another. */
   | { readonly kind: "host"; readonly line: string }
+  /** The Workspace's folder is gone: the workspace sheet to pick another. */
+  | { readonly kind: "workspace"; readonly line: string }
   /** The chosen Harness can't start: the Desktop App's `SetupNote`, with Check again. */
   | { readonly kind: "setup"; readonly line: string; readonly detail: string | null }
   /** No Harness is ready on the Host: the line, with Check again. */
@@ -76,15 +93,18 @@ export type Blocker =
 /** What sits beside the composer while Send is off; null when it can send or the prompt is empty. */
 export const blockerOf = (input: {
   readonly host: SheetHost | null;
+  readonly workspace: Place;
   readonly choice: Choice;
   readonly why: string | null;
   readonly fork?: ForkView;
 }): Blocker | null => {
-  const { host, choice, why, fork = ForkView.Off() } = input;
+  const { host, workspace, choice, why, fork = ForkView.Off() } = input;
 
   if (why === null || why === "") return null;
 
   if (host !== null && !host.connected) return { kind: "host", line: why };
+
+  if (folderGone(host, workspace)) return { kind: "workspace", line: why };
 
   if (choice.load.kind === "failed") return { kind: "failed", line: why };
 

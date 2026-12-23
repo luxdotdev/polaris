@@ -18,6 +18,7 @@ import type { RefObject } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
 import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
+import { DataLabel } from "../typography/DataLabel.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { rowAnchor } from "./anchor.ts";
@@ -140,8 +141,8 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
       <View style={[styles.panel, layout === "split" && styles.panelSplit]}>
         {layout === "split" ? (
           <View style={styles.sides}>
-            <Text style={styles.side}>BEFORE</Text>
-            <Text style={styles.side}>AFTER</Text>
+            <DataLabel style={styles.side}>Before</DataLabel>
+            <DataLabel style={styles.side}>After</DataLabel>
           </View>
         ) : null}
         <FlatList
@@ -195,13 +196,9 @@ const useStyles = themedStyles((colours) => ({
   empty: { ...mobileType.footnote, padding: 16, color: colours.textSubtle },
   sides: { flexDirection: "row", gap: 1, backgroundColor: colours.hairline },
   side: {
-    ...mobileType.index,
     flex: 1,
-    fontSize: 11,
-    lineHeight: 14,
     paddingVertical: 7,
     paddingHorizontal: 10,
-    color: colours.textSubtle,
     backgroundColor: colours.panel,
   },
 }));

@@ -1,6 +1,13 @@
 /** The Duo's second half, mounted: one session's thread, folder and focused Turn's diff. */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { BlobId, type GitDiff, GitError, type RiskSummary, type Turn } from "@polaris/protocol";
+import {
+  BlobId,
+  type GitDiff,
+  GitError,
+  ReviewSubject,
+  type RiskSummary,
+  type Turn,
+} from "@polaris/protocol";
 import { Effect } from "effect";
 import type { Rpc } from "effect/rpc";
 import { mount } from "../hookHarness.testing.ts";
@@ -128,6 +135,7 @@ describe("a session's context, mounted", () => {
         fold: null,
         findings: [],
         workspacePath: null,
+        workspaceRead: false,
       });
       pane.unmount();
     }));
@@ -211,7 +219,15 @@ const diffHost = (summary: RiskSummary | null = null) => {
 
 describe("the focused Turn's diff, mounted (18-5)", () => {
   const ended = (index: number, head: string, fields: Partial<Turn> = {}) =>
-    turn(index, { checkpointAfter: head, ...fields });
+    turn(index, { checkpointAfter: head, checkpointAfterCommit: head, ...fields });
+
+  /** The Risk Summary the Host has for a Turn alone. */
+  const summaryOf = ({ id, checkpointAfterCommit }: Turn) =>
+    summaryAt(
+      checkpointAfterCommit ?? "",
+      [finding()],
+      ReviewSubject.cases.SessionTurns.make({ sessionId, firstTurnId: id, lastTurnId: id })
+    );
 
   const open = (first: { readonly live: LiveHost | null; readonly turn: Turn | null }) => {
     let props = first;
@@ -234,9 +250,10 @@ describe("the focused Turn's diff, mounted (18-5)", () => {
       : files.kind;
 
   test("an ended Turn's diff loads with its cached summary", async () => {
-    const summary = summaryAt("c-1", [finding()]);
+    const shown = ended(1, "c-1");
+    const summary = summaryOf(shown);
     const host = diffHost(summary);
-    const pane = open({ live: host.live, turn: ended(1, "c-1") });
+    const pane = open({ live: host.live, turn: shown });
 
     expect(pane.files()).toEqual({ kind: "loading" });
     host.answer("t-1", patchOf("serve.ts", "added"));
@@ -247,9 +264,10 @@ describe("the focused Turn's diff, mounted (18-5)", () => {
   });
 
   test("a diff git refuses says why and keeps the summary", async () => {
-    const summary = summaryAt("c-1", [finding()]);
+    const shown = ended(1, "c-1");
+    const summary = summaryOf(shown);
     const host = diffHost(summary);
-    const pane = open({ live: host.live, turn: ended(1, "c-1") });
+    const pane = open({ live: host.live, turn: shown });
 
     host.answer("t-1", null);
     await pane.settle();

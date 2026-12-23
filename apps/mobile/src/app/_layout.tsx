@@ -6,7 +6,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { useMemo } from "react";
 import { App } from "../App.tsx";
 import { risesIn } from "../navigation/href.ts";
-import { ROOT_SCREEN_OPTIONS, threadOptions } from "../navigation/presentation.ts";
+import { ROOT_SCREEN_OPTIONS, SETTINGS_PAGES, threadOptions } from "../navigation/presentation.ts";
 import { isSheetParams, SHEET_ROUTE, sheets } from "../sheet/registry.ts";
 import { sheetOptions } from "../sheet/SheetScreen.tsx";
 import { useTheme } from "../theme/index.ts";
@@ -42,6 +42,9 @@ const Screens = () => {
           name="thread/[hostId]/[sessionId]"
           options={({ route }) => threadOptions(risesIn(route.params))}
         />
+        {SETTINGS_PAGES.map((page) => (
+          <Stack.Screen key={page.name} {...page} />
+        ))}
         <Stack.Screen
           name={SHEET_ROUTE}
           // Each sheet presents with its own detents, read from the FormSheet that opened it.

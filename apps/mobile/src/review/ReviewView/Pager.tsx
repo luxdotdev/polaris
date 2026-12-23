@@ -11,6 +11,7 @@ import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SEVERITIES, type Tally } from "../model.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { type PagerPositions, pillCount } from "./pager.ts";
+import { DataLabel } from "../../typography/DataLabel.tsx";
 
 export interface SeverityPagerProps {
   readonly counts: Tally;
@@ -65,12 +66,9 @@ const Cell = ({
         </Text>
       </View>
       {compact ? null : (
-        <Text
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={[styles.label, tinted && { color: severityText(colours, "critical") }]}
-        >
-          {label.toUpperCase()}
-        </Text>
+        <DataLabel color={tinted ? severityText(colours, "critical") : colours.textSubtle}>
+          {label}
+        </DataLabel>
       )}
     </Pressable>
   );
@@ -134,12 +132,5 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 16,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
-  },
-  label: {
-    ...mobileType.index,
-    fontSize: 10,
-    lineHeight: 12,
-    letterSpacing: 0.6,
-    color: colours.textSubtle,
   },
 }));

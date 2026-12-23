@@ -17,6 +17,12 @@ export const STAR_CHART_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(DOT_CHART, "a working star's ground", "exempt", ["textDefault@4d"], ["raised"], {
     reason: "the ground its dither moves on; the dither is the mark",
   }),
+  ...onAnySurface(DOT_CHART, "a star's state, a waiting one's ring included", "symbol", [
+    "needsYouText",
+    "failed",
+    "textDefault",
+    "textSubtle",
+  ]),
   ...onAnySurface(DOT_CHART, "the selected star's ring", "symbol", ["textStrong"]),
   ...onAnySurface(GALLERY, "text", "text", ["textSubtle", "textDefault"]),
   ...onAnySurface(STAR_LEGEND, "text", "text", ["textDefault", "textSubtle"]),

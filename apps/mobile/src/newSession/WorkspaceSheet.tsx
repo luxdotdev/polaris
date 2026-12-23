@@ -7,6 +7,7 @@ import { Match } from "effect";
 import { useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { StateDot, stateLineColour } from "../hosts/StateDot.tsx";
+import { MISSING_WORKSPACE } from "../home/model/format.ts";
 import { FormSheet, SheetHeader, Well } from "../sheet";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
@@ -56,25 +57,27 @@ export const HostGroup = ({
           <Text style={styles.empty}>No workspaces on {host.hostName}</Text>
         ) : (
           workspaces.map((w, i) => {
+            const unavailable = off || w.missing;
             const on = target?.hostId === host.hostId && target.workspaceId === w.id;
 
             return (
               <Pressable
                 key={w.id}
                 style={[styles.row, i === 0 ? null : styles.rule]}
-                disabled={off}
+                disabled={unavailable}
                 onPress={() => onPick({ hostId: host.hostId, workspaceId: w.id })}
                 accessibilityRole="button"
-                accessibilityState={{ selected: on, disabled: off }}
+                accessibilityState={{ selected: on, disabled: unavailable }}
               >
                 <View style={styles.rowText}>
-                  <Text style={[styles.name, off && styles.dim]} numberOfLines={1}>
+                  <Text style={[styles.name, unavailable && styles.dim]} numberOfLines={1}>
                     {w.name}
                   </Text>
                   <Text style={styles.path} numberOfLines={1} ellipsizeMode="middle">
                     {displayPath(w.path, host.homeDir)}
                     {w.isGitRepo ? "" : " · not a git repo"}
                   </Text>
+                  {w.missing ? <Text style={styles.path}>{MISSING_WORKSPACE}</Text> : null}
                 </View>
                 <Text style={[styles.check, on ? null : styles.hidden]}>✓</Text>
               </Pressable>
@@ -110,6 +113,8 @@ export const RecentGroup = ({
           const host = hosts.find((h) => h.hostId === chip.target.hostId);
           const workspace = host?.workspaces.find((w) => w.id === chip.target.workspaceId);
 
+          const missing = workspace?.missing ?? false;
+
           const path =
             workspace === undefined ? "" : displayPath(workspace.path, host?.homeDir ?? null);
 
@@ -117,16 +122,19 @@ export const RecentGroup = ({
             <Pressable
               key={`${chip.target.hostId}/${chip.target.workspaceId}`}
               style={[styles.row, i === 0 ? null : styles.rule]}
+              disabled={missing}
               onPress={() => onPick(chip.target)}
               accessibilityRole="button"
+              accessibilityState={{ disabled: missing }}
             >
               <View style={styles.rowText}>
-                <Text style={styles.name} numberOfLines={1}>
+                <Text style={[styles.name, missing && styles.dim]} numberOfLines={1}>
                   {chip.name}
                 </Text>
                 <Text style={styles.path} numberOfLines={1} ellipsizeMode="middle">
                   {host === undefined ? path : `${host.hostName} · ${path}`}
                 </Text>
+                {missing ? <Text style={styles.path}>{MISSING_WORKSPACE}</Text> : null}
               </View>
             </Pressable>
           );

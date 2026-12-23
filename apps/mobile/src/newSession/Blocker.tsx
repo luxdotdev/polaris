@@ -57,6 +57,9 @@ export const Blocker = ({
     Match.when("host", () => (
       <Action label="Choose another host" testID="blocker-place" onPress={onPlace} />
     )),
+    Match.when("workspace", () => (
+      <Action label="Choose another workspace" testID="blocker-place" onPress={onPlace} />
+    )),
     Match.whenOr("line", "fork", () => null),
     Match.orElse(() => (
       <Action label="Check again" testID="blocker-check-again" onPress={onCheckAgain} />

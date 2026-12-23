@@ -135,7 +135,17 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const attachments = useAttachments(stageTarget);
   const voice = useVoiceInput({ connection, text: draft.text, onText: draft.setText });
   const view = startViewOf({ ...check, busy });
-  const why = sendBlocker(host, draft.text, choice, attachments.staging, view, fork.view);
+
+  const why = sendBlocker(
+    host,
+    workspace,
+    draft.text,
+    choice,
+    attachments.staging,
+    view,
+    fork.view
+  );
+
   const gitRepo = workspace?.isGitRepo ?? false;
   const forking = !ForkView.$is("Off")(fork.view);
 
@@ -242,7 +252,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     attachments,
     voice,
     why,
-    blocker: busy ? null : blockerOf({ host, choice, why, fork: fork.view }),
+    blocker: busy ? null : blockerOf({ host, workspace, choice, why, fork: fork.view }),
     busy,
     error,
     send,

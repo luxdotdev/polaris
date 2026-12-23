@@ -82,6 +82,8 @@ export interface WorkspaceChip {
   /** Null for "All workspaces". */
   readonly name: string | null;
   readonly label: string;
+  /** No Host can find the folder of any Workspace with this name. */
+  readonly missing: boolean;
 }
 
 export type HomeEmpty =
@@ -263,6 +265,14 @@ const chipsOf = (hosts: ReadonlyArray<HomeHost>, placed: ReadonlyArray<Placed>) 
   return names;
 };
 
+/** The names whose every Workspace is missing: a chip stands for its name on all Hosts. */
+export const missingWorkspaces = (hosts: ReadonlyArray<HomeHost>): ReadonlySet<string> => {
+  const workspaces = hosts.flatMap((host) => [...host.followed.state.workspaces.values()]);
+  const found = new Set(workspaces.flatMap((w) => (w.missing ? [] : [w.name])));
+
+  return new Set(workspaces.flatMap((w) => (found.has(w.name) ? [] : [w.name])));
+};
+
 export interface HostReach {
   readonly connection: ConnectionState;
   readonly seen: boolean;
@@ -348,6 +358,7 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
     .slice(0, RECENT_LIMIT);
 
   const names = chipsOf(hosts, placed);
+  const missing = missingWorkspaces(hosts);
 
   return {
     hostCount: hosts.length,
@@ -358,8 +369,8 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
     attention: attentionLine(hosts),
     workspaceCount: names.length,
     chips: [
-      { name: null, label: "All workspaces" },
-      ...names.map((name) => ({ name, label: name })),
+      { name: null, label: "All workspaces", missing: false },
+      ...names.map((name) => ({ name, label: name, missing: missing.has(name) })),
     ],
     sections: {
       needsYou: needing.sort((a, b) => a.since - b.since),

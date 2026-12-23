@@ -11,6 +11,7 @@ import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
 import { walkthroughCaption } from "./walkthrough.ts";
+import { DataLabel } from "../../typography/DataLabel.tsx";
 
 export interface WalkthroughSheetProps {
   /** The groups to show; null keeps the sheet closed. */
@@ -46,9 +47,7 @@ const Group = ({ group, number }: { readonly group: IntentGroup; readonly number
       </Text>
       <View style={styles.body}>
         <View style={styles.kickerRow}>
-          <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.kicker}>
-            {group.category.toUpperCase()}
-          </Text>
+          <DataLabel>{group.category}</DataLabel>
           {group.critical ? <Care /> : null}
         </View>
         <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.label}>
@@ -103,14 +102,6 @@ const useStyles = themedStyles((colours) => ({
   },
   body: { flex: 1, gap: 6, minWidth: 0 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  kicker: {
-    ...mobileType.index,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-    color: colours.textSubtle,
-  },
   care: {
     flexDirection: "row",
     alignItems: "center",

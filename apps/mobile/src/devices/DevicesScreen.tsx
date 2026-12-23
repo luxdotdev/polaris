@@ -2,11 +2,9 @@ import { mobileType } from "@polaris/ui/tokens";
 import { createLatest, feedEnd, feedStart, feedValue, ResourceView } from "@polaris/view-state";
 import { Effect } from "effect";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Alert, AppState, Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Alert, AppState, Pressable, Text, View } from "react-native";
 import { awayLabel } from "../home/model/away.ts";
-import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../horizon";
-import { BackBar } from "../navigation/BackBar.tsx";
+import { LargeTitlePage } from "../horizon/LargeTitlePage.tsx";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHosts, useHostStatus } from "../runtime/hosts.tsx";
 import { themedStyles } from "../theme/index.ts";
@@ -185,15 +183,8 @@ const HostDevices = ({
   );
 };
 
-export const DevicesScreen = ({
-  first,
-  onBack,
-}: {
-  readonly first: string | undefined;
-  readonly onBack: () => void;
-}) => {
+export const DevicesScreen = ({ first }: { readonly first: string | undefined }) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const hosts = deviceHosts(useHosts(), first);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -208,39 +199,23 @@ export const DevicesScreen = ({
   }, []);
 
   return (
-    <HorizonScreen>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <BackBar label="Settings" onBack={onBack} />
-        <View style={styles.list}>
-          <ScrollView contentContainerStyle={styles.content}>
-            <Text
-              accessibilityRole="header"
-              style={styles.title}
-              maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-            >
-              Devices
-            </Text>
-            {hosts.length === 0 ? (
-              <Text style={styles.caption} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-                Link this iPhone to a host to see its devices.
-              </Text>
-            ) : null}
-            {hosts.map((host) => (
-              <HostDevices key={host.hostId} host={host} refresh={refresh} />
-            ))}
-          </ScrollView>
-          <EdgeFade />
-        </View>
+    <LargeTitlePage>
+      <View style={styles.hosts}>
+        {hosts.length === 0 ? (
+          <Text style={styles.caption} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+            Link this iPhone to a host to see its devices.
+          </Text>
+        ) : null}
+        {hosts.map((host) => (
+          <HostDevices key={host.hostId} host={host} refresh={refresh} />
+        ))}
       </View>
-    </HorizonScreen>
+    </LargeTitlePage>
   );
 };
 
 const useStyles = themedStyles((colours) => ({
-  screen: { flex: 1 },
-  list: { flex: 1, marginBottom: HORIZON_CLEAR },
-  content: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 48, gap: 12 },
-  title: { ...mobileType.largeTitle, fontWeight: "600", color: colours.textStrong },
+  hosts: { paddingHorizontal: 16, gap: 12 },
   panel: {
     borderRadius: 22,
     backgroundColor: colours.panel,

@@ -5,19 +5,9 @@
 import { mobileType } from "@polaris/ui/tokens";
 import { Timestamp } from "@polaris/protocol";
 import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Linking,
-  Pressable,
-  ScrollView,
-  Switch,
-  Text,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../../navigation/BackBar.tsx";
+import { ActivityIndicator, Linking, Pressable, Switch, Text, View } from "react-native";
 import { useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
-import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../../horizon";
+import { LargeTitlePage } from "../../horizon/LargeTitlePage.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
@@ -34,7 +24,6 @@ import {
   sendingSummary,
   type SettingAccess,
   TELEMETRY_SUBTITLE,
-  TELEMETRY_TITLE,
   TIERS,
   TIERS_FOOTER,
 } from "./model.ts";
@@ -274,36 +263,29 @@ export const useProductTelemetryPage = () => {
   return { followed, setting, rows };
 };
 
-export const ProductTelemetryScreen = ({ onBack }: { readonly onBack: () => void }) => {
+export const ProductTelemetryScreen = () => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const { followed, setting, rows } = useProductTelemetryPage();
   const [openId, setOpenId] = useState<string | null>(null);
   const report = useLastReport(followed, openId);
   useReleaseOnOpen(setting);
 
   return (
-    <HorizonScreen>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <BackBar label="Settings" onBack={onBack} />
-        <View style={styles.list}>
-          <ScrollView contentContainerStyle={styles.content}>
-            <Header access={setting.access} />
-            <View style={styles.panels}>
-              <TierSwitches setting={setting} />
-              <HostsPanel rows={rows} onOpen={setOpenId} />
-              <NeverSent />
-            </View>
-          </ScrollView>
-          <EdgeFade />
+    <>
+      <LargeTitlePage>
+        <Header access={setting.access} />
+        <View style={styles.panels}>
+          <TierSwitches setting={setting} />
+          <HostsPanel rows={rows} onOpen={setOpenId} />
+          <NeverSent />
         </View>
-      </View>
+      </LargeTitlePage>
       <LastReportSheet
         name={rows.find((row) => row.hostId === openId)?.name ?? null}
         report={report}
         onClose={() => setOpenId(null)}
       />
-    </HorizonScreen>
+    </>
   );
 };
 
@@ -312,13 +294,6 @@ const Header = ({ access }: { readonly access: SettingAccess }) => {
 
   return (
     <View style={styles.head}>
-      <Text
-        style={styles.title}
-        accessibilityRole="header"
-        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-      >
-        {TELEMETRY_TITLE}
-      </Text>
       <Text style={styles.subtitle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {TELEMETRY_SUBTITLE}
       </Text>
@@ -332,11 +307,7 @@ const Header = ({ access }: { readonly access: SettingAccess }) => {
 };
 
 const useStyles = themedStyles((colours) => ({
-  screen: { flex: 1 },
-  list: { flex: 1, marginBottom: HORIZON_CLEAR },
-  content: { paddingTop: 4, paddingBottom: 48 },
   head: { paddingHorizontal: 16, paddingBottom: 12, gap: 6 },
-  title: { ...mobileType.largeTitle, fontWeight: "600", lineHeight: 41, color: colours.textStrong },
   subtitle: { ...mobileType.footnote, color: colours.textSubtle },
   scope: {
     ...mobileType.footnote,

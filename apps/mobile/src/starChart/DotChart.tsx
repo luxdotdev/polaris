@@ -87,6 +87,6 @@ const useStyles = themedStyles((colours) => ({
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2, overflow: "hidden" },
   // White at 30% over the panel (Paper MX-X's #4B4C4F on Midnight), under the dither.
   workingGround: { backgroundColor: `${colours.textDefault}4d` },
-  waiting: { borderWidth: 1, borderColor: colours.textFaint },
+  waiting: { borderWidth: 1, borderColor: colours.textSubtle },
   selected: { outlineWidth: 1.5, outlineColor: colours.textStrong, outlineOffset: 1.5 },
 }));
