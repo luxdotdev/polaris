@@ -14,6 +14,7 @@ node scripts/budgets.ts [--json <path>] [--markdown <path>]   # the M1 budgets (
 bun run bench desktop-idle          # memory and CPU of the built app, settled (packages/bench)
 node scripts/screens.ts <dir>       # screenshots against Paper 11U-0 / MX-0, from four seeded local Daemons
 node scripts/hiddenWorkspaceScreens.ts <dir> [--build]   # hiding a Workspace and showing it again (menus, toast, palette, Mission Control), two seeded local Daemons
+node scripts/settingsSearchScreens.ts --out <dir> [--build]   # Settings' nav search: ⌘F, ↵ and esc on real keys, then screenshots in every theme and density
 node scripts/sessionScreens.ts --out <dir> [--frames]   # the shell with the session view on fixtures (#preview/<scene>), every theme and density
 node scripts/githubSignInErrorScreens.ts <dir>   # Add account when GitHub can't be reached and with an untrusted certificate, both themes
 node scripts/reviewWithoutGitHubScreens.ts --out <dir>   # Review signed out and with GitHub unreachable, on a real Daemon and the GitHub fake

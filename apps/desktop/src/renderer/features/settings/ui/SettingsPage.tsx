@@ -4,29 +4,8 @@
  * the horizon behind them; esc (outside an open menu or dialog) goes back to where the user was.
  */
 import { nightlyCore } from "../updates/model.ts";
-import {
-  AsteriskIcon,
-  BranchIcon,
-  ChartColumnIcon,
-  ChevronLeftIcon,
-  CommandIcon,
-  cn,
-  ContrastIcon,
-  FolderIcon,
-  GridIcon,
-  MicrophoneIcon,
-  MobileIcon,
-  Horizon,
-  Kbd,
-  Panel,
-  PaperclipIcon,
-  PixelPolarisIcon,
-  PlugIcon,
-  ServerIcon,
-  TerminalIcon,
-  UsersIcon,
-} from "@polaris/ui";
-import { type ReactNode, useEffect } from "react";
+import { ChevronLeftIcon, cn, Horizon, Kbd, Panel, PixelPolarisIcon } from "@polaris/ui";
+import { useEffect } from "react";
 import { slots } from "../../../app/slots.tsx";
 import type { SettingsRoute, SettingsSection } from "../../../routes/selection.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
@@ -57,70 +36,20 @@ import { ReviewerPage } from "./ReviewerPage.tsx";
 import { SessionsPage } from "./SessionsPage.tsx";
 import { EditorPage } from "./EditorPage.tsx";
 import { TerminalPage } from "./TerminalPage.tsx";
-import { TracesPage, WaterfallGlyph } from "./TracesPage.tsx";
+import { TracesPage } from "./TracesPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
 import { TelemetryPage } from "../telemetry/TelemetryPage.tsx";
 import { VoicePage } from "./VoicePage.tsx";
 import { WorkspacesPage } from "./WorkspacesPage.tsx";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
 import { ViewsPage } from "./ViewsPage.tsx";
-import { ConstellationMark } from "../../sessions/glyphs.tsx";
+import { SECTION_ICONS } from "./sectionIcons.tsx";
+import { NavSearchField, NavSearchResults, useNavSearch } from "./NavSearch.tsx";
 
-/** A person in a circle: the Polaris accounts page. */
-const AccountGlyph = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="opacity-90">
-    <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    <circle cx="8" cy="6.5" r="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    <path d="M4.6 12.4a4 4 0 0 1 6.8 0" fill="none" stroke="currentColor" strokeWidth="1.3" />
-  </svg>
-);
-
-/** A switch, on: the Views page. */
-const ViewsGlyph = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="opacity-90">
-    <rect
-      x="1.75"
-      y="4.25"
-      width="12.5"
-      height="7.5"
-      rx="3.75"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-    />
-    <circle cx="5.75" cy="8" r="1.75" fill="currentColor" />
-  </svg>
-);
-
-const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
-  account: <AccountGlyph />,
-  appearance: <ContrastIcon />,
-  views: <ViewsGlyph />,
-  keyboard: <CommandIcon />,
-  sessions: <BranchIcon />,
-  workspaces: <FolderIcon />,
-  editor: <CommandIcon />,
-  terminal: <TerminalIcon />,
-  traces: <WaterfallGlyph />,
-  telemetry: <ChartColumnIcon />,
-  harnesses: <GridIcon />,
-  memory: <FolderIcon />,
-  constellations: <ConstellationMark size={16} className="opacity-90" />,
-  usage: <ChartColumnIcon />,
-  hosts: <ServerIcon />,
-  attachments: <PaperclipIcon />,
-  extensions: <PlugIcon />,
-  devices: <MobileIcon />,
-  voice: <MicrophoneIcon />,
-  reviewer: <AsteriskIcon />,
-  github: <UsersIcon />,
-  about: <PixelPolarisIcon />,
-};
-
-/** An open popover, menu, select, dialog or in-place confirm takes esc first. */
+/** An open popover, menu, select, dialog, in-place confirm or typed search takes esc first. */
 const layerOpen = () =>
   document.querySelector(
-    "[data-keybinding-recorder], [data-radix-popper-content-wrapper], [role='dialog'], [data-slot='settings-confirm-row'][data-asking]"
+    "[data-keybinding-recorder], [data-radix-popper-content-wrapper], [role='dialog'], [data-slot='settings-confirm-row'][data-asking], [data-searching]:focus"
   ) !== null;
 
 const useEscapeCloses = (close: () => void) => {
@@ -160,7 +89,7 @@ const NavItem = ({
         : "text-text-default hover:bg-fill-hover border-transparent [&>svg]:text-text-subtle"
     )}
   >
-    {ICONS[section]}
+    {SECTION_ICONS[section]}
     {name}
   </button>
 );
@@ -258,6 +187,7 @@ export const SettingsNavList = ({
 
 const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
   const { openSettings, closeSettings } = useShellActions();
+  const search = useNavSearch({ onOpen: openSettings });
 
   return (
     <nav aria-label="Settings" className="px-gap flex w-[264px] shrink-0 flex-col py-3">
@@ -272,8 +202,13 @@ const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
           <Kbd>esc</Kbd>
         </button>
         <h1 className="text-title text-text-strong font-medium">Settings</h1>
+        <NavSearchField search={search} blocked={layerOpen} />
       </div>
-      <SettingsNavList current={current} onSelect={(section) => openSettings(section)} />
+      {search.searching ? (
+        <NavSearchResults search={search} current={current} />
+      ) : (
+        <SettingsNavList current={current} onSelect={(section) => openSettings(section)} />
+      )}
     </nav>
   );
 };
