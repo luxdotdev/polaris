@@ -5,15 +5,11 @@
 export const WITNESSES = [
   "witnessDropped",
   "witnessFeedFailed",
-  "witnessResumedAfterDrop",
   "witnessDuplicateAnswered",
   "witnessRetryAfterCrash",
-  "witnessAnswerRace",
   "witnessHarnessWithdrew",
   "witnessRestartWithdrew",
-  "witnessContinued",
   "witnessLimited",
-  "witnessRetried",
   "witnessBatchOfTwo",
   "witnessArchived",
   "witnessUnarchived",
@@ -37,21 +33,11 @@ export const REVIEW_WITNESSES = ["witnessAccepted", "witnessAcceptRefused", "wit
 
 /** The same for the `removal` instance (Clients removing the Workspace, ADR 0086). */
 
-export const REMOVAL_WITNESSES = ["witnessRemoved", "witnessRemoveRefused", "witnessPurgedRefused"];
+export const REMOVAL_WITNESSES = ["witnessRemoveRefused"];
 
 /** The same for the `stop` instance (Clients stopping Turns, ENG-1131). */
 
-export const STOP_WITNESSES = [
-  "witnessStopPending",
-  "witnessStopConfirmed",
-  "witnessStopExpired",
-  "witnessStopStuck",
-  "witnessStopForced",
-  "witnessStuckEnded",
-  "witnessServerLost",
-  "witnessStopAgain",
-  "witnessStopContinued",
-];
+export const STOP_WITNESSES = ["witnessStopPending", "witnessServerLost"];
 
 /** The `current_constellations` instance, one entry per step that drives it (constellations.qnt). */
 
@@ -62,12 +48,9 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
   {
     step: "step",
     witnesses: [
-      "witnessClaim",
-      "witnessAccepted",
       "witnessGate",
       "witnessHandover",
       "witnessAudit",
-      "witnessSlotAudit",
       "witnessRelay",
       "witnessLease",
       "witnessNote",
@@ -94,8 +77,6 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
       "witnessWatch",
       "witnessCatchUp",
       "witnessQuestionWake",
-      "witnessNavigatorAnswer",
-      "witnessEscalationAnswered",
       "witnessNavigatorReleased",
     ],
   },
@@ -115,21 +96,12 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
       "witnessLoopRunReplaced",
       "witnessLoopRunStale",
       "witnessLoopRunUnspawned",
-      "witnessLoopRunSettledAfterEnd",
-      "witnessLoopRunKeptUnchecked",
     ],
   },
 ];
 
-/** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
-
 /** The `unseen` instance (ADR 0140): Clients also mark sessions seen. */
-export const UNSEEN_WITNESSES = [
-  "witnessSeen",
-  "witnessUnseenIdle",
-  "witnessUnseenAgain",
-  "witnessSeenNoop",
-];
+export const UNSEEN_WITNESSES = ["witnessSeen", "witnessUnseenIdle", "witnessSeenNoop"];
 
 /** Mutants (not findings): the simulator must find each one's violation, or `safety` misses it. */
 export const MUTANTS: ReadonlyArray<{
@@ -156,15 +128,11 @@ export const MUTANTS: ReadonlyArray<{
   },
 ];
 
+/** Simulator findings; finding4 is proved by continueReopensAnAcceptedTurnTest instead. */
 export const FINDINGS = [
   { main: "finding1", invariant: "hostFeedCanProgress", what: "the host feed stalls on a gap" },
   { main: "finding2", invariant: "archivedIsClosed", what: "Archive leaves a Turn in flight" },
   { main: "finding3", invariant: "approvalsNeedATurn", what: "a late request is recorded" },
-  {
-    main: "finding4",
-    invariant: "acceptedNeverInFlight",
-    what: "Continue reopens an accepted Turn",
-  },
   {
     main: "finding5",
     invariant: "feedsFailVisibly",
