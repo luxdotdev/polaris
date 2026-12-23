@@ -1,7 +1,7 @@
 /**
  * What a Traces preview shows beyond its scene, from `#traces/<scene>?view=<view>`: a span open in
  * the panel (a database span, the failing test), the receiver still being read, or the Host away
- * (reconnecting, offline, needing attention).
+ * (reconnecting, offline, needing attention), or the agent session running a command.
  */
 import type { TracesApi } from "../data/api.ts";
 import { selectProfile } from "../model/profile/store.ts";
@@ -57,7 +57,7 @@ type StateView = keyof typeof STATES;
 
 export const isStateView = (name: string): name is StateView => Object.hasOwn(STATES, name);
 
-export type PreviewView = keyof typeof SPANS | keyof typeof PROFILES | StateView | null;
+export type PreviewView = keyof typeof SPANS | keyof typeof PROFILES | StateView | "working" | null;
 
 const isSpanView = (name: string): name is keyof typeof SPANS => Object.hasOwn(SPANS, name);
 
@@ -70,7 +70,9 @@ export const previewOf = (hash: string) => {
   const view = new URLSearchParams(query).get("view") ?? "";
 
   const shown: PreviewView =
-    isSpanView(view) || isProfileView(view) || isStateView(view) ? view : null;
+    isSpanView(view) || isProfileView(view) || isStateView(view) || view === "working"
+      ? view
+      : null;
 
   return { name, view: shown };
 };
@@ -81,6 +83,8 @@ export const openViewSpan = (at: TracesSessionKey, view: PreviewView) => {
     selectTrace(at, SPANS[view].trace);
     selectSpan(at, SPANS[view].span);
   }
+
+  if (view === "working") selectTrace(at, BIG_TRACE.id);
 
   if (view === null || !isProfileView(view)) return;
   const { trace, span, profile } = PROFILES[view];

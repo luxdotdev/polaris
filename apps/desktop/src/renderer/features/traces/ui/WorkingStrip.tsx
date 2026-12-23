@@ -1,12 +1,15 @@
 /**
  * The Working strip under the trace bar (DESIGN.md, Traces → Working strip; Paper T1): while the
- * agent session runs a Turn, "‹session› is working" in its Harness hue, "Claude Code · turn 12 ·
- * 14 traces", and Follow, which opens each new trace of that Turn as it arrives.
+ * agent session runs a Turn, "‹session› is working" in its Harness hue, "· running bun test" as the
+ * composer's strip has it, "Claude Code · turn 12 · 14 traces", and Follow, which opens each new
+ * trace of that Turn as it arrives.
  */
 import type { HarnessKind, SessionId } from "@polaris/protocol";
 import { Dither, harnessHue, harnessTextVar, hueVar, LiveDither } from "@polaris/ui";
 import { useEffect, useMemo, useRef } from "react";
-import { useApp } from "../../../shell/hooks.ts";
+import { useApp, useSessionFeed } from "../../../shell/hooks.ts";
+import { sessionKey as feedKey } from "../../../store/store.ts";
+import { runningCommands, runningPhrase } from "../../session/model/running.ts";
 import { useTraces } from "../data/hooks.tsx";
 import { runningTurnTraces, setFollow, turnTracesLabel, useFollow } from "../model/follow.ts";
 import type { TracesSessionKey } from "../model/session.ts";
@@ -70,6 +73,24 @@ const useRunning = (hostKey: string, sessionId: SessionId): Running | null => {
   );
 };
 
+/**
+ * "running bun test" for what the Turn runs now, null for nothing. Only the session's feed says,
+ * so it is open while the strip is on screen and closed otherwise.
+ */
+const useRunningPhrase = (at: TracesSessionKey, active: boolean): string | null => {
+  const { hostKey, sessionId } = at;
+
+  useSessionFeed(hostKey, active ? sessionId : null);
+
+  return useApp((s) => {
+    const model = s.sessions[feedKey(hostKey, sessionId)];
+
+    return model?.synchronized === true && model.session?.state === "working"
+      ? runningPhrase(runningCommands(model.turns.at(-1), model.session.backgroundTasks))
+      : null;
+  });
+};
+
 const Strip = ({
   at,
   running,
@@ -82,6 +103,7 @@ const Strip = ({
   const snapshot = useTraces(at);
   const follow = useFollow(at);
   const { harness, turn } = running;
+  const doing = useRunningPhrase(at, active);
 
   const traces = useMemo(
     () =>
@@ -127,6 +149,15 @@ const Strip = ({
       >
         {`${running.title} is working`}
       </span>
+      {doing === null ? null : (
+        <span
+          className="text-caption text-text-subtle min-w-0 shrink-[4] truncate"
+          title={doing}
+          data-testid="traces-working-command"
+        >
+          · {doing}
+        </span>
+      )}
       <span className="text-caption text-text-subtle tabular shrink-0">{facts.join(" · ")}</span>
       <span className="flex-1" />
       <FollowToggle at={at} />

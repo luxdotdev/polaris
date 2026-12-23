@@ -194,10 +194,16 @@ export const scripted = (details: () => ReadonlyArray<TraceDetail>) => {
 /** The app's providers over `api`, with the Traces session selected in ⌘5. */
 export const providers = (api: TracesApi) => {
   const store = createStore<AppState>(() => appState());
+  /** The session feeds open now. */
+  const feeds: Array<string> = [];
 
   const connection: Connection = {
     store,
-    openSession: () => () => undefined,
+    openSession: (_hostKey, sessionId) => {
+      feeds.push(sessionId);
+
+      return () => void feeds.splice(feeds.indexOf(sessionId), 1);
+    },
     setDensity: () => undefined,
     setAppearance: () => undefined,
   };
@@ -222,14 +228,14 @@ export const providers = (api: TracesApi) => {
     </AppProvider>
   );
 
-  return { store, navigation, commands, wrapper };
+  return { store, navigation, commands, feeds, wrapper };
 };
 
 export const mountTraces = (api: TracesApi, children: ReactNode = <TracesMode />) => {
-  const { store, navigation, commands, wrapper: Wrapper } = providers(api);
+  const { store, navigation, commands, feeds, wrapper: Wrapper } = providers(api);
   const view = render(<Wrapper>{children}</Wrapper>);
 
-  return { view, store, navigation, commands };
+  return { view, store, navigation, commands, feeds };
 };
 
 const KEYS = ["offsetWidth", "offsetHeight"] as const;
