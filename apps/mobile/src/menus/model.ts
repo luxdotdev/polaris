@@ -16,6 +16,7 @@ import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
 import { approvalDetail } from "../home/model/lines.ts";
 import { type Reply, respondCommand } from "../home/model/respond.ts";
+import type { StopTarget } from "../thread/subagentStop.ts";
 import type { ForkFrom } from "./fork.ts";
 
 export type MenuAction =
@@ -61,7 +62,9 @@ export type MenuAction =
   /** Comment on a message, in a shared session: the thread starts the Comment itself. */
   | { readonly kind: "comment" }
   /** Fork the session from a Turn, then open the fork. */
-  | ({ readonly kind: "fork" } & ForkFrom);
+  | ({ readonly kind: "fork" } & ForkFrom)
+  /** Stop one Subagent while its parent's Turn goes on. */
+  | ({ readonly kind: "stop-subagent" } & StopTarget);
 
 export interface MenuItem {
   /** Unique within its menu: what the native menu hands back when it is chosen. */

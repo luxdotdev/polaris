@@ -38,3 +38,32 @@ export const rememberSteersAttachments = (
 /** The Harness takes files in a steer; false until the Host has said so. */
 export const steersAttachmentsFor = (hostId: string, harness: HarnessKind): boolean =>
   steering.get(keyOf(hostId, harness)) ?? false;
+
+const stopping = new Map<string, boolean>();
+
+const stoppingListeners = new Set<() => void>();
+
+/** What the Harness last said of `HarnessModels.stopsSubagents` on this Host. */
+export const rememberStopsSubagents = (
+  hostId: string,
+  harness: HarnessKind,
+  stops: boolean
+): void => {
+  const key = keyOf(hostId, harness);
+
+  if (stopping.get(key) === stops) return;
+  stopping.set(key, stops);
+
+  for (const listener of stoppingListeners) listener();
+};
+
+/** The Harness can stop one Subagent while its Turn goes on; false until the Host has said so. */
+export const stopsSubagentsFor = (hostId: string, harness: HarnessKind): boolean =>
+  stopping.get(keyOf(hostId, harness)) ?? false;
+
+/** Called when a Host's answer changes, which lands after the thread is drawn. */
+export const subscribeStopsSubagents = (listener: () => void) => {
+  stoppingListeners.add(listener);
+
+  return () => void stoppingListeners.delete(listener);
+};

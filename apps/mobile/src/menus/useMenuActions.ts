@@ -1,6 +1,6 @@
 /**
  * Runs what a long-press menu chose: navigation, a reply through the Host's connection, the
- * pasteboard, a reconnect, a fork, or the New agent session sheet. A refusal is an alert in the Host's own words.
+ * pasteboard, a reconnect, a fork, a Subagent's Stop, or the New agent session sheet. A refusal is an alert in the Host's own words.
  */
 import { Command, SessionId } from "@polaris/protocol";
 import { Effect, Match } from "effect";
@@ -9,6 +9,7 @@ import { Alert } from "react-native";
 import { type Route, useNavigation } from "../navigation/navigation.ts";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { newCommandId } from "../home/model/respond.ts";
+import { stopFailure, stopSubagent } from "../thread/subagentStop.ts";
 import { NotConnected } from "../runtime/hostConnection.ts";
 import { forkTurn } from "./fork.ts";
 import { copyText } from "./LongPressMenu.tsx";
@@ -97,6 +98,15 @@ export const useMenuActions = (): ((action: MenuAction) => void) => {
               }
             );
           },
+          "stop-subagent": (target) =>
+            void stopSubagent(
+              target,
+              (command) =>
+                answerOver(target.hostId, (client) =>
+                  client.dispatch({ commandId: newCommandId(), command })
+                ),
+              (reason) => refused(stopFailure(target), reason)
+            ),
           // The thread's own menu handles it.
           comment: () => undefined,
           reply: (sending) =>

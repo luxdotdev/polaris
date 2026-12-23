@@ -43,7 +43,7 @@ Because a Polaris subagent is a full agent session, opening its tab in the Deskt
 
 A harness subagent's tab is read-only.
 
-On the Mobile App, Polaris subagents appear in the same roster and are read-only for now.
+On the Mobile App, a subagent appears under the turn that started it. Tap <Ui>Open</Ui> on a Polaris subagent to read its conversation and message it. Tap <Ui>Stop</Ui> to stop it while it works. A harness subagent has <Ui>Stop</Ui> only where its harness can stop one subagent.
 
 ## How reports are delivered
 
@@ -65,7 +65,7 @@ Polaris subagents run in the **background by default**. The parent gets their na
 - **Interrupting the parent's turn** (such as pressing <Kbd>⌘.</Kbd>) stops only the parent's turn. Background Polaris subagents keep running.
 - **Archiving or removing the parent** ends its Polaris subagents. A parent that goes dormant keeps them, and still gets their reports.
 - **Follow-ups to finished subagents.** A finished Polaris subagent stays Dormant while its parent exists. The parent can send it more work by name (`subagent` `send`), or you can message it in its output tab on the Desktop App; its next report arrives at the parent's turn boundary.
-- **Stopping one subagent.** The parent (`subagent` `stop` by name) or you (in the Desktop App) can stop a single subagent without stopping the parent.
+- **Stopping one subagent.** The parent (`subagent` `stop` by name) or you (in the Desktop App or the Mobile App) can stop a single subagent without stopping the parent.
 
 ## Limits
 

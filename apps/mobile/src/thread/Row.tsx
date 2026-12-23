@@ -114,6 +114,8 @@ export interface RowSession {
   readonly harness: HarnessKind;
   /** The Host forks sessions (`session.fork`): the Turn menu offers Fork from here. */
   readonly forks: boolean;
+  /** The Host stops one Subagent (`session.stop-subagent`), where its Harness can. */
+  readonly stopsSubagents: boolean;
 }
 
 const StepMark = ({
@@ -549,6 +551,9 @@ const RowView = ({
           hostId={hostId}
           parentHarness={session?.harness}
           away={away}
+          parent={session}
+          teammate={sharing?.viewer.kind === "teammate"}
+          onAction={onMenuAction}
         />
       );
     case "step":

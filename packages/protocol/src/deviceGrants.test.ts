@@ -27,6 +27,12 @@ test("a Linked Device may fork a session", () => {
   expect(outcome("dispatch", "ForkSession")).toBe("allowed");
 });
 
+// ENG-1427: the phone stops one Subagent; the Harness's other background work stays the Mac's.
+test("a Linked Device may stop a subagent, but not background tasks", () => {
+  expect(outcome("dispatch", "StopSubagent")).toBe("allowed");
+  expect(outcome("dispatch", "StopBackgroundTasks")).toBe("dispatch:StopBackgroundTasks");
+});
+
 // ENG-559: Ask the reviewer (MX-S) runs on the phone; the walkthrough still runs from the Mac.
 test("a Linked Device may ask the reviewer, but not start a walkthrough", () => {
   expect(outcome("review.askFinding", null)).toBe("allowed");
