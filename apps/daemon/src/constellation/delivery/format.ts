@@ -6,6 +6,7 @@ import type {
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { clipText } from "../agentText.ts";
 import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
@@ -105,7 +106,7 @@ const settledLine = (
   return `${task}: ${i.state}.`;
 };
 
-export const notificationLine = (record: ConstellationRecord, n: ConstellationNotification) => {
+const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => {
   const worker = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
   return Match.value(n.item).pipe(
@@ -160,6 +161,33 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
     Match.tag("Loop", (i) => loopNotificationLine(record, i)),
     Match.exhaustive
   );
+};
+
+/** One update's share of a digest: a question, reason or proposal of ordinary size is whole. */
+const LINE_CHARS = 8_000;
+
+export const notificationLine = (record: ConstellationRecord, n: ConstellationNotification) =>
+  clipText(fullLine(record, n), LINE_CHARS, "status or logbook_read has the rest");
+
+/** What a digest's updates may hold together. */
+const DIGEST_CHARS = 64_000;
+
+const fitLines = (lines: ReadonlyArray<string>) => {
+  let used = 0;
+
+  const over = lines.findIndex((text) => {
+    used += text.length + 1;
+
+    return used > DIGEST_CHARS;
+  });
+
+  if (over === -1) return lines;
+  const left = lines.length - over;
+
+  return [
+    ...lines.slice(0, over),
+    `${left} more ${left === 1 ? "update was" : "updates were"} left out for length; read status.`,
+  ];
 };
 
 /** User questions and incidental steering remain queued until a Lead-worthy item arrives. */
@@ -248,7 +276,7 @@ export const digestPrompt = (
         ]
       : []),
     `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
-    ...lines,
+    ...fitLines(lines),
     ...(audit === null ? [] : auditLines(audit, record)),
     "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",
   ].join("\n");

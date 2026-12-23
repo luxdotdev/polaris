@@ -26,6 +26,7 @@ import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
+import { relayHarnessQuestions } from "../navigator/harnessQuestion.ts";
 import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
 import { reaskNavigator } from "../navigator/reask.ts";
 import { ConstellationOwner } from "../runtime.ts";
@@ -56,6 +57,12 @@ import {
   ConstellationRemoteDelivery,
   DeliveryInput,
 } from "./inputs.ts";
+
+/** What can leave a Lead's own Harness question waiting with a Navigator that hasn't heard it. */
+const opensLeadQuestion = (event: DomainEvent) =>
+  (Predicate.isTagged(event, "ApprovalRequested") && event.request.kind === "question") ||
+  Predicate.isTagged(event, "NavigatorAttached") ||
+  Predicate.isTagged(event, "LeadChanged");
 
 const inputCause = (attempt: Attempt, { boundary }: PendingInput) => {
   if (boundary === "answer" && attempt.blockedOn.length === 0) return "answer";
@@ -656,9 +663,23 @@ const make = Effect.gen(function* () {
     if (record !== undefined && attempt !== undefined) yield* expireRemote(record, attempt);
   });
 
+  /** A question the Lead's Harness holds open ends no Turn, so its Navigator is told here. */
+  const relayQuestions = Effect.fnUntraced(function* () {
+    for (const record of (yield* store.model).constellations.values())
+      if (record.graph.hostId === owner)
+        yield* relayHarnessQuestions(record).pipe(
+          Effect.provideService(EventStore, store),
+          Effect.catchCause((cause) =>
+            Effect.logError("Could not tell the Navigator about the Lead's Harness question", cause)
+          )
+        );
+  });
+
   const committed = Effect.fnUntraced(function* (event: DomainEvent) {
     yield* touchWaiting(event);
     yield* closeRemoteInput(event);
+
+    if (opensLeadQuestion(event)) yield* relayQuestions();
 
     if (Predicate.isTagged(event, "TurnEnded")) yield* onTurnEnded(event.turn);
 
@@ -712,6 +733,7 @@ const make = Effect.gen(function* () {
               Predicate.isTagged(i.envelope.event, "ResourceLeased") ||
               // Background work ending starts a waiting worker's grace (`waiting.ts`).
               Predicate.isTagged(i.envelope.event, "SessionBackgroundTasksChanged") ||
+              opensLeadQuestion(i.envelope.event) ||
               Predicate.isTagged(i.envelope.event, "TurnEnded")),
         });
 
@@ -728,6 +750,7 @@ const make = Effect.gen(function* () {
           for (const record of (yield* store.model).constellations.values())
             yield* resumeProseChecks(record);
           yield* resumeNavigatorChecks();
+          yield* relayQuestions();
         }
 
         if (sequence === 0) yield* resumeDelivery();

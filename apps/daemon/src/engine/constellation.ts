@@ -513,6 +513,7 @@ export const decideConstellation = (
     );
 
   confineLead(d, record, command);
+  boundAgentText(d, command);
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
 
@@ -560,3 +561,5 @@ export const decideConstellation = (
 
   return { events: [...d.events, ...resources], rejection: null };
 };
+
+import { boundAgentText } from "../constellation/agentText.ts";
