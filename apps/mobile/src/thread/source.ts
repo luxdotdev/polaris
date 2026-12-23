@@ -54,6 +54,8 @@ export class ThreadFailure extends Data.TaggedError("ThreadFailure")<{
 export interface ThreadSource {
   /** The session's feed across reconnects: a Snapshot first, then its changes. */
   readonly session: (sessionId: SessionId) => Stream.Stream<SessionStreamItem, ThreadFailure>;
+  /** The connection epoch the session's feed last caught up on (`Synchronized`); null before it has. */
+  readonly syncedEpoch: () => number | null;
   /** Null when a Turn-bound command has no current client. A retry reuses the same `commandId`. */
   readonly dispatch: (
     command: Command,
@@ -232,6 +234,8 @@ const cachedSummary = (
 export const daemonThreadSource = (options: DaemonThreadOptions): ThreadSource => {
   const { live, capabilities } = options;
   const has = (capability: string) => capabilities.has(capability);
+  let opening: number | null = null;
+  let synced: number | null = null;
   let workspaces: Promise<ReadonlyArray<Workspace>> | null = null;
 
   const workspace = (workspaceId: WorkspaceId) =>
@@ -249,8 +253,25 @@ export const daemonThreadSource = (options: DaemonThreadOptions): ThreadSource =
       return all.find((w) => w.id === workspaceId) ?? null;
     });
 
+  /** The session's feed takes its connections here, so what it opens knows its epoch. */
+  const feedLive: LiveSource<ThreadClient> = {
+    next: (minEpoch) =>
+      Effect.tap(live.next(minEpoch), ({ epoch }) =>
+        Effect.sync(() => {
+          opening = epoch;
+        })
+      ),
+  };
+
+  /** Notes that the feed opened on `epoch` has caught up. */
+  const noteSynced = (epoch: number | null) => (item: SessionStreamItem) =>
+    Effect.sync(() => {
+      if (Predicate.isTagged(item, "Synchronized")) synced = epoch;
+    });
+
   return {
     workspace,
+    syncedEpoch: () => synced,
     canSteer: has("session.steer"),
     canSteerAttachments: has("session.steer-attachments"),
     asides: has("session.asides") ? daemonAsideSource(live) : null,
@@ -262,14 +283,16 @@ export const daemonThreadSource = (options: DaemonThreadOptions): ThreadSource =
       Stream.unwrap(
         Effect.map(
           makeFeed<ThreadClient, SessionStreamItem, Failed>({
-            source: live,
+            source: feedLive,
             open: (client, afterSequence) =>
-              client.subscribeSession({
-                sessionId,
-                // SAFETY: the feed passes back a sequence the Daemon itself sent.
-                afterSequence: afterSequence === null ? null : (afterSequence as Sequence),
-                turnLimit: TURN_LIMIT,
-              }),
+              client
+                .subscribeSession({
+                  sessionId,
+                  // SAFETY: the feed passes back a sequence the Daemon itself sent.
+                  afterSequence: afterSequence === null ? null : (afterSequence as Sequence),
+                  turnLimit: TURN_LIMIT,
+                })
+                .pipe(Stream.tap(noteSynced(opening))),
             mark: markSession,
             isDisconnect,
             gapless: false,

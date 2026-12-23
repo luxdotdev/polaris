@@ -206,6 +206,8 @@ export interface FakeHost extends FakeAsides {
   readonly refuseNext: (reason: string) => void;
   /** The connection drops: calls wait for the next one, as on a reconnecting Host. */
   readonly goAway: () => void;
+  /** The session's feed breaks with its connection; it reopens on the next one, after `push`. */
+  readonly dropFeed: () => Effect.Effect<void>;
   /** How many calls have waited for the next connection. */
   readonly parked: () => number;
   /** The next connection is up; calls that waited go on it. */
@@ -239,7 +241,7 @@ export interface FakeHostOptions {
 }
 
 export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOptions = {}) {
-  const feed = yield* Queue.unbounded<SessionStreamItem>();
+  let feed = yield* Queue.unbounded<SessionStreamItem>();
   const changes = yield* PubSub.unbounded<ContinuityItem>();
   const commands: Array<Command> = [];
   const commandIds: Array<CommandId> = [];
@@ -321,7 +323,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
           sessions: [],
         })
       ),
-    subscribeSession: () => Stream.fromQueue(feed),
+    subscribeSession: () => Stream.suspend(() => Stream.fromQueue(feed)),
     dispatch: ({ command, commandId }) => {
       const reason = refusal;
       refusal = null;
@@ -448,10 +450,11 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
         Effect.suspend(() => {
           if (back !== null) parked++;
 
-          return Effect.as(back === null ? Effect.void : Deferred.await(back), {
+          // The epoch is read once the connection is up: a call that waited gets the new one.
+          return Effect.map(back === null ? Effect.void : Deferred.await(back), () => ({
             epoch,
             client: lossy,
-          });
+          }));
         }),
     },
     ...asides.controls,
@@ -477,6 +480,13 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
     goAway: () => {
       back ??= Deferred.makeUnsafe<void>();
     },
+    dropFeed: () =>
+      Effect.suspend(() => {
+        const dropped = feed;
+        feed = Queue.unbounded<SessionStreamItem>().pipe(Effect.runSync);
+
+        return Effect.asVoid(Queue.shutdown(dropped));
+      }),
     parked: () => parked,
     comeBack: () =>
       Effect.suspend(() => {

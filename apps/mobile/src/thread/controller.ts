@@ -46,6 +46,8 @@ import { approvalCommand } from "../home/model/respond.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
+  /** The connection epoch the fold has caught up on; behind the live one it may be stale. */
+  readonly syncedEpoch: number | null;
   /** Why the session's feed ended, as the user reads it. */
   readonly failure: string | null;
   readonly findings: ReadonlyArray<RiskFinding>;
@@ -113,6 +115,7 @@ export interface ThreadController {
 
 const initial: ThreadState = {
   fold: null,
+  syncedEpoch: null,
   failure: null,
   findings: [],
   text: "",
@@ -340,7 +343,13 @@ export const openThread = (
         fold.session.turnCount,
         fold.turns.map((entry) => entry.turn)
       );
-      set({ fold, steers: settleSteers(state.steers, fold.turns), sends: outbox.view() });
+      const syncedEpoch = fold.synchronized ? source.syncedEpoch() : null;
+      set({
+        fold,
+        syncedEpoch,
+        steers: settleSteers(state.steers, fold.turns),
+        sends: outbox.view(),
+      });
       followFindings(fold);
       sendFollowUp(fold);
     })

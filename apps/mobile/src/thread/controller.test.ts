@@ -6,7 +6,9 @@ import {
   AttachmentId,
   Command,
   DomainEvent,
+  Sequence,
   SessionId,
+  SessionStreamItem,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
@@ -786,3 +788,26 @@ describe("a failed send (MX-AV)", () => {
       })
     ));
 });
+
+test("after a reconnect the thread counts as caught up only once its feed says so there", () =>
+  withThread((host, thread) =>
+    Effect.gen(function* () {
+      const caughtUp = (sequence: number) =>
+        SessionStreamItem.cases.Synchronized.make({ sequence: Sequence.make(sequence) });
+
+      yield* host.push(snapshot([{ turn: turn(0) }]));
+      yield* host.push(caughtUp(1));
+      yield* until(thread, (s) => s.syncedEpoch === 1);
+
+      host.goAway();
+      yield* host.dropFeed();
+      yield* host.comeBack();
+      // The new connection replays what changed first: what the thread shows may still be stale.
+      yield* host.push(stateChanged(2, "working"));
+      yield* until(thread, (s) => s.fold?.session.state === "working");
+      expect(thread.get().syncedEpoch).toBe(1);
+
+      yield* host.push(caughtUp(2));
+      yield* until(thread, (s) => s.syncedEpoch === 2);
+    })
+  ));

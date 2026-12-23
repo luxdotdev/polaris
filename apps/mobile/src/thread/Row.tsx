@@ -117,6 +117,8 @@ export interface RowSession {
   readonly forks: ForkOffer;
   /** The Host stops one Subagent for this phone (`mayStopSubagents`), where its Harness can. */
   readonly stopsSubagents: boolean;
+  /** The thread has caught up on the live connection, so a Subagent's row is current. */
+  readonly caughtUp: boolean;
 }
 
 const StepMark = ({
