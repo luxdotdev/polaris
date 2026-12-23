@@ -12,7 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Data } from "effect";
 import type { Loaded } from "../review/followSession.ts";
-import { harnessName } from "../thread/labels.ts";
+import { harnessName } from "../home/model/format.ts";
 
 /** The parts of an agent session the picker reads. */
 export interface ForkableSession {

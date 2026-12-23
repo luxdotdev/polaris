@@ -2,18 +2,31 @@
  * Sends "Fork a turn" (ENG-1668): the ForkSession, then the prompt, if any, as the fork's first Turn.
  * A prompt the Host refuses once the fork exists moves to the fork's own composer, to send again.
  */
-import { type AttachmentId, Command, type CommandId, type SessionId } from "@polaris/protocol";
+import {
+  type AttachmentId,
+  Command,
+  type CommandId,
+  type ModelId,
+  type ReasoningEffort,
+  type SessionId,
+} from "@polaris/protocol";
 import type { NewSessionApi } from "./api.ts";
 import { ForkView } from "./forkSource.ts";
 import { newCommandId } from "./latch.ts";
 import { failureText } from "./model.ts";
-import type { ModelView } from "./selection/index.ts";
+
+/** What the chip shows, as `ModelView` commands it; its module would bring React Native types here. */
+interface ForkModel {
+  readonly model: ModelId | null;
+  readonly effort: ReasoningEffort | null;
+  readonly daybreak: boolean;
+}
 
 /** The fork on the Model the chip shows; null until there is a Turn to fork. */
 export const forkStart = (
   view: ForkView,
   sessionId: SessionId,
-  model: ModelView["command"] | null
+  model: ForkModel | null
 ): Command | null => {
   if (!ForkView.$is("Ready")(view) || model === null) return null;
   const { session, turn } = view;
