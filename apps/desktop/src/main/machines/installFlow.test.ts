@@ -168,6 +168,7 @@ describe("install flow", () => {
       platform: "linux-arm64",
       version: "0.2.0",
       sha256: "abc123",
+      delivery: "Upload",
     });
 
     const approved = stepInstall(asked, { type: "approve" });
@@ -198,10 +199,14 @@ describe("install flow", () => {
     // Even an Install plan arriving on a background check only asks.
     const forced = run(
       { type: "check", trigger: "background" },
-      { type: "planned", plan: InstallPlan.Install({ build, delivery: Delivery.Upload() }) }
+      {
+        type: "planned",
+        plan: InstallPlan.Install({ build, delivery: Delivery.HostFetch({ tool: "curl" }) }),
+      }
     );
 
     expect([forced.value, forced.context.work]).toEqual(["approval", null]);
+    expect(forced.context.offer?.delivery).toBe("HostFetch");
   });
 
   test("this Mac's own build installs on a background check (the app's first launch)", () => {

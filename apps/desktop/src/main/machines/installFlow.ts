@@ -15,7 +15,7 @@
  *   another Polaris home keeps its work, so only the user's take-over reruns
  *   it, with `--replace-task`; nothing takes over on its own.
  */
-import type { InstallPlan, InstallTrigger } from "@polaris/client/install";
+import type { Delivery, InstallPlan, InstallTrigger } from "@polaris/client/install";
 import { Match, Predicate, Schema } from "effect";
 import { setup, types } from "xstate/fsm";
 
@@ -24,6 +24,8 @@ export interface InstallOffer {
   readonly platform: string;
   readonly version: string;
   readonly sha256: string;
+  /** How the build reaches the Host, as its plan says. */
+  readonly delivery: Delivery["_tag"];
 }
 
 export type InstallWork = Extract<InstallPlan, { _tag: "Install" | "Upgrade" }>;
@@ -111,16 +113,23 @@ type Askable = InstallWork | Extract<InstallPlan, { _tag: "NeedsApproval" }>;
 const offerOf = (plan: Askable): InstallOffer =>
   Match.value(plan).pipe(
     Match.tagsExhaustive({
-      NeedsApproval: ({ platform, version, sha256 }) => ({ platform, version, sha256 }),
-      Install: ({ build }) => ({
-        platform: build.platform,
-        version: build.version,
-        sha256: build.sha256,
+      NeedsApproval: ({ platform, version, sha256, delivery }) => ({
+        platform,
+        version,
+        sha256,
+        delivery: delivery._tag,
       }),
-      Upgrade: ({ build }) => ({
+      Install: ({ build, delivery }) => ({
         platform: build.platform,
         version: build.version,
         sha256: build.sha256,
+        delivery: delivery._tag,
+      }),
+      Upgrade: ({ build, delivery }) => ({
+        platform: build.platform,
+        version: build.version,
+        sha256: build.sha256,
+        delivery: delivery._tag,
       }),
     })
   );
