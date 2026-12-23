@@ -80,6 +80,23 @@ describe("Docs MCP Server discovery", () => {
     expect(again.status).toBe(304);
   });
 
+  test.each([
+    ["a weakened tag", (etag: string) => `W/${etag}`, 304],
+    ["a list holding it", (etag: string) => `"a,b", W/${etag} , "c"`, 304],
+    ["any", () => "*", 304],
+    ["other tags", () => `"other", W/"another"`, 200],
+    ["a tag quoting it unfinished", (etag: string) => etag.slice(0, -2), 200],
+  ])("If-None-Match with %s", async (_name, header, status) => {
+    const etag = cardGet(request("/docs/mcp/server-card")).headers.get("etag")!;
+
+    const response = cardGet(
+      request("/docs/mcp/server-card", { headers: { "If-None-Match": header(etag) } })
+    );
+
+    expect(response.status).toBe(status);
+    expect(response.headers.get("etag")).toBe(etag);
+  });
+
   test("llms.txt and the API catalog link it", () => {
     expect(llmsTxt()).toContain(`${origin}${AI_CATALOG_PATH}`);
 

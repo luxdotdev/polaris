@@ -49,6 +49,14 @@ export function aiCatalog() {
 
 type Discovery = ReturnType<typeof serverCard> | ReturnType<typeof aiCatalog>;
 
+const opaque = (tag: string) => tag.replace(/^W\//, "");
+
+/** `If-None-Match` (RFC 9110, 13.1.2): `*`, or a listed tag equal by the weak comparison. */
+const matches = (header: string | null, etag: string) =>
+  header !== null &&
+  (header.trim() === "*" ||
+    (header.match(/(?:W\/)?"[^"]*"/g) ?? []).some((tag) => opaque(tag) === opaque(etag)));
+
 /** A public discovery document: readable cross-origin, cached an hour, revalidated by ETag. */
 export function discoveryResponse(request: Request, type: string, document: Discovery): Response {
   const body = JSON.stringify(document);
@@ -66,7 +74,7 @@ export function discoveryResponse(request: Request, type: string, document: Disc
 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
 
-  return request.headers.get("if-none-match") === etag
+  return matches(request.headers.get("if-none-match"), etag)
     ? new Response(null, { status: 304, headers })
     : new Response(body, { headers });
 }
