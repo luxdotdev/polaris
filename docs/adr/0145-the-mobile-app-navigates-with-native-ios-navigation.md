@@ -42,4 +42,6 @@ much system behaviour as iOS offers.**
   ENG-534); that section is rewritten to match.
 - Deep stacks render every screen, and back gestures match the system's.
 - The rise and the Duo arrangements must be re-verified after the migration.
+- A screen's late move (a new agent session becoming its thread) waits while a swipe back holds the
+  screen or another screen covers it. It lands when the screen is shown again, and never if it goes.
 - Tracked in ENG-1658 (stack, tabs) and ENG-1663 (sheets, swipe actions, context menus).
