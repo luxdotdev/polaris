@@ -105,8 +105,13 @@ const questionItems = (record: ConstellationRecord, input: PageInput, budget: Pa
 
 const wakeLine = (cause: string, revision: number) => `${cause} (revision ${revision})`;
 
-const recoveredSignalLine = (revision: number, signal: NavigatorSignal, released: boolean) => {
-  const text = watchSignalText(signal, released);
+const recoveredSignalLine = (
+  revision: number,
+  signal: NavigatorSignal,
+  released: boolean,
+  allow: WorkerText | undefined
+) => {
+  const text = watchSignalText(signal, released, allow);
 
   return text === undefined
     ? `- ${wakeLine(signal.cause, revision)}`
@@ -128,7 +133,7 @@ const signalItems = (input: PageInput, budget: PageBudget) => {
   ];
 
   return budget.take(ordered, ({ revision, signal }) =>
-    entryBytes(recoveredSignalLine(revision, signal, released), revision)
+    entryBytes(recoveredSignalLine(revision, signal, released, input.workerText), revision)
   );
 };
 
@@ -214,7 +219,9 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     ...questions.filter(({ recovered }) => recovered).map(({ text }) => `- ${text}`),
     ...signals
       .filter(({ recovered }) => recovered)
-      .map(({ revision, signal }) => recoveredSignalLine(revision, signal, released)),
+      .map(({ revision, signal }) =>
+        recoveredSignalLine(revision, signal, released, input.workerText)
+      ),
     ...turns
       .filter(({ recovered }) => recovered)
       .map(({ end, text }) => `- ${replyLine(end.turnId, text)}`),

@@ -3,12 +3,19 @@ import { LEAD_QUESTION_ATTEMPT_ID } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { questionKey } from "../../store/constellation.ts";
 import { questionRef } from "../plan.ts";
-import { attemptSource, constellationName, workerText, type WorkerText } from "../statusPrivacy.ts";
+import {
+  allowsWorkerText,
+  attemptSource,
+  constellationName,
+  PRIVATE_WORKER_TEXT,
+  workerText,
+  type WorkerText,
+} from "../statusPrivacy.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
 import { frameText } from "./framing.ts";
-import { watchMessageExcerpt } from "./watchContent.ts";
+import { HARNESS_QUESTION_NOTE, watchMessageExcerpt } from "./watchContent.ts";
 
 /**
  * Questions to the user asked while the Navigator is attached, still open and not yet in a
@@ -164,21 +171,36 @@ export const watchQuestion = (
   return `${label} asks (questionId ${id}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}):${body}`;
 };
 
-export const watchSignalText = ({ cause, text }: NavigatorSignal, released = false) => {
+export const watchSignalText = (
+  { cause, text, from, requestId }: NavigatorSignal,
+  released = false,
+  allow?: WorkerText
+) => {
   if (text === undefined) return undefined;
 
   if (cause === "Navigator re-ask")
     return released ? "Navigator re-ask withdrawn on release." : text;
 
-  return frameText(watchMessageExcerpt(text));
+  if (allowsWorkerText(allow, from, text !== "")) return frameText(watchMessageExcerpt(text));
+
+  // The Lead still waits on the user, whoever may read what it asks.
+  return frameText(
+    requestId === undefined
+      ? PRIVATE_WORKER_TEXT
+      : `${HARNESS_QUESTION_NOTE}\n\n${PRIVATE_WORKER_TEXT}`
+  );
 };
 
-const signalSections = (signals: ReadonlyArray<NavigatorSignal>, released: boolean | undefined) => {
+const signalSections = (
+  signals: ReadonlyArray<NavigatorSignal>,
+  released: boolean | undefined,
+  allow: WorkerText | undefined
+) => {
   const direct: string[] = [];
   const corrections: string[] = [];
 
   for (const signal of signals) {
-    const text = watchSignalText(signal, released);
+    const text = watchSignalText(signal, released, allow);
 
     if (text === undefined) continue;
     (signal.cause === "Navigator re-ask" ? corrections : direct).push(text);
@@ -214,7 +236,7 @@ export const watchPrompt = (
   const title =
     input.final === true ? "the Constellation ended" : wake || "a question for the user";
 
-  const { direct, corrections } = signalSections(signals, input.released);
+  const { direct, corrections } = signalSections(signals, input.released, input.workerText);
 
   const questions =
     input.questionLines ??

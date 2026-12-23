@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, Schema } from "effect";
+import { Context, Deferred, Effect, Schema, type Scope } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
@@ -20,6 +20,8 @@ export const store = <A>(run: () => Promise<A>) =>
 interface Waiting {
   readonly signal: Deferred.Deferred<void>;
   readonly stop: () => void;
+  /** The polls holding this signal; the last to leave takes the listener with it. */
+  polls: number;
 }
 
 /**
@@ -31,9 +33,12 @@ export class ShareChanges extends Context.Service<
   {
     /**
      * The signal for the next change to `inviteId`, or to `inviteeId`'s sessions (a sign-out drops
-     * their devices); take it before reading, then await it.
+     * their devices); take it before reading, then await it. Held until the scope closes.
      */
-    readonly next: (inviteId: string, inviteeId: string) => Effect.Effect<Deferred.Deferred<void>>;
+    readonly next: (
+      inviteId: string,
+      inviteeId: string
+    ) => Effect.Effect<Deferred.Deferred<void>, never, Scope.Scope>;
     readonly changed: (inviteId: string) => Effect.Effect<void>;
   }
 >()("@polaris/accounts/ShareChanges") {
@@ -41,31 +46,51 @@ export class ShareChanges extends Context.Service<
   static readonly make = (people: EventTarget): ShareChanges["Service"] => {
     const waiting = new Map<string, Waiting>();
 
+    const drop = (inviteId: string, entry: Waiting) => {
+      if (waiting.get(inviteId) !== entry) return;
+      waiting.delete(inviteId);
+      entry.stop();
+    };
+
     const wake = (inviteId: string) => {
       const entry = waiting.get(inviteId);
 
       if (entry === undefined) return;
-      waiting.delete(inviteId);
-      entry.stop();
+      drop(inviteId, entry);
       Deferred.doneUnsafe(entry.signal, Effect.void);
+    };
+
+    const listen = (inviteId: string, inviteeId: string): Waiting => {
+      const onEnded = () => wake(inviteId);
+      people.addEventListener(inviteeId, onEnded);
+
+      const entry: Waiting = {
+        signal: Deferred.makeUnsafe<void>(),
+        stop: () => people.removeEventListener(inviteeId, onEnded),
+        polls: 0,
+      };
+
+      waiting.set(inviteId, entry);
+
+      return entry;
     };
 
     return {
       next: (inviteId, inviteeId) =>
-        Effect.sync(() => {
-          const existing = waiting.get(inviteId);
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const entry = waiting.get(inviteId) ?? listen(inviteId, inviteeId);
+            entry.polls += 1;
 
-          if (existing !== undefined) return existing.signal;
-          const signal = Deferred.makeUnsafe<void>();
-          const onEnded = () => wake(inviteId);
-          people.addEventListener(inviteeId, onEnded);
-          waiting.set(inviteId, {
-            signal,
-            stop: () => people.removeEventListener(inviteeId, onEnded),
-          });
+            return entry;
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              entry.polls -= 1;
 
-          return signal;
-        }),
+              if (entry.polls === 0) drop(inviteId, entry);
+            })
+        ).pipe(Effect.map(({ signal }) => signal)),
       changed: (inviteId) => Effect.sync(() => wake(inviteId)),
     };
   };
