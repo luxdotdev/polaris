@@ -21,7 +21,7 @@ import {
   codexBarOffAt,
   codexBarStore,
   flipCodexBar,
-  refreshCodexBar,
+  showCodexBar,
   useCodexBarSettings,
 } from "../codexBar.ts";
 import {
@@ -252,9 +252,19 @@ export const useUsage = (days: RangeDays): UsageData => {
   const foundKeys = joinKeys(hosts.filter((h) => h.codexbarFound).map((h) => h.key));
   const settings = useCodexBarSettings();
 
+  const foundEpochs = epochsOf(appHosts, foundKeys);
+
   useEffect(() => {
-    for (const hostKey of splitKeys(foundKeys)) refreshCodexBar(hostKey);
-  }, [foundKeys]);
+    const epochOf = splitKeys(foundEpochs);
+
+    const offs = splitKeys(foundKeys).map((hostKey, i) =>
+      showCodexBar(hostKey, Number(epochOf[i] ?? 0))
+    );
+
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [foundKeys, foundEpochs]);
 
   return {
     ...scopeOf(hosts, null),

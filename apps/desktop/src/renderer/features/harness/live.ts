@@ -153,6 +153,17 @@ export const setCodexBarOff = (hostKey: string, off: boolean) =>
     limits: { ...s.limits, [hostKey]: withoutCodexBar(s.limits[hostKey] ?? [], off) },
   }));
 
+const keepKeys = <A>(perHost: Readonly<Record<string, A>>, hostKeys: ReadonlySet<string>) =>
+  Object.fromEntries(Object.entries(perHost).filter(([hostKey]) => hostKeys.has(hostKey)));
+
+/** Forgets every other Host's Plan Limits, plans and CodexBar switch. */
+export const keepPlanLimitHosts = (hostKeys: ReadonlySet<string>) =>
+  live.setState((s) => ({
+    limits: keepKeys(s.limits, hostKeys),
+    plans: keepKeys(s.plans, hostKeys),
+    codexBarOff: keepKeys(s.codexBarOff, hostKeys),
+  }));
+
 const useHostView = (hostKey: string): HostView | undefined =>
   useApp((s) => s.hosts.find((h) => h.key === hostKey));
 

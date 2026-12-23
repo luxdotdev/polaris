@@ -11,6 +11,7 @@ export {
   useHarnessModels,
   useHarnessRunning,
   useRunningHarnesses,
+  keepPlanLimitHosts,
   setCodexBarOff,
   usePlanEvidence,
   usePlanLimits,
