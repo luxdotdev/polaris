@@ -27,13 +27,17 @@ import { sharedFilesWarning } from "./sharedFiles.ts";
 import { agreementLines } from "./sweeps/index.ts";
 import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
 import {
+  allowsSources,
   allowsWorkerText,
   attemptSource,
+  constellationName,
   PRIVATE_WORKER_TEXT,
   sourcedText,
   outcomeReason,
   handUpReason,
   inspectionReason,
+  projectLoop,
+  projectReading,
   type WorkerText,
   workerText,
 } from "./statusPrivacy.ts";
@@ -225,7 +229,12 @@ const taskLines = (
     ];
 
   if (loop !== undefined)
-    lines.push(...loopStatusLines(loop, view.held?.readings?.(loop) === true));
+    lines.push(
+      ...loopStatusLines(
+        projectLoop(view.workerText, record, loop),
+        view.held?.readings?.(loop) === true
+      )
+    );
 
   if (attempt !== undefined)
     lines.push(...attemptLines(record, attempt, projection, sessions, host, view.workerText));
@@ -261,6 +270,20 @@ const inspectionLines = (attempt: Attempt, allow?: WorkerText): ReadonlyArray<st
   );
 };
 
+/** Tasks can share a group's text, so any author the reader may read shows it. */
+const groupLine = (
+  record: ConstellationRecord,
+  group: string,
+  tasks: ReadonlyArray<Task>,
+  allow: WorkerText | undefined
+) => {
+  const visible = tasks.some((task) =>
+    allowsSources(allow, record.taskSources.get(task.id)?.get(group), group !== "")
+  );
+
+  return `Group: ${visible ? inline(group) : PRIVATE_WORKER_TEXT}`;
+};
+
 const treeLines = (
   record: ConstellationRecord,
   scope: StatusScope | null,
@@ -289,10 +312,11 @@ const treeLines = (
   };
 
   for (const group of groups) {
-    if (group !== null) lines.push(`Group: ${inline(group)}`);
+    const members = roots.filter((task) => task.group === group);
 
-    for (const root of roots.filter((task) => task.group === group))
-      append(root, group === null ? 0 : 1);
+    if (group !== null) lines.push(groupLine(record, group, members, view.workerText));
+
+    for (const root of members) append(root, group === null ? 0 : 1);
   }
 
   return lines;
@@ -345,7 +369,7 @@ export const statusOutline = (
   const inScope = (attemptId: string) => scope === null || scopedAttempt(record, scope, attemptId);
 
   const lines = [
-    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision}`,
+    `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
     ...navigatorDigestLine(record),
     ...leadDismissalLines(view.leadDismissed ?? []),
@@ -374,7 +398,7 @@ export const statusOutline = (
     .map((task) => task.id);
 
   lines.push(`Ready: ${ready.length > 0 ? ready.join(", ") : "none"}`);
-  const slots = host === undefined ? null : slotLine(host, graph.id);
+  const slots = host === undefined ? null : slotLine(host, graph.id, view.workerText);
 
   if (slots !== null) lines.push(slots);
   lines.push(
@@ -508,7 +532,13 @@ const eventLine = (
         : null,
     QuestionEscalated: () => null,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
-    LoopChecked: loopEventLine,
+    LoopChecked: (x) =>
+      loopEventLine(
+        ConstellationEvent.cases.LoopChecked.make({
+          ...x,
+          reading: projectReading(allow, record.loopSources.get(x.taskId), x.reading),
+        })
+      ),
     LoopCheckStarted: () => null,
     LoopCheckSpawned: () => null,
     LoopCheckSettled: () => null,
@@ -569,7 +599,7 @@ export const statusSince = (
   });
 
   return [
-    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
     ...navigatorDigestLine(record),
     ...leadDismissalLines(view.leadDismissed ?? []),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
@@ -581,7 +611,9 @@ export const statusSince = (
     }`,
     `Ready: ${ready.length > 0 ? ready.join(", ") : "none"}`,
     ...(notWorking.length === 0 ? [] : [`Not working: ${notWorking.join(", ")}`]),
-    ...(host === undefined ? [] : [slotLine(host, graph.id)].filter((line) => line !== null)),
+    ...(host === undefined
+      ? []
+      : [slotLine(host, graph.id, view.workerText)].filter((line) => line !== null)),
     `Lead updates queued: ${graph.pendingNotifications.length}`,
   ].join("\n");
 };

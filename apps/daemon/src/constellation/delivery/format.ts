@@ -268,7 +268,8 @@ export const digestPrompt = (
   lines: ReadonlyArray<string> = record.graph.pendingNotifications.map((n) =>
     notificationLine(record, n)
   ),
-  steered = false
+  steered = false,
+  name = record.graph.name
 ) =>
   [
     ...(steered
@@ -276,7 +277,7 @@ export const digestPrompt = (
           "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
         ]
       : []),
-    `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
+    `Polaris · ${inline(name)} · revision ${record.graph.revision}`,
     ...fitLines(lines),
     ...(audit === null ? [] : auditLines(audit, record)),
     "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",

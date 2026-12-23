@@ -3,7 +3,7 @@ import { LEAD_QUESTION_ATTEMPT_ID } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { questionKey } from "../../store/constellation.ts";
 import { questionRef } from "../plan.ts";
-import { attemptSource, workerText, type WorkerText } from "../statusPrivacy.ts";
+import { attemptSource, constellationName, workerText, type WorkerText } from "../statusPrivacy.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
@@ -222,7 +222,10 @@ export const watchPrompt = (
       .filter((q) => q.question.to === "user")
       .map((q) => watchQuestion(record, q, false, undefined, input.workerText));
 
-  const name = frameText(watchMessageExcerpt(record.graph.name), "inline");
+  const name = frameText(
+    watchMessageExcerpt(constellationName(record, input.workerText)),
+    "inline"
+  );
 
   return [
     ...(input.steered

@@ -12,6 +12,9 @@ import {
   ConstellationRejected,
   ConstellationResult,
   Inspection,
+  Loop,
+  LoopReading,
+  LoopRound,
   Task,
   NotificationItem,
   OpenQuestion,
@@ -26,6 +29,7 @@ import { Effect, Match, Predicate, Struct } from "effect";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { readWithSessionPrivacy } from "../sharedMemory/crossSession.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
+import type { LoopSources } from "./loop/sources.ts";
 import type { TextSources } from "./taskSources.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { rejectedHead, rejectedHeadMessage } from "./attempts.ts";
@@ -61,6 +65,66 @@ export const allowsSources = (
 export const sourcedText = (allow: WorkerText | undefined, sources: TextSources, text: string) =>
   allowsSources(allow, sources, text !== "") ? text : PRIVATE_WORKER_TEXT;
 
+/** The Constellation's name, or its id where the reader may not have the name. */
+export const constellationName = (record: ConstellationRecord, allow?: WorkerText) =>
+  allowsSources(allow, record.nameSources, true)
+    ? record.graph.name
+    : `Constellation ${record.graph.id}`;
+
+const projectUntil = (allow: WorkerText, sources: LoopSources | undefined, until: Loop["until"]) =>
+  "command" in until
+    ? {
+        ...until,
+        command: sourcedText(allow, sources?.commands.get(until.command), until.command),
+      }
+    : until;
+
+/** A command's output can repeat the command, so the two are shown or withheld together. */
+export const projectReading = (
+  allow: WorkerText | undefined,
+  sources: LoopSources | undefined,
+  reading: LoopReading
+): LoopReading =>
+  !LoopReading.guards.Command(reading) ||
+  allowsSources(
+    allow,
+    sources?.commands.get(reading.command),
+    reading.command !== "" || reading.summary !== ""
+  )
+    ? reading
+    : LoopReading.cases.Command.make({
+        ...reading,
+        command: PRIVATE_WORKER_TEXT,
+        summary: reading.exitCode === null ? PRIVATE_WORKER_TEXT : "",
+      });
+
+export const projectLoop = (
+  allow: WorkerText | undefined,
+  record: ConstellationRecord,
+  loop: Loop
+) => {
+  if (allow === undefined) return loop;
+  const sources = record.loopSources.get(loop.taskId);
+
+  const reason = (text: string | null) =>
+    text === null ? null : sourcedText(allow, sources?.reason, text);
+
+  return new Loop({
+    ...Struct.omit(loop, ["until", "rounds", "endedReason", "handedUpReason"]),
+    until: projectUntil(allow, sources, loop.until),
+    rounds: loop.rounds.map((round) =>
+      round.reading === null
+        ? round
+        : new LoopRound({
+            ...Struct.omit(round, ["reading"]),
+            reading: projectReading(allow, sources, round.reading),
+          })
+    ),
+    endedReason: reason(loop.endedReason),
+    handedUpReason: reason(loop.handedUpReason),
+  });
+};
+
 const projectTaskText = (
   allow: WorkerText,
   record: ConstellationRecord | undefined,
@@ -77,6 +141,14 @@ const projectTaskText = (
     brief: text(task.brief),
     criteria: task.criteria.map(text),
     area: task.area.map(text),
+    group: task.group === null ? null : text(task.group),
+    loop:
+      task.loop === null
+        ? null
+        : {
+            ...task.loop,
+            until: projectUntil(allow, record?.loopSources.get(task.id), task.loop.until),
+          },
   });
 };
 
@@ -323,6 +395,8 @@ export const projectStatus = (
     projections: result.projections.map((projection) => projectLiveness(projection, allow, source)),
     constellation: new Constellation({
       ...graphData(graph),
+      name: constellationName(original, allow),
+      loops: graph.loops.map((loop) => projectLoop(allow, original, loop)),
       tasks: graph.tasks.map((task) => projectTaskText(allow, original, task)),
       attempts: graph.attempts.map((attempt) => projectAttempt(allow, attempt, original)),
       openQuestions: graph.openQuestions.map(

@@ -1,10 +1,13 @@
 import type { Constellation } from "@polaris/protocol";
 import type { ConstellationRecord } from "../store/constellation.ts";
+import { initialLoopSources } from "./loop/sources.ts";
 import { initialTaskSources } from "./taskSources.ts";
 
 export const initialRecord = (graph: Constellation): ConstellationRecord => ({
   graph,
+  nameSources: [graph.leadSessionId],
   taskSources: initialTaskSources(graph),
+  loopSources: initialLoopSources(graph),
   inspectors: new Map(),
   handUpAuthors: new Map(),
   promoted: new Set(),

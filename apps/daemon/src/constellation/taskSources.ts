@@ -17,7 +17,13 @@ const description = (task: TaskDefinition) => [
   task.brief,
   ...task.criteria,
   ...task.area,
+  ...(task.group === null ? [] : [task.group]),
 ];
+
+export const combinedSources = (sources: ReadonlyArray<TextSources>): TextSources =>
+  sources.some((ids) => ids === undefined)
+    ? undefined
+    : [...new Set(sources.flatMap((ids) => ids ?? []))];
 
 export const updatedTaskSources = (
   current: TaskSources,
