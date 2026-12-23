@@ -21,12 +21,13 @@ const options: OpenOptions = {
   cwd: "/tmp/project",
   model: null,
   effort: null,
+  resumeCursor: null,
   permissionMode: "auto",
   constellation: {
     sessionId,
     url: "http://127.0.0.1:1/mcp/test",
     instructions: "Call mcp__polaris__claim.",
-    tools: [{ name: "claim", description: "", inputSchema: {} }],
+    tools: [],
   },
 };
 
