@@ -14,7 +14,8 @@ import { fixtureAppState, HOST, host } from "../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../traces/preview/fixtures.ts";
 import type { RequestsApi, SendInput } from "../data/api.ts";
 import { RequestsLayer } from "../data/hooks.tsx";
-import { clearRequestsView } from "../model/store.ts";
+import { draftFromSpan } from "../model/fromSpan.ts";
+import { clearRequestsView, openNewDraft } from "../model/store.ts";
 import { fixtureRequestsApi } from "../preview/fixtureApi.ts";
 import { RequestsMode } from "./RequestsMode.tsx";
 import { SendFixtureLayers } from "./send/fixture.tsx";
@@ -199,6 +200,30 @@ test("a curl command pasted outside a field opens as a new, unsaved Request", as
   );
   expect(calls.curls).toEqual([text]);
   expect(screen.getByText("http/requests.http · not saved")).toBeTruthy();
+});
+
+test("a Request rebuilt from a span says it is incomplete through edits, until it is saved", async () => {
+  const { api, calls } = recorded();
+  const { commands } = mount(api);
+
+  await screen.findAllByTestId("requests-row");
+  expect(screen.queryByTestId("requests-incomplete")).toBeNull();
+
+  const draft = draftFromSpan({
+    kind: "server",
+    attributes: { "http.request.method": "POST", "url.path": "/v1/payments" },
+  });
+
+  act(() => void openNewDraft(AT, draft!));
+  expect(screen.getByTestId("requests-incomplete").textContent).toContain("keeps no body");
+  expect(calls.sends).toEqual([]);
+
+  fireEvent.change(screen.getByTestId("requests-url"), { target: { value: "{{base}}/x" } });
+  expect(screen.queryByTestId("requests-incomplete")).not.toBeNull();
+
+  await act(async () => void commands.run("requests.save"));
+  await waitFor(() => expect(screen.queryByTestId("requests-incomplete")).toBeNull());
+  expect(screen.getByTestId("requests-name")).toHaveProperty("value", "POST /v1/payments");
 });
 
 test("a Daemon without Requests says so instead of the view", () => {

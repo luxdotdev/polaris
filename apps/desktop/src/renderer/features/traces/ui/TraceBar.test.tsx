@@ -129,6 +129,44 @@ test.each([
   expect(lookups.length).toBe(asked);
 });
 
+test("Open as Request opens the root HTTP server span as an incomplete draft, and sends nothing", async () => {
+  const { navigation, commands } = mount(BASE, []);
+
+  fireEvent.click(await screen.findByTestId("trace-open-as-request"));
+
+  const view = requestsView(AT);
+
+  expect(navigation.store.getState().mode).toBe("requests");
+  expect(view.open === null ? undefined : view.drafts[view.open]).toMatchObject({
+    method: "POST",
+    url: "http://localhost:3000/invoices/overdue",
+    incomplete: true,
+    line: null,
+  });
+  expect(view.picked).toEqual({});
+  // ⌘6 keeps only switching to Requests: it never opens a draft on its own.
+  expect(commands.enabled("view.requests")).toBe(false);
+});
+
+test("a Send's trace offers Resend, not Open as Request", async () => {
+  const detail = traceOf("polaris");
+
+  mount(detail, [sendFor(detail, null)]);
+  await screen.findByTestId("trace-resend");
+
+  expect(screen.queryByTestId("trace-open-as-request")).toBeNull();
+});
+
+test.each([
+  ["whose root isn't an HTTP server span", FIXTURE_DETAILS[1]!, true],
+  ["on a Host whose Daemon lacks requests", BASE, false],
+] as const)("a trace %s gets no Open as Request", async (_name, detail, capable) => {
+  mount(detail, [], capable);
+  await screen.findByTestId("trace-bar");
+
+  expect(screen.queryByTestId("trace-open-as-request")).toBeNull();
+});
+
 test("Resend opens Requests with the saved Request the Send sent selected", async () => {
   const detail = traceOf("polaris");
   const ref = { file: "http/invoices.http", name: "Recalculate overdue" };
