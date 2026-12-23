@@ -16,7 +16,7 @@ import { decideSession } from "../engine/session.ts";
 import { started } from "../data/approvals.testing.ts";
 import { ApprovalStore } from "../data/approvalStore.ts";
 import { workingTurn } from "../store/model.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const request = new ApprovalRequest({
   id: RequestId.make("write"),
@@ -193,7 +193,8 @@ const RUNS = pbtRuns(200);
 test(
   "write decisions, retries and withdrawal agree with an independent one-shot model",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(
           fc.constantFrom<Step>(

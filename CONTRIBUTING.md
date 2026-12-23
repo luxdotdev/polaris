@@ -140,7 +140,8 @@ These report and block no merge:
 - **Daemon benchmarks** report against the last three available scheduled nights (or the checked-in reference to start). A scenario failure turns its shard red; no metric gates.
 - **Desktop budgets** build and exercise the Desktop App under Xvfb. Memory, Workspace-switch latency and frame pacing run together only in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
-- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `PBT_MAX_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
+- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `PBT_MAX_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds, one job per engine (fast-check, Tear models, Tear properties), so one failing can't hide another. Each prints the command that repeats its run.
+- **The Quint simulator at 20,000 samples** on a random seed it prints, in four nightly shards. A violation's fix adds its trace to the spec as a scenario `run`.
 
 ### Test tiers
 
@@ -152,7 +153,24 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly
 
 #### Seeds
 
-A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run job passes random ones.
+A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run jobs pass random ones.
+
+#### Regression entries
+
+A random seed's find becomes a fixed case that every later run replays first, on PRs too. A failing model test prints a line for it, and the nightly's `ci-red` issue carries the same line:
+
+```
+Regression entry for apps/daemon/src/verification/store.model.slow.regressions.json: {"seed":20261222,"path":"0","case":"01056c51a28c","issue":"ENG-"}
+Regression entry for packages/client/src/resume.tear.regressions.json: {"token":"tpbt1_…","issue":"ENG-"}
+```
+
+In the PR that fixes the bug, add the entry to the JSON array in that file (create it if it isn't there) with the issue's number. Check that the test fails on the entry with the fix undone and passes with it.
+
+- **fast-check**: the test calls `pbtAssert(import.meta.path, property, { numRuns, ...pbtSeed() })` (`apps/daemon/src/verification/pbt.ts`) instead of `fc.assert`. `case` fingerprints the input that `seed` and `path` draw.
+- **Tear models**: `tooling/test/tear.ts` replays the tokens, so any `*.tear.ts` can have entries when it runs through a package's `test` script or `bun run test:tear`; plain `bunx tear test` skips them.
+- **Tear properties** have no file: replay with the printed `PBT_REPLAY=…`, then pin the minimal input with `.example([...])`.
+
+A malformed entry fails the test, and so does a stale one (the generators or choices changed, so it no longer replays the same case) and a file no test reads. For a stale entry, find the bug again with its fix undone and commit the new entry, or delete it if another test covers the bug.
 
 #### Tear model and property tests
 
@@ -228,7 +246,7 @@ The nightly's bypass job lists each merge to main from the last day with that li
 
 ### A red main or nightly
 
-A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test.
+A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test. When a model or property test failed, the issue has the entry to commit with the fix (see [Regression entries](#regression-entries)).
 
 A job no runner acquired has no result: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. A required job in this state still blocks `CI`, but `ci-red` warns without filing a test failure. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
 

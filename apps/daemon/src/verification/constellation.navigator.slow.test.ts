@@ -53,7 +53,7 @@ import {
   type RefCaller,
   type Reference,
 } from "./constellation.reference.testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const NAV = SessionId.make("navigator");
 
@@ -820,14 +820,14 @@ const closings = [[], [9, 29, 4, 8], [9, 4, 29, 8, 39, 4, 8]];
 test(
   "model sequences start, watch and release a Navigator through the store, service and delivery",
   async () => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.array(fc.constantFrom(...OPEN_OPS), { minLength: 10, maxLength: 60 }),
         fc.boolean(),
         fc.constantFrom(...closings),
-        async (operations, canSteer, closing) => {
-          await play([...operations, ...closing], { canSteer });
-        }
+        async (operations, canSteer, closing) =>
+          void (await play([...operations, ...closing], { canSteer }))
       ),
       { numRuns: RUNS, ...pbtSeed() }
     );

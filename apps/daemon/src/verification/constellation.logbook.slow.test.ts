@@ -49,7 +49,7 @@ import {
   task,
 } from "../engine/constellation.testing.ts";
 import { type ConstellationRecord, graphEvent } from "../store/constellation.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const X = TaskId.make("X");
 
@@ -674,7 +674,8 @@ const RUNS = pbtRuns(100);
 test(
   "model sequences: the Logbook's writers, readers and entries match the reference",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.integer({ min: 0, max: OPS - 1 }), { minLength: 20, maxLength: 120 }),
         (operations) => {

@@ -37,7 +37,7 @@ import {
 } from "../schedules/live.testing.ts";
 import { Schedules } from "../schedules/service.ts";
 import { command } from "../schedules/testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 type Step =
   | { readonly kind: "advance"; readonly minutes: number }
@@ -440,7 +440,8 @@ const play = async (steps: ReadonlyArray<Step>) => {
 test(
   "the real scheduler keeps the schedules safety properties",
   async () => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 24 }), async (steps) => {
         await play(steps);
       }),

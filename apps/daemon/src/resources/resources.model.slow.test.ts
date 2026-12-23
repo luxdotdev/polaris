@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { CommandId, type HostResourcesSnapshot } from "@polaris/protocol";
 import { Exit, Fiber, Layer, ManagedRuntime } from "effect";
 import fc from "fast-check";
+import { pbtAssert } from "../verification/pbt.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { HostResources } from "./index.ts";
 import { recordResourceTrace } from "./trace.testing.ts";
@@ -44,7 +45,8 @@ test(
     });
 
     try {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(
           fc.array(operation, { minLength: 10, maxLength: 35 }),
           async (operations) => {

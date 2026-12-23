@@ -1,6 +1,6 @@
 /** The run's jobs and their logs, from GitHub's REST API (`actions: read`). */
 import { Schema } from "effect";
-import { type Check, failingTestsIn, NO_RUNNER } from "./plan.ts";
+import { type Check, failingTestsIn, NO_RUNNER, replaysIn } from "./plan.ts";
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -123,7 +123,7 @@ const logOf = async (run: GitHubRun, jobId: number, fetch: Fetch): Promise<strin
 };
 
 /**
- * The run's completed jobs, minus `ignore`; failed ones carry the tests their logs name, and a job
+ * The run's completed jobs, minus `ignore`; failed ones carry the tests and replays their logs name, and a job
  * no runner acquired concludes `no_runner`.
  */
 export const checksOf = async (
@@ -154,6 +154,7 @@ export const checksOf = async (
         conclusion,
         url: job.html_url ?? "",
         failingTests: failingTestsIn(log),
+        replays: replaysIn(log),
       };
     })
   );

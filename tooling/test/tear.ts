@@ -5,6 +5,7 @@
  *   bun tooling/test/tear.ts [paths…] [tear test flags…]   run all (or matching) `*.tear.ts` model tests
  *
  * `POLARIS_TEAR_RUNS` sets the trial count (default 200); `POLARIS_TEAR_SEED` fixes the seed.
+ * A model's committed finds (`<name>.tear.regressions.json`) replay before it explores.
  */
 import { spawn } from "node:child_process";
 import {
@@ -23,6 +24,13 @@ import { createInterface } from "node:readline";
 import { resolveTearBinaryPath } from "@anomaly/tear";
 import { Match, Schema } from "effect";
 import { killProcessTree } from "./process.ts";
+import {
+  readTearRegressions,
+  regressionEntryIn,
+  TEAR_REGRESSIONS_FILE,
+  tearFileOf,
+  type TearRegression,
+} from "./tearRegressions.ts";
 import { schedulesForSource } from "./tearSchedules.ts";
 
 export { schedulesForSource };
@@ -206,9 +214,13 @@ export const parseBunArgsForTear = (args: ReadonlyArray<string>): ParsedBunArgs 
   return { filters, shard, jobs, hasTestNameFilter };
 };
 
-/** Walks `dir` recursively and returns sorted POSIX relative paths of every `*.tear.ts` file. */
+/**
+ * Walks `dir` recursively and returns sorted POSIX relative paths of every `*.tear.ts` file. A
+ * regressions file with no model test beside it throws: nothing would replay it.
+ */
 export const discoverTearFiles = (dir: string): ReadonlyArray<string> => {
   const found: Array<string> = [];
+  const orphans: Array<string> = [];
 
   const visit = (current: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -220,10 +232,21 @@ export const discoverTearFiles = (dir: string): ReadonlyArray<string> => {
       if (entry.isFile() && TEAR_FILE.test(entry.name)) {
         found.push(relative(dir, join(current, entry.name)).split(sep).join("/"));
       }
+
+      if (
+        TEAR_REGRESSIONS_FILE.test(entry.name) &&
+        !existsSync(join(current, tearFileOf(entry.name)))
+      )
+        orphans.push(join(current, entry.name));
     }
   };
 
   if (existsSync(dir)) visit(dir);
+
+  if (orphans.length > 0)
+    throw new Error(
+      `No model test replays ${orphans.join(", ")}: rename it with its *.tear.ts file, or delete it.`
+    );
 
   return found.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 };
@@ -455,10 +478,12 @@ export interface RunTearOptions {
   readonly stallSeconds?: number;
 }
 
-const runTearPass = async (
-  options: RunTearOptions,
-  pass: TearPass
-): Promise<{ readonly code: number; readonly stalled: boolean }> => {
+interface PassResult {
+  readonly code: number;
+  readonly stalled: boolean;
+}
+
+const runTearPass = async (options: RunTearOptions, pass: TearPass): Promise<PassResult> => {
   const runs = parseTearRuns(options.env);
   const seed = parseTearSeed(options.env);
 
@@ -523,7 +548,15 @@ const runTearPass = async (
       write(line);
     });
 
-  follow(child.stdout, (line) => console.log(line));
+  // A replayed token is already committed, or being looked at by hand.
+  const exploring = !hasFlag(extraFlags, ["--replay", "--shrink"]);
+
+  follow(child.stdout, (line) => {
+    console.log(line);
+    const entry = exploring ? regressionEntryIn(options.cwd, line) : null;
+
+    if (entry !== null) console.log(entry);
+  });
   follow(child.stderr, (line) => console.error(line));
   arm();
 
@@ -541,13 +574,58 @@ const runTearPass = async (
   }
 };
 
-/** Runs `tear test` in `cwd` (plain plus any scheduled passes) under a stall watchdog and isolated `POLARIS_HOME`. */
+/** Flags whose run isn't the plain exploration that committed finds come before. */
+const NO_REGRESSIONS = ["--replay", "--shrink", "--json", "--plant-bug", "--bug-name", "--fixed"];
+
+const replayRegression = async (
+  { extraFlags: _explored, ...options }: RunTearOptions,
+  { file, token, issue }: TearRegression
+): Promise<PassResult> => {
+  console.log(`==> tear regression ${issue} (${file})`);
+
+  const result = await runTearPass(
+    { ...options, extraFlags: ["--replay", token] },
+    { schedule: null, files: [file] }
+  );
+
+  if (result.code !== 0)
+    console.error(
+      `tear regression ${issue} failed: ${file} --replay ${token}. If the token is stale, find the bug again with its fix undone and commit the token that run prints, or delete the entry if another test covers it.`
+    );
+
+  return result;
+};
+
+const replayRegressions = async (options: RunTearOptions): Promise<PassResult> => {
+  if (hasFlag(options.extraFlags ?? [], NO_REGRESSIONS)) return { code: 0, stalled: false };
+
+  let code = 0;
+
+  for (const regression of readTearRegressions(options.cwd, options.files)) {
+    const result = await replayRegression(options, regression);
+
+    if (result.stalled) return result;
+
+    if (code === 0) code = result.code;
+  }
+
+  return { code, stalled: false };
+};
+
+/**
+ * Runs `tear test` in `cwd` (committed regressions, then plain plus any scheduled passes) under a
+ * stall watchdog and isolated `POLARIS_HOME`.
+ */
 export const runTear = async (options: RunTearOptions): Promise<number> => {
   const passes = planTearPasses(options.cwd, options.files, options.extraFlags ?? []);
 
   if (passes.length === 0) return 0;
 
-  let status = 0;
+  const replayed = await replayRegressions(options);
+
+  if (replayed.stalled) return 1;
+
+  let status = replayed.code;
 
   for (const pass of passes) {
     if (pass.schedule !== null) {
