@@ -54,6 +54,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   reconnectStopped: Schema.optional(Schema.Boolean),
   /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
   denied: Schema.optional(ModelAccessDenied),
+  /** A check got no answer in time, so nothing was refused: the same request may pass later. */
+  timedOut: Schema.optional(Schema.Boolean),
 }) {}
 
 export const unsubmitted = (error: HarnessError) =>
