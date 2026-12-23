@@ -327,8 +327,11 @@ export const createNavigation = ({
     return entry !== undefined && (archived || entry.session.state !== "archived");
   };
 
+  const isArchived = (hostKey: string, sessionId: SessionId) =>
+    app.getState().hostModels[hostKey]?.sessions.get(sessionId)?.session.state === "archived";
+
   const live = (page: Page) => {
-    if (page.kind === "session") return exists(page.hostKey, page.sessionId, false);
+    if (page.kind === "session") return exists(page.hostKey, page.sessionId, page.archived);
     const { subject } = page;
 
     // A session's Turns stay reviewable once it's archived.
@@ -343,7 +346,13 @@ export const createNavigation = ({
 
     const viewed = viewedOf(stage);
 
-    return viewed === null ? undefined : { kind: "session", ...viewed };
+    return viewed === null
+      ? undefined
+      : {
+          kind: "session",
+          ...viewed,
+          archived: isArchived(viewed.hostKey, viewed.sessionId),
+        };
   };
 
   const pages = createPages({
@@ -395,6 +404,8 @@ export const createNavigation = ({
         recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
         hostKey,
         sessionId,
+        // Unknown until its Host lists it: `settleArchived` decides then.
+        readsArchived: entry === undefined || entry.session.state === "archived",
         workspaceId: entry?.session.workspaceId ?? store.getState().workspaceId,
         mode: "orchestrate",
         settings: null,
@@ -458,8 +469,18 @@ export const createNavigation = ({
     canGoForward: () => backForward()?.canGoForward() ?? false,
   };
 
+  /** The chosen session is live (listed so, or unarchived): archiving it now moves on from it. */
+  const settleArchived = () => {
+    const { hostKey, sessionId, readsArchived } = store.getState();
+
+    if (!readsArchived || hostKey === null || sessionId === null) return;
+
+    if (exists(hostKey, sessionId, false)) set({ readsArchived: false });
+  };
+
   const offApp = app.subscribe((state, prev) => {
     if (state.hosts !== prev.hosts || state.hostModels !== prev.hostModels) {
+      settleArchived();
       // A session chosen before it arrived is shown once it does.
       pages.record();
     }

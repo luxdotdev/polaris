@@ -52,6 +52,7 @@ const mount = (hosts = true) => {
   navigation.actions.selectSession({ hostKey: "local", sessionId: SessionId.make("mine") });
 
   return {
+    store,
     navigation,
     commands: shellCommands({ connection, navigation, dark: () => false }),
     context: shellContext({ connection, navigation }),
@@ -107,6 +108,18 @@ describe("shell commands reach only the session on stage (LA-H1)", () => {
       "Shared",
       "View",
     ]);
+  });
+
+  test("an archived session on stage offers no Archive", () => {
+    const { navigation, commands, store } = mount();
+    const archived = hostModel([{ id: "w", sessions: [{ id: "old", state: "archived" }] }]);
+
+    store.setState({ hostModels: { local: archived } });
+    navigation.actions.selectSession({ hostKey: "local", sessionId: SessionId.make("old") });
+
+    expect(navigation.current().sessionId).toBe(SessionId.make("old"));
+    expect(commands["session.archive"]?.enabled?.()).toBe(false);
+    expect(commands["view.output"]?.enabled?.()).toBe(true);
   });
 
   test("a mode's commands are on exactly while that mode's view is the stage", () => {
