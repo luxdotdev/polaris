@@ -4,6 +4,8 @@ import { DECORATION } from "../theme/reasons.ts";
 
 const BLOCKER = "newSession/Blocker.tsx";
 
+const FORK_SOURCE = "newSession/ForkSource.tsx";
+
 const HARNESS_CARDS = "newSession/HarnessCards.tsx";
 
 const NEW_SESSION_SCREEN = "newSession/NewSessionScreen.tsx";
@@ -16,6 +18,7 @@ const WORKSPACE_SHEET = "newSession/WorkspaceSheet.tsx";
 
 export const NEW_SESSION_PAIRS: ReadonlyArray<ColourPair> = [
   ...onAnySurface(BLOCKER, "text", "text", ["textDefault", "textSubtle", "textStrong"]),
+  ...onAnySurface(FORK_SOURCE, "text", "text", ["textDefault", "textStrong", "textSubtle"]),
   ...onAnySurface(HARNESS_CARDS, "text", "text", ["textDefault", "textStrong", "textSubtle"]),
   ...onAnySurface(HARNESS_CARDS, "marks", "symbol", ["textStrong"]),
   ...onAnySurface(NEW_SESSION_SCREEN, "text", "text", [
@@ -28,7 +31,7 @@ export const NEW_SESSION_PAIRS: ReadonlyArray<ColourPair> = [
   ...onAnySurface(WHERE_LINE, "a link's underline", "exempt", ["textFaint"], {
     reason: DECORATION,
   }),
-  ...onAnySurface(WORKSPACE_SHEET, "text", "text", ["textSubtle", "textStrong"]),
+  ...onAnySurface(WORKSPACE_SHEET, "text", "text", ["textSubtle", "textStrong", "needsYouText"]),
   ...pairsOf(WORKSPACE_SHEET, "the worktree switch, on", "symbol", ["ground"], ["textDefault"]),
   ...pairsOf(
     WORKSPACE_SHEET,

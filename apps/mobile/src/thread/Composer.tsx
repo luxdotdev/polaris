@@ -7,8 +7,16 @@
 import type { CelestialBody, ContextUsage, HarnessKind, Subagent } from "@polaris/protocol";
 import type { DraftStatus } from "@polaris/client/continuity";
 import { mobileType } from "@polaris/ui/tokens";
-import { type ReactNode, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { ContextRing, ModelChip, SendButton, SubagentMoons } from "../composer/ControlRow.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
 import {
@@ -40,7 +48,14 @@ import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type ComposerMode, composerRests, placeholderFor, sendControl } from "./composer.ts";
 import { PendingRequests, type PendingRequestsProps } from "./PendingRequests.tsx";
 import { Diamond } from "./Row.tsx";
+import { replyAnnouncement } from "./suggestedReply.ts";
 import type { Suggestion } from "./suggestions.ts";
+
+/** A reply longer than this is cut on its chip; the field shows it whole before it is sent. */
+const REPLY_LINES = 6;
+
+/** Takes a 34 pt chip to a 44 pt target; the gap between chips is 8, so sides get less. */
+const CHIP_SLOP = { top: 5, bottom: 5, left: 4, right: 4 };
 
 export const Suggestions = ({
   items,
@@ -50,6 +65,11 @@ export const Suggestions = ({
   readonly onPick: (item: Suggestion) => void;
 }) => {
   const { colours } = useTheme();
+  const reply = items.find((item) => item.kind === "reply")?.label ?? null;
+
+  useEffect(() => {
+    if (reply !== null) AccessibilityInfo.announceForAccessibility(replyAnnouncement(reply));
+  }, [reply]);
 
   return items.length === 0 ? null : (
     <View style={styles.suggested}>
@@ -65,11 +85,17 @@ export const Suggestions = ({
             key={item.kind}
             style={[styles.chip, { borderColor: colours.hairline }]}
             onPress={() => onPick(item)}
+            hitSlop={CHIP_SLOP}
             accessibilityRole="button"
+            accessibilityLabel={item.kind === "reply" ? replyAnnouncement(item.label) : item.label}
+            accessibilityHint={
+              item.kind === "reply" ? "Puts it in the message for you to send" : undefined
+            }
           >
             {item.kind === "fix" ? <Diamond /> : null}
             <Text
               style={[styles.chipLabel, { color: colours.textDefault }]}
+              numberOfLines={item.kind === "reply" ? REPLY_LINES : undefined}
               maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
             >
               {item.label}
@@ -117,6 +143,8 @@ export interface ComposerProps {
   readonly unstarted?: boolean;
   /** False keeps Send off though there is text: a new session with nowhere to start yet. */
   readonly canSend?: boolean;
+  /** Send is on without text: a fork may start without a prompt. */
+  readonly sendsEmpty?: boolean;
   readonly autoFocus?: boolean;
   /** Folded landscape (MR-1c): rest on one line until the field has focus. */
   readonly oneLine?: boolean;
@@ -367,6 +395,7 @@ const ComposerLayout = ({
     working,
     holding: props.attaching === true || props.canSend === false,
     staged: attach?.chips.some((chip) => chip.attachment !== null) ?? false,
+    sendsEmpty: props.sendsEmpty === true,
     away: props.live === false || props.asOf != null,
   });
 
@@ -465,12 +494,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    height: 34,
+    minHeight: 34,
+    maxWidth: "100%",
     paddingHorizontal: 14,
-    borderRadius: 999,
+    paddingVertical: 6,
+    borderRadius: 17,
     borderWidth: 1,
   },
-  chipLabel: { ...mobileType.subhead, fontWeight: "500" },
+  chipLabel: { ...mobileType.subhead, fontWeight: "500", flexShrink: 1 },
   box: { borderRadius: 22, borderWidth: 1, padding: 6, gap: 6 },
   field: { gap: 8, paddingHorizontal: 6, paddingTop: 4 },
   notice: { ...mobileType.footnote },

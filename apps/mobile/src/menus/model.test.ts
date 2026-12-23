@@ -16,7 +16,7 @@ import {
   secretRequest,
   session,
 } from "../home/fixtures.testing.ts";
-import { DEVICE_COMMANDS } from "@polaris/protocol";
+import { forkTurnCommand } from "./fork.ts";
 import {
   commandOf,
   constellationMenu,
@@ -271,16 +271,25 @@ describe("every menu", () => {
 });
 
 describe("a turn's menu (MX-J)", () => {
-  const where = { hostId: "mac", sessionId: "s1" };
+  const where = { hostId: "mac", sessionId: "s1", harness: "codex", forks: true } as const;
 
-  test("copies the turn's output; fork waits until a linked device may send ForkSession", () => {
+  test("copies the turn's output, and forks from it with a command a linked device may send", () => {
     const [items = []] = turnMenu(where, { turnId: "t-3", output: "Split the page." });
 
-    expect(DEVICE_COMMANDS.ForkSession).toBe("local");
+    const from = { hostId: "mac", sessionId: "s1", harness: "codex", turnId: "t-3" } as const;
+    const command = forkTurnCommand(from, SessionId.make("fork"));
+
+    expect(decideDeviceAccess("dispatch", command._tag, command)).toBeNull();
     expect(items.map(({ title, disabled, action }) => [title, disabled, action])).toEqual([
       ["Copy", false, { kind: "copy", text: "Split the page." }],
-      ["Fork from here", true, { kind: "fork", hostId: "mac", sessionId: "s1", turnId: "t-3" }],
+      ["Fork from here", false, { kind: "fork", ...from }],
     ]);
+  });
+
+  test("a Host that can't fork offers only Copy", () => {
+    const old = { ...where, forks: false };
+
+    expect(titles(turnMenu(old, { turnId: "t-3", output: "Split." }))).toEqual([["Copy"]]);
   });
 
   test("a turn with nothing said offers no copy", () => {

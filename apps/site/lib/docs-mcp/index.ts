@@ -9,6 +9,7 @@ import {
 import { type DocsBundle } from "@polaris/docs";
 import { answerDocs, DocsInput, docsSiteDescription } from "@polaris/docs/tool";
 import { Result, Schema } from "effect";
+import { DOCS_SERVER_INFO } from "./identity";
 import { DocsVersionError } from "./versions";
 
 const Input = Schema.Struct({
@@ -92,12 +93,9 @@ export function createDocsHandler(resolve: (version?: string) => Promise<DocsBun
         headers: { Allow: "POST" },
       });
 
-    const server = new McpServer(
-      { name: "Polaris Docs", version: "1.0.0" },
-      {
-        capabilities: { tools: {} },
-      }
-    );
+    const server = new McpServer(DOCS_SERVER_INFO, {
+      capabilities: { tools: {} },
+    });
 
     server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [

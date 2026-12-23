@@ -13,6 +13,7 @@ import {
   RiskSummaryLayers,
   RiskSummaryRef,
   SessionId,
+  WalkthroughSettings,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Schema, Stream } from "effect";
@@ -313,5 +314,39 @@ describe("walkthrough persistence and controls", () => {
       effort: "low",
     });
     expect(walkthroughProblem("A summary without sections")).not.toBeNull();
+  });
+
+  test.each([
+    ["none of its own", {}, { model: "gpt-6-sol", daybreak: true }],
+    ["its own Model", { model: "gpt-6.1-sol" }, { model: "gpt-6.1-sol", daybreak: undefined }],
+    ["Daybreak off", { daybreak: false }, { model: "gpt-6-sol", daybreak: false }],
+    ["a retired id", { model: "daybreak-blue" }, { model: "gpt-6-sol", daybreak: true }],
+    ["another Harness", { harness: "claude" }, { model: "gpt-6-sol", daybreak: undefined }],
+  ])("a walkthrough takes the Reviewer's Daybreak only with its Model: %s", (_, own, expected) => {
+    const reviewer = ReviewerChoice.make({
+      harness: "codex",
+      model: "gpt-6-sol",
+      effort: null,
+      daybreak: true,
+    });
+
+    const settings = ReviewerSettings.make({
+      default: null,
+      workspaces: {},
+      walkthrough: WalkthroughSettings.make(own),
+    });
+
+    const picked = walkthroughChoice(settings, reviewer);
+    expect(picked?.model).toBe(expected.model);
+    expect(picked?.daybreak).toBe(expected.daybreak);
+
+    const written = initialWalkthrough("head", picked, {
+      off: false,
+      waiting: false,
+      lines: 1,
+      files: 1,
+    });
+
+    expect(changeWalkthrough(written, { state: "ready" }).daybreak).toBe(expected.daybreak);
   });
 });

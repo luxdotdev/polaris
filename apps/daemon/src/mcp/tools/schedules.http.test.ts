@@ -30,6 +30,7 @@ import { FOREIGN_CHAIN_REFUSAL } from "../../schedules/authority.ts";
 import { Schedules } from "../../schedules/service.ts";
 import { command, schedulesTest, TEST_NOW } from "../../schedules/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { patchSession } from "../../store/patch.ts";
 import { fixtureSession } from "../../vulnerabilities/service.testing.ts";
 import { McpBinding } from "../binding.ts";
 import { mcpHttp } from "../http.ts";
@@ -96,10 +97,13 @@ const seed = Effect.flatMap(EventStore, (store) =>
           })
         ),
         DomainEvent.cases.SessionCreated.make({
-          session: fixtureSession(TREE, WEBAPP, "codex", "gpt-6.2-sol", {
-            cwd: "/code/webapp.worktrees/fix",
-            worktreeId: WorktreeId.make("wt-fix"),
-          }),
+          session: patchSession(
+            fixtureSession(TREE, WEBAPP, "codex", "gpt-6-sol", {
+              cwd: "/code/webapp.worktrees/fix",
+              worktreeId: WorktreeId.make("wt-fix"),
+            }),
+            { daybreak: true }
+          ),
         }),
       ]),
   })
@@ -359,7 +363,7 @@ test("create, change, pause, resume, run and cancel each answer in the Schedule'
     })
   ));
 
-test("a repeat from a worktree session fires in that worktree with its Harness and Model", () =>
+test("a repeat from a worktree session fires in that worktree with its Harness, Model and Daybreak", () =>
   daemon(({ as }) =>
     Effect.gen(function* () {
       const tree = yield* Effect.promise(() => as(TREE));
@@ -369,8 +373,9 @@ test("a repeat from a worktree session fires in that worktree with its Harness a
         ScheduleTarget.cases.NewSession.make({
           start: {
             harness: "codex",
-            model: "gpt-6.2-sol",
+            model: "gpt-6-sol",
             effort: null,
+            daybreak: true,
             permissionMode: "supervised",
             placement: SchedulePlacement.cases.ExistingWorktree.make({
               path: "/code/webapp.worktrees/fix",

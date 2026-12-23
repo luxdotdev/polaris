@@ -17,6 +17,7 @@ import { findingMeta, VERDICT_REASONS } from "../copy.ts";
 import type { Answer } from "../ReviewScreen/answer.ts";
 import type { AskEntry } from "../ReviewScreen/useAsks.ts";
 import { SeverityGlyph } from "../severity.tsx";
+import { DataLabel } from "../../typography/DataLabel.tsx";
 
 export interface AskSheetProps {
   /** The finding asked about; null keeps the sheet closed. */
@@ -108,9 +109,7 @@ const Exchange = ({
         </View>
       </View>
       <View style={styles.answer}>
-        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.kicker}>
-          REVIEWER
-        </Text>
+        <DataLabel maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Reviewer</DataLabel>
         <Reply answer={ask.answer} blocked={blocked} />
       </View>
     </View>
@@ -282,14 +281,6 @@ const useStyles = themedStyles((colours) => ({
   },
   question: { ...mobileType.callout, color: colours.textStrong },
   answer: { gap: 8, paddingRight: 24 },
-  kicker: {
-    ...mobileType.index,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-    color: colours.textSubtle,
-  },
   thinking: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.textSubtle },
   step: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textSubtle },

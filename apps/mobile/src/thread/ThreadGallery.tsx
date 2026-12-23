@@ -38,10 +38,11 @@ const launched = <A,>(key: string, schema: Schema.Codec<A, A>): A | null => {
 
 const SCRIPT = launched("polarisDevThreadState", DevThreadState);
 
-/** `-polarisDevData worst` plays a launched state over the worst case instead of the demo. */
-const DATA = launched("polarisDevData", Schema.Literals(["worst", "visuals", "lead", "worker"]));
-
-const WORST = DATA === "worst";
+/** `-polarisDevData` picks the data; `worst` also plays a launched state over the worst case. */
+const DATA = launched(
+  "polarisDevData",
+  Schema.Literals(["demo", "worst", "visuals", "lead", "worker"])
+);
 
 /** `-polarisDevAside answering|answered|failed|fallback|earlier|refused` plays an Aside state. */
 const ASIDE = launched(
@@ -163,11 +164,9 @@ const Toggle = ({
   </Pressable>
 );
 
-/** `-polarisDevData visuals` opens the Visualizations; a launched state plays on Demo. */
+/** The launched data, else the worst case; a launched state plays on Demo. */
 const initialDataset = (): Dataset => {
-  if (DATA === "visuals" || DATA === "lead" || DATA === "worker") return DATA;
-
-  return SCRIPT === null || WORST ? "worst" : "demo";
+  return DATA ?? (SCRIPT === null ? "worst" : "demo");
 };
 
 export const ThreadGallery = () => {

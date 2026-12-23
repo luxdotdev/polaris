@@ -76,7 +76,12 @@ const WriteCard = ({
   const affected = affectedLines(entry);
 
   return (
-    <article className={CARD} data-testid="data-output-write" data-state={status.kind}>
+    <article
+      className={CARD}
+      data-surface="raised"
+      data-testid="data-output-write"
+      data-state={status.kind}
+    >
       <header className="flex min-w-0 items-center gap-2">
         <span className={cn(KICKER, "shrink-0")}>{verbOf(entry.sql)}</span>
         <span className="text-caption text-text-subtle min-w-0 truncate font-mono">

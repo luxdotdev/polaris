@@ -11,6 +11,7 @@ import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { shortHostName } from "../home/model/format.ts";
 import type { HostDetails } from "./model.ts";
 import { StateDot, stateLineColour } from "./StateDot.tsx";
+import { DataLabel } from "../typography/DataLabel.tsx";
 
 const Readout = ({
   label,
@@ -118,9 +119,7 @@ export const HostSheet = ({
           </View>
           {details.failure === null ? null : (
             <Well style={styles.failure}>
-              <Text style={styles.kicker} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-                LAST FAILURE
-              </Text>
+              <DataLabel maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Last failure</DataLabel>
               <Text style={styles.failureText} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
                 {details.failure}
               </Text>
@@ -168,14 +167,6 @@ const useStyles = themedStyles((colours) => ({
   status: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 6 },
   statusText: { ...mobileType.callout, lineHeight: 20, flexShrink: 1 },
   failure: { gap: 4 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: "500",
-    letterSpacing: 0.8,
-    color: colours.textSubtle,
-  },
   failureText: {
     fontFamily: mobileFont.mono,
     fontSize: 12,

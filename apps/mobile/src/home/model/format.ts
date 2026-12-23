@@ -36,3 +36,9 @@ export const harnessName = (kind: string): string => harnessEntry(kind)?.name ??
 
 /** The index on needs you rows: 01, 02 … 10, 11. */
 export const rowIndex = (position: number): string => String(position + 1).padStart(2, "0");
+
+/** A Workspace whose folder its Host can't find (ENG-1152), in the Desktop App's words. */
+export const MISSING_WORKSPACE = "Folder not found · background work paused";
+
+/** The same beside its name on a chip. */
+export const MISSING_CHIP = "folder not found";

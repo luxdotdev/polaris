@@ -100,6 +100,7 @@ const ask = (backend: TimeBackend, choice: RunnableFallback, prompt: string) =>
           schema: timeJsonSchema,
           model: choice.model,
           effort: choice.effort,
+          daybreak: choice.daybreak,
           read: false,
         },
         dir

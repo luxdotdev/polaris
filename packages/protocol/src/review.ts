@@ -248,6 +248,8 @@ export class ReviewerRun extends Schema.Class<ReviewerRun>("ReviewerRun")({
   harness: HarnessKind,
   model: Schema.NullOr(ModelId),
   effort: Schema.NullOr(ReasoningEffort),
+  /** It ran with Daybreak (ADR 0147); absent is off, or a run from before it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   /** The Reviewer's own read-only Agent Session ("Reviewer · <PR>"), which follow-ups continue. */
   sessionId: Schema.NullOr(SessionId),
 }) {}
@@ -266,6 +268,8 @@ export class ReviewerChoice extends Schema.Class<ReviewerChoice>("ReviewerChoice
   harness: HarnessKind,
   model: Schema.NullOr(ModelId),
   effort: Schema.NullOr(ReasoningEffort),
+  /** Daybreak on the Reviewer's session (ADR 0147); absent is off, and only Codex takes it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /** The automatic picks, best first: Claude Code Opus 5.5 high, then Codex GPT-6.1-Sol. */
@@ -296,6 +300,8 @@ export class WalkthroughSettings extends Schema.Class<WalkthroughSettings>("Walk
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
     Schema.withConstructorDefault(Effect.succeed(null))
   ),
+  /** Daybreak with `model` (ADR 0147); with no Model of its own, absent is the Reviewer's. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 export class ReviewerSettings extends Schema.Class<ReviewerSettings>("ReviewerSettings")({
@@ -396,6 +402,8 @@ export class Walkthrough extends Schema.Class<Walkthrough>("Walkthrough")({
   harness: Schema.NullOr(HarnessKind),
   model: Schema.NullOr(ModelId),
   effort: Schema.NullOr(ReasoningEffort),
+  /** It runs with Daybreak (ADR 0147); absent is off. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   sessionId: Schema.NullOr(SessionId),
   lines: Schema.Int,
   tokensEstimate: Schema.NullOr(Schema.Int),

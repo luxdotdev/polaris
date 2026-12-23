@@ -12,6 +12,7 @@ import {
   ModelId,
   SessionId,
   Timestamp,
+  TurnId,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -25,6 +26,7 @@ import { ThreadScreen } from "../thread/ThreadScreen.tsx";
 import { DATASETS, GALLERY_MODELS } from "../thread/worstCase.testing.ts";
 import type { NewSessionApi } from "./api.ts";
 import type { DraftStore } from "./draftWriter.ts";
+import type { ForkableSession, ForkTurn } from "./forkSource.ts";
 import type { SheetHost } from "./model.ts";
 import { NewSessionScreen } from "./NewSessionScreen.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
@@ -52,7 +54,7 @@ const STATE = __DEV__ ? launchArgument("polarisDevNewSession", Schema.is(Gallery
 
 export const newSessionGalleryOn = (): boolean => STATE !== null;
 
-const workspace = (id: string, path: string, isGitRepo = true) =>
+const workspace = (id: string, path: string, isGitRepo = true, missing = false) =>
   Workspace.make({
     id: WorkspaceId.make(id),
     path,
@@ -60,6 +62,7 @@ const workspace = (id: string, path: string, isGitRepo = true) =>
     isGitRepo,
     worktreeRoot: `${path}.worktrees`,
     hidden: false,
+    missing,
     registeredAt: Timestamp.make("2026-10-01T00:00:00Z"),
   });
 
@@ -69,6 +72,31 @@ const used = (workspaceId: string, hoursAgo: number) => ({
   model: "claude-opus-5-5",
   updatedAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
 });
+
+const forkable = (
+  id: string,
+  title: string,
+  harness: string,
+  hoursAgo: number
+): ForkableSession => ({
+  ...used("polaris", hoursAgo),
+  id: SessionId.make(id),
+  title,
+  harness,
+  state: "idle",
+  turnCount: 3,
+});
+
+const TURNS: ReadonlyArray<ForkTurn> = [
+  "Cover the reconnect with a test",
+  "Back off between attempts, and say so in the log",
+  "Fix the relay's reconnect loop",
+].map((prompt, i) => ({
+  turnId: TurnId.make(`turn-${3 - i}`),
+  number: 3 - i,
+  prompt,
+  checkpointed: true,
+}));
 
 const STUDIO: SheetHost = {
   hostId: "studio",
@@ -84,7 +112,12 @@ const STUDIO: SheetHost = {
     workspace("sightline", "/Users/lucas/work/sightline"),
   ],
   sessions: [used("polaris", 1), used("nj-homes", 3), used("sightline", 9)],
-  capabilities: ["session.plan-mode"],
+  forkable: [
+    forkable("relay", "Fix the relay reconnect backoff", "claude", 1),
+    forkable("icons", "Redraw the widget icons at 2x", "codex", 6),
+    forkable("notes", "", "claude", 30),
+  ],
+  capabilities: ["session.plan-mode", "session.fork"],
 };
 
 const RPI: SheetHost = {
@@ -100,6 +133,7 @@ const RPI: SheetHost = {
     workspace("home-assistant-config", "/home/lucas/home-assistant-config", false),
   ],
   sessions: [used("dcai", 5)],
+  forkable: null,
   capabilities: [],
 };
 
@@ -127,7 +161,9 @@ const WORST: ReadonlyArray<SheetHost> = [
       ...Array.from({ length: 14 }, (_, i) =>
         workspace(
           `ws-${i}`,
-          `/Users/aleksandra.wisniewska-kowalczyk/code/service-${i}-${"x".repeat(i)}`
+          `/Users/aleksandra.wisniewska-kowalczyk/code/service-${i}-${"x".repeat(i)}`,
+          true,
+          i === 0
         )
       ),
     ],
@@ -259,6 +295,12 @@ const api = (state: GalleryState): NewSessionApi => ({
           })
         ),
   dispatch: () => Promise.reject(new Error("the gallery starts nothing")),
+  followTurns: (_, __, set) => {
+    set({ kind: "ready", value: TURNS });
+
+    return () => undefined;
+  },
+  saveDraft: () => Promise.resolve(),
 });
 
 const CODEX_MODELS = [

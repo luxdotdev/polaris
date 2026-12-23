@@ -310,11 +310,11 @@ const useStyles = themedStyles((colours) => ({
     marginTop: 4,
     borderRadius: 4,
     borderWidth: 1.5,
-    borderColor: colours.textFaint,
+    borderColor: colours.textSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
-  boxChecked: { borderColor: colours.textSubtle, backgroundColor: colours.textSubtle },
+  boxChecked: { backgroundColor: colours.textSubtle },
   tick: { fontSize: 10, lineHeight: 12, color: colours.ground, fontWeight: mobileWeight.medium },
   table: {
     borderWidth: StyleSheet.hairlineWidth,

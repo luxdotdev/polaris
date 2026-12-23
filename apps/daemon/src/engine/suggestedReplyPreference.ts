@@ -9,16 +9,26 @@ import {
   AUTO_SUGGESTED_REPLY_FALLBACKS,
   FileError,
   HostHarnesses,
+  normalizedPick,
   ResolvedSuggestedReplyFallback,
-  type SuggestedReplyFallback,
+  SuggestedReplyFallback,
   SuggestedReplySettings,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Option, type Stream, SubscriptionRef } from "effect";
 import { Availability } from "../harness/availability/Availability.ts";
 import { paths } from "../paths.ts";
 
+/** A saved fallback's retired Daybreak id mapped forward (ADR 0147). */
+const forwarded = (settings: SuggestedReplySettings) =>
+  settings.fallback === null
+    ? settings
+    : SuggestedReplySettings.make({
+        enabled: settings.enabled,
+        fallback: SuggestedReplyFallback.make(normalizedPick(settings.fallback)),
+      });
+
 export const loadSuggestedReplySettings = (path: string) =>
-  Effect.sync(() => readGroup(path, "sessions.suggestedReplies"));
+  Effect.sync(() => forwarded(readGroup(path, "sessions.suggestedReplies")));
 
 const saveSettings = (path: string, settings: SuggestedReplySettings) =>
   Effect.try({
@@ -70,8 +80,13 @@ const make = (path: string) =>
 
         return { settings, resolved: resolveFallback(settings, yield* harnesses) };
       }),
-      set: (settings) =>
-        saveSettings(path, settings).pipe(Effect.andThen(SubscriptionRef.set(ref, settings))),
+      set: (asked) => {
+        const settings = forwarded(asked);
+
+        return saveSettings(path, settings).pipe(
+          Effect.andThen(SubscriptionRef.set(ref, settings))
+        );
+      },
     });
   });
 

@@ -163,7 +163,7 @@ One message from the user plus everything the Harness does in response; the unit
 _Avoid_: Step, exchange
 
 **Suggested Reply**:
-A whole reply the composer offers when a Turn ends and the composer is empty, shown before anything is sent and used only when the user accepts it with Tab.
+A whole reply the composer offers when a Turn ends and the composer is empty, shown before anything is sent and used only when the user accepts it, with Tab or, on the Mobile App, a tap on its chip.
 _Avoid_: Autocomplete, prompt suggestion, ghost reply, Edit Prediction (that is the Editor's)
 
 **Tool Call**:

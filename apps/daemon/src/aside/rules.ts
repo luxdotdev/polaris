@@ -16,7 +16,12 @@ export const ownAnswerer = (
   session: Pick<AgentSession, "harness" | "model" | "effort">
 ): RunnableFallback | null =>
   isInlineHarness(session.harness)
-    ? { harness: session.harness, model: session.model, effort: session.effort ?? null }
+    ? {
+        harness: session.harness,
+        model: session.model,
+        effort: session.effort ?? null,
+        daybreak: false,
+      }
     : null;
 
 /** The first ready Suggested Reply fallback, whether or not suggestions are on; null with none. */

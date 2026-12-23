@@ -1,7 +1,7 @@
 /** 03-3's rows that need the real grid: a panel the view hid never comes back on its own. */
 import "../../../test/dom.testing.ts";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { useState } from "react";
 import { useStore } from "zustand";
@@ -10,6 +10,7 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { wellAround } from "../../../test/wells.testing.ts";
 import type { GridColumn } from "./columns.ts";
 import { DataGrid, type GridEditing } from "./DataGrid.tsx";
 import { emptySelection } from "./selection.ts";
@@ -150,4 +151,13 @@ test("an inspector whose row went away with a shorter read doesn't come back whe
 
   act(() => setProps({ columns: COLUMNS, editing: EDITING }));
   expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
+});
+
+test("the inspected value's well is flat inside the bordered inspector (ENG-1316)", () => {
+  mount();
+  press(0, 2, " ");
+
+  const value = within(screen.getByTestId("data-cell-inspector")).getByText("first");
+
+  expect(wellAround(value)).toEqual({ outlined: false, raised: true });
 });

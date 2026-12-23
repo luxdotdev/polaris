@@ -466,6 +466,17 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     expect(s2.code).toBe(0);
     expect(s2.output).toContain("PASS test shard-b");
     expect(s2.output).not.toContain("shard-a");
+
+    // Naming the one model: the shard without it runs nothing and passes, the other runs it.
+    const empty = await watch(dir, 30, false, ["--shard=2/2", "a.tear.ts"], "1", env);
+
+    expect(empty.code, empty.output).toBe(0);
+    expect(empty.output).not.toContain("PASS test shard-a");
+
+    const fast = await watch(dir, 30, false, ["--tier=fast", "--shard=2/2", "a.tear.ts"], "1", env);
+
+    expect(fast.code, fast.output).toBe(1);
+    expect(fast.output).toContain("would run 0 trials");
   }, 60_000);
 
   test("a hung *.tear.ts trips the stall watchdog and exits non-zero", async () => {

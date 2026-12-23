@@ -190,7 +190,9 @@ export type IdleCompactionPref = typeof IdleCompactionPref.Type;
 export const SuggestedRepliesPref = Schema.Struct({
   enabled: Schema.Boolean,
   /** Null: automatic, the Host's first ready small, fast model. */
-  fallback: Schema.NullOr(RoleDefault),
+  fallback: Schema.NullOr(
+    Schema.Struct({ ...RoleDefault.fields, daybreak: Schema.optionalKey(Schema.Boolean) })
+  ),
 });
 
 export type SuggestedRepliesPref = typeof SuggestedRepliesPref.Type;

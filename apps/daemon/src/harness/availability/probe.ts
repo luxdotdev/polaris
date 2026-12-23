@@ -640,9 +640,22 @@ export interface StagedProbe {
 /** Probe version and sign-in; networked usage checks may finish later. */
 export const stageHarnessProbe = Effect.fn("harness.availability.probe")(function* (
   entry: HarnessEntry<KnownHarnessKind>,
-  env: ProbeEnv
+  env: ProbeEnv,
+  platform: NodeJS.Platform = process.platform
 ): Effect.fn.Return<StagedProbe> {
   const prober = PROBERS[entry.kind];
+
+  // Muse ships only macOS and Linux builds, so nothing on PATH is run (ENG-1422).
+  if (entry.kind === "muse" && platform === "win32")
+    return {
+      report: availability(entry, {
+        status: "not-installed",
+        version: null,
+        detail: "Muse Code isn't supported on Windows Hosts.",
+        signInArgv: null,
+      }),
+    };
+
   const path = harnessBinary(entry.kind, env);
 
   if (path === null)
@@ -701,8 +714,12 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
 });
 
 /** Wait for this Harness's complete answer, including any staged sign-in check. */
-export const probeHarness = (entry: HarnessEntry<KnownHarnessKind>, env: ProbeEnv) =>
+export const probeHarness = (
+  entry: HarnessEntry<KnownHarnessKind>,
+  env: ProbeEnv,
+  platform?: NodeJS.Platform
+) =>
   Effect.flatMap(
-    stageHarnessProbe(entry, env),
+    stageHarnessProbe(entry, env, platform),
     ({ report, finish }) => finish ?? Effect.succeed(report)
   );

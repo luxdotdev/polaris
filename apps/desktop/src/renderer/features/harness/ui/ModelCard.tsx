@@ -83,15 +83,17 @@ const badgeOf = (badge: string | null) => {
 const ModelRow = ({
   model,
   access,
+  withoutDaybreak,
   checked,
   onPick,
 }: {
   readonly model: ModelData;
   readonly access: AccessData;
+  readonly withoutDaybreak: boolean;
   readonly checked: boolean;
   readonly onPick: () => void;
 }) => {
-  const badge = accessBadge(model, access);
+  const badge = accessBadge(model, access, withoutDaybreak);
   const reason = unavailableReason(model, access);
   const reasonId = useId();
 
@@ -149,6 +151,8 @@ export interface ModelsWellProps {
   readonly harness: string;
   readonly shown: string | null;
   readonly access: AccessData;
+  /** No Daybreak switch here, so no "Daybreak access" badge either. */
+  readonly withoutDaybreak?: boolean | undefined;
   /** The remembered filter; left out when the Harness lists no security Model. */
   readonly filter?:
     | { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void }
@@ -182,7 +186,7 @@ const statusLine = (view: ModelsView): string | null =>
 
 /** The Models: the newest four, the rest behind "More models", then refresh and setup. */
 export const ModelsWell = (props: ModelsWellProps) => {
-  const { harness, shown, access, filter, onPick } = props;
+  const { harness, shown, access, withoutDaybreak = false, filter, onPick } = props;
   // The list is the view's: a listing with none, or none yet, renders no radiogroup.
   const models = ModelsView.$is("Listed")(props.view) ? props.view.models : [];
   const { top, more } = shortlist(harness, filterModels(filter?.value ?? "all", models));
@@ -214,6 +218,7 @@ export const ModelsWell = (props: ModelsWellProps) => {
               key={m.id}
               model={m}
               access={access}
+              withoutDaybreak={withoutDaybreak}
               checked={m.id === shown}
               onPick={() => onPick(m)}
             />
@@ -240,6 +245,7 @@ export const ModelsWell = (props: ModelsWellProps) => {
                   key={m.id}
                   model={m}
                   access={access}
+                  withoutDaybreak={withoutDaybreak}
                   checked={m.id === shown}
                   onPick={() => onPick(m)}
                 />

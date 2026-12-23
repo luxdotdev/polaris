@@ -15,6 +15,7 @@ const host = (hostId: string, capabilities: SheetHost["capabilities"]): SheetHos
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities,
 });
 

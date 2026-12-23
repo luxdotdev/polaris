@@ -4,6 +4,7 @@
  */
 import { Stack } from "expo-router";
 import type { ReactNode } from "react";
+import { LARGE_TITLE } from "./presentation.ts";
 
 export const TabStack = ({
   title,
@@ -16,10 +17,7 @@ export const TabStack = ({
 }) => (
   // Colours come from the router's theme (`src/app/_layout.tsx`).
   <Stack screenOptions={{ headerTransparent: true, headerShadowVisible: false }}>
-    <Stack.Screen
-      name="index"
-      options={{ title, headerLargeTitleEnabled: true, headerLargeTitleShadowVisible: false }}
-    />
+    <Stack.Screen name="index" options={{ ...LARGE_TITLE, title }} />
     {children}
   </Stack>
 );

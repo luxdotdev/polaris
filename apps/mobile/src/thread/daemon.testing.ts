@@ -28,6 +28,7 @@ import {
   RiskSummaryRef,
   SecretRejected,
   type SecretRejectedReason,
+  SuggestedReply,
   Sequence,
   SessionId,
   SessionStreamItem,
@@ -132,6 +133,10 @@ export const event = (sequence: number, domain: DomainEvent) =>
     }),
   });
 
+/** The Suggested Reply for after Turn `index`. */
+export const suggested = (index: number, text = "Go with B.") =>
+  new SuggestedReply({ turnId: TurnId.make(`t-${index}`), text, source: "polaris" });
+
 export const finding = (fields: Partial<RiskFinding> = {}) =>
   new RiskFinding({
     id: RiskFindingId.make("f-1"),
@@ -151,16 +156,20 @@ export const finding = (fields: Partial<RiskFinding> = {}) =>
   });
 
 /** A finished, rules-only session summary covering Turns through `head`. */
-export const summaryAt = (head: string, findings: ReadonlyArray<RiskFinding>) =>
+export const summaryAt = (
+  head: string,
+  findings: ReadonlyArray<RiskFinding>,
+  subject: ReviewSubject = ReviewSubject.cases.SessionTurns.make({
+    sessionId,
+    firstTurnId: null,
+    lastTurnId: null,
+  })
+) =>
   new RiskSummary({
     id: RiskSummaryId.make(`sum-${head}`),
     key: new RiskSummaryKey({ repo: "/repo", mergeBase: "m0", head, since: null }),
     workspaceId,
-    subject: ReviewSubject.cases.SessionTurns.make({
-      sessionId,
-      firstTurnId: null,
-      lastTurnId: null,
-    }),
+    subject,
     checkoutId: null,
     status: "completed",
     layers: new RiskSummaryLayers({

@@ -178,6 +178,11 @@ export const Capability = Schema.Literals([
    * `ForkSession`, and `Model.daybreak`. A Client offers Daybreak only to a Daemon with it.
    */
   "session.daybreak",
+  /**
+   * `daybreak` on saved picks (ADR 0147): a Schedule's start options, Reviewer and walkthrough
+   * choices, and the Suggested Reply fallback. A Daemon without it drops the field.
+   */
+  "session.daybreak-choices",
   "session.terminal-handoff",
   /** `session.terminalCommand`: the argv, cwd and env of the Harness TUI for "Open in terminal". */
   "session.terminal-command",

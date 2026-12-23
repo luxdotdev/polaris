@@ -44,6 +44,7 @@ const host = (patch: Partial<SheetHost> & Pick<SheetHost, "hostId">): SheetHost 
   homeDir: "/Users/lucas",
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
   ...patch,
 });

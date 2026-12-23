@@ -41,6 +41,7 @@ export const mockNative = (
     Stop: "Stop",
   }));
   void mock.module("react-native", () => ({
+    AccessibilityInfo: { announceForAccessibility: () => undefined },
     ...Object.fromEntries(HOSTS.map((name) => [name, name])),
     Settings: { get: setting },
     Keyboard: { dismiss: () => undefined },

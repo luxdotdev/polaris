@@ -5,6 +5,7 @@
 import {
   type AgentSession,
   type ApprovalRequest,
+  type Capability,
   type ConstellationSummary,
   constellationListings,
   foldConstellationListings,
@@ -29,6 +30,8 @@ export interface SessionEntry {
   readonly pendingApprovals: ReadonlyArray<ApprovalRequest>;
   /** The latest Turn's reply as plain text, cut short; null before it says anything. */
   readonly replyPreview: string | null;
+  /** Unseen (ADR 0140): when its latest Turn ended, null once seen on any Client. */
+  readonly unseenSince?: string | null;
 }
 
 /** The newest tool step on the Host, for the Live Activity (src/live): Unix seconds. */
@@ -106,6 +109,28 @@ const onTurn = (turn: Turn): Fold =>
       turn.idleCompaction === true ? entry.replyPreview : (turn.replyPreview ?? entry.replyPreview),
   }));
 
+/** Seen or Unseen alone, as the Daemon folds it: `updatedAt` stays, so no list reorders. */
+const withUnseen =
+  (sessionId: string, unseenSince: string | null): Fold =>
+  (state) => {
+    const entry = state.sessions.get(sessionId);
+
+    return entry === undefined
+      ? state
+      : { ...state, sessions: withEntry(state.sessions, sessionId, { ...entry, unseenSince }) };
+  };
+
+/** A Turn ending leaves its session Unseen, on a Host that announced `session.unseen`. */
+const onTurnEnded =
+  (turn: Turn, tracksUnseen: boolean): Fold =>
+  (state, at) => {
+    const next = onTurn(turn)(state, at);
+
+    return turn.idleCompaction === true || !tracksUnseen
+      ? next
+      : withUnseen(turn.sessionId, turn.endedAt ?? at)(next, at);
+  };
+
 const withWorkspace =
   (workspace: Workspace): Fold =>
   (state) => ({ ...state, workspaces: withEntry(state.workspaces, workspace.id, workspace) });
@@ -138,7 +163,6 @@ const sessionFolds = {
     event: Extract<DomainEvent, { _tag: "SessionBackgroundTasksChanged" }>
   ) => onSession(event.sessionId, patch({ backgroundTasks: event.tasks })),
   TurnStarted: ({ turn }: { readonly turn: Turn }) => onTurn(turn),
-  TurnEnded: ({ turn }: { readonly turn: Turn }) => onTurn(turn),
 };
 
 const approvalFolds = (approvalSessionId?: string) => ({
@@ -162,11 +186,13 @@ const approvalFolds = (approvalSessionId?: string) => ({
     ),
 });
 
-const fold = (event: DomainEvent, approvalSessionId?: string): Fold =>
+const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: string): Fold =>
   Match.value(event).pipe(
     Match.tags({
       ...sessionFolds,
       ...approvalFolds(approvalSessionId),
+      TurnEnded: ({ turn }) => onTurnEnded(turn, tracksUnseen),
+      SessionSeenChanged: ({ sessionId, unseenSince }) => withUnseen(sessionId, unseenSince),
       WorkspaceRegistered: ({ workspace }) => withWorkspace(workspace),
       WorkspaceUpdated: ({ workspace }) => withWorkspace(workspace),
       // A removed Workspace takes its sessions and constellations with it (docs/adr/0086).
@@ -203,6 +229,7 @@ const fromSnapshot = (snapshot: Extract<HostStreamItem, { _tag: "Snapshot" }>): 
         session: summary.session,
         pendingApprovals: summary.pendingApprovals,
         replyPreview: summary.session.lastReplyPreview ?? null,
+        unseenSince: summary.unseenSince ?? null,
       },
     ])
   ),
@@ -210,20 +237,32 @@ const fromSnapshot = (snapshot: Extract<HostStreamItem, { _tag: "Snapshot" }>): 
   step: null,
 });
 
-/** Applies one item of the Host's feed. Replayed events (an old sequence) are ignored. */
-export const applyHostItem = (state: HostFeedState, item: HostStreamItem): HostFeedState =>
-  Match.value(item).pipe(
-    Match.tagsExhaustive({
-      Snapshot: fromSnapshot,
-      Event: ({ envelope, approvalSessionId }) =>
-        envelope.sequence <= state.sequence
-          ? state
-          : {
-              ...fold(envelope.event, approvalSessionId)(state, envelope.occurredAt),
-              sequence: envelope.sequence,
-              constellations: foldConstellationListings(state.constellations, envelope.event),
-            },
-      SessionAttention: () => state,
-      Synchronized: ({ sequence }): HostFeedState => ({ ...state, sequence, synchronized: true }),
-    })
-  );
+/**
+ * Applies the items of a Host's feed, given what the Host announced: an older Daemon could never
+ * clear Unseen. Replayed events (an old sequence) are ignored.
+ */
+export const hostItemFold =
+  (capabilities: ReadonlyArray<Capability>) =>
+  (state: HostFeedState, item: HostStreamItem): HostFeedState =>
+    Match.value(item).pipe(
+      Match.tagsExhaustive({
+        Snapshot: fromSnapshot,
+        Event: ({ envelope, approvalSessionId }) =>
+          envelope.sequence <= state.sequence
+            ? state
+            : {
+                ...fold(
+                  envelope.event,
+                  capabilities.includes("session.unseen"),
+                  approvalSessionId
+                )(state, envelope.occurredAt),
+                sequence: envelope.sequence,
+                constellations: foldConstellationListings(state.constellations, envelope.event),
+              },
+        SessionAttention: () => state,
+        Synchronized: ({ sequence }): HostFeedState => ({ ...state, sequence, synchronized: true }),
+      })
+    );
+
+/** The fold for a Host that announced nothing. */
+export const applyHostItem = hostItemFold([]);

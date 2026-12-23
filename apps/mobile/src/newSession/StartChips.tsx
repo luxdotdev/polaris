@@ -2,6 +2,7 @@ import { ModelChip, QuietChip } from "../composer/ControlRow.tsx";
 import { ModelSheet } from "../composer/ModelSheet.tsx";
 import { PermissionChip } from "../composer/PermissionChip.tsx";
 import { harnessName } from "../thread/labels.ts";
+import { forkSessionOf, ForkView } from "./forkSource.ts";
 import { permissionChipProps } from "./permissionChoice.ts";
 import { StartView } from "./startView.ts";
 import { useStartSheet } from "./useStartSheet.ts";
@@ -27,6 +28,12 @@ export const StartChips = ({
   readonly wide: boolean;
 }) => {
   const sheet = useStartSheet(session.choice, session.permission);
+  const fork = session.fork.view;
+  const forks = forkSessionOf(fork) !== null;
+
+  // Nothing to fork yet, so no Harness or Model either.
+  if (StartView.$is("Ready")(session.view) && !forks && !ForkView.$is("Off")(fork))
+    return <QuietChip label="Choose a turn to fork" />;
 
   if (sheet === null || !StartView.$is("Ready")(session.view))
     return <QuietChip label={quietLabel(session.view)} />;
@@ -41,7 +48,8 @@ export const StartChips = ({
         onPress={() => sheet.setOpen(true)}
       />
       <ModelSheet input={sheet} />
-      <PermissionChip {...permissionChipProps(session.permission)} />
+      {/* A fork keeps its session's permission mode. */}
+      {forks ? null : <PermissionChip {...permissionChipProps(session.permission)} />}
     </>
   );
 };

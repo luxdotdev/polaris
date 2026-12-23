@@ -21,7 +21,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { changeWalkthrough, initialWalkthrough, walkthroughChoice } from "./walkthrough.ts";
-import { Cause, Effect, Option, Result, Schema } from "effect";
+import { Cause, Effect, Option, Result, Schema, Struct } from "effect";
 import { interruptibleGitPromise } from "../git/interrupt.ts";
 import { checkoutGitRaw } from "../git/review/refs.ts";
 import { recordRulesLayer } from "../rules/index.ts";
@@ -149,6 +149,7 @@ const reviewerRun = (choice: ReviewerChoice, sessionId: SessionId | null) =>
     harness: choice.harness,
     model: choice.model,
     effort: choice.effort,
+    ...Struct.pick(choice, ["daybreak"]),
     sessionId,
   });
 

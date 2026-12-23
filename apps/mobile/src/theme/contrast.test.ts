@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { diffPalette } from "../review/palette.ts";
 import { harnessWordHue } from "../thread/labels.ts";
 import { themes } from "./appearance.ts";
-import { coloursUsed, GUARDED_FILES, placedComponents, SRC } from "./colourUse.testing.ts";
+import { coloursUsed, GUARDED_FILES, placedComponents } from "./colourUse.testing.ts";
+import { SRC } from "./modules.testing.ts";
 import { contrast, TEXT_CONTRAST } from "./contrast.ts";
 import { MINIMUM, measure, type PairKind } from "./pairs.ts";
 import { REGISTRY } from "./registry.testing.ts";
@@ -44,7 +45,7 @@ const pairsIn = (file: string) => REGISTRY.filter((pair) => pair.file === file);
 
 /** Each pair `file` declares on a surface it doesn't draw itself and names no caller for. */
 const unplaced = (file: string): ReadonlyArray<string> => {
-  const used = coloursUsed(readFileSync(join(SRC, file), "utf8"));
+  const used = coloursUsed(file);
   const drawn = new Set([...used.backgrounds, ...used.others]);
 
   return pairsIn(file).flatMap((pair) =>
@@ -75,7 +76,7 @@ describe("the colour-pair registry", () => {
   });
 
   test.each([...GUARDED_FILES])("%s draws no colour the registry lacks", (file) => {
-    const used = coloursUsed(readFileSync(join(SRC, file), "utf8"));
+    const used = coloursUsed(file);
     const mine = pairsIn(file);
 
     const drawn = (kinds: ReadonlyArray<PairKind>) =>
@@ -161,7 +162,26 @@ const FAINT_ALLOWED: ReadonlyArray<readonly [file: string, key: string]> = [
   ["composer/ControlRow.tsx", "chipLabel"],
 ];
 
+/** Rings and outlines in text-faint, 2.4:1 in Light, that repeat what stands beside or inside them. */
+const FAINT_EDGES: ReadonlyArray<string> = [
+  "hosts/StateDot.tsx hollow", // the state line beside it
+  "newSession/HarnessCards.tsx boxedOn", // its check and title
+  "settings/telemetry/ProductTelemetryScreen.tsx dashed", // the line inside it
+];
+
 describe("text-faint", () => {
+  test("rings no mark that is the only sign of its state", () => {
+    const found = GUARDED_FILES.flatMap((file) =>
+      [
+        ...readFileSync(join(SRC, file), "utf8").matchAll(
+          /(\w+): \{[^{}]*(?:border\w*|outline)Color: \w+\.textFaint\b/g
+        ),
+      ].map(([, style]) => `${file} ${style}`)
+    );
+
+    expect(found).toEqual([...FAINT_EDGES]);
+  });
+
   test("colours no text but decoration and disabled controls", () => {
     const root = join(import.meta.dir, "..");
     const found: string[] = [];

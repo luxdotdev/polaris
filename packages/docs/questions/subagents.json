@@ -42,13 +42,15 @@
     ]
   },
   "steering-on-the-desktop-app-and-mobile-app": {
-    "hash": "c9d63333e2c017d9",
+    "hash": "c03232b5350abe1d",
     "questions": [
-      "can i message or stop a subagent myself",
-      "does the parent agent see messages i send to its subagent",
-      "why is a harness subagent tab read only",
-      "can i steer a subagent from my iphone",
-      "how to interrupt a running subagent from the desktop app"
+      "can i talk to a helper agent directly",
+      "send a message to a child session from my phone",
+      "why can't I type in this subagent's tab",
+      "will the main agent know what I told its helper",
+      "no stop button on a subagent on my iphone",
+      "watch what a delegated agent is doing live",
+      "redirect a helper that's going the wrong way"
     ]
   },
   "how-reports-are-delivered": {
@@ -73,14 +75,15 @@
     ]
   },
   "lifetime-and-follow-ups": {
-    "hash": "46f0ea819f38f513",
+    "hash": "53dd7a90f8bff876",
     "questions": [
-      "if i press cmd dot to stop the parent do its subagents stop too",
-      "what happens to subagents when i archive or delete the parent chat",
-      "do subagents keep running and reporting if the parent session goes dormant",
-      "can i send a follow up message to a finished subagent",
-      "how to stop one subagent without stopping the main session",
-      "how long does a finished subagent stay open"
+      "if I stop the main agent do its helpers keep going",
+      "what happens to child agents when I archive the session",
+      "give a finished subagent more work",
+      "kill one helper but leave the main agent running",
+      "cmd+. didn't stop the background agents",
+      "are subagent results lost if the parent session goes to sleep",
+      "can I still message a helper after it's done"
     ]
   },
   "limits": {

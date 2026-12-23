@@ -6,7 +6,7 @@ import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { themedStyles, useTheme } from "../../theme/index.ts";
-import { counted } from "../model/format.ts";
+import { counted, MISSING_CHIP } from "../model/format.ts";
 import type { Home } from "../model/home.ts";
 import { NeedsYouBadge } from "./NeedsYouBadge.tsx";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -66,6 +66,7 @@ const useStyles = themedStyles((c) => ({
     flexShrink: 1,
   },
   chipLabelActive: { color: c.textStrong },
+  chipLabelMissing: { color: c.textSubtle },
   chipCount: {
     ...mobileType.footnote,
     lineHeight: 16,
@@ -169,7 +170,11 @@ const Chips = ({
           >
             <Text
               maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-              style={[styles.chipLabel, active ? styles.chipLabelActive : null]}
+              style={[
+                styles.chipLabel,
+                active ? styles.chipLabelActive : null,
+                chip.missing ? styles.chipLabelMissing : null,
+              ]}
               numberOfLines={1}
             >
               {chip.label}
@@ -177,6 +182,11 @@ const Chips = ({
             {chip.name === null ? (
               <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.chipCount}>
                 {home.workspaceCount}
+              </Text>
+            ) : null}
+            {chip.missing ? (
+              <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.chipCount}>
+                {MISSING_CHIP}
               </Text>
             ) : null}
           </Pressable>

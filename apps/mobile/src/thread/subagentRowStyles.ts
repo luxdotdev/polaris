@@ -21,6 +21,8 @@ export const subagentRowStyles = (colours: MobileColours) =>
     state: { ...mobileType.index, color: colours.textSubtle },
     failed: { color: colours.failedText },
     place: { ...mobileType.index, color: colours.textSubtle, paddingLeft: 24 },
+    actions: { flexDirection: "row", gap: 20, paddingLeft: 24 },
+    live: { color: colours.textStrong },
     report: {
       borderTopWidth: 1,
       borderTopColor: colours.hairline,

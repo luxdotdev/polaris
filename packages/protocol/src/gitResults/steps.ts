@@ -32,6 +32,9 @@ const WRAPPERS = new Set(["env", "command", "exec", "nohup", "time"]);
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+/** Starts like `/bin/zsh -lc`, so a long command of another kind is never scanned. */
+const SHELL_CALL = /^\s*\S*sh\s+-/;
+
 const SCRIPT_FLAG = /^-[a-z]*c[a-z]*$/;
 
 /** git's global options that take the next word as their value. */
@@ -102,6 +105,25 @@ const unwrapped = (statement: Statement, depth: number): ReadonlyArray<Statement
       depth + 1
     )
   );
+};
+
+/**
+ * The script of a command that is only `<shell> -c <script>` (Codex's `/bin/zsh -lc '…'`), as the
+ * shell reads it; null for any other command, or one whose script an expansion would change.
+ */
+export const shellScript = (command: string): string | null => {
+  if (!SHELL_CALL.test(command)) return null;
+  const [only, ...rest] = statements(command);
+
+  if (only === undefined || rest.length > 0 || only.muted === true || only.words.length !== 3)
+    return null;
+  const [shell, flag, script] = only.words;
+
+  return SHELLS.has(basename(shell?.text ?? "")) &&
+    SCRIPT_FLAG.test(flag?.text ?? "") &&
+    script?.dynamic === false
+    ? script.text
+    : null;
 };
 
 /** The arguments after git's global options: the subcommand first. */

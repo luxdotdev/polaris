@@ -109,6 +109,8 @@ export const ScheduleStartOptions = Schema.Struct({
   harness: HarnessKind,
   model: Schema.NullOr(ModelId),
   effort: Schema.NullOr(ReasoningEffort),
+  /** Daybreak on each session it starts (ADR 0147); absent is off, and only Codex takes it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   permissionMode: PermissionMode,
   placement: SchedulePlacement,
 });
