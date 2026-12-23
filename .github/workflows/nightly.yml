@@ -4,14 +4,16 @@ name: Nightly
 #   test         every package, all three tiers, on Ubuntu and macOS; Windows runs all tiers for
 #                the Daemon and the remote-only Client's CI tests. Quarantined tests are skipped.
 #   quarantined  only the tests in tooling/test/quarantine.json, on each OS; report only.
-#   pbt          property and model-based tests (Daemon fast-check suites and repo-wide Tear tests)
-#                at 500 runs, on random seeds it prints.
+#   fast-check, tear-models, tear-properties   the Daemon's fast-check suites and every workspace's
+#                Tear tests at 500 runs, each engine in its own job, on random seeds they print.
+#   spec-simulate  the Quint simulator at 20,000 samples on a random seed it prints.
 #   bench        the Daemon benchmark trend; only scenario failures count, not measurements.
 #   desktop-budgets  the built Desktop App, memory, Workspace switch and frame budgets.
 #   build-darwin the Daemon's darwin-arm64 build, re-signed with codesign and selftested; off CI's
 #                PR and main runs so they queue for fewer macOS runners (ENG-789).
 #   bypass       merges to main in the last day whose message has `ci-bypass:`, in the summary.
-#   ci-red       a Linear issue per red job (tooling/ci/ciRed.ts); a dry run off main. A job no runner
+#   ci-red       a Linear issue per red job (tooling/ci/ciRed.ts), with what replays a model's
+#                failure (its "Replay the run" line too); a dry run off main. A job no runner
 #                acquired has no result and gets a re-run (ci-rerun.yml), not an issue naming a test.
 
 on:
@@ -200,46 +202,70 @@ jobs:
           echo "Quarantined tests on ${{ runner.os }}: $OUTCOME; nightly tier: $NIGHTLY_OUTCOME ($entries entries in quarantine.json)" | tee -a "$GITHUB_STEP_SUMMARY"
           bun tooling/test/quarantine.ts --expired | tee -a "$GITHUB_STEP_SUMMARY"
 
-  pbt:
-    name: Property and model-based tests (500 runs, random seed)
+  fast-check:
+    name: Model tests, fast-check (500 runs, random seed)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: ./.github/actions/bun-install
-        id: install
       - name: Fetch the Quint evaluator
         run: bun packages/spec/scripts/fetch-evaluator.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      # pbt.ts reads POLARIS_PBT_SEED; files with a fixed seed keep it. A failure replays with the seed.
+      # pbt.ts reads POLARIS_PBT_SEED; files with a fixed seed keep it.
       - name: Seeded run
-        working-directory: apps/daemon
         shell: bash
         env:
           POLARIS_PBT_RUNS: "500"
           POLARIS_TEST_STALL_S: "1200"
         run: |
-          seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 ))
-          echo "POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 (replay: cd apps/daemon && POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.)" | tee -a "$GITHUB_STEP_SUMMARY"
-          POLARIS_PBT_SEED=$seed bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.
-      # Tear model tests across every workspace at 500 runs on a random seed (ADR 0143).
-      - name: Tear model tests (500 runs, random seed)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+          seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 + 1 ))
+          replay="cd apps/daemon && POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 bun ../../tooling/test/watchdog.ts --bun-only --parallel=2 src/verification .model. .property."
+          echo "Replay the run: $replay" | tee -a "$GITHUB_STEP_SUMMARY"
+          cd apps/daemon
+          POLARIS_PBT_SEED=$seed bun ../../tooling/test/watchdog.ts --bun-only --parallel=2 src/verification .model. .property.
+
+  tear-models:
+    name: Model tests, Tear (500 runs, random seed)
+    # Every workspace's *.tear.ts (ADR 0143).
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Seeded run
         shell: bash
         env:
           POLARIS_TEAR_RUNS: "500"
           POLARIS_TEST_STALL_S: "1200"
         run: |
           seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 + 1 ))
-          echo "POLARIS_TEAR_SEED=$seed POLARIS_TEAR_RUNS=500 (replay: POLARIS_TEAR_SEED=$seed POLARIS_TEAR_RUNS=500 bun run test:tear)" | tee -a "$GITHUB_STEP_SUMMARY"
+          replay="POLARIS_TEAR_SEED=$seed POLARIS_TEAR_RUNS=500 bun run test:tear"
+          echo "Replay the run: $replay" | tee -a "$GITHUB_STEP_SUMMARY"
           POLARIS_TEAR_SEED=$seed bun run test:tear
 
-      - name: Tear property tests (500 runs, random seed)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+  tear-properties:
+    name: Property tests, Tear (500 runs, random seed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Fetch the Quint evaluator
+        run: bun packages/spec/scripts/fetch-evaluator.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Seeded run
         shell: bash
         env:
           PBT_PROFILE: nightly
@@ -248,9 +274,40 @@ jobs:
           POLARIS_TEST_STALL_S: "1200"
         run: |
           seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 + 1 ))
-          echo "Replay from the repository root:" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "PBT_PROFILE=nightly PBT_MAX_RUNS=500 POLARIS_PBT_RUNS=500 POLARIS_TEST_STALL_S=1200 POLARIS_PBT_SEED=$seed bun tooling/ci/nightlyProperties.ts" | tee -a "$GITHUB_STEP_SUMMARY"
+          replay="PBT_PROFILE=nightly PBT_MAX_RUNS=500 POLARIS_PBT_RUNS=500 POLARIS_TEST_STALL_S=1200 POLARIS_PBT_SEED=$seed bun tooling/ci/nightlyProperties.ts"
+          echo "Replay the run: $replay" | tee -a "$GITHUB_STEP_SUMMARY"
           POLARIS_PBT_SEED=$seed bun tooling/ci/nightlyProperties.ts
+
+  spec-simulate:
+    name: Spec (Quint simulator ${{ matrix.shard }}/4, 20,000 samples, random seed)
+    # A violation's fix adds its trace as a scenario `run` in the spec (packages/spec/README.md).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Fetch the Quint evaluator
+        run: bun packages/spec/scripts/fetch-evaluator.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Seeded run
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}/4
+        run: |
+          seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 + 1 ))
+          args="--part simulate --shard $SHARD --samples 20000 --seed $seed"
+          replay="bun run spec -- $args"
+          echo "Replay the run: $replay" | tee -a "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # the arguments are split on purpose
+          bun run spec -- $args
 
   bench-shards:
     name: Daemon benchmarks run ${{ matrix.shard }}
@@ -404,7 +461,7 @@ jobs:
 
   ci-red:
     name: ci-red
-    needs: [test, quarantined, pbt, bench-shards, bench, desktop-budgets, build-darwin, bypass]
+    needs: [test, quarantined, fast-check, tear-models, tear-properties, spec-simulate, bench-shards, bench, desktop-budgets, build-darwin, bypass]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

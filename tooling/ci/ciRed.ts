@@ -130,7 +130,10 @@ export const ciRed = async (options: Options, env: Env, fetch: Fetch): Promise<n
 /** Proves the real Linear path end to end on a throwaway job: red files, red again comments, green recovers. */
 const probe = async (options: Options, job: string, fetch: Fetch): Promise<number> => {
   for (const conclusion of ["failure", "failure", "success"]) {
-    const checks = [{ name: job, conclusion, url: "", failingTests: [`${job} > probe`] }];
+    const checks = [
+      { name: job, conclusion, url: "", failingTests: [`${job} > probe`], replays: [] },
+    ];
+
     const code = await ciRed({ ...options, checks }, process.env, fetch);
 
     if (code !== 0) return code;

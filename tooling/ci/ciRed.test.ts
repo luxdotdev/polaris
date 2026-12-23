@@ -21,7 +21,11 @@ const decodeWrite = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       variables: Schema.Struct({
-        input: Schema.Struct({ issueId: Schema.optional(Schema.String) }),
+        input: Schema.Struct({
+          issueId: Schema.optional(Schema.String),
+          description: Schema.optional(Schema.String),
+          body: Schema.optional(Schema.String),
+        }),
       }),
     })
   )
@@ -40,6 +44,7 @@ const check = (name: string, conclusion: string, failingTests: Array<string> = [
   conclusion,
   url: `https://gh/job/${name}`,
   failingTests,
+  replays: [],
 });
 
 const issue = (job: string, lastComment?: string): OpenIssue => ({
@@ -104,11 +109,14 @@ test("reads failing tests from a job log, through prefixes and timings, ignoring
     "2026-11-02T03:00:00.4Z bun test stalled: no output for 300s, in a.test.ts",
     "2026-11-02T03:00:00.5Z - `bun test stalled: no output for 300s, in quoted.test.ts`",
     "2026-11-02T03:00:00.6Z Failing tests: - `(fail) quoted`",
+    "2026-11-02T03:00:00.7Z FAIL test feeds (src/feeds.tear.ts) — 394/395 passed, 1 failed (4042 steps)",
+    "2026-11-02T03:00:00.8Z FAIL test: 12 tests, 11 passed, 1 not (199000ms)",
   ].join("\n");
 
   expect(failingTestsIn(log)).toEqual([
     "resume > replays",
     "bun test stalled: no output for 300s, in a.test.ts",
+    "feeds (src/feeds.tear.ts)",
   ]);
 });
 
@@ -318,6 +326,82 @@ describe("ciRed against a fake GitHub and Linear", () => {
     ]);
     expect(writes[0]?.body).toContain("store > replays after a crash");
     expect(writes[0]?.body).toContain("project-polaris");
+  });
+
+  describe("a nightly model failure", () => {
+    const seeded = '{"seed":91,"path":"312","case":"0123456789ab","issue":"ENG-"}';
+    const token = '{"token":"tpbt1_VFBCVAEBtEnL","issue":"ENG-"}';
+    const property = "PBT_REPLAY=tpbt1_VFBCVAEAP5lV bun test -t 'sums$'";
+
+    /** As GitHub's logs show the three engines: timestamped, the script echoed, tokens repeated. */
+    const log = [
+      '\u001B[36;1mecho "Replay the run: POLARIS_PBT_SEED=$seed bun run x"\u001B[0m',
+      "Replay the run: POLARIS_PBT_SEED=91 bun run x",
+      `Regression entry for apps/daemon/src/a.model.slow.regressions.json: ${seeded}`,
+      "FAIL test feeds (src/feeds.tear.ts) — 3/4 passed, 1 failed (42 steps)",
+      "  replay: tear test src/feeds.tear.ts --test feeds --replay tpbt1_VFBCVAEBtEnL",
+      `Regression entry for apps/mobile/src/feeds.tear.regressions.json: ${token}`,
+      `Regression entry for apps/mobile/src/feeds.tear.regressions.json: ${token}`,
+      `  Replay natively:  ${property}`,
+      `- \`Regression entry for quoted.regressions.json: ${token}\``,
+    ]
+      .map((line) => `2026-11-02T03:00:00.1Z ${line}`)
+      .join("\n");
+
+    const lines = [
+      `- \`apps/daemon/src/a.model.slow.regressions.json\`: \`${seeded}\``,
+      `- \`apps/mobile/src/feeds.tear.regressions.json\`: \`${token}\``,
+      `- \`${property}\``,
+      "- `POLARIS_PBT_SEED=91 bun run x`",
+    ];
+
+    /** The one write Linear got for job 1, failing with `log`, given its open issues. */
+    const written = async (open: Fixture["linear"]["issues"]["nodes"]) => {
+      const fake = fakeFetch({
+        ...fixture,
+        jobs: { total_count: 1, jobs: fixture.jobs.jobs.filter((job) => job.id === 1) },
+        logs: { 1: log },
+        linear: { ...fixture.linear, issues: { nodes: open } },
+      });
+
+      await ciRed(options, env, fake.fetch);
+      const [write] = fake.requests.filter((r) => r.body.includes("mutation"));
+      const { input } = decodeWrite(write?.body ?? "").variables;
+
+      return { onIssue: input.issueId, text: input.description ?? input.body ?? "" };
+    };
+
+    const bullets = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+
+    test("files an issue with each replay once, asking for the regression entries", async () => {
+      const { onIssue, text } = await written([]);
+
+      expect(onIssue).toBeUndefined();
+      expect(bullets(text)).toEqual(["- `feeds (src/feeds.tear.ts)`", ...lines]);
+      expect(text).toContain("Commit each of these as a regression entry in the PR that fixes it");
+    });
+
+    test("puts them in the comment on an issue already open", async () => {
+      const issue = {
+        id: "issue-ubuntu",
+        identifier: "ENG-902",
+        title: "CI red: Nightly / Test (ubuntu-latest)",
+        url: "https://linear.app/luxdev/issue/ENG-902",
+        comments: { nodes: [] },
+      };
+
+      const { onIssue, text } = await written([issue]);
+
+      expect(onIssue).toBe("issue-ubuntu");
+      expect(bullets(text).slice(1)).toEqual(lines);
+    });
+
+    test("a failure with no replay says nothing about regression entries", async () => {
+      const fake = fakeFetch(fixture);
+      await ciRed(options, env, fake.fetch);
+
+      expect(fake.requests.some((r) => r.body.includes("regression entry"))).toBe(false);
+    });
   });
 
   test("a dry run reads but writes nothing", async () => {
