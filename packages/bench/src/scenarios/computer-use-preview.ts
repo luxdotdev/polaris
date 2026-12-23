@@ -1,7 +1,7 @@
 /**
  * computer-use-preview: the live preview of a TextEdit window (ENG-846), measured on the real
  * Daemon with its real capture tool. macOS only, with a compiled Daemon (`--binary`) whose
- * Polaris Computer Use.app holds Screen Recording; skipped otherwise.
+ * Polaris Computer Use.app holds Accessibility and Screen Recording; skipped otherwise.
  *
  * A scratch document is opened in TextEdit in the background and a letter is added to it by
  * AppleScript every 50 ms (macOS asks once to let the terminal control TextEdit).
@@ -183,6 +183,9 @@ const prepare = (ctx: Parameters<Scenario["run"]>[0], daemon: Daemon) =>
     yield* awaitReady(daemon);
     const client = yield* connect(daemon, ctx.transport, "preview");
 
+    // A Host with computer use off answers `not-ready` and never captures.
+    yield* client.connection.client["computerUse.enable"]({});
+
     const root = yield* Effect.acquireRelease(
       Effect.sync(() => createTempDir("preview")),
       (dir) => Effect.sync(() => cleanup(dir))
@@ -267,7 +270,9 @@ export const computerUsePreview: Scenario = {
       );
 
       if (local.seen.idles.includes("not-ready"))
-        return skipped("Polaris Computer Use.app beside the Daemon has no Screen Recording grant");
+        return skipped(
+          "Polaris Computer Use.app beside the Daemon lacks Accessibility or Screen Recording"
+        );
 
       const stopped = performance.now();
       yield* waitUntil(() => captureProcesses(sampler) === 0, 10_000, "the capture tool to exit");

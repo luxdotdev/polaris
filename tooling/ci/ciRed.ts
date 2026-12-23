@@ -2,9 +2,11 @@
 /**
  * Rolling ci-red issues: after a workflow run, one Linear issue per failing job (created, or
  * commented on when already open), and a comment once it recovers. Issues are never closed here.
- * Jobs no runner acquired aren't failures and file nothing; the job summary names them.
+ * Jobs no runner acquired aren't failures and file nothing; the job summary names them. In a
+ * workflow nothing re-runs, `--no-runner-is-red` files them like any other red job.
  *
- *   bun tooling/ci/ciRed.ts --workflow <name> [--ignore <job>]… [--dry-run] [--fake <fixture.json>]
+ *   bun tooling/ci/ciRed.ts --workflow <name> [--ignore <job>]… [--no-runner-is-red] [--dry-run]
+ *     [--fake <fixture.json>]
  *
  * The run comes from GitHub Actions' env (GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_TOKEN…); Linear's
  * from LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET, and without them it warns and passes.
@@ -22,7 +24,7 @@ import {
   linearClient,
   requestToken,
 } from "./linear.ts";
-import { type Action, type Check, NO_RUNNER, plan, type Run } from "./plan.ts";
+import { type Action, type Check, NO_RUNNER, noRunnerIsRed, plan, type Run } from "./plan.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -30,6 +32,8 @@ export interface Options {
   readonly workflow: string;
   readonly ignore: ReadonlySet<string>;
   readonly dryRun: boolean;
+  /** Report a job no runner acquired as red: for a workflow ci-rerun.yml doesn't re-run. */
+  readonly noRunnerIsRed?: boolean;
   /** Checks to report instead of the run's jobs: `--probe` fakes them. */
   readonly checks?: ReadonlyArray<Check>;
 }
@@ -93,7 +97,8 @@ const report = (checks: ReadonlyArray<Check>) => {
 
 /** Files, comments or (dry run) prints what this run calls for; the exit code. */
 export const ciRed = async (options: Options, env: Env, fetch: Fetch): Promise<number> => {
-  const checks = options.checks ?? (await checksOf(gitHubRunOf(env), options.ignore, fetch));
+  const found = options.checks ?? (await checksOf(gitHubRunOf(env), options.ignore, fetch));
+  const checks = options.noRunnerIsRed ? noRunnerIsRed(found) : found;
 
   report(checks);
 
@@ -148,6 +153,7 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     options: {
       workflow: { type: "string" },
       ignore: { type: "string", multiple: true },
+      "no-runner-is-red": { type: "boolean" },
       "dry-run": { type: "boolean" },
       fake: { type: "string" },
       probe: { type: "string" },
@@ -158,7 +164,7 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
 
   if (!workflow) {
     console.error(
-      "usage: bun tooling/ci/ciRed.ts --workflow <name> [--ignore <job>]… [--dry-run] [--fake <file>] [--probe <job>]"
+      "usage: bun tooling/ci/ciRed.ts --workflow <name> [--ignore <job>]… [--no-runner-is-red] [--dry-run] [--fake <file>] [--probe <job>]"
     );
 
     return 2;
@@ -172,6 +178,7 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     workflow,
     ignore: new Set(values.ignore ?? []),
     dryRun: values["dry-run"] ?? false,
+    noRunnerIsRed: values["no-runner-is-red"] ?? false,
   };
 
   return values.probe ? probe(options, values.probe, fetch) : ciRed(options, process.env, fetch);

@@ -2,7 +2,7 @@
  * Computer use (ENG-846), loaded on first use: the first `computerUse.*` RPC, preview call, or
  * Agent Session asking for `polaris_desktop`. Until then the Daemon holds only these facades.
  */
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Scope } from "effect";
 import { ComputerUseHostRpcs } from "../computerUse/group.ts";
 import type { AskForApp } from "../computerUse/control.ts";
 import { PreviewRpcs } from "../computerUse/preview/group.ts";
@@ -57,13 +57,22 @@ export const lazyComputerUse = Layer.fromBuild((memoMap, scope) =>
 
     const targets = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
-        const { PreviewTargets } = yield* Effect.promise(
-          () => import("../computerUse/preview/targets.ts")
+        const [{ PreviewTargets }, { forgetEnded }] = yield* Effect.promise(() =>
+          Promise.all([
+            import("../computerUse/preview/targets.ts"),
+            import("../computerUse/preview/ended.ts"),
+          ])
         );
 
         const built = yield* Layer.buildWithMemoMap(PreviewTargets.layerDaemon, memoMap, attempt);
 
-        return Context.get(built, PreviewTargets);
+        const kept = Context.get(built, PreviewTargets);
+        yield* forgetEnded(kept).pipe(
+          Effect.provideService(EventStore, store),
+          Effect.provideService(Scope.Scope, attempt)
+        );
+
+        return kept;
       })
     );
 
@@ -151,13 +160,21 @@ export const lazyPreviewHandlers = Layer.fromBuild((memoMap, scope) =>
 
     const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
-        const { PreviewRpcsLive, PreviewTargets } = yield* Effect.promise(
+        const { PreviewReadiness, PreviewRpcsLive, PreviewTargets } = yield* Effect.promise(
           () => import("../computerUse/preview/index.ts")
         );
 
-        return yield* Layer.buildWithMemoMap(PreviewRpcsLive, memoMap, attempt).pipe(
-          Effect.provide(Context.add(context, PreviewTargets, yield* loads.targets))
+        const readiness = PreviewReadiness.layerFrom(
+          Effect.map(loads.services, ({ live, context: loaded }) =>
+            Context.get(loaded, live.ComputerUseHost)
+          )
         );
+
+        return yield* Layer.buildWithMemoMap(
+          Layer.provide(PreviewRpcsLive, readiness),
+          memoMap,
+          attempt
+        ).pipe(Effect.provide(Context.add(context, PreviewTargets, yield* loads.targets)));
       })
     );
 

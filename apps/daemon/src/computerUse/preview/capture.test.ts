@@ -1,10 +1,19 @@
 /** The live preview's capture processes, with scripted tools standing in for the helper app's. */
 import { expect, test } from "bun:test";
-import { AppId, AppRef, AppWindow, SessionId } from "@polaris/protocol";
-import { Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
+import {
+  AppId,
+  AppRef,
+  AppWindow,
+  ComputerUseSetup,
+  ComputerUseState,
+  ComputerUseStatus,
+  SessionId,
+} from "@polaris/protocol";
+import { Deferred, Effect, Fiber, Layer, Option, Stream, SubscriptionRef } from "effect";
 import { captureLayer, EXIT_NOT_READY, windowNumber } from "./capture.ts";
 import { fakeHelper, frameRecord, idleRecord, textRecord } from "./capture.testing.ts";
 import { PreviewEvent, PreviewSource } from "./source.ts";
+import { PreviewReadiness } from "./readiness.ts";
 import { PreviewTargets } from "./targets.ts";
 import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
@@ -32,15 +41,55 @@ const until = (what: string, done: () => boolean) =>
     arrived();
   });
 
+const statusOf = (state: ComputerUseState) =>
+  ComputerUseStatus.make({ state, checkedAt: "2026-11-06T21:20:00.000Z" });
+
+const READY = ComputerUseState.cases.Ready.make({});
+
+const OFF = ComputerUseState.cases.Off.make({});
+
+const NEEDS_SETUP = ComputerUseState.cases.NeedsSetup.make({
+  setup: ComputerUseSetup.cases.MacPermissions.make({
+    accessibility: true,
+    screenRecording: false,
+  }),
+});
+
+/** A Host whose checks find `found`, which a test changes as the user would. */
+const fakeHost = (found: ComputerUseState) => {
+  const status = Effect.runSync(SubscriptionRef.make(statusOf(found)));
+  const host = { found, checks: 0 };
+
+  const ensure = Effect.gen(function* () {
+    host.checks += 1;
+    const next = statusOf(host.found);
+    yield* SubscriptionRef.set(status, next);
+
+    return next;
+  });
+
+  const service = {
+    current: SubscriptionRef.get(status),
+    ensure,
+    changes: SubscriptionRef.changes(status),
+  };
+
+  return Object.assign(host, {
+    ensure,
+    layer: PreviewReadiness.layerFrom(Effect.succeed(service)),
+  });
+};
+
 /** Runs with a fresh helper, the capture layer over it (short retries) and empty targets. */
 const run = <A>(
-  body: (helper: Helper) => Effect.Effect<A, never, PreviewSource | PreviewTargets>
+  body: (helper: Helper) => Effect.Effect<A, never, PreviewSource | PreviewTargets>,
+  host = fakeHost(READY)
 ) => {
   const helper = fakeHelper();
 
   const layer = captureLayer({ retryNotReady: "30 millis", retryStopped: "30 millis" }).pipe(
     Layer.provideMerge(PreviewTargets.layer),
-    Layer.provide(helper.layer)
+    Layer.provide(Layer.merge(helper.layer, host.layer))
   );
 
   return Effect.runPromise(Effect.scoped(body(helper).pipe(Effect.provide(layer))));
@@ -272,6 +321,56 @@ test("without the Screen Recording grant the watcher is told, and the tool is tr
       expect(helper.running()).toBe(0);
     })
   ));
+
+test.each([
+  ["computer use is off", OFF],
+  ["the Host needs setup", NEEDS_SETUP],
+])("while %s the watcher is told so and no tool runs, until a check finds it ready", (_, found) => {
+  const host = fakeHost(found);
+
+  return run(
+    (helper) =>
+      Effect.gen(function* () {
+        const source = yield* PreviewSource;
+        yield* act(7);
+        const watcher = yield* watching();
+        yield* until("the Host to be checked again", () => host.checks > 1);
+        expect(new Set(bytesSeen(watcher.seen))).toEqual(new Set(["not-ready"]));
+        expect(yield* source.latest({ sessionId: session, edge: 640 })).toEqual(Option.none());
+        expect(helper.tools).toHaveLength(0);
+
+        host.found = READY;
+        yield* until("the tool", () => helper.tools.length > 0);
+        helper.tools[0]!.emit(frame(7, 1));
+        yield* until("a frame", () => bytesSeen(watcher.seen).at(-1) === 1);
+        yield* watcher.stop;
+      }),
+    host
+  );
+});
+
+test("turning computer use off stops a running capture, and the watcher is told", () => {
+  const host = fakeHost(READY);
+
+  return run(
+    (helper) =>
+      Effect.gen(function* () {
+        yield* act(7);
+        const watcher = yield* watching();
+        yield* until("the tool", () => helper.running() === 1);
+
+        host.found = OFF;
+        yield* host.ensure;
+        yield* until("the tool to be killed", () => helper.running() === 0);
+        yield* until("the idle", () => watcher.seen.length > 0);
+
+        expect(bytesSeen(watcher.seen)[0]).toBe("not-ready");
+        expect(helper.tools).toHaveLength(1);
+        yield* watcher.stop;
+      }),
+    host
+  );
+});
 
 test("the tool's own idle reasons reach the watcher", () =>
   run((helper) =>

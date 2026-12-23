@@ -118,7 +118,7 @@ Every preview image is a JPEG that travels as a blob (binary side-chunks), never
 
 | RPC | Payload | Answers |
 |---|---|---|
-| `computerUse.preview.watch` (stream, capability `computer-use.preview`) | `{ sessionId, maxEdgePx, link }` | `PreviewItem`s: `Frame { frame }`, or `Idle { reason }` with `no-window`, `screen-locked` or `not-ready`. |
+| `computerUse.preview.watch` (stream, capability `computer-use.preview`) | `{ sessionId, maxEdgePx, link }` | `PreviewItem`s: `Frame { frame }`, or `Idle { reason }` with `no-window`, `screen-locked` or `not-ready` (the Host's status isn't Ready). |
 | `computerUse.preview.latest` | `{ sessionId, maxEdgePx }` | The session's latest screenshot, or null. |
 
 - **Subscribe and unsubscribe.** Opening `preview.watch` subscribes; ending the stream unsubscribes. The Host captures only while at least one Client watches.
