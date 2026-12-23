@@ -20,6 +20,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Option, Predicate, Schema } from "effect";
+import type { ForkableSession } from "./forkSource.ts";
 
 /** How this phone reaches a Host (DESIGN.md, Mobile App: Hosts). */
 export type Route = "relay" | "network";
@@ -40,6 +41,8 @@ export interface SheetHost {
   readonly homeDir: string | null;
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly sessions: ReadonlyArray<SessionUse>;
+  /** Its sessions for "Fork a turn"; null where this phone can't fork (no `session.fork`). */
+  readonly forkable: ReadonlyArray<ForkableSession> | null;
   readonly capabilities: ReadonlyArray<Capability>;
 }
 

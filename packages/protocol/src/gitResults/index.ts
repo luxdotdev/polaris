@@ -17,6 +17,8 @@ import {
 } from "./output.ts";
 import { type GitStep, gitFlow, type Link } from "./steps.ts";
 
+export { shellScript } from "./steps.ts";
+
 export type GitResult =
   | { readonly kind: "committed"; readonly sha: string }
   /** `remote`: null for origin, or when the command didn't name one. */

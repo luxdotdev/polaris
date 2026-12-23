@@ -164,6 +164,8 @@ export const sendControl = (input: {
   /** Attachments are still on their way, or there is nowhere to start yet. */
   readonly holding: boolean;
   readonly staged?: boolean;
+  /** Send needs no text: a fork may start without a prompt. */
+  readonly sendsEmpty?: boolean;
   /** The Host is away: Stop can't reach it. */
   readonly away: boolean;
 }) => {
@@ -172,7 +174,7 @@ export const sendControl = (input: {
   const view = composerViewOf({
     mode: input.mode.kind,
     working: input.working,
-    text: input.text.trim() === "" ? "empty" : "filled",
+    text: input.text.trim() === "" && input.sendsEmpty !== true ? "empty" : "filled",
     attaching: input.holding,
     canSend: notice === null,
     away: input.away,

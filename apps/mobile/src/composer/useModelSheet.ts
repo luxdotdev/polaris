@@ -33,7 +33,12 @@ import {
   setModelCommand,
   setPermissionCommand,
 } from "./modelSheet.ts";
-import { modelsFor, rememberModels, rememberSteersAttachments } from "./modelNames.ts";
+import {
+  modelsFor,
+  rememberModels,
+  rememberSteersAttachments,
+  rememberStopsSubagents,
+} from "./modelNames.ts";
 import {
   changeKey,
   listingOf,
@@ -116,6 +121,7 @@ const useModels = (connection: HostConnection | null, ask: ModelsAsk) => {
       .then((reply) => {
         rememberModels(hostId, harness, reply.models);
         rememberSteersAttachments(hostId, harness, reply.steersAttachments);
+        rememberStopsSubagents(hostId, harness, reply.stopsSubagents === true);
 
         if (live)
           setAnswer({

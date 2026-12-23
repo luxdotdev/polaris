@@ -189,16 +189,19 @@ export const exposureLayer = (options: ExposureOptions = {}) =>
             const first = yield* snapshotOf(key, scanned);
             const envFiles = yield* Queue.sliding<void>(1);
 
+            // Either watch names only the root when a change was dropped (ENG-1748).
+            const mayAffect = (path: string) => path === root || affectsScan(path);
+
             // Env files are often gitignored, so the tree watch may not see them; watch the root's.
             const close = subscribeDirectoryChanges(root, (path) => {
-              if (affectsScan(path)) Queue.offerUnsafe(envFiles, undefined);
+              if (mayAffect(path)) Queue.offerUnsafe(envFiles, undefined);
             });
 
             yield* Effect.addFinalizer(() => Effect.sync(close));
 
             const tree = search.watch(root).pipe(
               Stream.mapError(unavailable),
-              Stream.filter((batch) => batch.some((change) => affectsScan(change.path))),
+              Stream.filter((batch) => batch.some((change) => mayAffect(change.path))),
               Stream.as(undefined)
             );
 

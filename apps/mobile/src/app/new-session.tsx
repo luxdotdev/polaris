@@ -1,8 +1,9 @@
 /** A new agent session (MX-AO); once it starts, its thread takes the screen's place. */
 import { useLocalSearchParams } from "expo-router";
+import { Alert } from "react-native";
 import { routeOfFocus } from "../navigation/href.ts";
 import { useScreenMoves } from "../navigation/navigation.ts";
-import { NewSessionScreen, useSheetData } from "../newSession/index.ts";
+import { NewSessionScreen, unsentNotice, useSheetData } from "../newSession/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
 
 const NewSession = () => {
@@ -24,6 +25,7 @@ const NewSession = () => {
       onStarted={(startedOn, sessionId) =>
         screen.replace({ screen: "thread", hostId: startedOn, sessionId, rise: true })
       }
+      onUnsent={(unsent) => Alert.alert("Couldn't send the prompt", unsentNotice(unsent))}
       onBack={screen.back}
     />
   );

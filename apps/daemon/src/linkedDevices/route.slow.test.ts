@@ -5,7 +5,7 @@
  * a watcher sees each device's session open and close; and after the relay restarts the
  * Daemon declares its peers again.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { connectRpcWith, socketTransport } from "@polaris/client";
 import {
@@ -24,6 +24,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { fromBase64Url } from "@polaris/protocol/relay";
+import { mlKem768 } from "@polaris/protocol/relay/kem";
 import {
   Context,
   Deferred,
@@ -502,6 +503,38 @@ test("unknown keys, someone else's key and a used or wrong link are refused", as
 
         const names = (yield* desktop["devices.list"]()).map((d) => d.name);
         expect(names).toEqual(["Phone", "Stranger", "Late"]);
+      })
+    )
+  );
+}, 60_000);
+
+test("an init with a valid proof but a bad ML-KEM key leaves the link usable (ENG-1256)", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const desktop = yield* daemon(scope);
+        yield* desktop["relayRoute.enable"]({ url: relay.url });
+        yield* waitConnected(desktop);
+        const phone = yield* Effect.promise(makeDevice);
+        const { linkString } = yield* desktop["devices.link"]();
+        const { keygen } = mlKem768;
+
+        // Every coefficient over the modulus: FIPS 203's input check refuses this key.
+        const bad = spyOn(mlKem768, "keygen").mockImplementation((seed) => ({
+          ...keygen(seed),
+          encapsulationKey: new Uint8Array(1184).fill(0xff),
+        }));
+
+        const refused = yield* Effect.promise(() =>
+          link(linkString, phone, "Phone", { tries: 2 })
+        ).pipe(Effect.ensuring(Effect.sync(() => bad.mockRestore())));
+
+        expect(refused.linked).toBe(false);
+
+        const retried = yield* Effect.promise(() => link(linkString, phone, "Phone", { tries: 2 }));
+
+        expect(retried.linked).toBe(true);
       })
     )
   );

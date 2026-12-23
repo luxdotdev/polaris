@@ -2,7 +2,7 @@ import { Cause, Effect, Inspectable, Result } from "effect";
 import type { SessionId, TurnId } from "@polaris/protocol";
 import { HarnessError, type TurnInput, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import { workingTurn } from "../store/model.ts";
-import { logRedactedError } from "../secrets/liveRedaction.ts";
+import { liveRedaction, logRedactedError } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime, LiveHarness } from "./runtime.ts";
 import { subagentTurnRefusal } from "./sessionGrantPolicy.ts";
 import type { TurnToRun } from "./supervisor.ts";
@@ -26,6 +26,7 @@ export const deliveryOwner = (
     (definitive || entry?.session.restartServer?.()?.owner === owner);
 };
 
+/** Ends an undelivered Turn. A Harness's refusal may quote what was typed, so it is redacted. */
 export const failDelivery = Effect.fnUntraced(function* (
   rt: EngineRuntime["Service"],
   target: Target,
@@ -36,7 +37,7 @@ export const failDelivery = Effect.fnUntraced(function* (
   const at = yield* rt.now;
   yield* rt.signalWith(target.sessionId, () => ({
     type: "session.fail",
-    message,
+    message: liveRedaction()?.text(message) ?? message,
     at,
     delivery: { turnId: target.turnId, currentOwner: current(), uncertain },
   }));

@@ -1,4 +1,5 @@
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { connect } from "node:net";
 import { Effect } from "effect";
 import type { Session } from "electron";
@@ -37,7 +38,6 @@ interface PartitionSnap {
   readonly hostKey: HostKey | null;
   readonly currentLoginOk: boolean;
   readonly retiredLoginLeaked: boolean;
-  readonly staleNameResurrected: boolean;
   /** The partition's certificate rule passes a name its own proxy rules don't send to the Host. */
   readonly certOffRoute: boolean;
 }
@@ -46,6 +46,8 @@ interface Snap {
   readonly partitions: Readonly<Record<SessionKey, PartitionSnap>>;
   readonly forgottenNamesLeaked: boolean;
   readonly unusedRetiredStillOpen: boolean;
+  /** Hosts whose proxy rule differs from the answer to their latest request. */
+  readonly namesOffAnswer: ReadonlyArray<RemoteHost>;
 }
 
 interface Gate {
@@ -65,13 +67,29 @@ interface RetiredProxy {
   closedChecked: boolean;
 }
 
+interface Answer {
+  readonly ask: number;
+  readonly names: ReadonlyArray<string>;
+}
+
+/** The setup a `names` request is made for, carried to it by async context. */
+interface Asking {
+  readonly session: SessionKey;
+  readonly epoch: number;
+}
+
 interface HostAddressState {
   readonly sessions: Readonly<Record<SessionKey, Session>>;
   readonly hostNamesConfig: Record<RemoteHost, ReadonlyArray<string>>;
-  readonly configuredNamesOf: Record<RemoteHost, ReadonlyArray<string>>;
+  /** By request order, independent of the product: each Host's latest answered names. */
+  readonly answered: Record<RemoteHost, Answer>;
+  /** The Host each partition was last asked for, and how often that changed. */
+  readonly requested: Record<SessionKey, { host: HostKey | null; epoch: number }>;
+  nextAsk: number;
   readonly lastApplied: Record<SessionKey, string | null>;
   readonly appliedRoute: Record<SessionKey, PartitionRoute | null>;
-  readonly hostChecks: Record<HostKey, ((hostname: string) => boolean) | null>;
+  /** Each Host's proxy rule, as its proxy was started with it. */
+  readonly proxyRules: Partial<Record<HostKey, (hostname: string) => boolean>>;
   /** Each partition's certificate rule and its Host, as last applied; null once retired. */
   readonly partitionChecks: Record<
     SessionKey,
@@ -119,7 +137,6 @@ const recordRemoteProxy = async (
   hk: HostKey,
   route: Extract<PartitionRoute, { readonly kind: "remote" }>
 ) => {
-  if (hk === "h1" || hk === "h2") state.configuredNamesOf[hk] = [...route.names];
   const existing = state.activeProxyOf[hk];
 
   if (existing !== null && existing.port === route.proxyPort) return;
@@ -130,6 +147,17 @@ const recordRemoteProxy = async (
 
   state.activeProxyOf[hk] = info;
   state.knownProxies.push(info);
+};
+
+const asking = new AsyncLocalStorage<Asking>();
+
+/** A change of Host supersedes the partition's setup in flight. */
+const request = (state: HostAddressState, session: SessionKey, host: HostKey | null) => {
+  const last = state.requested[session];
+
+  if (last.host !== host) state.requested[session] = { host, epoch: last.epoch + 1 };
+
+  return { session, epoch: state.requested[session].epoch };
 };
 
 const createApp = (): HostAddressApp => {
@@ -143,10 +171,12 @@ const createApp = (): HostAddressApp => {
   const state: HostAddressState = {
     sessions,
     hostNamesConfig: { h1: ["alpha.test"], h2: ["beta.test"] },
-    configuredNamesOf: { h1: [], h2: [] },
+    answered: { h1: { ask: 0, names: [] }, h2: { ask: 0, names: [] } },
+    requested: { p1: { host: null, epoch: 0 }, p2: { host: null, epoch: 0 } },
+    nextAsk: 0,
     lastApplied: { p1: null, p2: null },
     appliedRoute: { p1: null, p2: null },
-    hostChecks: { h1: null, h2: null, local: null },
+    proxyRules: {},
     partitionChecks: { p1: null, p2: null },
     activeHostOf: { p1: null, p2: null },
     activeCallOf: { p1: 0, p2: 0 },
@@ -163,11 +193,25 @@ const createApp = (): HostAddressApp => {
 
   const proxies = recordedProxies();
 
+  // `open(hostKey)` is read just before its proxy starts, in the same call.
+  let opening: HostKey = "local";
+
   const ha = createHostAddresses<never>({
-    startProxy: proxies.startProxy,
+    startProxy: (options) => {
+      state.proxyRules[opening] = options.isHostAddress;
+
+      return proxies.startProxy(options);
+    },
     isLocal: (hostKey) => hostKey === "local",
-    open: () => () => Effect.fail(502),
+    open: (hostKey) => {
+      // SAFETY: the harness only configures the Hosts in HOSTS.
+      opening = hostKey as HostKey;
+
+      return () => Effect.fail(502);
+    },
     names: async (hostKey) => {
+      const by = asking.getStore();
+      const ask = ++state.nextAsk;
       const snap = hostKey === "h1" || hostKey === "h2" ? [...state.hostNamesConfig[hostKey]] : [];
 
       if (state.holdNextNames && state.namesGate === null) {
@@ -178,6 +222,15 @@ const createApp = (): HostAddressApp => {
         state.namesEntered?.resolve();
         await gate.promise;
       }
+
+      // A setup whose partition moved to another Host, or whose Host is gone, changes nothing.
+      if (
+        (hostKey === "h1" || hostKey === "h2") &&
+        by !== undefined &&
+        state.requested[by.session].epoch === by.epoch &&
+        ask > state.answered[hostKey].ask
+      )
+        state.answered[hostKey] = { ask, names: snap };
 
       return snap;
     },
@@ -194,7 +247,6 @@ const createApp = (): HostAddressApp => {
       state.partitionChecks[sk] = { hostKey: hk, check: isHost };
 
       if (hk === null) return;
-      state.hostChecks[hk] = isHost;
 
       if (route.kind === "remote") await recordRemoteProxy(state, hk, route);
     },
@@ -237,6 +289,12 @@ const runForget = async (app: HostAddressApp, hostKey: HostKey): Promise<Reply> 
   }
 
   app.forgottenHosts.add(hostKey);
+
+  for (const sk of SESSIONS) if (app.requested[sk].host === hostKey) request(app, sk, null);
+
+  // Answers to requests made before the Host was removed count for nothing.
+  if (hostKey !== "local") app.answered[hostKey] = { ask: ++app.nextAsk, names: [] };
+
   await app.ha.forget(hostKey);
 
   return { op: "forget", ok: true };
@@ -258,7 +316,9 @@ const runConfigure = async (
   app.configuredCalls.delete(sessionKey);
 
   try {
-    await app.ha.configureBrowserSession(hostKey, app.sessions[sessionKey]);
+    await asking.run(request(app, sessionKey, hostKey), () =>
+      app.ha.configureBrowserSession(hostKey, app.sessions[sessionKey])
+    );
 
     if (app.configuredCalls.has(sessionKey)) {
       for (const retired of retiredBefore) retired.users.delete(sessionKey);
@@ -299,15 +359,21 @@ const runInterleavedRound = async (
   app.namesEntered = null;
 
   const others: Array<{ readonly index: number; readonly promise: Promise<Reply> }> = [];
+  const held = actions[cfgIdx]!;
 
   for (let i = 0; i < actions.length; i++) {
     if (i === cfgIdx) continue;
     const act = actions[i]!;
-
-    const promise =
-      act.op === "setNames" ? Promise.resolve(await runOne(app, act)) : runOne(app, act);
+    const promise = runOne(app, act);
 
     others.push({ index: i, promise });
+
+    // The other partition's setup overtakes the held one; a forget or the same one can't.
+    const overtakes =
+      act.op === "setNames" ||
+      (act.op === "configure" && held.op === "configure" && act.session !== held.session);
+
+    if (overtakes) await promise;
   }
 
   await Promise.resolve();
@@ -345,18 +411,13 @@ const hasRetiredLoginLeak = (
     );
   });
 
-const hasStaleHostName = (app: HostAddressApp, hk: HostKey | null): boolean => {
-  if (hk !== "h1" && hk !== "h2") return false;
-  const check = app.hostChecks[hk];
+const namesOffAnswer = (app: HostAddressApp): ReadonlyArray<RemoteHost> =>
+  REMOTE_HOSTS.filter((hk) => {
+    const rule = app.proxyRules[hk];
+    const expected = new Set(app.answered[hk].names);
 
-  if (check === null) return false;
-  const expectedConfigured = new Set(app.configuredNamesOf[hk]);
-  const expectedLive = new Set(app.hostNamesConfig[hk]);
-
-  return NAMES.some(
-    (name) => !expectedConfigured.has(name) && !expectedLive.has(name) && check(name)
-  );
-};
+    return rule !== undefined && NAMES.some((name) => rule(name) !== expected.has(name));
+  });
 
 const hasCertOffRoute = (app: HostAddressApp, sk: SessionKey): boolean => {
   const applied = app.partitionChecks[sk];
@@ -388,7 +449,6 @@ const observePartition = (app: HostAddressApp, sk: SessionKey): PartitionSnap =>
     hostKey: hk,
     currentLoginOk,
     retiredLoginLeaked: hasRetiredLoginLeak(app, session, currentProxy),
-    staleNameResurrected: hasStaleHostName(app, hk),
     certOffRoute: hasCertOffRoute(app, sk),
   };
 };
@@ -440,6 +500,7 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
       },
       forgottenNamesLeaked,
       unusedRetiredStillOpen: hasUnusedRetiredOpen(app),
+      namesOffAnswer: namesOffAnswer(app),
     };
   },
   close: async (app) => {
@@ -460,12 +521,6 @@ const checkPartition = (sk: SessionKey, p: PartitionSnap) => {
     !p.certOffRoute,
     "partition-cert-matches-route",
     `${sk} passes a certificate for a name its proxy rules send straight to the network`
-  );
-
-  assert(
-    !p.staleNameResurrected,
-    "partition-names-match-latest",
-    `${sk} kept stale hostNames after update`
   );
 
   if (p.hostKey === "local") {
@@ -515,6 +570,11 @@ export default test<Act, undefined, { ha: typeof hostAddressHost }>({
 
     for (const sk of SESSIONS) checkPartition(sk, snap.partitions[sk]);
 
+    assert(
+      snap.namesOffAnswer.length === 0,
+      "host-names-match-latest-request",
+      `${snap.namesOffAnswer.join(", ")} kept names its latest request didn't answer`
+    );
     assert(
       !snap.forgottenNamesLeaked,
       "forgotten-host-clears-names",

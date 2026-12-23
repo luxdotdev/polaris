@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   AnswerAction,
   AttemptId,
@@ -30,7 +28,6 @@ import {
   C,
   CID,
   G,
-  HOST,
   LEAD,
   ctx,
   draft,
@@ -61,6 +58,7 @@ import {
 import { taskData } from "../constellation/data.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { traceBatch, type TraceBatch, writeTrace } from "./constellationTrace.testing.ts";
 
 interface Step {
   command: ConstellationCommand;
@@ -516,13 +514,13 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
 
   const ref = emptyReference();
   let record: ConstellationRecord | undefined;
-  const batches: Array<{ hostId: string; events: ReadonlyArray<DomainEvent> }> = [];
+  const batches: Array<TraceBatch> = [];
 
   const commit = (decision: ReturnType<typeof decideConstellation>) => {
     expect(decision.rejection).toBeNull();
     const next = foldDecision(record, decision.events);
     foldReference(ref, decision.events);
-    batches.push({ hostId: HOST, events: decision.events });
+    batches.push(traceBatch(decision.events));
 
     return next;
   };
@@ -574,7 +572,8 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
       record = foldDecision(record, decision.events);
       foldReference(ref, decision.events);
 
-      if (decision.events.length > 0) batches.push({ hostId: HOST, events: decision.events });
+      if (decision.events.length > 0)
+        batches.push(traceBatch(decision.events, true, input.context.offlineSessionIds));
     }
 
     expect(observeFold(record)).toEqual(observeReference(ref));
@@ -587,13 +586,7 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
     expect(new Set(sessions).size).toBe(sessions.length);
   }
 
-  if (process.env.POLARIS_TRACE_DIR !== undefined) {
-    mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
-    writeFileSync(
-      join(process.env.POLARIS_TRACE_DIR, `constellation-${traceIndex++}.json`),
-      JSON.stringify({ version: 1, ownerHostId: HOST, batches })
-    );
-  }
+  writeTrace(`constellation-${traceIndex++}`, batches);
 
   return outcomes;
 };

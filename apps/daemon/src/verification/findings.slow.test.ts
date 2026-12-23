@@ -8,6 +8,7 @@ import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { toQuint, toUnits } from "../../../../packages/spec/scripts/replay.ts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type DaemonClient, openHostFeed } from "@polaris/client";
 import {
@@ -24,6 +25,9 @@ import {
   type SubscribeHost,
   TurnId,
   TurnItem,
+  ConstellationCommand,
+  PlanOperation,
+  ReviewAction,
 } from "@polaris/protocol";
 import {
   Cause,
@@ -38,6 +42,19 @@ import {
   Stream,
 } from "effect";
 import { Engine } from "../engine/Engine.ts";
+import { decideConstellation } from "../engine/constellation.ts";
+import type { ConstellationContext } from "../engine/constellation.inputs.ts";
+import {
+  A,
+  CID,
+  LEAD,
+  WS,
+  ctx,
+  draft,
+  foldDecision,
+  task,
+} from "../engine/constellation.testing.ts";
+import { traceBatch, traceJson } from "./constellationTrace.testing.ts";
 import { confirms } from "../engine/Engine.interrupt.testing.ts";
 import {
   cid,
@@ -588,8 +605,65 @@ test("trace replay handles late Harness items after a confirmed Stop (ENG-1266)"
   }
 }, 120_000);
 
-// Finding 8 (open, ENG-1320): Constellation trace replay rejects AttemptSettled without batch.context.
-// See packages/spec/README.md ("Findings", item 8).
-test.todo("Constellation trace capture retains batch.context for AttemptSettled replay (ENG-1320)", () => {
-  throw new Error("Constellation trace-context replay test is not implemented (ENG-1320)");
-});
+// Finding 8 (ENG-1320): an exported settlement carries the context it was decided under.
+test("a settlement in an exported Constellation trace replays with its context (ENG-1320)", async () => {
+  const planned = decideConstellation(
+    undefined,
+    ConstellationCommand.cases.Plan.make({
+      constellationId: CID,
+      start: { name: "finding8", workspaceId: WS, leadSessionId: LEAD },
+      operations: [PlanOperation.cases.Add.make({ task: task(A) })],
+    }),
+    ctx()
+  );
+
+  let record = foldDecision(undefined, planned.events);
+  const batches = [traceBatch(planned.events)];
+
+  const commit = (command: ConstellationCommand, context: ConstellationContext) => {
+    const decision = decideConstellation(record, command, context);
+    expect(decision.rejection).toBeNull();
+    record = foldDecision(record, decision.events);
+    batches.push(traceBatch(decision.events, true, context.offlineSessionIds));
+  };
+
+  commit(
+    ConstellationCommand.cases.Dispatch.make({ constellationId: CID }),
+    ctx({ attempts: [draft()] })
+  );
+
+  const attempt = record.graph.attempts[0]!;
+
+  commit(
+    ConstellationCommand.cases.Review.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      revision: attempt.revision,
+      action: ReviewAction.cases.Stop.make({ reason: "Host is Offline" }),
+    }),
+    ctx({ offlineSessionIds: new Set([attempt.sessionId]) })
+  );
+
+  const spec = resolve(import.meta.dir, "../../../../packages/spec");
+  const dir = mkdtempSync(join(tmpdir(), "polaris-finding8-"));
+
+  try {
+    const file = join(dir, "finding8.json");
+    writeFileSync(file, traceJson(batches));
+
+    const replay = Bun.spawn(
+      [process.execPath, join(spec, "scripts/replay-constellation.ts"), file],
+      { cwd: spec, stdout: "pipe", stderr: "pipe", timeout: 90_000 }
+    );
+
+    const [exit, stdout, stderr] = await Promise.all([
+      replay.exited,
+      new Response(replay.stdout).text(),
+      new Response(replay.stderr).text(),
+    ]);
+
+    expect(exit, stdout + stderr).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);

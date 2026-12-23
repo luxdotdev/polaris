@@ -72,6 +72,7 @@ const host: SheetHost = {
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
 };
 

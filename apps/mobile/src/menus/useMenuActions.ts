@@ -1,15 +1,17 @@
 /**
  * Runs what a long-press menu chose: navigation, a reply through the Host's connection, the
- * pasteboard, a reconnect, or the New agent session sheet. A refused reply is an alert in the Host's own words.
+ * pasteboard, a reconnect, a fork, a Subagent's Stop, or the New agent session sheet. A refusal is an alert in the Host's own words.
  */
 import { Command, SessionId } from "@polaris/protocol";
 import { Effect, Match } from "effect";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Alert } from "react-native";
-import { useNavigation } from "../navigation/navigation.ts";
+import { type Route, useNavigation } from "../navigation/navigation.ts";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { newCommandId } from "../home/model/respond.ts";
+import { stopFailure, stopSubagent } from "../thread/subagentStop.ts";
 import { NotConnected } from "../runtime/hostConnection.ts";
+import { forkTurn } from "./fork.ts";
 import { copyText } from "./LongPressMenu.tsx";
 import { failureTitle, type MenuAction, replyCommand } from "./model.ts";
 import type { DaemonClient } from "@polaris/client/rpc";
@@ -17,21 +19,31 @@ import type { DaemonClient } from "@polaris/client/rpc";
 /** "Interrupt the turn in flight first": the reason, first letter up. */
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+type HostCall = (client: DaemonClient) => Effect.Effect<unknown, { readonly message: string }>;
+
 export const useMenuActions = (): ((action: MenuAction) => void) => {
   const navigation = useNavigation();
   const hosts = useFollowedHosts();
+  // The Route in front now, for an answer that lands later; null once this screen is gone.
+  const front = useRef<Route | null>(null);
+
+  useEffect(() => {
+    front.current = navigation.top;
+
+    return () => {
+      front.current = null;
+    };
+  }, [navigation.top]);
 
   return useCallback(
     (action: MenuAction) => {
       const followed = (hostId: string) =>
         hosts.find(({ connection }) => connection.hostId === hostId);
 
-      // A refusal resolves with the Host's reason; only a dropped connection rejects.
-      const sendOver = (
-        hostId: string,
-        failure: string,
-        call: (client: DaemonClient) => Effect.Effect<unknown, { readonly message: string }>
-      ) => {
+      const refused = (failure: string, reason: string) => Alert.alert(failure, sentence(reason));
+
+      // Why it failed, or null. A refusal resolves with the Host's reason; only a dropped connection rejects.
+      const answerOver = (hostId: string, call: HostCall): Promise<string | null> => {
         const host = followed(hostId);
         const name = host?.status.host?.hostname ?? host?.connection.name ?? "The host";
 
@@ -44,12 +56,13 @@ export const useMenuActions = (): ((action: MenuAction) => void) => {
                 )
               );
 
-        void sent
-          .catch(() => `${name} isn't connected.`)
-          .then((refusal) => {
-            if (refusal !== null) Alert.alert(failure, sentence(refusal));
-          });
+        return sent.catch(() => `${name} isn't connected.`);
       };
+
+      const sendOver = (hostId: string, failure: string, call: HostCall) =>
+        void answerOver(hostId, call).then((reason) => {
+          if (reason !== null) refused(failure, reason);
+        });
 
       const dispatch = (hostId: string, failure: string, command: Command) =>
         sendOver(hostId, failure, (client) =>
@@ -68,8 +81,32 @@ export const useMenuActions = (): ((action: MenuAction) => void) => {
           "retry-host": ({ hostId }) => followed(hostId)?.connection.retryNow(),
           "new-session": ({ hostId }) =>
             navigation.push({ screen: "newSession", workspaceId: null, hostId }),
-          // Offered disabled; the native menu never hands it back.
-          fork: () => undefined,
+          fork: (from) => {
+            const over = navigation.top;
+
+            void forkTurn(
+              from,
+              (command) =>
+                answerOver(from.hostId, (client) =>
+                  client.dispatch({ commandId: newCommandId(), command })
+                ),
+              {
+                inFront: () => front.current === over,
+                open: (sessionId) =>
+                  navigation.push({ screen: "thread", hostId: from.hostId, sessionId }),
+                onRefused: (reason) => refused("Couldn't fork", reason),
+              }
+            );
+          },
+          "stop-subagent": (target) =>
+            void stopSubagent(
+              target,
+              (command) =>
+                answerOver(target.hostId, (client) =>
+                  client.dispatch({ commandId: newCommandId(), command })
+                ),
+              (reason) => refused(stopFailure(target), reason)
+            ),
           // The thread's own menu handles it.
           comment: () => undefined,
           reply: (sending) =>

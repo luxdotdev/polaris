@@ -9,9 +9,6 @@ import {
 } from "react-native";
 import { createFocusReveal, type FocusReveal } from "./revealFocus.ts";
 
-/** Time for a tapped field to take the focus after the touch ends. */
-const FOCUS_SETTLE_MS = 60;
-
 export const useRevealFocused = (overlap: number) => {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const reveal = useRef<FocusReveal | null>(null);
@@ -29,10 +26,10 @@ export const useRevealFocused = (overlap: number) => {
         field.measureLayout(content, (_x, top, _width, height) => found(top, height), missing);
       },
       scrollTo: (y) => scrollRef.current?.scrollTo({ y, animated: true }),
-      defer: (run) => {
-        const timer = setTimeout(run, FOCUS_SETTLE_MS);
+      nextFrame: (run) => {
+        const frame = requestAnimationFrame(run);
 
-        return () => clearTimeout(timer);
+        return () => cancelAnimationFrame(frame);
       },
     });
 
@@ -57,14 +54,8 @@ export const useRevealFocused = (overlap: number) => {
     reveal.current?.scrolled(event.nativeEvent.contentOffset.y);
   }, []);
 
-  // Touches bubble from a tapped field; a reply row opening adds content under the keyboard.
-  const focusMayHaveMoved = useCallback(() => reveal.current?.focusMayHaveMoved(), []);
+  // A field's focus bubbles to the body, however it came: a tap, `autoFocus` or a return key.
+  const onFocus = useCallback(() => reveal.current?.fieldFocused(), []);
 
-  return {
-    scrollRef,
-    onLayout,
-    onScroll,
-    onTouchEnd: focusMayHaveMoved,
-    onContentSizeChange: focusMayHaveMoved,
-  };
+  return { scrollRef, onLayout, onScroll, onFocus };
 };

@@ -246,12 +246,12 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
   const parsedTier = parseTier(quarantine.args);
   const modelsEnabled = !bunOnly && quarantine.mode !== "only" && includesSlow(parsedTier.tier);
 
-  const tearFiles = modelsEnabled
-    ? selectTearFiles(discoverTearFiles(process.cwd()), parsedTier.rest)
-    : [];
+  const discovered = modelsEnabled ? discoverTearFiles(process.cwd()) : [];
+  const tearFiles = selectTearFiles(discovered, parsedTier.rest);
 
+  // Against every model, not this shard's: another shard runs what this one leaves out.
   const unmatched =
-    quarantine.mode === "only" ? [] : unmatchedTearTargets(tearFiles, parsedTier.rest);
+    quarantine.mode === "only" ? [] : unmatchedTearTargets(discovered, parsedTier.rest);
 
   if (unmatched.length > 0) {
     console.error(noModelTestsMessage(unmatched, modelsEnabled));
@@ -267,7 +267,8 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
 
   let bunCode = 0;
 
-  if (!(tearFiles.length > 0 && onlyTearTargets(tiered.rest))) {
+  // `bun test` given only model files finds no tests, whether or not this shard runs any.
+  if (!(modelsEnabled && onlyTearTargets(tiered.rest))) {
     const bunResult = await runBunTest(args, quarantine.mode, stallSeconds);
     const timings = tiered.timings?.read() ?? null;
 

@@ -143,6 +143,8 @@ export interface ComposerProps {
   readonly unstarted?: boolean;
   /** False keeps Send off though there is text: a new session with nowhere to start yet. */
   readonly canSend?: boolean;
+  /** Send is on without text: a fork may start without a prompt. */
+  readonly sendsEmpty?: boolean;
   readonly autoFocus?: boolean;
   /** Folded landscape (MR-1c): rest on one line until the field has focus. */
   readonly oneLine?: boolean;
@@ -393,6 +395,7 @@ const ComposerLayout = ({
     working,
     holding: props.attaching === true || props.canSend === false,
     staged: attach?.chips.some((chip) => chip.attachment !== null) ?? false,
+    sendsEmpty: props.sendsEmpty === true,
     away: props.live === false || props.asOf != null,
   });
 

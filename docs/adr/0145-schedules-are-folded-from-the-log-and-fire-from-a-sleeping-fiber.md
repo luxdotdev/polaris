@@ -117,15 +117,24 @@ We weighed:
   Schedules alike; change, resume and run now are refused (`E-NOT-GRANTED`). An own-session
   Schedule sends Turns into one session, so within the chain too only that session changes,
   resumes or runs it; the others pause or cancel. Pausing and cancelling
-  only narrow a Schedule, so they don't need the maker's Grants or mode. A Schedule the user paused
+  only narrow a Schedule, so they don't need the maker's Grants or mode, except as the next point says. A Schedule the user paused
   is resumed or run only by the user, also when it was already paused for another reason. Change,
   resume and run now check the caller again inside their commit, so a pause made while an
-  Approval waits still holds. The pause covers that Schedule only: an agent that remembers the
-  `schedule` Grant may still cancel it and create the same one again with no Approval, which is
-  open for the owner to decide (ENG-1579). Agents may hold at most 10 Schedules that aren't done
+  Approval waits still holds. Agents may hold at most 10 Schedules that aren't done
   (active or paused) per Starter chain, a Host Setting (`schedules.agentLimit`); the user's own are
   not counted. A pair of running paired Sweeps and an Inspector are refused every Schedule action
   but pause and cancel on the Daemon socket too, not just in the MCP catalog.
+- **An agent can't replace a Schedule the user paused without asking.** Cancelling it and creating
+  the same one again, or changing another Schedule into it, would undo the pause (V-508, ENG-1579). So any agent's cancel of a Schedule the
+  user paused, and, while one stands, any create by a session that shares a Starter chain session
+  with it, and any change such a session makes to another Schedule's message, rule, zone or target, or
+  that reopens a done one, opens a Grant Approval even when the `schedule` Grant is remembered. That Approval can
+  only be allowed once. The commit reads the pause again: one made after the Approval was asked, or
+  after the remembered Grant let the call through, asks again. The rule covers every such create and change
+  rather than an equal one, because a reworded message would slip past a comparison. A create in another
+  chain asks no more than before. Neither does an edit of only the grace period or an active
+  Schedule's end, a change to the paused Schedule itself, which stays paused, or resuming or running
+  another Schedule the user didn't pause.
 - **One bad Schedule never stops the others.** The protocol bounds every input: a grace period of
   at most a year and a day, a message of 20,000 characters, an id of 256 that can't look like a
   short id (`s12`), a Worktree path of 4,096, and a Worktree base that git reads as a ref name,

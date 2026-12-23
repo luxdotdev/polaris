@@ -4,7 +4,6 @@
  * Daemon folds its log. A Snapshot resets it.
  */
 import {
-  type AgentSession,
   type ApprovalRequest,
   attentionRequests,
   type ConstellationListings,
@@ -17,30 +16,23 @@ import {
   type HostStreamItem,
   isWorkerSession,
   type Sequence,
-  type Turn,
   type Workspace,
+  withWorkspace,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { eventSessionId, foldSessionFields, type Session } from "./sessionFields.ts";
 
-/** An Agent Session as plain data: the SDK's views copy and patch it. */
-export type Session = { readonly [K in keyof AgentSession]: AgentSession[K] };
-
-export const stateFields = (
-  session: Session,
-  event: Extract<DomainEvent, { readonly _tag: "SessionStateChanged" }>
-): Partial<Session> => ({
-  state: event.state,
-  lastError: event.state === "failed" ? event.reason : session.lastError,
-  limitResetsAt: event.state === "limited" ? (event.resetsAt ?? null) : null,
-});
+export type { Session };
 
 export interface SessionEntry {
   readonly session: Session;
   readonly pendingApprovals: ReadonlyArray<ApprovalRequest>;
   /** The Lead's Navigator handles its questions; use sessionNeedsYou for badges. */
   readonly quietLead?: boolean;
-  /** The latest Turn's prompt, cut short; null before the first Turn. */
+  /** The latest user-sent Turn's prompt, cut short; null before the first. */
   readonly lastTurnPreview: string | null;
+  /** The latest Turn started on this feed, if any. */
+  readonly latestTurnId?: string;
 }
 
 export interface HostView {
@@ -91,56 +83,39 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
   return next;
 };
 
-type Fold = (state: HostState, at: string) => HostState;
+type Fold = (state: HostState) => HostState;
 
-type SessionChange = (entry: SessionEntry) => SessionEntry;
+type EntryChange = (entry: SessionEntry) => SessionEntry;
 
 const onSession =
-  (sessionId: string, change: SessionChange): Fold =>
-  (state, at) => {
+  (sessionId: string, change: EntryChange): Fold =>
+  (state) => {
     const entry = state.sessions.get(sessionId);
 
-    if (entry === undefined) return state;
-    const next = change(entry);
-
-    return {
-      ...state,
-      sessions: withEntry(state.sessions, sessionId, {
-        ...next,
-        session: { ...next.session, updatedAt: at },
-      }),
-    };
+    return entry === undefined
+      ? state
+      : { ...state, sessions: withEntry(state.sessions, sessionId, change(entry)) };
   };
 
-const patch =
-  (fields: Partial<Session>): SessionChange =>
-  (entry) => ({ ...entry, session: { ...entry.session, ...fields } });
-
 const withoutRequest =
-  (requestId: string): SessionChange =>
+  (requestId: string): EntryChange =>
   (entry) => ({
     ...entry,
     pendingApprovals: entry.pendingApprovals.filter((request) => request.id !== requestId),
   });
 
-const onTurn = (turn: Turn) =>
-  onSession(turn.sessionId, (entry) => ({
-    ...entry,
-    lastTurnPreview: turn.prompt.slice(0, 140),
-    session: { ...entry.session, turnCount: Math.max(entry.session.turnCount, turn.index + 1) },
-  }));
-
 const unchanged: Fold = (state) => state;
 
-const withWorkspace =
+const withEntryWorkspace =
   (workspace: Workspace): Fold =>
   (state) => ({ ...state, workspaces: withEntry(state.workspaces, workspace.id, workspace) });
 
+/** What an event changes beyond the session's own fields (`sessionFields.ts`). */
 const fold = (event: DomainEvent): Fold =>
   Match.value(event).pipe(
     Match.tags({
-      WorkspaceRegistered: ({ workspace }) => withWorkspace(workspace),
-      WorkspaceUpdated: ({ workspace }) => withWorkspace(workspace),
+      WorkspaceRegistered: ({ workspace }) => withEntryWorkspace(workspace),
+      WorkspaceUpdated: ({ workspace }) => withEntryWorkspace(workspace),
       // A removed Workspace takes its sessions with it (docs/adr/0086).
       WorkspaceRemoved:
         ({ workspaceId }): Fold =>
@@ -151,30 +126,35 @@ const fold = (event: DomainEvent): Fold =>
             [...state.sessions].filter(([, entry]) => entry.session.workspaceId !== workspaceId)
           ),
         }),
+      SessionGrantRemembered:
+        ({ scope, workspaceId, kind }): Fold =>
+        (state) => {
+          const workspace = state.workspaces.get(workspaceId);
+
+          return scope === "session" || workspace === undefined
+            ? state
+            : withEntryWorkspace(
+                withWorkspace(workspace, {
+                  sessionGrant: [...new Set([...workspace.sessionGrant, kind])],
+                })
+              )(state);
+        },
       SessionCreated:
-        ({ session }): Fold =>
+        ({ session, starter }): Fold =>
         (state) => ({
           ...state,
           sessions: withEntry(state.sessions, session.id, {
-            session,
+            session: Object.assign({}, session, { starter }),
             pendingApprovals: [],
             lastTurnPreview: null,
           }),
         }),
-      SessionStateChanged: (event) =>
-        onSession(event.sessionId, (entry) => ({
+      TurnStarted: ({ turn }) =>
+        onSession(turn.sessionId, (entry) => ({
           ...entry,
-          session: { ...entry.session, ...stateFields(entry.session, event) },
+          latestTurnId: turn.id,
+          lastTurnPreview: turn.trigger == null ? turn.prompt.slice(0, 140) : entry.lastTurnPreview,
         })),
-      SessionResumeAtResetChanged: ({ sessionId, resumeAtReset }) =>
-        onSession(sessionId, patch({ resumeAtReset })),
-      SessionRenamed: ({ sessionId, title }) => onSession(sessionId, patch({ title })),
-      SessionPermissionModeChanged: ({ sessionId, permissionMode }) =>
-        onSession(sessionId, patch({ permissionMode })),
-      SessionModelChanged: ({ sessionId, model, effort }) =>
-        onSession(sessionId, patch({ model, effort })),
-      TurnStarted: ({ turn }) => onTurn(turn),
-      TurnEnded: ({ turn }) => onTurn(turn),
       ApprovalRequested: ({ request }) =>
         onSession(request.sessionId, (entry) => ({
           ...entry,
@@ -187,6 +167,19 @@ const fold = (event: DomainEvent): Fold =>
     }),
     Match.orElse(() => unchanged)
   );
+
+const foldFields = (state: HostState, event: DomainEvent, at: string): HostState => {
+  const sessionId = eventSessionId(event);
+  const entry = sessionId === null ? undefined : state.sessions.get(sessionId);
+
+  if (sessionId === null || entry === undefined) return state;
+
+  const session = foldSessionFields(entry.session, event, at, {
+    latestTurnId: entry.latestTurnId,
+  });
+
+  return onSession(sessionId, (current) => ({ ...current, session }))(state);
+};
 
 /** Applies one item of the Host's feed. Replayed events (an old sequence) are ignored. */
 export const applyHostItem = (state: HostState, item: HostStreamItem): HostState =>
@@ -212,7 +205,7 @@ export const applyHostItem = (state: HostState, item: HostStreamItem): HostState
         envelope.sequence <= state.sequence
           ? state
           : {
-              ...fold(envelope.event)(state, envelope.occurredAt),
+              ...foldFields(fold(envelope.event)(state), envelope.event, envelope.occurredAt),
               sequence: envelope.sequence,
               listings: foldConstellationListings(state.listings, envelope.event),
             },

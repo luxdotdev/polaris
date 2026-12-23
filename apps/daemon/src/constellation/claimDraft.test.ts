@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
   Attempt,
@@ -22,6 +23,9 @@ import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { SessionUpdate } from "../harness/acp/protocol.ts";
 import { fxCommandReplay } from "../harness/acp/fxCommandReplay.ts";
 import { newTranslator } from "../harness/acp/translate.ts";
+import { ClaudeTranslator } from "../harness/claude/translate.ts";
+import { toTurnItem } from "../harness/codex/mapping.ts";
+import { ThreadItem } from "../harness/codex/protocol.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { weighReceipts } from "./attempts.ts";
@@ -585,4 +589,144 @@ test("a Claim receipt checks the recorded cwd for both command lookup and explic
   } finally {
     removeTempDir(dir);
   }
+});
+
+const completed = (turnId: TurnId, item: TurnItem) =>
+  DomainEvent.cases.TurnItemCompleted.make({
+    sessionId: WORKER,
+    turnId,
+    subagentId: null,
+    item,
+  });
+
+/**
+ * One Bash call as Claude Code 2.1.355 gives it to the SDK: its input streams as `sent` in small
+ * chunks, its `tool_use` comes before that block stops and says `reported`.
+ */
+const claudeRun = (id: string, sent: string, reported: string, failed = false) => {
+  const turnId = TurnId.make("t1");
+  const translator = new ClaudeTranslator(TEST_CWD);
+  translator.beginTurn(turnId);
+  const tool = { type: "tool_use", id, name: "Bash" };
+  const chunks = JSON.stringify({ command: sent, description: "probe" }).match(/.{1,7}/gs) ?? [];
+
+  const stream = <Event>(event: Event) => ({
+    type: "stream_event",
+    parent_tool_use_id: null,
+    event,
+  });
+
+  const frames = [
+    stream({ type: "message_start", message: { id: "m1" } }),
+    stream({ type: "content_block_start", index: 0, content_block: { ...tool, input: {} } }),
+    ...chunks.map((partial_json) =>
+      stream({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json },
+      })
+    ),
+    {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { id: "m1", content: [{ ...tool, input: { command: reported } }] },
+    },
+    stream({ type: "content_block_stop", index: 0 }),
+    {
+      type: "user",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: failed }],
+      },
+      tool_use_result: { stdout: "ok", stderr: "", interrupted: false },
+    },
+  ];
+
+  return frames.flatMap((raw) => {
+    // SAFETY: every frame above is in the SDK's wire shape.
+    const message = JSON.parse(JSON.stringify(raw)) as SDKMessage;
+
+    return translator
+      .onMessage(message)
+      .flatMap((event) =>
+        HarnessEvent.$is("ItemCompleted")(event) ? [completed(turnId, event.item)] : []
+      );
+  });
+};
+
+describe("a receipt names the command as the worker sent it", () => {
+  test("Claude Code reported it without its `cd` to the directory it was in", async () => {
+    const sent = `cd ${TEST_CWD} && bun run lint`;
+    const entries = [turn("t1", 0), ...claudeRun("lint", sent, "bun run lint")];
+
+    const items = await inStore(
+      (store) => Effect.forEach([sent, "bun run lint"], (command) => readReceipt(store, command)),
+      entries,
+      "claude"
+    );
+
+    expect(items).toMatchObject([
+      { id: "lint", command: "bun run lint" },
+      { id: "lint", command: "bun run lint" },
+    ]);
+  });
+
+  test.each([
+    ["another directory", `cd ${TEST_CWD} && bun run lint`, `cd /elsewhere && bun run lint`],
+    ["a call sent without a `cd`", "bun run lint", `cd ${TEST_CWD} && bun run lint`],
+    ["more than a dropped `cd`", `git add -A && bun run lint`, `git add -A && bun run lint`],
+  ])("but not one that names %s", async (_, sent, named) => {
+    const refusal = await inStore(
+      (store) => Effect.flip(lookupReceipt(store, { command: named })),
+      [turn("t1", 0), ...claudeRun("lint", sent, "bun run lint")],
+      "claude"
+    );
+
+    expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  });
+
+  test("a newer failed run sent the same way shadows an older pass", async () => {
+    const sent = `cd ${TEST_CWD} && bun run lint`;
+
+    const refusal = await inStore(
+      (store) => Effect.flip(lookupReceipt(store, { command: sent })),
+      [
+        turn("t1", 0),
+        ...claudeRun("pass", sent, "bun run lint"),
+        ...claudeRun("fail", sent, "bun run lint", true),
+      ],
+      "claude"
+    );
+
+    expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  });
+
+  test.each([
+    ["single quotes", "git status --porcelain", `/bin/zsh -lc 'git status --porcelain'`],
+    [
+      "double quotes",
+      `git log --format='%h' && echo "$HOME"`,
+      `/bin/zsh -lc "git log --format='%h' && echo \\"\\$HOME\\""`,
+    ],
+  ])("Codex wrapped it in the user's shell, in %s", async (_, sent, recorded) => {
+    const item = toTurnItem(
+      Schema.decodeUnknownSync(ThreadItem)({
+        type: "commandExecution",
+        id: "wrapped",
+        command: recorded,
+        cwd: TEST_CWD,
+        status: "completed",
+        aggregatedOutput: "",
+        exitCode: 0,
+      })
+    )!;
+
+    const found = await inStore(
+      (store) => readReceipt(store, sent),
+      [turn("t1", 0), completed(TurnId.make("t1"), item)]
+    );
+
+    expect(found).toMatchObject({ id: "wrapped", command: recorded });
+  });
 });

@@ -273,7 +273,7 @@ test("messages relay compact in both directions; the relay's own messages never 
 
   // agent_browser_eval runs in REPL mode; the relay awaits a promise it ends with, out of sight.
   agent.socket.send(
-    '{"id":8,"method":"Runtime.evaluate","params":{"expression":"const a = 1; Promise.resolve(a)","awaitPromise":true,"returnByValue":true}}'
+    '{"id":8,"method":"Runtime.evaluate","params":{"expression":"/*polaris:eval*/const a = 1; Promise.resolve(a)","awaitPromise":true,"returnByValue":true}}'
   );
   await until(() => desktop.received.length >= 3, "the agent's evaluate");
   expect(desktop.received[2]).toMatchObject({ id: 8, params: { replMode: true } });

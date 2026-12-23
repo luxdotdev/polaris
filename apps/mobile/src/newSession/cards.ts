@@ -8,6 +8,9 @@ import type { HarnessOption, LastUsed } from "./harness.ts";
 /** At most three cards, as the Desktop App (its `MAX_HARNESS_CARDS`). */
 export const MAX_HARNESS_CARDS = 3;
 
+/** The most cards side by side; one more and they go two to a row (the Desktop App's `columns`). */
+export const MAX_IN_ROW = 3;
+
 /** The column is wide enough for the cards side by side (MR-4a); narrower, compact rows (MR-4b). */
 export const GRID_MIN_WIDTH = 520;
 
