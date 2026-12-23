@@ -80,14 +80,16 @@ const accountFor = (status: RemoteAgentRouteStatus) =>
     );
   });
 
-/** Each admitted agent's id on the Account Server, by client id; empty when it can't be read. */
+/** Each admitted agent's id on the Account Server, by client id; null when it can't be read. */
 const agentIds = (account: AccountRecord | null, resource: string) =>
   Effect.gen(function* () {
-    if (account === null) return new Map<string, string>();
+    if (account === null) return null;
 
     const listed = yield* (yield* Accounts)
       .remoteAgents(account.id)
-      .pipe(Effect.orElseSucceed(() => []));
+      .pipe(Effect.orElseSucceed(() => null));
+
+    if (listed === null) return null;
 
     return new Map(
       listed.filter((a) => a.resource === resource).map((a) => [a.clientId, a.agentId])
@@ -99,8 +101,7 @@ export const viewOf = (status: RemoteAgentRouteStatus) =>
     const config = status.config;
     const account = yield* accountFor(status);
 
-    const ids =
-      config === null ? new Map<string, string>() : yield* agentIds(account, config.resource);
+    const ids = config === null ? null : yield* agentIds(account, config.resource);
 
     return {
       state: status.state,
@@ -111,6 +112,7 @@ export const viewOf = (status: RemoteAgentRouteStatus) =>
           ? null
           : { login: config.account.login, serverLabel: serverLabel(config.account.issuer) },
       accountHere: account !== null,
+      accessKnown: ids !== null,
       grant: config?.grant ?? [],
       permissionMode: config?.permissionMode ?? null,
       hostName: config?.hostName ?? null,
@@ -119,7 +121,7 @@ export const viewOf = (status: RemoteAgentRouteStatus) =>
         name: record.agent.name,
         sessions: record.sessions,
         lastUsedAt: record.lastUsedAt,
-        agentId: ids.get(record.agent.clientId) ?? null,
+        agentId: ids?.get(record.agent.clientId) ?? null,
       })),
     } satisfies RemoteAgentsView;
   });

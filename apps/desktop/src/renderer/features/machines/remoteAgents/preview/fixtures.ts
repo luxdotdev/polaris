@@ -39,6 +39,7 @@ export const OFF: RemoteAgentsView = {
   gatewayLabel: "Polaris Cloud",
   account: null,
   accountHere: false,
+  accessKnown: false,
   grant: [],
   permissionMode: null,
   hostName: null,
@@ -51,6 +52,7 @@ export const ON: RemoteAgentsView = {
   connected: true,
   account: { login: "octocat", serverLabel: "Polaris Cloud" },
   accountHere: true,
+  accessKnown: true,
   grant: ["read", "start"],
   permissionMode: "supervised",
   hostName: "studio",
@@ -72,6 +74,13 @@ export const ON: RemoteAgentsView = {
   ],
 };
 
+/** On, with the Account Server out of reach: whether its agents still have access isn't known. */
+export const UNREAD: RemoteAgentsView = {
+  ...ON,
+  accessKnown: false,
+  agents: ON.agents.map((agent) => ({ ...agent, agentId: null })),
+};
+
 export const BASE: PhaseInput = {
   online: true,
   userAccess: true,
@@ -89,6 +98,7 @@ export const STATES: ReadonlyArray<readonly [string, Partial<PhaseInput>]> = [
   ["Off, signed in", {}],
   ["Turning on", { turningOn: true }],
   ["On", { view: ON }],
+  ["On, access unknown", { view: UNREAD }],
   ["On, no agents yet", { view: { ...ON, agents: [] } }],
   ["Error", { failure: "Another of your hosts is called studio. Rename this host and try again." }],
   ["Host offline", { online: false, view: ON }],
