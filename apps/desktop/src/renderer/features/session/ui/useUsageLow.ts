@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { SessionData } from "../../../store/plain.ts";
-import { useConnectedProviders, usePlanLimits } from "../../harness/index.ts";
+import { useConnectedProviders, usePlanEvidence, usePlanLimits } from "../../harness/index.ts";
 import { sessionProviders } from "../model/sessionProvider.ts";
 import {
   dismissUsage,
@@ -72,10 +72,12 @@ export const useUsageClock = (view: Omit<View, "now">): number =>
 export const useUsageLow = (hostKey: string, session: SessionData) => {
   const connectedProviders = useConnectedProviders(hostKey, session.harness);
   const limits = usePlanLimits(hostKey);
+  const plans = usePlanEvidence(hostKey);
   const dismissed = useStore(closes, (s) => s.dismissed);
 
   const scope = {
     limits,
+    plans,
     hostKey,
     harness: session.harness,
     model: session.model,

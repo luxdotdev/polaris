@@ -99,6 +99,10 @@ const isUsageChanged = Schema.is(UsageStreamItem.cases.UsageChanged);
 
 const isPlanLimitChanged = Schema.is(UsageStreamItem.cases.PlanLimitChanged);
 
+/** The service's stream without named plans, which it sends ahead of the readings. */
+const limitsOnly = (index: UsageIndex["Service"]) =>
+  Stream.filter(index.changes(), (item) => !UsageStreamItem.guards.PlanEvidenceChanged(item));
+
 /** Responses in the index file, read beside the Daemon's own connection. */
 const rowsIn = (dbPath: string) => {
   const db = new Database(dbPath, { readonly: true });
@@ -513,7 +517,7 @@ describe("UsageIndex", () => {
 
     const snapshot = () =>
       Effect.flatMap(UsageIndex, (index) =>
-        index.changes().pipe(Stream.take(3), Stream.runCollect)
+        limitsOnly(index).pipe(Stream.take(3), Stream.runCollect)
       );
 
     const live = await run(() =>
@@ -563,7 +567,7 @@ describe("UsageIndex", () => {
       );
 
       const first = await run(() =>
-        Effect.flatMap(UsageIndex, (index) => Stream.runHead(index.changes()))
+        Effect.flatMap(UsageIndex, (index) => Stream.runHead(limitsOnly(index)))
       );
 
       expect(first).toMatchObject({ value: { limit: { source: "harness", usedPercent: 10 } } });
@@ -586,7 +590,7 @@ describe("UsageIndex", () => {
           yield* sink.report(limitWith(10, { observedAt: current }));
           const index = yield* UsageIndex;
 
-          return yield* Stream.runHead(index.changes());
+          return yield* Stream.runHead(limitsOnly(index));
         })
       );
 

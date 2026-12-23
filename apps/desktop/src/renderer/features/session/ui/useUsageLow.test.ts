@@ -23,7 +23,7 @@ const limit = (patch: Partial<Limit>): Limit => ({
 
 const NOW = Date.parse("2026-12-07T10:00:00.000Z");
 
-const claude = { hostKey: "studio", harness: "claude", model: "opus", now: NOW };
+const claude = { plans: [], hostKey: "studio", harness: "claude", model: "opus", now: NOW };
 
 /** What the composer does on each render of a view: prune, then read the notice. */
 const visit = (view: Omit<UsageLowInput, "dismissed">) => {

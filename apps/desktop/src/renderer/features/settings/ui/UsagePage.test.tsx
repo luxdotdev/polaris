@@ -362,6 +362,71 @@ describe("Read limits from CodexBar", () => {
     );
   });
 
+  interface LossyHost {
+    stored: boolean | null;
+    readonly lose: Array<() => void>;
+  }
+
+  /** A Host that stores what it is sent, whose connection loses the write's reply when told to. */
+  const lossyHost = () => {
+    const host: LossyHost = { stored: null, lose: [] };
+
+    bridge.answer("usage.codexbar", () => ({ ok: true, value: host.stored }));
+    bridge.answer("usage.setCodexbar", ({ enabled }) => {
+      host.stored = enabled;
+
+      return new Promise((resolve) =>
+        host.lose.push(() =>
+          resolve({ ok: false, error: { code: "RpcClientError", message: "socket closed" } })
+        )
+      );
+    });
+
+    return host;
+  };
+
+  const reconnected = (epoch: number): HostView => {
+    const mac = usageHost("mac", "Mac Studio", true);
+
+    return { ...mac, status: { ...mac.status, epoch } };
+  };
+
+  test("a write whose reply is lost across a reconnect ends on what the host stored", async () => {
+    const host = lossyHost();
+    const store = await mount([reconnected(1)]);
+
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    await act(async () => store.setState({ hosts: [reconnected(2)] }));
+    // Never beside the write still in flight.
+    expect(bridge.sent("usage.codexbar")).toHaveLength(1);
+
+    await act(async () => host.lose.splice(0).forEach((lose) => lose()));
+
+    expect(host.stored).toBe(false);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(bridge.sent("usage.codexbar")).toHaveLength(2);
+  });
+
+  test("a lost reply reads nothing once the page is gone; the next page reads the host", async () => {
+    const host = lossyHost();
+
+    await mount([reconnected(1)]);
+    await act(async () => {
+      fireEvent.click(codexbarSwitch() ?? document.body);
+    });
+    cleanup();
+    await act(async () => host.lose.splice(0).forEach((lose) => lose()));
+    expect(bridge.sent("usage.codexbar")).toHaveLength(1);
+
+    await mount([reconnected(2)]);
+    expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
+  });
+
   test("reads off only when the host's setting is false", async () => {
     bridge.answerOk("usage.codexbar", false);
     await mount([usageHost("mac", "Mac Studio", true)]);
