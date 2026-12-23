@@ -1294,8 +1294,12 @@ Lead-dismissed merge refusal), `leadDismissal.test.ts` (each authority rule thro
 Sweeps are the Constellation's, and never any current or former Lead's own), `leadDismissal.runningRound.test.ts`
 (a running Round's proposal, re-find and merge are not there for the Lead),
 `leadDismissal.budget.test.ts` (every book holding the record, the Lead's own included),
-`engine/leadDismissCall.test.ts` and `harness/claude/leadDismiss.test.ts` (top-level vs Harness Subagent enforcement and fail-closed Harnesses), and `mcp/tools/vulnerabilitiesFormat.test.ts` (framed notes in record readings). No model-based test compares random steps against this model yet
-(ENG-1097).
+`engine/leadDismissCall.test.ts` and `harness/claude/leadDismiss.test.ts` (top-level vs Harness Subagent enforcement and fail-closed Harnesses), and `mcp/tools/vulnerabilitiesFormat.test.ts` (framed notes in record readings). Random steps: `verification/vulnerabilities.model.slow.test.ts` runs Sweeps, imports,
+fixes, dismissals (the user's and a Lead's), reopens and merges through the real decider and fold, and compares every
+record and Sweep after each step with `vulnerabilities.reference.testing.ts`, a transcription of `apply` (ENG-1097).
+It uses three records, so a merged one can be merged away. Its second test checks the histories reach the model's
+witnesses. It leaves out what the commit decides around the decider: the binding of seats (`HandOver`, `Close`,
+`Pause`, `Resume`) and the other-Loop refusal, which the Lead's tests above cover, and paired visibility.
 
 ## Authenticated resource receipt challenges (M3.1 salvage)
 
