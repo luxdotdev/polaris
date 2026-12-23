@@ -8,7 +8,7 @@ import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { userQuestionKey } from "../../store/navigatorWatch.ts";
+import { sameLeadEnd, userQuestionKey } from "../../store/navigatorWatch.ts";
 import type { WorkerText } from "../statusPrivacy.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { withholdTransfer } from "./privateResults.ts";
@@ -168,7 +168,9 @@ export const recoveryPrefix = (record: ConstellationRecord) => {
   if (watch === null || recovery == null) return undefined;
 
   const turnIds = new Set(
-    [...recovery.turns].flatMap(([id, ended]) => (watch.pending.get(id) === ended ? [id] : []))
+    [...recovery.turns].flatMap(([id, ended]) =>
+      sameLeadEnd(ended, watch.pending.get(id)) ? [id] : []
+    )
   );
 
   const signalRevisions = new Set(
