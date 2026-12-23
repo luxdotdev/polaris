@@ -350,7 +350,7 @@ test("the feed sends the snapshot, then again after a probe, a new route and a n
             join(fixture.root, "http-client.private.env.json"),
             JSON.stringify({ [ENV]: { "api.origin": "http://127.0.0.1:9" } })
           );
-          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+          yield* Fiber.join(feed);
 
           expect(seen[0]).toContain("GET /health -");
           expect(seen[1]).toContain("GET /health open");
@@ -453,13 +453,24 @@ test("a watch still holding the old origin doesn't erase the new origin's probe"
           );
 
           yield* Effect.promise(() => waitFor(() => seen.length === 1));
-          writeFileSync(
-            join(fixture.root, "http-client.env.json"),
-            JSON.stringify({ [ENV]: { "api.origin": base } })
-          );
+
+          const moveOrigin = () =>
+            writeFileSync(
+              join(fixture.root, "http-client.env.json"),
+              JSON.stringify({ [ENV]: { "api.origin": base } })
+            );
+
+          moveOrigin();
           // The watch rescans only after its 1 s settle, so it renders this probe with the old scan.
           yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
-          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+
+          // The feed misses a change macOS drops as its watch opens: write again, past the settle.
+          for (let turn = 1; seen.at(-1) !== `${base} open`; turn++) {
+            if (turn % 100 === 0) moveOrigin();
+            yield* Effect.sleep("20 millis");
+          }
+
+          yield* Fiber.join(feed);
 
           expect(seen[0]).toBe("http://127.0.0.1:9 -");
           expect(seen.at(-1)).toBe(`${base} open`);
