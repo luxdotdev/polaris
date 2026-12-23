@@ -46,6 +46,7 @@ import { admitAttributedText } from "../store/attributedText.ts";
 import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
@@ -151,6 +152,15 @@ const TURN_COMMANDS = [
 ] as const;
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
+
+/** A user's shell command as the log keeps it: a live secret typed into it is redacted (ADR 0089). */
+const recordedCommand = (command: Command): Command => {
+  const live = Predicate.isTagged(command, "RunShellCommand") ? liveRedaction() : null;
+
+  return live === null || !Predicate.isTagged(command, "RunShellCommand")
+    ? command
+    : Command.cases.RunShellCommand.make({ ...command, command: live.text(command.command) });
+};
 
 type PromptControl = Extract<
   Command,
@@ -519,6 +529,9 @@ const make = Effect.gen(function* () {
 
     reset?.onSubmit();
 
+    // The decider records this form; the reactor runs the command as the user typed it.
+    const recorded = recordedCommand(command);
+
     const decideCommand = (model: ReadModel, assigned: AttemptId | null | undefined) => {
       before = model;
       const unadmitted = input.admit?.(model) ?? null;
@@ -541,10 +554,10 @@ const make = Effect.gen(function* () {
           rt.launchingArgvMode.get(argvSession) ??
           rt.live.get(argvSession)?.session.runningPermissionMode?.();
 
-        return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
+        return decide(model, recorded, { ...ctx, argvMode: { running: running ?? null } });
       }
 
-      const decision = decide(model, command, ctx);
+      const decision = decide(model, recorded, ctx);
 
       if (needsStopPreflight(command))
         return decision.pipe(
