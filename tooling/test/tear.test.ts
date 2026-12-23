@@ -248,6 +248,18 @@ describe("Tear model-test selection and CLI arguments", () => {
   });
 
   test.each([
+    ["a double-quoted key", 'const h = host({ open, "scheduler": (a) => a.s });'],
+    ["a single-quoted method", "const h = host({ 'scheduler'(a) { return a.s; } });"],
+    ["a computed literal key", 'const h = host({ ["scheduler"]: (a) => a.s });'],
+    [
+      "a directive inside a template string",
+      "const doc = `\n// tear-schedules: none\n`;\nconst h = host({ scheduler: (a) => a.s });",
+    ],
+  ])("schedulesForSource adds a random pass for %s", (_, source) => {
+    expect(schedulesForSource(source)).toEqual(["random"]);
+  });
+
+  test.each([
     ["a type member", "interface App { readonly scheduler: Sched }\nconst h = host({ open });"],
     ["a local binding", "const scheduler: Scheduler = make();\nconst h = host({ open });"],
     ["a nested key", "const h = host({ open: () => ({ scheduler: s }) });"],
