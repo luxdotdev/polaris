@@ -143,6 +143,20 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
+    "polaris/no-module-mock reports bun's mock.module under any name, and no other module()",
+    () => {
+      const diagnostics = lintFixtures("polaris").filter(
+        (d) => d.code === "polaris(no-module-mock)"
+      );
+
+      expect(
+        diagnostics.map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`).toSorted()
+      ).toEqual(lines("fixtures/module-mock.ts", [5, 6, 7, 8]).toSorted());
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
     "polaris/no-fixed-sleep reports fixed sleeps outside polls, races and TestClock",
     () => {
       const lines = lintFixtures("polaris")

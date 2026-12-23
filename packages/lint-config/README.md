@@ -103,6 +103,12 @@ These don't count: a plain repeat with nothing to wait for (`for (let i = 0; i <
 
 It can't see a limit in another function, a helper that does more than sleep, or an `Effect.timeout` around a poll. A poll inside a property or a Tear model does need a limit, because the case has to reject to shrink: use `settlesInProperty` (`apps/daemon/src/verification/propertyWait.testing.ts`), or disable the line with the reason.
 
+## `polaris/no-module-mock` (ENG-1749)
+
+Reports Bun's `mock.module`, however `mock` is imported. The mock stays for every file that runs after it in the same process, so a test can pass or fail by which file came first. Replace the dependency through a real seam: a Layer, a parameter or a fake at the boundary. `anti-slop/no-module-mocking` covers `vi.mock` and `jest.mock`.
+
+The calls that predate the rule are in the baseline, per file, so a new call in one of those files still fails.
+
 ## Test determinism (ENG-1740)
 
 These rules apply to test files and test helpers, including nightly tests and `*.tear.ts` model tests. Only `no-fixed-sleep` and `no-capped-poll` exempt `*.nightly.test.ts` and `*.nightly.test.tsx`, where a real measurement can need a fixed sampling window. The rules check recognizable syntax, not whether a test is deterministic in every execution.

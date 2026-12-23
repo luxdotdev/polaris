@@ -145,6 +145,7 @@ const wrappedDescribe = Object.assign(wrapDescribe(describe), {
 });
 
 if (entries.length > 0 || mode === "only")
+  // oxlint-disable-next-line polaris/no-module-mock -- the preload wraps bun:test itself, for one run
   void bunTest.mock.module("bun:test", () => ({
     ...original,
     test: wrappedTest,
