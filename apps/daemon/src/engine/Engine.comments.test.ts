@@ -437,4 +437,86 @@ describe("Comments (ADR 0113)", () => {
     const replayed = await run(layer, comments);
     expect(replayed.get(CommentId.make("c-hit"))?.outdatedInTurnId).toBe(result.second);
   });
+
+  describe("from an agent (ENG-1638)", () => {
+    const agentId = SessionId.make("s-agent");
+    const agent = Actor.cases.AgentSession.make({ sessionId: agentId });
+
+    const asAgent = (command: Command, from = agentId) =>
+      Effect.flatMap(Engine, (engine) =>
+        engine.dispatch({
+          commandId: cid(),
+          command,
+          deviceLabel: "Agent",
+          actor: OWNER,
+          agentSessionId: from,
+          agentAuthorized: true,
+        })
+      );
+
+    const edit = (commentId: string, body: string) =>
+      Command.cases.EditComment.make({ sessionId, commentId: CommentId.make(commentId), body });
+
+    const addAs = (first: TurnId) =>
+      asAgent(
+        Command.cases.AddComment.make({
+          sessionId,
+          commentId: CommentId.make("c-agent"),
+          anchor: lines(first, 3, 5),
+          body: "Skip this file",
+        })
+      );
+
+    test("its Comment and its resolve are recorded as the agent's, across a restart and in the Turn that carries it", async () => {
+      const layer = setup();
+
+      const prompt = await run(
+        layer,
+        Effect.gen(function* () {
+          const first = yield* idleSession(yield* registerWorkspace);
+          yield* add("c-owner", lines(first, 1, 2), "Mine");
+          yield* addAs(first);
+          yield* asAgent(
+            Command.cases.ResolveComment.make({ sessionId, commentId: CommentId.make("c-owner") })
+          );
+          yield* dispatch(feedback(["c-agent"]));
+          const model = yield* waitFor((m) => m.sessions.get(sessionId)?.turns[1] !== undefined);
+
+          return model.sessions.get(sessionId)!.turns[1]!.prompt;
+        })
+      );
+
+      const replayed = await run(layer, comments);
+      expect(replayed.get(CommentId.make("c-agent"))?.author).toEqual(agent);
+      expect(replayed.get(CommentId.make("c-owner"))).toMatchObject({
+        author: OWNER,
+        resolvedBy: agent,
+      });
+      expect(prompt).toContain("(comment by an agent)");
+    });
+
+    test("it edits its own Comment, never the user's or another agent's", async () => {
+      const bodies = await run(
+        setup(),
+        Effect.gen(function* () {
+          const first = yield* idleSession(yield* registerWorkspace);
+          yield* add("c-owner", lines(first, 1, 2), "Mine");
+          yield* addAs(first);
+          yield* asAgent(edit("c-agent", "Read this file"));
+
+          for (const refused of [
+            asAgent(edit("c-owner", "Changed")),
+            asAgent(edit("c-agent", "Changed"), SessionId.make("s-other")),
+          ])
+            expect(yield* Effect.flip(refused)).toMatchObject({
+              reason: "only its author edits a Comment",
+            });
+
+          return [...(yield* comments).values()].map((c) => c.body);
+        })
+      );
+
+      expect(bodies).toEqual(["Mine", "Read this file"]);
+    });
+  });
 });

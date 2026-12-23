@@ -126,6 +126,8 @@ export const Capability = Schema.Literals([
   "remote-agents",
   /** A Client announces it when it decodes the `RemoteAgent` Actor and Starter; others read `Client` and `User`. */
   "actor.remote-agent",
+  /** A Client announces it when it decodes the `AgentSession` Actor (a Comment's); others read `Client`. */
+  "actor.agent-session",
   /**
    * Comments (ADR 0113): `AddComment`, `EditComment`, `ResolveComment`, `ReopenComment`, the
    * `Comment*` events, `SendFeedback.commentIds`, `Turn.commentIds` and the session snapshot's
