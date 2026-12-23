@@ -113,40 +113,34 @@ This section describes `.github/workflows/ci.yml` and `nightly.yml`. When it dis
 
 ### Required lane
 
-The checks that must pass to merge. The `CI` job sums them up: it passes only if every job in this table passed or was skipped by scope. It doesn't wait for a macOS job.
+The `CI` job is the merge gate: every job below must pass or skip by scope. A push to main runs the same lane without scope skips. macOS runs only in the nightly.
 
-On a pull request, CI selects by what the change affects (`turbo query affected` over the merge commit, which includes dependents). A change to `bun.lock`, `package.json`, `turbo.json`, `tsconfig.base.json`, `patches/`, `tooling/` or `.github/` runs everything, and so does every push to main.
+On a pull request, CI selects by what the change affects (`turbo query affected` over the merge commit, which includes dependents). A change to `bun.lock`, `package.json`, `turbo.json`, `tsconfig.base.json`, `patches/`, `tooling/` or `.github/` runs everything.
 
-| Job | Runs on | Runs on a pull request when |
+| Job | PR scope | What makes it deterministic |
 |---|---|---|
-| Lint (format, ratchet, quarantine), typecheck, licences, scripts, release signer | Linux, once | always |
-| Windows platform checks: the remote-only client's tests (`tooling/ci/windows-client-tests.txt`), scripts typecheck | Windows | always |
-| Tests, both tiers | Ubuntu: the affected packages. Windows: the daemon's suite | the daemon or another package is affected |
-| Spec replays | Ubuntu | `@polaris/spec` is affected |
-| Quint spec and trace validation | Ubuntu | `packages/spec/`, `apps/daemon/src/engine/`, `store/` or `verification/`, or `packages/client/src/resume.ts` changed |
-| Bench (memory and start-up modules gate; latency and CPU only report) | Ubuntu | the daemon, client, protocol or SDK is affected |
-| Desktop budgets | Ubuntu | the desktop app or the daemon is affected |
-| Relay: format, clippy and its Rust tests (its contract suite runs with the tests above) | Ubuntu | the relay is affected |
-| Daemon build (every target but darwin), smokes (Linux x64 and arm64, Windows with its pipe), Windows service end to end | Ubuntu for the build, then each platform | the daemon or client is affected, or `scripts/build-daemon.ts` changed |
+| Scope (Linux) | Always | Fixed inputs: the PR merge commit and its first parent. |
+| Lint, typecheck, licences (Linux) | Always | Static checks, including the Daemon import budget; script and release-signer tests use controlled inputs. |
+| Platform checks (Windows) | Always | The remote-only Client's fixed test list and scripts typecheck. |
+| Tests (Linux packages, Windows Daemon) | Affected packages | Fast and slow tiers only; fixed property and model seeds, with nondeterministic and quarantined tests excluded. |
+| Spec replays (Linux) | `@polaris/spec` affected | Committed fixtures and replay assertions, not a performance threshold. |
+| Spec, simulator and trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Static typecheck, explicit scenarios, fixed simulation seeds and deterministic replay. |
+| Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or `scripts/build-daemon.ts` changed | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. No latency budget. |
+| Relay: fmt, clippy and Rust tests (Linux) | Relay affected | Pinned toolchain and locked dependencies; fixed contract and behavior assertions. |
+| CI (Linux) | Always | Aggregates the job conclusions; a failed or cancelled required check cannot pass. |
 
-**macOS** runs its tests and scripts' checks, in two jobs, on a pull request only when the change could behave differently there (`tooling/ci/macosScope.ts`): a non-test source file that mentions `darwin`, `launchd`, `codesign`, `macOS` or `process.platform`, or `ci.yml`, `.github/actions/`, `bun.lock`, `package.json`, `patches/`, `scripts/build-daemon*`, `tooling/test/` or `apps/daemon/scripts/`. There they only report, often after `CI` has. On a push to main they always run and the `CI (macOS)` job counts them; the nightly counts its macOS tests too, and builds and signs the darwin Daemon. `CI` itself never includes them, on main or on a pull request, so read `CI` and `CI (macOS)` together for main's state:
-
-| `CI (macOS)` on a push to main | Means |
-|---|---|
-| passed | every macOS job passed |
-| failed | a macOS job failed, timed out, or was cancelled after a runner took it; it files a `ci-red` issue |
-| skipped | no result: no runner acquired a macOS job and none failed. This is not a pass; the `macOS result` job's summary names the jobs |
-
-GitHub itself marks a run with a job no runner acquired as failed, so read these two checks, not the run's own status.
+See [the ENG-1738 timing sample](tooling/ci/required-lane.md) for job medians and the critical path.
 
 ### Report lane
 
 These report and block no merge:
 
 - **Nightly**, once a night on main: every package in all three tiers on Ubuntu and macOS; on Windows the Daemon in all three tiers and the Client tests CI runs there. A red job files a `ci-red` issue.
-- **Apalache**, the spec's bounded check: a step that continues on error in CI, its own job in the nightly.
+- **Apalache**, the spec's bounded check, runs only in the nightly.
+- **Daemon benchmarks** report against the last three available scheduled nights (or the checked-in reference to start). A scenario failure turns its shard red; no metric gates.
+- **Desktop budgets** build and exercise the Desktop App under Xvfb. Memory, Workspace-switch latency and frame pacing run together only in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
-- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
+- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `PBT_MAX_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
 
 ### Test tiers
 
@@ -236,7 +230,7 @@ The nightly's bypass job lists each merge to main from the last day with that li
 
 A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test.
 
-A job no runner acquired has no result, so it is neither of those: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. `ci-rerun.yml` re-runs such jobs once when the run finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. If they still have no result and no re-run is coming, one rolling issue, `CI red: <workflow> / no runner`, lists them and blames no test, and it says so when a later run gets a runner for every job. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
+A job no runner acquired has no result, so it is neither of those: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. If they still have no result and no re-run is coming, one rolling issue, `CI red: <workflow> / no runner`, lists them and blames no test, and it says so when a later run gets a runner for every job. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
 
 ## Borrowed code
 

@@ -1,11 +1,10 @@
 name: CI re-run
 
-# After CI or the Nightly finishes on main, re-runs the jobs no runner acquired, once, when nothing
-# else in that attempt is red (tooling/ci/rerun.ts, ADR 0097). A workflow_run runs main's own code, so
-# this write token never meets a PR's, and a PR's runs aren't re-run: their macOS jobs only report.
+# After Nightly finishes on main, re-runs jobs no runner acquired, once, when nothing
+# else in that attempt is red (tooling/ci/rerun.ts, ADR 0097).
 on:
   workflow_run:
-    workflows: [CI, Nightly]
+    workflows: [Nightly]
     types: [completed]
 
 permissions:
@@ -18,8 +17,7 @@ jobs:
   rerun:
     name: Re-run jobs no runner acquired
     if: >-
-      ${{ github.event.workflow_run.event != 'pull_request'
-      && github.event.workflow_run.head_branch == 'main'
+      ${{ github.event.workflow_run.head_branch == 'main'
       && github.event.workflow_run.conclusion != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

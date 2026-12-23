@@ -4,6 +4,11 @@ status: accepted
 
 # Every change reaches main through the required lane
 
+> ENG-1738 update: PRs and pushes to main use the same deterministic lane. macOS, Daemon and
+> Desktop benchmarks, and bounded Apalache now run only in Nightly. Nightly still re-runs jobs
+> that no runner acquired. [Checks](../../CONTRIBUTING.md#checks) describes the current policy;
+> the decision and measurements below record the original lane.
+
 ## Context
 
 CI was slow and mostly red, and a red run blocked nothing, so real breaks sat on main for days
