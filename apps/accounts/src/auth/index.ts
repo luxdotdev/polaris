@@ -73,7 +73,8 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
     account: { accountLinking: { enabled: false } },
     socialProviders: { github: githubProvider(config.github) },
     // A person's name, login and addresses come from GitHub only; the session JWT isn't a statement.
-    disabledPaths: ["/update-user", "/change-email", "/token"],
+    // `/list-sessions` answers with every session's token (V-162); `GET /v1/account` lists them without.
+    disabledPaths: ["/update-user", "/change-email", "/token", "/list-sessions"],
     plugins: [
       githubHost(config.github, db),
       pendingGitHubSignIn(db),

@@ -96,6 +96,9 @@ days and renew while used.
   device_code, client_id}` no faster than every 5 s until it returns `{access_token}`, the session
   token. Codes expire after 15 minutes.
 
+A session token never reads another one: Better Auth's `/api/auth/list-sessions`, which answers with
+every session's token, is off (404). Account Settings lists sign-ins without their tokens.
+
 Sign out with `POST {iss}/api/auth/sign-out` and the Bearer token. Signing out, revoking the
 session (`POST {iss}/api/auth/revoke-session`), its expiry, or deleting the person takes every device
 that accepted an Invite with that session off its Share (see Devices long-poll).
