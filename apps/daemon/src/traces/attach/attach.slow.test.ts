@@ -67,7 +67,7 @@ function publish() {
   fs.writeFileSync(state + '.tmp', JSON.stringify({ url: inspector.url() ?? null, exitedWorkers }));
   fs.renameSync(state + '.tmp', state);
 }
-process.on('worker', (worker) => worker.once('exit', () => { exitedWorkers++; publish(); }));
+process.on('fixture-worker-exit', () => { exitedWorkers++; publish(); });
 function sampleWork() {
   let sum = 0;
   for (let i = 1; i <= 2_000_000; i++) sum += Math.sqrt(i);
@@ -75,6 +75,19 @@ function sampleWork() {
 }
 setInterval(sampleWork, 20);
 publish();`;
+
+// Node's process-level worker notification can arrive after a promptly refused worker exits.
+const workerObserver = `const threads = require('node:worker_threads');
+if (threads.isMainThread) {
+  const Worker = threads.Worker;
+  threads.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      this.once('exit', () => process.emit('fixture-worker-exit'));
+    }
+  };
+  require('node:module').syncBuiltinESMExports();
+}`;
 
 const awaitTarget = (targets: TargetRegistry, child: Pick<Bun.Subprocess, "pid" | "exitCode">) =>
   eventually(
@@ -95,10 +108,11 @@ const awaitTarget = (targets: TargetRegistry, child: Pick<Bun.Subprocess, "pid" 
 const launchTarget = async (root: string, targets: TargetRegistry, flags: string[] = []) => {
   const state = join(root, "state.json");
   const script = join(root, "target.cjs");
-  await writeFile(script, program);
+  const preload = join(root, "worker-observer.cjs");
+  await Promise.all([writeFile(script, program), writeFile(preload, workerObserver)]);
   const env = { ...process.env, ...(await targets.environment(TEST_SESSION)) };
 
-  const child = Bun.spawn([Bun.which("node")!, ...flags, script, state], {
+  const child = Bun.spawn([Bun.which("node")!, "--require", preload, ...flags, script, state], {
     env,
     stdout: "ignore",
     stderr: "ignore",
