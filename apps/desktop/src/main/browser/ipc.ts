@@ -11,7 +11,7 @@ import type { Handler } from "../ipc/requests.ts";
 import { BrowserTabOpener } from "../../shared/browserContract.ts";
 import { BrowserRefused, type Registry } from "./registry.ts";
 
-const UNAVAILABLE: IpcError = { code: "Unavailable", message: "The Browser isn't available" };
+const UNAVAILABLE: IpcError = { code: "Unavailable", message: "The browser isn't available" };
 
 const failure = (cause: unknown): IpcError => ({
   code: cause instanceof BrowserRefused ? cause.code : "Defect",

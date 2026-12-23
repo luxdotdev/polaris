@@ -10,7 +10,7 @@ afterEach(cleanup);
 const here = clientCopy().machine;
 
 test.each([
-  ["Mac Studio", `Copied from ${here}, nothing downloaded.`],
+  ["Vega Studio", `Copied from ${here}, nothing downloaded.`],
   ["Raspberry Pi", "Downloaded on Raspberry Pi from the Polaris release."],
   ["Build VM", `Downloaded to ${here} from the Polaris release, then copied to Build VM.`],
 ])("the approval for %s says where its build comes from", (label, source) => {

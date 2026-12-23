@@ -26,6 +26,7 @@ const KEY = "pull:acme/atlas#9001";
 const EMPTY: ReviewDiff = {
   kind: "ready",
   source: { hostKey: "local", cwd: "/code/atlas", sections: [], key: "k" },
+  others: null,
   sections: [],
   scale: "full",
   parsed: new Map(),

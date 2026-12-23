@@ -44,7 +44,7 @@ const host = (
   };
 };
 
-const STUDIO = host("studio", "Mac Studio");
+const STUDIO = host("studio", "Vega Studio");
 
 const settings = (keySet: boolean, store: VoiceSettingsView["store"]): VoiceSettingsView => ({
   provider: "deepgram",
@@ -124,7 +124,7 @@ test("saving a key sends it once, empties the field, and shows where the host ke
   expect(fake.sent("voice.setKey")).toEqual([
     { hostKey: "studio", provider: "deepgram", key: KEY },
   ]);
-  expect(caption()).toBe("Key set, kept in the macOS Keychain on Mac Studio");
+  expect(caption()).toBe("Key set, kept in the macOS Keychain on Vega Studio");
   expect(row().queryByLabelText("Deepgram key")).toBeNull();
   expect(row().getByRole("button", { name: "Remove key" })).not.toBeNull();
 });
@@ -145,7 +145,7 @@ test("a refused key shows the host's message inline and keeps the field to fix",
   );
   expect(field().getAttribute("aria-invalid")).toBe("true");
   expect(field().value).toBe("not a key");
-  expect(caption()).toBe("No key yet; extensions can't use voice on Mac Studio");
+  expect(caption()).toBe("No key yet; extensions can't use voice on Vega Studio");
 });
 
 test("Remove key asks first; only confirming sends null and brings back the paste field", async () => {
@@ -153,23 +153,23 @@ test("Remove key asks first; only confirming sends null and brings back the past
   fake.answerOk("voice.setKey", settings(false, "file"));
   await mount();
 
-  expect(caption()).toBe("Key set, kept in ~/.polaris/secrets on Mac Studio");
+  expect(caption()).toBe("Key set, kept in ~/.polaris/secrets on Vega Studio");
   await act(async () => fireEvent.click(row().getByRole("button", { name: "Remove key" })));
 
   expect(fake.sent("voice.setKey")).toEqual([]);
   expect(
     row().getByText(
-      "Removing it stops voice on Mac Studio: extensions can't transcribe there until you paste a key again."
+      "Removing it stops voice on Vega Studio: extensions can't transcribe there until you paste a key again."
     )
   ).not.toBeNull();
   await act(async () =>
-    fireEvent.click(row().getByRole("button", { name: "Remove the key on Mac Studio" }))
+    fireEvent.click(row().getByRole("button", { name: "Remove the key on Vega Studio" }))
   );
 
   expect(fake.sent("voice.setKey")).toEqual([
     { hostKey: "studio", provider: "deepgram", key: null },
   ]);
-  expect(caption()).toBe("No key yet; extensions can't use voice on Mac Studio");
+  expect(caption()).toBe("No key yet; extensions can't use voice on Vega Studio");
   expect(row().queryByRole("button", { name: "Remove key" })).toBeNull();
   expect(field().placeholder).toBe("Paste an API key");
 });
@@ -249,7 +249,7 @@ test("extensions allowed voice lists live voice pairings, ready where their host
         : [pairing("Phone", ["voice"]), pairing("Old glasses", ["voice"], true)],
   }));
   await mount([
-    host("studio", "Mac Studio", ["voice", "extensions"]),
+    host("studio", "Vega Studio", ["voice", "extensions"]),
     host("vm", "Linux VM", ["voice", "extensions"]),
   ]);
 
@@ -259,7 +259,7 @@ test("extensions allowed voice lists live voice pairings, ready where their host
   const lines = extensions.getAllByTestId("voice-extension").map((r) => r.textContent);
 
   expect(lines).toEqual([
-    "Even G2Paired with Mac Studio · not used yetReady",
+    "Even G2Paired with Vega Studio · not used yetReady",
     "PhonePaired with Linux VM · not used yetNo key on Linux VM",
   ]);
   expect(extensions.getByText("2 extensions · 1 host ready")).not.toBeNull();

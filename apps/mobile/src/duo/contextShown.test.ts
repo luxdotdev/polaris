@@ -23,9 +23,9 @@ const CONNECTIONS: ReadonlyArray<ConnectionState> = [
 ];
 
 const LINE = {
-  reconnecting: "mac-studio reconnecting",
-  "needs-attention": "mac-studio needs attention",
-  offline: "mac-studio offline",
+  reconnecting: "vega-studio reconnecting",
+  "needs-attention": "vega-studio needs attention",
+  offline: "vega-studio offline",
 } as const;
 
 test("what has arrived shows whatever the Host does; until then an away Host is named", () => {
@@ -36,7 +36,7 @@ test("what has arrived shows whatever the Host does; until then an away Host is 
         folded,
         context: focused ? context : null,
         connection,
-        hostName: "mac-studio",
+        hostName: "vega-studio",
       });
 
       if (focused) expect(shown).toEqual(ContextShown.Focused({ context }));

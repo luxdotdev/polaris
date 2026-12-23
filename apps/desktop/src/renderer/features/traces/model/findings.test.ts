@@ -66,15 +66,15 @@ test.each([
 test("finding 4: each away state has its own setup state; only Reconnecting promises to return", () => {
   const loading = { status: "loading" } as const;
 
-  expect(setupState(loading, { label: "lucas-rpi", state: "offline" })).toEqual({
+  expect(setupState(loading, { label: "attic-rpi", state: "offline" })).toEqual({
     kind: "offline",
-    host: "lucas-rpi",
+    host: "attic-rpi",
   });
-  expect(setupState(loading, { label: "lucas-rpi", state: "needs-attention" })).toEqual({
+  expect(setupState(loading, { label: "attic-rpi", state: "needs-attention" })).toEqual({
     kind: "needsAttention",
-    host: "lucas-rpi",
+    host: "attic-rpi",
   });
-  expect(setupState(loading, { label: "lucas-rpi", state: "reconnecting" })?.kind).toBe(
+  expect(setupState(loading, { label: "attic-rpi", state: "reconnecting" })?.kind).toBe(
     "reconnecting"
   );
 });

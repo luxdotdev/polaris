@@ -173,7 +173,7 @@ describe("Needs you", () => {
       attemptId: "A3-a1",
       questionId: "q1",
       sessionId: "A3-worker",
-      hostId: "mac-studio",
+      hostId: "vega-studio",
     });
     expect(askOf(asked, "C3")).toBeNull();
   });
@@ -184,7 +184,7 @@ describe("Needs you", () => {
       workerHosts: { A3: "linux-box" },
     });
 
-    expect(String(asked.constellation.hostId)).toBe("mac-studio");
+    expect(String(asked.constellation.hostId)).toBe("vega-studio");
 
     const ask = askOf(asked, "A3");
 

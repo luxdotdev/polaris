@@ -6,9 +6,10 @@
  * uncommitted. Committed Turns are marked under `refs/polaris/committed/`.
  */
 import type { TurnId } from "@polaris/protocol";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Attribution } from "../git/attribution/index.ts";
 import { GitCommandError, gitText, resolveHead, runGit, runGitRaw } from "../git/git.ts";
 import { uninterrupted } from "../git/interrupt.ts";
 
@@ -23,7 +24,13 @@ export interface CheckpointedTurn {
   readonly index: number;
   readonly before: string;
   readonly after: string;
+  /** Its session's part, when others worked in the checkout meanwhile (ADR 0153): what is committed. */
+  readonly own?: Pick<Attribution, "base" | "head" | "partly">;
 }
+
+/** What a Turn's own change goes between. */
+export const changeOf = ({ before, after, own }: CheckpointedTurn) =>
+  own === undefined ? { from: before, to: after } : { from: own.base, to: own.head };
 
 /** The Turn ids of this session already committed. */
 export const committedTurnIds = async (
@@ -114,24 +121,22 @@ const takeWhole = async (
   });
 };
 
+const entangled = ({ index }: CheckpointedTurn, path: string) =>
+  `Turn ${index + 1}'s part of ${path} can't be committed without another Agent Session's ` +
+  "uncommitted changes to it; commit that file yourself first, or run the sessions in separate Worktrees";
+
 /**
  * Applies one Turn's change to the scratch index, file by file: a three-way patch keeps
  * the user's own uncommitted edits out; a file the patch can't apply to (one HEAD doesn't
- * have, or edits overlapping the user's) is taken whole, as the Turn left it.
+ * have, or edits overlapping the user's) is taken whole, as the Turn left it, unless others'
+ * edits are in it too.
  */
 const applyTurn = async (root: string, env: Record<string, string>, turn: CheckpointedTurn) => {
-  for (const path of await changedPaths(root, turn.before, turn.after)) {
+  const { from, to } = changeOf(turn);
+
+  for (const path of await changedPaths(root, from, to)) {
     const patch = (
-      await runGit(root, [
-        "diff",
-        "--binary",
-        "--full-index",
-        "--no-renames",
-        turn.before,
-        turn.after,
-        "--",
-        path,
-      ])
+      await runGit(root, ["diff", "--binary", "--full-index", "--no-renames", from, to, "--", path])
     ).stdout;
 
     const applied = await runGitRaw(root, ["apply", "--cached", "--3way", "--whitespace=nowarn"], {
@@ -139,7 +144,32 @@ const applyTurn = async (root: string, env: Record<string, string>, turn: Checkp
       stdin: patch,
     });
 
-    if (applied.code !== 0) await takeWhole(root, env, turn.after, path);
+    if (applied.code === 0) continue;
+
+    if (turn.own?.partly.has(path) === true) throw new CommitRefused(entangled(turn, path));
+    await takeWhole(root, env, to, path);
+  }
+};
+
+/** Refuses what `commitTurns` would, before anything is committed: a Turn's part that won't apply. */
+export const rehearse = async (root: string, turns: ReadonlyArray<CheckpointedTurn>) => {
+  if (!turns.some(({ own }) => own !== undefined && own.partly.size > 0)) return;
+  const head = await resolveHead(root);
+
+  await withScratchIndex(async (env) => {
+    await gitText(root, ["read-tree", head ?? "--empty"], { env });
+
+    for (const turn of turns) await applyTurn(root, env, turn);
+  });
+};
+
+const withScratchIndex = async <A>(run: (env: Record<string, string>) => Promise<A>) => {
+  const dir = mkdtempSync(join(tmpdir(), "polaris-accept-"));
+
+  try {
+    return await run({ GIT_INDEX_FILE: join(dir, "index") });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
@@ -196,6 +226,10 @@ const abandonBranch = async (root: string, name: string, previous: string) => {
 /** Commits the groups; answers the new commits, oldest first. */
 export const commitTurns = async (options: CommitOptions): Promise<ReadonlyArray<string>> => {
   const { root, sessionId } = options;
+  await rehearse(
+    root,
+    options.groups.flatMap(({ turns }) => turns)
+  );
   const head = await resolveHead(root);
   const index = join(tmpdir(), `polaris-accept-${process.pid}-${Date.now()}.index`);
   const env = { GIT_INDEX_FILE: index };
@@ -214,7 +248,9 @@ export const commitTurns = async (options: CommitOptions): Promise<ReadonlyArray
       if (commit !== null) commits.push(commit);
 
       for (const turn of group.turns) {
-        for (const path of await changedPaths(root, turn.before, turn.after)) touched.add(path);
+        const { from, to } = changeOf(turn);
+
+        for (const path of await changedPaths(root, from, to)) touched.add(path);
         await gitText(root, ["update-ref", committedRef(sessionId, turn.turnId), turn.after]);
       }
     }

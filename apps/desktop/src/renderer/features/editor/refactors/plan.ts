@@ -17,7 +17,7 @@ export const filePath = (uri: string, root: string): string => {
   const url = new URL(uri);
 
   if (url.protocol !== "file:" || url.host !== "" || url.search || url.hash || /%2f|%5c/i.test(uri))
-    throw new Error("Refactor requires a local canonical file URI on its Host.");
+    throw new Error("Refactor requires a local canonical file URI on its host.");
   const path = decodeURIComponent(url.pathname);
 
   if (

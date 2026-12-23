@@ -132,7 +132,7 @@ const SESSIONS = {
 };
 
 const HOSTS = [
-  hostView("studio", "Mac Studio", "darwin-arm64"),
+  hostView("studio", "Vega Studio", "darwin-arm64"),
   hostView("linux-vm", "Linux VM", "linux-x64"),
   hostView("macbook", "MacBook Pro", "darwin-arm64"),
 ];

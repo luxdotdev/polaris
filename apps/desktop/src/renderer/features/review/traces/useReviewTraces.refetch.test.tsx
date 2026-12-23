@@ -47,7 +47,7 @@ test("P8U-5: a comparison that failed while the Host was away is asked again on 
       ++calls === 1
         ? Promise.resolve({
             ok: false,
-            error: { code: "NotConnected", message: "Mac Studio is reconnecting" },
+            error: { code: "NotConnected", message: "Vega Studio is reconnecting" },
           })
         : base.compare(at, a, b),
   };

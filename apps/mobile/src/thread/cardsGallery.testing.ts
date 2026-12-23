@@ -136,7 +136,7 @@ const withWorker = (source: ReturnType<typeof paperConstellation>) => {
       cause: AttemptCause.cases.Initial.make({}),
       by: SessionId.make("lead"),
       sessionId: taskId === "A3" ? sessionId : SessionId.make(`${taskId}-worker`),
-      hostId: HostId.make("mac-studio"),
+      hostId: HostId.make("vega-studio"),
       worktree: `/w/${taskId}`,
       branch,
       base: "46cb1becafd5",

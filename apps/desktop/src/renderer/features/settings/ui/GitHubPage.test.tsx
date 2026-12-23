@@ -75,7 +75,7 @@ const mount = (accounts: GitHubAccountsView) => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [{ ...hostView("mac"), label: "Mac Studio" }],
+    hosts: [{ ...hostView("mac"), label: "Vega Studio" }],
   }));
 
   const connection: Connection = {

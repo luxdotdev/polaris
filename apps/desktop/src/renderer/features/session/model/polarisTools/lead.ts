@@ -65,14 +65,14 @@ const changed = (ops: ReadonlyArray<Operation>, tag: string) =>
   ops.flatMap((op) => (Predicate.isTagged(op, tag) ? [idOf(op)] : []));
 
 export const plan = ({ start, operations = [] }: typeof PlanInput.Type): Built => {
-  const n = count(operations.length, "Task");
+  const n = count(operations.length, "task");
   const gates = operations.filter((op) => taskOf(op)?.kind === "gate").length;
   const edited = changed(operations, "Edit");
   const canceled = changed(operations, "Cancel");
 
   const detail = [
     ...(start?.name === undefined ? [] : [`started ${start.name}`]),
-    ...(gates > 0 ? [count(gates, "Gate")] : []),
+    ...(gates > 0 ? [count(gates, "gate")] : []),
     ...(edited.length > 0 ? [`edited ${ids(edited)}`] : []),
     ...(canceled.length > 0 ? [`canceled ${ids(canceled)}`] : []),
   ].join(" · ");
@@ -107,7 +107,7 @@ export const dispatch = ({ tasks = [], defaultWorker }: typeof DispatchInput.Typ
       links: open(only.taskId),
     };
 
-  const n = tasks.length === 0 ? "ready Tasks" : count(tasks.length, "Task");
+  const n = tasks.length === 0 ? "ready tasks" : count(tasks.length, "task");
 
   return {
     head: {
@@ -166,7 +166,7 @@ const reviewHead = (task: string, action: ReviewAction): Built["head"] => {
       }),
       HandUp: (a): Built["head"] => ({
         verbs: ["Handing you", "Handed you", "hand you"],
-        subject: { text: `${task}'s Claim` },
+        subject: { text: `${task}'s claim` },
         detail: reasonOf(a.reason),
         caption: null,
       }),
@@ -345,7 +345,7 @@ export const readWorker = (
   { task = "a worker", turns = 2, since }: typeof ReadWorkerInput.Type,
   result: ToolResult | null
 ): Built => {
-  const which = since === undefined ? `last ${count(turns, "Turn")}` : `Turns from ${since}`;
+  const which = since === undefined ? `last ${count(turns, "turn")}` : `Turns from ${since}`;
   const parsed = result === null ? [] : transcriptTurns(result.body);
 
   return {

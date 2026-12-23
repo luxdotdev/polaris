@@ -5,12 +5,14 @@
  * read their checkpoints; "only the new changes" diffs from the interdiff.
  */
 import {
+  type AgentSession,
   GitError,
   NotFound,
   type ReviewCheckoutId,
   ReviewSubject,
   ReviewPrompt,
   repoKey,
+  type RiskSummary,
   RiskSummaryKey,
   type SessionId,
   type Turn,
@@ -18,7 +20,9 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
-import { interruptibleGit } from "../git/interrupt.ts";
+import { type Attribution, attributeTurns } from "../git/attribution/index.ts";
+import { findRepoRoot } from "../git/git.ts";
+import { interruptibleGit, interruptibleGitPromise } from "../git/interrupt.ts";
 import { checkoutGit } from "../git/review/refs.ts";
 import { ReviewCheckoutGit } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -47,7 +51,10 @@ export interface ReviewRange {
   /** For Agent Sessions: the Turns' prompts, in order. */
   readonly prompts: ReadonlyArray<string>;
   readonly promptViews: ReadonlyArray<ReviewPrompt>;
-  /** When "only the new changes" fell back to a full summary: why, as a user reads it. */
+  /**
+   * What the summary doesn't cover, as a user reads it: why "only the new changes" fell back to a
+   * full one, or that files the session didn't change were left out.
+   */
   readonly note: string | null;
 }
 
@@ -143,6 +150,48 @@ const inRange = (
   return start === -1 || end === -1 ? [] : turns.slice(start, end + 1);
 };
 
+/** What the panel shows of the Turns when others worked in the checkout meanwhile (ADR 0153). */
+const ownChange = Effect.fn("ownChange")(function* (
+  session: AgentSession,
+  covered: ReadonlyArray<Turn>,
+  cwd: string,
+  ends: { readonly before: string; readonly after: string }
+) {
+  const store = yield* EventStore;
+  const [first, last] = [covered[0], covered.at(-1)];
+
+  if (first === undefined || last === undefined) return null;
+
+  return yield* attributeTurns(
+    store,
+    { sessionId: session.id, firstTurnId: first.id, lastTurnId: last.id },
+    // The session's directory names its files; a Review Checkout stands in once it's gone.
+    interruptibleGitPromise(async () => (await findRepoRoot(session.cwd)) ?? cwd).pipe(
+      Effect.map((root) => ({ root, ...ends }))
+    )
+  ).pipe(
+    Effect.mapError((cause) => new GitError({ cwd: session.cwd, message: errorMessage(cause) }))
+  );
+});
+
+const OTHERS_NOTE =
+  "Covers only this session’s changes. Other files changed in the checkout meanwhile.";
+
+/**
+ * What names the change in the key. The session's own part can change after a summary is cached
+ * (another's evidence arrives), so its key starts from that part, not from the checkpoint.
+ */
+const startOf = Effect.fn("startOf")(function* (own: Attribution, after: string) {
+  const { shownFrom } = yield* Effect.promise(() => import("../git/attribution/trees.ts"));
+
+  return yield* interruptibleGit({
+    try: () => shownFrom(own.root, after, own),
+    catch: (cause) => new GitError({ cwd: own.root, message: errorMessage(cause) }),
+  });
+});
+
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 const sessionRange = Effect.fn("sessionRange")(function* (
   subject: Extract<ReviewSubject, { _tag: "SessionTurns" }>,
   checkoutId: ReviewCheckoutId | null
@@ -185,11 +234,15 @@ const sessionRange = Effect.fn("sessionRange")(function* (
     });
   }
 
+  const own = yield* ownChange(record.session, covered, cwd, { before: first, after: last });
+
   // The Turns' own changes, not first-before..last-after: commits between Turns stay out.
-  const change = yield* interruptibleGit({
-    try: () => composeTurns(cwd, commits),
-    catch: (cause) => new GitError({ cwd, message: String(cause) }),
-  });
+  const change =
+    own ??
+    (yield* interruptibleGit({
+      try: () => composeTurns(cwd, commits),
+      catch: (cause) => new GitError({ cwd, message: String(cause) }),
+    }));
 
   const items = yield* store
     .readTurnItems({ turnIds: covered.map((turn) => turn.id), upTo: model.sequence })
@@ -205,8 +258,10 @@ const sessionRange = Effect.fn("sessionRange")(function* (
     return ReviewPrompt.make({ turnIndex: turn.index, prompt: turn.prompt, files: files.size });
   });
 
+  const start = own === null ? first : yield* startOf(own, last);
+
   const range: ReviewRange = {
-    key: RiskSummaryKey.make({ repo: workspace.path, mergeBase: first, head: last, since: null }),
+    key: RiskSummaryKey.make({ repo: workspace.path, mergeBase: start, head: last, since: null }),
     workspaceId: workspace.id,
     cwd,
     base: change.base,
@@ -218,7 +273,7 @@ const sessionRange = Effect.fn("sessionRange")(function* (
     title: record.session.title,
     prompts: covered.map((t) => t.prompt),
     promptViews,
-    note: null,
+    note: own === null || own.others.length === 0 ? null : OTHERS_NOTE,
   };
 
   return range;
@@ -233,6 +288,16 @@ export const resolveRange = (
     PullRequest: (pr) => pullRequestRange(pr, checkoutId, since),
     SessionTurns: (turns) => sessionRange(turns, checkoutId),
   });
+
+/** What a summary reviewed: its range again, or its key's trees once that range covers other files. */
+export const reviewedRange = (summary: Pick<RiskSummary, "subject" | "checkoutId" | "key">) =>
+  Effect.map(
+    resolveRange(summary.subject, summary.checkoutId, summary.key.since),
+    (range): ReviewRange =>
+      range.key.head === summary.key.head && range.key.mergeBase !== summary.key.mergeBase
+        ? { ...range, key: summary.key, base: summary.key.mergeBase, head: summary.key.head }
+        : range
+  );
 
 /** The session a SessionTurns subject reviews, else null. */
 export const reviewedSessionOf = (subject: ReviewSubject): SessionId | null =>

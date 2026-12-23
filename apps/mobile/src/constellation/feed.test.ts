@@ -70,16 +70,16 @@ test("each state is shown exactly when its inputs say so", () => {
 });
 
 test.each([
-  ["offline", "mac-studio offline"],
-  ["needs-attention", "mac-studio needs attention"],
-  ["reconnecting", "mac-studio reconnecting"],
+  ["offline", "vega-studio offline"],
+  ["needs-attention", "vega-studio needs attention"],
+  ["reconnecting", "vega-studio reconnecting"],
 ] as const)(
   "the Duo Output says why while the Host is %s, rather than loading for ever",
   (state, line) => {
-    const shown = constellationShownOf(watchOpen(watchStart(A), A), A, state, "mac-studio.local");
+    const shown = constellationShownOf(watchOpen(watchStart(A), A), A, state, "vega-studio.local");
 
     expect(shown).toEqual(ConstellationShown.Waiting({ line }));
-    expect(constellationShownOf(watchOf("value"), A, state, "mac-studio.local")).toEqual(
+    expect(constellationShownOf(watchOf("value"), A, state, "vega-studio.local")).toEqual(
       ConstellationShown.Live({ followed: followedA, stale: line })
     );
   }
@@ -102,7 +102,7 @@ test("a graph behind its Host says so, unless the Host is away or the graph's ti
       { ...w, feed: feedValue(w.feed, { ...followedA, asOf, behind }) },
       A,
       connection,
-      "mac-studio.local"
+      "vega-studio.local"
     );
 
     return ConstellationShown.$is("Live")(shown) ? shown.stale : null;
@@ -111,5 +111,5 @@ test("a graph behind its Host says so, unless the Host is away or the graph's ti
   expect(staleIn(null, false, "connected")).toBeNull();
   expect(staleIn(null, true, "connected")).toBe("Updates delayed · Polaris keeps trying");
   expect(staleIn("9:41", true, "connected")).toBe("As of 9:41");
-  expect(staleIn(null, true, "offline")).toBe("mac-studio offline");
+  expect(staleIn(null, true, "offline")).toBe("vega-studio offline");
 });

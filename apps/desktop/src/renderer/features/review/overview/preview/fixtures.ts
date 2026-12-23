@@ -395,7 +395,7 @@ const WALKTHROUGHS = {
       state: "failed",
       markdown: "",
       reason: "Codex on Linux VM needs you to sign in again.",
-      evidence: "codex: not signed in (401) · run `codex login` on lucas-vm",
+      evidence: "codex: not signed in (401) · run `codex login` on ada-vm",
     }),
     delta: null,
     prompts: [],

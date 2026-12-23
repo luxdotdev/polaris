@@ -147,14 +147,14 @@ test("Edit with its terminal hidden: the shell draws no terminal card or strip",
   expect(screen.queryByTestId("shell-status-strip")).toBeNull();
 });
 
-/** Mac Studio on a Daemon from before Traces and Requests. */
+/** Vega Studio on a Daemon from before Traces and Requests. */
 const olderDaemon = (state: AppState): Partial<AppState> => ({
   hosts: state.hosts.map((h) => ({ ...h, status: { ...h.status, capabilities: [] } })),
 });
 
 test.each([
-  ["Traces", "traces-unsupported", "Traces need a newer daemon on Mac Studio"],
-  ["Requests", "requests-unsupported", "Requests need a newer daemon on Mac Studio"],
+  ["Traces", "traces-unsupported", "Traces need a newer daemon on Vega Studio"],
+  ["Requests", "requests-unsupported", "Requests need a newer daemon on Vega Studio"],
 ])("%s on an older Daemon: the shell already says to update it", async (name, testId, title) => {
   const View = await MODES.find((m) => m.name === name)!.view(false);
 

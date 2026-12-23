@@ -98,8 +98,8 @@ describe("claim refusals in the user's words", () => {
     expect(
       claimRefusal(refused("E-NEW", "The worker Host is gone", "Fetch the branch."), place)
     ).toEqual({ message: "The worker Host is gone.", offerApprove: false });
-    expect(claimRefusal({ message: "Mac Studio is offline" }, place)).toEqual({
-      message: "Mac Studio is offline",
+    expect(claimRefusal({ message: "Vega Studio is offline" }, place)).toEqual({
+      message: "Vega Studio is offline",
       offerApprove: false,
     });
   });

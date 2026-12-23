@@ -1,6 +1,6 @@
 /**
  * The Hosts preview's fake `host.stats` feed and Restart daemon answers: a deterministic CPU
- * wave per host, a sample every 2s, and a restart that comes back on Mac Studio and fails on
+ * wave per host, a sample every 2s, and a restart that comes back on Vega Studio and fails on
  * the Raspberry Pi. Nothing is sampled or restarted.
  */
 import { HostDiskUsage, HostStatsItem, HostStatsSample } from "@polaris/protocol";

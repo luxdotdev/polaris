@@ -174,7 +174,7 @@ export const createRegistry = (deps: RegistryDeps) => {
     if (workspace === null) throw new BrowserRefused("No such session");
 
     if (workspaceId !== undefined && workspaceId !== workspace)
-      throw new BrowserRefused("This session's Browser is in another workspace");
+      throw new BrowserRefused("This session's browser is in another workspace");
 
     const before = stateOf(hostKey, sessionId) ?? emptyTabs(hostKey, sessionId, workspace);
 

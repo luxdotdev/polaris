@@ -172,7 +172,7 @@ export class LanguageQueries {
         panelRows(key, [
           {
             label: "Language request failed.",
-            detail: "The document or Host may have changed. Try again.",
+            detail: "The document or host may have changed. Try again.",
           },
         ]);
     }
@@ -392,7 +392,7 @@ export class LanguageQueries {
       panelRows(key, [
         {
           label: "This target is outside the current checkout.",
-          detail: "Open it explicitly in its Workspace.",
+          detail: "Open it explicitly in its workspace.",
         },
       ]);
 

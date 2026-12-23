@@ -5,6 +5,7 @@ import { Effect, Exit, Layer, Option, Queue, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../files/testing.ts";
 import { gitText } from "./git.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { GitRpcs, GitRpcsLive } from "./GitRpcs.ts";
 import { gitStatus } from "./status.ts";
 import { makeRepo, removeTempDir, tempDir, write } from "./testing.ts";
@@ -256,7 +257,10 @@ describe("watchGitState", () => {
 });
 
 describe("git.watch", () => {
-  const handlers = GitRpcsLive.pipe(Layer.provide(makeFakeBlobChannel().layer));
+  const handlers = GitRpcsLive.pipe(
+    Layer.provide(makeFakeBlobChannel().layer),
+    Layer.provide(EventStore.layerSqlite(":memory:"))
+  );
 
   test("streams an item after an external git add", async () => {
     const root = await repo();

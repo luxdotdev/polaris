@@ -88,7 +88,7 @@ const inputOf = (c: Combination): ChipInput => {
     host: checkout === null ? null : { label: "Linux VM", state: c.host, since: 0 },
     canCheckOut: c.canCheckOut,
     places: c.places,
-    firstConnected: "Mac Studio",
+    firstConnected: "Vega Studio",
     noCheckout:
       c.noCheckout === "NoWorkspace"
         ? CheckoutView.NoWorkspace()
@@ -156,7 +156,7 @@ test("another Host is offered exactly when the checkout's Host is away and the d
 
     expect(action?.kind === "move").toBe(away && c.canCheckOut);
 
-    if (action?.kind === "move") expect(action.label).toBe("Check out on Mac Studio");
+    if (action?.kind === "move") expect(action.label).toBe("Check out on Vega Studio");
   });
 });
 

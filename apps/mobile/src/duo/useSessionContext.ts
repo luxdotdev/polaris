@@ -3,12 +3,11 @@
  * and cached findings (the thread the first half leases), and, for the
  * focused Turn, its diff and the Risk Summary already on the Host. It never starts a review.
  */
-import { GitDiffSpec, type RiskFinding, SessionId, type Turn, TurnId } from "@polaris/protocol";
+import { type RiskFinding, SessionId, type Turn, TurnId } from "@polaris/protocol";
 import { type Answered, answered, answerFor } from "@polaris/view-state";
 import { Effect, Option, Result } from "effect";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { DiffFileInput } from "../review/diffRows.ts";
-import { parsePatch } from "../review/patch.ts";
+import { loadTurnDiff } from "../review/turnDiff.ts";
 import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import { openThread, type ThreadController } from "../thread/controller.ts";
@@ -100,28 +99,11 @@ export const useSessionContext = (
   };
 };
 
-const decoder = new TextDecoder();
-
 const loadFiles = (live: LiveHost, cwd: string, turn: Turn) =>
-  Effect.gen(function* () {
-    const diff = yield* live.client["git.diff"]({
-      cwd,
-      spec: GitDiffSpec.cases.Turn.make({
-        sessionId: turn.sessionId,
-        turnId: TurnId.make(turn.id),
-      }),
-    });
-
-    const bytes = yield* live.blobs.take(diff.blobId);
-    const index = new Map((diff.fileIndex ?? []).map((f) => [f.path, f]));
-
-    return parsePatch(decoder.decode(bytes)).map((file): DiffFileInput => ({
-      diff: file,
-      added: index.get(file.name)?.additions ?? file.hunks.reduce((n, h) => n + h.additionLines, 0),
-      removed:
-        index.get(file.name)?.deletions ?? file.hunks.reduce((n, h) => n + h.deletionLines, 0),
-    }));
-  });
+  Effect.map(
+    loadTurnDiff(live, { cwd, sessionId: turn.sessionId, turnId: TurnId.make(turn.id) }),
+    ({ files }) => files
+  );
 
 /** The focused Turn's diff and cached summary, read again when its after-checkpoint moves. */
 export const useTurnFiles = (

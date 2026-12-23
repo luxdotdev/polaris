@@ -23,7 +23,7 @@ test("the Review tab shows each state exactly when its inputs say so (ENG-1680)"
       connection: ["connected", "reconnecting", "offline", "needs-attention"],
     },
     (input) => {
-      const shown = reviewShownOf({ ...input, hostName: "mac-studio" });
+      const shown = reviewShownOf({ ...input, hostName: "vega-studio" });
       const startedHere = input.turnId !== null && input.started === input.turnId;
       const found = input.turnId !== null && !startedHere && input.read === held;
       const open = startedHere || found;
@@ -52,7 +52,7 @@ const rendered = (input: Partial<ReviewShownInput>, started: Array<string> = [])
       read: "none",
       started: null,
       connection: "connected",
-      hostName: "mac-studio",
+      hostName: "vega-studio",
       ...input,
       onStart: (turnId) => started.push(turnId),
       review: () => createElement("Text", null, "the review"),

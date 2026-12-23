@@ -99,7 +99,7 @@ const conflict: IpcError = {
 const mount = (api: LanguageApi, workspace = "polaris") => {
   const state: AppState = {
     ...initialState,
-    hosts: [{ ...hostView("local"), kind: "ssh", label: "Mac Studio" }],
+    hosts: [{ ...hostView("local"), kind: "ssh", label: "Vega Studio" }],
     hostModels: { local: hostModel([{ id: "polaris" }, { id: "warehouse" }]) },
   };
 
@@ -138,7 +138,7 @@ test("an undecided Workspace shows the banner with no file open, naming what Tru
 
   await waitFor(() => expect(banner(view)).not.toBeNull());
   expect(banner(view)?.textContent).toContain(
-    "Trust polaris? Language tooling would run its own code on Mac Studio: its TypeScript and plugins, formatters and build scripts. Nothing else needs trust."
+    "Trust polaris? Language tooling would run its own code on Vega Studio: its TypeScript and plugins, formatters and build scripts. Nothing else needs trust."
   );
   expect(view.getAllByRole("button").map((b) => b.textContent)).toEqual(["Not now", "Trust"]);
 });
@@ -238,7 +238,7 @@ test("a conflict says so on the banner and reads the Workspace again", async () 
 
   await waitFor(() =>
     expect(view.getByRole("alert").textContent).toContain(
-      "Trust changed on Mac Studio meanwhile. Try again."
+      "Trust changed on Vega Studio meanwhile. Try again."
     )
   );
   expect(calls.filter((c) => c.method === "languages.trust.get")).toHaveLength(2);

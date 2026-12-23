@@ -34,7 +34,7 @@ const simulator = AllowedApp.make({
 const render = (state: ComputerUseState, allowed: ComputerUseFeed["allowed"] = []) =>
   renderToStaticMarkup(
     <ComputerUseCard
-      host={{ name: "Mac Studio", platform: "macos", local: true }}
+      host={{ name: "Vega Studio", platform: "macos", local: true }}
       feed={{
         status: ComputerUseStatus.make({ state, checkedAt: new Date().toISOString() }),
         allowed,
@@ -59,7 +59,7 @@ describe("the host page's computer use card", () => {
     expect(html).toContain("Allow Screen Recording");
     expect(html).toMatch(/data-testid="computer-use-service-Accessibility" data-on="true"/);
     expect(html).toMatch(/data-testid="computer-use-service-Screen Recording" data-on="false"/);
-    expect(html).toContain("Always allowed on Mac Studio");
+    expect(html).toContain("Always allowed on Vega Studio");
     expect(html).toContain("Simulator");
     expect(html).toContain("Remove");
     expect(html).toContain("1 app always allowed · others ask each time");

@@ -16,7 +16,7 @@ import {
   wellMeta,
 } from "./queue.ts";
 
-const row = (id: string, since: number, host = "Mac Studio"): SessionRow => ({
+const row = (id: string, since: number, host = "Vega Studio"): SessionRow => ({
   kind: "session",
   key: `${host}/${id}`,
   hostId: host,
@@ -149,8 +149,8 @@ describe("a queued turn's lines", () => {
   const clean = item("clean", 1, reviewed());
 
   test("the hero names the host before the files; a well after, and a clean one says so", () => {
-    expect(heroLine(clean, true)).toEqual({ away: null, detail: "Turn 3 · Mac Studio · 2 files" });
-    expect(wellMeta(clean, true)).toBe("Turn 3 · 2 files · no findings · Mac Studio");
+    expect(heroLine(clean, true)).toEqual({ away: null, detail: "Turn 3 · Vega Studio · 2 files" });
+    expect(wellMeta(clean, true)).toBe("Turn 3 · 2 files · no findings · Vega Studio");
     expect(wellMeta(item("x", 1, { kind: "unreviewed" }), false)).toBe("Turn 3 · 2 files");
   });
 
@@ -164,10 +164,10 @@ describe("a queued turn's lines", () => {
       const stale = { ...clean, row: { ...clean.row, stale: true, connection } };
 
       expect(heroLine(stale, true)).toEqual({
-        away: `Mac Studio ${word}`,
+        away: `Vega Studio ${word}`,
         detail: "Turn 3 · 2 files",
       });
-      expect(wellMeta(stale, true)).toBe(`Mac Studio ${word} · Turn 3 · 2 files · no findings`);
+      expect(wellMeta(stale, true)).toBe(`Vega Studio ${word} · Turn 3 · 2 files · no findings`);
       expect(wellMeta(stale, false)).toBe(`Host ${word} · Turn 3 · 2 files · no findings`);
     }
   );

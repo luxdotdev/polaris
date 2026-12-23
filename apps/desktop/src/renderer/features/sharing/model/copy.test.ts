@@ -99,7 +99,7 @@ describe("sharing copy", () => {
       sessionId,
       title: sessionId,
       owner: { login: owner, name: null, avatar: null },
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       role: "commenter",
       selfPersonId: "p-maya",
       hostOffline: false,

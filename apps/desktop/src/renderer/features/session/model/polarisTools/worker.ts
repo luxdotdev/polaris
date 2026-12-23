@@ -105,7 +105,7 @@ export const ask = (input: typeof AskInput.Type): Built => {
         ...(text === undefined ? [] : [{ text: clip(text) }]),
         ...(question.blocking === true ? [{ text: "· blocking", tone: "faint" as const }] : []),
       ],
-      caption: user ? "Answer in Needs You" : null,
+      caption: user ? "Answer in Needs you" : null,
     },
     well: textWell(text),
     links: [],
@@ -200,7 +200,7 @@ export const propose = ({ task }: typeof ProposeInput.Type): Built => {
 
   return {
     head: {
-      verbs: ["Proposing a Task", "Proposed a Task", "propose a Task"],
+      verbs: ["Proposing a task", "Proposed a task", "propose a task"],
       subject: task?.title === undefined ? null : { text: task.title },
       detail: [],
       caption: null,

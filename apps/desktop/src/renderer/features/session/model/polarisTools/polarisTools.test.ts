@@ -53,12 +53,12 @@ describe("polarisToolView", () => {
   });
 
   test.each([
-    ["", "Started B1 Codex · gpt-5.5 · Mac Studio"],
-    [',"serviceTier":"priority"', "Started B1 Codex · gpt-5.5 · fast mode · Mac Studio"],
+    ["", "Started B1 Codex · gpt-5.5 · Vega Studio"],
+    [',"serviceTier":"priority"', "Started B1 Codex · gpt-5.5 · fast mode · Vega Studio"],
   ])("dispatch reads as the Task started and where, never JSON (%s)", (tier, expected) => {
     const view = call(
       "mcp__polaris__dispatch",
-      `{"tasks":[{"taskId":"B1","worker":{"host":"Mac Studio","selection":{"harness":"codex","model":"gpt-5.5"${tier}}}}]}`,
+      `{"tasks":[{"taskId":"B1","worker":{"host":"Vega Studio","selection":{"harness":"codex","model":"gpt-5.5"${tier}}}}]}`,
       recorded("Dispatch recorded.")
     );
 
@@ -80,7 +80,7 @@ describe("polarisToolView", () => {
     );
 
     expect(line(view)).toBe(
-      "Planned 4 Tasks started Constellations v1 · 1 Gate · edited A2 · canceled A3"
+      "Planned 4 tasks started Constellations v1 · 1 gate · edited A2 · canceled A3"
     );
 
     const rows = view.well?.kind === "tasks" ? view.well.rows : [];
@@ -270,7 +270,7 @@ describe("polarisToolView", () => {
       ].join("\n"),
     });
 
-    expect(line(view)).toBe("Read B2's last 2 Turns");
+    expect(line(view)).toBe("Read B2's last 2 turns");
     expect(view.links).toEqual([{ label: "Open B2", taskId: "B2" }]);
 
     const turns = view.well?.kind === "turns" ? view.well.turns : [];
@@ -297,7 +297,7 @@ describe("polarisToolView", () => {
       '{"question":{"id":"q","to":"user","text":"Wire format?","blocking":false}}'
     );
 
-    expect(asked.caption).toBe("Answer in Needs You");
+    expect(asked.caption).toBe("Answer in Needs you");
     expect(line(call("polaris.message", '{"to":"all","text":"Rebase on main."}'))).toBe(
       "Messaged all workers “Rebase on main.”"
     );
@@ -353,7 +353,7 @@ describe("polarisToolView", () => {
 
   test("an unknown or malformed call still reads, never as JSON", () => {
     expect(line(call("polaris.pin", '{"anything":1}'))).toBe("Ran pin");
-    expect(line(call("polaris.dispatch", '"not an object"'))).toBe("Started ready Tasks");
+    expect(line(call("polaris.dispatch", '"not an object"'))).toBe("Started ready tasks");
     expect(call("polaris.status", "{}", {}, "failed").refusal?.message).toBe(
       "The call didn't reach Polaris"
     );
@@ -412,7 +412,7 @@ describe("history tools", () => {
       rows: [
         {
           session: { id: "s-abc", title: "Lint ratchet" },
-          heading: "codex · idle · 7 Turns · this session",
+          heading: "codex · idle · 7 turns · this session",
           text: null,
         },
       ],
@@ -429,7 +429,7 @@ describe("history tools", () => {
       ].join("\n"),
     });
 
-    expect(line(view)).toBe("Read Fix the flaky test · last 1 Turn");
+    expect(line(view)).toBe("Read Fix the flaky test · last 1 turn");
     expect(view.reply).toBeNull();
     expect(view.sessions).toEqual([{ id: "s-abc", title: "Fix the flaky test" }]);
     expect(view.well?.kind === "turns" ? view.well.turns.map((t) => t.reply) : []).toEqual([
@@ -466,18 +466,18 @@ describe("no raw ids outside Show raw", () => {
 
   test.each([
     [`E-REVISION: Attempt ${attempt} is at revision 3`, "attempt changed"],
-    [`E-REVIEW: Attempt ${attempt} has no Claim to review`, "no Claim to review"],
+    [`E-REVIEW: Attempt ${attempt} has no Claim to review`, "no claim to review"],
     [
       `E-REVISION: Attempt ${attempt}'s Claim changed at revision 6; it now claims 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d`,
-      "its Claim changed; it now claims 3f9c2e1",
+      "its claim changed; it now claims 3f9c2e1",
     ],
     [
       "E-MERGE-CONFLICT: Merging polaris/0b1e/G-x at 3f9c2e1aa4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d into main conflicts in DESIGN.md; nothing was merged",
       "merge conflicts in DESIGN.md",
     ],
-    [`E-TASK-ACTIVE: Task G has active Attempt ${attempt}`, "already has an active Attempt"],
+    [`E-TASK-ACTIVE: Task G has active Attempt ${attempt}`, "already has an active attempt"],
     // An MCP call without a requestId commits under `mcp:<uuid>`, a Loop's later Round too.
-    [`E-TASK-ACTIVE: Task G has active Attempt ${CALL}:G:attempt`, "already has an active Attempt"],
+    [`E-TASK-ACTIVE: Task G has active Attempt ${CALL}:G:attempt`, "already has an active attempt"],
   ])("a refusal says what was wrong without its refs (%s)", (finding, detail) => {
     const view = call(
       "mcp__polaris__review",
@@ -545,14 +545,14 @@ describe("no raw ids outside Show raw", () => {
       "logbook_read",
       '{"task":"B2"}',
       "Logbook · B2 · cursor 812\nEntries (3):\nNext: pass since: 812",
-      "Read B2's Logbook",
+      "Read B2's logbook",
       "3 entries",
     ],
     [
       "daemon_logs",
       '{"lines":40,"stream":"stderr"}',
       "boot\nNext: Inspect.",
-      "Read the Daemon's logs last 40 lines · stderr",
+      "Read the daemon's logs last 40 lines · stderr",
       null,
     ],
     [
@@ -648,7 +648,7 @@ describe("no raw ids outside Show raw", () => {
     ],
     [
       '{"6f1c2b9e-4d3a-4e8b-9c7d-1a2b3c4d5e6f":{"kind":"on-archive"},"0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d":{"kind":"never"}}',
-      "Set attachments.workspaces to 2 Workspaces set",
+      "Set attachments.workspaces to 2 workspaces set",
     ],
     ['{"9f8e7d6c5b4a39281706f5e4d3c2b1a0":{"on":true}}', "Set harness.overrides to 1 entry set"],
   ])("a setting's value reads in words, never JSON (%s)", (value, expected) => {
@@ -668,7 +668,7 @@ describe("no raw ids outside Show raw", () => {
     ],
     [
       "E-SESSION: This call isn't inside a Turn\nFix: Call send_request from within a turn.",
-      "Make this request from inside a Turn",
+      "Make this request from inside a turn",
     ],
     [
       "E-CLAIM-HEAD: The Claim names polaris/665690aa/F4-rows at 2f187da; polaris/665690aa/F4-rows is at 9c1e0b4\nFix: Claim branch polaris/665690aa/F4-rows with head 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b (or an unambiguous prefix of it) once it holds your work.",
@@ -684,7 +684,7 @@ describe("no raw ids outside Show raw", () => {
     ],
     [
       "E-REVISION: Attempt changed\nFix: Review the Claim at 9c1e0b4d2a7f3e6b1c8d5a4f0e9b2c7d6a3f1e8b, then retry with revision 7.",
-      "Review the current Claim, then retry",
+      "Review the current claim, then retry",
     ],
     [
       "E-TRACE-NONE: No traces have reached this checkout\nFix: Set up tracing in Traces (⌘5). Export to http://127.0.0.1:4318/otlp/9f2c.",

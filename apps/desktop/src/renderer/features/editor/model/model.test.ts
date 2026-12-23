@@ -241,7 +241,7 @@ describe("the strip above the code", () => {
       },
     };
 
-    const banner = bannerFor(view({ status: { kind: "ready", model } }), "Mac Studio");
+    const banner = bannerFor(view({ status: { kind: "ready", model } }), "Vega Studio");
 
     expect(banner?.text).toBe("Changed on disk by Claude Code");
     expect(banner?.actions.map((a) => a.label)).toEqual(["Compare", "Keep mine", "Take theirs"]);
@@ -255,7 +255,7 @@ describe("the strip above the code", () => {
 
     const banner = bannerFor(
       view({ status: { kind: "ready", model }, unkept: true }),
-      "Mac Studio"
+      "Vega Studio"
     );
 
     expect(banner?.text).toBe("This unsaved edit is too large to keep after quitting");
@@ -266,7 +266,7 @@ describe("the strip above the code", () => {
     expect(bannerFor(view({ readOnly: true }), "Raspberry Pi 4")?.text).toBe(
       "Polaris on Raspberry Pi 4 can't save files yet"
     );
-    expect(bannerFor(view({}), "Mac Studio")).toBeNull();
+    expect(bannerFor(view({}), "Vega Studio")).toBeNull();
   });
 });
 
@@ -276,12 +276,12 @@ describe("an open that can't read its file", () => {
       unreadableToast(
         "/r/daemon/gone.ts",
         "/r",
-        { label: "Mac Studio", home: null },
+        { label: "Vega Studio", home: null },
         { kind: "missing" }
       )
     ).toEqual({
       title: "Couldn't open daemon/gone.ts",
-      message: "Not found on Mac Studio.",
+      message: "Not found on Vega Studio.",
     });
   });
 

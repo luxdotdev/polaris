@@ -44,7 +44,7 @@ const FIXES: ReadonlyArray<Rewrite> = [
   [/^Accept with mergedHead ([0-9a-f]{7,40})\b/, (m) => `Accept the claimed head, ${m[1]}`],
   [
     /^Review the Claim at \S+, then retry with revision \d+\.$/,
-    () => "Review the current Claim, then retry",
+    () => "Review the current claim, then retry",
   ],
   [
     /^Open \S+, fix setup and dispatch again\.$/,
@@ -55,7 +55,7 @@ const FIXES: ReadonlyArray<Rewrite> = [
     (m) => `Fold this into your next update, or notify again in ${m[1]}s`,
   ],
   [/^Call plan with start /, () => "Start a constellation first"],
-  [/^Call send_request from within a turn\.?$/, () => "Make this request from inside a Turn"],
+  [/^Call send_request from within a turn\.?$/, () => "Make this request from inside a turn"],
   [
     /^Use (?:the vulnerability_update tool|vulnerability_record \{ id, … \}) to propose a dismissal/,
     () => "Propose dismissing it, or name the record it duplicates",

@@ -25,9 +25,9 @@ const machine = (patch: Partial<ConnectionStatusView> = {}): MachineView => ({
   daemon: null,
   key: "studio",
   kind: "ssh",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: "#8FB0E8",
-  alias: "lucas-mac-studio",
+  alias: "ada-vega-studio",
   target: null,
   enabled: true,
   forwardAgent: false,
@@ -92,14 +92,14 @@ test("the header's line has the alias, platform, workspaces and daemon version",
   });
 
   expect(pageLine(view, 4, "0.5.0")).toBe(
-    "ssh lucas-mac-studio · macOS arm64 · 4 workspaces · daemon 0.5.0"
+    "ssh ada-vega-studio · macOS arm64 · 4 workspaces · daemon 0.5.0"
   );
 });
 
 describe("the local Host's row (Paper HS-D2)", () => {
   const local = (
     label: string,
-    hostname = "lucas-mbp",
+    hostname = "ada-mbp",
     platform: "darwin-arm64" | "windows-x64" = "darwin-arm64"
   ): MachineView => ({
     ...machine({
@@ -126,22 +126,22 @@ describe("the local Host's row (Paper HS-D2)", () => {
   });
 
   test("with the default name, the line names the machine by its hostname, never This Mac again", () => {
-    expect(listLine(local(thisClient))).toBe("lucas-mbp · macOS arm64");
+    expect(listLine(local(thisClient))).toBe("ada-mbp · macOS arm64");
   });
 
   test("on Windows, This PC over its hostname, not This PC twice", () => {
     setClientPlatform("win32");
 
     try {
-      const view = local("This PC", "LUCAS-DESKTOP", "windows-x64");
+      const view = local("This PC", "ADA-DESKTOP", "windows-x64");
 
-      expect([hostName(view), listLine(view)]).toEqual(["This PC", "LUCAS-DESKTOP · Windows x64"]);
+      expect([hostName(view), listLine(view)]).toEqual(["This PC", "ADA-DESKTOP · Windows x64"]);
     } finally {
       setClientPlatform(null);
     }
   });
 
   test("a remote host keeps its own name", () => {
-    expect(hostName(machine())).toBe("Mac Studio");
+    expect(hostName(machine())).toBe("Vega Studio");
   });
 });

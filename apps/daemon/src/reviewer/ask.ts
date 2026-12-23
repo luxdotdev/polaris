@@ -25,7 +25,7 @@ import {
   toRiskFindings,
 } from "./output.ts";
 import { followUpPrompt } from "./prompt.ts";
-import { resolveRange, reviewedSessionOf } from "./range.ts";
+import { reviewedRange, reviewedSessionOf } from "./range.ts";
 import { linesAt } from "./run.ts";
 import { continueReviewerSession } from "./session.ts";
 
@@ -103,9 +103,7 @@ interface ReviewedChange {
  */
 const changeOf = (summary: RiskSummary) =>
   Effect.gen(function* () {
-    const range = yield* resolveRange(summary.subject, summary.checkoutId, summary.key.since).pipe(
-      Effect.option
-    );
+    const range = yield* reviewedRange(summary).pipe(Effect.option);
 
     if (Option.isSome(range) && range.value.key.head === summary.key.head) {
       return { cwd: range.value.cwd, base: range.value.base, head: range.value.head };

@@ -79,11 +79,11 @@ const host = (
 
 test.skipIf(swiftc === null)("the extension folds the app's slices across Hosts", () => {
   const { slices } = liveContent([
-    host("a", "Mac Studio", [
+    host("a", "Vega Studio", [
       summary(working("s1", 18, "giant")),
       summary(working("s2", 2, "storm")),
     ]),
-    host("b", "lucas-rpi", [
+    host("b", "attic-rpi", [
       summary(working("s3", 5, "polar")),
       summary(working("s4", 1, "banded")),
       summary(session({ id: "s5", state: "needs-you" }), [
@@ -97,7 +97,7 @@ test.skipIf(swiftc === null)("the extension folds the app's slices across Hosts"
     working: 4,
     since: Math.floor((NOW - 18 * 60_000) / 1000),
     step: null,
-    need: { host: "lucas-rpi", requestId: "r1" },
+    need: { host: "attic-rpi", requestId: "r1" },
     needs: 1,
     // Three at most, the first Host's first.
     celestials: ["claude/storm", "claude/giant", "claude/banded"],

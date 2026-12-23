@@ -159,7 +159,7 @@ _Avoid_: Scheduled task (a Task is a Constellation's), cron job, automation, rou
 A git worktree of a Workspace, tracked by Polaris wherever it lives on disk (whether Polaris, the user, or a Harness created it) and shown under the Agent Session that created it.
 
 **Turn**:
-One message from the user plus everything the Harness does in response; the unit that gets a checkpoint, a diff, and a Review.
+One message from the user plus everything the Harness does in response; the unit that gets a checkpoint, a diff, and a Review. Its changes are what its own Agent Session changed: files others changed meanwhile in the same checkout are listed apart.
 _Avoid_: Step, exchange
 
 **Suggested Reply**:

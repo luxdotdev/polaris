@@ -32,7 +32,7 @@ const host = (state: HostView["status"]["state"], epoch = 1): HostView => {
 
   return {
     ...view,
-    label: "Mac Studio",
+    label: "Vega Studio",
     status: { ...view.status, epoch, capabilities: ["sessions.auto-archive"] },
   };
 };
@@ -68,7 +68,7 @@ const mount = (first: HostView) => {
 };
 
 const select = () =>
-  screen.getByRole("combobox", { name: "Archive dormant sessions on Mac Studio" });
+  screen.getByRole("combobox", { name: "Archive dormant sessions on Vega Studio" });
 
 const choose = async (label: string) => {
   await act(async () => {

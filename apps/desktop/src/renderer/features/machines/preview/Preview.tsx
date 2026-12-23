@@ -102,7 +102,7 @@ const Input = Schema.Struct({
   url: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-/** Each host's Polaris Relay: Polaris Cloud's on Mac Studio, reaching one phone; off elsewhere. */
+/** Each host's Polaris Relay: Polaris Cloud's on Vega Studio, reaching one phone; off elsewhere. */
 const relays = new Map<string, string>([["studio", POLARIS_CLOUD_RELAY_URL]]);
 
 /** As the Daemon does, turning it off keeps the URL. */

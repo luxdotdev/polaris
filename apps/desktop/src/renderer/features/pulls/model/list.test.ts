@@ -54,7 +54,7 @@ const list = (patch: Partial<PullListView> = {}): PullListView => ({
 const PLACES = new Map<string, PlaceInfo>(
   Object.entries({
     linux: { workspace: "widgets", hostLabel: "Linux VM", connected: true, state: "connected" },
-    studio: { workspace: "widgets", hostLabel: "Mac Studio", connected: true, state: "connected" },
+    studio: { workspace: "widgets", hostLabel: "Vega Studio", connected: true, state: "connected" },
     away: { workspace: "sightline", hostLabel: "Pi", connected: false, state: "reconnecting" },
   })
 );
@@ -128,7 +128,7 @@ describe("listModel", () => {
 
     expect(a?.meta).toBe("#88 · acme/widgets · mchen");
     expect(a?.workspace).toEqual({ name: "widgets", where: "Linux VM", away: false });
-    expect(b?.workspace?.where).toBe("Mac Studio · +1 host");
+    expect(b?.workspace?.where).toBe("Vega Studio · +1 host");
     expect(model.groups[1]?.rows[0]?.meta).toBe("#88 · acme/widgets · draft · mchen/income");
     expect(model.groups[2]?.rows[0]?.workspace).toBeNull();
     expect(a?.updated).toBe("2h");
@@ -157,7 +157,7 @@ describe("listModel", () => {
     const model = listModel(
       input({
         list: list({ requested: [row("g", { host: "ghe.acme.com" })] }),
-        checkouts: new Map([["ghe.acme.com/acme/widgets#88", "Mac Studio"]]),
+        checkouts: new Map([["ghe.acme.com/acme/widgets#88", "Vega Studio"]]),
       })
     );
 
@@ -168,7 +168,7 @@ describe("listModel", () => {
       owner: "acme",
       name: "widgets",
     });
-    expect(g?.workspace?.where).toBe("Mac Studio · checked out");
+    expect(g?.workspace?.where).toBe("Vega Studio · checked out");
   });
 
   test("the risk lane comes from the pull request's or session's subject key", () => {
@@ -208,7 +208,7 @@ describe("listModel", () => {
 
     expect(rows.map((r) => r.id)).toEqual(["studio:s1", "away:s4"]);
     expect(rows[0]?.meta).toBe("Claude Code · turns 22–24 · 3 since your last review");
-    expect(rows[0]?.workspace).toEqual({ name: "polaris", where: "Mac Studio", away: false });
+    expect(rows[0]?.workspace).toEqual({ name: "polaris", where: "Vega Studio", away: false });
     expect(rows[1]?.meta).toBe("Claude Code · turn 24 · 1 since your last review");
     expect(rows[1]?.workspace?.where).toBe("Pi · reconnecting");
 
@@ -395,7 +395,7 @@ describe("noticesOf", () => {
       "No GitHub account for acme-corp",
     ]);
     expect(notices[1]?.caption).toBe(
-      "2 workspaces on Mac Studio point at it, so its pull requests aren’t listed"
+      "2 workspaces on Vega Studio point at it, so its pull requests aren’t listed"
     );
     expect(notices[0]?.caption).toContain(
       "or you sign in with SSO. 1 workspace on Linux VM points at it."

@@ -16,6 +16,7 @@ import {
 import { FlatList, type ListRenderItem, Text, useWindowDimensions, View } from "react-native";
 import type { RefObject } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
+import { alsoChangedText } from "../review/otherChanges.ts";
 import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
 import { DataLabel } from "../typography/DataLabel.tsx";
@@ -160,6 +161,13 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
             paddingBottom: bottomInset,
           }}
           indicatorStyle={scheme === "light" ? "black" : "white"}
+          ListHeaderComponent={
+            file.alsoChangedBy === undefined ? undefined : (
+              <Text style={styles.also} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                {alsoChangedText(file.alsoChangedBy)}
+              </Text>
+            )
+          }
           ListEmptyComponent={
             <Text style={styles.empty} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
               {noLinesNote(file.diff)}
@@ -190,6 +198,12 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 14,
     paddingHorizontal: 14,
     paddingTop: 4,
+    paddingBottom: 8,
+    color: colours.textSubtle,
+  },
+  also: {
+    ...mobileType.footnote,
+    paddingHorizontal: 14,
     paddingBottom: 8,
     color: colours.textSubtle,
   },

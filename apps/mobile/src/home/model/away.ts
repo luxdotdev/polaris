@@ -1,6 +1,6 @@
 /**
  * What a row says while its Host isn't Connected, from the real Connection State (CONTEXT.md):
- * "mac-studio reconnecting", "Host needs attention", "mac-studio offline". Home, Review and Needs you share it.
+ * "vega-studio reconnecting", "Host needs attention", "vega-studio offline". Home, Review and Needs you share it.
  */
 import type { ConnectionState } from "@polaris/protocol";
 import { shortHostName } from "./format.ts";

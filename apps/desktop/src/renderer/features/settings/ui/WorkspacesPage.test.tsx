@@ -69,7 +69,7 @@ const mount = (api: LanguageApi, offline = false) => {
   const state: AppState = {
     ...initialState,
     hosts: [
-      { ...hostView("studio"), label: "Mac Studio" },
+      { ...hostView("studio"), label: "Vega Studio" },
       { ...hostView("vm", offline ? "offline" : "connected"), label: "Linux VM" },
     ],
     hostModels: {
@@ -135,8 +135,8 @@ test("lists each shown workspace with its host and Trust decision", async () => 
   const captions = view.getAllByTestId("workspace-trust").map((r) => r.textContent);
 
   expect(captions).toEqual([
-    "polarisMac Studio · Trusted",
-    "siteMac Studio · Not trusted",
+    "polarisVega Studio · Trusted",
+    "siteVega Studio · Not trusted",
     "warehouseLinux VM · isn't connected",
   ]);
   expect(row(view, "polaris").getByRole("switch").getAttribute("aria-checked")).toBe("true");
@@ -148,11 +148,11 @@ test("an undecided workspace says the editor asks; its switch trusts it at the r
   const view = mount(api);
 
   await waitFor(() =>
-    expect(view.getAllByText("Mac Studio · Not decided yet · the editor asks")).toHaveLength(2)
+    expect(view.getAllByText("Vega Studio · Not decided yet · the editor asks")).toHaveLength(2)
   );
   fireEvent.click(row(view, "site").getByRole("switch"));
 
-  await waitFor(() => expect(row(view, "site").getByText("Mac Studio · Trusted")).not.toBeNull());
+  await waitFor(() => expect(row(view, "site").getByText("Vega Studio · Trusted")).not.toBeNull());
   expect(sets).toEqual([{ workspaceId: "site", trusted: true, expectedRevision: 1 }]);
 });
 
@@ -161,12 +161,12 @@ test("turning Trust off records Not trusted", async () => {
   const view = mount(api);
 
   await waitFor(() =>
-    expect(row(view, "polaris").getByText("Mac Studio · Trusted")).not.toBeNull()
+    expect(row(view, "polaris").getByText("Vega Studio · Trusted")).not.toBeNull()
   );
   fireEvent.click(row(view, "polaris").getByRole("switch"));
 
   await waitFor(() =>
-    expect(row(view, "polaris").getByText("Mac Studio · Not trusted")).not.toBeNull()
+    expect(row(view, "polaris").getByText("Vega Studio · Not trusted")).not.toBeNull()
   );
   expect(sets).toEqual([{ workspaceId: "polaris", trusted: false, expectedRevision: 1 }]);
 });

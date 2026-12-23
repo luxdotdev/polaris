@@ -20,7 +20,7 @@ import { askReviewer } from "./ask.ts";
 import { followAutomatic } from "./automatic.ts";
 import { ReviewerSessions } from "./sessions.ts";
 import { recoverReviewer } from "./recovery.ts";
-import { resolveRange } from "./range.ts";
+import { reviewedRange } from "./range.ts";
 import { type RunRequest, runLayers, startRun } from "./run.ts";
 import { Reviewer } from "./service.ts";
 import {
@@ -166,7 +166,7 @@ const make = (options: ReviewerOptions) =>
         Effect.gen(function* () {
           const summary = yield* read(summaryId);
           const { settings, resolved } = yield* resolve(summary.workspaceId);
-          const range = yield* resolveRange(summary.subject, summary.checkoutId, summary.key.since);
+          const range = yield* reviewedRange(summary);
 
           const next = yield* requestWalkthroughs(
             summary,

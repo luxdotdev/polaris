@@ -47,7 +47,7 @@ export interface LimitRow {
   /** The tile and meter hue: the Harness, or `neutral` for a provider without one. */
   readonly hue: string;
   readonly name: string;
-  /** "on Mac Studio" when the provider has rows for other accounts; null otherwise. */
+  /** "on Vega Studio" when the provider has rows for other accounts; null otherwise. */
   readonly hosts: string | null;
   /** "from CodexBar", "from Claude Code": where the readings came from, shown last. */
   readonly source: string;

@@ -11,7 +11,7 @@ import { ago } from "../machines/model.ts";
 
 export const CAPABILITY = "user-access.enrolment";
 
-/** "Allow MacBook Pro on Mac Studio?" */
+/** "Allow MacBook Pro on Vega Studio?" */
 export const requestTitle = (request: UserAccessRequestView, host: string) =>
   `Allow ${request.label} on ${host}?`;
 

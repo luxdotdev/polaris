@@ -27,7 +27,7 @@ export const unlinkBrowser = async (
   host: Pick<HostConnection, "hostId" | "run" | "teammate" | "route">,
   id: LinkedDeviceId
 ) => {
-  if (host.teammate !== null || host.route !== "relay") throw new Error("Not a linked Host");
+  if (host.teammate !== null || host.route !== "relay") throw new Error("Not a linked host");
 
   await requestUnlink(host.hostId, id, () =>
     host.run((client) =>

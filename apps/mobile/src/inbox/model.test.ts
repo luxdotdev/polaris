@@ -77,17 +77,17 @@ const moved = (sequence: number, sessionId: string) =>
 
 describe("the inbox", () => {
   test("interleaves every Host's requests oldest first, as Home ranks them", () => {
-    expect(ids([host("Mac Studio", studio), host("Linux VM", vm)])).toEqual([
-      "Mac Studio/build",
+    expect(ids([host("Vega Studio", studio), host("Linux VM", vm)])).toEqual([
+      "Vega Studio/build",
       "Linux VM/tests",
-      "Mac Studio/push",
+      "Vega Studio/push",
     ]);
   });
 
   test("a request answered anywhere leaves the inbox once its session moves on", () => {
     const answered = [...studio, resolved(2, "build", "r1"), moved(3, "build")];
 
-    const inbox = inboxOf([host("Mac Studio", answered), host("Linux VM", vm)]);
+    const inbox = inboxOf([host("Vega Studio", answered), host("Linux VM", vm)]);
 
     expect(inbox.items.map((row) => row.session.id)).toEqual([
       SessionId.make("tests"),
@@ -108,35 +108,35 @@ describe("the inbox", () => {
 
   test("the footer folds connected Hosts, names each away one, and says its answers wait", () => {
     const inbox = inboxOf([
-      host("Mac Studio", studio),
-      { ...host("lucas-rpi", vm), connection: "reconnecting" },
+      host("Vega Studio", studio),
+      { ...host("attic-rpi", vm), connection: "reconnecting" },
       { ...host("mac-mini.tail0d828.ts.net", []), connection: "offline" },
       host("192.168.1.20", []),
     ]);
 
     expect(inbox.hosts.map((footer) => footer.label)).toEqual([
       "2 connected",
-      "lucas-rpi reconnecting",
+      "attic-rpi reconnecting",
       "mac-mini offline",
     ]);
     expect(inbox.away).toBe(true);
     expect(
-      inboxOf([host("Mac Studio", studio), { ...host("lucas-rpi", []), connection: "offline" }])
+      inboxOf([host("Vega Studio", studio), { ...host("attic-rpi", []), connection: "offline" }])
         .away
     ).toBe(false);
-    expect(inbox.items.find((row) => row.hostName === "lucas-rpi")?.stale).toBe(true);
+    expect(inbox.items.find((row) => row.hostName === "attic-rpi")?.stale).toBe(true);
   });
 
   test("a lone connected Host keeps its name, and with none connected nothing folds", () => {
     const labels = (hosts: ReadonlyArray<HomeHost>) =>
       inboxOf(hosts).hosts.map((footer) => footer.label);
 
-    expect(labels([host("Mac Studio", studio)])).toEqual(["Mac Studio"]);
+    expect(labels([host("Vega Studio", studio)])).toEqual(["Vega Studio"]);
     expect(
-      labels([host("Mac Studio", studio), { ...host("lucas-rpi", []), connection: "offline" }])
-    ).toEqual(["1 connected", "lucas-rpi offline"]);
-    expect(labels([{ ...host("lucas-rpi", []), connection: "offline" }])).toEqual([
-      "lucas-rpi offline",
+      labels([host("Vega Studio", studio), { ...host("attic-rpi", []), connection: "offline" }])
+    ).toEqual(["1 connected", "attic-rpi offline"]);
+    expect(labels([{ ...host("attic-rpi", []), connection: "offline" }])).toEqual([
+      "attic-rpi offline",
     ]);
   });
 });

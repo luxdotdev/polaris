@@ -30,7 +30,7 @@ const keep = (key: string, state: DialectState) =>
 const languages = () => {
   const api = polaris().languages;
 
-  if (api === undefined) throw new Error("Language tooling isn't available on this Host");
+  if (api === undefined) throw new Error("Language tooling isn't available on this host");
 
   return api;
 };

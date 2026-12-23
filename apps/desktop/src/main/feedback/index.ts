@@ -249,7 +249,7 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       if (account?.id === draft.sender.accountId) return account;
 
       return yield* new FeedbackAccountChangedError({
-        message: "the signed-in Account changed; check who it's sent as and send again",
+        message: "the signed-in account changed; check who it's sent as and send again",
       });
     });
 

@@ -184,7 +184,7 @@ export const TraceBar = ({
           data-testid="trace-open-as-request"
           className={ACTION}
         >
-          Open as Request
+          Open as request
         </button>
       )}
       {send === null ? null : (

@@ -53,7 +53,7 @@ const DECISION_WORDS = {
   undecided: "Not decided yet · the editor asks",
 } as const;
 
-/** The row's caption: "Mac Studio · Trusted", or why its Trust can't be read. */
+/** The row's caption: "Vega Studio · Trusted", or why its Trust can't be read. */
 export const trustCaption = (row: WorkspaceTrustRow, read: TrustRead) => {
   if (!row.connected) return `${row.hostLabel} · isn't connected`;
 

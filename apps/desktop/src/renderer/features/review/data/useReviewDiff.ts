@@ -30,7 +30,7 @@ const fetchSection = async (
 
   if (!result.ok) return result.error;
 
-  const { bytes, fileIndex } = result.value;
+  const { bytes, fileIndex, otherChanges, trees } = result.value;
 
   const files = indexPatch(bytes, fileIndex ?? []).map((file, i): ReviewFile => ({
     key: `${section.id}:${file.path}`,
@@ -41,7 +41,12 @@ const fetchSection = async (
     ...noiseOf(file),
   }));
 
-  return { section, bytes, files };
+  return {
+    section: trees === undefined ? section : { ...section, base: trees.base, next: trees.head },
+    bytes,
+    files,
+    others: otherChanges ?? null,
+  };
 };
 
 const isError = <A extends object>(value: A | IpcError): value is IpcError => "code" in value;

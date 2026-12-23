@@ -5,6 +5,7 @@
  * Rendered by Pierre into each file's header slot; it reads its row from `headerStore`.
  */
 import { CheckIcon, cn, DisclosureChevron, SeverityBadge, Tile } from "@polaris/ui";
+import type { ChangedBy } from "@polaris/protocol";
 import { memo } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -14,6 +15,7 @@ import type { MarkSeverity } from "../model/marks.ts";
 import type { PatchFileStatus } from "../model/patch.ts";
 import { ReviewFileMenu } from "./fileMenu.tsx";
 import { IntentGlyph } from "./IntentGlyph.tsx";
+import { alsoChangedText } from "../../session/model/otherChanges.ts";
 import { isMigrationPath } from "../schema/model.ts";
 import { openSchemaDiff, useSchemaLink } from "../schema/store.ts";
 
@@ -24,6 +26,8 @@ export interface HeaderModel {
   readonly additions: number;
   readonly deletions: number;
   readonly binary: boolean;
+  /** Other Agent Sessions whose changes are in it too; null when it's all this one's. */
+  readonly alsoChangedBy: ReadonlyArray<ChangedBy> | null;
   readonly collapsed: boolean;
   readonly viewed: boolean;
   /** Viewed, then its diff changed (GitHub's `dismissed`). */
@@ -193,6 +197,15 @@ const Header = ({ id }: { readonly id: string }) => {
           {(status !== null || row.binary) && (
             <span className="text-caption text-text-subtle shrink-0">
               {row.binary ? "binary" : status}
+            </span>
+          )}
+          {row.alsoChangedBy !== null && (
+            <span
+              className="text-caption text-text-subtle min-w-0 shrink-[4] truncate"
+              title={alsoChangedText(row.alsoChangedBy)}
+              data-testid="review-also-changed"
+            >
+              {alsoChangedText(row.alsoChangedBy)}
             </span>
           )}
           <span className="flex-1" />

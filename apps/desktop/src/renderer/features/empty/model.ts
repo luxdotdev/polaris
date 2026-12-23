@@ -11,7 +11,7 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" :
 export const noSelectionFact = (sessions: number, workspace: string) =>
   `${plural(sessions, "session")} in ${workspace} · K to jump`;
 
-/** The kicker over a stage: "polaris · Mac Studio", or just the Host. */
+/** The kicker over a stage: "polaris · Vega Studio", or just the Host. */
 export const stageKicker = (host: string, workspace: string | null) =>
   workspace === null ? `Set up · ${host}` : `${workspace} · ${host}`;
 
@@ -75,7 +75,7 @@ export interface ReadyHarness {
   readonly version: string | null;
 }
 
-/** "Claude Code 2.1.4 and Codex 0.52.0 are ready on Mac Studio" (Paper 57Q-1). */
+/** "Claude Code 2.1.4 and Codex 0.52.0 are ready on Vega Studio" (Paper 57Q-1). */
 export const readyLine = (ready: ReadonlyArray<ReadyHarness>, host: string): string => {
   if (ready.length === 0) return `No harness is ready on ${host} yet`;
 

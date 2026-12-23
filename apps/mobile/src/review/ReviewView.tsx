@@ -28,6 +28,7 @@ import {
   type DiffView,
   diffSectionOf,
   filesOf,
+  othersOf,
   NO_OVERLAY,
   type OverlayState,
   overlayOf,
@@ -37,6 +38,7 @@ import {
 import { Files } from "./ReviewView/Files.tsx";
 import { Findings } from "./ReviewView/Findings.tsx";
 import { Hero } from "./ReviewView/Hero.tsx";
+import { OtherChanges } from "./ReviewView/OtherChanges.tsx";
 import { ReviewFrame } from "./ReviewView/Frame.tsx";
 import { screenPadding } from "./ReviewView/padding.ts";
 import { SeverityPager } from "./ReviewView/Pager.tsx";
@@ -246,6 +248,7 @@ export const ReviewView = (props: ReviewViewProps) => {
             />
             {files.length === 0 ? null : <Kicker text={`Files · ${files.length}`} />}
             <Files files={files} palette={palette} onOpen={overlays.setFile} />
+            <OtherChanges others={othersOf(props.diff)} />
           </ScrollView>
           {pager.pinned ? (
             <View style={styles.pinned}>

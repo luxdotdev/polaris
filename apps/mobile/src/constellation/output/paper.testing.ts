@@ -116,7 +116,7 @@ const attempt = (id: string, now: number, extra: Partial<Attempt>) =>
     cause: AttemptCause.cases.Initial.make({}),
     by: SessionId.make("lead"),
     sessionId: SessionId.make(`${id}-worker`),
-    hostId: HostId.make("mac-studio"),
+    hostId: HostId.make("vega-studio"),
     worktree: `/w/${id}`,
     branch: id,
     base: "main",
@@ -192,7 +192,7 @@ const graph = (
   new Constellation({
     id: ConstellationId.make("paper"),
     workspaceId: WorkspaceId.make("polaris"),
-    hostId: HostId.make("mac-studio"),
+    hostId: HostId.make("vega-studio"),
     leadSessionId: SessionId.make("lead"),
     name: "Hosts in Settings",
     state: "running",

@@ -25,7 +25,7 @@ const keys = (rows: ReadonlyArray<HomeRow>) => rows.map((row) => row.key.split("
 
 const home = buildHome(
   [
-    host("Mac Studio", [
+    host("Vega Studio", [
       snapshot({
         workspaces: [workspace("w1", "polaris"), workspace("w2", "nj-homes")],
         sessions: [
@@ -88,7 +88,7 @@ test("an empty Home keeps its own empty state under a query", () => {
 
 test("a constellation with no Navigator is found by its Workspace, which its row carries only by id", () => {
   const hosts = [
-    host("Mac Studio", [
+    host("Vega Studio", [
       snapshot({
         workspaces: [workspace("w1", "polaris"), workspace("w3", "atlas")],
         sessions: [

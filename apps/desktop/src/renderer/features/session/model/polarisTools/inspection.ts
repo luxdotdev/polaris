@@ -32,7 +32,7 @@ export const logbookRead = ({ task }: typeof LogbookReadInput.Type, result: Tool
   return {
     ...row(
       ["Reading", "Read", "read"],
-      { text: task === undefined ? "every Task's Logbook" : `${task}'s Logbook` },
+      { text: task === undefined ? "every task's logbook" : `${task}'s logbook` },
       [],
       entries[0] === undefined ? null : count(Number(entries[0]), "entry", "entries")
     ),
@@ -43,7 +43,7 @@ export const logbookRead = ({ task }: typeof LogbookReadInput.Type, result: Tool
 export const logbookNote = ({ task, text }: typeof LogbookNoteInput.Type): Built => ({
   head: {
     verbs: ["Noting on", "Noted on", "note on"],
-    subject: { text: task === undefined ? "the Logbook" : `${task}'s Logbook` },
+    subject: { text: task === undefined ? "the logbook" : `${task}'s logbook` },
     detail: text === undefined ? [] : [quote(text)],
     caption: null,
   },
@@ -65,7 +65,7 @@ export const daemonLogs = (
   { lines = 50, stream = "stdout" }: typeof DaemonLogsInput.Type,
   result: ToolResult | null
 ): Built => ({
-  ...row(["Reading the Daemon's logs", "Read the Daemon's logs", "read the Daemon's logs"], null, [
+  ...row(["Reading the daemon's logs", "Read the daemon's logs", "read the daemon's logs"], null, [
     { text: `last ${count(lines, "line")}` },
     ...(stream === "stderr" ? [{ text: "· stderr" }] : []),
   ]),
@@ -99,7 +99,7 @@ const settingValue = (key: string | undefined, value: Schema.Json | undefined): 
 /** A map keyed by ids, as its Workspaces by name (resolved on the Host) or a count. */
 const idMap = (key: string, ids: ReadonlyArray<string>): Segment =>
   /workspace/i.test(key)
-    ? { text: `${count(ids.length, "Workspace")} set`, workspaces: ids }
+    ? { text: `${count(ids.length, "workspace")} set`, workspaces: ids }
     : { text: `${count(ids.length, "entry", "entries")} set` };
 
 /** An object value: its harness by name and its plain fields in order, else its keys. */

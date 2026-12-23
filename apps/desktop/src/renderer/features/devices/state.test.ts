@@ -21,7 +21,7 @@ const relayFor = (input: {
   readonly answer: "none" | "failed" | "ready";
   readonly sameEpoch: boolean;
 }) => {
-  const seen = host("studio", "Mac Studio", input.state, input.capable ? ["linked-devices"] : []);
+  const seen = host("studio", "Vega Studio", input.state, input.capable ? ["linked-devices"] : []);
   const epoch = input.sameEpoch ? seen.status.epoch : seen.status.epoch - 1;
 
   const answers: Record<typeof input.answer, HostAnswer | undefined> = {

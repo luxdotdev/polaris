@@ -34,7 +34,7 @@ const takesDaybreak = (hostKey: string) =>
 
 /** An older Daemon would drop the option and run the Turn without it. */
 export const DAYBREAK_NEEDS_UPDATE =
-  "This Host's Daemon doesn't take Daybreak yet. Update Polaris there, or turn Daybreak off.";
+  "This host's daemon doesn't take Daybreak yet. Update Polaris there, or turn Daybreak off.";
 
 /** The Harness that lists a gated Model, for a switch on a session this window doesn't know. */
 const HARNESS_OF_GATE: Readonly<Record<ModelGate, HarnessKind>> = {

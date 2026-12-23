@@ -182,7 +182,7 @@ export const StatusFooter = ({ status, children, note, action }: StatusFooterPro
   );
 };
 
-/** A status footer's dot and label ("● mac-studio"); the dot's colour carries the state. */
+/** A status footer's dot and label ("● vega-studio"); the dot's colour carries the state. */
 export const StatusItem = ({
   color,
   label,

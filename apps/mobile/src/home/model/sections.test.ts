@@ -8,7 +8,7 @@ const ACTIVE = 200;
 
 const busyHost = {
   hostId: "h1",
-  name: "Mac Studio",
+  name: "Vega Studio",
   connection: "connected" as const,
   followed: {
     state: applyHostItem(

@@ -19,7 +19,7 @@ const daemon = (patch: Partial<DaemonUpdateView> = {}): DaemonUpdateView => ({
 });
 
 const line = (d: DaemonUpdateView | null, connected = true) =>
-  updateLine({ label: "pi", alias: "lucas-rpi", connected, daemon: d, now: NOW });
+  updateLine({ label: "pi", alias: "attic-rpi", connected, daemon: d, now: NOW });
 
 const failed = (problem: DaemonUpdateProblem | null) =>
   line(
@@ -141,7 +141,7 @@ describe("a host's daemon update line", () => {
 
   test("ssh failures say which: host key, refused key, unreachable", () => {
     expect(failed(problem({ kind: "ssh", sshFailure: "host-key" }))).toMatchObject({
-      failure: { reason: "host-key", detail: "ssh lucas-rpi" },
+      failure: { reason: "host-key", detail: "ssh attic-rpi" },
     });
     expect(
       failed(

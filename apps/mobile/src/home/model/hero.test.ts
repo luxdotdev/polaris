@@ -15,7 +15,7 @@ import { buildHome, type HomeHost } from "./home.ts";
 
 const hostWith = (sessions: NonNullable<SnapshotInput["sessions"]>): HomeHost => ({
   hostId: "h",
-  name: "Mac Studio",
+  name: "Vega Studio",
   connection: "connected",
   followed: {
     state: applyHostItem(emptyHostFeed, snapshot({ sessions })),

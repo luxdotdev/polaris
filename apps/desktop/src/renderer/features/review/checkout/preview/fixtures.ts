@@ -100,7 +100,7 @@ export const STATES: ReadonlyArray<{ readonly name: string; readonly view: ChipV
     name: "Host reconnecting",
     view: { kind: "reconnecting", host: "Linux VM", at: "4f2c1a9", seconds: 40 },
   },
-  { name: "Host offline", view: { kind: "offline", host: "Linux VM", next: "Mac Studio" } },
+  { name: "Host offline", view: { kind: "offline", host: "Linux VM", next: "Vega Studio" } },
   {
     name: "Failed",
     view: { kind: "blocked", host: "Linux VM", block: blockView(failed, "Linux VM") },
@@ -110,7 +110,7 @@ export const STATES: ReadonlyArray<{ readonly name: string; readonly view: ChipV
     view: { kind: "blocked", host: "Linux VM", block: blockView(dirty, "Linux VM") },
   },
   { name: "Removing", view: { kind: "removing", host: "Linux VM" } },
-  { name: "Waiting for a host", view: { kind: "waiting", host: "Mac Studio" } },
+  { name: "Waiting for a host", view: { kind: "waiting", host: "Vega Studio" } },
   { name: "Not on any host", view: { kind: "none" } },
   { name: "Cloning", view: { kind: "cloning", host: "Linux VM" } },
   {
@@ -137,7 +137,7 @@ const CHOICES: ReadonlyArray<HostChoice> = [
   {
     hostKey: "studio",
     workspaceId: "w2",
-    label: "Mac Studio",
+    label: "Vega Studio",
     caption: "nj-homes-choice",
     trailing: "4 ms",
     current: false,
@@ -183,7 +183,7 @@ const model = (
   newCommits: null,
   cloneTargets: [
     { hostKey: "vm", label: "Linux VM", homeDir: "/home/lucas" },
-    { hostKey: "studio", label: "Mac Studio", homeDir: "/Users/lucas" },
+    { hostKey: "studio", label: "Vega Studio", homeDir: "/Users/lucas" },
   ],
   clone: null,
   home: "/home/lucas",

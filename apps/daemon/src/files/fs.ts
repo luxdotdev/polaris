@@ -4,7 +4,7 @@
  * Reach: any path the Host user can read. SSH already grants a shell, so there
  * is no Workspace sandbox. Versioned mutations live in write.ts.
  */
-import type { Stats } from "node:fs";
+import { realpathSync, type Stats } from "node:fs";
 import { lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -57,6 +57,15 @@ export const isWithin = (root: string, path: string): boolean => {
   return (
     suffix === "" || (!isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`))
   );
+};
+
+/** The path with its symlinks resolved, or null when it's gone. */
+export const realPathOrNull = (path: string): string | null => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
 };
 
 export type FileKind = "file" | "directory" | "symlink" | "other";

@@ -24,24 +24,24 @@ func slice(_ host: String, working: Int, step: LiveLine?, need: LiveNeed? = nil,
 
 let working = LiveSummary(slices: [
   slice(
-    "mac-studio", working: 2, step: step("Polaris planning", "Write apps/site/public/index.html"),
+    "vega-studio", working: 2, step: step("Polaris planning", "Write apps/site/public/index.html"),
     celestials: ["claude/tilted-ring", "codex/twin-ring"]),
-  slice("lucas-rpi", working: 1, step: nil, celestials: ["claude/death-star"]),
+  slice("attic-rpi", working: 1, step: nil, celestials: ["claude/death-star"]),
   slice("linux-vm", working: 0, step: nil, celestials: []),
 ])
 
 let takeover = LiveSummary(slices: [
   slice(
-    "mac-studio", working: 2, step: step("Polaris planning", "Write apps/site/public/index.html"),
+    "vega-studio", working: 2, step: step("Polaris planning", "Write apps/site/public/index.html"),
     need: need("approval"), celestials: ["claude/tilted-ring"]),
 ])
 
 let question = LiveSummary(slices: [
-  slice("mac-studio", working: 1, step: nil, need: need("question", harness: nil), celestials: [])
+  slice("vega-studio", working: 1, step: nil, need: need("question", harness: nil), celestials: [])
 ])
 
 let unreadable = LiveSummary(slices: [
-  slice("mac-studio", working: 1, step: step("Release 0.4.3", "Bash: bun test"), celestials: ["codex/storm"]),
+  slice("vega-studio", working: 1, step: step("Release 0.4.3", "Bash: bun test"), celestials: ["codex/storm"]),
   nil,
 ])
 

@@ -45,13 +45,13 @@ const SSH_FAILURE = [
 ].join("\n");
 
 const paper = (at: number): ReadonlyArray<HostInput> => [
-  host("lucas-rpi", "lucas-rpi", "reconnecting", {
+  host("attic-rpi", "attic-rpi", "reconnecting", {
     failure: "relay: tunnel closed by peer (ECONNRESET)",
     lastSeenAt: at - 42 * SECOND,
     sessions: 3,
   }),
   host("build-vm", "build-vm-ubuntu-2404-arm64", "offline", { lastSeenAt: at - 3 * HOUR }),
-  host("mac-studio", "mac-studio", "connected", {
+  host("vega-studio", "vega-studio", "connected", {
     route: "dev-bridge",
     latencyMs: 4,
     lastSeenAt: at - 2 * HOUR,
@@ -135,7 +135,7 @@ export const devHosts = (data: DevHostsData, at: number): ReadonlyArray<HostInpu
       return offline(at);
     case "one":
       return [
-        host("mac-studio", "mac-studio", "connected", {
+        host("vega-studio", "vega-studio", "connected", {
           latencyMs: 1,
           lastSeenAt: at - MINUTE,
           sessions: 1,

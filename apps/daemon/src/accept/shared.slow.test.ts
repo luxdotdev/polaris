@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { SessionId } from "@polaris/protocol";
 import { captureCheckpoint } from "../git/Checkpoints.ts";
 import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir, write } from "../git/testing.ts";
-import { conflictReason, contains, type OtherSession, revertConflicts } from "./shared.ts";
+import { isWithin } from "../files/fs.ts";
+import { conflictReason, type OtherSession, revertConflicts } from "./shared.ts";
 
 const cleanup: Array<string> = [];
 
@@ -158,9 +159,9 @@ describe("conflictReason", () => {
   });
 });
 
-test("a directory contains itself and its children, not a sibling sharing its prefix or its parent", () => {
-  expect(contains("/a/b", "/a/b")).toBe(true);
-  expect(contains("/a/b", "/a/b/c")).toBe(true);
-  expect(contains("/a/b", "/a/bc")).toBe(false);
-  expect(contains("/a/b", "/a")).toBe(false);
+test("a directory isWithin itself and its children, not a sibling sharing its prefix or its parent", () => {
+  expect(isWithin("/a/b", "/a/b")).toBe(true);
+  expect(isWithin("/a/b", "/a/b/c")).toBe(true);
+  expect(isWithin("/a/b", "/a/bc")).toBe(false);
+  expect(isWithin("/a/b", "/a")).toBe(false);
 });

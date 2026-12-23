@@ -36,7 +36,7 @@ const card = (request: ApprovalRequest) => (
     target={request.origin ?? STAGING_POST}
     who="Fix overdue totals"
     turn={12}
-    hostLabel="Mac Studio"
+    hostLabel="Vega Studio"
   />
 );
 
@@ -68,7 +68,7 @@ test("it names the origin's host, the send, where the URL and token came from, n
     "ByFix overdue totals · turn 12",
     "Token.env.local · LEDGER_TOKEN",
   ]);
-  expect(screen.getByTestId("origin-approval").textContent).toContain("Remembered on Mac Studio");
+  expect(screen.getByTestId("origin-approval").textContent).toContain("Remembered on Vega Studio");
 });
 
 test("a write pre-selects Reads and writes and says Reads only denies it; a read pre-selects Reads only", () => {

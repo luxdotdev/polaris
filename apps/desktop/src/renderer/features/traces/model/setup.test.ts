@@ -6,7 +6,7 @@ import { setupState } from "./setup.ts";
 
 const ready = (value: TracesSnapshot) => ({ status: "ready" as const, value });
 
-const connected = { label: "Mac Studio", state: "connected" as const };
+const connected = { label: "Vega Studio", state: "connected" as const };
 
 test("each receiver state has its setup state, and traces have none", () => {
   expect(setupState(ready(fixtureSnapshot("traces")), connected)).toBeNull();
@@ -26,15 +26,15 @@ test("each receiver state has its setup state, and traces have none", () => {
 });
 
 test("a Host that isn't connected reads as reconnecting unless it already gave traces", () => {
-  const away = { label: "lucas-rpi", state: "reconnecting" as const };
+  const away = { label: "attic-rpi", state: "reconnecting" as const };
 
   expect(setupState({ status: "loading" }, away)).toEqual({
     kind: "reconnecting",
-    host: "lucas-rpi",
+    host: "attic-rpi",
   });
   expect(setupState(ready(fixtureSnapshot("empty")), away)).toEqual({
     kind: "reconnecting",
-    host: "lucas-rpi",
+    host: "attic-rpi",
   });
   expect(setupState(ready(fixtureSnapshot("traces")), away)).toBeNull();
 });

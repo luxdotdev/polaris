@@ -52,7 +52,7 @@ beforeAll(async () => {
   workspaceId = await daemon.registerWorkspace();
   connection = openHostConnection({
     hostId: daemon.hostId,
-    name: "Mac Studio",
+    name: "Vega Studio",
     transport: devBridgeTransport({
       hostId: daemon.hostId,
       port: bridge.port,
@@ -83,7 +83,7 @@ const sessionIn = (sessionId: string) =>
 test("the Host reads as its own name, connected, on this network", () => {
   const host = sheetHost(connection, null);
 
-  expect(host).toMatchObject({ hostName: "Mac Studio", state: "connected", route: "network" });
+  expect(host).toMatchObject({ hostName: "Vega Studio", state: "connected", route: "network" });
   expect(permissionModeOn(host, undefined)).toBe("auto");
   expect(host.homeDir).not.toBeNull();
 });

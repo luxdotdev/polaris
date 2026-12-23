@@ -55,7 +55,7 @@ interface Entry {
 }
 
 const refuse = (reason: string): never => {
-  throw new Error(`the Update's zip ${reason}`);
+  throw new Error(`the update's zip ${reason}`);
 };
 
 const readAt = async (file: FileHandle, at: number, length: number) => {

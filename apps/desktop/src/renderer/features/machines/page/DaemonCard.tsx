@@ -87,7 +87,7 @@ const HostSettings = ({
 export interface DaemonCardProps {
   readonly machine: MachineView;
   readonly restart: Restart;
-  /** "Restarts once Mac Studio is connected"; null when it can restart now. */
+  /** "Restarts once Vega Studio is connected"; null when it can restart now. */
   readonly unavailable: string | null;
   readonly command: string;
   readonly upMs: number | null;
