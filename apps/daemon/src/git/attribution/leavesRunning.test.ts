@@ -71,3 +71,14 @@ test.each([
 ])("%p ends with itself", (command) => {
   expect(leavesRunning(command)).toBe(false);
 });
+
+test("commands nested deeper than anyone writes count as leaving something running", () => {
+  const nested = (depth: number) =>
+    Array.from({ length: depth }).reduce<string>(
+      (inner, _, at) => `bash <<E${at}\n$(true)\n${inner}\nE${at}`,
+      "make"
+    );
+
+  expect(leavesRunning(nested(4))).toBe(false);
+  expect(leavesRunning(nested(12))).toBe(true);
+});

@@ -71,8 +71,12 @@ const MANY = 20;
 const endsQuoted = (before: string) =>
   /["'](?:(?!\$\(|`)[^"'])*$/.test(before.replace(NOT_SYNTAX, "_"));
 
-export const leavesRunning = (command: string): boolean => {
-  const run: Array<string> = [];
+/** Commands inside commands past this depth aren't read: they count as leaving something running. */
+const DEEPEST = 8;
+
+const leaves = (command: string, depth: number): boolean => {
+  if (depth > DEEPEST) return true;
+  const run = new Set<string>();
   const documents: Array<string> = [];
 
   const withoutDocuments = command.replace(
@@ -86,14 +90,14 @@ export const leavesRunning = (command: string): boolean => {
         documents.length > MANY ||
         endsQuoted(command.slice(0, at))
       )
-        run.push(body);
+        run.add(body);
 
       return ` ${rest}\n`;
     }
   );
 
   // Whichever shell the command starts may read any of them, or a script one was written to.
-  if (SHELL.test(withoutDocuments)) run.push(...documents);
+  if (SHELL.test(withoutDocuments)) for (const body of documents) run.add(body);
   const quoted: Array<string> = [];
 
   const plain = withoutDocuments.replace(NOT_SYNTAX, (text) => {
@@ -112,7 +116,9 @@ export const leavesRunning = (command: string): boolean => {
   const runsText = RUNS_TEXT.test(plain);
 
   for (const text of quoted)
-    if (runsText || (text.startsWith('"') && SUBSTITUTION.test(text))) run.push(text.slice(1, -1));
+    if (runsText || (text.startsWith('"') && SUBSTITUTION.test(text))) run.add(text.slice(1, -1));
 
-  return run.some(leavesRunning);
+  return [...run].some((text) => leaves(text, depth + 1));
 };
+
+export const leavesRunning = (command: string): boolean => leaves(command, 0);
