@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { REDACT_LINEAR_CASES } from "./linear.testing.ts";
 
-// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work across all 26
-// inputs takes ~2 s while a quadratic regex takes many minutes and hits the hang guard.
+// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work across all the
+// inputs takes a few seconds while a quadratic regex takes many minutes and hits the hang guard.
 const HANG_GUARD_MS = 120_000;
 
 const runner = fileURLToPath(new URL("./linearGuard.runner.testing.ts", import.meta.url));

@@ -7,6 +7,7 @@ import {
   lineEnd,
   marker,
   type Range,
+  recent,
   spaces,
   valueEnd,
 } from "./scan.ts";
@@ -15,16 +16,19 @@ import {
 export const userinfo =
   /(?<![\w.:/@-])(?:\/\/[^\s/?#@:]{0,256}:|[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)))/;
 
-export const xml = /<(?<xml>[\w.-]{1,64})>/;
+// `<password>`, `<wsse:Password Type="…">`, `<password value="…"/>`: the match ends after the name.
+export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=(?<xattrs>\s[^<>]{0,1024})?>)/;
 
 export const sql = /\b(?:PASSWORD|IDENTIFIED[^\S\r\n]+BY)(?=[^\S\r\n])/;
 
 export const bearer = /\b(?:Bearer|Basic)(?=[^\S\r\n]+[A-Za-z0-9+/_=.~-])/i;
 
-export const call =
-  /(?<call>(?<![\w.$])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\([^\S\r\n]*(?=\\*["'`])/;
+// A dotted name as one character class: a repeated group overflowed the regex stack (ENG-1516).
+export const call = /(?<call>(?<![\w.$])[A-Za-z_$][\w$.]*)\([^\S\r\n]*(?=\\*["'`])/;
 
-export const tuple = /(?<tq>\\*["'])(?<tlabel>[\w.-]{1,128})\k<tq>[^\S\r\n]*,[^\S\r\n]*(?=\k<tq>)/;
+// The quote's backslashes are read from the start of their run only (V-255).
+export const tuple =
+  /(?<tq>(?<!\\)\\*["'])(?<tlabel>[\w.-]{1,128})\k<tq>[^\S\r\n]*,[^\S\r\n]*(?=\k<tq>)/;
 
 export const userinfoCredential = (text: string, match: RegExpExecArray, offset: number) => {
   const password = match[0].startsWith("//") ? /[^\s@/?#]{1,256}@/y : /[^\s@/?#:]{1,256}@/y;
@@ -33,7 +37,7 @@ export const userinfoCredential = (text: string, match: RegExpExecArray, offset:
   return end > offset ? credential(text, offset, end - 1) : undefined;
 };
 
-const closingTag = /<\/[^\S\r\n]*([\w.-]{1,64})/g;
+const closingTag = /<\/[^\S\r\n]*(?:[\w.-]{1,64}:)?([\w.-]{1,64})/g;
 
 // The element's own closer, any case or spacing; else the first closer; else the line's end.
 const elementEnd = (text: string, name: string, offset: number): number => {
@@ -49,8 +53,53 @@ const elementEnd = (text: string, name: string, offset: number): number => {
   return first < 0 ? lineEnd(text, offset) : first;
 };
 
-export const xmlCredential = (text: string, name: string, offset: number) =>
-  sensitive(name) ? credential(text, offset, elementEnd(text, name, offset)) : undefined;
+const valueAttribute = /(?:^|\s)value\s*=/i;
+
+const nameAttribute = /(?:^|\s)(?:name|key)\s*=\s*(?:"([^"]{1,128})"|'([^']{1,128})')/i;
+
+// `<param name="password">x</param>`: an element named by its attribute, with no `value` beside it.
+const namedByAttribute = (attributes: string): boolean => {
+  if (valueAttribute.test(attributes)) return false;
+  const named = nameAttribute.exec(attributes);
+
+  return named !== null && sensitive(named[1] ?? named[2] ?? "");
+};
+
+/** A sensitive element's content; with a `value` attribute or self-closing, its attributes too. */
+export const xmlCredential = (
+  text: string,
+  name: string,
+  attributes: string | undefined,
+  offset: number
+): Range | undefined => {
+  const attrs = attributes ?? "";
+  const content = offset + attrs.length + 1;
+
+  if (!sensitive(name)) {
+    return attrs.endsWith("/") || !namedByAttribute(attrs)
+      ? undefined
+      : credential(text, content, elementEnd(text, name, content));
+  }
+
+  if (attrs.endsWith("/")) return credential(text, offset + 1, content - 2);
+  const end = elementEnd(text, name, content);
+
+  if (!valueAttribute.test(attrs)) return credential(text, content, end);
+
+  // Both hold a value: hide to the end of the closing tag's line, which a second pass leaves alone.
+  return credential(text, offset + 1, end > content ? lineEnd(text, end) : content - 1);
+};
+
+const opensValue = /[\r\n"'`\\:=([{,>][^\S\r\n]{0,16}$/;
+
+const closesValue = /[^\S\r\n]{0,16}(?:$|[\r\n"'`\\)\]},;<])/y;
+
+// `bearer abcdefghi` as a whole value: nothing but the scheme and its token between delimiters.
+const standsAlone = (text: string, index: number, end: number): boolean => {
+  if (index > 0 && !opensValue.test(text.slice(Math.max(0, index - 17), index))) return false;
+
+  return endOf(closesValue, text, end) > end || end === text.length;
+};
 
 // Prose says "a basic example"; a credential has a token shape, or follows the HTTP spelling.
 const looksLikeCredential = (scheme: string, token: string): boolean => {
@@ -66,6 +115,14 @@ const looksLikeCredential = (scheme: string, token: string): boolean => {
   );
 };
 
+// HTTP scheme names are case-insensitive, and an opaque token may be letters only (V-248).
+const wholeValue = (text: string, index: number, start: number, end: number): boolean => {
+  const length = end - start;
+  const tokenLike = length >= 8 || (length >= 6 && /[0-9+/=_~.-]/.test(text.slice(start, end)));
+
+  return tokenLike && standsAlone(text, index, end);
+};
+
 const bearerToken = /[A-Za-z0-9+/_.~-]+=*/y;
 
 export const bearerCredential = (text: string, match: RegExpExecArray, offset: number) => {
@@ -74,7 +131,11 @@ export const bearerCredential = (text: string, match: RegExpExecArray, offset: n
 
   if (text.startsWith(marker, start)) return credential(text, start, valueEnd(text, start, "word"));
 
-  return looksLikeCredential(match[0], text.slice(start, end))
+  // `Bearer password=x`: the word is a key and its value follows; the key rule reads it next.
+  if (text[end - 1] === "=" && /[^\s"'`\\,;)\]}]/.test(text[end] ?? " ")) return;
+
+  return looksLikeCredential(match[0], text.slice(start, end)) ||
+    wholeValue(text, match.index, start, end)
     ? credential(text, match.index, end)
     : undefined;
 };
@@ -91,6 +152,17 @@ export const sqlCredential = (text: string, match: RegExpExecArray, offset: numb
   const start = endOf(sqlAssign, text, after);
 
   return credential(text, start, valueEnd(text, start, "sql"));
+};
+
+const netrcEntry =
+  /(?:\bmachine\s+\S+|\bdefault\s+login\s+\S+)\s+(?:(?:login|account)\s+\S+\s+){0,2}$/;
+
+/** netrc's `machine host login bob password x`: the word after `password` (V-251). */
+export const netrcCredential = (text: string, match: RegExpExecArray, offset: number) => {
+  if (match[0] !== "password" || !netrcEntry.test(recent(text, match.index))) return;
+  const start = endOf(spaces, text, offset);
+
+  return credential(text, start, valueEnd(text, start, "word"));
 };
 
 // Getters and factories take a credential's name, not the credential.
