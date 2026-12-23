@@ -2,17 +2,18 @@
 import { posix } from "node:path";
 import { Effect } from "effect";
 import type { loadAstGrep } from "../rules/patterns/native.ts";
-import { referencedModules, sourcePath } from "./labelReach.ts";
+import { jsonTarget, referencedModules, sourcePath } from "./labelReach.ts";
 import { type Modes, regularMode } from "./labelSnapshot.ts";
 
-/** Files that load no code. Any other file outside JS/TS has dependencies the scan can't read. */
-const INERT: ReadonlySet<string> = new Set([".json", ".md", ".txt"]);
+/** Prose loads no code. Any other cited file outside JS/TS has dependencies the scan can't read. */
+const PROSE: ReadonlySet<string> = new Set([".md", ".txt"]);
 
-/** Named like data, but they run commands or name the scripts that do. */
-const COMMANDS: ReadonlySet<string> = new Set(["CMakeLists.txt", "package.json"]);
+const prose = (path: string) =>
+  PROSE.has(posix.extname(path)) && posix.basename(path).toLowerCase() !== "cmakelists.txt";
 
-const inert = (path: string) =>
-  INERT.has(posix.extname(path)) && !COMMANDS.has(posix.basename(path));
+/** JSON is data to the code importing it; cited itself, it may be a config that runs commands. */
+const loadsNothing = (path: string, root: string) =>
+  prose(path) || (path !== root && jsonTarget(path));
 
 type Lookup = {
   readonly api: Awaited<ReturnType<typeof loadAstGrep>>;
@@ -50,7 +51,7 @@ export const independentFiles = Effect.fnUntraced(function* (
     for (const path of pending) {
       if (changed.has(path)) return false;
 
-      if (inert(path)) continue;
+      if (loadsNothing(path, root)) continue;
 
       if (!known.has(path)) known.set(path, yield* load(path));
       const targets = known.get(path);

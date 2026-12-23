@@ -167,6 +167,7 @@ test.each([
   ["an unresolved import", "wide.ts", "export { value } from './missing';\n"],
   ["a computed loader", "wide.ts", "export const load = (name: string) => import(name);\n"],
   ["build commands", "CMakeLists.txt", "execute_process(COMMAND node first.ts)\n"],
+  ["configured commands", "tasks.json", '{"tasks":[{"command":"node first.ts"}]}\n'],
   ["package scripts", "package.json", '{"scripts":{"build":"node first.ts"}}\n'],
   ["a language the scan cannot read", "tool.py", "print('ready')\n"],
 ])(
@@ -196,6 +197,20 @@ test(
       await commitAll(cwd, "Change the value at its end");
 
       expect(await labels(cwd, base, ["second.ts", "chain0.ts"])).toEqual([true, false]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: a cited file that imports JSON data keeps its label",
+  () =>
+    repo(async (cwd) => {
+      write(cwd, "shade.ts", "import settings from './settings.json';\nexport default settings;\n");
+      const base = await commitAll(cwd, "Read the settings");
+      write(cwd, "first.ts", "export const value = 10;\n");
+      await commitAll(cwd, "Change an unrelated value");
+
+      expect(await labels(cwd, base, ["shade.ts"])).toEqual([true]);
     }),
   HEAVY_GIT_MS
 );
