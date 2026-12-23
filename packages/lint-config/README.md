@@ -17,7 +17,7 @@ All at `error`. Type-aware rules run through `oxlint-tsgolint`, which uses the T
 - **`max-lines`**: 750 per file, blank lines skipped, comments counted.
 - **`sonarjs/cognitive-complexity`**: 15 per function.
 - **`polaris/no-long-comment`**: at most two lines of prose per comment.
-- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep over 50 ms, except in `*.nightly.test.ts` and `*.nightly.test.tsx`. See below.
+- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep of any length, except a poll of up to 50 ms inside a loop, and except in `*.nightly.test.ts` and `*.nightly.test.tsx`. See below.
 - **`polaris/await-expect-promise`**: an `expect(…).rejects` / `.resolves` statement must be awaited. bun types the matcher as `void`, so write `await Promise.resolve(expect(p).rejects.toThrow(…))`; unawaited, the assertions after it run before the promise settles.
 - **`polaris/effect-cleanup-return`**: a `useEffect` / `useLayoutEffect` / `useInsertionEffect` callback is never `async` and has a block body, unless its expression body is a function, an identifier (a cleanup) or `void …`. React calls whatever an effect returns as its cleanup; Chromium's scroll methods return a Promise though the DOM types say `void`, so `() => el.scrollIntoView()` threw on unmount and blanked the window (ENG-756). Write `{ return subscribe(); }` when the call returns a cleanup.
 - **`polaris/no-ptr-argument`** (`plugins/polaris/ptrArgument.mjs`): `bun:ffi`'s `ptr(…)` (however imported) is never a direct call argument; pass the typed array, or a subarray or view for an offset (ADR 0066). `ptr()` roots nothing, so the buffer can be collected before the call reads it. Storing an address (`BigInt(ptr(x))`, a `const`) stays allowed where a later call keeps its memory alive.
@@ -78,15 +78,15 @@ Fixing a violation: if the comment explains **why**, write an ADR and leave a po
 
 A fixed sleep in a test is slow when it's long enough and flaky when it isn't. Wait on a condition (poll, an event, a `Deferred`), or use `TestClock` for time the code under test measures.
 
-It reports a sleep whose duration is a literal or a `const` in the same file (`60 * 1000`, the longer branch of `a ? 500 : 10`, `"2 seconds"`, `Duration.seconds(2)`) above `MAX_SLEEP_MS` (50):
+It reports a sleep whose duration is a literal or a `const` in the same file (`60 * 1000`, the longer branch of `a ? 500 : 10`, `"2 seconds"`, `Duration.seconds(2)`), of any length above zero:
 
 - `Bun.sleep`, `Bun.sleepSync`, `Effect.sleep`;
 - `sleep(n)`, `delay(n)` and `setTimeout(n)` (`node:timers/promises`), and any local helper that passes its first parameter to a sleep, whatever its name;
 - `new Promise((r) => setTimeout(r, n))`, when the timer is all the executor does.
 
-These don't count: `Effect.sleep` in a file that imports `TestClock`, a sleep directly inside `Promise.race`/`any` or `Effect.race`/`raceAll`/`raceFirst` (it bounds a wait), and a timer that rejects or schedules work.
+These don't count: `Effect.sleep` in a file that imports `TestClock`, a sleep directly inside `Promise.race`/`any` or `Effect.race`/`raceAll`/`raceFirst` (it bounds a wait), a poll of up to `MAX_SLEEP_MS` (50) inside a `while`, `do` or `for (;;)` loop, and a timer that rejects or schedules work. A `for…of` only repeats a case, so a sleep in one still counts.
 
-It can't see an imported constant, a computed duration, an aliased helper or `Effect.delay`. Proving that something does not happen sometimes needs a real wait; keep those at 50 ms or under, or disable the line with the reason.
+It can't see an imported constant, a computed duration, an aliased helper or `Effect.delay`. To prove that something does not happen, wait for a later event that could only follow it, or for the work to report itself idle. If only a real wait can prove it, disable the line with the reason.
 
 ## Test determinism (ENG-1740)
 

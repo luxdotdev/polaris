@@ -15,8 +15,8 @@ module constellations_test {
   run unstartedTasksAreReadyOrWaitingAcrossRestartTest = base
     .expect(taskState(view, 0) == "ready" and taskState(view, 1) == "waiting" and safety)
     .then(restart).expect(taskState(view, 0) == "ready" and taskState(view, 2) == "waiting" and safety)
-    .then(start(0, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
-    .expect(taskState(view, 1) == "ready" and taskState(view, 2) == "waiting" and safety)
+    .then(start(0, 1, -1)).then(claim(0, 1, 42, false, true)).expect(witnessClaim and safety)
+    .then(accept(0, 2, 42)).expect(taskState(view, 1) == "ready" and taskState(view, 2) == "waiting" and witnessAccepted and safety)
 
   run blockWaitsForAcceptanceAndUnblockRequiresTurnTest = working
     .then(plan([Edit({ task: 1, deps: Set(), revision: 1 , parent: -1, gate: false })]))
@@ -268,7 +268,7 @@ module constellations_test {
 
   run slotStallNamedOnceAcrossRestartTest = working
     .expect(stalledSlots(view) == Set(0))
-    .then(auditSlot(0)).expect(view.slotAudited == Set(0) and view.deliveries == [] and safety)
+    .then(auditSlot(0)).expect(view.slotAudited == Set(0) and view.deliveries == [] and witnessSlotAudit and safety)
     .then(restart).then(auditSlot(0)).expect(log.length() == 6 and slotAuditOncePerStall and safety)
     .then(startFirstTurn(0)).expect(stalledSlots(view) == Set() and safety)
   run detectsRepeatedSlotAuditTest = working.then(auditSlot(0))
@@ -628,7 +628,7 @@ module constellations_test {
   run questionToTheUserIsTheUsersOrTheNavigatorsTest = asked
     .expect(routedTo(view, askKind(view, 1), 1) == "navigator")
     .then(answer(1, 0)).then(answer(1, 2)).expect(unanswered(view, 1) and safety)
-    .then(answer(1, 3)).expect(view.answers.get(1) == "navigator" and safety)
+    .then(answer(1, 3)).expect(view.answers.get(1) == "navigator" and witnessNavigatorAnswer and safety)
     .then(answer(1, USER)).expect(view.answers.get(1) == "navigator" and safety)
   run escalatedQuestionIsOnlyTheUsersTest = asked.then(escalate(1, 0)).expect(view.escalated == Set() and safety)
     .then(escalate(1, 3)).expect(view.escalated == Set(1) and routedTo(view, askKind(view, 1), 1) == "user" and safety)

@@ -143,7 +143,7 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
-    "polaris/no-fixed-sleep reports fixed sleeps over 50 ms, outside races and TestClock",
+    "polaris/no-fixed-sleep reports fixed sleeps outside polls, races and TestClock",
     () => {
       const lines = lintFixtures("polaris")
         .filter((d) => d.code === "polaris(no-fixed-sleep)")
@@ -151,12 +151,14 @@ describe("custom oxlint plugins", () => {
         .sort();
 
       // A multi-line sleep reports on its first line; the silent function's lines never report.
-      const reported = [12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28];
+      const over50 = [12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28];
+      // Any length counts unless a loop polls with it; a `for…of` and a callback in a loop don't.
+      const short = [65, 66, 67, 71, 74, 76];
 
       expect(lines).toEqual(
         [
           "fixtures/fixed-sleep-testclock.testing.ts:10",
-          ...reported.map((line) => `fixtures/fixed-sleep.testing.ts:${line}`),
+          ...[...over50, ...short].map((line) => `fixtures/fixed-sleep.testing.ts:${line}`),
         ].sort()
       );
     },

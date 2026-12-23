@@ -123,8 +123,9 @@ On a pull request, CI selects by what the change affects (`turbo query affected`
 | Lint, typecheck, licences (Linux) | Always | Static checks, including the Daemon import budget; script and release-signer tests use controlled inputs. |
 | Platform checks (Windows) | Always | The remote-only Client's fixed test list and scripts typecheck. |
 | Tests (Linux packages, Windows Daemon) | Affected packages | Fast and slow tiers only; fixed property and model seeds, with nondeterministic and quarantined tests excluded. |
-| Spec replays (Linux) | `@polaris/spec` affected | Committed fixtures and replay assertions, not a performance threshold. |
-| Spec, simulator and trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Static typecheck, explicit scenarios, fixed simulation seeds and deterministic replay. |
+| Spec replays (Linux, four shards) | Spec, Protocol, Constellation or a language runtime dependency changed | Committed fixtures and replay assertions; recorded file times only balance the shards. |
+| Spec and simulator (Linux, two simulator shards) | `packages/spec/` or Quint pin changed | Static typecheck, explicit scenarios and fixed Quint seeds. |
+| Spec trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Fixed-seed Engine model tests and replay of their committed events. |
 | Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or `scripts/build-daemon.ts` changed | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. No latency budget. |
 | Relay: fmt, clippy and Rust tests (Linux) | Relay affected | Pinned toolchain and locked dependencies; fixed contract and behavior assertions. |
 | CI (Linux) | Always | Aggregates the job conclusions; a failed or cancelled required check cannot pass. |
@@ -136,7 +137,6 @@ See [the ENG-1738 timing sample](tooling/ci/required-lane.md) for job medians an
 These report and block no merge:
 
 - **Nightly**, once a night on main: every package in all three tiers on Ubuntu and macOS; on Windows the Daemon in all three tiers and the Client tests CI runs there. A red job files a `ci-red` issue.
-- **Apalache**, the spec's bounded check, runs only in the nightly.
 - **Daemon benchmarks** report against the last three available scheduled nights (or the checked-in reference to start). A scenario failure turns its shard red; no metric gates.
 - **Desktop budgets** build and exercise the Desktop App under Xvfb. Memory, Workspace-switch latency and frame pacing run together only in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.

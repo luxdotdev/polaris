@@ -29,6 +29,7 @@ jobs:
       others: ${{ steps.scope.outputs.others }}
       spec-replays: ${{ steps.scope.outputs.spec-replays }}
       spec: ${{ steps.scope.outputs.spec }}
+      spec-traces: ${{ steps.scope.outputs.spec-traces }}
       binaries: ${{ steps.scope.outputs.binaries }}
       relay: ${{ steps.scope.outputs.relay }}
     steps:
@@ -45,14 +46,14 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          flags=(daemon others spec-replays spec binaries relay)
+          flags=(daemon others spec-replays spec spec-traces binaries relay)
           all() { for f in full "${flags[@]}"; do echo "$f=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" != pull_request ]; then
             echo "A push to main runs everything." | tee -a "$GITHUB_STEP_SUMMARY"
             all; exit 0
           fi
 
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           # turbo's lockfile and workspace-package diffs are narrower than this; these run everything.
           root=$(grep -E '^(bun\.lock|package\.json|turbo\.json|tsconfig\.base\.json|patches/|tooling/|\.github/)' <<<"$changed" || true)
           if [ -n "$root" ]; then
@@ -70,8 +71,11 @@ jobs:
           echo "full=false" >> "$GITHUB_OUTPUT"
           out daemon has @polaris/daemon
           out others grep -qvxE '(@polaris/(daemon|spec))?' <<<"$affected"
-          out spec-replays has @polaris/spec
-          out spec path '^(packages/spec/|apps/daemon/src/(engine|store|verification)/|packages/client/src/resume\.ts$)'
+          # Replay imports: Protocol, Constellation delivery and the language runtime's dependency tree.
+          out spec-replays path '^(packages/(spec|protocol)/|apps/daemon/src/((constellation|files|git|languages|memory|platform|service|transport)/|(lines|paths|services)\.ts$))'
+          # Quint is pinned in packages/spec/package.json and resolved by the root bun.lock.
+          out spec path '^packages/spec/'
+          out spec-traces path '^(packages/spec/|apps/daemon/src/(engine|store|verification)/|packages/client/src/resume\.ts$)'
           out binaries eval 'has @polaris/daemon @polaris/client || path "^scripts/build-daemon\.ts$"'
           out relay has @polaris/relay
 
@@ -167,13 +171,6 @@ jobs:
             scope: others
             run: bunx turbo run test {0} --filter=!@polaris/daemon --filter=!@polaris/spec
         include:
-          # Once, on Linux: they replay runtime traces through the spec, with no
-          # platform-specific code under test.
-          - os: ubuntu-latest
-            part:
-              name: spec replays
-              scope: spec-replays
-              run: bunx turbo run test {0} --filter=@polaris/spec
           # The whole Daemon suite on Windows; Windows ships a remote-only Client, whose
           # tests run in `platform-checks`. Tests that don't apply there skip with the gap they name.
           - os: windows-latest
@@ -218,7 +215,7 @@ jobs:
         if: env.RUN == 'true'
       # The Daemon's, the Mobile App's and the relay's own suites start the relay's binary.
       - uses: ./.github/actions/relay-binary
-        if: env.RUN == 'true' && matrix.part.scope != 'spec-replays'
+        if: env.RUN == 'true'
       # Quint fetches its evaluator on first use through GitHub's unauthenticated API, which
       # shared runners exhaust; fetch it once, authenticated (tests replay traces through Quint).
       # It ships no Windows build.
@@ -247,6 +244,30 @@ jobs:
           path: apps/daemon/junit.xml
           if-no-files-found: warn
 
+  spec-replays:
+    name: Spec replays (${{ matrix.shard }}/4)
+    needs: scope
+    if: needs.scope.outputs.spec-replays == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Fetch the Quint evaluator
+        run: bun packages/spec/scripts/fetch-evaluator.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Replay traces through Quint
+        working-directory: packages/spec
+        run: bun run test --shard=${{ matrix.shard }}/4 --parallel=1 --timings=replay-timings.json
+
   spec:
     name: Spec (Quint)
     # packages/spec/README.md. The model-based tests themselves run in `test`.
@@ -268,12 +289,15 @@ jobs:
         run: bun run spec -- --part checks
 
   spec-simulate:
-    name: Spec (Quint simulator)
-    # The simulator half of `bun run spec`, on its own runner so neither half sets the lane's time.
+    name: Spec (Quint simulator ${{ matrix.shard }}/2)
     needs: scope
     if: needs.scope.outputs.spec == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -285,13 +309,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Quint simulation (fixed seed), witnesses and mutants
-        run: bun run spec -- --part simulate
+        run: bun run spec -- --part simulate --shard ${{ matrix.shard }}/2
 
   spec-traces:
     name: Spec trace validation
-    # Apart from `spec` and `spec-simulate`, whose Quint runs take minutes on their own.
     needs: scope
-    if: needs.scope.outputs.spec == 'true'
+    if: needs.scope.outputs.spec-traces == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -306,7 +329,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Trace validation (Engine runs replayed through the spec)
         run: |
-          (cd apps/daemon && POLARIS_TRACE_DIR="$RUNNER_TEMP/traces" POLARIS_PBT_RUNS=30 \
+          set -euo pipefail
+          (cd apps/daemon && POLARIS_TRACE_DIR="$RUNNER_TEMP/traces" \
             bun ../../tooling/test/watchdog.ts src/verification/engine.model.slow.test.ts)
           (cd packages/spec && bun scripts/replay.ts "$RUNNER_TEMP/traces")
 
@@ -460,6 +484,7 @@ jobs:
         platform-checks,
         test,
         spec,
+        spec-replays,
         spec-simulate,
         spec-traces,
         build-daemon,

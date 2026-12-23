@@ -1,6 +1,6 @@
 # @polaris/spec
 
-A formal model of how Polaris turns commands into committed events and how every Client comes to see exactly those events, written in [Quint](https://quint-lang.org) (TLA+ semantics, checked with Quint's simulator and with Apalache). Linear: ENG-209.
+A formal model of how Polaris turns commands into committed events and how every Client comes to see exactly those events, written in [Quint](https://quint-lang.org) (TLA+ semantics, checked with Quint's simulator). Linear: ENG-209.
 
 It covers the event store's group commit, receipts and gapless sequence (`apps/daemon/src/store/EventStore.ts`), the live hub's bounded subscribers (`store/hub.ts`), the Engine's streams and recovery rule (`apps/daemon/src/engine/streams.ts`, `recovery.ts`), approvals, Archive and late Harness reports (the session machine, `engine/session.ts`), accepting Turns and the review-only events (M2 Review, ENG-217), and the Client's resumable feeds (`packages/client/src/resume.ts`). The same properties are tested against the real code by the model-based tests in `apps/daemon/src/verification/`.
 
@@ -14,7 +14,7 @@ It covers the event store's group commit, receipts and gapless sequence (`apps/d
 | `shared_memory_privacy` in `polaris.qnt` | A nonempty startup brief, recalled lesson, or session-visible protected Approval first records a content-free fence. `store/memoryPrivacy.ts` and `store/EventStore.ts` order it with Share publication, effective Constellation expansion, and `SessionCreated` for Forks. Forks, Constellation Handovers and Navigator Watches copying Lead Turns inherit the source's existing fence in the same transaction; prior Share coverage blocks a private transfer into its destination. `engine/fork.ts` bounds an earlier Fork's transcript at its own `SessionCreated` sequence. Admission checks the receiver's transitive starter and parent lineage against current and historical Shares. The receiver's durable fence also protects that lineage from later Share publication or expansion; a starter link alone does not copy private context. Refused Shares and graph updates publish nothing, even after opt-out or restart. An unrevoked Share remains potentially live after expiry because the Host clock can move backward. Session-scoped MCP controls reauthorize at the committed boundary. MCP reads use the same lineage-aware decision; they fence the private recipient before returning copied fenced content or omit it if Share won ordering. Metadata and empty reads do not transfer a fence. `constellation/delivery/{digest,watchTurn,local}.ts` use the commit decision’s transfer guard for Worker result text, including question-only Watches and local Worker-to-Worker peer messages. A Share that wins ordering leaves workflow state visible, without copying that Worker’s text. If delivery wins ordering, its receiver’s fence commits before the Turn or steer is visible. `privateResults.test.ts` exercises both orders, direct and effective coverage, and user Claim acceptance. `dispatchControl` models local StartSession, SendTurn, Steer (including attachment-only) and changed EditQueuedTurn prompts; `engine/dispatch.ts` admits that content against the prospective model before publishing any event, fence, receipt or Harness reaction. The target guard runs before receipt lookup; duplicate receipts never redeliver, and a no-op queue edit transfers nothing. `Engine.sessionGrants.test.ts` checks both Share orderings and that ordinary, same-session and owner input keep their existing behavior. Unlike a refused control, a graph projection retains safe assignment/review metadata. Worker assignments and operator delivery, Inspector briefs, and subsequent local projections consult the originating Session, not whoever holds its role on delivery. These paths use the same writer transfer check; neither an empty body nor an owner-only read propagates exposure. `describe` and `deliverDescription` model retaining that source across a delayed delivery. These are Host-local guarantees, not a model of remote assignment packets. The privacy table is authoritative metadata in the Host database, never regenerated from projections. `verification/sharedMemory.model.slow.test.ts` checks ordered outcomes against SQLite; `Engine.sharedMemory.test.ts` checks when actual delivery crosses the boundary. `ProposalDeclined` stores the authenticated author's Session ID or explicit user provenance. Incremental status and Watch use that attribution, falling back to the event-time Lead for legacy rows. `deliverDecline` preserves the decline line even when the reason is withheld. `startNavigatorLead` maps to `constellation/navigator/start.ts`: the EventStore admits the agent-authored name and first brief against the prospective Lead, committing the fence with the graph and Turn or refusing the entire start. Explicit user input adds no fence. When the generated brief includes the stored Navigator title, that text keeps its Navigator provenance even on a user start. `delivery/watch.test.ts`, `status.test.ts`, and `navigator/privateStartup.test.ts` exercise these paths. |
 | `session_grants` in `polaris.qnt` | Session Grants and Grant Approvals (ENG-1022, ADR 0119): `request` checks `engine/sessionGrantPolicy.ts`, `allow` is the user-only `approval.respond` transition and atomically records `SessionGrantRemembered`. Scope is session or workspace; Turn actions outside the Starter chain ask each time. `start` checks every ancestor budget inside `EventStore.commit`; `worker` uses separate Constellation accounting. `subagentStart` models the Agent Session-bound Polaris MCP exemption (ADR 0143), at depth one and at no looser permission than its parent. It spends no Starter slot or Grant. `request` refuses a Polaris Subagent's start even with a remembered Workspace Grant, and `start` rechecks at commit; the Engine applies the same refusal to Fork commands. `depthOne` rules out a Polaris Subagent anywhere in a Starter chain. `setPermissionMode` lowers all non-archived Subagents in the same decision and never raises them with the parent; `unarchiveCapped` applies the Subagent’s current ceiling in the Archived → Dormant Session transition (covered in `engine/session.test.ts`), and `subagentSend` checks that ceiling before a wake. The `permissionCap` invariant covers every non-archived linked Subagent. The spec models committed modes, not Harness Stop acknowledgements. The parent’s Turn interrupt leaves the child running; `archiveParent` refuses while a child still runs; `child-stop.qnt` refines the Stop that must finish before Archive commits. The HTTP tests in `mcp/sessions/subagents.test.ts` drive the real Daemon decision and fake Harnesses. Spending means Starting or Working; Interrupt frees the slot. Idle, Needs You, Limited, In Terminal, Dormant, Failed and Archived do not spend. Restart withdraws requests but keeps remembered Grants. `budget` bounds every ancestor, `authority` excludes user-only actions. `engine/Engine.sessionGrants.test.ts` checks real Engine outcomes; the verification suite exercises the same machine and durable store. A Remote Agent (ADR 0124, ENG-1186) is a caller outside every chain: `remoteStart` is `StartSession` with a `RemoteAgent` Starter, a root session with no budget; `remoteAct` is `remoteAgentRefusal` in `engine/sessionGrantPolicy.ts`, a Turn only to a session it started and every other command refused, never held for an Approval (ENG-1192). `remoteOwnOnly` is part of `safety`; `mcp/remote/remote.test.ts` checks the Engine's refusals. |
 | `schedules` in `polaris.qnt` | [Schedule firing and recovery](#schedule-firing-and-recovery) (ADR 0145, ENG-1512): the timer, firing identity, commit boundaries, and invariants checked against the real Daemon. |
-| `polaris.qnt` | The model, its properties, and its instances: `current` (the code as it is), `review` (the code as it is, with Clients also accepting Turns and recording Verdicts, in one session), `finding1` … `finding4` (the code before each finding's fix, kept as mutants that must still violate `safety`), `unseen` (the code as it is, with Clients also marking sessions seen) and its mutant `unseen_recommits_mutant`, `feed_fresh_once_mutant` (ENG-1479: a feed resuming from a cursor with no Snapshot), and `small` (for Apalache). |
+| `polaris.qnt` | The model, its properties, and its instances: `current` (the code as it is), `review` (the code as it is, with Clients also accepting Turns and recording Verdicts, in one session), `finding1` … `finding4` (the code before each finding's fix, kept as mutants that must still violate `safety`), `unseen` (the code as it is, with Clients also marking sessions seen) and its mutant `unseen_recommits_mutant`, `feed_fresh_once_mutant` (ENG-1479: a feed resuming from a cursor with no Snapshot), and `small` (the bounded instance). |
 | `polaris_test.qnt` | Scenario tests: interleavings written out by hand (group commit, retry after a crash, answer races, withdrawal races, a Secret Request timing out, restart, a usage limit waiting for Continue, a dropped subscriber, the host feed, Archive, late approval requests, accepting Turns, Verdicts off the host stream, an upstream defect failing a feed, an interrupted feed waiting for the next connection epoch, an overflowed feed asking for a Snapshot until one lands, a Stop recorded once and confirmed, a Stop the Harness never answers, one that didn't stop until forced, the session beside a forced Stop, force refused before that, a late expiry, Unseen until seen on any Client and Unseen again after the next Turn, seeing a session no Turn ended in), and one per finding against its mutant, one against the Unseen mutant, and one against the ENG-1479 fresh-once mutant. |
 | `computer-use.qnt` | Computer use (ENG-846, ADR 0107): app and headed-input approvals, the always-allowed and always-refused lists, and one session per app. Imported by `computer_use` and its three mutants in `polaris.qnt`. |
 | `computer-use-request.qnt` | A session asks for computer use while it's off (ENG-846): the `computer-use` approval, Not now, the Host turning Ready, and the Harness reopening after the Turn. Imported by `computer_use_request` and its two mutants in `polaris.qnt`. |
@@ -49,19 +49,68 @@ The `schedules` module models one Schedule. `Auto(o)` identifies its automatic f
 ## Running it
 
 ```sh
-bun run spec                                       # typecheck, scenario tests, simulator (~45 s)
+bun run spec                                       # typecheck, scenario tests, simulator
 bun run spec -- --samples 20000                    # a longer simulation
-bun run spec -- --verify                           # also Apalache (Java 17+), up to 4 steps
-bun run spec -- --verify --steps 5                 # deeper; see "Numbers" for the cost
+bun run spec -- --part simulate --shard 1/2        # first simulator shard
 cd packages/spec && npx quint run polaris.qnt --main=finding2 --invariant=archivedIsClosed   # a finding's counterexample
 ```
 
-`quint run` and `quint test` download Quint's Rust evaluator on first use, and `quint verify` downloads Apalache; both come from GitHub releases.
+`quint run` and `quint test` download Quint's Rust evaluator from GitHub releases on first use. CI runs scenarios and the simulator only when the spec or its Quint pin changes (a push to main or a root-file change runs everything). The pool caps at four workers, one per available core and per GiB after reserving 1 GiB. GitHub's [standard `ubuntu-latest` runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) give public repositories 4 vCPUs and 16 GB RAM, and private repositories 2 vCPUs and 7 GB RAM.
+
+Spec replays stay in the required lane, balanced across four jobs by `replay-timings.json` (file durations, in milliseconds). Refresh them from `packages/spec` with `bun run test --timings=replay-timings.json --update-timings`. Trace validation stays separate so Engine, store, verification and Client resume changes run it without running Quint scenarios and simulation.
+
+| Required job | Previous hosted mean | Estimated wall time | Basis (ENG-1740 audit, December 2026) |
+|---|---:|---:|---|
+| Quint typecheck and scenarios | 13.2 min | ~5.5 min | Four-worker local run took 194 s vs 580 s serial. |
+| Quint simulator | 23.8 min | ~4.6 min on 4 cores; ~7.6 min on 2 | Shard 1 measured 195 s on 4 workers; modelling its queue on 2 workers gives ~355 s, vs ~1298 s in the old serial queue. |
+| Spec replays | 18.8 min | ~7.9 min | Navigator's shard took 151 s locally. The estimate uses its older 337 s of ~922 s total, before increasing replay parallelism. |
+| Trace validation | 3.8 min | ≤3.8 min | The model was already run at 30 trials here; this change does not add replay work. The hosted sample still included Apalache setup. |
+
+Estimates scale the old hosted means by the measured work ratios and allow one minute of setup for the new jobs. Hosted timing still needs confirmation, especially on a cold install cache.
+
+### Simulator expectations
+
+Quint advances its generator between traces, so nearby starting seeds can share the same counterexamples; they are not independent checks. Before requiring a witness or a mutant violation in the simulator, run `bun run spec -- --part expectations --seed <n>` at six or more widely spaced seeds (millions apart) with the PR sample budget. Every seed must find it. If a witness is rare (roughly fewer than 15 hits in 3,000 traces), or a mutant is missed, assert it in a deterministic `quint test` scenario instead. The simulator still requires explicit violations from its mutants and a nonzero count for every witness it retains.
+
+The ENG-1740 audit checked `0x5eed`, `0xabcdef`, `0x7fffffff`, `0xdeadbeef`, `0x5eed0000`, and `987654321`. Each found all 54 retained mutant violations and all 85 retained witness/run pairs, with no retained witness below 15 hits.
+
+The vulnerable-record `any_find` and `merge_sweep` mutants use scripted `earlierSweepReopensTest` and `sweepInBetweenReopensTest`, respectively, which assert `not(safety)`.
+
+The required scenarios that replace rare simulator witnesses are listed below. Each asserts the witness or the state it represents; the simulator still checks safety in these walks.
+
+| Model | Witness | Scenario |
+|---|---|---|
+| Polaris | `witnessResumedAfterDrop` (general walk) | `slowSubscriberIsDroppedAndResumesWithoutGapsTest` |
+| Polaris | `witnessAnswerRace` | `twoDevicesAnswerAtOnceTest` |
+| Polaris | `witnessContinued` | `retryAfterCrashIsAnsweredFromTheReceiptTest` |
+| Polaris | `witnessRetried` | `retrySendsAFailedTurnAgainTest` |
+| Polaris | `witnessRemoved`, `witnessPurgedRefused` | `removalPurgesAndIsFinalTest` |
+| Polaris | `witnessStopStuck`, `witnessStopForced` | `aStopThatDidntStopBlocksUntilForcedTest` |
+| Polaris | `witnessStuckEnded` | `forceIsOnlyForATurnThatDidntStopTest` |
+| Polaris | `witnessStopAgain`, `witnessStopConfirmed` | `aStopIsRecordedAndConfirmedTest` |
+| Polaris | `witnessStopExpired`, `witnessStopContinued` | `anUnconfirmedStopClosesTheHarnessTest` |
+| Polaris | `witnessUnseenAgain` | `unseenUntilSeenTest` |
+| Computer use | `witnessHeadedActed` | `headedPerSessionTest` |
+| Constellation | `witnessClaim`, `witnessAccepted` | `unstartedTasksAreReadyOrWaitingAcrossRestartTest` |
+| Constellation | `witnessSlotAudit` | `slotStallNamedOnceAcrossRestartTest` |
+| Constellation | `witnessNavigatorAnswer` | `questionToTheUserIsTheUsersOrTheNavigatorsTest` |
+| Constellation | `witnessEscalationAnswered` | `escalatedQuestionIsOnlyTheUsersTest` |
+| Constellation | `witnessLoopRunSettledAfterEnd` | `restartSettlesTheRunOfAnEndedLoopTest` |
+| Constellation | `witnessLoopRunKeptUnchecked` | `uncheckedStopKeepsTheRunAndRecheckWaitsTest` |
+| Shares | `witnessSentByAnother` | `commenterCommentsAndAnotherSendsTest` |
+| Shares | `witnessTeammateTurn` | `contributorSendsFeedbackAsThemselfTest` |
+| Vulnerabilities | `witnessFixed` | `fixedNeedsAnotherModelOrHarnessTest` |
+| Vulnerabilities | `witnessFoundAgain` | `foundAgainTheOldFixNoLongerStandsTest` |
+| Vulnerabilities | `witnessUnknownModel` | `unknownModelNeverConfirmsOnItsHarnessTest` |
+| Vulnerabilities | `witnessSameModel` | `fixedNeedsAnotherModelOrHarnessTest` |
+| Vulnerabilities | `witnessLateFind` | `sweepStartedBeforeTheFixWasConfirmedLeavesItFixedTest` |
+| Vulnerabilities | `witnessImportReopened` | `importReopensFixedTest` |
+| Vulnerabilities | `witnessLeadDismissalReopened` | `userReopenIsFinalTest` |
 
 Trace validation:
 
 ```sh
-cd apps/daemon && POLARIS_TRACE_DIR=/tmp/polaris-traces POLARIS_PBT_RUNS=30 bun test src/verification/engine.model.slow.test.ts
+cd apps/daemon && POLARIS_TRACE_DIR=/tmp/polaris-traces bun test src/verification/engine.model.slow.test.ts
 cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 ```
 
@@ -85,7 +134,7 @@ cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 | `WORKSPACE_REMOVAL` | whether Clients send `RemoveWorkspace` (the `removal` instance and replays, where the Engine model test's `Retire` step archives both sessions and removes the Workspace); off in the other instances, since a removal ends a trace's interesting part |
 | `Applied(0)`, `Ok(0)` | a command accepted with nothing to record (accepting the same Turn again, `SetModel` to the same Model): its receipt and ack carry no sequence (`null`) |
 | `REVIEW_COMMANDS` | whether Clients send `AcceptTurns` / `RecordVerdict` (`review` and `finding4`); off in `current`, so its coverage of the M1 interleavings stays what it was |
-| `USAGE_LIMITS` | whether Harnesses also report `HTurnLimited` in the random walk (`current`, `small`, the scenario tests and replays). Off in the mutants: one more random choice in `step` moves the simulator's walk enough that finding 4's violation is no longer found in 3000 traces |
+| `USAGE_LIMITS` | whether Harnesses also report `HTurnLimited` in the random walk (`current`, `small`, the scenario tests and replays). Off in the simulator mutants; one more choice in `step` moved the old finding4 counterexample beyond 3000 traces. That counterexample is now scripted. |
 | `CONTINUES_ACCEPTED` | `turn.continue` without the `lastIsAccepted` check (finding 4; now `false`) |
 | `acceptsTurn` | `takesTurn` in `session.ts` |
 | `backToWork` | `approval.respond` / `harness.approvalWithdrawn` in Needs You: the last request closing moves to Working only with a Turn in flight |
@@ -156,9 +205,9 @@ cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 - `seenChangesNothingElse`: a `SeenChanged` comes only from a Client's command and is that command's only event.
 - `removalIsFinal`: after `WorkspaceRemoved`, nothing is recorded for its sessions (no command, Harness report or recovery reaches them), and it is removed once. With `gaplessLog`, the removal adds an event and deletes none.
 
-Each finding's instance (`finding1` … `finding4`) is the code before its fix; `bun run spec` checks that the simulator still finds its violation, so a property that stops guarding a finding is noticed.
+Each finding models the code before its fix. `bun run spec` requires a violation from the simulator or an explicit assertion in a scripted scenario. `continueReopensAnAcceptedTurnTest` exercises the `finding4` defect and asserts `not(acceptedNeverInFlight)` directly; its guard no longer depends on a rare random walk.
 
-**Liveness.** `feedsCatchUp` (`fairness implies eventually(always(caughtUp))`): under weak fairness of `restart`, `commitBatch`, `publishBatch` and every feed's `subscribe` / `readCut` / `deliver` / `streamEnds`, with Clients, Harnesses and crashes acting finitely often (bounded by `MAX_LOG` and `MAX_CRASHES`), every feed eventually sees its whole stream. It is stated in the spec but not model-checked (Apalache's temporal checking does not reach the depth this needs; see "Numbers"). The model-based tests check it on the real code at the end of every run: with every Client reading again, each feed must catch up. In `finding1`, it is false for the host feed.
+**Liveness.** `feedsCatchUp` (`fairness implies eventually(always(caughtUp))`): under weak fairness of `restart`, `commitBatch`, `publishBatch` and every feed's `subscribe` / `readCut` / `deliver` / `streamEnds`, with Clients, Harnesses and crashes acting finitely often (bounded by `MAX_LOG` and `MAX_CRASHES`), every feed eventually sees its whole stream. It is stated in the spec but not model-checked. The model-based tests check it on the real code at the end of every run: with every Client reading again, each feed must catch up. In `finding1`, it is false for the host feed.
 
 **Environment assumptions.** A live Harness reports items for a known Turn (`harnessReportsFor`), whether it is in flight or ended. The spec does not model orphan items with unknown IDs. The Harness can report a Turn end only for the Turn in flight. It may report a fresh Turn after background reports (`HTurnStarted`) while Idle or Limited; from Limited adoption checks the stopped Turn’s stamp and live admission, but cannot reopen an Interrupted Turn or start a Harness after a crash. It may ask for approval late: after its Turn ended, and any report may be decided after later decisions ended its Turn or started another (the report carries its Turn's number, which the decider compares, as the code compares `turnId`s). Request ids are fresh. Sessions exist from the start, Dormant (`StartSession` is a `SendTurn`). A Harness ends a Turn Interrupted only once a Stop was recorded for it (`HTurnInterrupted`'s guard), and may never do so: the grace's expiry is enabled for as long as the Stop is pending. Closing a Harness is modelled as leaving `harness`; what a shared Harness server does with a Turn it never stopped is outside the spec.
 
@@ -206,23 +255,20 @@ Measured on an Apple M-series laptop.
 | `quint run --main=finding2 --invariant=archivedIsClosed` | | violation in the first traces |
 | `quint run --main=finding3 --invariant=approvalsNeedATurn` | | violation in the first traces |
 | `quint run --main=review --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~17 s; an accept in 5% of traces, a refused accept in 76%, a Verdict in 51% |
-| `quint run --main=finding4 --invariant=acceptedNeverInFlight` | | violation within the first traces |
+| `continueReopensAnAcceptedTurnTest` | Scripted `SendTurn`, crash/recovery, `AcceptTurns`, `Continue` | asserts the `acceptedNeverInFlight` violation |
 | `quint run --main=finding5 --invariant=feedsFailVisibly` | | violation within the first traces |
 | `quint run --main=removal --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a removal in 0.2% of traces (both sessions must be Archived first), a refused removal in 22%, a command for a purged session refused in 0.2% |
 | `quint run --main=stop --step=stopStep --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a pending Stop in 2.2% of traces, one its Harness confirmed in 0.5%, one the grace ended in 0.8%, one that didn't stop in 0.3%, one forced in 0.03%, one its Harness ended late in 0.2%, a session beside a restart in 2%, a second Stop of the same Turn in 0.2%, a stopped Turn continued in 0.1% |
 | `quint run --main=unseen --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~35 s; a seen mark in 1.1% of traces, Idle and Unseen at once in 19%, Unseen again after being seen in 0.4%, a seen session seen again (nothing committed) in 36% |
 | `quint run --main=unseen_recommits_mutant --invariant=seenOnlyClearsUnseen` | | violation in the first trace |
-| `quint verify --main=small --invariant=safety` (Apalache 0.56.1) | 3 steps | no violation, ~38 s (the spec before Archive and late requests: ~17 s on the same machine) |
-| | 4 steps | did not finish: out of the default 4 GB heap after 9 min, still running after 33 min with 16 GB. The spec before these changes (`2783643`) did not finish 4 steps within 10 min on the same machine either, so the ~55 s measured earlier no longer reproduces here; CI runs it report-only |
 | Mutants (a subscriber that skips instead of dropping; no batch-local receipts; no withdrawal on restart; no pending check on answers; no client dedupe *and* no live cut filter) | 3000 traces | each violates `safety` within seconds (measured before Archive was modelled) |
-| Store model-based test | 1000 runs | pass, ~8 s (CI: 25 runs) |
-| Engine model-based test | 500 runs | pass, ~24 s (CI: 12 runs); 145 Archives, 14 Unarchives, 41 late requests |
+| Store model-based test | 1000 runs | pass, ~8 s (CI: 100 runs) |
+| Engine model-based test | 500 runs | pass, ~24 s (CI: 30 runs); 145 Archives, 14 Unarchives, 41 late requests |
 | Trace validation | 150 Engine runs, 1230 decisions, 1787 spec events (9 accepted Retries) | all conform |
 | | 40 Engine runs with `AcceptTurns` (M2), 301 decisions, 479 spec events (13 Accept commands, 9 accepted) | all conform |
 
 Archive and Unarchive (on by default) and late requests make the simulator spend traces on Archived sessions: a dropped subscriber, an answer race and a restart withdrawing an approval are reached less often than before (66% → 40%, 0.3% → 0.07%, 0.2% → 0.17%), but still in every run of `bun run spec`, which fails if a witness is never reached.
 
-Apalache is exhaustive only up to its step bound, and most interesting interleavings need 8–15 steps, so the simulator (random, deep) and the model-based tests (real code) carry most of the weight; Apalache guards the shallow corner cases.
 
 ## Findings
 
@@ -244,7 +290,7 @@ Findings 1–3 are fixed on `fix/verification-findings`, finding 4 on `m2/protoc
 ## Open issues
 
 - The spec does not model In Terminal, Starting (counted as Working), Forks or the upgrade hand-off.
-- Apalache no longer finishes 4 steps of `small` locally (neither does the spec from before these changes), so `bun run spec --verify` and CI's report-only step will likely run out of memory or time. Either lower CI's bound to 3 steps or slim `small` down (e.g. a constant that leaves Archive and late requests out of it).
+- Apalache is not a check in CI or nightly (ENG-1740). With Quint 0.32.0 and Apalache 0.56.1, decoding the gRPC reflection response throws in `protobufjs`. Quint exits 0 without a verdict even for `--invariant=false`. Scenario tests and the simulator still catch all seven findings and mutants tested in the audit. Do not restore a bounded check until it reports an explicit violation on a deliberately false invariant and an explicit success on the real spec.
 - `feedsCatchUp` is stated, not model-checked; the model-based tests check it on the real code.
 - The model-based tests "crash" the Daemon by disposing its layer, which lets an in-flight transaction finish; a hard kill (a subprocess and `SIGKILL`) would also cover commits decided but not written.
 - A late approval request is dropped without an answer to the Harness. That is right for the Turn-scoped requests the drivers send today; a Harness that asked about an ended Turn and blocked on the answer would wait until its next Turn or exit.
@@ -335,8 +381,7 @@ hold forever by product design; this model does not kill it to satisfy liveness.
 Delivery similarly requires a running Lead, an available owner and fair digest
 execution. Pause/offline states retain pending IDs and make no progress promise.
 The scenario tests discharge these obligations once availability/release returns.
-The temporal formulas are typechecked; the current `--verify` path continues to
-verify the existing `small` session model, not Constellation temporal liveness.
+The temporal formulas are typechecked, but Constellation temporal liveness is not model-checked.
 
 ### The Navigator (ADR 0124, ENG-1166 and ENG-1276)
 
@@ -1450,7 +1495,7 @@ MySQL SHOW, DESCRIBE/DESC and EXPLAIN are accepted by the lexical allowlist but 
 
 The model has no permission mode and no Harness, and neither has `AppPolicy`: that is how "required in every permission mode" is stated. A session's approvals survive a restart because they are folded from its `ApprovalRequested` and `ApprovalResolved` events; control of an app does not.
 
-`safety` counts actions the user never covered (`badActs`) from ghost records of what each answer said (`saidApp`, `saidHeaded`), rather than restating `decision`. It also holds that an app is controlled only by a session with a Turn in flight, that an approval is pending only for a Turn in flight and never for a refused app, and that a refused app is never controlled or always-allowed. The runner checks four witnesses (an action, a headed action, an app in use, an always-allowed app removed) and three mutants that must each violate `safety`:
+`safety` counts actions the user never covered (`badActs`) from ghost records of what each answer said (`saidApp`, `saidHeaded`), rather than restating `decision`. It also holds that an app is controlled only by a session with a Turn in flight, that an approval is pending only for a Turn in flight and never for a refused app, and that a refused app is never controlled or always-allowed. The simulator requires witnesses for an action, an app in use and an always-allowed app removed; `headedPerSessionTest` asserts the headed action. Three mutants must each violate `safety`:
 
 | Mutant | The bug | What breaks |
 |---|---|---|

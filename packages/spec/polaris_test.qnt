@@ -215,7 +215,7 @@ module polaris_test {
       .then(commitBatch)
       .then(publishBatch)
       .then(reactorRuns("s1"))
-      .expect(all { answers.get("k2") == [Ok(6)], harness == Set("s1"), safety })
+      .expect(all { answers.get("k2") == [Ok(6)], harness == Set("s1"), witnessContinued, safety })
 
   /** Retry only after a Failed Turn: a new Turn, and a restart leaves Failed alone. */
   run retrySendsAFailedTurnAgainTest =
@@ -302,6 +302,7 @@ module polaris_test {
         answers.get("k3") == [Rejected],
         log[4].kind == ApprovalResolved({ req: "r1", by: "mac" }),
         viewOf(log, "s1").state == "working",
+        witnessAnswerRace,
         safety,
       })
 
@@ -371,13 +372,14 @@ module polaris_test {
       .then(readCut("phone", "s1"))
       .then(reactorRuns("s1"))
       .then(3.reps(_ => harnessReports("s1", HItem).then(commitBatch).then(publishBatch)))
-      .expect(subs.get(("phone", "s1")).dropped and safety)
+      .expect(all { subs.get(("phone", "s1")).dropped, witnessDropped, safety })
       // Snapshot, Synchronized, then the two buffered events; the stream then ends.
       .then(4.reps(_ => deliver("phone", "s1")))
       .then(streamEnds("phone", "s1"))
       .then(subscribe("phone", "s1"))
       .then(readCut("phone", "s1"))
       // Replays (4, 5], then Synchronized.
+      .expect(witnessResumedAfterDrop and safety)
       .then(2.reps(_ => deliver("phone", "s1")))
       .expect(all {
         feeds.get(("phone", "s1")).seen == streamSeqs(log, "s1"),
@@ -617,6 +619,7 @@ module polaris_test {
       .expect(all {
         answers.get("k2") == [Ok(log.length())],
         log[log.length() - 1].kind == SeenChanged,
+        witnessSeen,
         // Every Client hears it on the host stream, and the Session State is untouched.
         inStream(log[log.length() - 1], HOST),
         viewOf(log, "s1").state == "idle",
@@ -790,6 +793,7 @@ module polaris_test {
         answers.get("k3") == [Ok(0)],
         log.length() == 3,
         witnessStopPending,
+        witnessStopAgain,
         safety,
       })
       .then(harnessReports("s1", HTurnInterrupted))
@@ -800,6 +804,7 @@ module polaris_test {
         log[4].kind == StateChanged("idle"),
         viewOf(log, "s1").stopAsked,
         harness == Set("s1"),
+        witnessStopConfirmed,
         safety,
       })
       // Nothing is in flight to stop any more.
@@ -1084,6 +1089,7 @@ module polaris_test {
         answers.get("k1") == [Ok(1)],
         answers.get("k2") == [Rejected],
         not(viewOf(log, "s2").removed),
+        witnessRemoveRefused,
         safety,
       })
 
@@ -1102,6 +1108,7 @@ module polaris_test {
         answers.get("k3") == [Ok(3)],
         log[2] == { seq: 3, session: HOST, cmd: "k3", kind: WorkspaceRemoved },
         SESSIONS.forall(s => viewOf(log, s).removed),
+        witnessRemoved,
         safety,
       })
       .then(clientSends("mac", "k4", Unarchive("s1")))
@@ -1109,7 +1116,7 @@ module polaris_test {
       .then(publishBatch)
       .then(crash)
       .then(restart)
-      .expect(all { answers.get("k4") == [Rejected], log.length() == 3, safety })
+      .expect(all { answers.get("k4") == [Rejected], log.length() == 3, witnessPurgedRefused, safety })
 }
 
 /** Finding 1: the host feed with the gap check `HostConnection` used before the fix. */
