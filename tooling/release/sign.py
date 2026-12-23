@@ -332,17 +332,23 @@ def notarize(signer: Signer, path: Path, submission: Path) -> None:
     if signer.notary is None:
         return
     notary = signer.notary
-    output = run(["xcrun", "notarytool", "submit", submission, "--key", notary.key,
-                  "--key-id", notary.key_id, "--issuer", notary.issuer, "--wait",
-                  "--output-format", "json"], check=False)
+    # The arguments hold no secret: the key is passed as a path.
+    ran = subprocess.run(["xcrun", "notarytool", "submit", str(submission), "--key", notary.key,
+                          "--key-id", notary.key_id, "--issuer", notary.issuer, "--wait",
+                          "--output-format", "json"], capture_output=True, text=True)
+    errors = ran.stderr.strip()
     try:
-        result = json.loads(output)
+        result = json.loads(ran.stdout)
     except json.JSONDecodeError:
-        raise SystemExit(f"notarytool returned no result for {path.name}") from None
+        reason = "\n".join(part for part in (errors, ran.stdout.strip()) if part) or "no output"
+        raise SystemExit(
+            f"notarytool returned no result for {path.name} (exit {ran.returncode}): {reason}"
+        ) from None
     if result.get("status") != "Accepted":
+        said = "\n".join(part for part in (result.get("message"), errors) if part)
         raise SystemExit(
             f"{path.name} notarisation {result.get('status')}: submission {result.get('id')} "
-            "(xcrun notarytool log <id> has Apple's reasons)"
+            "(xcrun notarytool log <id> has Apple's reasons)" + (f"\n{said}" if said else "")
         )
     staple(path)
 
