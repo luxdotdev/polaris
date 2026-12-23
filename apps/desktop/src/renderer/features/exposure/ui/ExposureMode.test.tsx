@@ -7,6 +7,7 @@ import { requestsView } from "../../requests/index.ts";
 import { useSendLogView } from "../../requests/model/sendLogView.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { fixtureSend } from "../../requests/preview/sendLogFixtures.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { updateView } from "../model/store.ts";
 import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
@@ -136,6 +137,8 @@ test("after switching environment, nothing is probed and no origin shows until t
   expect(pill.textContent).toContain("staging.example.test");
   expect(pill.textContent).toContain("remote origin");
   expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", false);
+  // The pill shows a moment before the key's effect listens again; a press in between is lost.
+  await act(drained);
   // The same key that sent nothing above probes now.
   fireEvent.keyDown(window, { key: "Enter", metaKey: true });
   await waitFor(() =>
