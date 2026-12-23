@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, setSystemTime } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -266,6 +266,44 @@ test("the consent page names the client's real host, the signed-in person and th
   );
 
   expect(forged.response.status).toBe(403);
+});
+
+test("the consent page shows nothing of a request that was changed or has expired", async () => {
+  const browser = browserFor(grace);
+  const landed = new URL((await browser.follow(claudeAuthorization(verifier()))).url);
+  expect(landed.pathname).toBe("/oauth/consent");
+
+  const changed = (change: (query: URLSearchParams) => void) => {
+    const url = new URL(landed);
+    change(url.searchParams);
+
+    return url.toString();
+  };
+
+  const links = [
+    changed((query) => query.set("scope", REMOTE_AGENT_SCOPE)),
+    changed((query) => query.set("resource", OTHER_GATEWAY)),
+    changed((query) => query.append("resource", OTHER_GATEWAY)),
+    changed((query) => query.delete("sig")),
+  ];
+
+  for (const link of links) {
+    const { response } = await browser.follow(link);
+    const page = await response.text();
+    expect(response.status).toBe(400);
+    expect(page).toContain("Connect again from the agent.");
+    expect(page).not.toContain("Claude");
+  }
+
+  // The unchanged link still works until its own expiry passes.
+  expect((await browser.follow(landed.toString())).response.status).toBe(200);
+  setSystemTime(new Date((Number(landed.searchParams.get("exp")) + 1) * 1000));
+
+  try {
+    expect((await browser.follow(landed.toString())).response.status).toBe(400);
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("revoking a Remote Agent stops its refresh, and the list shows it by client name until then", async () => {

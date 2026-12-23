@@ -192,6 +192,8 @@ here, which signs the tokens with the statements' keys.
   signed-in login, the gateway, and what consenting means: *this agent can start and follow
   agent sessions on the hosts where you turned remote agents on, and <gateway host> can read
   what it sends and receives*. Any HTTPS metadata document is accepted; there is no allowlist.
+  The page shows only an authorization request this server signed and that hasn't expired
+  (10 minutes); a changed or old link says to connect again from the agent.
   Consent is asked once per client and resource, and again after it is removed.
 - **Access token.** An EdDSA JWT, header `typ: "at+jwt"` and the signing key's `kid`, valid
   **15 minutes** (`accessTokenExpiresIn: 900`):
