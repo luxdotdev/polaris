@@ -144,7 +144,7 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
-    "polaris/no-fixed-sleep applies to test files and test helpers only",
+    "polaris/no-fixed-sleep applies to tests and test helpers but not the nightly tier",
     () => {
       const root = mkdtempSync(join(tmpdir(), "no-fixed-sleep-"));
       const config = join(import.meta.dir, "polaris/test/fixtures.oxlintrc.json");
@@ -160,6 +160,9 @@ describe("custom oxlint plugins", () => {
         "src/daemon.ts",
         "src/fixture.tsx",
         "src/contest.ts",
+        "src/real-time.nightly.test.ts",
+        "ui/real-time.nightly.test.tsx",
+        "src/nightly.test-helper.test.ts",
       ];
 
       for (const file of files) {
@@ -176,6 +179,7 @@ describe("custom oxlint plugins", () => {
         "c.test.tsx",
         "d.testing.ts",
         "e.tear.ts",
+        "src/nightly.test-helper.test.ts",
         "testing.ts",
         "testing/fake.ts",
       ]);

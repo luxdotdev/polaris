@@ -396,12 +396,14 @@ buffer is empty and no timer runs.
 `src/runtime/selfCheck.ts` exercises Effect 4, the frame codec and pairing strings, the
 Connection State machine, the resumable feed, the Markdown parser, the Self-Trace Tracer and the
 relay handshake's ML-KEM-768 (ADR 0127). The app runs it at startup in development, and
-`bun run test` runs it on Hermes:
+the Mobile App's test suite checks it on Hermes:
 
 - `hermesc` (the `hermes-compiler` React Native ships) must compile the bundled check, always;
 - the `hermes` VM runs it when one is built: `bun run --cwd apps/mobile hermes:build` (git,
   cmake and ninja) builds it from facebook/hermes at the release React Native's prebuilt
-  `hermes-engine` uses, into `node_modules/.cache/hermes/<version>`.
+  `hermes-engine` uses, into `node_modules/.cache/hermes/<version>`. Ubuntu and macOS
+  Nightly tier jobs build or restore the VM before testing; a local Nightly tier run
+  without the VM can still skip.
 
 `bun run --cwd apps/mobile hermes` runs the same check and prints each result.
 `src/runtime/vmHost.ts` supplies the two things React Native adds over the bare VM that the check

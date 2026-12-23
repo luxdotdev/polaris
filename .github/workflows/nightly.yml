@@ -104,6 +104,42 @@ jobs:
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "POLARIS_EXPECT_ELEVATED=1" >> $env:GITHUB_ENV
+      - name: Resolve the Hermes VM cache key and path
+        id: hermes
+        if: matrix.part.name == 'Nightly tier' && (runner.os == 'Linux' || runner.os == 'macOS')
+        run: |
+          bun -e '
+            import { hermesVersion, hermesVmPath } from "./apps/mobile/scripts/hermesPaths.ts";
+            const version = hermesVersion();
+            console.log("key=" + ["hermes", process.env.ImageOS, process.arch, version].join("-"));
+            console.log("path=" + hermesVmPath(version));
+          ' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: hermes-cache
+        if: steps.hermes.outputs.path != ''
+        with:
+          path: ${{ steps.hermes.outputs.path }}
+          key: ${{ steps.hermes.outputs.key }}-${{ hashFiles('apps/mobile/scripts/buildHermes.ts') }}
+      - name: Build and check the Hermes VM
+        if: steps.hermes.outputs.path != ''
+        env:
+          HERMES_VM: ${{ steps.hermes.outputs.path }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]] && ! pkg-config --exists icu-i18n; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev
+          fi
+          bun run --cwd apps/mobile hermes:build
+          if [[ ! -x "$HERMES_VM" ]]; then
+            echo "::error::Hermes VM not executable after hermes:build: $HERMES_VM"
+            exit 1
+          fi
+          "$HERMES_VM" -version
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.hermes.outputs.path != '' && steps.hermes-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.hermes.outputs.path }}
+          key: ${{ steps.hermes-cache.outputs.cache-primary-key }}
       # Windows keeps pwsh: under Git Bash its elevation and terminal tests fail.
       - name: Test
         id: test
