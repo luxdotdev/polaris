@@ -1,5 +1,5 @@
-/** Polls `check` every 20 ms until it holds, or fails after `timeoutMs`. */
-export const until = async (check: () => boolean, timeoutMs = 5_000): Promise<void> => {
+/** Polls `check` every 20 ms until it holds, or fails after `timeoutMs`, a hang guard. */
+export const until = async (check: () => boolean, timeoutMs = 15_000): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
 
   while (!check()) {

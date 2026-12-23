@@ -212,7 +212,9 @@ const startServices = async (dir: string, fakeGitHub: boolean) => {
   accountsPort.set(auth.fetch);
 
   const relay = startProcessRelay(relayBinary(), RELAY);
-  cleanups.push(relay.stop);
+  cleanups.push(async () => {
+    await relay.stop();
+  });
   const relayUrl = `ws://127.0.0.1:${relay.port}/v1`;
 
   const gatewayConn = gatewayDb.openDatabase(pg.url("gateway"));

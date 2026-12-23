@@ -3,6 +3,8 @@ import { REMOTE_MORE_WORK, RemoteHostSummary, RemoteToolResult } from "@polaris/
 import { Effect } from "effect";
 import type { HostHandlers } from "./host.ts";
 
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
 export const SESSION = {
   name: "a1b2c3d4",
   title: "Fix the login redirect",
@@ -10,10 +12,10 @@ export const SESSION = {
   harness: "claude",
   state: "working",
   yours: true,
-  since: new Date(Date.now() - 12 * 60_000).toISOString(),
+  since: minutesAgo(12),
 } as const;
 
-export const SUMMARY = new RemoteHostSummary({
+const summaryFields = {
   version: "0.9.2",
   tools: ["delegate", "session"],
   capabilities: [REMOTE_MORE_WORK],
@@ -23,7 +25,9 @@ export const SUMMARY = new RemoteHostSummary({
   harnesses: [{ kind: "claude", isDefault: true, models: ["opus", "sonnet"] }],
   sessions: [SESSION],
   sessionsOmitted: 0,
-});
+} as const;
+
+export const SUMMARY = new RemoteHostSummary(summaryFields);
 
 /** A Host from before `REMOTE_MORE_WORK`: its `session` takes `reply`, its `delegate` doesn't take `session`. */
 export const LEGACY_SUMMARY = new RemoteHostSummary({
@@ -48,6 +52,14 @@ export const startedSession = (tool: string) =>
   });
 
 export const defaultHandlers: HostHandlers = {
-  summary: () => Effect.succeed(SUMMARY),
+  // Timed from the call: a slow start must not age the session past "12 min".
+  summary: () =>
+    Effect.sync(
+      () =>
+        new RemoteHostSummary({
+          ...summaryFields,
+          sessions: [{ ...SESSION, since: minutesAgo(12) }],
+        })
+    ),
   call: (_token, tool) => Effect.succeed(startedSession(tool)),
 };
