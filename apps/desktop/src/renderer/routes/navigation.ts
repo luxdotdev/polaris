@@ -106,8 +106,8 @@ export interface ShellActions {
   readonly showSidebar: (view: SidebarView) => void;
   readonly openJump: () => void;
   readonly setJumpOpen: (open: boolean) => void;
-  /** The Command Palette (⇧⌘P), one of the shell's overlays. */
-  readonly setPaletteOpen: (open: boolean) => void;
+  /** The Command Palette (⇧⌘P), one of the shell's overlays; it opens with `query` typed. */
+  readonly setPaletteOpen: (open: boolean, query?: string) => void;
   readonly setHelpOpen: (open: boolean) => void;
   /** The ⌘O dialog, on `hostKey` (the selected Host when omitted). */
   readonly openFolder: (hostKey?: string | null) => void;
@@ -412,7 +412,7 @@ export const createNavigation = ({
     // One shell overlay at a time: opening one replaces the other.
     openJump: () => set({ overlay: Overlay.Jump() }),
     setJumpOpen: (open) => toggle(open, Overlay.Jump()),
-    setPaletteOpen: (open) => toggle(open, Overlay.Palette()),
+    setPaletteOpen: (open, query = "") => toggle(open, Overlay.Palette({ query })),
     setHelpOpen: (open) => toggle(open, Overlay.Help()),
     openFolder: (hostKey = null) => set({ overlay: Overlay.Folder({ hostKey }) }),
     closeFolder: () => toggle(false, Overlay.Folder({ hostKey: null })),

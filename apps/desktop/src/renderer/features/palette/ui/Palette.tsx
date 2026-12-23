@@ -51,11 +51,12 @@ interface StepProps {
   readonly onClose: () => void;
 }
 
-/** The commands, grouped and ranked. */
+/** The commands, grouped and ranked; the field starts with the query the palette opened with. */
 const Commands = ({ onClose }: StepProps) => {
   const commands = useCommands();
   const recent = useStore(paletteStore, (s) => s.recent);
-  const [query, setQuery] = useState("");
+  const opened = useNav(({ overlay }) => (Overlay.$is("Palette")(overlay) ? overlay.query : ""));
+  const [query, setQuery] = useState(opened);
   const [current, setCurrent] = useState<string | null>(null);
 
   useSettings((s) => s.keybindings);
@@ -226,7 +227,7 @@ export const CommandPalette = () => {
   if (!open) return null;
 
   return (
-    <Dialog open onOpenChange={setPaletteOpen}>
+    <Dialog open onOpenChange={(next) => setPaletteOpen(next)}>
       <DialogContent
         placement="top"
         className="w-[620px]"

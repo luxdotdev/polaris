@@ -90,7 +90,8 @@ export const viewedOf = (stage: Stage): ViewedSession | null =>
 export type Overlay = Data.TaggedEnum<{
   None: Record<never, never>;
   Jump: Record<never, never>;
-  Palette: Record<never, never>;
+  /** The Command Palette, its field starting with `query` (Mission Control's `>` hands one over). */
+  Palette: { readonly query: string };
   Help: Record<never, never>;
   /** The ⌘O dialog, on `hostKey`; null for the selected Host. */
   Folder: { readonly hostKey: string | null };
