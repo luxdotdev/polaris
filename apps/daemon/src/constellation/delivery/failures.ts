@@ -82,6 +82,13 @@ export const settleFailedWorker = Effect.fn("Constellation.settleFailedWorker")(
   });
 });
 
+export const WORKER_ARCHIVED: RemoteAttemptEnd = {
+  outcome: "lost",
+  reason: "The worker's Agent Session was archived",
+};
+
+const isArchived = (record: SessionRecord | undefined) => record?.session.state === "archived";
+
 /** An Attempt with no result yet, in a Constellation that still runs its workers. */
 export const unfinishedAttempt = (graph: Constellation, attempt: Attempt) =>
   (attempt.state === "working" || attempt.state === "blocked") &&
@@ -161,6 +168,17 @@ export const settleEndedAttempt = Effect.fn("Constellation.settleEndedAttempt")(
         : Effect.fail(decision.rejection);
     },
   });
+});
+
+/** An archived Agent Session runs no Turn, so its unfinished Attempts settle lost. */
+export const settleArchivedWorkers = Effect.fn("Constellation.settleArchivedWorkers")(function* (
+  record: ConstellationRecord
+) {
+  const { sessions } = yield* (yield* EventStore).model;
+
+  for (const attempt of record.graph.attempts)
+    if (unfinishedAttempt(record.graph, attempt) && isArchived(sessions.get(attempt.sessionId)))
+      yield* settleEndedAttempt(attempt.id, WORKER_ARCHIVED, isArchived);
 });
 
 /** A lease that ran out settles its Attempt lost; the decision re-derives it from the fold. */

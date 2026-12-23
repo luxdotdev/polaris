@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
-import { Deferred, Effect } from "effect";
+import { Command, CommandId } from "@polaris/protocol";
+import { Context, Deferred, Effect } from "effect";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
+import { Engine } from "../../engine/Engine.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { HarnessEvent, type TurnInput } from "../../harness/HarnessDriver.ts";
+import { EventStore } from "../../store/EventStore.ts";
 import { wait } from "../delivery/testing.ts";
 import {
   FIRST,
@@ -99,3 +102,52 @@ for (const where of places)
         ),
       LIMIT_MS
     );
+
+/** Archive needs no Turn in flight, so a silent worker's Turn, and any nudge after it, ends first. */
+const archiveBetweenTurns = Effect.fnUntraced(function* (f: WorkerEndsFixture) {
+  const engine = Context.get(f.worker, Engine);
+  const store = Context.get(f.worker, EventStore);
+
+  const command = Command.cases.ArchiveSession.make({
+    sessionId: FIRST,
+    deleteMergedBranch: false,
+  });
+
+  yield* wait(() =>
+    Effect.gen(function* () {
+      const turn = (yield* store.model).sessions.get(FIRST)!.turns.at(-1)!;
+
+      if (turn.status === "working")
+        f.driver
+          .latest(FIRST)!
+          .emit(HarnessEvent.TurnEnded({ turnId: turn.id, status: "completed", error: null }));
+
+      return yield* engine
+        .dispatch({
+          commandId: CommandId.make(crypto.randomUUID()),
+          deviceLabel: "test",
+          command,
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false)
+        );
+    })
+  );
+});
+
+for (const where of places)
+  test(
+    `a ${where} worker archived mid-Attempt settles lost and frees its slot (ENG-1263)`,
+    () =>
+      workerEnds(where, "ready", hangingHarness(), (f) =>
+        Effect.gen(function* () {
+          yield* f.awaitPrompt(FIRST);
+          expect(f.prompts(NEXT)).toEqual([]);
+          yield* archiveBetweenTurns(f);
+          yield* expectEnded(f, where, "lost", "Agent Session was archived");
+          yield* f.awaitPrompt(NEXT);
+        })
+      ),
+    LIMIT_MS
+  );
