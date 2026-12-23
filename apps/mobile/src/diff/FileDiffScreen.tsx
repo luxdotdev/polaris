@@ -38,6 +38,7 @@ import { FilePage, type FilePageHandle } from "./FilePage.tsx";
 import { useLandscapeWhileOpen } from "./orientation.ts";
 import { pageAt, pagerGeometry, reflow } from "./pager.ts";
 import type { FileDiffScreenProps } from "./types.ts";
+import { DataLabel } from "../typography/DataLabel.tsx";
 
 const NO_FINDINGS: ReadonlyArray<RiskFinding> = [];
 
@@ -132,9 +133,7 @@ const LandscapeHeader = ({
       <Counts file={file} />
       <View style={styles.spacer} />
       <FindingCount count={mine.length} top={highest(fileSeverities(findings, file.diff.name))} />
-      <Text style={styles.fileOf} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        {fileOf(index, count)}
-      </Text>
+      <DataLabel>{fileOf(index, count)}</DataLabel>
       <Dots index={index} count={count} />
     </View>
   );
@@ -332,7 +331,6 @@ const useStyles = themedStyles((colours) => ({
     flexShrink: 1,
   },
   spacer: { flex: 1 },
-  fileOf: { ...mobileType.index, color: colours.textSubtle, textTransform: "uppercase" },
   foot: {
     position: "absolute",
     left: 0,

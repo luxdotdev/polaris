@@ -1437,7 +1437,7 @@ Accepted 2026-10-29, built in 0.6.0 (ENG-534). History: it brought the Mobile Ap
 - **Panels on a ground.** Full-bleed screens; grouped sections are rounded panels on the ground, and rows sit in wells.
 - **The horizon.** The theme's scene foot (`scene-*-foot.png`, as the Desktop App's One landscape) at the foot of the top-level screens and New session, one image pixel per device pixel, centred and cropped, under the scroll-edge fade; hidden inside a thread. W2 and the Live Activity keep their ridge strip, recoloured to the scene's hills (ENG-998).
 - **Celestials** replace the Harness wash tiles, drawn natively from the shared `@polaris/ui/celestial` cells. A working session animates inside its celestial's body.
-- **Type.** Section headers use sentence-case `mobileType.section` (owner, 2026-12-07, ENG-1282); mono all-caps kickers only for short 1–3 word data or group labels; the iOS large title stays; Geist Pixel appears only in the lockup.
+- **Type.** Section headers use sentence-case `mobileType.section` (owner, 2026-12-07, ENG-1282); mono all-caps kickers only for short 1–3 word data or group labels, all drawn by `DataLabel` (11/14 medium, 0.08em; ENG-1305); the iOS large title stays; Geist Pixel appears only in the lockup.
 - **Starlight** fills New and Send only (rule/starlight-is-rare); Approve is filled white.
 - **Session rows (MX-I).** Working, needs you, done and failed as drawn in MX-I. A row's meta line leaves out the Harness name.
 - **Settings (MX-G).** Appearance with a theme card per theme showing its sky, a Motion row, and links to Hosts and Notifications.
