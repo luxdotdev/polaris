@@ -53,7 +53,7 @@ from the internet.
   by relative paths that never climb; a name used twice is refused, and symlinks are made last,
   so nothing is written through one. Encrypted and zip64 archives are refused. `ditto`'s
   `._name` files are left out when `name` is listed: they hold extended attributes, which it
-  would set on `name`. The feed names no size or hash for the zip, so the size is the server's
+  would set on `name`. They count towards the limits all the same. The feed names no size or hash for the zip, so the size is the server's
   `Content-Length`. Windows: the package's size and SHA-1 must equal the RELEASES entry fetched
   over `https`, and its SHA-256 the feed's `X-Polaris-SHA256` header (GitHub's digest of the
   asset, ENG-1232). RELEASES has no room for a second hash and installed Apps refuse a line they

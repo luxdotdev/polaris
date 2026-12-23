@@ -154,17 +154,19 @@ const listEntries = async (file: FileHandle, bytes: number) => {
 };
 
 /**
- * Leaves out `._name` beside a listed `name`: ditto packs extended attributes that way, and as
- * a file of its own it would break the app's seal. Any other `._name` stays, for codesign to see.
+ * The `._name` files beside a listed `name`: ditto packs extended attributes that way, and as
+ * a file of its own one would break the app's seal. Any other `._name` is left for codesign to see.
  */
-const withoutAttributes = (entries: ReadonlyArray<Entry>) => {
+const attributesIn = (entries: ReadonlyArray<Entry>) => {
   const paths = new Set(entries.map((entry) => entry.path));
 
-  return entries.filter(({ path, kind }) => {
-    const described = path.replace(/(^|\/)\._([^/]+)$/, "$1$2");
+  return new Set(
+    entries.filter(({ path, kind }) => {
+      const described = path.replace(/(^|\/)\._([^/]+)$/, "$1$2");
 
-    return kind !== "file" || described === path || !paths.has(described);
-  });
+      return kind === "file" && described !== path && paths.has(described);
+    })
+  );
 };
 
 /** Every folder the entries need, parents first. */
@@ -285,7 +287,8 @@ export interface UnzipInput {
  * entry may pass its listed size, so a listing that lies never takes more disk than it states.
  */
 export const unzip = async ({ file, into, limit, signal }: UnzipInput) => {
-  const entries = withoutAttributes(await listEntries(file, (await file.stat()).size));
+  const entries = await listEntries(file, (await file.stat()).size);
+  const attributes = attributesIn(entries);
   const folders = foldersOf(entries);
 
   const disk = entries.reduce(
@@ -301,7 +304,9 @@ export const unzip = async ({ file, into, limit, signal }: UnzipInput) => {
   }
 
   for (const entry of entries)
-    if (entry.kind === "file") await writeFileEntry(file, entry, into, signal);
+    // Not written, but held to its listed size: Squirrel unpacks this same zip with ditto.
+    if (attributes.has(entry)) await unpackEntry(file, entry, () => Promise.resolve(), signal);
+    else if (entry.kind === "file") await writeFileEntry(file, entry, into, signal);
 
   // Links come last, so nothing is ever written through one.
   for (const entry of entries)

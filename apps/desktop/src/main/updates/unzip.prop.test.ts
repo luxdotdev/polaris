@@ -176,6 +176,17 @@ test("extended attributes ditto packed beside a file are left out; other dot fil
   expect(readdirSync(join(into, "App.app")).toSorted()).toEqual(["._alone", "notes.txt"]);
 });
 
+test("extended attributes left out still count, by their listing and by what they hold", async () => {
+  const beside = (attributes: Partial<ZipEntry>) =>
+    zipOf([
+      { name: "notes.txt", data: "x" },
+      { name: "._notes.txt", data: new Uint8Array(2 * LIMIT), deflate: true, ...attributes },
+    ]);
+
+  expect(await unpacked(beside({}))).toContain("more than the limit");
+  expect(await unpacked(beside({ states: 10 }))).toContain("more than it lists");
+});
+
 test("a file is never written through a link the zip holds", async () => {
   const outside = join(home, "nest/into-other");
   mkdirSync(outside);
