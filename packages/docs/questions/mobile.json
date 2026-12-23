@@ -33,15 +33,16 @@
     ]
   },
   "what-you-can-do-on-the-phone-and-what-needs-the-mac": {
-    "hash": "38c2f56e62047fc2",
+    "hash": "c545c085933c864b",
     "questions": [
-      "can i add a server from my phone",
-      "can i use a terminal on mobile",
-      "review pull requests on iphone",
-      "fork a session from the phone",
-      "what features are missing on mobile",
-      "attach a photo to a message on my phone",
-      "set up voice transcription key"
+      "iphone app features vs desktop",
+      "can I edit code from my phone",
+      "is there a terminal in the mobile app",
+      "why can't I add a server from my iphone",
+      "review a pull request on mobile",
+      "approve agent requests while away from my desk",
+      "do I still need my computer to use the phone app",
+      "can i see chats teammates shared with me on my phone"
     ]
   },
   "supported-devices": {
