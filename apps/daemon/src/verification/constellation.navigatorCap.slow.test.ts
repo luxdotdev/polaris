@@ -2,8 +2,6 @@
  * A long routine digest outlives the Lead Session snapshot and never depends on reply correlation.
  */
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   CommandId,
   ConstellationSettings,
@@ -23,6 +21,7 @@ import { Constellations } from "../constellation/service.ts";
 import { AT, C, CID, HOST, WS } from "../engine/constellation.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { emptyReference, foldReference } from "./constellation.reference.testing.ts";
+import { traceBatch, writeTrace } from "./constellationTrace.testing.ts";
 
 const NAV = SessionId.make("navigator");
 
@@ -47,7 +46,7 @@ const batchesOf = (envelopes: ReadonlyArray<EventEnvelope>) => {
     } else batches.push({ hostId: HOST, events: [envelope.event], last: envelope });
   }
 
-  return batches.map(({ hostId, events }) => ({ hostId, events }));
+  return batches.map(({ events, last }) => traceBatch(events, last.commandId !== null));
 };
 
 test("routine Lead Turns outlive the Session snapshot and share one digest", async () => {
@@ -176,13 +175,7 @@ test("routine Lead Turns outlive the Session snapshot and share one digest", asy
         1
       );
 
-      if (process.env.POLARIS_TRACE_DIR !== undefined) {
-        mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
-        writeFileSync(
-          join(process.env.POLARIS_TRACE_DIR, "constellation-navigator-long-digest.json"),
-          JSON.stringify({ version: 1, ownerHostId: HOST, batches })
-        );
-      }
+      writeTrace("constellation-navigator-long-digest", batches);
     })
   );
 });
