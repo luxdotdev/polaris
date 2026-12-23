@@ -12,10 +12,12 @@ test("keeps frames pushed before reading, waits for more, and ends when told", a
   const waiting = reader.next();
 
   feed.push(new Uint8Array([2]));
-  feed.end();
-  feed.push(new Uint8Array([3]));
-
   expect((await waiting).value).toEqual(new Uint8Array([2]));
+
+  feed.push(new Uint8Array([3]));
+  feed.end();
+  feed.push(new Uint8Array([4]));
+  expect((await reader.next()).value).toEqual(new Uint8Array([3]));
   expect((await reader.next()).done).toBe(true);
 });
 
