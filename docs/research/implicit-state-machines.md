@@ -642,6 +642,6 @@ Spend the effort on what both waves kept paying for instead:
 
 1. **Close the five package gaps above**, first the settle-on-throw helper and typed `emitted`. They would have prevented the wedges and seven casts.
 2. **Pay the Rule 8 debt:** preview scenes and light and dark screenshots for the Wave 2 states, and a pass through the built Desktop App and a simulator.
-3. **A render harness for the Mobile App**, so a mobile bug can be shown red before it is fixed.
+3. **A render harness for the Mobile App**, so a mobile bug can be shown red before it is fixed. Done: `apps/mobile/src/hookHarness.testing.ts` runs hooks and components under bun (ENG-1626).
 4. **A lint rule or test helper that resets module-level stores**, so a new store can't leak between tests.
 5. **The open Lows**, as Linear issues under their slice.

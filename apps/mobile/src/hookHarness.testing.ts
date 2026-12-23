@@ -1,6 +1,8 @@
 /**
- * Runs hooks and components without a renderer: a test mocks `react` with `fakeReact`, then
- * `mount`s a function, which renders again on each state change and runs its effects, as React does.
+ * Runs hooks and components without a renderer: `mount` renders a function, again on each state
+ * change, and runs its effects, as React does. It stands where a renderer does, as the dispatcher
+ * React's own hooks call, so a test mocks nothing of `react`.
+ * Tests only: Metro resolves every `*.testing.ts` to an empty module in a release bundle.
  */
 import * as React from "react";
 
@@ -9,9 +11,11 @@ type Effect = () => void | (() => void);
 interface Instance {
   readonly slots: unknown[];
   index: number;
-  phase: "idle" | "render" | "commit";
+  phase: "idle" | "render" | "commit" | "unmounted";
   dirty: boolean;
   queued: Array<() => void>;
+  /** What unmounting runs: each effect's latest cleanup and each store's unsubscribe. */
+  readonly cleanups: Array<() => void>;
   readonly render: () => void;
 }
 
@@ -43,6 +47,8 @@ const changed = (was: ReadonlyArray<unknown> | null, deps: ReadonlyArray<unknown
   was.some((value, i) => !Object.is(value, deps[i]));
 
 const schedule = (me: Instance) => {
+  if (me.phase === "unmounted") return;
+
   if (me.phase === "idle") me.render();
   else me.dirty = true;
 };
@@ -84,7 +90,14 @@ interface EffectSlot {
 
 const useEffect = (effect: Effect, deps?: ReadonlyArray<unknown>) => {
   const me = instance();
-  const state = slot((): EffectSlot => ({ deps: null, cleanup: undefined }));
+
+  const state = slot((): EffectSlot => {
+    const made: EffectSlot = { deps: null, cleanup: undefined };
+
+    me.cleanups.push(() => made.cleanup?.());
+
+    return made;
+  });
 
   if (!changed(state.deps, deps)) return;
 
@@ -113,6 +126,7 @@ const memo = <T>(make: () => T, deps: ReadonlyArray<unknown>): T => {
 
 interface StoreSlot {
   subscribed: ((listener: () => void) => () => void) | null;
+  stop: () => void;
 }
 
 const useSyncExternalStore = <T>(
@@ -120,18 +134,26 @@ const useSyncExternalStore = <T>(
   snapshot: () => T
 ) => {
   const me = instance();
-  const state = slot((): StoreSlot => ({ subscribed: null }));
+
+  const state = slot((): StoreSlot => {
+    const made: StoreSlot = { subscribed: null, stop: () => undefined };
+
+    me.cleanups.push(() => made.stop());
+
+    return made;
+  });
 
   if (state.subscribed !== subscribe) {
+    state.stop();
     state.subscribed = subscribe;
-    subscribe(() => schedule(me));
+    state.stop = subscribe(() => schedule(me));
   }
 
   return snapshot();
 };
 
-export const fakeReact = {
-  ...React,
+/** What React's hooks call while a mounted function renders; a hook left out here throws. */
+const dispatcher = {
   useState,
   useEffect,
   useLayoutEffect: useEffect,
@@ -141,11 +163,20 @@ export const fakeReact = {
   useSyncExternalStore,
 };
 
+const INTERNALS = "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE";
+
+// SAFETY: react 19.3.0 (pinned) exports this for its renderers; `H` is the dispatcher in use.
+const { [INTERNALS]: internals } = React as typeof React & {
+  readonly [INTERNALS]: { H: typeof dispatcher | null };
+};
+
 export interface Mounted<T> {
   /** What the function returned on its latest render. */
   readonly current: () => T;
   /** Renders again, as a parent's new props would. */
   readonly rerender: () => void;
+  /** Runs every cleanup; a state change after it renders nothing. */
+  readonly unmount: () => void;
   /** Lets pending promises settle, and the renders they cause run. */
   readonly settle: () => Promise<void>;
 }
@@ -160,6 +191,7 @@ export const mount = <T>(fn: () => T): Mounted<T> => {
     phase: "idle",
     dirty: false,
     queued: [],
+    cleanups: [],
     render: () => {
       for (let pass = 0; pass === 0 || me.dirty; pass += 1) {
         if (pass > 50) throw new Error("It rendered over 50 times without settling");
@@ -168,13 +200,16 @@ export const mount = <T>(fn: () => T): Mounted<T> => {
         me.index = 0;
         me.phase = "render";
         const outer = current;
+        const outerDispatcher = internals.H;
 
         current = me;
+        internals.H = dispatcher;
 
         try {
           latest = { value: fn() };
         } finally {
           current = outer;
+          internals.H = outerDispatcher;
         }
 
         me.phase = "commit";
@@ -194,6 +229,11 @@ export const mount = <T>(fn: () => T): Mounted<T> => {
       return latest.value;
     },
     rerender: () => me.render(),
+    unmount: () => {
+      me.phase = "unmounted";
+
+      for (const run of me.cleanups.splice(0)) run();
+    },
     settle: async () => {
       for (let i = 0; i < 10; i += 1) await new Promise((done) => setTimeout(done, 0));
     },
