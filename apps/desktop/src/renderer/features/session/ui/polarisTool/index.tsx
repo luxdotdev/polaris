@@ -14,6 +14,7 @@ import { type PolarisToolView, withBanner } from "../../model/polarisTools/index
 import { ConstellationMark } from "../../../constellation/ui/glyphs.tsx";
 import { Segments, RawBody, RefusalBody, WellBody } from "./well.tsx";
 import {
+  useOpenSend,
   useOpenSession,
   useOpenVulnerabilities,
   useSessionTarget,
@@ -88,7 +89,9 @@ const Foot = ({
   const { openTask } = useSessionChrome();
   const openSession = useOpenSession();
   const openVulnerabilities = useOpenVulnerabilities();
+  const openSend = useOpenSend();
   const link = view.vulnerabilities;
+  const { send } = view;
   const links = openTask === undefined ? [] : view.links;
   const sessions = openSession === null ? [] : view.sessions;
 
@@ -111,6 +114,16 @@ const Foot = ({
           data-testid="polaris-tool-open-vulnerabilities"
         >
           Open in Vulnerabilities
+        </Button>
+      )}
+      {send === null || openSend === null ? null : (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => openSend(send)}
+          data-testid="polaris-tool-open-send"
+        >
+          Open send in Requests
         </Button>
       )}
       <Button variant="ghost" size="sm" onClick={onRaw} data-testid="polaris-tool-show-raw">
