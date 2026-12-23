@@ -9,7 +9,15 @@ import { hasClientCapability } from "../bridge.ts";
 
 export type OpenInEditor = (location: EditorLocation) => boolean;
 
-/** Opens a file in Edit; a Host without a Workspace says so in a toast. */
+const refused = (title: string, message: string) =>
+  showToast({
+    source: "starlight",
+    icon: createElement(PixelFailedIcon, { size: 16 }),
+    title,
+    message,
+  });
+
+/** Opens a file in Edit; a toast says why it can't: no Workspace, or a `~/` path with no known home. */
 export const useOpenInEditor = (): OpenInEditor => {
   const { store } = useConnection();
   const navigation = useNavigation();
@@ -29,16 +37,19 @@ export const useOpenInEditor = (): OpenInEditor => {
         { ...location, path }
       );
 
-      if (!opened && (app.hostModels[location.hostKey]?.workspaces.size ?? 0) === 0) {
-        const label = host?.label ?? "this host";
+      const label = host?.label ?? "this host";
 
-        showToast({
-          source: "starlight",
-          icon: createElement(PixelFailedIcon, { size: 16 }),
-          title: `No workspace on ${label}`,
-          message: `Add a workspace on this host (${commandShortcut("workspace.add")}) to edit it.`,
-        });
-      }
+      // The home comes with the connection's `hello`, so a Host not reached yet has none.
+      if (!opened && (path === "~" || path.startsWith("~/")))
+        refused(
+          `Couldn't open ${location.path}`,
+          `The home folder on ${label} isn't known until it connects. Try again then.`
+        );
+      else if (!opened && (app.hostModels[location.hostKey]?.workspaces.size ?? 0) === 0)
+        refused(
+          `No workspace on ${label}`,
+          `Add a workspace on this host (${commandShortcut("workspace.add")}) to edit it.`
+        );
 
       return opened;
     },
