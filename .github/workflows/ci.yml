@@ -64,6 +64,8 @@ jobs:
           turbo="turbo@$(jq -r .devDependencies.turbo package.json)"
           query=$(bunx "$turbo" query affected --packages --base HEAD^1 --head HEAD)
           affected=$(jq -r '.data.affectedPackages.items[].name' <<<"$query" | grep -vx '//' || true)
+          # Scripts belong to no package, so the Daemon build's are found by following its imports.
+          build_input=$(bun tooling/ci/buildInputs.ts <<<"$changed")
           has() { for p in "$@"; do grep -qxF "$p" <<<"$affected" && return 0; done; return 1; }
           path() { grep -qE "$1" <<<"$changed"; }
           out() { if "${@:2}"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
@@ -76,7 +78,8 @@ jobs:
           # Quint is pinned in packages/spec/package.json and resolved by the root bun.lock.
           out spec path '^packages/spec/'
           out spec-traces path '^(packages/spec/|apps/daemon/src/(engine|store|verification)/|packages/client/src/resume\.ts$)'
-          out binaries eval 'has @polaris/daemon @polaris/client || path "^scripts/build-daemon\.ts$"'
+          daemon_build() { [ "$build_input" = true ] || has @polaris/daemon @polaris/client; }
+          out binaries daemon_build
           out relay has @polaris/relay
 
           {
@@ -386,6 +389,20 @@ jobs:
           dist/${{ matrix.platform }}/polaris selftest
           expected=$(jq -r '.platforms["${{ matrix.platform }}"].sha256' dist/manifest.json)
           echo "$expected  dist/${{ matrix.platform }}/polaris" | sha256sum -c -
+      # A compiled Daemon lists no modules, so one is started from source to count them.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        with:
+          clean: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+      - name: Hold the modules the Daemon loads at start to the import budget
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        run: bun tooling/imports/startup.ts
 
   smoke-windows:
     name: Smoke-test windows-x64

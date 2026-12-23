@@ -3,7 +3,7 @@
  * reach it through the real bridge, `progress` is asked and lands, `visualize` runs unasked.
  * Skipped where `cursor-agent` is missing or signed out. `POLARIS_ACP_TRACE=<file>` logs frames.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ApprovalDecision, TurnId } from "@polaris/protocol";
@@ -16,12 +16,17 @@ import { attachConstellation } from "../constellation/attachment.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { CURSOR } from "./harnesses.ts";
+import { useCallerHome } from "./testing/callerHome.ts";
+
+afterAll(useCallerHome());
 
 const binary = process.env.POLARIS_CURSOR || Bun.which(CURSOR.binary);
 
 const signedIn =
   binary !== null &&
-  /^\W*logged in/im.test(Bun.spawnSync([binary, "status"], { stdin: "ignore" }).stdout.toString());
+  /^\W*logged in/im.test(
+    Bun.spawnSync([binary, "status"], { env: process.env, stdin: "ignore" }).stdout.toString()
+  );
 
 const cleanups: Array<() => Promise<void> | void> = [];
 

@@ -1,5 +1,5 @@
 /** Live smoke, opt in with POLARIS_E2E_FX=1 on a Host with a signed-in fx. */
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { SessionId, TurnId, TurnItem } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
@@ -8,6 +8,9 @@ import { harnessBinary } from "../availability/probe.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { FX } from "./harnesses.ts";
+import { useCallerHome } from "./testing/callerHome.ts";
+
+afterAll(useCallerHome());
 
 const binary = harnessBinary("fx", process.env);
 

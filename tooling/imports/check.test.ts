@@ -40,7 +40,7 @@ function run(...args: string[]) {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "polaris-import-test-"));
 
-  for (const file of ["base.ts", "check.ts", "graph.ts"]) {
+  for (const file of ["base.ts", "check.ts", "eager.ts", "graph.ts"]) {
     const destination = join(root, "tooling/imports", file);
     await cp(join(import.meta.dir, file), destination);
   }
@@ -86,7 +86,7 @@ test("a breach names the newly reachable subtree and its shortest static chain f
 
 test("dynamic imports and their descendants do not spend the budget", async () => {
   await writeBudget(2, 0);
-  await write("entry.ts", 'import "./old.ts"; void import("./lazy.ts");');
+  await write("entry.ts", 'import "./old.ts"; export const load = () => import("./lazy.ts");');
   await write("lazy.ts", 'import "./leaf.ts";');
   await write("leaf.ts", "throw Error('not evaluated by the check');");
   expect(run()).toEqual({
@@ -98,7 +98,10 @@ test("dynamic imports and their descendants do not spend the budget", async () =
 
 test("a checkout that has not built the docs bundle is still measured", async () => {
   await writeBudget(2, 0);
-  await write("entry.ts", 'import "./old.ts"; void import("./apps/daemon/docs.ts");');
+  await write(
+    "entry.ts",
+    'import "./old.ts"; export const load = () => import("./apps/daemon/docs.ts");'
+  );
   await write(
     "apps/daemon/docs.ts",
     'import text from "../../packages/docs/dist/docs-bundle.json" with { type: "text" }; text;'
@@ -154,4 +157,44 @@ test("--report counts an exclusive cyclic subtree and leaves a shared import in 
     `2 Polaris + 0 dependencies, ${branch.length + leaf.length} B: entry.ts -> branch.ts`
   );
   expect(result.stdout).not.toContain(" -> shared.ts");
+});
+
+test.each([
+  ["a top-level await", 'export const { heavy } =\n  await import("./heavy.ts");'],
+  ["a top-level promise", 'const loading = import("./heavy.ts");'],
+  ["a top-level block", 'if (process.env.X !== "1") {\n  await import("./heavy.ts");\n}'],
+  ["import.meta.require", 'const load = () => import.meta.require("./heavy.ts");'],
+  ["createRequire", 'const heavy = createRequire(import.meta.url)("./heavy.ts");'],
+  ["require of a name", 'const name = "./heavy.ts";\nconst heavy = require(name);'],
+])("%s fails, though the count stays within the limit", async (_, source) => {
+  await writeBudget(2, 0);
+  await write("heavy.ts", "export const heavy = 1;");
+  await write("old.ts", `${source}\nexport {};\n`);
+
+  const { exitCode, stdout } = run();
+
+  expect(stdout).toContain("polaris 2 / 2");
+  expect(stdout).toContain("  old.ts: ");
+  expect(exitCode).toBe(1);
+});
+
+test("imports that run on first use, types and comments pass", async () => {
+  await writeBudget(2, 0);
+  await write("heavy.ts", "export const heavy = 1;");
+  await write(
+    "old.ts",
+    `// createRequire( and await import( in a comment
+type Heavy = typeof import("./heavy.ts");
+export type Also = import("./heavy.ts").Heavy;
+export const load = async () => {
+  const { heavy } = await import("./heavy.ts");
+  return heavy;
+};
+export async function again() {
+  return await import("./heavy.ts");
+}
+`
+  );
+
+  expect(run()).toMatchObject({ exitCode: 0 });
 });

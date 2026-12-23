@@ -7,13 +7,16 @@
  * `POLARIS_E2E_ACP_ARGV='["/path/to/agent", "--flag"]'` runs another ACP agent
  * (an adapter such as codex-acp) under that Harness's driver instead.
  */
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { ApprovalDecision, SessionId, TurnId, TurnItem } from "@polaris/protocol";
 import { Effect, Schema, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { ACP_HARNESSES } from "./harnesses.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { useCallerHome } from "./testing/callerHome.ts";
+
+afterAll(useCallerHome());
 
 const harness = ACP_HARNESSES.find((h) => h.kind === process.env.POLARIS_E2E_ACP);
 

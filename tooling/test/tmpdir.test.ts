@@ -70,14 +70,14 @@ test("the preload hides the caller's home, Git config and Agent Session and pins
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 test("reads the environment", () => {
-  const { HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME } = process.env;
+  const { HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME, POLARIS_TEST_CALLER_HOME } = process.env;
   const git = Bun.spawnSync(["git", "config", "--global", "--get", "user.name"], { env: process.env });
   writeFileSync(HOME + "/.gitconfig", "[user]\\n\\tname = Fixture\\n");
   const fixture = Bun.spawnSync(["git", "config", "--global", "--get", "user.name"], { env: process.env });
   const cache = Bun.spawnSync([process.execPath, "pm", "cache"], { env: process.env });
   const timezone = new Date("2026-01-01").getTimezoneOffset();
   writeFileSync(${JSON.stringify(rootReceipt)}, tmpdir());
-  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME, bunCache: cache.stdout.toString().trim(), timezone, gitExit: git.exitCode, fixtureName: fixture.stdout.toString().trim() }));
+  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME, POLARIS_TEST_CALLER_HOME, bunCache: cache.stdout.toString().trim(), timezone, gitExit: git.exitCode, fixtureName: fixture.stdout.toString().trim() }));
 });
 `
     );
@@ -89,6 +89,7 @@ test("reads the environment", () => {
         env: {
           ...process.env,
           HOME: callerHome,
+          POLARIS_TEST_CALLER_HOME: undefined,
           QUINT_HOME: undefined,
           BUN_INSTALL: undefined,
           BUN_INSTALL_CACHE_DIR: undefined,
@@ -117,6 +118,7 @@ test("reads the environment", () => {
         POLARIS_HOME: join(root, "polaris-home"),
         LC_ALL: "C",
         QUINT_HOME: join(callerHome, ".quint"),
+        POLARIS_TEST_CALLER_HOME: callerHome,
         bunCache: join(callerHome, ".bun", "install", "cache"),
         timezone: 0,
         gitExit: 1,

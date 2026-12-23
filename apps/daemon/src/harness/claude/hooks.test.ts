@@ -1,5 +1,5 @@
 import { tempDir } from "../../platform/tempDir.testing.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -354,6 +354,30 @@ describe("ClaudeHookReceiver", () => {
     );
 
     expect(files.filter(existsSync)).toEqual([]);
+  });
+
+  test("a listener that could not open once is opened by the next hand-off", async () => {
+    const settingsDir = join(tempDir("polaris-hook-retry-"), "hooks");
+
+    const serve = spyOn(Bun, "serve").mockImplementationOnce(() => {
+      throw new Error("EMFILE: too many open files");
+    });
+
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const receiver = yield* ClaudeHookReceiver;
+          const prepare = receiver.prepare({ sessionId: SessionId.make("one"), cursor: null });
+          const refused = yield* Effect.flip(prepare);
+
+          expect(refused.message).toBe("Could not start the terminal hooks");
+          expect(String(refused.cause)).toContain("EMFILE");
+          expect(existsSync((yield* prepare).settingsPath)).toBe(true);
+        }).pipe(Effect.provide(ClaudeHookReceiver.layerAt(settingsDir)))
+      );
+    } finally {
+      serve.mockRestore();
+    }
   });
 
   test("the driver's terminal command carries the settings file", async () => {

@@ -3,7 +3,7 @@
  * Polaris tools and a stdio browser server behind the real `polaris mcp-gateway`. Skips where agy
  * isn't installed.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApprovalDecision, TurnId } from "@polaris/protocol";
@@ -19,6 +19,9 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { ANTIGRAVITY } from "./harnesses.ts";
 import * as P from "./protocol.ts";
+import { useCallerHome } from "./testing/callerHome.ts";
+
+afterAll(useCallerHome());
 
 const agy = Bun.which(process.env.POLARIS_ANTIGRAVITY || "agy");
 

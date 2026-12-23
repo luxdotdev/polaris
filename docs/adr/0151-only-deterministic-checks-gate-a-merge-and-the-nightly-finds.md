@@ -37,10 +37,13 @@ From 2026-11-10 to 2026-12-22, 64 of 114 PRs merged with CI red, so red carried 
   measurements. It gates no merge; it files `ci-red` issues.
 - **A nightly find comes back as a fixed-seed test**, committed with its fix as a
   [regression entry](../../CONTRIBUTING.md#regression-entries) or a spec scenario `run`.
-- **Static limits replace benchmark gates.** `bun run lint` counts the Daemon's start-up import graph
+- **Module counts replace benchmark gates.** `bun run lint` counts the Daemon's start-up import graph
   (758 Polaris modules, 295 dependencies in `tooling/imports/budget.json`), down from 793 Polaris
-  modules before the start-up cuts. Limits only go down. Benchmarks and Desktop budgets are nightly
+  modules before the start-up cuts, and refuses the imports it can't follow. The linux-x64 smoke
+  starts a Daemon and holds what it really loaded to the same limits: the count is the same on every
+  start, unlike memory or time. Limits only go down. Benchmarks and Desktop budgets are nightly
   trends.
+- **Every test file has a lane.** Lint fails when no workflow command selects one.
 - **An expired quarantine entry never fails a PR.** Lint prints it and the nightly lists it.
 - **The spec jobs run by what changed**, in shards. Rare simulator witnesses and mutants became named
   scenarios, and the Apalache step is gone.
@@ -59,8 +62,9 @@ coverage, and they were restored.
 ## What was given up
 
 - A Mac-only break, including the darwin build, first shows in the nightly, after the merge.
-- No PR or push fails on memory, CPU, latency or a Desktop budget. The import budget covers only
-  modules loaded at Daemon start; other regressions show in a trend somebody has to read.
+- No PR or push fails on memory, CPU, latency or a Desktop budget. The import budget covers
+  only which modules load at Daemon start, static or not, and the count of a real start runs on Linux
+  alone; other regressions show in a trend somebody has to read.
 - A PR no longer explores new seeds, so a bug only a new seed reaches lands and is found later.
 - Expiry costs nothing now, so a quarantined behaviour can stay unchecked for good.
 - A red nightly blocks nothing and can stay red unread.

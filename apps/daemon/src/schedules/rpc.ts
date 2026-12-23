@@ -8,7 +8,7 @@ import {
 import { Context, DateTime, Effect, Layer } from "effect";
 import type { Rpc } from "effect/rpc";
 import { type Actor, actorOf } from "../transport/actor.ts";
-import { cacheDaemonBuild } from "../transport/lazyBuild.ts";
+import { cacheScopedBuild } from "../transport/lazyBuild.ts";
 import { ConnectionBlobs } from "../transport/rpcs.ts";
 import { Schedules } from "./service.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
@@ -71,19 +71,24 @@ const lazyTimeReader = Layer.fromBuild((memoMap, scope) =>
     const unavailable = () =>
       new ScheduleTimeReaderUnavailable({ message: "Could not load the Schedule time reader." });
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { scheduleTimeReaderLive } = yield* Effect.tryPromise({
           try: () => import("./timeReader/service.ts"),
-          catch: unavailable,
+          catch: (cause) => cause,
         });
 
-        const built = yield* Layer.buildWithMemoMap(scheduleTimeReaderLive(), memoMap, scope).pipe(
-          Effect.provide(context)
-        );
+        const built = yield* Layer.buildWithMemoMap(
+          scheduleTimeReaderLive(),
+          memoMap,
+          attempt
+        ).pipe(Effect.provide(context));
 
         return Context.get(built, ScheduleTimeReader);
-      }).pipe(Effect.catchDefect(() => Effect.fail(unavailable())))
+      }).pipe(
+        Effect.tapCause((cause) => Effect.logWarning("loading the Schedule time reader", cause)),
+        Effect.catchCause(() => Effect.fail(unavailable()))
+      )
     );
 
     return Context.make(ScheduleTimeReader, {
