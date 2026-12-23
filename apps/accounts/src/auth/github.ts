@@ -1,4 +1,4 @@
-import { Redacted, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import type { BetterAuthPlugin } from "better-auth";
 import type { OAuth2Tokens, OAuthProvider } from "@better-auth/core/oauth2";
 import { authorizationCodeRequest, getOAuth2Tokens } from "@better-auth/core/oauth2";
@@ -7,7 +7,13 @@ import { and, ne, sql } from "drizzle-orm";
 import type { GitHubConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { user as userTable } from "../db/schema.ts";
-import { defaultCommitEmail, fetchEmails, fetchUser, noreplyEmail } from "../github/index.ts";
+import {
+  defaultCommitEmail,
+  gitHubUnavailable,
+  noreplyEmail,
+  readEmails,
+  readUser,
+} from "../github/index.ts";
 
 const decodeTokenResponse = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
 
@@ -19,6 +25,18 @@ export const githubProvider = (github: GitHubConfig): GithubOptions => ({
   overrideUserInfoOnSignIn: true,
 });
 
+/** The token's profile and addresses, or null (Better Auth's "no user") when GitHub is unavailable. */
+const askGitHub = (github: GitHubConfig, accessToken: string) =>
+  Effect.runPromise(
+    Effect.all([readUser(github, accessToken), readEmails(github, accessToken)], {
+      concurrency: 2,
+    }).pipe(
+      Effect.catchIf(gitHubUnavailable, (error) =>
+        Effect.logWarning("GitHub didn't answer during a sign-in", error).pipe(Effect.as(null))
+      )
+    )
+  );
+
 /**
  * The person behind a GitHub token. Better Auth's email is their noreply address, unique to the
  * GitHub account, so no two GitHub accounts can ever meet on an address.
@@ -26,11 +44,10 @@ export const githubProvider = (github: GitHubConfig): GithubOptions => ({
 const userInfo = async (github: GitHubConfig, db: Database, token: OAuth2Tokens) => {
   if (token.accessToken === undefined) return null;
 
-  const [user, emails] = await Promise.all([
-    fetchUser(github, token.accessToken),
-    fetchEmails(github, token.accessToken),
-  ]);
+  const answered = await askGitHub(github, token.accessToken);
 
+  if (answered === null) return null;
+  const [user, emails] = answered;
   const githubId = String(user.id);
   const person = { githubId, login: user.login };
 

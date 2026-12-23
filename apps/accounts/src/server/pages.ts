@@ -1,3 +1,4 @@
+import { isAPIError } from "better-auth/api";
 import { Schema } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
@@ -57,6 +58,47 @@ interface SignInBody {
   oauth_query?: string;
 }
 
+const FAILED_PATH = "/sign-in/failed";
+
+/** Better Auth's code when the GitHub provider gave no user: GitHub was unavailable (`auth/github.ts`). */
+const GITHUB_UNAVAILABLE = "unable_to_get_user_info";
+
+/** A link that repeats the request a failed sign-in started from; only ever one on this server. */
+const tryAgain = (config: AccountsConfig, again: string | null) => {
+  if (again === null || !URL.canParse(again, config.origin)) return undefined;
+
+  const url = new URL(again, config.origin);
+
+  // Absolute, so a path that begins with `//` can't read as another host.
+  return url.origin === config.origin
+    ? `<p><a href="${escape(url.href)}">Try again</a></p>`
+    : undefined;
+};
+
+/** `/sign-in/failed`: where Better Auth sends a browser whose GitHub sign-in didn't finish. */
+const failedPage = (config: AccountsConfig, query: URLSearchParams) => {
+  const unavailable = query.get("error") === GITHUB_UNAVAILABLE;
+
+  const what = unavailable
+    ? "GitHub didn't answer, so you aren't signed in."
+    : "GitHub didn't sign you in.";
+
+  const next = tryAgain(config, query.get("again")) ?? "<p>Start again from Polaris.</p>";
+
+  return html("Can't sign in", `<p>${what}</p>${next}`, unavailable ? 502 : 400);
+};
+
+/** Better Auth's redirect to GitHub, or undefined when it refuses a changed or expired request. */
+const askBetterAuth = async (auth: Auth, request: Request, body: SignInBody) => {
+  try {
+    return await auth.api.signInSocial({ body, headers: request.headers, asResponse: true });
+  } catch (error) {
+    if (isAPIError(error) && error.statusCode < 500) return undefined;
+
+    throw error;
+  }
+};
+
 /**
  * Starts GitHub sign-in in the browser, returning to `callbackURL` on this server afterwards; with
  * `oauthQuery` (a signed authorization request), Better Auth resumes that authorization instead.
@@ -67,15 +109,25 @@ export const startSignIn = async (
   callbackURL: string,
   oauthQuery?: string
 ) => {
-  const body: SignInBody = { provider: "github", callbackURL, errorCallbackURL: "/sign-in/failed" };
+  const { pathname, search } = new URL(request.url);
+  const again = new URLSearchParams({ again: pathname + search });
+
+  const body: SignInBody = {
+    provider: "github",
+    callbackURL,
+    errorCallbackURL: `${FAILED_PATH}?${again.toString()}`,
+  };
 
   if (oauthQuery !== undefined) body.oauth_query = oauthQuery;
 
-  const started = await auth.api.signInSocial({
-    body,
-    headers: request.headers,
-    asResponse: true,
-  });
+  const started = await askBetterAuth(auth, request, body);
+
+  if (started === undefined)
+    return html(
+      "Can't sign in",
+      "<p>This sign-in link has expired or was changed. Start again from where you were signing in.</p>",
+      400
+    );
 
   const { url } = await decodeSignIn(await started.json());
   const headers = new Headers({ location: url, "cache-control": "no-store" });
@@ -157,12 +209,8 @@ export const pages =
         return beginSignIn(config, auth, db, request);
       case "/sign-in/done":
         return finishSignIn(config, auth, db, request);
-      case "/sign-in/failed":
-        return html(
-          "Can't sign in",
-          "<p>GitHub didn't sign you in. Start again from Polaris.</p>",
-          400
-        );
+      case FAILED_PATH:
+        return failedPage(config, new URL(request.url).searchParams);
       case "/device":
         return devicePage(config, auth, request, new URL(request.url));
       default:

@@ -306,6 +306,23 @@ test("the consent page shows nothing of a request that was changed or has expire
   }
 });
 
+test("a sign-in link whose signed request was changed says to start again", async () => {
+  const signedOut = personBrowser(accounts.origin, accounts.github.url);
+
+  const authorize = await fetch(claudeAuthorization(verifier()), {
+    redirect: "manual",
+    headers: { accept: "text/html" },
+  });
+
+  const link = new URL(authorize.headers.get("location") ?? "", accounts.origin);
+  expect(link.pathname).toBe("/oauth/sign-in");
+  link.searchParams.set("scope", REMOTE_AGENT_SCOPE);
+
+  const { response } = await signedOut.follow(link.toString());
+  expect(response.status).toBe(400);
+  expect(await response.text()).toContain("This sign-in link has expired or was changed.");
+});
+
 test("no page a browser can open here may be framed", async () => {
   const browser = browserFor(grace);
   const consent = await browser.follow(claudeAuthorization(verifier()));

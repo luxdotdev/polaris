@@ -90,6 +90,10 @@ days and renew while used.
      works once, for 60 seconds, and only with its own verifier; a wrong verifier spends it. Anything
      else is 400 `InvalidGrant`.
 
+  When the GitHub sign-in doesn't finish, the browser lands on `/sign-in/failed`, whose Try again
+  repeats the request that started it. GitHub's `GET`s are asked up to three times when it answers
+  5xx or not at all; after that the page says GitHub didn't answer (502).
+
   `/sign-in/done`, where GitHub returns the browser, issues a code only for a pending sign-in this
   browser started, and only after a GitHub sign-in newer than it.
 - **Without one (fallback).** Better Auth's device authorization flow:
