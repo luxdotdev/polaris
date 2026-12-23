@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Command, SessionPlacement } from "./commands.ts";
 import { SetConstellationStateAction } from "./constellation/commands.ts";
 import { decideDeviceAccess, isDevicePlacement } from "./deviceGrants.ts";
-import { ReviewCheckoutId, SessionId, WorkspaceId } from "./ids.ts";
+import { ReviewCheckoutId, SessionId, TurnId, WorkspaceId } from "./ids.ts";
 
 const outcome = (rpc: string, tag: string | null, command: Command | null = null) =>
   decideDeviceAccess(rpc, tag, command)?.what ?? "allowed";
@@ -22,9 +22,26 @@ test.each(["Continue", "Retry"])("a Linked Device may send %s", (tag) => {
   expect(outcome("dispatch", tag)).toBe("allowed");
 });
 
-// ENG-546: the phone forks from a Turn.
-test("a Linked Device may fork a session", () => {
-  expect(outcome("dispatch", "ForkSession")).toBe("allowed");
+type ForkSession = typeof Command.cases.ForkSession.Type;
+
+// ENG-546: the phone forks from a Turn, keeping the parent's Model or picking another.
+test.each<[string, Partial<ForkSession>]>([
+  ["the parent's Model", {}],
+  ["another Model and effort", { model: "claude-opus-5-5", effort: "high" }],
+  ["fast mode", { serviceTier: "priority" }],
+  ["Daybreak", { harness: "codex", model: "gpt-6-sol", daybreak: true }],
+])("a Linked Device may fork a session with %s", (_, fields) => {
+  const fork = Command.cases.ForkSession.make({
+    sessionId: SessionId.make("f1"),
+    fromSessionId: SessionId.make("s1"),
+    fromTurnId: TurnId.make("t1"),
+    harness: "claude",
+    model: null,
+    effort: null,
+    ...fields,
+  });
+
+  expect(outcome("dispatch", "ForkSession", fork)).toBe("allowed");
 });
 
 // ENG-1427: the phone stops one Subagent; the Harness's other background work stays the Mac's.
@@ -128,8 +145,8 @@ test.each([
   expect(isDevicePlacement(placement)).toBe(start({ placement }) === "allowed");
 });
 
-test("a StartSession the gate couldn't decode is refused", () => {
-  expect(outcome("dispatch", "StartSession", null)).toBe("dispatch:StartSession");
+test.each(["StartSession", "ForkSession"])("a %s the gate couldn't decode is refused", (tag) => {
+  expect(outcome("dispatch", tag, null)).toBe(`dispatch:${tag}`);
 });
 
 // ENG-491: a phone manages agent sessions and constellations, but never deletes a branch.

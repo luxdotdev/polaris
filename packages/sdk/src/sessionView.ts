@@ -99,11 +99,14 @@ const startTurn =
     };
   };
 
-/** The end's Turn, keeping what only the feed's earlier events said. */
+/**
+ * The end's Turn, keeping what only the feed's earlier events said. Its reply preview is the
+ * Daemon's final one; the known one may be a Snapshot's, from an earlier reply of the Turn.
+ */
 const endedTurn = (turn: Turn, known: Turn): Turn =>
   patchTurn(turn, {
     userTurnNumber: known.userTurnNumber ?? turn.userTurnNumber,
-    replyPreview: watchTriggered(turn.trigger) ? null : (known.replyPreview ?? turn.replyPreview),
+    replyPreview: watchTriggered(turn.trigger) ? null : (turn.replyPreview ?? known.replyPreview),
     checkpointAfterCommit:
       turn.checkpointAfterCommit ??
       (known.checkpointAfter === turn.checkpointAfter ? known.checkpointAfterCommit : null),
