@@ -21,11 +21,24 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, type Context, Deferred, Duration, Effect, Exit, Latch, Layer, Scope } from "effect";
+import {
+  Clock,
+  type Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Latch,
+  Layer,
+  Result,
+  Scope,
+} from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { workingTurn } from "../store/model.ts";
+import { type SessionRecord, workingTurn } from "../store/model.ts";
+import { checkSessionSafety, checkTurnHistory } from "../verification/engine.invariants.testing.ts";
+import { abstractEvent } from "../verification/engine.reference.testing.ts";
 import { nativeWorkerFixture } from "./session.native.testing.ts";
 import { decideSession } from "./session.ts";
 import { Engine } from "./Engine.ts";
@@ -58,6 +71,21 @@ const INTERRUPT_GRACE = Duration.millis(271);
 
 type Env = Engine | EventStore;
 
+interface CommandCheck {
+  readonly command: (record: SessionRecord) => Command;
+  readonly refused: boolean;
+}
+
+const accept = (turn: "first" | "last", refused = false): CommandCheck => ({
+  command: (record) =>
+    Command.cases.AcceptTurns.make({
+      sessionId: SESSION,
+      throughTurnId: record.turns.at(turn === "first" ? 0 : -1)!.id,
+      revertLaterTurns: false,
+    }),
+  refused,
+});
+
 /** Keep timestamps at the model's wall time; only the Stop grace needs a controlled tick. */
 const replayClock = (live: Clock.Clock, grace: () => Latch.Latch): Clock.Clock => {
   const millis = Date.parse(AT);
@@ -78,7 +106,11 @@ const replayClock = (live: Clock.Clock, grace: () => Latch.Latch): Clock.Clock =
 };
 
 /** Replays `steps` against a fresh Engine, checking it against the model after each. */
-const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
+const replay = (
+  options: ModelOptions,
+  steps: ReadonlyArray<Step>,
+  checks: ReadonlyArray<CommandCheck> = []
+) =>
   Effect.gen(function* () {
     /** The Turn the fake Harness ends when it is next interrupted; null leaves the interrupt unanswered. */
     let confirms: TurnId | null = null;
@@ -167,9 +199,14 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
         const deadline = performance.now() + 10_000;
 
         while (true) {
-          const actual = yield* observed();
+          const current = yield* record();
+          const actual = observe(current, harnessLive());
 
-          if (Bun.deepEquals(actual, expected)) return;
+          if (Bun.deepEquals(actual, expected)) {
+            checkSessionSafety(current, done.map((s) => s.type).join(" → "));
+
+            return;
+          }
 
           if (performance.now() > deadline) {
             return yield* Effect.die(
@@ -334,6 +371,9 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 "the Stop runs out"
               )
             );
+
+            // The original Stop is still recorded; asking again must not record another one.
+            yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
 
             return yield* dispatch(
               Command.cases.Interrupt.make({ sessionId: SESSION, force: true })
@@ -504,16 +544,63 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
         }
       });
 
-    let snapshot = initialSnapshot();
-    const done: Array<Step> = [];
+    const checkHistory = Effect.fnUntraced(function* () {
+      const events = yield* inEngine(
+        Effect.flatMap(EventStore, (store) =>
+          Effect.flatMap(store.model, ({ sequence }) =>
+            store.readEvents({ after: 0, upTo: sequence, sessionId: SESSION })
+          )
+        )
+      );
 
-    for (const step of steps) {
-      const { next, rejection } = stepModel(snapshot, step, options);
-      expect(rejection).toBeNull();
-      yield* drive(snapshot, step);
-      done.push(step);
-      snapshot = next;
-      yield* settle(observeModel(snapshot), done);
+      checkTurnHistory(events.map(abstractEvent));
+    });
+
+    const runSteps = Effect.fnUntraced(function* () {
+      let snapshot = initialSnapshot();
+      const done: Array<Step> = [];
+
+      for (const step of steps) {
+        const { next, rejection } = stepModel(snapshot, step, options);
+        expect(rejection).toBeNull();
+        const beforeRestart = step.type === "restart" ? yield* record() : undefined;
+        yield* drive(snapshot, step);
+
+        if (beforeRestart !== undefined && workingTurn(beforeRestart) !== undefined) {
+          const recovered = yield* record();
+          checkSessionSafety(recovered, "restart");
+          expect(recovered?.session.state, "interruptedNeedsYou: restart").toBe("needs-you");
+          expect(recovered?.turns.at(-1)?.status).toBe("interrupted");
+        }
+
+        done.push(step);
+        snapshot = next;
+        yield* settle(observeModel(snapshot), done);
+      }
+
+      return { snapshot, done };
+    });
+
+    const checkExtraCommand = Effect.fnUntraced(function* (check: CommandCheck) {
+      const command = check.command((yield* record())!);
+      const outcome = yield* Effect.result(dispatch(command));
+      checkSessionSafety(yield* record(), command._tag);
+      yield* checkHistory();
+
+      if (check.refused) {
+        expect(Result.isFailure(outcome) && outcome.failure).toBeInstanceOf(CommandRejected);
+      } else {
+        expect(Result.isSuccess(outcome) && outcome.success.sequence).toBeNumber();
+      }
+    });
+
+    const { snapshot, done } = yield* runSteps();
+    yield* checkHistory();
+
+    if (checks.length > 0) {
+      yield* Effect.forEach(checks, checkExtraCommand, { discard: true });
+
+      return 0;
     }
 
     if (options.nativeWorker !== undefined) {
@@ -558,6 +645,59 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     return refused;
   }).pipe(Effect.scoped, Effect.timeout("30 seconds"));
+
+const claude: ModelOptions = { harness: "claude", liveCoAttach: false, switchModel: true };
+
+const safetyPaths: ReadonlyArray<{
+  readonly name: string;
+  readonly steps: ReadonlyArray<Step["type"]>;
+  readonly checks?: ReadonlyArray<CommandCheck>;
+}> = [
+  {
+    name: "Archive never leaves a Turn in flight",
+    steps: ["start"],
+    checks: [
+      {
+        command: () =>
+          Command.cases.ArchiveSession.make({ sessionId: SESSION, deleteMergedBranch: false }),
+        refused: true,
+      },
+    ],
+  },
+  {
+    name: "restart withdraws approvals and leaves the interrupted session Needs You",
+    steps: ["start", "requestApproval", "restart"],
+  },
+  {
+    name: "a second Stop of the same Turn records no new request",
+    steps: ["start", "interruptForced"],
+  },
+  {
+    name: "Continue never puts an accepted Turn back in flight",
+    steps: ["start", "interrupt"],
+    checks: [
+      accept("last"),
+      { command: () => Command.cases.Continue.make({ sessionId: SESSION }), refused: true },
+    ],
+  },
+  {
+    name: "the committed acceptance frontier never moves backwards",
+    steps: ["start", "complete", "send", "complete"],
+    checks: [accept("last"), accept("first", true)],
+  },
+];
+
+for (const { name, steps, checks } of safetyPaths) {
+  test(`session graph safety: ${name}`, async () => {
+    await Effect.runPromise(
+      replay(
+        claude,
+        steps.map((type) => ({ type })),
+        checks
+      )
+    );
+  }, 40_000);
+}
 
 test("a usage hold keeps its reset across restart and Continue clears it", async () => {
   await Effect.runPromise(

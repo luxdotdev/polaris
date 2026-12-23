@@ -5,7 +5,7 @@
 import { expect } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { Predicate } from "effect";
-import type { ReadModel } from "../store/model.ts";
+import type { ReadModel, SessionRecord } from "../store/model.ts";
 import {
   type AEvent,
   type View,
@@ -214,6 +214,79 @@ const checkHarnessReports = (log: ReadonlyArray<AEvent>) => {
   }
 };
 
+/** Stop is recorded once per run of a Turn; Continue starts another run of the same Turn. */
+const checkStops = (log: ReadonlyArray<AEvent>) => {
+  const stopped = new Set<string>();
+
+  for (const event of log) {
+    if (event.turnId === undefined) continue;
+    const turn = JSON.stringify([event.session, event.turnId]);
+
+    if (event.tag === "TurnStarted") stopped.delete(turn);
+
+    if (event.tag === "InterruptRequested") {
+      if (stopped.has(turn)) throw new Error(`stopOncePerTurn: ${turn} at sequence ${event.seq}`);
+      stopped.add(turn);
+    }
+  }
+};
+
+/** Acceptance can record the same index again when also reverting later Turns, but never less. */
+const checkAcceptedOnlyForward = (log: ReadonlyArray<AEvent>) => {
+  const accepted = new Map<string, number>();
+
+  for (const event of log) {
+    if (event.tag !== "TurnsAccepted" || event.session === null || event.index === undefined)
+      continue;
+    const prior = accepted.get(event.session);
+
+    if (prior !== undefined && event.index < prior) {
+      throw new Error(
+        `acceptedOnlyForward: ${event.session} moved from ${prior} to ${event.index} at sequence ${event.seq}`
+      );
+    }
+
+    accepted.set(event.session, event.index);
+  }
+};
+
+export const checkTurnHistory = (log: ReadonlyArray<AEvent>) => {
+  checkStops(log);
+  checkAcceptedOnlyForward(log);
+};
+
+/** Session safety at a settled step, independent of the session machine's expected state. */
+export const checkSessionSafety = (record: SessionRecord | undefined, at: string) => {
+  if (record === undefined) return;
+  const { pending, session, turns } = record;
+  const working = turns.filter((turn) => turn.status === "working");
+  const accepted = session.acceptedThroughIndex;
+
+  if (session.state === "archived") {
+    expect({ working: working.length, pending: pending.size }, `archivedIsClosed: ${at}`).toEqual({
+      working: 0,
+      pending: 0,
+    });
+  }
+
+  const inFlight = new Set(working.map((turn) => turn.id));
+  expect(
+    [...pending.values()].filter((request) => !inFlight.has(request.turnId)),
+    `approvalsNeedATurn: ${at}`
+  ).toEqual([]);
+
+  if (session.state === "working") {
+    expect(working.length, `workingHasATurn: ${at}`).toBeGreaterThan(0);
+  }
+
+  if (accepted !== null) {
+    expect(
+      working.filter((turn) => turn.index <= accepted),
+      `acceptedNeverInFlight: ${at}`
+    ).toEqual([]);
+  }
+};
+
 /** Nothing is pending, and no session Working, without a Turn in flight; Archived holds neither. */
 const checkTurnsInFlight = (log: ReadonlyArray<AEvent>) => {
   for (const [s, v] of fold(log)) {
@@ -315,6 +388,7 @@ export const checkInvariants = async (world: World) => {
   for (const [i, e] of log.entries()) expect(e.seq).toBe(i + 1);
   expect(model.sequence).toBeGreaterThanOrEqual(log.length);
 
+  checkTurnHistory(log);
   checkCommands(world, log, commandBlocks(log));
   checkApprovals(world, log);
   checkHarnessReports(log);

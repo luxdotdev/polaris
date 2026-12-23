@@ -15,14 +15,27 @@ import {
   Command,
   CommandRejected,
   DomainEvent,
+  HostStreamItem,
   RequestId,
   SessionId,
   Sequence,
   SessionPlacement,
+  type SubscribeHost,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
-import { Effect, type Layer, Option, type Scope, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  type Layer,
+  Option,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { Engine } from "../engine/Engine.ts";
 import { confirms } from "../engine/Engine.interrupt.testing.ts";
 import {
@@ -347,6 +360,67 @@ test("an accepted Interrupted Turn is not continued", async () => {
       expect(refused).toMatchObject({
         reason: "the Interrupted Turn is accepted; send a new Turn instead",
       });
+    })
+  );
+});
+
+// Finding 5 (ENG-492): a chunk that cannot be decoded used to leave the Host feed hanging.
+test("a Host stream decode defect reaches both live and cached subscribers", async () => {
+  await run(
+    engineLayer({ filename: join(tempDir(), "state.sqlite"), fakes: makeFakes(), drivers: [] }),
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const liveReady = yield* Deferred.make<void>();
+      const cachedReady = yield* Deferred.make<void>();
+
+      const invalidChunk = Stream.fromEffect(
+        Deferred.await(cachedReady).pipe(
+          Effect.andThen(Schema.decodeUnknownEffect(HostStreamItem)(null)),
+          Effect.orDie
+        )
+      );
+
+      let opens = 0;
+
+      const subscribeHost = ({ afterSequence }: typeof SubscribeHost.payloadSchema.Type) => {
+        opens++;
+
+        return engine
+          .subscribeHost(afterSequence)
+          .pipe(Stream.take(2), Stream.concat(invalidChunk));
+      };
+
+      // SAFETY: openHostFeed uses only subscribeHost.
+      const client = Object.assign(Object.create(null) as DaemonClient, { subscribeHost });
+      const feed = yield* openHostFeed({ next: () => Effect.succeed({ epoch: 1, client }) });
+
+      const subscribe = (ready: Deferred.Deferred<void>) =>
+        feed.stream.pipe(
+          Stream.tap((item) =>
+            HostStreamItem.guards.Synchronized(item)
+              ? Deferred.succeed(ready, undefined)
+              : Effect.void
+          ),
+          Stream.runDrain,
+          Effect.exit,
+          Effect.forkScoped
+        );
+
+      const live = yield* subscribe(liveReady);
+      yield* Deferred.await(liveReady);
+      const cached = yield* subscribe(cachedReady);
+
+      const exits = yield* Effect.all([Fiber.join(live), Fiber.join(cached)]).pipe(
+        Effect.timeout("1 second")
+      );
+
+      const [liveDefect, cachedDefect] = exits.map((exit) =>
+        Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+      );
+
+      expect(liveDefect).toBeInstanceOf(Schema.SchemaError);
+      expect(cachedDefect).toBe(liveDefect);
+      expect(opens).toBe(1);
     })
   );
 });

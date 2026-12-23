@@ -172,6 +172,17 @@ const markSession = (item: SessionStreamItem): SequenceMark =>
     AsideDelta: () => ({ kind: "ephemeral" }),
   });
 
+const checkRawSessionCut = (fs: FeedState) => {
+  let cut: number | null = null;
+
+  return (item: SessionStreamItem) =>
+    Effect.sync(() => {
+      if (Predicate.isTagged(item, "Synchronized")) cut = item.sequence;
+      else if (cut !== null && Predicate.isTagged(item, "Event") && item.envelope.sequence <= cut)
+        fs.errors.push(`live event ${item.envelope.sequence} is at or below cut ${cut}`);
+    });
+};
+
 type Snapshot = Extract<HostStreamItem | SessionStreamItem, { readonly _tag: "Snapshot" }>;
 
 const pendingOf = (requests: ReadonlyArray<{ readonly id: RequestId }>) =>
@@ -464,12 +475,14 @@ export class World {
         open: (conn, after) =>
           wire(
             conn,
-            conn.engine.subscribeSession({
-              sessionId: SessionId.make(stream),
-              afterSequence: toSequence(after),
-              turnLimit: null,
-              capabilities: ANNOUNCED,
-            })
+            conn.engine
+              .subscribeSession({
+                sessionId: SessionId.make(stream),
+                afterSequence: toSequence(after),
+                turnLimit: null,
+                capabilities: ANNOUNCED,
+              })
+              .pipe(Stream.tap(checkRawSessionCut(fs)))
           ),
         mark: markSession,
         isDisconnect: (e) => e instanceof Disconnected,

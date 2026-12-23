@@ -1,4 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import {
+  DomainEvent,
+  EventEnvelope,
+  HostStreamItem,
+  Sequence,
+  SessionId,
+  type SubscribeHost,
+} from "@polaris/protocol";
 import { Cause, Data, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import {
@@ -7,7 +15,8 @@ import {
   olderSide,
   type TransientReason,
 } from "./failures.ts";
-import { makeFeed, reopenBackoff, type SequenceMark } from "./resume.ts";
+import { makeFeed, openHostFeed, reopenBackoff, type SequenceMark } from "./resume.ts";
+import type { DaemonClient } from "./rpc.ts";
 import { sshArgv } from "./ssh.ts";
 
 describe("classifyExit", () => {
@@ -245,48 +254,94 @@ describe("resumable feed", () => {
     expect(result.opens).toBe(1);
   });
 
-  // ENG-209 finding 1: the host stream leaves out session-only events, so its sequences have gaps.
-  test("a stream with gaps (the host stream) is followed without reopening", async () => {
-    const result = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const opens: Array<number | null> = [];
+  // ENG-209 finding 1: the Host stream leaves out session-only events, so its sequences have gaps.
+  test("the Host feed delivers events across gaps without reopening", async () => {
+    const snapshot = HostStreamItem.cases.Snapshot.make({
+      sequence: Sequence.make(2),
+      workspaces: [],
+      worktrees: [],
+      sessions: [],
+    });
 
-          const feed = yield* makeFeed<number, Item, never>({
-            source: { next: () => Effect.succeed({ epoch: 1, client: 0 }) },
-            open: (_client, after) => {
-              opens.push(after);
+    const sync = HostStreamItem.cases.Synchronized.make({ sequence: Sequence.make(2) });
+    const sessionId = SessionId.make("s1");
 
-              return Stream.concat(
-                Stream.fromIterable<Item>([
-                  Snapshot({ sequence: 2 }),
-                  Synchronized({ sequence: 2 }),
-                  Event({ sequence: 4 }),
-                  Event({ sequence: 7 }),
-                ]),
-                Stream.never
-              );
-            },
-            mark,
-            isDisconnect: () => false,
-            gapless: false, // as HostConnection opens the host feed
-          });
+    const event = (sequence: number, state: "working" | "idle") =>
+      HostStreamItem.cases.Event.make({
+        envelope: new EventEnvelope({
+          sequence: Sequence.make(sequence),
+          occurredAt: "2026-12-01T00:00:00.000Z",
+          commandId: null,
+          event: DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason: null }),
+        }),
+      });
 
-          const items = yield* feed.stream.pipe(Stream.take(4), Stream.runCollect);
+    const items = [snapshot, sync, event(4, "working"), event(7, "idle")];
 
-          return { items, opens, last: feed.lastSequence() };
-        })
-      )
+    const subscribeHost = ({ afterSequence }: typeof SubscribeHost.payloadSchema.Type) =>
+      afterSequence === null
+        ? Stream.concat(Stream.fromIterable(items), Stream.never)
+        : Stream.die(new Error(`Host feed unexpectedly reopened at sequence ${afterSequence}`));
+
+    // SAFETY: openHostFeed uses only subscribeHost.
+    const client = Object.assign(Object.create(null) as DaemonClient, { subscribeHost });
+
+    const received = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* openHostFeed({ next: () => Effect.succeed({ epoch: 1, client }) });
+
+        return yield* feed.stream.pipe(Stream.take(items.length), Stream.runCollect);
+      }).pipe(Effect.scoped)
     );
 
-    expect(result.items.map((i) => `${i._tag}:${i.sequence}`)).toEqual([
-      "Snapshot:2",
-      "Synchronized:2",
-      "Event:4",
-      "Event:7",
-    ]);
-    expect(result.opens).toEqual([null]);
-    expect(result.last).toBe(7);
+    expect(received).toEqual(items);
+  });
+
+  test("an overflowing feed gets a fresh Snapshot before synchronizing again", async () => {
+    const initial = [
+      Snapshot({ sequence: 5 }),
+      Synchronized({ sequence: 5 }),
+      Event({ sequence: 6 }),
+      Event({ sequence: 7 }),
+    ];
+
+    const fresh = Snapshot({ sequence: 7 });
+    const caughtUp = Synchronized({ sequence: 7 });
+
+    const received = await Effect.runPromise(
+      Effect.gen(function* () {
+        let opened = false;
+
+        const feed = yield* makeFeed<number, Item, never>({
+          source: { next: () => Effect.succeed({ epoch: 1, client: 0 }) },
+          open: (_client, after) => {
+            if (!opened) {
+              opened = true;
+
+              return Stream.concat(Stream.fromIterable(initial), Stream.never);
+            }
+
+            // Opening at a cursor only gets the suffix, not a Snapshot.
+            return Stream.concat(
+              Stream.fromIterable(after === null ? [fresh, caughtUp] : [caughtUp]),
+              Stream.never
+            );
+          },
+          mark,
+          isDisconnect: () => false,
+          gapless: false,
+          maxCachedEvents: 1,
+        });
+
+        return yield* feed.stream.pipe(
+          Stream.takeUntil((item) => item === caughtUp),
+          Stream.runCollect,
+          Effect.timeout("1 second")
+        );
+      }).pipe(Effect.scoped)
+    );
+
+    expect(received).toEqual([...initial, fresh, caughtUp]);
   });
 
   test("reopens that make no progress back off instead of looping hot", async () => {
