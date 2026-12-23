@@ -7,6 +7,7 @@ import {
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Clock, Effect, Schema } from "effect";
+import { AgentAskText, AgentMessageText } from "../../constellation/agentText.ts";
 import type { McpBinding } from "../binding.ts";
 import { type ClaimContext, ClaimInput, claimOf, claimSummary, nestedClaim } from "./claimInput.ts";
 import { Summary, type toolFactory, type BoundTool } from "./shared.ts";
@@ -22,7 +23,9 @@ export interface WorkerContext extends Omit<ClaimContext, "attempt"> {
 
 /** `ask`'s input: the server mints the id (M11). */
 const AskInput = Schema.Struct({
-  text: Schema.NonEmptyString.annotate({ description: "The question, answerable on its own." }),
+  text: AgentAskText.annotate({
+    description: "The question, answerable on its own, up to 4,000 characters.",
+  }),
   to: Schema.optionalKey(
     Schema.Literals(["lead", "user"]).annotate({
       description: "lead (default) or user; only the user grants approvals.",
@@ -80,7 +83,10 @@ export const workerTools = (
   define(
     "block",
     "Pause this Attempt while waiting on other Tasks. It resumes when all on Tasks are accepted. Use on: [] to wait for the Lead; use ask for a decision or answer, and continue any unblocked work first.",
-    Schema.Struct({ on: C.WorkerBlock.fields.on, reason: C.WorkerBlock.fields.reason }),
+    Schema.Struct({
+      on: C.WorkerBlock.fields.on,
+      reason: AgentAskText.annotate({ description: "What you wait for, up to 4,000 characters." }),
+    }),
     (input) =>
       submit(
         C.WorkerBlock.make({
@@ -227,7 +233,10 @@ export const workerTools = (
   define(
     "message",
     "Message a peer in this Constellation by its short Task id.",
-    Schema.Struct({ to: TaskId, text: Schema.NonEmptyString }),
+    Schema.Struct({
+      to: TaskId,
+      text: AgentMessageText.annotate({ description: "Up to 32,000 characters." }),
+    }),
     (input) =>
       submit(
         C.WorkerMessage.make({

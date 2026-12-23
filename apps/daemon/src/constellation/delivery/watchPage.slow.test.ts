@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  ConstellationNotification,
+  ConstellationQuestion,
   DomainEvent,
   encodeJsonFrame,
   HostStreamItem,
   LEAD_QUESTION_ATTEMPT_ID,
   MessageTarget,
+  NotificationItem,
   SetConstellationStateAction,
   watchTriggered,
 } from "@polaris/protocol";
@@ -100,6 +103,50 @@ test("a question too large for an empty Watch does not block the next question",
       if (record === undefined) throw new Error("Missing Constellation");
 
       expect(pendingUserQuestions(record)).toEqual([]);
+    })
+  );
+});
+
+test("a legacy question id larger than a page does not block the next question", async () => {
+  const w = world(":memory:", { canSteer: false });
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      const store = yield* EventStore;
+
+      const question = (id: string, text: string, revision: number) =>
+        DomainEvent.cases.NotificationQueued.make({
+          constellationId: CID,
+          revision,
+          notification: new ConstellationNotification({
+            id: `legacy-${revision}`,
+            item: NotificationItem.cases.Question.make({
+              attemptId: LEAD_QUESTION_ATTEMPT_ID,
+              question: new ConstellationQuestion({ id, text, to: "user", blocking: true }),
+              routedTo: "navigator",
+            }),
+            queuedAt: "2026-10-01T00:00:00Z",
+          }),
+        });
+
+      const base = (yield* store.model).constellations.get(CID)!.graph.revision;
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            question("x".repeat(140_000), "Which legacy window?", base + 1),
+            question("next", "Which backup should we use?", base + 2),
+          ]),
+      });
+      yield* (yield* ConstellationDelivery).start();
+      yield* advance(0);
+      expect(watches(w)[0]?.prompt).toContain("Which legacy window?");
+      yield* finish(NAV, "completed", yield* now);
+      yield* advance(0);
+      expect(watches(w)).toHaveLength(2);
+      expect(watches(w)[1]?.prompt).toContain("Which backup should we use?");
+      expect(pendingUserQuestions((yield* store.model).constellations.get(CID)!)).toEqual([]);
     })
   );
 });

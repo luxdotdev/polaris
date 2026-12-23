@@ -4,6 +4,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { acceptedBlockInput } from "../blocked.ts";
 import { operatorRecipients, workerMessageAttempts } from "../heldMessages.ts";
 import { inputDeliveryKey } from "../../store/constellation.ts";
+import { AGENT_MESSAGE_CHARS, clipText } from "../agentText.ts";
 import { frameText } from "./framing.ts";
 
 export interface PendingInput {
@@ -15,6 +16,9 @@ export interface PendingInput {
   readonly boundary?: "answer" | "amendment";
   readonly revision?: number;
 }
+
+const agentText = (text: string) =>
+  clipText(text, AGENT_MESSAGE_CHARS, "ask the sender for the rest");
 
 type OperatorMessage =
   ConstellationRecord["messages"] extends ReadonlyMap<string, infer M> ? M : never;
@@ -60,7 +64,7 @@ const operatorText = (message: OperatorMessage, questionOpen: boolean) => {
     ? "\nA blocking question for the user is still open. This message does not answer it."
     : "";
 
-  return `Polaris ${messageLabel(message)} · ${frameText(message.id, "inline")}\n${authority}${waiting}\n\n${frameText(message.text)}`;
+  return `Polaris ${messageLabel(message)} · ${frameText(message.id, "inline")}\n${authority}${waiting}\n\n${frameText(message.by === "user" ? message.text : agentText(message.text))}`;
 };
 
 const messageBoundary = (
@@ -117,7 +121,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
         sessionId: target.sessionId,
         revision: peer.revision,
         worker: true,
-        text: `Polaris peer message from task ${frameText(from?.taskId ?? peer.from, "inline")}\n\n${frameText(peer.text)}`,
+        text: `Polaris peer message from task ${frameText(from?.taskId ?? peer.from, "inline")}\n\n${frameText(agentText(peer.text))}`,
       });
   }
 

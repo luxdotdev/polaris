@@ -418,6 +418,59 @@ describe("EventStore", () => {
     );
   }, 60_000);
 
+  test("a second id shares its command's receipt, across the batch and a reload", async () => {
+    const file = join(tempDir("polaris-store-"), "state.sqlite");
+    const main = CommandId.make("by-turn");
+
+    const [caller, repeat, refused] = ["caller", "repeat", "refused"].map((id) =>
+      CommandId.make(id)
+    );
+
+    const event = DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title: "Once" });
+    const rejection = new CommandRejected({ commandId: CommandId.make("no"), reason: "No" });
+
+    await run(
+      file,
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* seed(store);
+
+        const commit = (alsoReceipt: CommandId | undefined) =>
+          store.commit({ commandId: main, alsoReceipt, decide: () => Effect.succeed([event]) });
+
+        const results = yield* Effect.all([commit(caller), commit(repeat), commit(caller)], {
+          concurrency: "unbounded",
+        });
+
+        expect(results.map((r) => r._tag)).toEqual(["Committed", "Duplicate", "Duplicate"]);
+        yield* Effect.flip(
+          store.commit<CommandRejected>({
+            commandId: CommandId.make("no"),
+            alsoReceipt: refused,
+            decide: () => Effect.fail(rejection),
+          })
+        );
+        const reserved = yield* Effect.exit(commit(CommandId.make("a1:start")));
+        expect(reserved._tag).toBe("Failure");
+      })
+    );
+
+    await run(
+      file,
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+
+        for (const commandId of [caller!, repeat!])
+          expect(
+            yield* store.commit({ commandId, decide: () => Effect.die("already written") })
+          ).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(6) }));
+
+        expect(yield* store.hasCommandReceipt(refused!, "any")).toBe(false);
+        expect((yield* store.model).sequence).toBe(Sequence.make(6));
+      })
+    );
+  });
+
   test("a commit queued while the drain is ending is still written", async () => {
     const file = join(tempDir("polaris-store-"), "state.sqlite");
     const empty = Deferred.makeUnsafe<void>();

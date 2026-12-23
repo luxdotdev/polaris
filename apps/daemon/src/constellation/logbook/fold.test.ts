@@ -1,16 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AnswerAction,
+  type ConstellationCommand,
   ConstellationEvent,
+  ConstellationQuestion,
+  type DomainEvent,
   type LogbookEntry,
   MessageTarget,
   Sequence,
+  SessionId,
   Task,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { A, B, CID } from "../../engine/constellation.testing.ts";
+import { A, B, C, CID, ctx } from "../../engine/constellation.testing.ts";
+import { decideConstellation } from "../../engine/constellation.ts";
+import { graphEvent } from "../../store/constellation.ts";
 import { taskData } from "../data.ts";
-import { foldLogbook, stepLogbook } from "./fold.ts";
-import { D, story } from "./logbook.testing.ts";
+import { forClient } from "./compat.ts";
+import { foldLogbook, type LogbookFold, stepLogbook } from "./fold.ts";
+import { as, D, Story, story, WORKER } from "./logbook.testing.ts";
 import { logbookPage } from "./page.ts";
 
 const page = (taskId?: typeof A, since?: number) => {
@@ -27,6 +35,23 @@ const page = (taskId?: typeof A, since?: number) => {
     },
     s.envelopes.length
   );
+};
+
+const foldEvents = (start: LogbookFold, events: ReadonlyArray<DomainEvent>) => {
+  let fold = start;
+  const entries: Array<LogbookEntry> = [];
+
+  for (const domain of events) {
+    const event = graphEvent(domain);
+
+    if (event === null) continue;
+    const at = { sequence: Sequence.make(901), occurredAt: "2026-10-02T00:00:00.000Z" };
+    const step = stepLogbook(fold, { ...at, event });
+    fold = step.fold;
+    entries.push(...step.entries);
+  }
+
+  return { fold, entries };
 };
 
 const row = (e: LogbookEntry) => `${e._tag} ${e.author} #${e.attempt ?? "-"}`;
@@ -232,5 +257,68 @@ describe("a Task's Logbook", () => {
 
     // Only D's Attempt is active: a broadcast lands on the Logbooks of the workers that heard it.
     expect([entry?.taskId, entry?.author, entry?._tag]).toEqual([D, "lead", "Message"]);
+  });
+
+  test("the Navigator's answer to a question for the user reads as the Navigator's, never the user's", () => {
+    const s = new Story();
+    const navigator = SessionId.make("navigator");
+    s.dispatch(A, "a1", WORKER);
+
+    const attached = {
+      sequence: Sequence.make(900),
+      occurredAt: "2026-10-02T00:00:00.000Z",
+      event: ConstellationEvent.cases.NavigatorAttached.make({
+        constellationId: CID,
+        revision: s.record.graph.revision + 1,
+        sessionId: navigator,
+      }),
+    };
+
+    const attemptId = s.latest(A).id;
+
+    const next = (fold: LogbookFold, command: ConstellationCommand, sessionId: SessionId) => {
+      const { events, rejection } = decideConstellation(
+        fold.record,
+        command,
+        ctx({ binding: as(sessionId) })
+      );
+
+      expect(rejection).toBeNull();
+
+      return foldEvents(fold, events);
+    };
+
+    const asked = next(
+      stepLogbook(foldLogbook(s.envelopes).fold, attached).fold,
+      C.WorkerAsk.make({
+        constellationId: CID,
+        attemptId,
+        question: new ConstellationQuestion({
+          id: "risky",
+          to: "user",
+          text: "May I drop the table?",
+          blocking: true,
+        }),
+      }),
+      WORKER
+    );
+
+    const { entries } = next(
+      asked.fold,
+      C.Answer.make({
+        constellationId: CID,
+        action: AnswerAction.cases.Question.make({ attemptId, questionId: "risky", text: "Yes." }),
+      }),
+      navigator
+    );
+
+    expect(entries.map((e) => [e._tag, e.author, e.text])).toEqual([
+      ["Answer", "navigator", "Yes."],
+    ]);
+
+    const page = logbookPage(asked.fold, entries, { constellationId: CID }, 901);
+    const authors = (shown: typeof page) => shown.entries.map((e) => e.author);
+    expect(authors(forClient(["constellation.logbook"])(page))).toEqual(["lead"]);
+    expect(authors(forClient(["constellation.logbook-navigator"])(page))).toEqual(["navigator"]);
   });
 });

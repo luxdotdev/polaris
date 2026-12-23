@@ -447,6 +447,34 @@ test.concurrent("late Lead receipt wakes its existing Turn and lets recovery red
   ]);
 });
 
+test.concurrent("a Lead receipt between a steer's phases keeps its reply owed", async () => {
+  const steered = [
+    ...navigated,
+    liveNavigator,
+    batch([toLead]),
+    batch([leadTurnEnded("routine"), leadTurnEnded("reply")]),
+    batch([prepared(["routine", "reply"])]),
+    batch([leadInput("reply")]),
+  ];
+
+  const recovered = [...steered, batch([settled(["routine", "reply"], true)])];
+  const accepted = [...steered, batch([settled(["routine", "reply"])])];
+
+  const next = (ids: ReadonlyArray<string>, retry?: number) =>
+    batch(watch("next", ids, true, ceiling, false, retry));
+
+  await expectVerdicts([
+    [
+      "recovery retries it under the same delivery ID",
+      trace([...recovered, next(["reply"], 10)]),
+      true,
+    ],
+    ["recovery cannot lose the delivery ID", trace([...recovered, next(["reply"])]), false],
+    ["acceptance leaves it for a new delivery", trace([...accepted, next(["reply"])]), true],
+    ["acceptance spent the routine end", trace([...accepted, next(["routine", "reply"])]), false],
+  ]);
+});
+
 test.concurrent("standalone and steer-recovery Watch Turns replay repeated interruption at launch", async () => {
   const id = "watch";
   const leadTurnIds = [TurnId.make("reply")];

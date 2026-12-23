@@ -11,6 +11,7 @@ import {
   type ConstellationRejected,
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Schema } from "effect";
+import { AgentMessageText } from "../../constellation/agentText.ts";
 import type { McpBinding } from "../binding.ts";
 import {
   type ConstellationCommands,
@@ -333,7 +334,10 @@ export const leadTools = (
   define(
     "message",
     "Steer one worker by short Task id or worker session name, send a note to all workers with to: all, or wake the attached Navigator with to: navigator. For user decisions, use ask instead.",
-    Schema.Struct({ to: Schema.NonEmptyString, text: Schema.NonEmptyString }),
+    Schema.Struct({
+      to: Schema.NonEmptyString,
+      text: AgentMessageText.annotate({ description: "Up to 32,000 characters." }),
+    }),
     Effect.fnUntraced(function* (input) {
       const target = yield* Match.value(input.to).pipe(
         Match.when("all", () => Effect.succeed(MessageTarget.cases.All.make({}))),

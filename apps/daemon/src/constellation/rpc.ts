@@ -1,9 +1,10 @@
 import { ConstellationCommand, ConstellationRpcs } from "@polaris/protocol";
-import { Context, Effect, Option } from "effect";
+import { Context, Effect, Option, Stream } from "effect";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { ClientCapabilities } from "../engine/rpc.ts";
 import { getDefaults, setDefaults } from "./defaults.ts";
 import { finding, refusal } from "./decision.ts";
+import { forClient } from "./logbook/index.ts";
 import { Constellations } from "./service.ts";
 import { ConstellationStatsService } from "./stats/index.ts";
 import { observeWorkerHost } from "./recovery.ts";
@@ -22,6 +23,9 @@ export class ConstellationCaller extends Context.Service<
 
 const caller = (annotations: Context.Context<never>): ConstellationBinding =>
   Context.getOrUndefined(annotations, ConstellationCaller) ?? { kind: "user" };
+
+const announced = (annotations: Context.Context<never>) =>
+  Context.getOrUndefined(annotations, ClientCapabilities) ?? [];
 
 /** The caller, with the Teammate when a Share's gate admitted the request as the user's. */
 export const actingCaller = (annotations: Context.Context<never>) =>
@@ -141,16 +145,22 @@ export const ConstellationRpcHandlers = ConstellationRpcs.toLayer(
           caller(client.annotations),
           constellationId,
           afterSequence,
-          Context.getOrUndefined(client.annotations, ClientCapabilities) ?? []
+          announced(client.annotations)
         ),
       "constellation.logbook.note": ({ commandId, ...payload }, { client }) =>
         Effect.flatMap(actingCaller(client.annotations), (binding) =>
           graphs.command(binding, commandId, C.Note.make(payload))
         ),
       "constellation.logbook.read": (scope, { client }) =>
-        graphs.logbook.read(caller(client.annotations), scope),
+        Effect.map(
+          graphs.logbook.read(caller(client.annotations), scope),
+          forClient(announced(client.annotations))
+        ),
       "constellation.logbook.subscribe": (scope, { client }) =>
-        graphs.logbook.subscribe(caller(client.annotations), scope),
+        Stream.map(
+          graphs.logbook.subscribe(caller(client.annotations), scope),
+          forClient(announced(client.annotations))
+        ),
     };
   })
 );

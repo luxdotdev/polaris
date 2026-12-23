@@ -516,7 +516,7 @@ const shown = (entry: LogbookEntry) =>
   row(
     entry.taskId,
     entry._tag,
-    entry.author === "inspector" ? "polaris" : entry.author,
+    entry.author === "inspector" || entry.author === "navigator" ? "polaris" : entry.author,
     entry.attempt
   );
 

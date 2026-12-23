@@ -45,7 +45,7 @@ import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
 import { admitAttributedText } from "../store/attributedText.ts";
 import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
+import { reservedReceiptNamespace } from "../store/receipts.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";

@@ -27,6 +27,8 @@ export const Capability = Schema.Literals([
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */
   "constellation.logbook",
+  /** `navigator` as a `LogbookAuthor`; a Client without it reads those entries as the Lead's. */
+  "constellation.logbook-navigator",
   /** A Navigator above the Lead: its settings, events and Watch Turn trigger (ADR 0124). */
   "constellation.navigator",
   /** Operator messages can target the Navigator (ENG-1276). */
