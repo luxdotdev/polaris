@@ -4,10 +4,11 @@
  * a cache so reopening a session paints its last diff at once. A Turn still
  * in flight diffs against the working tree, so it's fetched again as it goes.
  */
-import type { GitDiffSpec, SessionId } from "@polaris/protocol";
+import type { GitDiffSpec, OtherChanges, SessionId } from "@polaris/protocol";
 import { Data, Predicate } from "effect";
 import { useEffect, useState } from "react";
 import { type DiffFile, parseUnifiedDiff } from "./model/diff.ts";
+import { withAlsoChanged } from "./model/otherChanges.ts";
 import { polaris } from "../bridge.ts";
 import type { TurnView } from "../../store/sessionModel.ts";
 import type { TurnSpan } from "./model/turnGroups.ts";
@@ -18,7 +19,12 @@ import { workspacePathMissing } from "./workspacePresence.ts";
 
 export type DiffState =
   | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly files: ReadonlyArray<DiffFile> }
+  | {
+      readonly kind: "ready";
+      readonly files: ReadonlyArray<DiffFile>;
+      /** What else changed meanwhile, in a checkout the session shares; null when it was alone. */
+      readonly others: OtherChanges | null;
+    }
   | { readonly kind: "too-large"; readonly bytes: number }
   | { readonly kind: "error"; readonly code: string; readonly message: string };
 
@@ -40,8 +46,13 @@ const Specs = Data.taggedEnum<GitDiffSpec>();
 /** One Turn's spec, or the run from the span's first Turn's checkpoint to its last's. */
 export const spanSpec = (sessionId: SessionId, span: TurnSpan): GitDiffSpec =>
   span.first === span.last
-    ? Specs.Turn({ sessionId, turnId: span.first })
-    : Specs.Turns({ sessionId, firstTurnId: span.first, lastTurnId: span.last });
+    ? Specs.Turn({ sessionId, turnId: span.first, attributed: true })
+    : Specs.Turns({
+        sessionId,
+        firstTurnId: span.first,
+        lastTurnId: span.last,
+        attributed: true,
+      });
 
 /** A span of several Turns needs `git.diff-turns`; older Daemons answer it with an error. */
 export const spanDiffable = (span: TurnSpan, host: HostView | undefined) =>
@@ -66,11 +77,17 @@ const load = async (
   });
 
   if (!result.ok) return { kind: "error", ...result.error };
-  const { bytes } = result.value;
+  const { bytes, fileIndex, otherChanges } = result.value;
 
   if (bytes.byteLength > MAX_BYTES) return { kind: "too-large", bytes: bytes.byteLength };
 
-  return { kind: "ready", files: parseUnifiedDiff(new TextDecoder().decode(bytes)) };
+  const files = parseUnifiedDiff(new TextDecoder().decode(bytes));
+
+  return {
+    kind: "ready",
+    files: withAlsoChanged(files, fileIndex ?? []),
+    others: otherChanges ?? null,
+  };
 };
 
 /** The span's diff; `revision` changes when it may have (the Turns' status, their file changes). */

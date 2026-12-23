@@ -22,7 +22,7 @@ let hosts = 0;
 const freshHost = () => {
   hosts += 1;
 
-  return `mac-studio-${hosts}`;
+  return `vega-studio-${hosts}`;
 };
 
 const message = (text: string, hostKey: string, root = "/work/repo", windows = false) => (

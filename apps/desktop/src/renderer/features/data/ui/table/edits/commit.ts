@@ -71,8 +71,8 @@ export const editsInput = (
 
 const UNSUPPORTED: IpcError = {
   code: "Unsupported",
-  message: "This Host can't write data yet",
-  fix: "Upgrade the Daemon on this Host to commit edits.",
+  message: "This host can't write data yet",
+  fix: "Upgrade the daemon on this host to commit edits.",
 };
 
 /** Nothing staged can be sent now, or a conflict waits for its answer. */
@@ -133,7 +133,7 @@ const call = async (
 
     return {
       ok: false,
-      error: { code: "E-IPC", message, fix: "Commit again once the Host is connected." },
+      error: { code: "E-IPC", message, fix: "Commit again once the host is connected." },
     };
   }
 };

@@ -34,7 +34,7 @@ const withThread = (
       Effect.gen(function* () {
         const host = yield* makeFakeHost();
         const source = daemonThreadSource({ live: host.live, capabilities });
-        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "lucas-rpi" });
+        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "attic-rpi" });
 
         yield* host.push(snapshot([{ turn: turn(0, { status: "working", endedAt: null }) }]));
         yield* until(thread, (s) => s.fold !== null);
@@ -180,7 +180,7 @@ describe("the Aside sheet's calls", () => {
         expect(taken).toBe(false);
         expect(thread.asides.get().draft).toBe("is it done?");
         const failure = thread.asides.get().failure;
-        expect(failure === null ? null : failureLine(failure.reason, "lucas-rpi")).toBe(
+        expect(failure === null ? null : failureLine(failure.reason, "attic-rpi")).toBe(
           "Nothing to answer from yet: no turn has run"
         );
       })
@@ -230,8 +230,8 @@ describe("the Aside sheet's calls", () => {
         Effect.gen(function* () {
           expect(yield* Effect.promise(() => thread.asides.ask("why?"))).toBe(false);
           const failure = thread.asides.get().failure;
-          expect(failure === null ? null : failureLine(failure.reason, "lucas-rpi")).toBe(
-            "Polaris on lucas-rpi needs an upgrade to answer asides"
+          expect(failure === null ? null : failureLine(failure.reason, "attic-rpi")).toBe(
+            "Polaris on attic-rpi needs an upgrade to answer asides"
           );
           expect(thread.asides.get().draft).toBe("why?");
         }),

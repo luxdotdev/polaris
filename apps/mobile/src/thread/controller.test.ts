@@ -67,7 +67,7 @@ const withThread = (
           capabilities: options.capabilities ?? ALL,
         });
 
-        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "lucas-rpi" });
+        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "attic-rpi" });
 
         yield* Effect.ensuring(
           run(host, thread),
@@ -201,7 +201,7 @@ describe("send, steer, queue", () => {
         host.dropNextAnswer();
         yield* Effect.promise(() => thread.submit());
         const [lost] = (yield* until(thread, (s) => s.steers[0]?.status === "failed")).steers;
-        expect(lost?.error).toBe(lostAnswer("lucas-rpi"));
+        expect(lost?.error).toBe(lostAnswer("attic-rpi"));
       })
     ));
 
@@ -660,7 +660,7 @@ describe("one submission, one command", () => {
         host.dropNextAnswer();
         yield* Effect.promise(() => thread.submit());
         const [lost] = (yield* until(thread, (s) => s.sends[0]?.status === "failed")).sends;
-        expect(lost?.error).toBe(droppedSend("lucas-rpi"));
+        expect(lost?.error).toBe(droppedSend("attic-rpi"));
 
         thread.sendAgain(lost!.id);
         yield* until(thread, (s) => s.sends[0]?.status === "sent");

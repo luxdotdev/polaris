@@ -132,7 +132,7 @@ const Review = ({ data }: { readonly data: GalleryData }) => {
       turnNumber={set.turnNumber}
       sessionTitle={set.sessionTitle}
       harnessName={set.harnessName}
-      diff={DiffView.Files({ files: set.files })}
+      diff={DiffView.Files({ files: set.files, others: null })}
       summary={set.summary}
       accept={critical > 0 ? { kind: "paused", critical } : { kind: "ready" }}
       colourblind={false}

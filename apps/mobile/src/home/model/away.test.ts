@@ -27,11 +27,11 @@ const keyedOnOffline = (lines: ReadonlyArray<string>, index: number) =>
 
 describe("away wording", () => {
   test.each([
-    ["reconnecting", "mac-studio reconnecting"],
-    ["needs-attention", "mac-studio needs attention"],
-    ["offline", "mac-studio offline"],
+    ["reconnecting", "vega-studio reconnecting"],
+    ["needs-attention", "vega-studio needs attention"],
+    ["offline", "vega-studio offline"],
   ] as const)("a %s Host is named by that state", (state, words) => {
-    expect(awayLabel(state, "mac-studio.local")).toBe(words);
+    expect(awayLabel(state, "vega-studio.local")).toBe(words);
   });
 
   test("no copy says offline unless the Host's state is Offline", () => {

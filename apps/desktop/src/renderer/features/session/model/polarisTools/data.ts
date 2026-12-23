@@ -114,7 +114,7 @@ const filters = ({
     status === "error" ? { text: "errors only" } : null,
     turn === undefined
       ? null
-      : { text: Predicate.isNumber(turn) ? `Turn ${turn}` : `${turn} Turns` },
+      : { text: Predicate.isNumber(turn) ? `Turn ${turn}` : `${turn} turns` },
   ].filter((segment) => segment !== null);
 
 const captured = (pattern: RegExp, result: ToolResult | null, noun: string) => {

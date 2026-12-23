@@ -20,9 +20,9 @@ import {
 
 const row = (accepted: boolean, connection: ConnectionState): SessionRow => ({
   kind: "session",
-  key: "Mac Studio/s-1",
-  hostId: "Mac Studio",
-  hostName: "Mac Studio",
+  key: "Vega Studio/s-1",
+  hostId: "Vega Studio",
+  hostName: "Vega Studio",
   workspaceName: "polaris",
   session: session({ id: "s-1", turnCount: 3, acceptedThroughIndex: accepted ? 2 : 1 }),
   approval: null,

@@ -232,6 +232,6 @@ test("while the Host is offline and nothing was read, Requests says so as Traces
   mount({}, fixtureAppState(offline), { watch: () => () => undefined });
 
   expect(screen.getByTestId("requests-host-offline").textContent).toContain(
-    "Mac Studio is offline"
+    "Vega Studio is offline"
   );
 });

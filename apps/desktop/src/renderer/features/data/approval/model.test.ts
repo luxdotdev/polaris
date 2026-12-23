@@ -69,6 +69,6 @@ describe("the Data Source Approval (Paper: Let agents read analytics?)", () => {
     expect(approveDecision("server")).toEqual(
       Decisions.Allow({ remember: true, dataScope: "server" })
     );
-    expect(rememberedOn("Mac Studio")).toBe("Remembered on Mac Studio");
+    expect(rememberedOn("Vega Studio")).toBe("Remembered on Vega Studio");
   });
 });

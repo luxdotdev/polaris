@@ -170,7 +170,7 @@ export const createAppFormatting = (
       const binding = bindings.get(keyOf(snapshot.file));
 
       if (binding === undefined || binding !== captured.get(signal))
-        throw new Error("The selected formatter is unavailable on this Host.");
+        throw new Error("The selected formatter is unavailable on this host.");
 
       const text = await binding.port.format(snapshot, formatter, signal);
 

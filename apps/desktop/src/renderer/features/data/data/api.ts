@@ -205,7 +205,7 @@ const described = (result: Result<SchemaTree | TableDetail>): Result<SchemaTree 
     ? { ok: true, value: decoded.value }
     : {
         ok: false,
-        error: { code: "E-DATA-DESCRIBE", message: "The Host's schema couldn't be read" },
+        error: { code: "E-DATA-DESCRIBE", message: "The host's schema couldn't be read" },
       };
 };
 

@@ -55,12 +55,12 @@ const Frame = () => (
         className="border-hairline bg-surface-sunken flex w-[264px] shrink-0 flex-col border-r px-4 py-3"
       >
         <p className="text-heading-sm text-text-strong">polaris</p>
-        <p className="text-caption text-text-subtle">Mac Studio · ~/code/polaris</p>
+        <p className="text-caption text-text-subtle">Vega Studio · ~/code/polaris</p>
       </aside>
       <EditorPane hostKey={HOST} workspaceId={WORKSPACE} root={ROOT} />
     </div>
     <footer className="border-hairline bg-surface-sunken text-caption text-text-subtle flex h-[26px] shrink-0 items-center gap-4 border-t px-3">
-      <span>Mac Studio</span>
+      <span>Vega Studio</span>
       <span>main</span>
       <span className="flex-1" />
       <EditorStatus hostKey={HOST} workspaceId={WORKSPACE} />
@@ -159,7 +159,7 @@ export const mountEditPredictionPreview = (root: HTMLElement, hash: string) => {
       [HOST]: { ...scene.preferences },
     },
     results: {
-      [HOST]: { model: "zeta-2.1-q8", machine: "Mac Studio", elapsedMs: 1500, side: "client" },
+      [HOST]: { model: "zeta-2.1-q8", machine: "Vega Studio", elapsedMs: 1500, side: "client" },
     },
   }));
 

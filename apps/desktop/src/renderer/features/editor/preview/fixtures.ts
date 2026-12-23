@@ -1,4 +1,4 @@
-/** The files of Paper E1–E3, on a Mac Studio Workspace "polaris" at ~/code/polaris. */
+/** The files of Paper E1–E3, on a Vega Studio Workspace "polaris" at ~/code/polaris. */
 
 export const HOST = "studio";
 
@@ -93,7 +93,7 @@ export const CONTEXT_MD = `# Polaris glossary
 
 ## Host
 
-A machine that runs a **Daemon**: this Mac, a Mac Studio, a Linux VM, a Raspberry Pi.
+A machine that runs a **Daemon**: this Mac, a Vega Studio, a Linux VM, a Raspberry Pi.
 
 ## Workspace
 

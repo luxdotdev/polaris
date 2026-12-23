@@ -81,6 +81,7 @@ const diffOf = (scale: ReviewScale = "full"): ReadyDiff => {
   return {
     kind: "ready",
     source: { hostKey: "h1", cwd: "/repo", sections: [], key: "k" },
+    others: null,
     sections: built.map((b) => b.section),
     scale,
     parsed: scale === "list-only" ? new Map() : new Map(parsed),

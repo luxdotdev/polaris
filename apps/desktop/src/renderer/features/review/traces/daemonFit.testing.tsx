@@ -107,7 +107,7 @@ export const host = (
   capabilities: ReadonlyArray<Capability> = Capability.literals
 ): HostView => ({
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

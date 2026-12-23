@@ -275,7 +275,7 @@ const Frame = ({ terminal, hash }: { readonly terminal: boolean; readonly hash: 
       <div className="flex min-h-0 flex-1 gap-1.5 pt-1.5 pr-1.5 pb-1.5">
         <div className="relative isolate flex w-[270px] shrink-0 flex-col px-4 py-3">
           <p className="text-heading text-text-strong">polaris</p>
-          <p className="text-caption text-text-subtle">Mac Studio · ~/code/polaris</p>
+          <p className="text-caption text-text-subtle">Vega Studio · ~/code/polaris</p>
           <Horizon />
         </div>
         <EditorColumn

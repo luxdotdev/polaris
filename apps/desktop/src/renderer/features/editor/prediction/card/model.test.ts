@@ -248,8 +248,8 @@ test("No model server suggests only machines that could serve", () => {
     "Run llama-server, LM Studio or Ollama on this Mac, then check again."
   );
   const big = { ...EMPTY, host: { ...INSPECTION.client, endpoints: [] } };
-  expect(card({ inspection: big, hostName: "Mac Studio" }).why).toContain(
-    "on this Mac or Mac Studio"
+  expect(card({ inspection: big, hostName: "Vega Studio" }).why).toContain(
+    "on this Mac or Vega Studio"
   );
 
   expect(card({ inspection: undefined }).why).toBe(
@@ -258,7 +258,7 @@ test("No model server suggests only machines that could serve", () => {
 });
 
 const setupCard = (inspection: ReturnType<typeof withManaged>, patch: Partial<CardInput> = {}) =>
-  card({ hostName: "Mac Studio", inspection, server: null, memory: null, ...patch });
+  card({ hostName: "Vega Studio", inspection, server: null, memory: null, ...patch });
 
 test("Setup offers one download, says its size and where, and shows progress in the label", () => {
   const setup = setupCard(withManaged(managed(phases.Absent.make({}))));

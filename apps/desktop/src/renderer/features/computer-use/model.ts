@@ -8,7 +8,7 @@ import { Match, Predicate } from "effect";
 export type HostPlatform = "macos" | "linux" | "windows" | null;
 
 export interface HostFacts {
-  /** The Host's label ("Mac Studio"). */
+  /** The Host's label ("Vega Studio"). */
   readonly name: string;
   readonly platform: HostPlatform;
   /** This machine's own Host: setup opens here rather than on another Mac. */

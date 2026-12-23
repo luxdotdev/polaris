@@ -28,7 +28,7 @@ const row = (
   kind: "session",
   key: `h1/${input.id}`,
   hostId: "h1",
-  hostName: "mac-studio",
+  hostName: "vega-studio",
   workspaceName: "polaris",
   session: session({ harness: "codex", ...input }),
   approval: extra.approval ?? null,
@@ -110,23 +110,23 @@ describe("metaLine (MX-I)", () => {
       };
 
       expect(metaLine(stale, true)).toEqual({
-        away: `mac-studio ${word}`,
+        away: `vega-studio ${word}`,
         lead: { text: "Ready to review", tone: "default" },
         rest: "turn 6",
       });
       expect(metaLine(stale, false).away).toBe(`Host ${word}`);
-      expect(cardWhere(stale)).toBe(`mac-studio ${word} · Codex · polaris`);
+      expect(cardWhere(stale)).toBe(`vega-studio ${word} · Codex · polaris`);
     }
   );
 
   test("a connected card names its Host in place", () => {
-    expect(cardWhere(row({ id: "s", state: "needs-you" }))).toBe("Codex · mac-studio · polaris");
+    expect(cardWhere(row({ id: "s", state: "needs-you" }))).toBe("Codex · vega-studio · polaris");
   });
 
   test("never names the Harness; names the Host only when there are several", () => {
     const failed = row({ id: "s", state: "failed", lastError: "boom" });
 
-    expect(metaLine(failed, true).rest).toBe("boom · mac-studio");
+    expect(metaLine(failed, true).rest).toBe("boom · vega-studio");
     expect(metaLine(failed, true).rest).not.toContain("Codex");
   });
 });

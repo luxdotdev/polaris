@@ -36,7 +36,7 @@ const linkAndCall = async (linkString: string): Promise<CheckResult> => {
 
   const [host] = linked.hosts;
 
-  if (host === undefined) return { name: "link", ok: false, detail: "the link named no Host" };
+  if (host === undefined) return { name: "link", ok: false, detail: "the link named no host" };
 
   const device = makeRelayDevice(keys);
 

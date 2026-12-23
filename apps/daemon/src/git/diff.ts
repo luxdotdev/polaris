@@ -16,8 +16,6 @@ export type DiffSpec = typeof DiffSpec.Type;
 
 type WorkingTreeSpec = typeof DiffSpec.cases.WorkingTree.Type;
 
-type TurnSpec = typeof DiffSpec.cases.Turn.Type;
-
 type RangeSpec = typeof DiffSpec.cases.Range.Type;
 
 type TurnsSpec = typeof DiffSpec.cases.Turns.Type;
@@ -71,7 +69,7 @@ export const diffTooLarge = (cause: unknown): never => {
   throw cause;
 };
 
-const diffTrees = async (root: string, from: string, to: string): Promise<DiffResult> => {
+export const diffTrees = async (root: string, from: string, to: string): Promise<DiffResult> => {
   const { stdout } = await runGit(root, [...DIFF_FLAGS, from, to, "--"], {
     maxOutputBytes: MAX_DIFF_BYTES,
     timeoutMs: DIFF_TIMEOUT_MS,
@@ -88,6 +86,14 @@ const requireCommit = async (root: string, ref: string, what: string): Promise<s
   if (commit === null) throw new DiffNotFound(what, ref);
 
   return commit;
+};
+
+const requireRoot = async (cwd: string): Promise<string> => {
+  const root = await findRepoRoot(cwd);
+
+  if (root === null) throw new NotARepository(cwd);
+
+  return root;
 };
 
 /** The snapshot already knows the top level and HEAD: neither is asked of git again. */
@@ -121,23 +127,21 @@ const afterOf = async (root: string, ref: string, options: DiffOptions) => {
   return (await snapshotWorkingTree(root))?.tree;
 };
 
-const diffTurn = async (cwd: string, root: string, spec: TurnSpec, options: DiffOptions) => {
-  const before = await requireCommit(
-    root,
-    checkpointRef(spec.sessionId, spec.turnId, "before"),
-    "checkpoint"
-  );
+/** What a run of an Agent Session's Turns goes between: a commit each, or the working tree now. */
+export interface TurnEnds {
+  readonly root: string;
+  readonly before: string;
+  readonly after: string;
+}
 
-  // A Turn still in progress has no `after` yet: diff against the working tree now.
-  const after = await afterOf(root, checkpointRef(spec.sessionId, spec.turnId, "after"), options);
+/** The first Turn's before-checkpoint and the last one's after (none yet while it's in progress). */
+export const turnEnds = async (
+  cwd: string,
+  spec: Pick<TurnsSpec, "sessionId" | "firstTurnId" | "lastTurnId">,
+  options: DiffOptions = {}
+): Promise<TurnEnds> => {
+  const root = await requireRoot(cwd);
 
-  if (after === undefined) throw new NotARepository(cwd);
-
-  return diffTrees(root, before, after);
-};
-
-/** A run of Turns: the first one's before-checkpoint to the last one's after (or the working tree). */
-const diffTurns = async (cwd: string, root: string, spec: TurnsSpec, options: DiffOptions) => {
   const before = await requireCommit(
     root,
     checkpointRef(spec.sessionId, spec.firstTurnId, "before"),
@@ -152,22 +156,39 @@ const diffTurns = async (cwd: string, root: string, spec: TurnsSpec, options: Di
 
   if (after === undefined) throw new NotARepository(cwd);
 
+  return { root, before, after };
+};
+
+export const diffTurns = async (
+  cwd: string,
+  spec: Parameters<typeof turnEnds>[1],
+  options: DiffOptions
+) => {
+  const { root, before, after } = await turnEnds(cwd, spec, options);
+
   return diffTrees(root, before, after);
 };
+
+/** The run of Turns a spec names; null when it compares something else. */
+export const turnsOf = (spec: DiffSpec): TurnsSpec | null =>
+  DiffSpec.match(spec, {
+    WorkingTree: () => null,
+    Range: () => null,
+    Turn: ({ sessionId, turnId, attributed = false }) =>
+      DiffSpec.cases.Turns.make({
+        sessionId,
+        firstTurnId: turnId,
+        lastTurnId: turnId,
+        attributed,
+      }),
+    Turns: (turns) => turns,
+  });
 
 const diffRange = async (root: string, spec: RangeSpec) => {
   const base = await requireCommit(root, spec.base, "ref");
   const head = await requireCommit(root, spec.head, "ref");
 
   return { ...(await diffTrees(root, base, head)), rulesAt: base };
-};
-
-const requireRoot = async (cwd: string): Promise<string> => {
-  const root = await findRepoRoot(cwd);
-
-  if (root === null) throw new NotARepository(cwd);
-
-  return root;
 };
 
 export const computeDiff = (
@@ -177,7 +198,8 @@ export const computeDiff = (
 ): Promise<DiffResult> =>
   DiffSpec.match(spec, {
     WorkingTree: (workingTree) => diffWorkingTree(cwd, workingTree),
-    Turn: async (turn) => diffTurn(cwd, await requireRoot(cwd), turn, options),
+    Turn: ({ sessionId, turnId }) =>
+      diffTurns(cwd, { sessionId, firstTurnId: turnId, lastTurnId: turnId }, options),
     Range: async (range) => diffRange(await requireRoot(cwd), range),
-    Turns: async (turns) => diffTurns(cwd, await requireRoot(cwd), turns, options),
+    Turns: (turns) => diffTurns(cwd, turns, options),
   });

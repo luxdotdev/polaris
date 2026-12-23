@@ -257,7 +257,7 @@ test("replaced authority invalidates retained controller and refuses old preview
     const previous = f.controller();
     f.replace();
     await previous.accept();
-    expect(previous.state.getState().error).toContain("Connect to the Host");
+    expect(previous.state.getState().error).toContain("Connect to the host");
     expect(f.acceptCalls()).toBe(0);
     expect(f.controller()).not.toBe(previous);
   } finally {

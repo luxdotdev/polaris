@@ -86,7 +86,7 @@ const hostIn = (
 
   return {
     ...host,
-    label: "Mac Studio",
+    label: "Vega Studio",
     status: { ...host.status, epoch, capabilities, host: daemon(hostId) },
   };
 };
@@ -159,10 +159,12 @@ test("a Host that goes offline drops the reveal, and it does not come back on re
   move("reconnecting", 1);
   move("offline", 1);
   expect(view.queryByTestId("pairing-reveal")).toBeNull();
-  expect(view.getByText("Mac Studio isn't connected; its extensions show once it is")).toBeTruthy();
+  expect(
+    view.getByText("Vega Studio isn't connected; its extensions show once it is")
+  ).toBeTruthy();
 
   move("connected", 2);
-  await view.findByText("No extensions paired with Mac Studio");
+  await view.findByText("No extensions paired with Vega Studio");
   expect(view.queryByTestId("pairing-reveal")).toBeNull();
   expect(view.queryByText(SECRET)).toBeNull();
 });
@@ -171,7 +173,9 @@ test("a Host that has not connected yet shows the not-connected card and asks fo
   fake.answerOk("extensions.list", []);
   const { view } = mount("reconnecting");
 
-  expect(view.getByText("Mac Studio isn't connected; its extensions show once it is")).toBeTruthy();
+  expect(
+    view.getByText("Vega Studio isn't connected; its extensions show once it is")
+  ).toBeTruthy();
   expect(fake.sent("extensions.list")).toEqual([]);
 });
 
@@ -188,7 +192,7 @@ test("a reconnect under the same Host key to a different Daemon drops the reveal
   move("connected", 2, "daemon-b");
 
   // Gone at once, not only once the new Daemon's list arrives.
-  expect(view.getByText("Asking Mac Studio…")).toBeTruthy();
+  expect(view.getByText("Asking Vega Studio…")).toBeTruthy();
   expect(view.queryByText(SECRET)).toBeNull();
   expect(view.queryByText("Old daemon's tablet")).toBeNull();
 
@@ -232,7 +236,7 @@ test("a reload that shows the revealed Pairing revoked drops its pairing string"
   move("reconnecting", 1);
   move("connected", 2);
 
-  await view.findByText("No extensions paired with Mac Studio");
+  await view.findByText("No extensions paired with Vega Studio");
   expect(view.queryByText(SECRET)).toBeNull();
 });
 
@@ -272,12 +276,12 @@ test("a list reply from an earlier connection is dropped", async () => {
   const late = deferred<Result<RequestOutput<"extensions.list">>>();
   fake.answer("extensions.list", () => late.promise);
   const { view, move } = mount("connected");
-  await view.findByText("Asking Mac Studio…");
+  await view.findByText("Asking Vega Studio…");
 
   fake.answerOk("extensions.list", []);
   move("reconnecting", 1);
   move("connected", 2);
-  await view.findByText("No extensions paired with Mac Studio");
+  await view.findByText("No extensions paired with Vega Studio");
 
   await act(async () => {
     late.settle({ ok: true, value: [pairing("pair_stale", "Stale tablet")] });
@@ -285,7 +289,7 @@ test("a list reply from an earlier connection is dropped", async () => {
   });
 
   expect(view.queryByText("Stale tablet")).toBeNull();
-  expect(view.getByText("No extensions paired with Mac Studio")).toBeTruthy();
+  expect(view.getByText("No extensions paired with Vega Studio")).toBeTruthy();
 });
 
 /** The desktop_view outline of the page as it is now. */
@@ -300,11 +304,11 @@ test("a failed reload drops the reveal's pairing string, offers Try again, and t
   const { view, move } = mount("connected");
   await pairAndReveal(view);
 
-  fake.refuse("extensions.list", { code: "Timeout", message: "Mac Studio didn't answer" });
+  fake.refuse("extensions.list", { code: "Timeout", message: "Vega Studio didn't answer" });
   move("reconnecting", 1);
   move("connected", 2);
 
-  await view.findByText("Mac Studio didn't answer");
+  await view.findByText("Vega Studio didn't answer");
   expect(view.queryByText(SECRET)).toBeNull();
   expect(outline()).not.toContain(SECRET);
 

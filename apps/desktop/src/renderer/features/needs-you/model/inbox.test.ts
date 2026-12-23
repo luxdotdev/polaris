@@ -29,7 +29,7 @@ const now = Date.parse(minutes(60));
 
 const inbox = (models: Record<string, HostModel>, answeredHere: ReadonlySet<string> = new Set()) =>
   buildInbox({
-    hosts: [host("local", "Mac Studio"), host("vm", "Linux VM")],
+    hosts: [host("local", "Vega Studio"), host("vm", "Linux VM")],
     models,
     now,
     answeredHere,
@@ -59,7 +59,7 @@ describe("Needs You inbox", () => {
       "local/a",
     ]);
     expect(result.waiting[1]?.requests.map((r) => String(r.id))).toEqual(["r1", "r2"]);
-    expect(result.waiting[1]).toMatchObject({ hostLabel: "Mac Studio", workspace: "proof" });
+    expect(result.waiting[1]).toMatchObject({ hostLabel: "Vega Studio", workspace: "proof" });
     expect(result.count).toBe(2);
   });
 
@@ -70,7 +70,7 @@ describe("Needs You inbox", () => {
 
     const shared = (watching: ReadonlySet<string>) =>
       buildInbox({
-        hosts: [host("local", "Mac Studio"), host("shared-abc", "Octocat's Mac Studio")],
+        hosts: [host("local", "Vega Studio"), host("shared-abc", "Octocat's Vega Studio")],
         models: { local: hostModel([]), "shared-abc": hostModel(seed) },
         now,
         answeredHere: new Set(),
@@ -81,7 +81,7 @@ describe("Needs You inbox", () => {
     const commenter = shared(new Set([inboxKey("shared-abc", "s")]));
 
     expect([contributor.waiting.map((w) => w.hostLabel), contributor.count]).toEqual([
-      ["Octocat's Mac Studio"],
+      ["Octocat's Vega Studio"],
       1,
     ]);
     expect([commenter.waiting, commenter.count]).toEqual([[], 0]);

@@ -31,7 +31,7 @@ const invite = (id: string): PendingInvite => ({
   inviteId: id,
   owner: lucas,
   share: { id: "s-1", title: "Polaris planning", kind: "session" },
-  host: { name: "Mac Studio" },
+  host: { name: "Vega Studio" },
   role: "commenter",
   expiresAt: "2026-11-23T00:00:00.000Z",
 });
@@ -44,7 +44,11 @@ const accepted = (
   accountId: "a1",
   personId: "p-maya",
   inviteId,
-  host: { name: "Mac Studio", relayAddress: `addr-${owner.login}`, noiseKey: `key-${owner.login}` },
+  host: {
+    name: "Vega Studio",
+    relayAddress: `addr-${owner.login}`,
+    noiseKey: `key-${owner.login}`,
+  },
   share: { id: `s-${inviteId}`, title: `Session ${inviteId}`, kind: "session" },
   role: "contributor",
   owner,

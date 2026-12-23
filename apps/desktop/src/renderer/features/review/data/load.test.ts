@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GitDiffSpec } from "@polaris/protocol";
+import { type GitDiffSpec, SessionId } from "@polaris/protocol";
 import { Data } from "effect";
 import type { DiffSource } from "./source.ts";
 import { type Fetched, failureOf, loadReviewDiff, type ReviewDiff } from "./load.ts";
@@ -39,8 +39,47 @@ const fetched = (): ReadonlyArray<Fetched> => [
         },
       },
     ],
+    others: null,
   },
 ];
+
+const water = { sessionId: SessionId.make("s2"), title: "Water the plums" };
+
+/** Two Turns: the first left out x and y, the second shows y and left out x again, and z. */
+const shared = (): ReadonlyArray<Fetched> => {
+  const first = fetched()[0]!;
+  const file = first.files[0]!;
+  const shows = (path: string) => [{ ...file, key: path, file: { ...file.file, path } }];
+
+  const trees = { base: "tree1", next: "tree2" };
+
+  return [
+    {
+      ...first,
+      section: { ...first.section, ...trees },
+      files: shows("mine.ts"),
+      others: {
+        files: [
+          { path: "x", status: "modified", by: [water] },
+          { path: "y", status: "modified", by: [] },
+        ],
+        more: 0,
+      },
+    },
+    {
+      ...first,
+      section: { ...first.section, id: "t2" },
+      files: shows("y"),
+      others: {
+        files: [
+          { path: "x", status: "modified", by: [water] },
+          { path: "z", status: "added", by: [] },
+        ],
+        more: 0,
+      },
+    },
+  ];
+};
 
 const run = (deps: Partial<Parameters<typeof loadReviewDiff>[1]>) => {
   const states: Array<ReviewDiff> = [];
@@ -94,5 +133,34 @@ describe("loadReviewDiff", () => {
 
     await done.load;
     expect(done.last()).toMatchObject({ kind: "ready", complete: true, size: 19 });
+  });
+
+  test("other sessions' files are listed once, never one the review shows", async () => {
+    const { load, last } = run({ fetch: () => Promise.resolve(shared()) });
+
+    await load;
+    expect(last()).toMatchObject({
+      others: {
+        files: [
+          { path: "x", by: [water] },
+          { path: "z", by: [] },
+        ],
+        more: 0,
+      },
+    });
+  });
+
+  test("a file's context is read from the trees its section was diffed on", async () => {
+    const { load, last } = run({ fetch: () => Promise.resolve(shared()) });
+
+    await load;
+    expect(last()).toMatchObject({
+      source: {
+        sections: [
+          { base: "tree1", next: "tree2" },
+          { base: "a", next: "b" },
+        ],
+      },
+    });
   });
 });

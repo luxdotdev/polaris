@@ -114,13 +114,13 @@ const surface = () => frame().querySelector("[data-testid=terminal-surface]");
 test("14-12: before the Host's home is known, the terminal says it is waiting, and opens once it is", async () => {
   const { store } = await mount(false);
 
-  expect(frame().textContent).toContain("Waiting for the Host to connect");
+  expect(frame().textContent).toContain("Waiting for the host to connect");
   expect(fake.sent("terminal.open")).toEqual([]);
 
   await setHome(store, true);
 
   expect(fake.sent("terminal.open").map((o) => o.cwd)).toEqual(["/home/vm"]);
-  expect(frame().textContent).not.toContain("Waiting for the Host");
+  expect(frame().textContent).not.toContain("Waiting for the host");
 });
 
 test("14-12: Run again drops the old terminal at once, and a failed reopen shows only its failure", async () => {
@@ -147,7 +147,7 @@ test("14-12: a Host that goes away mid-run stops it, and coming back never runs 
   await setHome(store, true);
 
   expect(fake.sent("terminal.open")).toHaveLength(1);
-  expect(frame().textContent).toContain("The Host disconnected");
+  expect(frame().textContent).toContain("The host disconnected");
   expect(frame().textContent).not.toContain("stopped");
 });
 

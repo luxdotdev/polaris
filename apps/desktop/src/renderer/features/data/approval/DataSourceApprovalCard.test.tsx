@@ -45,7 +45,7 @@ const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED, rev
       request={request}
       target={target}
       who="Backfill currency"
-      hostLabel="Mac Studio"
+      hostLabel="Vega Studio"
       sources={sources}
       revokeWins={revokeWins}
     />
@@ -67,7 +67,7 @@ test("it names the target, who asks in glossary words, and the Host that remembe
     "Backfill currency wants to read analytics. No agent can reach it until you approve it."
   );
   expect(screen.getByTestId("data-approval-target").textContent).toContain("backfill-currency");
-  expect(screen.getByTestId("data-approval").textContent).toContain("Remembered on Mac Studio");
+  expect(screen.getByTestId("data-approval").textContent).toContain("Remembered on Vega Studio");
 });
 
 // ENG-1283: the footer line is a sentence-case caption; the well inside the bordered card is flat.
@@ -76,7 +76,7 @@ test("its footer reads as a caption and its target well has no hairline inside t
 
   const remembered = screen.getByTestId("data-approval-remembered");
 
-  expect(remembered.textContent).toBe("Remembered on Mac Studio");
+  expect(remembered.textContent).toBe("Remembered on Vega Studio");
   expect(remembered.className).not.toMatch(/uppercase|font-mono/);
   expect(screen.getByTestId("data-approval").className).toMatch(/(^|\s)border(\s|$)/);
   expect(screen.getByTestId("data-approval-target").className).not.toMatch(/(^|\s)border(\s|$)/);

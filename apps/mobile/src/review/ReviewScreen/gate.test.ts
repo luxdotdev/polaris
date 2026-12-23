@@ -3,7 +3,7 @@ import type { ConnectionState } from "@polaris/protocol";
 import { reviewGate } from "./gate.ts";
 
 const host = (state: ConnectionState, failure: string | null = null) => ({
-  name: "lucas-rpi",
+  name: "attic-rpi",
   state,
   failure,
 });
@@ -16,9 +16,9 @@ describe("a Review before its Turn is known", () => {
   });
 
   test.each([
-    ["reconnecting", "Can't reach lucas-rpi", true, true],
-    ["offline", "lucas-rpi is offline", false, true],
-    ["needs-attention", "lucas-rpi needs attention", false, false],
+    ["reconnecting", "Can't reach attic-rpi", true, true],
+    ["offline", "attic-rpi is offline", false, true],
+    ["needs-attention", "attic-rpi needs attention", false, false],
   ] as const)(
     "names the Host while it is %s, never an empty Turn 0",
     (state, title, reconnecting, retry) => {
@@ -57,7 +57,7 @@ describe("a Review before its Turn is known", () => {
       reviewGate({ host: host("connected"), session: { kind: "ready", turnFound: false } })
     ).toEqual({
       kind: "missing",
-      title: "This turn isn't on lucas-rpi",
+      title: "This turn isn't on attic-rpi",
       failure: null,
     });
     expect(

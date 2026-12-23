@@ -4,6 +4,8 @@
  * word-level highlights; syntax colours come from diffSyntax.ts.
  */
 
+import type { ChangedBy } from "@polaris/protocol";
+
 export type LineKind = "context" | "add" | "remove";
 
 export interface DiffLine {
@@ -29,6 +31,8 @@ export interface DiffFile {
   readonly added: number;
   readonly removed: number;
   readonly hunks: ReadonlyArray<DiffHunk>;
+  /** Other Agent Sessions whose changes are in here too, when they can't be told apart. */
+  readonly alsoChangedBy?: ReadonlyArray<ChangedBy>;
 }
 
 /** The first line a file's diff adds or changes, on the new side: where "Open in editor" lands. */

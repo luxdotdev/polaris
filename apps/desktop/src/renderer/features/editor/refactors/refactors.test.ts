@@ -61,7 +61,7 @@ test("lost Host response persists unknown; status never replays accept", async (
   const group = await c.accept(p, "group", "operation", "host");
   expect(group.state).toBe("unknown");
   expect(group.documents).toEqual(group.originals);
-  await failure(c.status("group"), "No durable Host receipt");
+  await failure(c.status("group"), "No durable host receipt");
   expect(f.calls).toEqual(["lost", "publish:unknown", "get"]);
   await failure(
     c.verifyReceipt(f.proposal.fence.context, f.proposal, draftReceipt(group), "operation"),

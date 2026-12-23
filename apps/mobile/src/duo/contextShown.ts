@@ -10,7 +10,7 @@ import type { TurnContext } from "./context.ts";
 export type ContextShown = Data.TaggedEnum<{
   /** The Host is there (or only just dropped) and the thread's fold is on its way. */
   Connecting: Record<never, never>;
-  /** The Host is away and the thread never arrived: "mac-studio offline". */
+  /** The Host is away and the thread never arrived: "vega-studio offline". */
   Away: { readonly line: string };
   /** The thread is here, with nothing in it to inspect yet. */
   Unfocused: Record<never, never>;

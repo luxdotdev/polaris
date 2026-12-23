@@ -15,7 +15,7 @@ export const LANGUAGES_OFF_ON_WINDOWS =
 export const noToolingFact = (host: Pick<HostView, "status"> | undefined): string =>
   host?.status.state === "connected" && isWindowsHost(host)
     ? LANGUAGES_OFF_ON_WINDOWS
-    : "Language tooling is unavailable on this Host. Local syntax remains available.";
+    : "Language tooling is unavailable on this host. Local syntax remains available.";
 
 /** Stands in for the rules layer's Betterleaks note, joined with ". " like the others. */
 export const SECRETS_OFF_ON_WINDOWS = "Secrets aren't scanned on Windows hosts yet";

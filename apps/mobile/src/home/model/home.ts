@@ -385,7 +385,7 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
   };
 };
 
-/** "Codex · Mac Studio · polaris": who, where, which workspace. */
+/** "Codex · Vega Studio · polaris": who, where, which workspace. */
 export const whereLine = (row: SessionRow, withHost = true): string =>
   [harnessName(row.session.harness), withHost ? row.hostName : "", row.workspaceName]
     .filter((part) => part !== "")

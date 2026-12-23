@@ -12,10 +12,10 @@ const host = (hostName: string): LinkEnvelope["hosts"][number] => ({
   hostNoiseKey: "b".repeat(43),
 });
 
-/** mac-studio's link, sharing lucas-rpi. */
+/** vega-studio's link, sharing attic-rpi. */
 const LINK = encodeLinkEnvelope({
-  link: { ...host("mac-studio"), secret: "c".repeat(43), expiresAt: "2026-10-29T12:00:00.000Z" },
-  hosts: [host("lucas-rpi")],
+  link: { ...host("vega-studio"), secret: "c".repeat(43), expiresAt: "2026-10-29T12:00:00.000Z" },
+  hosts: [host("attic-rpi")],
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -55,7 +55,7 @@ describe("linking", () => {
 
   test("the scanner firing again during a link uses the link once", async () => {
     const { machine, steps, links } = harness(() =>
-      Promise.resolve({ linked: true, hosts: [host("mac-studio"), host("lucas-rpi")] })
+      Promise.resolve({ linked: true, hosts: [host("vega-studio"), host("attic-rpi")] })
     );
 
     machine.submit(LINK);
@@ -65,14 +65,14 @@ describe("linking", () => {
 
     expect(links).toHaveLength(1);
     expect(steps).toEqual([
-      { kind: "linking", hostName: "mac-studio", hosts: ["mac-studio", "lucas-rpi"] },
-      { kind: "linked", hostName: "mac-studio", hosts: ["mac-studio", "lucas-rpi"] },
+      { kind: "linking", hostName: "vega-studio", hosts: ["vega-studio", "attic-rpi"] },
+      { kind: "linked", hostName: "vega-studio", hosts: ["vega-studio", "attic-rpi"] },
     ]);
   });
 
   test("the app moves on by itself only after Linked this iPhone has stood", async () => {
     const { machine, moved, timers } = harness(() =>
-      Promise.resolve({ linked: true, hosts: [host("mac-studio"), host("lucas-rpi")] })
+      Promise.resolve({ linked: true, hosts: [host("vega-studio"), host("attic-rpi")] })
     );
 
     machine.submit(LINK);
@@ -81,7 +81,7 @@ describe("linking", () => {
     expect(timers.map((timer) => timer.ms)).toEqual([LINKED_DWELL_MS]);
 
     for (const timer of timers) timer.run();
-    expect(moved).toEqual([["mac-studio", "lucas-rpi"]]);
+    expect(moved).toEqual([["vega-studio", "attic-rpi"]]);
   });
 
   test("a refused link shows the relay's message and can be tried again", async () => {

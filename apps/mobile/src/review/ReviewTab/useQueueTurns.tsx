@@ -3,7 +3,7 @@
  * and the Risk Summary the Host already holds for its head, followed live. It never starts a review.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
-import { GitDiffSpec, SessionId, SessionStreamItem, type Turn, TurnId } from "@polaris/protocol";
+import { SessionId, SessionStreamItem, type Turn, TurnId } from "@polaris/protocol";
 import { type FeedState, feedEnd, feedReopen, feedStart, feedValue } from "@polaris/view-state";
 import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import { useCallback, useEffect, useState } from "react";
@@ -11,6 +11,7 @@ import { isReviewed, type SummarizedTurn, turnSummary } from "../../duo/turnSumm
 import type { HomeHost, SessionRow } from "../../home/model/home.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../../runtime/hosts.tsx";
+import { askTurnDiff } from "../turnDiff.ts";
 import { reviewedTurn } from "../useReview.ts";
 import { type QueueTurn, type TurnRisk, turnKey } from "./queue.ts";
 
@@ -35,12 +36,10 @@ const latestEnded = (client: DaemonClient, sessionId: string) =>
 /** The diff's index only; its bytes are taken so the connection lets go of them. */
 const fileStats = (live: LiveHost, cwd: string, turn: Turn) =>
   Effect.gen(function* () {
-    const diff = yield* live.client["git.diff"]({
+    const diff = yield* askTurnDiff(live, {
       cwd,
-      spec: GitDiffSpec.cases.Turn.make({
-        sessionId: turn.sessionId,
-        turnId: TurnId.make(turn.id),
-      }),
+      sessionId: turn.sessionId,
+      turnId: TurnId.make(turn.id),
     });
 
     yield* Effect.ignore(live.blobs.take(diff.blobId));

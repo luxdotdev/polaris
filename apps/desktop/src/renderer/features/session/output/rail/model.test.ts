@@ -77,7 +77,7 @@ const NOW = Date.parse("2026-11-19T12:00:00Z");
 
 const input = (over: Partial<ActivityInput> = {}): ActivityInput => ({
   now: NOW,
-  host: { label: "Mac Studio", state: "connected", since: NOW },
+  host: { label: "Vega Studio", state: "connected", since: NOW },
   harness: "Claude Code",
   state: "working",
   request: null,

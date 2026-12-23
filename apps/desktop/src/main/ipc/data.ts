@@ -44,7 +44,7 @@ export const toDataIpcError = (error: {
   if (Schema.is(Unsupported)(error))
     return {
       code: "Unsupported",
-      message: "Data is unavailable on this Host. Upgrade the Daemon to use Data.",
+      message: "Data is unavailable on this host. Upgrade the daemon to use Data.",
     };
 
   return toIpcError(error);

@@ -123,12 +123,12 @@ test("MX-Z: a claim in review on a second attempt after a send-back", () => {
 
   if (star === undefined) throw new Error("no star");
 
-  expect(taskDetail(s, star, () => "mac-studio", NOW)).toMatchObject({
+  expect(taskDetail(s, star, () => "vega-studio", NOW)).toMatchObject({
     kicker: "Task A1 · wave 1",
     status: { value: "Review", detail: "claim waiting 6m" },
     attempt: { value: "2", detail: "1 rejected" },
     claim: { value: "Ready", detail: "3f9c2e1 · 1 check" },
-    worker: { detail: "mac-studio · 18m" },
+    worker: { detail: "vega-studio · 18m" },
     branch: "lucas/b3-2",
     sentBack: 'Attempt 1 was sent back: "Reconnecting hosts float up."',
     session: { hostId: "mac", sessionId: "b3-worker-2" },

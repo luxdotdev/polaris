@@ -57,7 +57,7 @@ const studioItems = [
   synchronized(),
 ];
 
-const studio = host("Mac Studio", studioItems);
+const studio = host("Vega Studio", studioItems);
 
 const snapshotOf = (hosts: ReadonlyArray<HomeHost>) =>
   widgetSnapshot(buildHome(hosts, null), hosts.filter((h) => h.connection === "connected").length);
@@ -87,7 +87,7 @@ describe("the widget snapshot", () => {
     for (const row of snapshotOf([studio]).rows)
       expect(routeOfLink(row.link)).toEqual({
         screen: "thread",
-        hostId: "Mac Studio",
+        hostId: "Vega Studio",
         sessionId: row.sessionId,
       });
 
@@ -95,7 +95,7 @@ describe("the widget snapshot", () => {
   });
 
   test("recent agent sessions fill the rows when little is happening", () => {
-    const quiet = host("Mac Studio", [
+    const quiet = host("Vega Studio", [
       snapshot({
         workspaces: [workspace("w1")],
         sessions: [
@@ -116,7 +116,7 @@ describe("the widget snapshot", () => {
   });
 
   test("a constellation is never a row; its lead's agent session isn't either", () => {
-    const withLead = host("Mac Studio", [
+    const withLead = host("Vega Studio", [
       snapshot({
         workspaces: [workspace("w1")],
         sessions: [summary(session({ id: "lead", state: "working" }))],
@@ -129,13 +129,13 @@ describe("the widget snapshot", () => {
   });
 
   test("with no Host connected the counts stand, marked as last seen", () => {
-    const result = snapshotOf([host("Mac Studio", studioItems, "offline")]);
+    const result = snapshotOf([host("Vega Studio", studioItems, "offline")]);
 
     expect(result.stale).toBe(true);
     expect(result.summary.map((part) => part.text)).toEqual([
       "2 need you",
       "2 working",
-      "Mac Studio offline",
+      "Vega Studio offline",
     ]);
   });
 
@@ -150,10 +150,10 @@ describe("the widget snapshot", () => {
         synchronized(),
       ]);
 
-      const result = snapshotOf([host("Mac Studio", studioItems, connection), quiet]);
+      const result = snapshotOf([host("Vega Studio", studioItems, connection), quiet]);
 
       expect(result.stale).toBe(false);
-      expect(result.summary.at(-1)).toEqual({ text: `Mac Studio ${word}`, tone: "faint" });
+      expect(result.summary.at(-1)).toEqual({ text: `Vega Studio ${word}`, tone: "faint" });
     }
   );
 
@@ -172,12 +172,12 @@ describe("the widget snapshot", () => {
   test.each([
     { hosts: [], summary: "No hosts yet", empty: "Link this iPhone from Polaris on your Mac" },
     {
-      hosts: [host("Mac Studio", null)],
+      hosts: [host("Vega Studio", null)],
       summary: "Nothing needs you",
       empty: "Can't reach your hosts",
     },
     {
-      hosts: [host("Mac Studio", [snapshot({ workspaces: [workspace("w1")] }), synchronized()])],
+      hosts: [host("Vega Studio", [snapshot({ workspaces: [workspace("w1")] }), synchronized()])],
       summary: "Nothing needs you",
       empty: "No agent sessions yet",
     },

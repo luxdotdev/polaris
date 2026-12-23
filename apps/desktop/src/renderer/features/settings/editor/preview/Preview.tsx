@@ -40,7 +40,7 @@ const host = (key: string, label: string, state: HostView["status"]["state"] = "
 
 const HOSTS: ReadonlyArray<HostView> = [
   host("local", "This Mac"),
-  host("studio", "Mac Studio"),
+  host("studio", "Vega Studio"),
   host("vm", "Linux VM"),
   host("pi", "Pi 4"),
   host("build", "build-farm-eu-west-2.internal.example.com"),

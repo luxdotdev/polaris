@@ -124,7 +124,7 @@ export const inviteFailure = (snapshot: InviteSnapshot): string | null =>
 
 /** Said once the wait runs out; the card is gone by then (the Invite left the feed). */
 export const unlistedNote = (owner: string) =>
-  `Accepted. ${owner}'s Host isn't connected yet; the session shows under Shared with you once it is.`;
+  `Accepted. ${owner}'s host isn't connected yet; the session shows under Shared with you once it is.`;
 
 export const invites = createMachineStore(inviteMachine);
 

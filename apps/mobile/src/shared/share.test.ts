@@ -53,7 +53,7 @@ test("the Share pins the Account Server's person id, its issuer and the Invite's
     {
       account,
       host: {
-        name: "Mac Studio",
+        name: "Vega Studio",
         relayAddress: "addr",
         noiseKey: "host-key",
         relayUrl: "wss://relay.team.dev/v1",
@@ -97,7 +97,7 @@ test("no Share is recorded when the person isn't on the Account Server", async (
     {
       account,
       host: {
-        name: "Mac Studio",
+        name: "Vega Studio",
         relayAddress: "addr",
         noiseKey: "k",
         relayUrl: "wss://relay.polaris.lux.dev/v1",
@@ -138,7 +138,7 @@ const refusedShare = async (refusal: HostRefusal | Error, withdraws = true) => {
     {
       account,
       host: {
-        name: "Mac Studio",
+        name: "Vega Studio",
         relayAddress: "addr",
         noiseKey: "k",
         relayUrl: "wss://relay.polaris.lux.dev/v1",
@@ -161,7 +161,7 @@ test.each([
   [
     "no grant",
     new NotGranted({ what: "shares.create", needed: null }),
-    "Mac Studio needs a newer Polaris to share from your phone.",
+    "Vega Studio needs a newer Polaris to share from your phone.",
   ],
   [
     "a worker",
@@ -176,7 +176,7 @@ test.each([
   [
     "no server",
     new ShareRefused({ reason: "issuer-unreachable" }),
-    "Mac Studio couldn't reach your Polaris account's server. Try again.",
+    "Vega Studio couldn't reach your Polaris account's server. Try again.",
   ],
   [
     "private context",
@@ -186,12 +186,12 @@ test.each([
   [
     "a session gone",
     new NotFound({ what: "session", id: "s-1" }),
-    "This session is no longer on Mac Studio.",
+    "This session is no longer on Vega Studio.",
   ],
   [
     "an RPC error",
     new Error("RpcClientError: Expected string, got undefined"),
-    "Mac Studio didn't share the session. Try again.",
+    "Vega Studio didn't share the session. Try again.",
   ],
 ])("a refused Share withdraws its Invite and says so plainly: %s", async (_, refusal, copy) => {
   expect(await refusedShare(refusal)).toEqual({

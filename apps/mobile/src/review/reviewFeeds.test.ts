@@ -9,7 +9,8 @@ import type { LiveHost } from "../runtime/hostConnection.ts";
 import { DIFF_BROKE, RISK_BROKE, RISK_ENDED } from "./copy.ts";
 import { parsePatch } from "./patch.ts";
 import { summary } from "./review.testing.ts";
-import { createReviewFeeds, type Files, loadedOf, type ReviewFeeds } from "./reviewFeeds.ts";
+import { createReviewFeeds, loadedOf, type ReviewFeeds } from "./reviewFeeds.ts";
+import type { TurnDiff } from "./turnDiff.ts";
 
 const live = (epoch: number, shares: ReadonlyArray<Share> = []): LiveHost => ({
   epoch,
@@ -24,8 +25,9 @@ const live = (epoch: number, shares: ReadonlyArray<Share> = []): LiveHost => ({
 });
 
 /** A one-file diff of `name`, parsed as the app parses `git.diff`'s patch. */
-const files = (name: string): Files =>
-  parsePatch(
+const files = (name: string): TurnDiff => ({
+  others: null,
+  files: parsePatch(
     `diff --git a/${name} b/${name}
 --- a/${name}
 +++ b/${name}
@@ -33,7 +35,8 @@ const files = (name: string): Files =>
  x
 +y
 `
-  ).map((diff) => ({ diff, added: 1, removed: 0 }));
+  ).map((diff) => ({ diff, added: 1, removed: 0 })),
+});
 
 type Answer<A> = PromiseWithResolvers<A>;
 
@@ -41,13 +44,13 @@ type RiskStream = Stream.Stream<RiskSummary, { message: string }>;
 
 /** Loaders that answer when the test says, counting each call. */
 const fakeLoaders = () => {
-  const diffs: Array<Answer<Effect.Effect<Files, { message: string }>>> = [];
+  const diffs: Array<Answer<Effect.Effect<TurnDiff, { message: string }>>> = [];
   // Each watch: its first answer, then how it ends.
   const risks: Array<{ first: Answer<RiskStream>; end: Answer<RiskStream>; opened: boolean }> = [];
 
   const loaders = {
     diff: () => {
-      const answer = Promise.withResolvers<Effect.Effect<Files, { message: string }>>();
+      const answer = Promise.withResolvers<Effect.Effect<TurnDiff, { message: string }>>();
       diffs.push(answer);
 
       return Effect.flatten(Effect.promise(() => answer.promise));
@@ -65,7 +68,7 @@ const fakeLoaders = () => {
     },
   };
 
-  const diffReady = (i: number, value: Files) => diffs[i]?.resolve(Effect.succeed(value));
+  const diffReady = (i: number, value: TurnDiff) => diffs[i]?.resolve(Effect.succeed(value));
   const diffFails = (i: number, message: string) => diffs[i]?.resolve(Effect.fail({ message }));
   const diffDies = (i: number) => diffs[i]?.resolve(Effect.die(new Error("patch parser threw")));
 

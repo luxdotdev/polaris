@@ -191,13 +191,13 @@ test("recovery challenge requires exact durable Host revision and refuses a newe
         ...challenge,
         hostReceiptRevision: challenge.hostReceiptRevision + 1,
       })
-    ).rejects.toThrow("reconciled Host receipt")
+    ).rejects.toThrow("reconciled host receipt")
   );
   await store.commit({ ...group, revision: 2, state: "conflict" }, 1);
   await Promise.resolve(
     expect(
       verifyResourceReceiptChallenge(ports, f.proposal.fence.context, challenge)
-    ).rejects.toThrow("reconciled Host receipt")
+    ).rejects.toThrow("reconciled host receipt")
   );
   expect(f.calls).toEqual(["accept", "publish:applied"]);
 });
@@ -270,7 +270,7 @@ test("replacement context restores historical group for status and recovery, nev
 
   await Promise.resolve(
     expect(refused.status(group.id)).rejects.toThrow(
-      "another authenticated Host, Client or checkout"
+      "another authenticated host, client or checkout"
     )
   );
 });

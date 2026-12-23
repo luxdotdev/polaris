@@ -23,7 +23,7 @@ export interface EditorConfig {
   /** Where big drafts' text goes (IndexedDB in the app). */
   readonly spill?: SpillStore | null;
   readonly prefs: () => EditorPrefs;
-  /** The Host's name for messages ("Mac Studio"). */
+  /** The Host's name for messages ("Vega Studio"). */
   readonly hostLabel: (hostKey: string) => string;
   /** The Host's home directory, for `~` in paths; null until it has said. */
   readonly hostHome: (hostKey: string) => string | null;

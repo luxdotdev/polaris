@@ -256,7 +256,7 @@ export const ReviewPreview = () => {
       turnNumber={24}
       sessionTitle="Cap artifact uploads"
       harnessName="Claude Code"
-      diff={DiffView.Files({ files: FILES })}
+      diff={DiffView.Files({ files: FILES, others: null })}
       summary={summary}
       accept={{ kind: "paused", critical: 2 }}
       colourblind={false}

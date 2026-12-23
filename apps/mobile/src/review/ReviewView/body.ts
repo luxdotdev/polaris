@@ -3,9 +3,10 @@
  * files), and which file screen and sheet are over it, resolved against what is loaded now so a
  * reload or a re-review never leaves one pointing at something gone.
  */
-import type { IntentGroup, RiskFinding, RiskSummary } from "@polaris/protocol";
+import type { IntentGroup, OtherChanges, RiskFinding, RiskSummary } from "@polaris/protocol";
 import { Data } from "effect";
 import type { DiffFileInput } from "../diffRows.ts";
+import type { TurnDiff } from "../turnDiff.ts";
 import type { Loaded } from "../useReview.ts";
 import { walkthroughLine } from "./walkthrough.ts";
 
@@ -16,13 +17,13 @@ export type DiffView = Data.TaggedEnum<{
   Working: Record<never, never>;
   Loading: Record<never, never>;
   Failed: { readonly message: string };
-  Empty: Record<never, never>;
-  Files: { readonly files: Files };
+  Empty: { readonly others: OtherChanges | null };
+  Files: TurnDiff;
 }>;
 
 export const DiffView = Data.taggedEnum<DiffView>();
 
-export const diffOf = (input: { readonly working: boolean; readonly diff: Loaded<Files> }) => {
+export const diffOf = (input: { readonly working: boolean; readonly diff: Loaded<TurnDiff> }) => {
   if (input.working) return DiffView.Working();
   const { diff } = input;
 
@@ -30,7 +31,9 @@ export const diffOf = (input: { readonly working: boolean; readonly diff: Loaded
 
   if (diff.kind === "failed") return DiffView.Failed({ message: diff.message });
 
-  return diff.value.length === 0 ? DiffView.Empty() : DiffView.Files({ files: diff.value });
+  const { files, others } = diff.value;
+
+  return files.length === 0 ? DiffView.Empty({ others }) : DiffView.Files({ files, others });
 };
 
 const NO_FILES: Files = [];
@@ -38,6 +41,10 @@ const NO_FILES: Files = [];
 /** The files the body, the hunks and the file screen read: none until the diff has loaded. */
 export const filesOf = (diff: DiffView): Files =>
   DiffView.$is("Files")(diff) ? diff.files : NO_FILES;
+
+/** What else changed during the Turn: known only with its diff, even one with no files. */
+export const othersOf = (diff: DiffView): OtherChanges | null =>
+  DiffView.$is("Files")(diff) || DiffView.$is("Empty")(diff) ? diff.others : null;
 
 export interface DiffCounts {
   readonly files: number;

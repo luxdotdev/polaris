@@ -370,7 +370,7 @@ export const c1Attempts = [
     receipts: [
       verified("test", "i-g1-test"),
       verified("spec", "i-g1-spec"),
-      reported("smoke on Pi", "smoke passed on lucas-rpi"),
+      reported("smoke on Pi", "smoke passed on attic-rpi"),
     ],
     evidence: "verified",
   }),
@@ -541,7 +541,7 @@ export const c1Record = (
               question: new ConstellationQuestion({
                 id: "q-b2",
                 to: "lead",
-                text: "Run bench on devbox or wait for the Mac Studio lock?",
+                text: "Run bench on devbox or wait for the Vega Studio lock?",
                 blocking: true,
               }),
             }),

@@ -128,25 +128,25 @@ describe("notReadyHarnesses", () => {
     expect(
       notReadyHarnesses(
         report(signIn, old, availability("opencode", "not-installed")),
-        "Mac Studio"
+        "Vega Studio"
       )
     ).toEqual([
       {
         kind: "claude",
         reason: "Claude Code 2.1.283 · needs sign-in",
-        remedy: "Run /opt/homebrew/bin/claude auth login in a terminal on Mac Studio.",
+        remedy: "Run /opt/homebrew/bin/claude auth login in a terminal on Vega Studio.",
         docsUrl: null,
       },
       {
         kind: "codex",
         reason: "Codex 0.100.0 · needs 0.150.0 or newer",
-        remedy: "Update Codex on Mac Studio, then check again.",
+        remedy: "Update Codex on Vega Studio, then check again.",
         docsUrl: "https://developers.openai.com/codex/cli",
       },
       {
         kind: "opencode",
         reason: "OpenCode · not installed",
-        remedy: "Install OpenCode on Mac Studio, then check again.",
+        remedy: "Install OpenCode on Vega Studio, then check again.",
         docsUrl: "https://opencode.ai/docs",
       },
     ]);
@@ -175,6 +175,6 @@ describe("notReadyHarnesses", () => {
   );
 
   test("a ready harness has no reason to show", () => {
-    expect(notReadyHarnesses(report(availability("claude", "ready")), "Mac Studio")).toEqual([]);
+    expect(notReadyHarnesses(report(availability("claude", "ready")), "Vega Studio")).toEqual([]);
   });
 });

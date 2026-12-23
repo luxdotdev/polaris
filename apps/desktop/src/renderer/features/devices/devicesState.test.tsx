@@ -18,7 +18,7 @@ afterEach(() => {
   standInBridge(null);
 });
 
-const studio = host("studio", "Mac Studio");
+const studio = host("studio", "Vega Studio");
 
 const pi = host("pi", "Raspberry Pi 4");
 
@@ -55,7 +55,7 @@ test("a host that drops reads offline at once, even while another host's answer 
   piAnswers = false;
   page.set([{ ...studio, status: { ...studio.status, state: "offline" } }, pi]);
 
-  await waitFor(() => expect(wordOf(page.view, "Mac Studio")).toBe("offline"));
+  await waitFor(() => expect(wordOf(page.view, "Vega Studio")).toBe("offline"));
 });
 
 test("a host added after the page opened shows Checking… at once", async () => {
@@ -88,7 +88,7 @@ test("while a link waits, the empty list never says to turn the relay on", async
   await page.view.findByRole("img", { name: "Link QR code" });
   page.set([{ ...studio, status: { ...studio.status, state: "reconnecting" } }]);
 
-  await waitFor(() => expect(wordOf(page.view, "Mac Studio")).toBe("reconnecting"));
+  await waitFor(() => expect(wordOf(page.view, "Vega Studio")).toBe("reconnecting"));
   expect(
     page.view.queryByText("Turn on the Polaris Relay for a host to link a device.")
   ).toBeNull();
@@ -136,7 +136,7 @@ test("after a reconnect, the devices the host lists now show, not the last conne
   fake.answerOk("relayRoute.status", await route("on"));
   fake.answer("devices.list", () => ({ ok: true, value: listed }));
 
-  const live = host("studio", "Mac Studio", "connected", [
+  const live = host("studio", "Vega Studio", "connected", [
     "linked-devices",
     "linked-devices.presence",
   ]);

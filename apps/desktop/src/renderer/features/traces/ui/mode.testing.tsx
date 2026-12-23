@@ -44,7 +44,7 @@ const NOW = "2026-10-31T14:03:00.000Z";
 
 export const host = (state: ConnectionState = "connected", epoch = 1): HostView => ({
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

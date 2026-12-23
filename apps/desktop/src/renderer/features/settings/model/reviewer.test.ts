@@ -76,11 +76,11 @@ describe("the Reviewer every host runs", () => {
   });
 
   test("each host says whether its reviewer can run; one that can't runs rules only", () => {
-    const hosts = [host("local", "Mac Studio", "ready"), host("vm", "Linux VM", "needs-sign-in")];
+    const hosts = [host("local", "Vega Studio", "ready"), host("vm", "Linux VM", "needs-sign-in")];
     const rows = reviewerHostRows(hosts, { local: loaded(), vm: loaded() }, { local: 3 });
 
     expect(rows.map((r) => [r.hostLabel, r.text, r.caption, r.aside])).toEqual([
-      ["Mac Studio", "Ready · ChatGPT Pro", null, "3 review checkouts"],
+      ["Vega Studio", "Ready · ChatGPT Pro", null, "3 review checkouts"],
       [
         "Linux VM",
         "Needs sign-in",

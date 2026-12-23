@@ -189,7 +189,7 @@ test("an accepted Invite whose Host never lists says so, after its card is gone"
   jest.useRealTimers();
 
   expect(page().queryByTestId("share-invite")).toBeNull();
-  expect(await page().findByText(/The Octocat's Host isn't connected yet/)).not.toBeNull();
+  expect(await page().findByText(/The Octocat's host isn't connected yet/)).not.toBeNull();
 });
 
 test("moving away and back before the Host lists never takes the selection", async () => {

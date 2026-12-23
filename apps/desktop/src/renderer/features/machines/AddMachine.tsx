@@ -261,7 +261,7 @@ export const AddMachine = ({
           <span className="text-label text-text-default w-[72px] shrink-0">Name</span>
           <Input
             value={label}
-            placeholder="Mac Studio"
+            placeholder="Vega Studio"
             disabled={locked}
             onChange={(event) => setLabel(event.target.value)}
             className="flex-1"

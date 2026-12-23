@@ -62,7 +62,7 @@ const setGrantOver = async (hostKey: string, shown: Choice, next: Choice) => {
   if (held.state !== "on" || !sameGrant(held, shown)) {
     showFailure(
       "That didn't work",
-      "The Grant changed on this host since this page read it. Check it and choose again."
+      "The grant changed on this host since this page read it. Check it and choose again."
     );
 
     return held;

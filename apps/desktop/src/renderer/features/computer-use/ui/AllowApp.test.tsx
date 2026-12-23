@@ -9,9 +9,9 @@ afterEach(cleanup);
 
 const OUTLINE = /(^|\s)border(\s|$)/;
 
-const LOCAL: HostFacts = { name: "Mac Studio", platform: "macos", local: true };
+const LOCAL: HostFacts = { name: "Vega Studio", platform: "macos", local: true };
 
-const REMOTE: HostFacts = { name: "lucas-rpi", platform: "linux", local: false };
+const REMOTE: HostFacts = { name: "attic-rpi", platform: "linux", local: false };
 
 const harness = (picked: { id: string; name: string } | null) => {
   const added: Array<string> = [];
@@ -104,7 +104,7 @@ describe("Allow an app…", () => {
 
     act(() => void fireEvent.change(field, { target: { value: "org.kde.konsole" } }));
     act(() => void fireEvent.click(page.getByText("Next")));
-    expect(page.getByRole("alert").textContent).toContain("on lucas-rpi");
+    expect(page.getByRole("alert").textContent).toContain("on attic-rpi");
 
     act(() => void fireEvent.click(page.getByText("Always allow org.kde.konsole anyway")));
     await waitFor(() => expect(added).toEqual(["org.kde.konsole"]));

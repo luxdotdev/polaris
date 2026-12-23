@@ -29,7 +29,7 @@ export interface PlacementRowInput {
   readonly preferences: PredictionPreferences | undefined;
   readonly inspection: PredictionInspection | undefined;
   readonly result: ServedResult | undefined;
-  /** The Client machine's name as a label ("This Mac", "Mac Studio"). */
+  /** The Client machine's name as a label ("This Mac", "Vega Studio"). */
   readonly clientName: string;
 }
 

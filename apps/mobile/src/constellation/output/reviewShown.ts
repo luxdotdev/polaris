@@ -13,7 +13,7 @@ export type SummaryRead = "pending" | "none" | { readonly summaryId: RiskSummary
 export type ReviewShown = Data.TaggedEnum<{
   /** The thread, or the Host's answer about its Risk Summary, is on its way. */
   Connecting: Record<never, never>;
-  /** The Host is away and nothing of the review was read: "mac-studio offline". */
+  /** The Host is away and nothing of the review was read: "vega-studio offline". */
   Away: { readonly line: string };
   /** No Turn has ended yet, so there is nothing to review. */
   NoTurn: Record<never, never>;

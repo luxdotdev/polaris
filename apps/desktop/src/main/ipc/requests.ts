@@ -567,9 +567,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (s) =>
       Effect.flatMap(s.client["git.diff"]({ cwd, spec }), (diff) =>
         Effect.map(s.blobs.take(diff.blobId), (bytes) => ({
+          ...diff,
           bytes,
-          files: diff.files,
-          fileIndex: diff.fileIndex,
         }))
       )
     ),
@@ -768,7 +767,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
       return path === null
         ? Effect.fail<IpcError>({
             code: "Unsupported",
-            message: "the local Daemon does not run the bench Harness",
+            message: "the local daemon does not run the bench harness",
           })
         : Effect.succeed({ path });
     }),

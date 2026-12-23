@@ -43,7 +43,7 @@ export interface HostsLine {
 
 const SHOWN = 2;
 
-/** "mac-studio, lucas-rpi" "+ 2" "1 reconnecting": the first names, the rest counted. */
+/** "vega-studio, attic-rpi" "+ 2" "1 reconnecting": the first names, the rest counted. */
 export const hostsLine = (
   hosts: ReadonlyArray<{ readonly name: string; readonly state: ConnectionState }>
 ): HostsLine => {

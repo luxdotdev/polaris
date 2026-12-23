@@ -35,7 +35,7 @@ const list = (patch: Partial<Interpreters> = {}): Interpreters =>
 const chosen: Array<[string | null, number]> = [];
 
 const followUp = (interpreters: Interpreters) =>
-  interpreterFollowUp(interpreters, "Mac Studio", (path, revision) =>
+  interpreterFollowUp(interpreters, "Vega Studio", (path, revision) =>
     chosen.push([path, revision])
   );
 
@@ -83,7 +83,7 @@ describe("Python: Select interpreter…", () => {
 
   test("nothing found: a disabled row that says how to get one, and automatic", () => {
     expect(rows(list({ selected: null, interpreters: [] }))).toEqual([
-      ["No Python found", "Add a .venv, or install Python on Mac Studio", true],
+      ["No Python found", "Add a .venv, or install Python on Vega Studio", true],
       ["Use automatic detection", "In use", false],
     ]);
   });

@@ -83,7 +83,7 @@ const answered = (
 
 const studio = answered(
   "studio",
-  "Mac Studio",
+  "Vega Studio",
   [{ line: 38, origins: [["planning", ["p18", "p21"]]] }],
   [planning]
 );
@@ -187,7 +187,7 @@ describe("the hover card", () => {
 
     const host = answered(
       "studio",
-      "Mac Studio",
+      "Vega Studio",
       [
         {
           line: 38,
@@ -225,7 +225,7 @@ describe("the hover card", () => {
 
     const host = answered(
       "studio",
-      "Mac Studio",
+      "Vega Studio",
       [{ line: 20, origins: [["planning", ["p24"]]] }],
       [live]
     );
@@ -250,7 +250,7 @@ describe("the hover card", () => {
 
     const host = answered(
       "studio",
-      "Mac Studio",
+      "Vega Studio",
       [{ line: 1, origins: [["x", ["a", "b"]]] }],
       [unnumbered]
     );

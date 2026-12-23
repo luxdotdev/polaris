@@ -13,7 +13,7 @@ test.each([
   (selection, expected) => {
     const key = "formatter-routing";
     const workspaceId = P.WorkspaceId.make("formatter-routing");
-    statusOpened(key, "lucas-rpi", "/repo/proof.py");
+    statusOpened(key, "attic-rpi", "/repo/proof.py");
 
     try {
       statusDiscovered(

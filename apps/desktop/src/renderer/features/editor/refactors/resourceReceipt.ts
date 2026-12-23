@@ -104,7 +104,7 @@ export const verifyResourceReceiptChallenge = async (
         metadata.hostReceiptRevision !== value.hostReceiptRevision ||
         metadata.state === "conflict"
       )
-        throw new Error("The recovery challenge does not own the reconciled Host receipt.");
+        throw new Error("The recovery challenge does not own the reconciled host receipt.");
     }),
     Match.orElse(() => undefined)
   );

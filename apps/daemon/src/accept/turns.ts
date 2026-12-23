@@ -4,6 +4,7 @@
  */
 import {
   AcceptRefused,
+  type ChangedBy,
   GitError,
   NotFound,
   type SessionId,
@@ -11,11 +12,14 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { findRepoRoot, GitCommandError, resolveCommit } from "../git/git.ts";
+import { type Attribution, attributeTurns } from "../git/attribution/index.ts";
+import { findRepoRoot, GitCommandError, gitText, resolveCommit, resolveHead } from "../git/git.ts";
 import { finishingGit, interruptibleGit, interruptibleGitPromise } from "../git/interrupt.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import type { SessionRecord } from "../store/model.ts";
-import { type CheckpointedTurn, CommitRefused, committedTurnIds } from "./commit.ts";
+import { type CheckpointedTurn, CommitRefused, committedTurnIds, rehearse } from "./commit.ts";
+import { splitPaths } from "./revert.ts";
+import { sharedReason } from "./shared.ts";
 
 type Store = EventStore["Service"];
 
@@ -123,3 +127,79 @@ export const checkpointed = (root: string, turns: ReadonlyArray<Turn>) =>
 
     return out;
   });
+
+/** A run of Turns as one change: the session's own part when others worked in the checkout. */
+export const wholeChange = Effect.fn("accept.wholeChange")(function* (
+  store: Store,
+  { record, root }: AcceptContext,
+  turns: ReadonlyArray<CheckpointedTurn>
+) {
+  const [first, last] = [turns[0], turns.at(-1)];
+
+  if (first === undefined || last === undefined) return null;
+
+  const own = yield* attributeTurns(
+    store,
+    { sessionId: record.session.id, firstTurnId: first.turnId, lastTurnId: last.turnId },
+    Effect.succeed({ root, before: first.before, after: last.after })
+  ).pipe(Effect.mapError(acceptFailure(root)));
+
+  return own === null ? { from: first.before, to: last.after } : { from: own.base, to: own.head };
+});
+
+/**
+ * `checkpointed`, each Turn with its session's own part when others worked in the checkout
+ * meanwhile (ADR 0153). Refused when a file's changes can't be told apart, or its part can't be
+ * committed by itself: an accept never commits another session's changes.
+ */
+export const ownTurns = Effect.fn("accept.ownTurns")(function* (store: Store, ctx: AcceptContext) {
+  const { root } = ctx;
+  const sessionId = ctx.record.session.id;
+  const shared = new Map<string, ReadonlyArray<ChangedBy>>();
+
+  const turns = yield* Effect.forEach(yield* checkpointed(root, ctx.range), (turn) =>
+    Effect.gen(function* () {
+      const own = yield* attributeTurns(
+        store,
+        { sessionId, firstTurnId: turn.turnId, lastTurnId: turn.turnId },
+        Effect.succeed({ root, before: turn.before, after: turn.after })
+      ).pipe(Effect.mapError(acceptFailure(root)));
+
+      if (own === null) return turn;
+
+      for (const path of yield* readGit(root, () => uncommitted(root, own)))
+        shared.set(path, own.shared.get(path) ?? []);
+
+      return { ...turn, own } satisfies CheckpointedTurn;
+    })
+  );
+
+  const reason = sharedReason(shared);
+
+  if (reason !== null) return yield* new AcceptRefused({ reason });
+  yield* readGit(root, () => rehearse(root, turns));
+
+  return turns;
+});
+
+/** The files changed by others too that HEAD doesn't already hold as the Turn left them. */
+const uncommitted = async (root: string, { head, shared }: Attribution) => {
+  if (shared.size === 0) return [];
+  const commit = await resolveHead(root);
+
+  if (commit === null) return [...shared.keys()];
+
+  return splitPaths(
+    await gitText(root, [
+      "--literal-pathspecs",
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      commit,
+      head,
+      "--",
+      ...shared.keys(),
+    ])
+  );
+};

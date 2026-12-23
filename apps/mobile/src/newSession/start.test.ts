@@ -9,7 +9,7 @@ import type { HarnessLoad } from "./selection/index.ts";
 
 const host = (state: ConnectionState = "connected"): SheetHost => ({
   hostId: "studio",
-  hostName: "mac-studio",
+  hostName: "vega-studio",
   connected: state === "connected",
   state,
   latencyMs: 4,
@@ -32,7 +32,7 @@ const option = (kind: string, name: string, status: HarnessOption["status"]): Ha
 const signIn: NotReadyHarness = {
   kind: "codex",
   reason: "Codex · needs sign-in",
-  remedy: "Run codex login on mac-studio.",
+  remedy: "Run codex login on vega-studio.",
   docsUrl: null,
 };
 
@@ -73,14 +73,14 @@ describe("a blocked Send says why beside the composer", () => {
     expect(blocker(host(), loaded(options), "codex")).toEqual({
       kind: "setup",
       line: "Codex can't start yet.",
-      detail: "Run codex login on mac-studio.",
+      detail: "Run codex login on vega-studio.",
     });
   });
 
   test.each([
-    ["reconnecting", "Can't reach mac-studio. Reconnecting…"],
-    ["offline", "mac-studio is offline"],
-    ["needs-attention", "mac-studio needs attention"],
+    ["reconnecting", "Can't reach vega-studio. Reconnecting…"],
+    ["offline", "vega-studio is offline"],
+    ["needs-attention", "vega-studio needs attention"],
   ] as const)("a picked Host gone %s names its state, ready cards or not", (state, line) => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
 
@@ -96,7 +96,7 @@ describe("a blocked Send says why beside the composer", () => {
       blocker(host("offline"), ready, "claude", false, gone),
     ]).toEqual([
       { kind: "workspace", line: "Folder not found · background work paused" },
-      { kind: "host", line: "mac-studio is offline" },
+      { kind: "host", line: "vega-studio is offline" },
     ]);
   });
 
@@ -110,7 +110,7 @@ describe("a blocked Send says why beside the composer", () => {
       blocker(host(), ready, "claude", false, { missing: false }, fork),
     ]).toEqual([
       { kind: "workspace", line: "Folder not found · background work paused" },
-      { kind: "host", line: "mac-studio is offline" },
+      { kind: "host", line: "vega-studio is offline" },
       { kind: "fork", line: "Choose a turn to fork" },
     ]);
   });
@@ -126,7 +126,7 @@ describe("a blocked Send says why beside the composer", () => {
     ]).toEqual([
       { kind: "line", line: "Checking harnesses…" },
       { kind: "failed", line: "Couldn't check harnesses: timed out" },
-      { kind: "none-ready", line: "No harness is ready on mac-studio" },
+      { kind: "none-ready", line: "No harness is ready on vega-studio" },
       { kind: "line", line: "Attaching files…" },
     ]);
   });

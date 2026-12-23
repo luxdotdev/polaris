@@ -36,7 +36,7 @@ const row = (
   kind: "session",
   key: `mac/${input.id}`,
   hostId: "mac",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   workspaceName: "polaris",
   session: session(input),
   approval,
@@ -53,7 +53,7 @@ const constellationRow = (
   kind: "constellation",
   key: "mac/c1",
   hostId: "mac",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   constellation: constellation("c1", "lead", "w1", state),
   lead,
   navigator: null,
@@ -127,9 +127,9 @@ describe("an agent session's menu", () => {
   });
 
   test.each([
-    ["reconnecting", "Mac Studio reconnecting"],
-    ["needs-attention", "Mac Studio needs attention"],
-    ["offline", "Mac Studio offline"],
+    ["reconnecting", "Vega Studio reconnecting"],
+    ["needs-attention", "Vega Studio needs attention"],
+    ["offline", "Vega Studio offline"],
   ] as const)("a %s host's answers are shown disabled, naming its state", (away, words) => {
     const menu = sessionMenu(row({ id: "s1", state: "needs-you" }, wantsBuild, true, away));
     const answers = menu[1] ?? [];
@@ -187,9 +187,9 @@ describe("a stopped turn's menu (ENG-494)", () => {
   });
 
   test.each([
-    ["reconnecting", "Mac Studio reconnecting"],
-    ["needs-attention", "Mac Studio needs attention"],
-    ["offline", "Mac Studio offline"],
+    ["reconnecting", "Vega Studio reconnecting"],
+    ["needs-attention", "Vega Studio needs attention"],
+    ["offline", "Vega Studio offline"],
   ] as const)("a %s host's retry is shown disabled, naming its state", (away, words) => {
     expect(sent(sessionMenu(row({ id: "s1", state: "failed" }, null, true, away)))).toEqual([
       ["Retry", true, words, Command.cases.Retry.make({ sessionId })],
@@ -228,12 +228,12 @@ describe("a constellation's menu", () => {
 describe("a host's menu", () => {
   // ENG-494: the sheet opens with this Host preselected.
   test("starts a new agent session on a connected host, and retries one that isn't", () => {
-    const connected = hostMenu({ hostId: "mac", name: "Mac Studio", state: "connected" });
+    const connected = hostMenu({ hostId: "mac", name: "Vega Studio", state: "connected" });
 
     expect(connected.flat().map(({ title, action }) => [title, action])).toEqual([
-      ["New agent session on Mac Studio…", { kind: "new-session", hostId: "mac" }],
+      ["New agent session on Vega Studio…", { kind: "new-session", hostId: "mac" }],
     ]);
-    expect(titles(hostMenu({ hostId: "mac", name: "Mac Studio", state: "offline" }))).toEqual([
+    expect(titles(hostMenu({ hostId: "mac", name: "Vega Studio", state: "offline" }))).toEqual([
       ["Retry now"],
     ]);
   });
@@ -245,8 +245,8 @@ describe("every menu", () => {
     constellationMenu(constellationRow(session({ id: "lead", turnCount: 2 }))),
     sessionMenu(row({ id: "s2", state: "failed" })),
     sessionMenu(row({ id: "s3", state: "needs-you" })),
-    hostMenu({ hostId: "mac", name: "Mac Studio", state: "reconnecting" }),
-    hostMenu({ hostId: "mac", name: "Mac Studio", state: "connected" }),
+    hostMenu({ hostId: "mac", name: "Vega Studio", state: "reconnecting" }),
+    hostMenu({ hostId: "mac", name: "Vega Studio", state: "connected" }),
   ];
 
   test("names each item once, so the native menu's choice runs the right one", () => {

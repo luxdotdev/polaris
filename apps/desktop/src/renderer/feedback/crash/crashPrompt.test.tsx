@@ -68,7 +68,7 @@ test("a Daemon crash names its Host, its signature and whether telemetry is on",
 
   try {
     show(daemonCrash);
-    const toast = await toastTitled("The Daemon on Linux VM stopped");
+    const toast = await toastTitled("The daemon on Linux VM stopped");
     expect(
       toast.getByText(
         "Polaris restarted it. If you tell us what you were doing, we can fix it sooner."
@@ -85,7 +85,7 @@ test("Tell us opens the Feedback dialog with the Crash Signature attached", asyn
 
   try {
     show({ ...daemonCrash, hostLabel: "Build box" });
-    const toast = await toastTitled("The Daemon on Build box stopped");
+    const toast = await toastTitled("The daemon on Build box stopped");
     fireEvent.click(toast.getByRole("button", { name: "Tell us" }));
     expect(feedbackStore.getState().open).toBe(true);
     expect(feedbackStore.getState().opening.crashSignature).toBe(SIGNATURE);
@@ -113,7 +113,7 @@ test("an unavailable Host status omits the telemetry label", async () => {
 
   try {
     show({ ...daemonCrash, hostLabel: "Offline VM", crashReports: undefined });
-    const toast = await toastTitled("The Daemon on Offline VM stopped");
+    const toast = await toastTitled("The daemon on Offline VM stopped");
     expect(toast.getByText(/7F3A·C21E/i).textContent).not.toContain("telemetry");
   } finally {
     disconnect();

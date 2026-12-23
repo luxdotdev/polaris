@@ -198,7 +198,7 @@ const SCENES = new Map<string, Scene>(
 export const originsScene = (name: string) => SCENES.get(name) ?? null;
 
 const LABELS = new Map([
-  [HOST, "Mac Studio"],
+  [HOST, "Vega Studio"],
   ["mbp", "MacBook Pro"],
   ["linux-vm", "Linux VM"],
 ]);
