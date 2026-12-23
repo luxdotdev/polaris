@@ -16,6 +16,7 @@ import {
   claimTail,
   type EntryData,
   inspectionRoute,
+  inspectorWord,
   kindWord,
   verdictWord,
 } from "../../model/logbook.ts";
@@ -118,7 +119,13 @@ const ClaimBody = ({
 
 const Inspection = ({ entry }: { readonly entry: Extract<EntryData, { _tag: "Inspection" }> }) => (
   <Card>
-    <span className="text-body text-text-strong font-medium">{verdictWord(entry)}</span>
+    <span className="gap-x-row-x flex min-w-0 flex-wrap items-baseline">
+      <span className="text-body text-text-strong font-medium">{verdictWord(entry)}</span>
+      {entry.head === null ? null : (
+        <span className="text-code-inline text-text-subtle font-mono">{shortSha(entry.head)}</span>
+      )}
+      <span className="text-caption text-text-faint">{inspectorWord(entry)}</span>
+    </span>
     <Prose text={entry.text} />
     <Caption>{inspectionRoute(entry)}</Caption>
   </Card>
@@ -215,7 +222,7 @@ export const EntryRow = memo(
     sameChecks(a.checks, b.checks)
 );
 
-/** The row that starts an Attempt; it sticks to the top while its entries scroll under it. */
+/** The row that starts an Attempt; `LogRows` sticks it to the top while its entries scroll. */
 export const Boundary = ({
   attempt,
   current,
@@ -228,11 +235,7 @@ export const Boundary = ({
   readonly hidden: number;
   readonly onShow: () => void;
 }) => (
-  <div
-    className="bg-panel sticky top-0 z-10 flex"
-    data-testid="logbook-boundary"
-    data-attempt={attempt.number}
-  >
+  <div className="bg-panel flex" data-testid="logbook-boundary" data-attempt={attempt.number}>
     <Gutter dot={current ? "boundary-now" : "boundary"} />
     <div className="gap-gap flex min-w-0 grow items-center py-1.5">
       <span

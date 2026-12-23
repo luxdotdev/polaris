@@ -70,6 +70,62 @@ export const timelineOf = (log: LogbookLog, taskId: string): TaskTimeline => {
 export const foldedByDefault = (timeline: TaskTimeline, attemptId: string) =>
   timeline.sections.at(-1)?.attempt.attemptId !== attemptId;
 
+/** One row of a Task's Logbook, in order; an Attempt's rows follow its boundary. */
+export type LogRow =
+  | {
+      readonly kind: "boundary";
+      readonly key: string;
+      readonly attempt: AttemptMark;
+      readonly current: boolean;
+      /** Entries folded away under it. */
+      readonly hidden: number;
+    }
+  | {
+      readonly kind: "entry";
+      readonly key: string;
+      readonly entry: EntryData;
+      /** The last of its Attempt's rows. */
+      readonly last: boolean;
+    };
+
+const VERDICT = new Set<EntryData["_tag"]>(["Review", "Inspection", "Lost"]);
+
+/** A folded Attempt keeps the entry that settled it in view. */
+const shownWhenFolded = (section: AttemptSection) => {
+  const last = section.entries.at(-1);
+
+  return last !== undefined && VERDICT.has(last._tag) ? [last] : [];
+};
+
+/** The rows to show: `open` holds the Attempts the user opened, by id. */
+export const logRowsOf = (
+  timeline: TaskTimeline,
+  open: ReadonlySet<string>
+): ReadonlyArray<LogRow> => [
+  ...timeline.before.map((entry): LogRow => ({ kind: "entry", key: entry.id, entry, last: false })),
+  ...timeline.sections.flatMap((section): ReadonlyArray<LogRow> => {
+    const id = section.attempt.attemptId;
+    const folded = !open.has(id) && foldedByDefault(timeline, id);
+    const shown = folded ? shownWhenFolded(section) : section.entries;
+
+    return [
+      {
+        kind: "boundary",
+        key: id,
+        attempt: section.attempt,
+        current: !foldedByDefault(timeline, id),
+        hidden: section.entries.length - shown.length,
+      },
+      ...shown.map((entry, n): LogRow => ({
+        kind: "entry",
+        key: entry.id,
+        entry,
+        last: n === shown.length - 1,
+      })),
+    ];
+  }),
+];
+
 /** The feed across Tasks: newest first. */
 export const feedOf = (log: LogbookLog): ReadonlyArray<EntryData> => log.entries.toReversed();
 
@@ -158,6 +214,10 @@ export const inspectionRoute = (entry: Extract<EntryData, { _tag: "Inspection" }
     ),
     Match.exhaustive
   );
+
+/** "codex · gpt-6.1-sol": who inspected, as a boundary names its worker; empty when unknown. */
+export const inspectorWord = (entry: Extract<EntryData, { _tag: "Inspection" }>) =>
+  [harnessWord(entry.harness), entry.model].filter((p) => p !== null).join(" · ");
 
 export const verdictWord = (entry: Extract<EntryData, { _tag: "Inspection" }>) =>
   entry.verdict === "approve" ? "Approved" : "Sent back";

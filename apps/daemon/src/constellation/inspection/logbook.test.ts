@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import {
+  AgentSession,
   AttemptCause,
   type ConstellationCommand,
+  ModelId,
   PlanOperation,
   Sequence,
   TaskDefinition,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
 import {
@@ -21,11 +23,12 @@ import {
   report,
 } from "../../engine/constellation.testing.ts";
 import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
-import { foldLogbook, type LogbookEvent } from "../logbook/index.ts";
+import { foldLogbook, type LogbookEvent, logbookPage } from "../logbook/index.ts";
+import { session } from "../delivery/testing.ts";
 import { cutDiff } from "./diff.ts";
 
 /** A marked Task claimed and then judged, as the envelopes the store would hold. */
-const story = (verdict: "approve" | "send_back", accept: boolean) => {
+const judged = (verdict: "approve" | "send_back", accept: boolean) => {
   const envelopes: Array<LogbookEvent> = [];
   let record: ConstellationRecord | undefined;
 
@@ -95,8 +98,11 @@ const story = (verdict: "approve" | "send_back", accept: boolean) => {
     })
   );
 
-  return foldLogbook(envelopes).entries.filter((e) => !Predicate.isTagged(e, "Brief"));
+  return { ...foldLogbook(envelopes), inspector: inspection.sessionId };
 };
+
+const story = (verdict: "approve" | "send_back", accept: boolean) =>
+  judged(verdict, accept).entries.filter((e) => !Predicate.isTagged(e, "Brief"));
 
 const told = (entries: ReturnType<typeof story>) =>
   entries.map((e) =>
@@ -128,6 +134,38 @@ test("an approval under the grant is followed by the Inspector's accept with its
     "inspector Review accepted",
   ]);
   expect(entries.at(-1)).toMatchObject({ mergedHead: "head", attempt: 1 });
+});
+
+test("an inspection says the head it read, and its Inspector's Harness and Model while known (ENG-1031)", () => {
+  const { fold, entries, inspector } = judged("send_back", false);
+
+  const judge = AgentSession.make(
+    Struct.assign(session(inspector), {
+      harness: "codex" as const,
+      model: ModelId.make("gpt-6.1-sol"),
+    })
+  );
+
+  const sessions = new Map([
+    [
+      inspector,
+      {
+        session: judge,
+        titleLocked: false,
+        turns: [],
+        pending: new Map(),
+        subagents: new Map(),
+      },
+    ],
+  ]);
+
+  const read = (known: typeof sessions) =>
+    logbookPage(fold, entries, { constellationId: CID }, 9, known).entries.find((e) =>
+      Predicate.isTagged(e, "Inspection")
+    );
+
+  expect(read(sessions)).toMatchObject({ head: "head", harness: "codex", model: "gpt-6.1-sol" });
+  expect(read(new Map())).toMatchObject({ head: "head", harness: null, model: null });
 });
 
 test("a diff past the limit is cut after its stat, and says how much is left out", () => {

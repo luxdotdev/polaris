@@ -12,6 +12,7 @@ import {
   MessageHold,
   MessageTarget,
   type Sequence,
+  type SessionId,
   type Task,
   type TaskId,
 } from "@polaris/protocol";
@@ -40,13 +41,19 @@ export interface AttemptOrdinal {
   readonly sequence: Sequence;
 }
 
-/** What the fold carries between events: the graph, and each Attempt's ordinal. */
+/** What the fold carries between events: the graph, each Attempt's ordinal, each verdict's session. */
 export interface LogbookFold {
   readonly record: ConstellationRecord | undefined;
   readonly ordinals: ReadonlyMap<AttemptId, AttemptOrdinal>;
+  /** The Inspector's session behind each Inspection entry, by entry id. */
+  readonly inspectors: ReadonlyMap<string, SessionId>;
 }
 
-export const emptyLogbook: LogbookFold = { record: undefined, ordinals: new Map() };
+export const emptyLogbook: LogbookFold = {
+  record: undefined,
+  ordinals: new Map(),
+  inspectors: new Map(),
+};
 
 type Event<Tag extends ConstellationEvent["_tag"]> = Extract<ConstellationEvent, { _tag: Tag }>;
 
@@ -228,6 +235,10 @@ const review = (
     })
   );
 
+/** The Inspection an Attempt was under when the event landed. */
+const inspectionOf = (record: ConstellationRecord, attemptId: AttemptId) =>
+  record.graph.attempts.find((a) => a.id === attemptId)?.inspection ?? null;
+
 /** The verdict and where it went; a send-back names the Attempt its SendBack starts next. */
 const inspection = (step: Step, e: Event<"InspectionRecorded">) =>
   onAttempt(step, e.attemptId, (taskId) =>
@@ -237,14 +248,13 @@ const inspection = (step: Step, e: Event<"InspectionRecorded">) =>
       route: e.route,
       nextAttempt:
         e.route === "sent_back" ? (step.ordinals.get(e.attemptId)?.number ?? 0) + 1 : null,
+      head: inspectionOf(step.before, e.attemptId)?.head ?? null,
     })
   );
 
 /** An Accept under the Inspector's grant is the Inspector's; any other is the Lead's. */
 const acceptedBy = (step: Step, attemptId: AttemptId): LogbookAuthor =>
-  step.before.graph.attempts.find((a) => a.id === attemptId)?.inspection?.state === "accepted"
-    ? "inspector"
-    : "lead";
+  inspectionOf(step.before, attemptId)?.state === "accepted" ? "inspector" : "lead";
 
 const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
   ConstellationEvent.match(step.envelope.event, {
@@ -391,6 +401,21 @@ const numbered = (
   return next;
 };
 
+/** Remember which session gave each verdict this event recorded. */
+const inspected = (
+  inspectors: LogbookFold["inspectors"],
+  before: ConstellationRecord,
+  { event }: LogbookEvent,
+  entries: ReadonlyArray<LogbookEntry>
+): LogbookFold["inspectors"] => {
+  if (!Predicate.isTagged(event, "InspectionRecorded")) return inspectors;
+  const session = inspectionOf(before, event.attemptId)?.sessionId;
+
+  return session === undefined
+    ? inspectors
+    : new Map([...inspectors, ...entries.map((entry) => [entry.id, session] as const)]);
+};
+
 /** One event folded: the next state, and the entries it added across every Task. */
 export interface LogbookStep {
   readonly fold: LogbookFold;
@@ -403,11 +428,11 @@ export const stepLogbook = (fold: LogbookFold, envelope: LogbookEvent): LogbookS
   if (after === undefined) return { fold, entries: none };
 
   const ordinals = numbered(fold.ordinals, after, envelope.sequence);
+  const before = fold.record ?? after;
+  const entries = entriesOf({ before, after, ordinals, envelope });
+  const inspectors = inspected(fold.inspectors, before, envelope, entries);
 
-  return {
-    fold: { record: after, ordinals },
-    entries: entriesOf({ before: fold.record ?? after, after, ordinals, envelope }),
-  };
+  return { fold: { record: after, ordinals, inspectors }, entries };
 };
 
 /** Fold a whole log, oldest first. */
