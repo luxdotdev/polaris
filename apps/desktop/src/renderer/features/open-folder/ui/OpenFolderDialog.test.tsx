@@ -253,7 +253,8 @@ describe("The ⌘O dialog's opens (07-8)", () => {
     await dialog.settle(() => fireEvent.click(dialog.screen.getByTestId("folder-create")));
     await dialog.release("init", FAILED);
     expect(dialog.screen.queryByRole("alert")).toBeNull();
-    expect(dialog.screen.getByText("No first commit yet")).not.toBeNull();
+    // Sonner shows it on its own timer, set once the refusal has been handled.
+    expect(await dialog.screen.findByText("No first commit yet")).not.toBeNull();
     expect(dialog.held.dispatch).toHaveLength(1);
     await dialog.shown();
     expect(dialog.navigation.store.getState().workspaceId).toBe(APP);
