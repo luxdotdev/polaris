@@ -131,7 +131,9 @@ We weighed:
   only be allowed once. The commit reads the pause again: one made after the Approval was asked, or
   after the remembered Grant let the call through, asks again. The rule covers every create rather
   than an equal one, because a reworded message would slip past a comparison. A create in another
-  chain, and a change to another Schedule, ask no more than before.
+  chain asks no more than before. Neither does changing, resuming or running another Schedule, which
+  leaves a known gap: with the Grant remembered, an agent can change another Schedule of its own to
+  the paused one's message and time, or reopen a done one, with no Approval.
 - **One bad Schedule never stops the others.** The protocol bounds every input: a grace period of
   at most a year and a day, a message of 20,000 characters, an id of 256 that can't look like a
   short id (`s12`), a Worktree path of 4,096, and a Worktree base that git reads as a ref name,
