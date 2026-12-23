@@ -1,4 +1,4 @@
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Effect, Layer, Stream } from "effect";
 import { UsageSessions } from "../sessions.ts";
@@ -18,11 +18,6 @@ export const fakeSource = (root: string, name: string, code: string) => {
   });
 
   return bin;
-};
-
-export const publishFile = (path: string, value: string) => {
-  writeFileSync(`${path}.tmp`, value);
-  renameSync(`${path}.tmp`, path);
 };
 
 export const publishFileScript = (path: string, valueExpression: string) => `{

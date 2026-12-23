@@ -2,12 +2,13 @@
  * Test helpers: the fake agent as a Harness binary running one scenario, the
  * messages it received, and a session's events as they arrive.
  */
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import { newTempDir, removeTempDir } from "../../../platform/tempDir.testing.ts";
 import { HarnessEvent, type HarnessSession } from "../../HarnessDriver.ts";
 import type { Scenario } from "./fakeAgent.ts";
+import { wholeLines } from "../../../../../../tooling/test/wholeLines.ts";
 
 const Received = Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
@@ -63,11 +64,7 @@ export const fakeBinary = (scenario: Scenario): FakeBinary => {
     chmodSync(binary, 0o755);
   }
 
-  const received = () =>
-    readFileSync(log, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => decodeReceived(line));
+  const received = () => wholeLines(log).map((line) => decodeReceived(line));
 
   return {
     dir,

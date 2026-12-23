@@ -2,9 +2,10 @@
  * A stand-in for expo-device-hub, run as a process by the hub tests: the same flags, state
  * file, token gate, device routes and input barrier. `FAKE_HUB_*` steer it (below).
  */
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
+import { publishFile } from "../../../../tooling/test/publishFile.ts";
 
 /** `{ simulators, emulators? }`, each `[{ id, name, version, booted }]`, shared with the test. */
 const devicesPath = process.env.FAKE_HUB_DEVICES ?? "";
@@ -54,7 +55,7 @@ const setBooted = (id: string, booted: boolean) => {
   const flip = (list: ReadonlyArray<typeof Device.Type>) =>
     list.map((device) => (device.id === id ? { ...device, booted } : device));
 
-  writeFileSync(
+  publishFile(
     devicesPath,
     JSON.stringify({
       simulators: flip(devices.simulators),
@@ -141,7 +142,7 @@ const server = Bun.serve({
   },
 });
 
-writeFileSync(
+publishFile(
   statePath,
   JSON.stringify({ pid: process.pid, port: server.port, url: server.url.href, token })
 );

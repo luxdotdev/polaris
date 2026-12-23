@@ -2,10 +2,11 @@
  * Test helpers: shell scripts a fake tool runs to leave a long-running helper behind on macOS,
  * the helpers' pids, and the cleanup that kills survivors. Not used at runtime.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { processStatus } from "../../../platform/processTable.ts";
 import { newTempDir, removeTempDir } from "../../../platform/tempDir.testing.ts";
+import { wholeLines } from "../../../../../../tooling/test/wholeLines.ts";
 
 /** B: a setsid'd sleep; B3: a shell in its own session backgrounds sleep and exits; B4: a daemonized loop. */
 export const HELPER_ESCAPES = ["B", "B3", "B4"] as const;
@@ -43,8 +44,7 @@ export const helperScript = (escape: HelperEscape, pidFile: string): string => {
 /** The helper pids appended to `pidFile`, in order. */
 export const helperPids = (pidFile: string): ReadonlyArray<number> =>
   existsSync(pidFile)
-    ? readFileSync(pidFile, "utf8")
-        .split("\n")
+    ? wholeLines(pidFile)
         .filter((line) => /^\d+$/.test(line))
         .map(Number)
     : [];

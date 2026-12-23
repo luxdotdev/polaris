@@ -8,15 +8,8 @@ import { PlanLimitSink } from "../../services.ts";
 import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
 import { UsageSessions } from "../sessions.ts";
-import {
-  codexOutput,
-  EMAIL,
-  fakeSource,
-  ORG,
-  printJson,
-  publishFile,
-  withSourcePath,
-} from "./testing.ts";
+import { codexOutput, EMAIL, fakeSource, ORG, printJson, withSourcePath } from "./testing.ts";
+import { publishFile } from "../../../../../tooling/test/publishFile.ts";
 
 const known = PlanLimit.make({
   provider: "antigravity",

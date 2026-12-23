@@ -12,11 +12,11 @@ import {
   fakeSource,
   manualPollClock,
   printJson,
-  publishFile,
   publishFileScript,
   waitForFile,
   withSourcePath,
 } from "./testing.ts";
+import { publishFile } from "../../../../../tooling/test/publishFile.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect.pipe(Effect.timeout("15 seconds"))));
