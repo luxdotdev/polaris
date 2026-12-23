@@ -4,6 +4,7 @@
  */
 import {
   Attempt,
+  ConstellationId,
   CountSource,
   ExitCondition,
   Loop,
@@ -16,6 +17,7 @@ import {
   WorkerActivity,
   WorkerLiveness,
   TurnId,
+  VulnerabilityId,
 } from "@polaris/protocol";
 import { merged, startedRecord } from "../model/fold.ts";
 import type { ConstellationRecord } from "../model/index.ts";
@@ -100,7 +102,13 @@ const auditTasks = (cap: number, rounds: number) => [
   task({ id: "C", title: "Write the audit report", deps: ["G1"] }),
 ];
 
-const count = (counts: Partial<Record<Severity, number>>) => {
+/** Another Constellation whose Lead dismissed a record of the same library. */
+const OTHER_CONSTELLATION = ConstellationId.make("c-billing");
+
+const count = (
+  counts: Partial<Record<Severity, number>>,
+  dismissed: Partial<typeof DISMISSED> = {}
+) => {
   const breakdown = (["critical", "high", "medium", "low"] as const).map((severity) => ({
     severity,
     count: counts[severity] ?? 0,
@@ -109,8 +117,43 @@ const count = (counts: Partial<Record<Severity, number>>) => {
   return LoopReading.cases.Count.make({
     count: (counts.critical ?? 0) + (counts.high ?? 0),
     breakdown,
+    ...dismissed,
     summary: null,
   });
+};
+
+/** What the leads dismissed of the last reading: two of its own, one by another's, 7 left out. */
+const DISMISSED = {
+  leadDismissed: [
+    {
+      id: VulnerabilityId.make("V-13"),
+      severity: "high" as const,
+      reason: "false-positive",
+      note: "The refresh handler logs only the token's hash; read at src/auth/refresh.ts:41.",
+      reopened: false,
+    },
+    {
+      id: VulnerabilityId.make("V-9"),
+      severity: "medium" as const,
+      reason: "mitigated",
+      note: "The proxy strips the header before it reaches the app.",
+      reopened: false,
+      by: OTHER_CONSTELLATION,
+    },
+    {
+      id: VulnerabilityId.make("V-7"),
+      severity: "medium" as const,
+      reason: "used-in-tests",
+      note: "Only the fixture server reads it.",
+      reopened: true,
+    },
+  ],
+  leadDismissedTotal: 10,
+  leadDismissedBySeverity: [
+    { severity: "high" as const, count: 1 },
+    { severity: "medium" as const, count: 5 },
+    { severity: "low" as const, count: 4 },
+  ],
 };
 
 const round = (
@@ -251,7 +294,7 @@ export const loopExitedRecord = () =>
     loopOf(VULNERABILITIES, 5, "exited", [
       round(1, 205, R1, 160),
       round(2, 150, R2, 90),
-      round(3, 80, count({ medium: 2, low: 1 }), 8, true),
+      round(3, 80, count({ medium: 2, low: 1 }, DISMISSED), 8, true),
     ])
   );
 

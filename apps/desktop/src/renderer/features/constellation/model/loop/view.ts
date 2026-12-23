@@ -5,6 +5,8 @@
 import {
   DISMISSAL_REASON_LABELS,
   DismissalReason,
+  type LeftOut,
+  leftOutOf,
   type Severity,
   SEVERITY_RANK,
 } from "@polaris/protocol";
@@ -40,12 +42,16 @@ export interface LeadDismissedView {
   /** Cut at 500 characters by the reading; the record's `lastLeadDismissal` has it whole. */
   readonly note: string;
   readonly reopened: boolean;
+  /** The other Constellation whose Lead made it; absent when this Loop's own Lead did. */
+  readonly by?: string;
 }
 
 /** The reading's Lead dismissals; `more` counts those the reading left out. */
 export interface LeadDismissedList {
   readonly entries: ReadonlyArray<LeadDismissedView>;
   readonly more: number;
+  /** Those left out by Severity, highest first. */
+  readonly leftOut: LeftOut;
 }
 
 export interface LoopView {
@@ -163,7 +169,7 @@ export const leadDismissedOf = (reading: Reading | null | undefined): LeadDismis
   if (reading == null) return null;
 
   return Match.value(reading).pipe(
-    Match.tag("Count", ({ leadDismissed, leadDismissedTotal }) => {
+    Match.tag("Count", ({ leadDismissed, leadDismissedTotal, leadDismissedBySeverity }) => {
       const entries = leadDismissed ?? [];
       const total = Math.max(leadDismissedTotal ?? entries.length, entries.length);
 
@@ -177,6 +183,7 @@ export const leadDismissedOf = (reading: Reading | null | undefined): LeadDismis
             : e.reason,
         })),
         more: total - entries.length,
+        leftOut: leftOutOf(entries, leadDismissedBySeverity ?? [], total - entries.length),
       };
     }),
     Match.orElse(() => null)
