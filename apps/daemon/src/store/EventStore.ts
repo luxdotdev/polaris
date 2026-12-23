@@ -63,8 +63,7 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
-import { commandReceipts, type Receipt } from "./receipts.ts";
-import { reservedReceiptNamespace } from "./receiptNamespace.ts";
+import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
 import {

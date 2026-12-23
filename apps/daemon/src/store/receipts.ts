@@ -3,6 +3,26 @@ import { Effect } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import type { Rejection } from "./commitOptions.ts";
 import { RejectionJson, storeError } from "./projection.ts";
+import { isResetReceipt } from "./resetReceipt.ts";
+
+export const FOREGROUND_REPORT_PREFIX = "subagent-foreground:";
+
+/** The scheduler's firings and its callers' change receipts (`schedules/firing.ts`). */
+export const SCHEDULE_RECEIPT = /^schedules?:/u;
+
+export type ReceiptNamespace = "reset" | "schedule" | "startup" | "subagent-foreground";
+
+export const reservedReceiptNamespace = (id: CommandId): ReceiptNamespace | undefined => {
+  if (isResetReceipt(id)) return "reset";
+
+  if (id.startsWith(FOREGROUND_REPORT_PREFIX)) return "subagent-foreground";
+
+  if (id.endsWith(":start") || id.endsWith(":startup-failed")) return "startup";
+
+  if (SCHEDULE_RECEIPT.test(id)) return "schedule";
+
+  return undefined;
+};
 
 export interface Receipt {
   readonly sequence: number | null;

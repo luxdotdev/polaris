@@ -15,7 +15,7 @@ import { Context, Data, type Effect } from "effect";
 import type { ServiceError } from "../services.ts";
 import type { ProtectTransfer } from "./commitFences.ts";
 import type { ReadModel } from "./model.ts";
-import type { ReceiptNamespace } from "./receiptNamespace.ts";
+import type { ReceiptNamespace } from "./receipts.ts";
 
 export type CommitResult =
   | {
