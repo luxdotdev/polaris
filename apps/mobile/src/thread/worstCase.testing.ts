@@ -18,7 +18,7 @@ import {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { event, sessionId, snapshot, turn } from "./daemon.testing.ts";
+import { event, sessionId, snapshot, suggested, turn } from "./daemon.testing.ts";
 import { visualsLive, visualsTurns } from "../visualization/gallery.testing.ts";
 import { leadData, workerData } from "./cardsGallery.testing.ts";
 
@@ -170,7 +170,12 @@ const demoSubagents = (): ReadonlyArray<SessionStreamItem> => [
 ];
 
 const DEMO: GalleryData = {
-  session: { title: "Polaris planning", model: "claude-opus-5-5", state: "idle" },
+  session: {
+    title: "Polaris planning",
+    model: "claude-opus-5-5",
+    state: "idle",
+    suggestedReply: suggested(2, "Share useHosts, then run the tests again."),
+  },
   workspaceName: "polaris",
   turns: [
     {

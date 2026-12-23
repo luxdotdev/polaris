@@ -64,6 +64,7 @@ import {
   threadRows,
   type ThreadRow,
 } from "./rows.ts";
+import { offeredReply } from "./suggestedReply.ts";
 import {
   canReview,
   chipAction,
@@ -406,6 +407,14 @@ export const ThreadScreen = ({
     state: session.state,
     lastTurn: last?.status ?? null,
     findings,
+    reply: offeredReply({
+      state: session.state,
+      reply: session.suggestedReply,
+      latestTurnId: last?.id ?? null,
+      text: state.text,
+      gone: state.replyGone,
+      sends: mode.kind === "send" && !Shared.commenting(shared),
+    }),
   });
 
   const openReview = () =>

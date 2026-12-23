@@ -50,6 +50,8 @@ export interface ThreadState {
   readonly failure: string | null;
   readonly findings: ReadonlyArray<RiskFinding>;
   readonly text: string;
+  /** The Turn whose Suggested Reply was used or typed over; it stays gone for that Turn. */
+  readonly replyGone: string | null;
   /** Null while the Host's continuity isn't live: nothing is claimed saved. */
   readonly draftStatus: DraftStatus | null;
   /** Follow-ups waiting for the Turn in flight, oldest first. */
@@ -114,6 +116,7 @@ const initial: ThreadState = {
   failure: null,
   findings: [],
   text: "",
+  replyGone: null,
   draftStatus: null,
   queued: [],
   steers: [],
@@ -257,13 +260,17 @@ export const openThread = (
   const send = (slot: string, command: Command): Promise<string | null> =>
     dispatch(slot, command).then((error) => (error === null ? null : answerOf(error)));
 
+  /** Any text in the field, typed here or adopted, dismisses the reply offered then. */
+  const replyGoneWith = (text: string) =>
+    text === "" ? state.replyGone : (state.fold?.session.suggestedReply?.turnId ?? state.replyGone);
+
   const drafts: DraftSync = makeDraftSync({
     delayMs: options.draftDelayMs ?? DRAFT_SAVE_DELAY_MS,
     save: (id, text) => run(source.saveDraft(id, text)).catch(() => null),
     adopt: (id, text) => {
       if (id !== sessionId) return;
       generation++;
-      set({ text });
+      set({ text, replyGone: replyGoneWith(text) });
     },
     status: (id, status) => {
       if (id === sessionId) set({ draftStatus: status });
@@ -354,7 +361,7 @@ export const openThread = (
 
   const type = (text: string) => {
     generation++;
-    set({ text, error: null });
+    set({ text, replyGone: replyGoneWith(text), error: null });
 
     if (continuity !== null) drafts.edit(sessionId, text);
   };
