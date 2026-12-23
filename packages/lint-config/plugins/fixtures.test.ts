@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Schema } from "effect";
 
 const BIN = join(import.meta.dir, "../../../node_modules/.bin");
 
-const OXLINT = join(BIN, "oxlint");
+/** A tool's launcher; on Windows Bun writes it as `<name>.exe`. */
+const bin = (name: string) => join(BIN, process.platform === "win32" ? `${name}.exe` : name);
 
-/** Outside the repo oxlint finds its type-aware `tsgolint` only on PATH, which `bun run` sets and `bun test` doesn't. */
-const env = { ...process.env, PATH: `${BIN}${delimiter}${process.env.PATH ?? ""}` };
+const OXLINT = bin("oxlint");
+
+/** Outside the repo oxlint finds its type-aware `tsgolint` only on PATH, which plain `bun test` leaves out. */
+const env = { ...process.env, OXLINT_TSGOLINT_PATH: bin("tsgolint") };
 
 const Report = Schema.Struct({
   diagnostics: Schema.Array(
