@@ -144,6 +144,11 @@ export const MUTANTS: ReadonlyArray<{
     what: "seeing a seen session commits again",
   },
   {
+    main: "late_item_reopens_turn_mutant",
+    invariant: "itemsPreserveSession",
+    what: "a late item reopens its ended Turn",
+  },
+  {
     main: "feed_fresh_once_mutant",
     invariant: "feedsResumeFromABase",
     what: "a feed resumes from a cursor with no Snapshot after an overflow",

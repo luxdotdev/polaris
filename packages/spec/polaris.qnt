@@ -37,6 +37,8 @@ module polaris {
   const RECORDS_LATE_REQUESTS: bool
   /** Finding 4: Continue reopened an Interrupted Turn the user had already accepted. */
   const CONTINUES_ACCEPTED: bool
+  /** ENG-1266 mutant: folding a late item reopens the last ended Turn. */
+  const LATE_ITEM_REOPENS_TURN: bool
   /** Clients also accept Turns and record Verdicts (the `review` and `finding4` instances). */
   const REVIEW_COMMANDS: bool
   /** Harnesses also stop Turns at usage limits (the `current` instance; the mutants predate it). */
@@ -94,7 +96,7 @@ module polaris {
     | TurnEnded(str) // "completed" | "interrupted" | "failed"
     | InterruptRequested // Stop asked for the Turn in flight
     | InterruptUnconfirmed // the grace ran out and closing the Harness wouldn't stop the Turn
-    | ItemCompleted // session-only: the host stream leaves it out
+    | ItemCompleted(int) // reported Turn number; session-only, omitted from the host stream
     | StateChanged(str) // "working" | "needs-you" | "idle" | "dormant" | "failed" | "limited" | "archived"
     | ApprovalRequested(str)
     | ApprovalResolved({ req: str, by: str })
@@ -262,7 +264,10 @@ module polaris {
       | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false, unseen: true }
       | InterruptRequested => { ...v, stopAsked: true }
       | InterruptUnconfirmed => { ...v, stuck: true }
-      | ItemCompleted => v
+      | ItemCompleted(turn) =>
+        if (LATE_ITEM_REOPENS_TURN and turn == v.turns and v.turn != "working")
+          { ...v, turn: "working", state: "working" }
+        else v
       | StateChanged(state) =>
         { ...v, state: state, archivedSinceTurn: v.archivedSinceTurn or state == "archived" }
       | ApprovalRequested(r) =>
@@ -281,7 +286,12 @@ module polaris {
       if (e.session == s or e.kind == WorkspaceRemoved) applyEvent(v, e) else v)
 
   pure def inStream(e: Event, st: str): bool =
-    if (st == HOST) e.kind != ItemCompleted and e.kind != ReviewRecorded else e.session == st
+    if (st != HOST) e.session == st
+    else match e.kind {
+      | ItemCompleted(_) => false
+      | ReviewRecorded => false
+      | _ => true
+    }
 
   pure def streamSeqs(events: List[Event], st: str): List[int] =
     events.foldl([], (acc, e) => if (inStream(e, st)) acc.append(e.seq) else acc)
@@ -421,8 +431,8 @@ module polaris {
         if (acceptsTurn(v) and turn == v.turns + 1)
           [UserTurnStarted, StateChanged("working")]
         else []
-      | HItem => [ItemCompleted]
-      | HInputRefused => [ItemCompleted]
+      | HItem => [ItemCompleted(turn)]
+      | HInputRefused => [ItemCompleted(turn)]
       | HTurnEnded =>
         if (inFlight(v, turn))
           withdrawAll(v, "harness").concat([TurnEnded("completed")]).concat(
@@ -672,14 +682,12 @@ module polaris {
       | _ => false
     })
 
-  /**
-   * The Harness of a live session reports something about its latest Turn; the
-   * engine records it with `recordFor`. Items also model durable deferred-input
-   * refusals after a Turn ends or its Harness stops. An approval may come late,
-   * after the Turn ended (a stale or misbehaving Harness), and any report may
-   * be decided after a later decision ended its Turn or started another.
-   */
-  action harnessReports(s: str, ev: HarnessEvent): bool = all {
+  /** The random walk uses the latest Turn; trace replay passes an item's actual Turn. */
+  action harnessReports(s: str, ev: HarnessEvent): bool =
+    harnessReportsFor(s, ev, viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0))
+
+  /** A live Harness can finish an item for an already-ended Turn; the item keeps that Turn's number. */
+  action harnessReportsFor(s: str, ev: HarnessEvent, turn: int): bool = all {
     up,
     harness.contains(s) or ev == HInputRefused or ev == HStopUnattended,
     queue.length() < MAX_QUEUE,
@@ -696,8 +704,8 @@ module polaris {
       | HExpire(r) => v.pending.contains(r)
       | HTurnStarted => acceptsNativeTurn(v)
       | HUserTurnStarted => acceptsTurn(v)
-      | HItem => v.turn == "working"
-      | HInputRefused => v.turns > 0
+      | HItem => 0 < turn and turn <= v.turns
+      | HInputRefused => 0 < turn and turn <= v.turns
       | HTurnEnded => v.turn == "working"
       | HTurnFailed => v.turn == "working"
       | HTurnLimited => v.turn == "working"
@@ -710,7 +718,7 @@ module polaris {
       | HStopForced => v.turn == "working" and v.stuck
       | HServerLost => true
     },
-    queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0) })),
+    queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: turn })),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
     // A cancelled new open or reconnect can leave no Harness attached when its Turn ends.
@@ -1293,6 +1301,16 @@ module polaris {
           not(before.stuck and before.turn == "working")
         })
 
+  /** An item belongs to an existing Turn and does not change the session's lifecycle view. */
+  val itemsPreserveSession: bool =
+    log.indices().forall(i => match log[i].kind {
+      | ItemCompleted(turn) => {
+        val before = viewOf(log.slice(0, i), log[i].session)
+        0 < turn and turn <= before.turns and before == viewOf(log.slice(0, i + 1), log[i].session)
+      }
+      | _ => true
+    })
+
   /** An approval is pending only while a Turn is in flight to answer it for (finding 3). */
   val approvalsNeedATurn: bool =
     SESSIONS.forall(s => {
@@ -1424,6 +1442,7 @@ module polaris {
     stuckBlocksTurns,
     approvalsNeedATurn,
     workingHasATurn,
+    itemsPreserveSession,
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
@@ -1596,6 +1615,7 @@ module current {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1620,6 +1640,7 @@ module finding1 {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1644,6 +1665,7 @@ module finding2 {
     ARCHIVE_IGNORES_TURN = true,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1668,6 +1690,7 @@ module finding3 {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = true,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1695,6 +1718,7 @@ module feed_fresh_once_mutant {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1719,6 +1743,7 @@ module finding5 {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1736,6 +1761,31 @@ module finding5 {
   ).*
 }
 
+/** ENG-1266 mutant: a late item reopens its ended Turn. Violates `itemsPreserveSession`. */
+module late_item_reopens_turn_mutant {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = true,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = true,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
 /**
  * Finding 4: Continue of an accepted Interrupted Turn. Violates
  * `acceptedNeverInFlight`. One session, so the simulator reaches it.
@@ -1746,6 +1796,7 @@ module finding4 {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = true,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1773,6 +1824,7 @@ module review {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1797,6 +1849,7 @@ module small {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1824,6 +1877,7 @@ module removal {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = true,
@@ -1848,6 +1902,7 @@ module stop {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1872,6 +1927,7 @@ module unseen {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1896,6 +1952,7 @@ module unseen_recommits_mutant {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,

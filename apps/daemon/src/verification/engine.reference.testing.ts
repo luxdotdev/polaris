@@ -81,6 +81,7 @@ export const abstractEvent = (envelope: EventEnvelope): AEvent => {
       TurnItemCompleted: (c) => ({
         ...base,
         what: c._tag,
+        turnId: c.turnId,
         inputRefused: c.item.id.startsWith("refused:") || c.item.id.startsWith("refusal:"),
       }),
       ApprovalRequested: (c) => ({

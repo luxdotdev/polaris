@@ -335,7 +335,7 @@ class Replayer {
       case "SessionSeenChanged":
         return out("SeenChanged");
       case "TurnItemCompleted":
-        return out("ItemCompleted");
+        return out(`ItemCompleted(${this.itemTurn(s, e)})`);
       case "SessionStateChanged": {
         const n = norm(e.state!);
 
@@ -363,6 +363,14 @@ class Replayer {
   /** The spec's number of a Turn: its position among the session's Turns, from 1 (0: unknown). */
   private turnNumber(s: string, turnId: string): number {
     return [...(this.turns.get(s) ?? [])].indexOf(turnId) + 1;
+  }
+
+  private itemTurn(s: string, e: TEvent): number {
+    const turn = e.turnId === undefined ? 0 : this.turnNumber(s, e.turnId);
+
+    if (turn === 0) throw new Error(`seq ${e.seq}: item for unknown Turn ${e.turnId} in ${s}`);
+
+    return turn;
   }
 
   /** Records a Turn as started; true if it had started before (a continuation). */
@@ -494,7 +502,8 @@ class Replayer {
       this.harness(s, `HRequest(${q(e.requestId!)})`, followed ? [e, followed] : [e]);
     } else if (e.tag === "TurnItemCompleted") {
       this.i++;
-      this.harness(s, e.inputRefused === true ? "HInputRefused" : "HItem", [e]);
+      const report = e.inputRefused === true ? "HInputRefused" : "HItem";
+      this.harness(s, report, [e], false, this.itemTurn(s, e));
     } else if (e.tag === "InterruptUnconfirmed") {
       this.i++;
       this.harness(s, "HStopStuck", [e]);
@@ -624,13 +633,20 @@ class Replayer {
     return null;
   }
 
-  private harness(s: string, report: string, events: ReadonlyArray<TEvent>, reacts = false) {
+  private harness(
+    s: string,
+    report: string,
+    events: ReadonlyArray<TEvent>,
+    reacts = false,
+    turn?: number
+  ) {
+    const action =
+      turn === undefined
+        ? `harnessReports(${q(s)}, ${report})`
+        : `harnessReportsFor(${q(s)}, ${report}, ${turn})`;
+
     this.units.push({
-      actions: [
-        `harnessReports(${q(s)}, ${report})`,
-        ...COMMIT,
-        ...(reacts ? [`reactorRuns(${q(s)})`] : []),
-      ],
+      actions: [action, ...COMMIT, ...(reacts ? [`reactorRuns(${q(s)})`] : [])],
       events: this.mapAll(events, ""),
       label: `${s} ${report}`,
     });
@@ -699,6 +715,7 @@ module ${name} {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = true,
