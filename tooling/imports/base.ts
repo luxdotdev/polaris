@@ -1,6 +1,6 @@
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 function git(cwd: string, args: string[]) {
   return Bun.spawnSync(["git", ...args], { cwd });
@@ -32,7 +32,7 @@ function unpack(root: string, sha: string, directory: string) {
   return rm(archive);
 }
 
-async function prepare(root: string, directory: string) {
+async function prepare(directory: string) {
   if (await Bun.file(join(directory, "bun.lock")).exists()) {
     const result = await Bun.spawn(
       [
@@ -49,16 +49,6 @@ async function prepare(root: string, directory: string) {
     if (result !== 0)
       throw new Error("merge-base dependencies are not available in Bun's offline cache");
   }
-
-  // The generated docs bundle is a single text input, with no imports of its own.
-  const asset = "packages/docs/dist/docs-bundle.json";
-  const source = join(root, asset);
-
-  if (await Bun.file(source).exists()) {
-    const destination = join(directory, asset);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(source, destination);
-  }
 }
 
 export async function withBase<T>(
@@ -70,7 +60,7 @@ export async function withBase<T>(
 
   try {
     await unpack(root, sha, directory);
-    await prepare(root, directory);
+    await prepare(directory);
 
     return await read(directory);
   } finally {

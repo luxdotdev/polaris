@@ -96,6 +96,20 @@ test("dynamic imports and their descendants do not spend the budget", async () =
   });
 });
 
+test("a checkout that has not built the docs bundle is still measured", async () => {
+  await writeBudget(2, 0);
+  await write("entry.ts", 'import "./old.ts"; void import("./apps/daemon/docs.ts");');
+  await write(
+    "apps/daemon/docs.ts",
+    'import text from "../../packages/docs/dist/docs-bundle.json" with { type: "text" }; text;'
+  );
+  expect(run()).toEqual({
+    exitCode: 0,
+    stdout: "serve: polaris 2 / 2, dependencies 0 / 0\n",
+    stderr: "",
+  });
+});
+
 test("a reviewed require is excluded without hiding paths reached by other edges", async () => {
   await deferOld();
   await write("entry.ts", 'import "./shared.ts"; export const fatal = () => require("./old.ts");');

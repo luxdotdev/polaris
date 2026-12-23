@@ -59,7 +59,8 @@ export async function readGraph(
     target: "bun",
     env: "disable",
     define: { "process.env.NODE_ENV": '"production"' },
-    external: ["*.node"],
+    // The docs bundle is a build output with no imports; a checkout may not have built it.
+    external: ["*.node", "*/packages/docs/dist/docs-bundle.json"],
     // Measure what Bun can load from source, not what survives bundle dead-code elimination.
     treeShaking: false,
     ignoreDCEAnnotations: true,
