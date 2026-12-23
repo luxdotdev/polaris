@@ -28,7 +28,6 @@ import {
 import {
   Clock,
   Context,
-  Duration,
   Effect,
   Fiber,
   Layer,
@@ -50,6 +49,7 @@ import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
+import { awaitResetHandoff } from "./resetHandoff.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
@@ -150,8 +150,6 @@ const TURN_COMMANDS = [
   "RunShellCommand",
   "CompactSession",
 ] as const;
-
-const RESET_HANDOFF_TIMEOUT = Duration.minutes(2);
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
 
@@ -482,13 +480,8 @@ const make = Effect.gen(function* () {
 
     const handoff = sessionId === null ? reaction : rt.serially(sessionId)(reaction);
 
-    if (waitForHandoff)
-      return yield* handoff.pipe(
-        Effect.timeoutOrElse({
-          duration: RESET_HANDOFF_TIMEOUT,
-          orElse: () => Effect.logWarning(`Reset Continue handoff timed out for ${sessionId}`),
-        })
-      );
+    if (waitForHandoff && sessionId !== null)
+      return yield* awaitResetHandoff(rt, sessionId, result.envelopes, handoff);
 
     const fiber = yield* Effect.forkIn(handoff, rt.engineScope);
 

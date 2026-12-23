@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { Command, CommandId } from "@polaris/protocol";
-import { Context, Deferred, Effect } from "effect";
+import { Context, Deferred, Effect, Fiber } from "effect";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
 import { Engine } from "../../engine/Engine.ts";
+import { RESET_HANDOFF_FAILED } from "../../engine/resetHandoff.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { HarnessEvent, type TurnInput } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -147,6 +148,40 @@ for (const where of places)
           yield* archiveBetweenTurns(f);
           yield* expectEnded(f, where, "lost", "Agent Session was archived");
           yield* f.awaitPrompt(NEXT);
+        })
+      ),
+    LIMIT_MS
+  );
+
+for (const where of places)
+  test(
+    `a ${where} worker whose automatic Continue ignores its deadline fails and frees its slot (ENG-1364)`,
+    () =>
+      workerEnds(where, "alone", hangingHarness(), (f) =>
+        Effect.gen(function* () {
+          yield* f.awaitPrompt(FIRST);
+          const store = Context.get(f.worker, EventStore);
+          const record = Effect.map(store.model, (model) => model.sessions.get(FIRST)!);
+          const now = yield* f.clock.currentTimeMillis;
+          f.driver.latest(FIRST)!.emit(
+            HarnessEvent.TurnEnded({
+              turnId: (yield* record).turns[0]!.id,
+              status: "failed",
+              error: "Usage limit reached",
+              limit: { resetsAt: new Date(now + 60_000).toISOString() },
+            })
+          );
+          yield* wait(() => Effect.map(record, ({ session }) => session.state === "limited"));
+          yield* f.advanceUntil(f.continueEntered);
+          const waiter = yield* Effect.forkScoped(f.takeSlot);
+          const started = yield* f.clock.currentTimeMillis;
+          yield* f.clock.adjust("119 seconds");
+          expect((yield* record).turns[0]!.status).toBe("working");
+          yield* f.clock.adjust("1 second");
+          yield* wait(() => Effect.map(record, ({ turns }) => turns[0]!.status === "failed"));
+          yield* expectEnded(f, where, "failed", RESET_HANDOFF_FAILED);
+          yield* Fiber.join(waiter);
+          expect((yield* f.clock.currentTimeMillis) - started).toBeLessThan(180_000);
         })
       ),
     LIMIT_MS
