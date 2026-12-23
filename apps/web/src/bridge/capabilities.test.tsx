@@ -147,9 +147,9 @@ describe("Web App client capability flag hiding", () => {
   });
 
   test.each([
-    ["Desktop App", undefined, true],
-    ["Web App", WEB_CLIENT_CAPABILITIES, false],
-  ] as const)("on the %s, a Workspace's terminal strip is shown: %p", (_, capabilities, shown) => {
+    ["the Desktop App shows", undefined, true],
+    ["the Web App hides", WEB_CLIENT_CAPABILITIES, false],
+  ] as const)("%s a Workspace's terminal strip", (_, capabilities, shown) => {
     const dock = renderWithShell(
       makeBridge(capabilities),
       <TerminalDock hostKey="h1" workspaceId="ws1">
