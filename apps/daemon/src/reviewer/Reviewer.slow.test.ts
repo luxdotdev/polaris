@@ -9,6 +9,7 @@ import { forgetHostRewrites } from "../git/review/testing.ts";
 import {
   Command,
   DomainEvent,
+  ReviewerChoice,
   ReviewerSettings,
   ReviewSubject,
   SessionId,
@@ -160,8 +161,13 @@ describe("the Reviewer", () => {
     );
   }, 60_000);
 
-  /** Reviews v1, then pushes one more commit writing `file`, updates, and returns the incremental summary. */
-  const reviewThenPush = (s: Awaited<ReturnType<typeof scenario>>, file: string, content: string) =>
+  /** Reviews v1, runs `between`, pushes a commit writing `file`, updates, and returns the incremental summary. */
+  const reviewThenPush = (
+    s: Awaited<ReturnType<typeof scenario>>,
+    file: string,
+    content: string,
+    between: Effect.Effect<void, unknown, Reviewer> = Effect.void
+  ) =>
     Effect.gen(function* () {
       const workspace = yield* openReview(s.user, s.v1);
       const reviewer = yield* Reviewer;
@@ -177,6 +183,7 @@ describe("the Reviewer", () => {
 
       const done = yield* summaryWhen(first.id, ended);
       yield* waitFor((m) => m.reviewCheckouts.get(checkoutId)?.reviewedHead === s.v1, GIT_WORK_MS);
+      yield* between;
       const store = yield* EventStore;
 
       const next = yield* Effect.scoped(
@@ -248,6 +255,57 @@ describe("the Reviewer", () => {
       })
     );
   }, 60_000);
+
+  const sol = { harness: "codex", model: "gpt-6-sol", effort: "medium", daybreak: false } as const;
+
+  // ENG-1654: the session keeps what it started with, so another choice needs another session.
+  test.each([
+    ["Daybreak turned on", sol, { ...sol, daybreak: true }],
+    ["Daybreak turned off", { ...sol, daybreak: true }, sol],
+    ["another effort", sol, { ...sol, effort: "high" }],
+    ["another Model", sol, { ...sol, model: "gpt-6.1-sol" }],
+  ] as const)(
+    "new commits after %s are reviewed in a new session with it",
+    async (_, first, then) => {
+      const s = await scenario();
+      const { layer } = reviewerLayer({ ready: true, harness: "codex" });
+
+      const choose = (choice: typeof first | typeof then) =>
+        Effect.flatMap(Reviewer, (reviewer) =>
+          reviewer.setSettings(
+            ReviewerSettings.make({ default: ReviewerChoice.make(choice), workspaces: {} })
+          )
+        );
+
+      await run(
+        layer,
+        Effect.gen(function* () {
+          yield* choose(first);
+
+          const { done, incremental } = yield* reviewThenPush(
+            s,
+            "second.txt",
+            "added later\n",
+            choose(then)
+          );
+
+          const { sessions } = yield* (yield* EventStore).model;
+
+          for (const [summary, choice] of [
+            [done, first],
+            [incremental, then],
+          ] as const) {
+            expect(summary.reviewer).toMatchObject(choice);
+            expect(sessions.get(summary.reviewer!.sessionId!)?.session).toMatchObject(choice);
+          }
+
+          // The new session is told of the earlier Findings, and they are carried as before.
+          expect(incremental.findings.map((f) => f.path)).toEqual(["second.txt", "feature.txt"]);
+        })
+      );
+    },
+    60_000
+  );
 
   test("a Finding whose code a new commit changed is Resolved as fixed", async () => {
     const s = await scenario();

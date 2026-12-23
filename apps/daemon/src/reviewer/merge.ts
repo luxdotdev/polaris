@@ -4,13 +4,16 @@
  * the new head. One whose flagged code is gone is Resolved as `fixed`.
  */
 import {
+  type AgentSession,
   DomainEvent,
   LineRange,
+  normalizeDaybreak,
+  type ReviewerChoice,
   RiskFinding,
   type RiskSummary,
   RiskSummaryRef,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadLines } from "./output.ts";
 import type { ReviewRange } from "./range.ts";
@@ -27,8 +30,26 @@ export const previousSummary = (range: ReviewRange) =>
     return summaries.find((s) => s.status === "completed") ?? null;
   });
 
-/** The Reviewer session to continue: the newest summary of that head that ran one. */
-export const previousReviewerSession = (range: ReviewRange) =>
+/** True when `session` still runs on exactly `choice`, so its next Turn is that Reviewer's. */
+const runsOn = (session: AgentSession, choice: ReviewerChoice): boolean => {
+  const has = normalizeDaybreak(session);
+  const wants = normalizeDaybreak(choice);
+
+  return (
+    session.harness === choice.harness &&
+    session.effort === choice.effort &&
+    Result.isSuccess(has) &&
+    Result.isSuccess(wants) &&
+    has.success.model === wants.success.model &&
+    has.success.daybreak === wants.success.daybreak
+  );
+};
+
+/**
+ * The Reviewer session to continue: the newest summary of that head that ran one, while the
+ * session still runs on `choice`; null starts a new one.
+ */
+export const previousReviewerSession = (range: ReviewRange, choice: ReviewerChoice) =>
   Effect.gen(function* () {
     const since = range.key.since;
 
@@ -36,7 +57,12 @@ export const previousReviewerSession = (range: ReviewRange) =>
     const store = yield* EventStore;
     const summaries = yield* store.review.riskSummariesAt(range.key.repo, since, 10);
 
-    return summaries.find((s) => s.reviewer?.sessionId != null)?.reviewer?.sessionId ?? null;
+    const sessionId = summaries.find((s) => s.reviewer?.sessionId != null)?.reviewer?.sessionId;
+
+    if (sessionId == null) return null;
+    const session = (yield* store.model).sessions.get(sessionId)?.session;
+
+    return session !== undefined && runsOn(session, choice) ? sessionId : null;
   });
 
 const normalise = (line: string) => line.replaceAll(/\s+/g, " ").trim();

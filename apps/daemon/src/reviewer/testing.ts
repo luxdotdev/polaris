@@ -155,13 +155,15 @@ export const reviewerLayer = (options: {
   readonly reviewerFails?: string;
   /** Commands the Reviewer runs before it replies as usual. */
   readonly reviewerCommands?: ReadonlyArray<ReviewerCommand>;
+  /** Whose sessions the fake runs (default: Claude Code's). */
+  readonly harness?: "claude" | "codex";
   /** Opens sessions in place of the fake's: another driver's, which may fail. */
   readonly open?: HarnessDriver["open"];
 }) => {
   const dir = tempDir();
   cleanup.push(dir);
 
-  const fake = makeFakeDriver("claude", {
+  const fake = makeFakeDriver(options.harness ?? "claude", {
     onTurn: (input, session) =>
       isReviewerPrompt(input.prompt)
         ? options.reviewerFails === undefined
