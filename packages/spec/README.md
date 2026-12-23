@@ -57,7 +57,7 @@ cd packages/spec && npx quint run polaris.qnt --main=finding2 --invariant=archiv
 
 `quint run` and `quint test` download Quint's Rust evaluator from GitHub releases on first use. CI runs scenarios and the simulator only when the spec or its Quint pin changes (a push to main or a root-file change runs everything). The pool caps at four workers, one per available core and per GiB after reserving 1 GiB. GitHub's [standard `ubuntu-latest` runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) give public repositories 4 vCPUs and 16 GB RAM, and private repositories 2 vCPUs and 7 GB RAM.
 
-Spec replays stay in the required lane, balanced across four jobs by `replay-timings.json` (file durations, in milliseconds). Refresh them from `packages/spec` with `bun run test --timings=replay-timings.json --update-timings`. Trace validation stays separate so Engine, store, verification and Client resume changes run it without running Quint scenarios and simulation.
+Spec replays stay in the required lane, balanced across four jobs by `replay-timings.json` (file durations, in milliseconds). Refresh them from `packages/spec` with `bun run test --timings=replay-timings.json --update-timings`. The nightly runs them in a job of their own on each OS. A test's traces are modules of one `quint test`, because typechecking the spec is about 9 of a run's 11 seconds: give `expectVerdicts` every trace a test has rather than calling `check` for each. Trace validation stays separate so Engine, store, verification and Client resume changes run it without running Quint scenarios and simulation.
 
 | Required job | Previous hosted mean | Estimated wall time | Basis (ENG-1740 audit, December 2026) |
 |---|---:|---:|---|
