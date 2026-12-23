@@ -377,7 +377,8 @@ const make = Effect.gen(function* () {
         yield* close(graph, session);
   });
 
-  const refresh = Effect.fn("Constellation.refreshInspections")(function* (id: ConstellationId) {
+  // No span: every delivery pass runs this, and most change nothing (ENG-1333).
+  const refresh = Effect.fnUntraced(function* (id: ConstellationId) {
     const graph = (yield* store.model).constellations.get(id)?.graph;
 
     if (graph === undefined || graph.hostId !== owner) return;
