@@ -286,7 +286,7 @@ describe.each(CLIENTS)("the %s", (client) => {
     await mount(<SessionsPage />, { hosts: [], hostModels: {}, sessions: {} });
 
     expect(screen.queryByText("Start on a new worktree") === null).toBe(false);
-    expect(screen.queryByText("Hidden workspaces") === null).toBe(web);
+    expect(screen.queryByText("Unpinned workspaces") === null).toBe(web);
     expect(screen.queryByText("Worker worktree setup") === null).toBe(web);
   });
 

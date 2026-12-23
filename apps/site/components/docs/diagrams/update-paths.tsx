@@ -103,7 +103,7 @@ const daemonSteps: readonly DaemonStep[] = [
   },
   {
     name: "Done",
-    text: `The machine bar shows “Upgraded to ${NEW}” for an hour, and the host's row in Settings → Hosts for a day. There is no toast. pi upgrades when it is back.`,
+    text: `The All list in the top bar shows “Upgraded to ${NEW}” for an hour, and the host's row in Settings → Hosts for a day. There is no toast. pi upgrades when it is back.`,
     mac: { version: NEW, line: `Upgraded to ${NEW} · just now`, busy: false, lit: true },
     devbox: { version: NEW, line: `Upgraded to ${NEW} · just now`, busy: false, lit: true },
     pi: piWaits,

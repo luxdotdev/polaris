@@ -1,5 +1,5 @@
 /**
- * Removing a hidden Workspace (docs/adr/0086): `RemoveWorkspace` to its Host, which purges its
+ * Removing an unpinned Workspace (docs/adr/0086): `RemoveWorkspace` to its Host, which purges its
  * agent sessions and constellations; then the per-Workspace settings this Mac and the Host keep
  * for it go too. The folder on disk is never touched.
  */

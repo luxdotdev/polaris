@@ -54,7 +54,7 @@ const UI_MORE: ReadonlyArray<readonly [string, string]> = [
   ["CopyIcon", "CopyOutline18"],
 ];
 
-/** A third UI file, for the same reason: pull and push, Settings → Voice, Secret Requests, Schedules and Daybreak. */
+/** A third UI file, for the same reason: pull and push, Settings → Voice, Secret Requests, Schedules, Daybreak and the Workspace bar's pins and handles. */
 const UI_SYNC: ReadonlyArray<readonly [string, string]> = [
   ["ArrowDownIcon", "ArrowDownOutline18"],
   ["DownloadIcon", "DownloadOutline18"],
@@ -66,6 +66,9 @@ const UI_SYNC: ReadonlyArray<readonly [string, string]> = [
   ["ShieldIcon", "ShieldOutline18"],
   ["AlarmClockIcon", "AlarmClockOutline18"],
   ["SunriseIcon", "Sunrise2Outline18"],
+  ["PinIcon", "PinTackOutline18"],
+  ["PinnedIcon", "PinTackGlyph18"],
+  ["GripIcon", "GripDotsVerticalGlyph18"],
 ];
 
 /** A fourth UI file: the Browser's and the Simulator's chrome in Output. */
@@ -112,18 +115,20 @@ const HEADER = `// Nucleo icons, Copyright © Nucleo (nucleoapp.com). Nucleo Lic
 `;
 
 function uiFile(list: ReadonlyArray<readonly [string, string]>, more: boolean): string {
-  const icons = list.map(
-    ([name, component]) => `
-/** Nucleo UI outline \`${component}\`. */
-export function ${name}({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  const icons = list.map(([name, component]) => {
+    const glyph = component.includes("Glyph");
+
+    return `
+/** Nucleo UI ${glyph ? "glyph" : "outline"} \`${component}\`. */
+export function ${name}({ size = 16, ${glyph ? "" : "strokeWidth = STROKE, "}...props }: NucleoIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" focusable="false" {...props}>
       ${inner("ui", component)}
     </svg>
   );
 }
-`
-  );
+`;
+  });
 
   const preamble = more
     ? `import type { NucleoIconProps } from "./ui";`

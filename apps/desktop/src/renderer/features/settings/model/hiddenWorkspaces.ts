@@ -1,5 +1,5 @@
 /**
- * Settings → Sessions' hidden workspaces: each hidden Workspace on every Host with what removing
+ * Settings → Sessions' unpinned workspaces: each unpinned Workspace on every Host with what removing
  * it takes (its agent sessions and constellations) or why it can't be removed yet (docs/adr/0086).
  */
 import type { HostView } from "../../../../shared/api.ts";

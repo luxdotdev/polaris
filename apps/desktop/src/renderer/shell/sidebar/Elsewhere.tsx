@@ -9,8 +9,8 @@ import { CompactSessionRow } from "./SessionRow.tsx";
 
 interface ElsewhereProps {
   readonly hostKey: string;
-  /** The Workspace in view (Workspace bar); null lists other machines only (machine bar). */
-  readonly workspaceId: WorkspaceId | null;
+  /** The Workspace in view. */
+  readonly workspaceId: WorkspaceId;
   /** Dismissed from Needs You on this Mac: they no longer need you here, so they aren't listed. */
   readonly dismissed: ReadonlySet<string>;
 }
@@ -21,7 +21,7 @@ interface Waiting {
   readonly where: string;
 }
 
-/** Sessions that need you outside what the sidebar shows: the Workspace, or the machine. */
+/** Sessions that need you outside the Workspace the sidebar shows. */
 export const Elsewhere = ({ hostKey, workspaceId, dismissed }: ElsewhereProps) => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
@@ -32,7 +32,7 @@ export const Elsewhere = ({ hostKey, workspaceId, dismissed }: ElsewhereProps) =
     for (const host of hosts) {
       const model = models[host.key];
 
-      if (model === undefined || (workspaceId === null && host.key === hostKey)) continue;
+      if (model === undefined) continue;
 
       for (const entry of model.sessions.values()) {
         const here = host.key === hostKey && entry.session.workspaceId === workspaceId;
@@ -58,9 +58,7 @@ export const Elsewhere = ({ hostKey, workspaceId, dismissed }: ElsewhereProps) =
 
   return (
     <div className="flex flex-col px-2 pt-4">
-      <SectionHeader>
-        {workspaceId === null ? "Needs you on other hosts" : "Needs you elsewhere"}
-      </SectionHeader>
+      <SectionHeader>Needs you elsewhere</SectionHeader>
       {waiting.map((w) => (
         <CompactSessionRow
           key={`${w.hostKey}/${w.entry.session.id}`}

@@ -427,6 +427,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.terminal-handoff",
   "session.terminal-command",
   "workspace.setup",
+  "workspace.order",
   "session.live-items",
   "session.subagents",
   "session.polaris-subagents",

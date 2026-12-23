@@ -35,6 +35,8 @@ import {
   type TurnId,
   Workspace,
   type WorkspaceId,
+  moveWorkspace,
+  withWorkspace,
   WorktreeId,
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Result } from "effect";
@@ -271,20 +273,27 @@ const setWorkspaceHidden = (d: Deciding, command: CommandOf<"SetWorkspaceHidden"
 
   if (workspace.hidden === command.hidden) return d.ok();
 
-  const updated = new Workspace({
-    id: workspace.id,
-    path: workspace.path,
-    name: workspace.name,
-    isGitRepo: workspace.isGitRepo,
-    worktreeRoot: workspace.worktreeRoot,
-    sessionGrant: workspace.sessionGrant,
-    hidden: command.hidden,
-    worktreeSetup: workspace.worktreeSetup,
-    registeredAt: workspace.registeredAt,
-    missing: workspace.missing,
-  });
+  return d.ok(
+    DomainEvent.cases.WorkspaceUpdated.make({
+      workspace: withWorkspace(workspace, { hidden: command.hidden }),
+    })
+  );
+};
 
-  return d.ok(DomainEvent.cases.WorkspaceUpdated.make({ workspace: updated }));
+const placeWorkspace = (d: Deciding, command: CommandOf<"MoveWorkspace">): Decision => {
+  const { workspaces } = d.model;
+  const workspace = workspaces.get(command.workspaceId);
+
+  if (workspace === undefined) return d.notFound("workspace", command.workspaceId);
+
+  if (command.before !== null && !workspaces.has(command.before))
+    return d.notFound("workspace", command.before);
+
+  return d.ok(
+    ...moveWorkspace(workspaces.values(), workspace, command.before).map((moved) =>
+      DomainEvent.cases.WorkspaceUpdated.make({ workspace: moved })
+    )
+  );
 };
 
 const removeWorkspace = (d: Deciding, command: CommandOf<"RemoveWorkspace">): Decision => {
@@ -743,22 +752,12 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
 
       return d.ok(
         DomainEvent.cases.WorkspaceUpdated.make({
-          workspace: new Workspace({
-            id: workspace.id,
-            path: workspace.path,
-            name: workspace.name,
-            isGitRepo: workspace.isGitRepo,
-            worktreeRoot: workspace.worktreeRoot,
-            sessionGrant: workspace.sessionGrant,
-            hidden: workspace.hidden,
-            registeredAt: workspace.registeredAt,
-            missing: workspace.missing,
-            worktreeSetup: c.setup,
-          }),
+          workspace: withWorkspace(workspace, { worktreeSetup: c.setup }),
         })
       );
     },
     SetWorkspaceHidden: (c) => setWorkspaceHidden(d, c),
+    MoveWorkspace: (c) => placeWorkspace(d, c),
     RemoveWorkspace: (c) => removeWorkspace(d, c),
     StartSession: (c) => startSession(d, c),
     SendTurn: (c) => sendTurn(d, c),

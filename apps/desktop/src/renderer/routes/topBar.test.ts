@@ -17,26 +17,9 @@ import {
   shownState,
   shownWorkspaces,
   summarize,
-  topBarMode,
 } from "./topBar.ts";
 
-describe("top bar mode (ENG-177)", () => {
-  test("Workspace chips up to 10, the machine bar from 11", () => {
-    expect(topBarMode({ workspaces: 10, hosts: 3, previous: "workspaces" })).toBe("workspaces");
-    expect(topBarMode({ workspaces: 11, hosts: 3, previous: "workspaces" })).toBe("machines");
-  });
-
-  test("hysteresis: the machine bar stays until 9, so it never flips at 10/11", () => {
-    expect(topBarMode({ workspaces: 10, hosts: 3, previous: "machines" })).toBe("machines");
-    expect(topBarMode({ workspaces: 9, hosts: 3, previous: "machines" })).toBe("workspaces");
-  });
-
-  test("a single machine in machine mode hides the bar; with few Workspaces it keeps its chips", () => {
-    expect(topBarMode({ workspaces: 12, hosts: 1, previous: "workspaces" })).toBe("hidden");
-    expect(topBarMode({ workspaces: 10, hosts: 1, previous: "hidden" })).toBe("hidden");
-    expect(topBarMode({ workspaces: 3, hosts: 1, previous: "hidden" })).toBe("workspaces");
-  });
-
+describe("⌃N labels (ENG-177)", () => {
   test("⌃1…⌃9 then ⌃0 for the tenth, nothing after", () => {
     expect([0, 8, 9, 10].map((i) => shortcutLabel(i, "mac"))).toEqual([
       "⌃1",
@@ -63,6 +46,17 @@ describe("bar contents", () => {
       "studio/s1",
       "local/a",
     ]);
+  });
+
+  test("Hosts follow this Mac's order; ones it doesn't name yet come after", () => {
+    const hosts = ["local", "studio", "devbox"].map((key) => hostView(key));
+
+    const order = (named: ReadonlyArray<string>) =>
+      barHosts({ hosts, models: {}, order: named }).map((h) => h.host.key);
+
+    expect(order([])).toEqual(["studio", "devbox", "local"]);
+    expect(order(["local", "studio"])).toEqual(["local", "studio", "devbox"]);
+    expect(order(["gone", "devbox"])).toEqual(["devbox", "studio", "local"]);
   });
 
   test("a chip shows its loudest session: needs you over failed over working", () => {
@@ -192,7 +186,7 @@ describe("collapsed Hosts (ENG-733)", () => {
   });
 });
 
-describe("hidden Workspaces", () => {
+describe("unpinned Workspaces", () => {
   const hosts = [hostView("local")];
 
   const models = {
@@ -207,12 +201,16 @@ describe("hidden Workspaces", () => {
   const listed = (bar: ReturnType<typeof barHosts>) =>
     bar.flatMap((h) => h.workspaces).map((w) => `${w.workspace.name}${w.hidden ? "*" : ""}`);
 
-  test("a hidden one is listed after the shown ones only while it is open or needs you", () => {
-    expect(listed(barHosts({ hosts, models }))).toEqual(["a", "b", "asks*"]);
+  test("an unpinned one is listed in its own place, only while it is open or needs you", () => {
+    expect(listed(barHosts({ hosts, models }))).toEqual(["a", "asks*", "b"]);
 
     const open = { hostKey: "local", workspaceId: WorkspaceId.make("quiet") };
 
-    expect(listed(barHosts({ hosts, models, open }))).toEqual(["a", "b", "quiet*", "asks*"]);
+    expect(listed(barHosts({ hosts, models, open }))).toEqual(["a", "quiet*", "asks*", "b"]);
+  });
+
+  test("the All list has every one", () => {
+    expect(listed(barHosts({ hosts, models, all: true }))).toEqual(["a", "quiet*", "asks*", "b"]);
   });
 
   test("a needs-you session dismissed on this Mac doesn't bring its hidden Workspace back", () => {
@@ -221,13 +219,13 @@ describe("hidden Workspaces", () => {
     expect(listed(barHosts({ hosts, models, quiet }))).toEqual(["a", "b"]);
   });
 
-  test("hidden chips take no ⌃N and don't count towards the machine bar", () => {
+  test("unpinned chips take no ⌃N", () => {
     const bar = barHosts({ hosts, models });
 
     expect(barWorkspaces(bar).map((w) => w.workspace.name)).toEqual(["a", "b"]);
   });
 
-  test("the Host still counts what needs you in its hidden Workspaces", () => {
+  test("the Host still counts what needs you in its unpinned Workspaces", () => {
     expect(barHosts({ hosts, models })[0]?.summary.needsYou).toBe(1);
   });
 

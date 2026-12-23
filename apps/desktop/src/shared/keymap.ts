@@ -126,8 +126,6 @@ export type ContextValue =
   | "language"
   | "file"
   | "workspace"
-  /** Where Workspaces are listed: "top bar", or "sidebar" with the machine bar. */
-  | "workspaceList"
   | "session"
   | "trustSubject"
   | "typescriptChoice"
@@ -717,7 +715,7 @@ export const keymapFor = (platform: KeyPlatform): ReadonlyArray<KeyBinding> =>
 
 export { FIELD_CHORDS, TERMINAL_TOGGLE } from "./keymapFields.ts";
 
-/** ⌃1…⌃0 and ⌥1…⌥0 pick Workspace chips or machines; they are data-driven, so outside KEYMAP. */
+/** ⌃1…⌃0 and ⌥1…⌥0 pick pinned Workspace chips; they are data-driven, so outside KEYMAP. */
 export const SHORTCUT_DIGIT_MODIFIERS: ReadonlyArray<string> = ["Ctrl", "Alt"];
 
 /** On Windows and Linux only Ctrl+1…0, as browser tabs: Alt+1–3 are the views there. */

@@ -27,14 +27,7 @@ import { type BackForward, createPages, editPlaces, type Page } from "./history.
 import { reviewRoute } from "./review.ts";
 import { NO_OVERLAY, Overlay, Stage, stageOf, viewedOf } from "./stage.ts";
 import { timeSwitch } from "./switchTimer.ts";
-import {
-  barHosts,
-  barWorkspaces,
-  type BarHost,
-  isRegistered,
-  keyedWorkspaces,
-  topBarMode,
-} from "./topBar.ts";
+import { barHosts, type BarHost, isRegistered, keyedWorkspaces } from "./topBar.ts";
 
 export type NavStore = StoreApi<NavState>;
 
@@ -49,10 +42,10 @@ const Persisted = Schema.Struct({
   workspaceId: Schema.NullOr(Schema.String),
   sessionId: Schema.NullOr(Schema.String),
   sidebar: Schema.Literals(["sessions", "needs-you"]),
-  topBar: Schema.Literals(["workspaces", "machines", "hidden"]),
   lastSession: Schema.Record(Schema.String, Schema.String),
   folded: Schema.Record(Schema.String, Schema.Boolean),
   collapsedHosts: Schema.optionalKey(Schema.Array(Schema.String)),
+  hostOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   recent: Schema.optionalKey(Schema.Array(Schema.String)),
   sessionSort: Schema.optionalKey(Schema.Literals(["active", "newest"])),
 });
@@ -84,10 +77,10 @@ const persistable = (nav: NavState) => ({
   workspaceId: nav.workspaceId,
   sessionId: nav.sessionId,
   sidebar: nav.sidebar,
-  topBar: nav.topBar,
   lastSession: nav.lastSession,
   folded: nav.folded,
   collapsedHosts: nav.collapsedHosts,
+  hostOrder: nav.hostOrder,
   recent: nav.recent,
   sessionSort: nav.sessionSort,
 });
@@ -108,7 +101,7 @@ export interface ShellActions {
   /** `inputAt` is the input event's timeStamp, to time the switch. */
   readonly selectWorkspace: (target: WorkspaceTarget, inputAt?: number) => void;
   readonly selectHost: (hostKey: string, inputAt?: number) => void;
-  /** ⌃1…⌃0: a Workspace chip in the Workspace bar, a machine in the machine bar. */
+  /** ⌃1…⌃0: one of the first ten pinned chips. */
   readonly selectShortcut: (index: number, inputAt?: number) => void;
   readonly showSidebar: (view: SidebarView) => void;
   readonly openJump: () => void;
@@ -133,6 +126,8 @@ export interface ShellActions {
   readonly toggleFolded: (key: string, open: boolean) => void;
   /** Collapses a Host's Workspace chips in the top bar, or expands them again. */
   readonly toggleHostCollapsed: (hostKey: string) => void;
+  /** Keeps `order` (every Host's key) as the Hosts' order on this Mac. */
+  readonly orderHosts: (order: ReadonlyArray<string>) => void;
   readonly setSessionSort: (sort: SessionSort) => void;
   /** Settings over the three zones (⌘,); the last section when none is given. */
   readonly openSettings: (
@@ -157,12 +152,19 @@ export interface Navigation {
   readonly dispose: () => void;
 }
 
-const barOf = (app: AppState, collapsed: ReadonlyArray<string> = []): ReadonlyArray<BarHost> =>
-  barHosts({ hosts: app.hosts, models: app.hostModels, collapsed });
+const barOf = (
+  app: AppState,
+  { collapsedHosts, hostOrder }: Pick<NavState, "collapsedHosts" | "hostOrder">
+): ReadonlyArray<BarHost> =>
+  barHosts({
+    hosts: app.hosts,
+    models: app.hostModels,
+    collapsed: collapsedHosts,
+    order: hostOrder,
+  });
 
 const sameSelection = (a: Selection, b: Selection) =>
   a.mode === b.mode &&
-  a.topBar === b.topBar &&
   a.hostKey === b.hostKey &&
   a.workspaceId === b.workspaceId &&
   a.sessionId === b.sessionId &&
@@ -232,7 +234,7 @@ export const createNavigation = ({
       return cache.selection;
     }
 
-    const selection = resolveSelection({ nav, bar: barOf(state), models: state.hostModels });
+    const selection = resolveSelection({ nav, bar: barOf(state, nav), models: state.hostModels });
 
     const unchanged = cache !== null && sameSelection(cache.selection, selection);
 
@@ -401,21 +403,10 @@ export const createNavigation = ({
     selectWorkspace,
     selectHost,
     selectShortcut: (index, inputAt) => {
-      const bar = barOf(app.getState(), store.getState().collapsedHosts);
+      const target = keyedWorkspaces(barOf(app.getState(), store.getState()))[index];
 
-      if (store.getState().topBar === "workspaces") {
-        const target = keyedWorkspaces(bar)[index];
-
-        if (target !== undefined) {
-          selectWorkspace({ hostKey: target.hostKey, workspaceId: target.workspace.id }, inputAt);
-        }
-
-        return;
-      }
-
-      const host = bar[index];
-
-      if (host !== undefined) selectHost(host.host.key, inputAt);
+      if (target !== undefined)
+        selectWorkspace({ hostKey: target.hostKey, workspaceId: target.workspace.id }, inputAt);
     },
     showSidebar: (sidebar) => set({ sidebar }),
     // One shell overlay at a time: opening one replaces the other.
@@ -451,6 +442,7 @@ export const createNavigation = ({
           : [...collapsed, hostKey],
       });
     },
+    orderHosts: (hostOrder) => set({ hostOrder }),
     setSessionSort: (sessionSort) => set({ sessionSort }),
     openSettings: (section, options) => {
       lastSection = section ?? lastSection;
@@ -466,23 +458,8 @@ export const createNavigation = ({
     canGoForward: () => backForward()?.canGoForward() ?? false,
   };
 
-  // The bar's mode follows the Workspace count, with hysteresis (topBar.ts).
-  const updateTopBar = (state: AppState) => {
-    const bar = barOf(state);
-    const previous = store.getState().topBar;
-
-    const next = topBarMode({
-      workspaces: barWorkspaces(bar).length,
-      hosts: bar.length,
-      previous,
-    });
-
-    if (next !== previous && state.hosts.length > 0) set({ topBar: next });
-  };
-
   const offApp = app.subscribe((state, prev) => {
     if (state.hosts !== prev.hosts || state.hostModels !== prev.hostModels) {
-      updateTopBar(state);
       // A session chosen before it arrived is shown once it does.
       pages.record();
     }

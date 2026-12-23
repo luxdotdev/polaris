@@ -1,5 +1,5 @@
 /**
- * The Hosts popover from the machine bar (DESIGN.md, Menus and popovers; Paper X-F 05): an
+ * The Hosts popover from the top bar (DESIGN.md, Menus and popovers; Paper X-F 05): an
  * instrument card whose picture is every Host joined to this machine by its route, each
  * with its Connection State, and a footer counting the connected ones.
  */
@@ -225,7 +225,7 @@ const HostsPicture = ({ hosts }: { readonly hosts: ReadonlyArray<HostView> }) =>
   );
 };
 
-/** The machine bar's Hosts control and its card. */
+/** The top bar's Hosts control and its card. */
 export const HostsButton = () => {
   const hosts = useApp((s) => s.hosts);
   const { openSettings } = useShellActions();
@@ -237,7 +237,7 @@ export const HostsButton = () => {
         <button
           type="button"
           data-testid="hosts-trigger"
-          className="hover:bg-fill-hover data-[state=open]:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center rounded-full px-3"
+          className="hover:bg-fill-hover data-[state=open]:bg-fill-hover flex h-[30px] shrink-0 cursor-default items-center rounded-full px-3"
         >
           <span className="text-label font-regular text-text-subtle">Hosts</span>
         </button>

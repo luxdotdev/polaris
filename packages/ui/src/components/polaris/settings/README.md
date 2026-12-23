@@ -91,7 +91,7 @@ While it asks, the row takes a faint `failed` tint, the caption becomes the cons
 
 ## Empty states
 
-**`SettingsEmpty`** is one caption line in a well, used in place of an empty list: `<SettingsEmpty>No hidden workspaces</SettingsEmpty>`.
+**`SettingsEmpty`** is one caption line in a well, used in place of an empty list: `<SettingsEmpty>No unpinned workspaces</SettingsEmpty>`.
 
 **`SettingsEmptyTile`** takes `icon`, `title`, `caption` and `action`. It draws a 40px Starlight tile, one sentence and a caption, with one action.
 

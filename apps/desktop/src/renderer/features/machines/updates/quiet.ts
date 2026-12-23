@@ -1,4 +1,4 @@
-/** Quiet Upgrade notes: one hour in the machine bar, one day in Hosts. */
+/** Quiet Upgrade notes: one hour in the All list, one day in Hosts. */
 import { DAEMON_STOP_UPGRADE, type DaemonStop } from "@polaris/protocol";
 import type { DaemonUpdateResult } from "../../../../shared/daemonUpdates.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
@@ -56,7 +56,7 @@ const stopAt = (stop: DaemonStop) => Date.parse(stop.at);
 
 const upgraded = (stop: DaemonStop) => stop.reason === DAEMON_STOP_UPGRADE;
 
-/** "Upgraded to 0.2.1" or "Daemon restarted" in the machine bar, until the Host opens. */
+/** "Upgraded to 0.2.1" or "Daemon restarted" in the All list, until the Host opens. */
 export const stopCaption = (
   stopped: StoppedDaemon | null,
   seenAt: string | undefined,

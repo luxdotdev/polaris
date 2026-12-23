@@ -2,7 +2,7 @@
  * Whether each registered Workspace's directory is still there (ENG-1152, ENG-1301).
  * Background work skips missing Workspaces; Clients see changes as `WorkspaceUpdated`.
  */
-import { DomainEvent, Workspace, type WorkspaceId } from "@polaris/protocol";
+import { DomainEvent, withWorkspace, type Workspace, type WorkspaceId } from "@polaris/protocol";
 import { stat } from "node:fs/promises";
 import { Effect } from "effect";
 import { isWithin } from "../files/fs.ts";
@@ -48,18 +48,7 @@ export const refreshWorkspacePresence = (
 
               return [
                 DomainEvent.cases.WorkspaceUpdated.make({
-                  workspace: new Workspace({
-                    id: current.id,
-                    path: current.path,
-                    name: current.name,
-                    isGitRepo: current.isGitRepo,
-                    worktreeRoot: current.worktreeRoot,
-                    hidden: current.hidden,
-                    worktreeSetup: current.worktreeSetup,
-                    sessionGrant: current.sessionGrant,
-                    registeredAt: current.registeredAt,
-                    missing,
-                  }),
+                  workspace: withWorkspace(current, { missing }),
                 }),
               ];
             })

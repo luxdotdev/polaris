@@ -207,8 +207,8 @@ export function SettingsKitSection() {
           </SettingsGrid>
           <Controls />
           <SettingsGrid>
-            <SettingsCard title="Hidden workspaces">
-              <SettingsEmpty>No hidden workspaces</SettingsEmpty>
+            <SettingsCard title="Unpinned workspaces">
+              <SettingsEmpty>No unpinned workspaces</SettingsEmpty>
             </SettingsCard>
             <SettingsCard title="Linked devices">
               <SettingsEmptyTile

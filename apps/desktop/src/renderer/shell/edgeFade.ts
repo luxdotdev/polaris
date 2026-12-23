@@ -1,5 +1,5 @@
 /**
- * The still edge fade on a scrolling strip with no scrollbar (the Workspace and machine bars, the
+ * The still edge fade on a scrolling strip with no scrollbar (the top bar, the
  * Editor's tabs): `data-fade` names the edges with content past them, and `EDGE_FADE` masks them.
  */
 import { type RefObject, useLayoutEffect } from "react";

@@ -48,6 +48,7 @@ export const USER_COMMANDS = {
   RegisterWorkspace: "user",
   SetWorktreeSetup: "user",
   SetWorkspaceHidden: "user",
+  MoveWorkspace: "user",
   RemoveWorkspace: "user",
   StartSession: "user",
   SendTurn: "user",

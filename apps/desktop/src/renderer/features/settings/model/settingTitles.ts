@@ -23,7 +23,7 @@ export const SETTING_TITLES: Titles = {
     "Minimum context",
     "Archive dormant sessions",
     "Delete merged branches",
-    "Hidden workspaces",
+    "Unpinned workspaces",
     "Worker worktree setup",
     "Working verbs",
   ],

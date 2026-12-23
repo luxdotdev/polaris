@@ -15,7 +15,7 @@ export interface ChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly selected?: boolean;
   /** A workspace on a Reconnecting Host shows its last known state, dimmed. */
   readonly dimmed?: boolean;
-  /** "workspace" is the machine-bar chip; "source" and "add" are the session's Sources. */
+  /** "workspace" is the top bar's chip; "source" and "add" are the session's Sources. */
   readonly variant?: "workspace" | "source" | "add";
   readonly asChild?: boolean;
 }
@@ -26,7 +26,7 @@ function labelTone(selected: boolean, needsYou: number): string {
   return needsYou > 0 ? "text-text-default" : "text-text-subtle";
 }
 
-/** A compact, clickable token: workspace chips in the machine bar, source chips in a session. */
+/** A compact, clickable token: workspace chips in the top bar, source chips in a session. */
 export function Chip({
   leading,
   needsYou = 0,

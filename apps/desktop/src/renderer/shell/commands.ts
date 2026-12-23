@@ -23,12 +23,11 @@ import type { Navigation } from "../routes/navigation.ts";
 import { type Selection, type SessionSort, sessionOrder } from "../routes/selection.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { byTier, tierOf } from "../features/sessions/model/tiers.ts";
-import { activeSessions, shownWorkspaces } from "../routes/topBar.ts";
+import { activeSessions } from "../routes/topBar.ts";
 import type { SessionEntry } from "../store/hostModel.ts";
 import { setAppearance, setSessionPrefs, settingsStore } from "../features/settings/index.ts";
 import { type AppState, type Connection, sessionKey } from "../store/store.ts";
 import { approvalInView } from "./approvalInView.ts";
-import { workspaceList } from "./visibility.ts";
 import { openFeedback } from "../feedback/index.ts";
 
 const ordered = (entries: ReadonlyArray<SessionEntry>, sort: SessionSort) =>
@@ -44,13 +43,9 @@ export const sidebarSessions = (
 
   if (model === undefined) return [];
 
-  if (selection.topBar === "workspaces") {
-    return selection.workspaceId === null
-      ? []
-      : ordered([...activeSessions(model, selection.workspaceId)].sort(sessionOrder), sort);
-  }
-
-  return shownWorkspaces(model).flatMap((w) => [...activeSessions(model, w.id)].sort(sessionOrder));
+  return selection.workspaceId === null
+    ? []
+    : ordered([...activeSessions(model, selection.workspaceId)].sort(sessionOrder), sort);
 };
 
 /** The session `step` rows away from the selected one, wrapping around. */
@@ -72,7 +67,7 @@ export const shellContext =
   ({ connection, navigation }: Omit<ShellCommandsInput, "dark">) =>
   (): ContextPart => {
     const selection = navigation.current();
-    const { hostKey, workspaceId, sessionId, topBar } = selection;
+    const { hostKey, workspaceId, sessionId } = selection;
     const stage = stageOf(selection);
     // A mode's commands follow its view on stage, so Settings over Edit turns them off.
     const mode = Stage.$is("View")(stage) ? stage.mode : null;
@@ -80,7 +75,7 @@ export const shellContext =
     const workspace = workspaceId === null ? undefined : model?.workspaces.get(workspaceId)?.name;
     const session = sessionId === null ? undefined : model?.sessions.get(sessionId)?.session;
 
-    const values: Partial<Record<ContextValue, string>> = { workspaceList: workspaceList(topBar) };
+    const values: Partial<Record<ContextValue, string>> = {};
 
     if (workspace !== undefined) values.workspace = workspace;
 
