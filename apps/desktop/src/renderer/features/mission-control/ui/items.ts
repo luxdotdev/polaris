@@ -42,8 +42,8 @@ export const SCHEDULE_PLACE = "schedule";
 /** A paused Schedule's alias and its meta lane's word. */
 export const PAUSED_ALIAS = "paused";
 
-/** A hidden Workspace's alias and its meta lane's word (DESIGN.md, Workspaces: hidden). */
-export const HIDDEN_ALIAS = "hidden";
+/** An unpinned Workspace's alias and its meta lane's words (docs/adr/0152). */
+export const UNPINNED_ALIAS = "not pinned";
 
 /** A pending request says which it is: a question, a Secret Request, or an approval. */
 const requestReason = (entry: SessionEntry): NeedsYouReason | null => {
@@ -97,14 +97,18 @@ const sessionItem = (host: HostView, model: HostModel, entry: SessionEntry): Ses
   };
 };
 
-/** A hidden Workspace is found by "hidden" too, and says so in its detail lane. */
+/** An unpinned Workspace is found by "unpinned" and "hidden" too, and says so in its detail lane. */
 const workspaceItems = (host: HostView, model: HostModel): ReadonlyArray<PlaceItem> =>
   [...model.workspaces.values()].map((workspace) => ({
     kind: "place",
     id: recentKey("workspace", host.key, workspace.id),
     placeId: `${WORKSPACE_PLACE}:${workspace.id}`,
     title: workspace.name,
-    aliases: workspace.hidden ? [host.label, "workspace", HIDDEN_ALIAS] : [host.label, "workspace"],
+    aliases: [
+      host.label,
+      "workspace",
+      ...(workspace.hidden ? [UNPINNED_ALIAS, "unpinned", "hidden"] : []),
+    ],
     hostKey: host.key,
   }));
 

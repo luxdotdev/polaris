@@ -58,7 +58,7 @@ const VIEWS: ReadonlyArray<View> = [
   {
     group: "orchestrator",
     name: "machines",
-    hash: "#preview/worst-machines",
+    hash: "#preview/worst-many",
     ready: "[data-testid=session-panel], main",
   },
   {

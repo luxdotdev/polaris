@@ -19,7 +19,7 @@ import { useMemo } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { barHosts } from "../../../routes/topBar.ts";
 import { plural } from "../../../shell/copy.ts";
-import { useApp, useShellActions } from "../../../shell/hooks.ts";
+import { useApp, useNav, useShellActions } from "../../../shell/hooks.ts";
 import { stateWords } from "../../../shell/hostCopy.ts";
 import { mayDispatchKind } from "../deviceGrants.ts";
 import { tildePath } from "../model/format.ts";
@@ -38,7 +38,9 @@ const useBar = () => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
 
-  return useMemo(() => barHosts({ hosts, models }), [hosts, models]);
+  const order = useNav((s) => s.hostOrder);
+
+  return useMemo(() => barHosts({ hosts, models, order }), [hosts, models, order]);
 };
 
 export interface WhereMenuProps {

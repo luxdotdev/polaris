@@ -516,3 +516,81 @@ export function SunriseIcon({ size = 16, strokeWidth = STROKE, ...props }: Nucle
     </svg>
   );
 }
+
+/** Nucleo UI outline `PinTackOutline18`. */
+export function PinIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <line
+        x1="9"
+        y1="16.25"
+        x2="9"
+        y2="12.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <path
+        d="M14.25,12.25c-.089-.699-.318-1.76-.969-2.875-.335-.574-.703-1.028-1.031-1.375V3.75c0-1.105-.895-2-2-2h-2.5c-1.105,0-2,.895-2,2v4.25c-.329,.347-.697,.801-1.031,1.375-.65,1.115-.88,2.176-.969,2.875H14.25Z"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></path>
+    </svg>
+  );
+}
+
+/** Nucleo UI glyph `PinTackGlyph18`. */
+export function PinnedIcon({ size = 16, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <path
+        d="M9,17c-.414,0-.75-.336-.75-.75v-4c0-.414,.336-.75,.75-.75s.75,.336,.75,.75v4c0,.414-.336,.75-.75,.75Z"
+        fill="currentColor"
+      ></path>
+      <path
+        d="M13.929,8.997c-.266-.456-.578-.888-.929-1.288V3.75c0-1.517-1.233-2.75-2.75-2.75h-2.5c-1.517,0-2.75,1.233-2.75,2.75v3.959c-.352,.4-.663,.832-.929,1.288-.563,.965-.921,2.027-1.065,3.158-.027,.214,.039,.429,.181,.59,.143,.162,.348,.254,.563,.254H14.25c.215,0,.42-.093,.563-.254,.142-.162,.208-.376,.181-.59-.144-1.131-.502-2.193-1.065-3.158Z"
+        fill="currentColor"
+      ></path>
+    </svg>
+  );
+}
+
+/** Nucleo UI glyph `GripDotsVerticalGlyph18`. */
+export function GripIcon({ size = 16, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <circle cx="6.75" cy="9" r="1.25" fill="currentColor"></circle>
+      <circle cx="6.75" cy="3.75" r="1.25" fill="currentColor"></circle>
+      <circle cx="6.75" cy="14.25" r="1.25" fill="currentColor"></circle>
+      <circle cx="11.25" cy="9" r="1.25" fill="currentColor"></circle>
+      <circle cx="11.25" cy="3.75" r="1.25" fill="currentColor"></circle>
+      <circle cx="11.25" cy="14.25" r="1.25" fill="currentColor"></circle>
+    </svg>
+  );
+}

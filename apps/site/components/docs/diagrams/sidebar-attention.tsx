@@ -2,7 +2,6 @@
 
 import {
   Button,
-  DisclosureChevron,
   type Harness,
   Kbd,
   NeedsYouCard,
@@ -31,51 +30,41 @@ type Session = {
 /** The session that asks for approval. */
 const ASKER = "queue";
 
-const WORKSPACES: readonly { readonly name: string; readonly sessions: readonly Session[] }[] = [
+const SESSIONS: readonly Session[] = [
   {
-    name: "api",
-    sessions: [
-      {
-        id: "billing",
-        title: "Migrate billing tables",
-        harness: "claude",
-        state: "working",
-        minutes: 4,
-      },
-      {
-        id: ASKER,
-        title: "Bump the queue client",
-        harness: "codex",
-        state: "working",
-        minutes: 25,
-      },
-      {
-        id: "notes",
-        title: "Draft the release notes",
-        harness: "claude",
-        state: "idle",
-        minutes: 130,
-      },
-    ],
+    id: "billing",
+    title: "Migrate billing tables",
+    harness: "claude",
+    state: "working",
+    minutes: 4,
   },
   {
-    name: "web",
-    sessions: [
-      {
-        id: "login",
-        title: "Fix the flaky login",
-        harness: "claude",
-        state: "working",
-        minutes: 11,
-      },
-      {
-        id: "copy",
-        title: "Tidy the settings copy",
-        harness: "codex",
-        state: "dormant",
-        minutes: 1500,
-      },
-    ],
+    id: ASKER,
+    title: "Bump the queue client",
+    harness: "codex",
+    state: "working",
+    minutes: 25,
+  },
+  {
+    id: "notes",
+    title: "Draft the release notes",
+    harness: "claude",
+    state: "idle",
+    minutes: 130,
+  },
+  {
+    id: "login",
+    title: "Fix the flaky login",
+    harness: "claude",
+    state: "working",
+    minutes: 11,
+  },
+  {
+    id: "copy",
+    title: "Tidy the settings copy",
+    harness: "codex",
+    state: "dormant",
+    minutes: 1500,
   },
 ];
 
@@ -85,7 +74,7 @@ const age = (minutes: number) => {
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 };
 
-/** The sidebar's order in a workspace group: needs you first, then newest first. */
+/** The sidebar's order: needs you first, then newest first. */
 const ordered = (sessions: readonly Session[]) =>
   [...sessions].sort(
     (a, b) =>
@@ -98,46 +87,33 @@ const withPhase = (session: Session, phase: Phase): Session =>
 const COMMAND = "bun add bullmq@5.34";
 
 const EXPLAIN: Readonly<Record<Phase, string>> = {
-  calm: "Agent sessions on devbox, grouped by workspace. In each group, sessions that need you come first, then the newest. Only the Working glyphs move.",
+  calm: "The agent sessions of the api workspace on devbox. Sessions that need you come first, then the newest. Only the Working glyphs move.",
   asking:
-    "The Codex agent wants to run a command, so its session goes to Needs You. It takes the hand glyph, the only colour in the list, and moves to the top of its group. The Needs you tab counts it. In the app, hover the row to answer from its card.",
+    "The Codex agent wants to run a command, so its session goes to Needs You. It takes the hand glyph, the only colour in the list, and moves to the top. The Needs you tab counts it. In the app, hover the row to answer from its card.",
   approved:
     "You approved, so the agent runs the command. The session goes back to Working and back to its place by age.",
   denied:
     "You denied, so the agent does not run the command and carries on with its turn. The session goes back to Working and back to its place by age.",
 };
 
-function Group({
-  name,
-  sessions,
-}: {
-  readonly name: string;
-  readonly sessions: readonly Session[];
-}) {
+function List({ sessions }: { readonly sessions: readonly Session[] }) {
   return (
-    <div className="flex flex-col pt-2">
-      <div className="h-tree-row text-caption flex items-center gap-1.5 px-2">
-        <DisclosureChevron open className="text-text-subtle" />
-        <span className="text-text-subtle flex-1 truncate font-medium">{name}</span>
-        <span className="text-text-subtle tabular">{sessions.length}</span>
-      </div>
-      <ul className="flex flex-col">
-        {sessions.map((session) => (
-          <li key={session.id} className="transition-transform duration-200">
-            <Row
-              tone={session.state === "needs-you" ? "needs-you" : "default"}
-              leading={
-                <span className="flex size-4 items-center justify-center">
-                  <StateIcon state={session.state} harness={session.harness} size={14} />
-                </span>
-              }
-              title={session.title}
-              meta={age(session.minutes)}
-            />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="flex flex-col pt-2">
+      {sessions.map((session) => (
+        <li key={session.id} className="transition-transform duration-200">
+          <Row
+            tone={session.state === "needs-you" ? "needs-you" : "default"}
+            leading={
+              <span className="flex size-4 items-center justify-center">
+                <StateIcon state={session.state} harness={session.harness} size={14} />
+              </span>
+            }
+            title={session.title}
+            meta={age(session.minutes)}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -169,7 +145,7 @@ function Inbox({ phase, onAnswer }: { readonly phase: Phase; readonly onAnswer: 
   );
 }
 
-/** The machine bar's sidebar on one host; one agent asks for approval, and you answer it. */
+/** The sidebar on one workspace; one agent asks for approval, and you answer it. */
 export function SidebarAttention() {
   const [phase, setPhase] = useState<Phase>("calm");
   const [view, setView] = useState<View>("sessions");
@@ -183,7 +159,7 @@ export function SidebarAttention() {
 
   return (
     <InstrumentFigure
-      label="The sidebar: an agent session that needs you sorts to the top of its workspace"
+      label="The sidebar: an agent session that needs you sorts to the top of the list"
       header={{
         title: "Sidebar",
         state: `devbox · ${waiting === 1 ? "1 needs you" : "nothing waiting"}`,
@@ -194,8 +170,8 @@ export function SidebarAttention() {
             <div className="border-hairline flex flex-col border-b px-2 pt-3 pb-1 @[34rem]:border-r @[34rem]:border-b-0">
               <div className="flex flex-col gap-3 px-2 pb-1">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-heading text-text-strong">devbox</span>
-                  <span className="text-caption text-text-subtle tabular">5 sessions</span>
+                  <span className="text-heading text-text-strong">api</span>
+                  <span className="text-caption text-text-subtle tabular">devbox · ~/code/api</span>
                 </div>
                 <SegmentedControl<View>
                   aria-label="Sidebar view"
@@ -217,13 +193,7 @@ export function SidebarAttention() {
                 />
               </div>
               {view === "sessions" ? (
-                WORKSPACES.map((w) => (
-                  <Group
-                    key={w.name}
-                    name={w.name}
-                    sessions={ordered(w.sessions.map((s) => withPhase(s, phase)))}
-                  />
-                ))
+                <List sessions={ordered(SESSIONS.map((x) => withPhase(x, phase)))} />
               ) : (
                 <>
                   <SectionHeader>Inbox</SectionHeader>
@@ -234,7 +204,7 @@ export function SidebarAttention() {
                 <Kbd>K</Kbd>
                 <span className="text-caption text-text-subtle">Jump</span>
                 <span className="flex-1" />
-                <span className="text-caption text-text-subtle">2 workspaces</span>
+                <span className="text-caption text-text-subtle">5 sessions</span>
               </div>
             </div>
             <div className="flex flex-col gap-3 px-3 py-3.5 @[34rem]:px-4">

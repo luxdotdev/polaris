@@ -3,18 +3,15 @@ import { useState } from "react";
 import {
   Button,
   Chip,
-  Dither,
   HarnessChoice,
   HostStateCard,
   HostStateChip,
   InstallCard,
   Kbd,
-  MachineBar,
   NeedsYouCard,
   PixelFailedIcon,
   PixelFolderIcon,
   PixelForkIcon,
-  PixelKeyIcon,
   PixelServerIcon,
   PixelSparkleIcon,
   PixelTerminalIcon,
@@ -199,45 +196,6 @@ function Inbox() {
   );
 }
 
-function Machines() {
-  const [selected, setSelected] = useState("linux-vm");
-
-  return (
-    <MachineBar
-      className="rounded-row border"
-      selected={selected}
-      onSelect={setSelected}
-      onAdd={() => undefined}
-      machines={[
-        { id: "mbp", name: "MacBook Pro", detail: "3 workspaces", shortcut: "⌃1" },
-        {
-          id: "studio",
-          name: "Mac Studio",
-          detail: "5 workspaces",
-          glyph: <Dither hue="claude" size={12} moving />,
-          needsYou: 1,
-          shortcut: "⌃2",
-        },
-        {
-          id: "linux-vm",
-          name: "Linux VM",
-          detail: "Work · 6 workspaces",
-          glyph: <Dither hue="codex" size={12} moving />,
-          needsYou: 1,
-          shortcut: "⌃3",
-        },
-        {
-          id: "pi",
-          name: "Raspberry Pi 4",
-          detail: "Needs attention",
-          glyph: <PixelKeyIcon size={12} className="text-text-strong" />,
-          shortcut: "⌃4",
-        },
-      ]}
-    />
-  );
-}
-
 function Onboarding() {
   return (
     <Scene className="rounded-card flex flex-col items-center gap-5 px-6 pt-8 pb-10">
@@ -294,7 +252,7 @@ function Onboarding() {
   );
 }
 
-/** The M1 components V0 found missing: host states, harness choice, inbox, machine bar, setup. */
+/** The M1 components V0 found missing: host states, harness choice, inbox, setup. */
 export function CoverageSection() {
   return (
     <>
@@ -306,9 +264,6 @@ export function CoverageSection() {
       </Section>
       <Section title="Needs you inbox and question (1G2-0)">
         <Inbox />
-      </Section>
-      <Section title="Machine bar (MX-0)">
-        <Machines />
       </Section>
       <Section title="First run and install (57Q-1, 5FB-1)">
         <Onboarding />

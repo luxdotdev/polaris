@@ -30,8 +30,9 @@ import {
   type SubagentId,
   type Turn,
   type TurnId,
-  Workspace,
+  type Workspace,
   type WorkspaceId,
+  withWorkspace,
   type Worktree,
   type WorktreeId,
   watchTriggered,
@@ -574,16 +575,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
       workspaces: withMap(
         fold.model.workspaces,
         workspace.id,
-        new Workspace({
-          id: workspace.id,
-          path: workspace.path,
-          name: workspace.name,
-          isGitRepo: workspace.isGitRepo,
-          worktreeRoot: workspace.worktreeRoot,
-          hidden: workspace.hidden,
-          worktreeSetup: workspace.worktreeSetup,
-          registeredAt: workspace.registeredAt,
-          missing: workspace.missing,
+        withWorkspace(workspace, {
           sessionGrant: [...new Set([...workspace.sessionGrant, event.kind])],
         })
       ),

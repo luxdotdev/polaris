@@ -57,7 +57,7 @@ export const questions: readonly Question[] = [
   {
     question: "how are sessions grouped in the left list",
     answers: [
-      "orchestrate#how-the-sidebar-groups-agent-sessions",
+      "orchestrate#which-agent-sessions-the-sidebar-shows",
       "orchestrate#what-the-sidebar-lists",
     ],
   },

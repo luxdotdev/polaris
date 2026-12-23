@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Tile } from "../tile";
 import { SettingsWell } from "./card";
 
-/** An empty list inline in its well: one caption line ("No hidden workspaces"). */
+/** An empty list inline in its well: one caption line ("No unpinned workspaces"). */
 export function SettingsEmpty({ children }: { readonly children: ReactNode }) {
   return (
     <SettingsWell

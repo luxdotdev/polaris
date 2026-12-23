@@ -1,7 +1,7 @@
 /**
- * The break-UI scenes (ENG-499): the shell on worst-case data. `worst` is the Workspace bar at
- * its 10-chip limit with long and non-Latin names, `worst-machines` the machine bar (12+
- * Workspaces, a long Host label), `worst-empty` a Workspace with no sessions and
+ * The break-UI scenes (ENG-499): the shell on worst-case data. `worst` is the top bar with
+ * long and non-Latin names, `worst-many` one that overflows (12+ Workspaces, a long Host
+ * label), `worst-empty` a Workspace with no sessions and
  * `worst-huge` one with 400. The selected Workspace has more active sessions than planets.
  */
 import {
@@ -22,7 +22,7 @@ import type { SessionModel } from "../../../store/sessionModel.ts";
 import { type AppState, initialState, sessionKey } from "../../../store/store.ts";
 import { ago, model, session, workspaceId, worktree } from "./fixtures.ts";
 
-export const WORST_SCENES = ["worst", "worst-machines", "worst-empty", "worst-huge"] as const;
+export const WORST_SCENES = ["worst", "worst-many", "worst-empty", "worst-huge"] as const;
 
 export type WorstScene = (typeof WORST_SCENES)[number];
 
@@ -280,8 +280,8 @@ const snapshot = (
 /** The scene's store, and the session it opens (null opens the Workspace's own page). */
 export const worstState = (scene: WorstScene) => {
   const models = sessionsFor(scene);
-  const machines = scene === "worst-machines";
-  const local = machines ? [...LOCAL_SPACES, ...MORE_SPACES] : LOCAL_SPACES;
+  const many = scene === "worst-many";
+  const local = many ? [...LOCAL_SPACES, ...MORE_SPACES] : LOCAL_SPACES;
 
   const state: AppState = {
     ...initialState,

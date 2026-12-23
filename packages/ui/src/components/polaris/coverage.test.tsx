@@ -5,7 +5,6 @@ import { harnessEntry } from "@polaris/protocol";
 
 import { HarnessChoice } from "./harness-choice";
 import { HostStateCard, HostStateChip } from "./host-state";
-import { MachineBar } from "./machine-bar";
 import { NeedsYouCard, WaitingCard } from "./needs-you";
 import { SetupRow } from "./onboarding";
 import { QuestionCard, startProgress } from "./question-card";
@@ -289,31 +288,6 @@ describe("Needs You", () => {
     fireEvent.click(getByRole("button", { name: "Send" }));
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith([[0], [0, 2]], [null, null]);
-  });
-});
-
-describe("MachineBar", () => {
-  test("marks the selected machine and adds machines", () => {
-    const onSelect = mock((_id: string) => undefined);
-    const onAdd = mock(() => undefined);
-
-    const { getByRole } = render(
-      <MachineBar
-        selected="vm"
-        onSelect={onSelect}
-        onAdd={onAdd}
-        machines={[
-          { id: "mbp", name: "MacBook Pro", detail: "3 workspaces" },
-          { id: "vm", name: "Linux VM", needsYou: 1 },
-        ]}
-      />
-    );
-
-    expect(getByRole("button", { name: /Linux VM/ }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(getByRole("button", { name: /MacBook Pro/ }));
-    expect(onSelect).toHaveBeenCalledWith("mbp");
-    fireEvent.click(getByRole("button", { name: /Add host/ }));
-    expect(onAdd).toHaveBeenCalledTimes(1);
   });
 });
 

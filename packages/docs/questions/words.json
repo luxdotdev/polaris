@@ -196,14 +196,14 @@
       "next edit suggestion vs prompt suggestion"
     ]
   },
-  "hidden-workspace-vs-collapsed-host": {
-    "hash": "5cca6aacf0bbe736",
+  "unpinned-workspace-vs-collapsed-host": {
+    "hash": "0bace634f4ee383d",
     "questions": [
       "make the top bar shorter",
       "hide a project from the top bar",
       "collapse a host's chips",
-      "does hiding a workspace stop its sessions",
-      "hidden workspace disappeared on my other devices"
+      "does unpinning a workspace stop its sessions",
+      "workspace disappeared from the bar on my other mac"
     ]
   },
   "archive-vs-done": {

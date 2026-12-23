@@ -9,9 +9,9 @@ import type { SidebarView } from "../../routes/selection.ts";
 export type SidebarBody = Data.TaggedEnum<{
   /** Needs you: the inbox, whatever is chosen, under the inbox's header. */
   Inbox: Record<never, never>;
-  /** The chosen Workspace's sessions, or the chosen machine's groups. */
+  /** The chosen Workspace's sessions. */
   Sessions: Record<never, never>;
-  /** No Workspace (Workspace bar) or no Host (machine bar) yet. */
+  /** No Workspace yet. */
   Placeholder: Record<never, never>;
 }>;
 
@@ -19,7 +19,7 @@ export const SidebarBody = Data.taggedEnum<SidebarBody>();
 
 export interface SidebarInput {
   readonly sidebar: SidebarView;
-  /** A Workspace (Workspace bar) or a Host (machine bar) is chosen and known. */
+  /** A Workspace is chosen and known. */
   readonly placed: boolean;
 }
 

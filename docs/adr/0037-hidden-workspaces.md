@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0152 (pins, the user's order, no machine bar)
 implements: hiding a Workspace from the top bar (owner ask, 2026-10-13)
 ---
 

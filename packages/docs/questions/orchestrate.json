@@ -32,14 +32,14 @@
       "what does the row animation mean"
     ]
   },
-  "how-the-sidebar-groups-agent-sessions": {
-    "hash": "410fb9a232848ed3",
+  "which-agent-sessions-the-sidebar-shows": {
+    "hash": "c596572d27b9bb50",
     "questions": [
-      "sessions grouped by project",
-      "too many projects sidebar changed to host tabs",
-      "top bar disappeared",
       "why does sidebar show sessions from only one folder",
-      "chips vs tabs in the top bar"
+      "where are the chats from my other projects",
+      "agent in another project is waiting for me",
+      "see sessions of a different repo",
+      "sidebar list is missing some sessions"
     ]
   },
   "sort-the-agent-sessions": {
@@ -75,13 +75,25 @@
     ]
   },
   "switch-workspaces-from-the-top-bar": {
-    "hash": "15d958ffcbacbdf7",
+    "hash": "84ee0547729267a2",
     "questions": [
       "switch between projects quickly",
       "keyboard shortcut to change project",
       "collapse a host's projects in the top bar",
       "numbers on the project chips",
-      "change server from top bar"
+      "too many projects in the top bar",
+      "remove a project from the top bar",
+      "find a project that isn't in the bar"
+    ]
+  },
+  "change-the-order-of-workspaces-and-hosts": {
+    "hash": "7269e63187cf0f53",
+    "questions": [
+      "rearrange my projects",
+      "drag a project chip",
+      "move a server to the front of the bar",
+      "is the project order the same on my other mac",
+      "can't drag a project on an offline machine"
     ]
   },
   "read-the-conversation": {

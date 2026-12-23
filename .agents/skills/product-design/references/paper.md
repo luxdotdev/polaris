@@ -19,10 +19,10 @@ Polaris learned on top of it.
   Sessions" (id `01M7K2P5N23A38T7S9SZEKHA5R`, SS1–SS6).
 - Start new artboards by duplicating the nearest accepted one (artboard 5
   "Orchestrate · Elevated" for anything in the Orchestrator, E1 for the
-  Editor, R1 for Review) or by cloning its title bar, workspace bar or
-  machine bar, and sidebar. Never redraw chrome.
-- Light artboards use the machine bar (artboards 2 and 6); dark use the
-  workspace bar. Keep that pairing until it is decided otherwise.
+  Editor, R1 for Review) or by cloning its title bar, workspace bar (WB1
+  and WB2 of "Polaris — Workspace bar") and sidebar. Never redraw chrome.
+- The machine bar (artboards 2 and 6) is gone (docs/adr/0152): light and
+  dark both use the workspace bar.
 - After duplicating, switch the title-bar mode switch (Orchestrate, Review,
   Edit) to the right mode: move the fill and `text-strong` to the new item.
 - Cloned chrome can carry the owner's real workspace names. Replace them

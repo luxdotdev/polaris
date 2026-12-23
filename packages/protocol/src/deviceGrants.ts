@@ -414,6 +414,7 @@ export const DEVICE_COMMANDS = {
   RegisterWorkspace: "local",
   SetWorktreeSetup: "local",
   SetWorkspaceHidden: "local",
+  MoveWorkspace: "local",
   RemoveWorkspace: "local",
   StartSession: isDeviceStartSession,
   SendTurn: "device",

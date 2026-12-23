@@ -156,6 +156,8 @@ export const Capability = Schema.Literals([
   /** `harness.spinnerVerbs`: Claude Code's `spinnerVerbs` setting on this Host. */
   "harness.spinner-verbs",
   "workspace.setup",
+  /** The `MoveWorkspace` command and `Workspace.position` (ADR 0152). */
+  "workspace.order",
   "session.steer",
   /** `Steer.attachments`, and the steer's `UserMessage.attachments` (ENG-662). */
   "session.steer-attachments",

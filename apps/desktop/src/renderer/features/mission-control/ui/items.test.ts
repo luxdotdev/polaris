@@ -154,7 +154,7 @@ const asking = (
   return { ...model, sessions: new Map([...model.sessions, [id, { ...entry, pendingApprovals }]]) };
 };
 
-describe("rows from Hosts, requests and hidden Workspaces", () => {
+describe("rows from Hosts, requests and unpinned Workspaces", () => {
   const sources = (local: HostModel, extra: Partial<Parameters<typeof missionItems>[0]> = {}) =>
     missionItems({
       hosts: [hostView("local")],
@@ -203,13 +203,13 @@ describe("rows from Hosts, requests and hidden Workspaces", () => {
     expect(items.filter((i) => i.kind === "place").map((i) => i.title)).toEqual(["local", "away"]);
   });
 
-  test('a hidden Workspace is found by "hidden" and says so in its meta lane', () => {
+  test('an unpinned Workspace is found by "hidden" and says so in its meta lane', () => {
     const items = sources(hostModel([{ id: "shown" }, { id: "attic", hidden: true }]));
 
     expect(rankQuery(items, "hidden", new Set()).map((i) => i.title)).toEqual(["attic"]);
     expect(items.filter((i) => i.kind === "place").map((i) => [i.title, rowMeta(i, 0)])).toEqual([
       ["shown", ""],
-      ["attic", "hidden"],
+      ["attic", "not pinned"],
       ["local", ""],
     ]);
   });

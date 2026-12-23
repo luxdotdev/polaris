@@ -27,6 +27,7 @@ const setup = (platform: KeyPlatform = "mac") => {
     openSchedules: noop,
     toggleFolded: noop,
     toggleHostCollapsed: noop,
+    orderHosts: noop,
     setSessionSort: noop,
     openSettings: noop,
     closeSettings: noop,

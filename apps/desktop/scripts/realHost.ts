@@ -224,7 +224,7 @@ const session = async (page: Page, kind: string, text: string) => {
 const workspace = async (page: Page, homeDir: string | null) => {
   if (homeDir === null) throw new Error("no home directory reported");
   await page.keyboard.press("Escape");
-  // The Workspace bar's host label (the machine bar's button from 11 Workspaces).
+  // The top bar's host label.
   await page.locator(`button[data-host="${alias}"]`).first().click();
   await page.waitForTimeout(1500);
   await page.keyboard.press("Meta+O");

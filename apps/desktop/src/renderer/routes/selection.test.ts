@@ -70,16 +70,10 @@ describe("selection", () => {
     expect(resolve({ hostKey: "home", workspaceId: WorkspaceId.make("b") }).sessionId).toBeNull();
     expect(resolve({ pane: "new-session" }).sessionId).toBeNull();
   });
-
-  test("in the machine bar the Host is kept and its first Workspace used", () => {
-    const s = resolve({ topBar: "machines", hostKey: "studio" });
-
-    expect([s.hostKey, s.workspaceId]).toEqual(["studio", "c"]);
-  });
 });
 
 describe("a Host chosen on its own", () => {
-  test("in the Workspace bar, a Host with no Workspace stays selected (its stage), not the first chip", () => {
+  test("a Host with no Workspace stays selected (its stage), not the first chip", () => {
     const withLab = barHosts({
       hosts: [hostView("home"), hostView("studio"), hostView("lab")],
       models,
@@ -106,35 +100,34 @@ describe("the first Host with nothing chosen and no Workspace anywhere", () => {
   });
 });
 
-describe("a hidden Workspace", () => {
+describe("an unpinned Workspace", () => {
   const withHidden = {
     home: hostModel([
-      { id: "a" },
       { id: "h", hidden: true, sessions: [{ id: "h1", state: "needs-you" }] },
+      { id: "a" },
     ]),
   };
 
-  const hidden = (nav: Partial<typeof initialNav>, topBar: typeof initialNav.topBar) =>
+  const hidden = (nav: Partial<typeof initialNav>) =>
     resolveSelection({
-      nav: { ...initialNav, topBar, ...nav },
+      nav: { ...initialNav, ...nav },
       bar: barHosts({ hosts: [hostView("home")], models: withHidden }),
       models: withHidden,
     });
 
   test("is never picked on its own", () => {
-    expect(hidden({}, "workspaces").workspaceId).toEqual(WorkspaceId.make("a"));
-    expect(hidden({ hostKey: "home" }, "machines").workspaceId).toEqual(WorkspaceId.make("a"));
+    expect(hidden({}).workspaceId).toEqual(WorkspaceId.make("a"));
+    expect(hidden({ hostKey: "home" }).workspaceId).toEqual(WorkspaceId.make("a"));
   });
 
-  test("stays open once chosen, in either bar", () => {
+  test("stays open once chosen", () => {
     const nav = { hostKey: "home", workspaceId: WorkspaceId.make("h") };
 
-    expect(hidden(nav, "workspaces").workspaceId).toEqual(WorkspaceId.make("h"));
-    expect(hidden(nav, "machines").workspaceId).toEqual(WorkspaceId.make("h"));
+    expect(hidden(nav).workspaceId).toEqual(WorkspaceId.make("h"));
   });
 
   test("opens with its session when that session is chosen (the inbox, Mission Control)", () => {
-    const s = hidden({ hostKey: "home", sessionId: SessionId.make("h1") }, "workspaces");
+    const s = hidden({ hostKey: "home", sessionId: SessionId.make("h1") });
 
     expect([s.workspaceId, s.sessionId]).toEqual([WorkspaceId.make("h"), SessionId.make("h1")]);
   });

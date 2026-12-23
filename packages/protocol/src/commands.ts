@@ -64,6 +64,8 @@ export const Command = Schema.TaggedUnion({
   },
   SetWorktreeSetup: { workspaceId: WorkspaceId, setup: Schema.NullOr(WorktreeSetup) },
   SetWorkspaceHidden: { workspaceId: WorkspaceId, hidden: Schema.Boolean },
+  /** Puts it right before `before`, or last when null (capability `workspace.order`). */
+  MoveWorkspace: { workspaceId: WorkspaceId, before: Schema.NullOr(WorkspaceId) },
   RemoveWorkspace: { workspaceId: WorkspaceId },
 
   StartSession: {

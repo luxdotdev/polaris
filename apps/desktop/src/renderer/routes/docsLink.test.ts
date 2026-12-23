@@ -148,13 +148,13 @@ test("a failed home registration is visible and leaves navigation alone", async 
   expect(h.navigation.store.getState()).toBe(before);
 });
 
-test("a feed-driven top bar update during home registration still opens the draft", async () => {
+test("Hosts reordered during home registration still open the draft", async () => {
   const h = setup();
-  h.navigation.store.setState({ topBar: "hidden" });
 
   const open = createDocsLinkOpener(
     h.navigation,
     () => {
+      h.navigation.actions.orderHosts([h.hostKey]);
       h.app.setState({ hostModels: { [h.hostKey]: hostModel([{ id: "home" }]) } });
 
       return Promise.resolve({ ok: true, workspaceId: WorkspaceId.make("home") });
@@ -163,7 +163,6 @@ test("a feed-driven top bar update during home registration still opens the draf
   );
 
   await open("install", h.hostKey, () => true);
-  expect(h.navigation.store.getState().topBar).toBe("workspaces");
   expect(h.navigation.current()).toMatchObject({ workspaceId: "home", pane: "new-session" });
 });
 

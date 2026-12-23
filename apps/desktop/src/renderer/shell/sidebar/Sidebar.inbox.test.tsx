@@ -1,7 +1,12 @@
 import "../../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../../app/slots.tsx";
-import { ConstellationQuestion, LEAD_QUESTION_ATTEMPT_ID, OpenQuestion } from "@polaris/protocol";
+import {
+  ConstellationQuestion,
+  LEAD_QUESTION_ATTEMPT_ID,
+  OpenQuestion,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -108,24 +113,20 @@ describe("the Inbox header (LA-H2, NA-H1)", () => {
     expect(page().getByText(`${badge} waiting`)).not.toBeNull();
   });
 
-  test("never offers New session or a Host's state, on either bar, placed or not", () => {
+  test("never offers New session or a Host's state, placed or not", () => {
     forEveryCombination(
       {
-        topBar: ["workspaces", "machines"],
         workspaces: [0, 2],
         state: ["connected", "offline"],
       } as const,
-      ({ topBar, workspaces: count, state }) => {
+      ({ workspaces: count, state }) => {
         const { navigation } = mount({
           hosts: [hostView("local", state)],
           hostModels: { local: hostModel(workspaces("local", count)) },
         });
 
         try {
-          act(() => {
-            navigation.store.setState({ topBar });
-            navigation.actions.showSidebar("needs-you");
-          });
+          act(() => navigation.actions.showSidebar("needs-you"));
 
           expect(page().queryByText("Inbox")).not.toBeNull();
           expect(page().queryByRole("button", { name: /New session/ })).toBeNull();
@@ -149,8 +150,8 @@ describe("the Inbox header (LA-H2, NA-H1)", () => {
     expect(page().queryByTestId("host-state-note")).not.toBeNull();
   });
 
-  test("the machine bar with no Host shows the inbox under Needs you (16-3)", () => {
-    mount({}, { topBar: "machines", sidebar: "needs-you" });
+  test("with no Host it shows the inbox under Needs you (16-3)", () => {
+    mount({}, { sidebar: "needs-you" });
 
     expect(page().queryByText("Inbox")).not.toBeNull();
     expect(page().queryByTestId("needs-you-empty")).not.toBeNull();
@@ -195,8 +196,8 @@ describe("an idle sidebar doesn't wake (LA-M6)", () => {
   test.each([
     ["with no Host", {}, "sessions"],
     ["under Needs you", { hosts: [hostView("local")] }, "needs-you"],
-  ] as const)("the machine bar arms no minute clock %s", (_, state, sidebar) => {
-    const armed = minuteTimers(() => mount(state, { topBar: "machines", sidebar }));
+  ] as const)("no minute clock is armed %s", (_, state, sidebar) => {
+    const armed = minuteTimers(() => mount(state, { sidebar }));
 
     expect(armed).toBe(0);
   });
@@ -204,31 +205,29 @@ describe("an idle sidebar doesn't wake (LA-M6)", () => {
   test("under Sessions on a Host it does arm one, for the rows' ages", () => {
     const state = { hosts: [hostView("local")], hostModels: { local: hostModel([{ id: "w" }]) } };
 
-    const armed = minuteTimers(() =>
-      mount(state, { topBar: "machines", hostKey: "local", sidebar: "sessions" })
-    );
+    const armed = minuteTimers(() => mount(state, { hostKey: "local", sidebar: "sessions" }));
 
     expect(armed).toBeGreaterThan(0);
   });
 });
 
-test("a hidden Workspace whose only ask was dismissed leaves the machine bar's groups, as its chip does (LA-M1)", () => {
+test("Needs you elsewhere leaves out a session dismissed here (LA-M4)", () => {
   const { navigation } = mount(
     {
-      hosts: [hostView("local")],
+      hosts: [hostView("local"), hostView("devbox")],
       hostModels: {
-        local: hostModel([
-          { id: "shown" },
-          { id: "tucked", hidden: true, sessions: [{ id: "s", state: "needs-you" }] },
-        ]),
+        local: hostModel([{ id: "w" }]),
+        devbox: hostModel([{ id: "d", sessions: [{ id: "x", state: "needs-you" }] }]),
       },
     },
-    { topBar: "machines", sidebar: "needs-you", hostKey: "local" }
+    { hostKey: "local", workspaceId: WorkspaceId.make("w"), sidebar: "sessions" }
   );
 
+  expect(page().queryByText("Needs you elsewhere")).not.toBeNull();
+
+  act(() => navigation.actions.showSidebar("needs-you"));
   fireEvent.click(page().getByTestId("dismiss-all"));
   act(() => navigation.actions.showSidebar("sessions"));
 
-  expect(page().queryByText("shown")).not.toBeNull();
-  expect(page().queryByText("tucked")).toBeNull();
+  expect(page().queryByText("Needs you elsewhere")).toBeNull();
 });

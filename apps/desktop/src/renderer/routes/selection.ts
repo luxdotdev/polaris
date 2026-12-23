@@ -14,7 +14,6 @@ import {
   isRegistered,
   LOCAL_HOST,
   needsYou,
-  type TopBarMode,
 } from "./topBar.ts";
 
 export type SidebarView = "sessions" | "needs-you";
@@ -67,15 +66,16 @@ export interface NavState {
   /** Mission Control, the Command Palette (⇧⌘P), shortcut help (⌘/) or ⌘O: one at a time. */
   readonly overlay: Overlay;
   readonly settings: SettingsRoute | null;
-  readonly topBar: TopBarMode;
   /** Sessions and Workspaces opened lately, newest first (`recentKey`), for Mission Control. */
   readonly recent: ReadonlyArray<string>;
   /** The session last open in each Workspace (`workspaceKey`), restored on switching back. */
   readonly lastSession: Readonly<Record<string, SessionId>>;
-  /** Machine-mode Workspace groups the user folded or unfolded (`workspaceKey`). */
+  /** Sidebar groups the user folded or unfolded, by their fold key. */
   readonly folded: Readonly<Record<string, boolean>>;
   /** Hosts whose Workspace chips are collapsed in the top bar (a Host's name toggles it). */
   readonly collapsedHosts: ReadonlyArray<string>;
+  /** The Hosts' order in the top bar on this Mac; empty until the user moves one. */
+  readonly hostOrder: ReadonlyArray<string>;
   readonly sessionSort: SessionSort;
   /** Counts New session requests, so a page already open focuses its prompt again. */
   readonly newSessionAsks: number;
@@ -98,11 +98,11 @@ export const initialNav: NavState = {
   sidebar: "sessions",
   overlay: NO_OVERLAY,
   settings: null,
-  topBar: "workspaces",
   recent: [],
   lastSession: {},
   folded: {},
   collapsedHosts: [],
+  hostOrder: [],
   sessionSort: "active",
   newSessionAsks: 0,
   shared: null,
@@ -125,7 +125,6 @@ export const withRecent = (recent: ReadonlyArray<string>, key: string) =>
 
 export interface Selection {
   readonly mode: Route;
-  readonly topBar: TopBarMode;
   readonly hostKey: string | null;
   readonly workspaceId: WorkspaceId | null;
   readonly sessionId: SessionId | null;
@@ -171,7 +170,7 @@ const pickWorkspace = (input: ResolveInput, hostKey: string | null): WorkspaceId
   const host = bar.find((h) => h.host.key === hostKey);
   const shown = (host?.workspaces ?? []).filter((w) => !w.hidden);
 
-  // A hidden Workspace stays open once chosen (a jump, a session in it); it is never picked.
+  // An unpinned Workspace stays open once chosen (a jump, a session in it); it is never picked.
   if (hostKey === nav.hostKey && isRegistered(models, hostKey, nav.workspaceId))
     return nav.workspaceId;
 
@@ -223,7 +222,7 @@ export const resolveSelection = (raw: ResolveInput): Selection => {
   const input = { ...raw, nav: followSession(raw) };
   const { nav, bar } = input;
 
-  // In the Workspace bar a stale Workspace falls back to the first chip, on any Host; a
+  // A stale Workspace falls back to the first chip, on any Host; a
   // Host chosen on its own (its label: add a Workspace, or what needs attention) is kept.
   const hostOnly = nav.workspaceId === null && bar.some((h) => h.host.key === nav.hostKey);
 
@@ -231,7 +230,7 @@ export const resolveSelection = (raw: ResolveInput): Selection => {
     bar.some((h) => h.host.key === nav.hostKey) &&
     isRegistered(input.models, nav.hostKey, nav.workspaceId);
 
-  const stale = nav.topBar === "workspaces" && !hostOnly && !known;
+  const stale = !hostOnly && !known;
 
   const first = stale ? barWorkspaces(bar)[0] : undefined;
   const hostKey = first?.hostKey ?? pickHost(input);
@@ -246,7 +245,6 @@ export const resolveSelection = (raw: ResolveInput): Selection => {
 
   return {
     mode: nav.mode,
-    topBar: nav.topBar,
     hostKey,
     workspaceId,
     sessionId,

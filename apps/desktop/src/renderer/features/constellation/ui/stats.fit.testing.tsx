@@ -1,4 +1,4 @@
-/** The tab's header under the window's title and machine bars, its Stats popover open (ENG-507). */
+/** The tab's header under the window's title and top bars, its Stats popover open (ENG-507). */
 import "../../../styles.css";
 import { TaskId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";

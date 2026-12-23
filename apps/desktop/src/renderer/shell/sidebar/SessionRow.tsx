@@ -254,7 +254,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   );
 };
 
-/** A compact one-line session row (machine groups, "Needs you elsewhere"). */
+/** A compact one-line session row ("Needs you elsewhere"). */
 export const CompactSessionRow = ({
   hostKey,
   entry: live,
@@ -274,7 +274,7 @@ export const CompactSessionRow = ({
 
   const state = rowState(view);
   const rename = useRenaming();
-  // A Lead outside its group (machine groups, Pinned, Needs you elsewhere) still previews on Space.
+  // A Lead outside its group (Pinned, Needs you elsewhere) still previews on Space.
   const lead = useLeadConstellation(hostKey, entry.session.id) !== null;
   const peek = useSpacePeek();
   const livePeek = useLivePeekRow(hostKey, entry, lead);

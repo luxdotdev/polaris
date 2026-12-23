@@ -10,6 +10,7 @@ import {
   harnessTriggered,
   isAttachedNavigator,
   navigatedLeads,
+  orderWorkspaces,
   turnNotifies,
   watchTriggered,
 } from "@polaris/protocol";
@@ -734,8 +735,6 @@ export const sessionsOf = (model: HostModel, workspaceId: string): ReadonlyArray
     .filter((e) => e.session.workspaceId === workspaceId && e.session.state !== "archived")
     .sort((a, b) => b.session.updatedAt.localeCompare(a.session.updatedAt));
 
-/** Visible Workspaces in registration order. */
+/** Pinned Workspaces, in the user's order. */
 export const visibleWorkspaces = (model: HostModel): ReadonlyArray<Workspace> =>
-  [...model.workspaces.values()]
-    .filter((w) => !w.hidden)
-    .sort((a, b) => a.registeredAt.localeCompare(b.registeredAt));
+  orderWorkspaces([...model.workspaces.values()].filter((w) => !w.hidden));

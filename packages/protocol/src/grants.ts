@@ -24,6 +24,7 @@ export const COMMAND_GRANTS = {
   RegisterWorkspace: "client",
   SetWorktreeSetup: "client",
   SetWorkspaceHidden: "client",
+  MoveWorkspace: "client",
   RemoveWorkspace: "client",
   StartSession: "start",
   SendTurn: "turn",

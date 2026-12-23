@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Screenshots of the shell against Paper's 11U-0 (Workspace bar, dark) and
- * MX-0 (machine bar, light), from real Daemons: four local Daemons on the
+ * MX-0 (an overflowing top bar, light), from real Daemons: four local Daemons on the
  * bench Harness stand in for four machines. Needs a built app.
  *
  *   node scripts/screens.ts <out dir> [--only jump|bars]
@@ -66,7 +66,7 @@ const FEW: ReadonlyArray<SeedWorkspace> = [
   { hostKey: "local", name: "~", sessions: [{ title: "Dotfiles cleanup", state: "idle" }] },
 ];
 
-/** Artboard 2's: 17 Workspaces, so the machine bar takes over. */
+/** Artboard 2's: 17 Workspaces, so the top bar overflows. */
 const MANY: ReadonlyArray<SeedWorkspace> = [
   ...FEW,
   {
@@ -223,17 +223,23 @@ if (only === null || only === "jump") {
   await close(rig);
 }
 
-// MX-0: the machine bar, light, Linux VM selected; then a machine going away.
+// MX-0: the overflowing bar, light, Linux VM selected; then a machine going away.
 if (only === null || only === "bars") {
   const rig = await launch("light");
 
   await rig.page.evaluate(seedSource(MANY));
-  await rig.page.locator('nav[aria-label="Machines"]').waitFor({ timeout: 20_000 });
-  await rig.page.locator('[data-host="vm"]').click();
+  await rig.page
+    .locator('[data-slot="chip"]', { hasText: "tools" })
+    .waitFor({ state: "attached", timeout: 20_000 });
+  await rig.page.getByTestId("all-workspaces-trigger").click();
+  await rig.page
+    .locator('[data-testid="all-workspaces"] button[title]', { hasText: "polaris" })
+    .first()
+    .click();
   await rig.page.getByText("Migrate reports to Postgres 17", { exact: true }).first().click();
-  await shoot(rig.page, "MX-0-machine-bar-light-calm");
+  await shoot(rig.page, "MX-0-overflow-light-calm");
   await rig.page.evaluate(`window.polaris.request("settings.setTheme", { theme: "dark" })`);
-  await shoot(rig.page, "MX-0-machine-bar-dark-calm");
+  await shoot(rig.page, "MX-0-overflow-dark-calm");
   await rig.daemons[3]?.stop();
   await rig.page.locator('[data-host="pi"]').click();
   await rig.page
