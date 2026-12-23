@@ -175,7 +175,7 @@ const State = ({ name, phase }: { readonly name: string; readonly phase: Phase }
     <SettingsCard title="Remote access" aside="Each route off until you turn it on">
       <SettingsWell>
         <WebAppAccessRow
-          hostLabel="Mac Studio"
+          hostLabel="Vega Studio"
           phase={phase}
           accounts={[RVALE, WORK]}
           needsPasskey={phase.kind === "off" && phase.failure?.passkey === true ? [WORK.id] : []}
@@ -249,7 +249,7 @@ const ROUTE = Schema.decodeUnknownSync(RelayRouteStatus)({
 const HOSTS: ReadonlyArray<HostRelay> = [
   {
     key: "studio",
-    label: "Mac Studio",
+    label: "Vega Studio",
     kind: "ready",
     route: ROUTE,
     devices: [IPHONE("d1"), SAFARI("d2"), FIREFOX],
@@ -265,7 +265,7 @@ const HOSTS: ReadonlyArray<HostRelay> = [
 
 const seed = () => {
   for (const [key, label, id] of [
-    ["studio", "Mac Studio", "d2"],
+    ["studio", "Vega Studio", "d2"],
     ["build", "build-box", "d4"],
   ] as const)
     setHostWebApp(key, {
@@ -323,7 +323,7 @@ const Toast = () => {
       source: "starlight",
       icon: createElement(PixelSparkleIcon, { size: 16 }),
       title: newBrowserTitle(browser),
-      // As the watcher says it after build-box refused an Unlink, with Mac Studio still announcing.
+      // As the watcher says it after build-box refused an Unlink, with Vega Studio still announcing.
       message: [
         unlinkFailedLine([{ label: "build-box", message: "relay away" }]),
         noAccessLine(["Raspberry Pi 4"]),

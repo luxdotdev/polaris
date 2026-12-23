@@ -148,7 +148,7 @@ for (const [at, sessionId] of ownerSessions.ids.entries()) {
         inviteeLogin: "hubot",
         share: { id: sessionId, title: titles[at], kind: "session" },
         host: {
-          name: "Octocat's Mac Studio",
+          name: "Octocat's Vega Studio",
           relayAddress: route.hostAddress,
           noiseKey: route.hostNoiseKey,
           relayUrl,

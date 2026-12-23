@@ -82,7 +82,7 @@ const Pane = () => {
       workspaceId={"ws" as WorkspaceId}
       sessionId={sessionId}
       harness={null}
-      hostLabel="Mac Studio"
+      hostLabel="Vega Studio"
       canAttach
     />
   );

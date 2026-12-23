@@ -43,7 +43,7 @@ const NOW = Date.parse("2026-11-16T12:00:00Z");
 
 const studio = {
   id: UserAccessId.make("1".repeat(16)),
-  label: "Mac Studio",
+  label: "Vega Studio",
   enrolledAt: "2026-11-13T12:00:00Z",
 };
 
@@ -77,9 +77,9 @@ const machine: MachineView = {
   daemon: null,
   key: "pi",
   kind: "ssh",
-  label: "lucas-rpi",
+  label: "attic-rpi",
   colour: null,
-  alias: "lucas-rpi",
+  alias: "attic-rpi",
   target: null,
   enabled: true,
   forwardAgent: false,
@@ -94,7 +94,7 @@ const host = (capabilities: ReadonlyArray<string>, epoch = 1): HostView => {
   // SAFETY: the test names capabilities as the Daemon announces them.
   return {
     ...base,
-    label: "lucas-rpi",
+    label: "attic-rpi",
     status: { ...base.status, capabilities: [...capabilities], epoch },
   } as HostView;
 };
@@ -144,11 +144,11 @@ test("a desktop app that holds user access is asked about a new one once, and Al
   act(() => feed().listener.items([held([request])]));
   act(() => feed().listener.items([held([request])]));
 
-  const titles = await screen.findAllByText("Allow MacBook Pro on lucas-rpi?");
+  const titles = await screen.findAllByText("Allow MacBook Pro on attic-rpi?");
 
   expect(titles).toHaveLength(1);
   expect(
-    screen.getByText("Only if it shows 4F2-91C. Allowing grants user access on lucas-rpi.")
+    screen.getByText("Only if it shows 4F2-91C. Allowing grants user access on attic-rpi.")
   ).toBeDefined();
 
   act(() => screen.getByRole("button", { name: "Allow" }).click());
@@ -159,14 +159,14 @@ test("a desktop app that holds user access is asked about a new one once, and Al
 test("a request answered on another desktop app takes its toast down here", async () => {
   watch([host([CAPABILITY])]);
   act(() => feed().listener.items([held([request])]));
-  await screen.findByText("Allow MacBook Pro on lucas-rpi?");
+  await screen.findByText("Allow MacBook Pro on attic-rpi?");
 
   act(() => feed().listener.items([held()]));
 
   // Dismissed: the toaster marks it removed, then unmounts it after its exit.
   await waitFor(() => {
     const toast = screen
-      .queryByText("Allow MacBook Pro on lucas-rpi?")
+      .queryByText("Allow MacBook Pro on attic-rpi?")
       ?.closest("[data-sonner-toast]");
 
     expect(toast?.getAttribute("data-removed") ?? "true").toBe("true");
@@ -210,7 +210,7 @@ test("revoking asks in place with what stops, then revokes that desktop app", as
   act(() => screen.getAllByRole("button", { name: "Revoke" })[1]?.click());
 
   expect(
-    screen.getByText("MacBook Pro loses user access on lucas-rpi now. It can ask again.")
+    screen.getByText("MacBook Pro loses user access on attic-rpi now. It can ask again.")
   ).toBeDefined();
   expect(sent).toEqual([]);
 
@@ -245,7 +245,7 @@ test("a waiting desktop app shows its code and no list; one that holds access sh
   );
 
   expect(page.container.textContent).toBe(
-    "This desktop app is waiting to be allowed on lucas-rpi. Read-only until allowed. Allow it from a desktop app that already uses lucas-rpi; it shows the same code.4F2-91C"
+    "This desktop app is waiting to be allowed on attic-rpi. Read-only until allowed. Allow it from a desktop app that already uses attic-rpi; it shows the same code.4F2-91C"
   );
 
   act(() => setUserAccess("pi", held()));
@@ -254,7 +254,7 @@ test("a waiting desktop app shows its code and no list; one that holds access sh
 });
 
 test("a refused approval says who allows this desktop app, or how to ask again", () => {
-  noteHostKinds([{ key: "pi", kind: "ssh", label: "lucas-rpi" }]);
+  noteHostKinds([{ key: "pi", kind: "ssh", label: "attic-rpi" }]);
 
   const refused = {
     code: "UserAccessRequired",
@@ -263,16 +263,16 @@ test("a refused approval says who allows this desktop app, or how to ask again",
 
   setUserAccess("pi", waiting);
   expect(refusalText(refused, "pi")).toBe(
-    "This desktop app can't approve on lucas-rpi yet. Allow it from a desktop app that already uses lucas-rpi; both show the code 4F2-91C."
+    "This desktop app can't approve on attic-rpi yet. Allow it from a desktop app that already uses attic-rpi; both show the code 4F2-91C."
   );
 
   setUserAccess("pi", denied);
   expect(refusalText(refused, "pi")).toBe(
-    "This desktop app isn't allowed to approve on lucas-rpi. Reconnect to lucas-rpi to ask again."
+    "This desktop app isn't allowed to approve on attic-rpi. Reconnect to attic-rpi to ask again."
   );
 });
 
-const TITLE = "Allow MacBook Pro on lucas-rpi?";
+const TITLE = "Allow MacBook Pro on attic-rpi?";
 
 /** Sonner shows a toast on its next timer; one set after it runs after it. */
 const settled = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));

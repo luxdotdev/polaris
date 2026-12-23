@@ -86,7 +86,7 @@ test("a v2 link names every Host, the linking one first", async () => {
 
   const other = {
     hostId: link.hostId,
-    hostName: "Mac Studio",
+    hostName: "Vega Studio",
     relayUrl: link.relayUrl,
     hostAddress: link.hostAddress,
     hostNoiseKey: link.hostNoiseKey,
@@ -99,7 +99,7 @@ test("a v2 link names every Host, the linking one first", async () => {
     Effect.flatMap(readLink(v2), (envelope) => linkDevice(envelope, keys, "Test iPhone"))
   );
 
-  expect(hosts.map((h) => h.hostName)).toEqual([link.hostName, "Mac Studio"]);
+  expect(hosts.map((h) => h.hostName)).toEqual([link.hostName, "Vega Studio"]);
 }, 60_000);
 
 test("a used link is refused, so the relay or a second phone can't reuse it", async () => {

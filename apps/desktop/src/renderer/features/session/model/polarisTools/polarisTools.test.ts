@@ -53,12 +53,12 @@ describe("polarisToolView", () => {
   });
 
   test.each([
-    ["", "Started B1 Codex · gpt-5.5 · Mac Studio"],
-    [',"serviceTier":"priority"', "Started B1 Codex · gpt-5.5 · fast mode · Mac Studio"],
+    ["", "Started B1 Codex · gpt-5.5 · Vega Studio"],
+    [',"serviceTier":"priority"', "Started B1 Codex · gpt-5.5 · fast mode · Vega Studio"],
   ])("dispatch reads as the Task started and where, never JSON (%s)", (tier, expected) => {
     const view = call(
       "mcp__polaris__dispatch",
-      `{"tasks":[{"taskId":"B1","worker":{"host":"Mac Studio","selection":{"harness":"codex","model":"gpt-5.5"${tier}}}}]}`,
+      `{"tasks":[{"taskId":"B1","worker":{"host":"Vega Studio","selection":{"harness":"codex","model":"gpt-5.5"${tier}}}}]}`,
       recorded("Dispatch recorded.")
     );
 

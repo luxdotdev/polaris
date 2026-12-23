@@ -53,7 +53,7 @@ const status = (hostId: string, home: string, state: "connected" | "reconnecting
 const HOSTS = (): ReadonlyArray<HostView> => [
   {
     key: LOCAL,
-    label: "Aleksandra’s Mac Studio",
+    label: "Aleksandra’s Vega Studio",
     colour: null,
     alias: null,
     kind: "local",

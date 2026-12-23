@@ -12,7 +12,7 @@ const controls = (platform: SimulatorPlatform) =>
       <Controls
         live
         platform={platform}
-        hostLabel="Mac Studio"
+        hostLabel="Vega Studio"
         canAttach
         canRestart
         onHome={noop}

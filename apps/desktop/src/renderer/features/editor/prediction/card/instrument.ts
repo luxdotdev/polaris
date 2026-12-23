@@ -35,7 +35,7 @@ const STATES: Record<Exclude<CardKind, "downloading">, string> = {
 
 export interface HostSwitch {
   readonly on: boolean;
-  /** "On for Mac Studio". */
+  /** "On for Vega Studio". */
   readonly label: string;
   readonly action: CardAction;
 }
@@ -82,7 +82,7 @@ export const readout = (facts: ReadonlyArray<Fact>) => ({
 });
 
 export interface Hero {
-  /** The serving machine as a label ("Mac Studio"). */
+  /** The serving machine as a label ("Vega Studio"). */
   readonly machine: string;
   /** host:port of the model server. */
   readonly endpoint: string;
@@ -101,7 +101,7 @@ export const heroOf = (view: CompletionCardView): Hero | null => {
   };
 };
 
-/** The footer's mono line: what serves ("Sweep Next-Edit 1.5B · Mac Studio · llama-server"). */
+/** The footer's mono line: what serves ("Sweep Next-Edit 1.5B · Vega Studio · llama-server"). */
 export const footerStatus = (view: CompletionCardView): string => {
   const target = view.target;
 

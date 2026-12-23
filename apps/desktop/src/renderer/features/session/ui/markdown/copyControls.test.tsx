@@ -22,7 +22,7 @@ const MARKDOWN = [
   "",
   "| Host | Latency |",
   "| --- | --- |",
-  "| Mac Studio | 12ms |",
+  "| Vega Studio | 12ms |",
   "",
 ].join("\n");
 

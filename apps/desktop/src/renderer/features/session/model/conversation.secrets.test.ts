@@ -74,7 +74,7 @@ const resolved = (id: string) =>
     sessionId,
     requestId: RequestId.make(id),
     decision: ApprovalDecision.cases.Provided.make({}),
-    resolvedBy: "Lucas-Mac-Studio",
+    resolvedBy: "Ada-Vega-Studio",
   });
 
 const done = (item: TurnItem) =>

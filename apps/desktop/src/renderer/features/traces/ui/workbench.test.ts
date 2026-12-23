@@ -24,9 +24,9 @@ const SETUPS: ReadonlyArray<SetupState | null> = [
   { kind: "loading" },
   { kind: "failed", error: ERROR },
   { kind: "empty", endpoint: null },
-  { kind: "reconnecting", host: "Mac Studio" },
-  { kind: "offline", host: "Mac Studio" },
-  { kind: "needsAttention", host: "Mac Studio" },
+  { kind: "reconnecting", host: "Vega Studio" },
+  { kind: "offline", host: "Vega Studio" },
+  { kind: "needsAttention", host: "Vega Studio" },
   { kind: "unavailable", code: "E-PORT", message: "in use", owner: null },
 ];
 

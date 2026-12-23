@@ -49,7 +49,7 @@ const workerCount = (view: ConstellationView) =>
       .map((a): string => a.sessionId)
   ).size;
 
-/** "polaris · Mac Studio, Linux VM": its workspace on the lead's host, then every host it ran on. */
+/** "polaris · Vega Studio, Linux VM": its workspace on the lead's host, then every host it ran on. */
 const useWhere = () => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);

@@ -9,7 +9,7 @@ import { sensitive } from "../../../../shared/inspectionView.ts";
 import type { Paired } from "../useExtensions.ts";
 import { QrCode } from "./QrCode.tsx";
 
-/** "mac-studio.tail4e2a.ts.net" from the Remote Access URL; null when it is off. */
+/** "vega-studio.tail4e2a.ts.net" from the Remote Access URL; null when it is off. */
 export const reachOf = (pairingString: string): string | null =>
   Option.match(decodePairingString(pairingString), {
     onNone: () => null,

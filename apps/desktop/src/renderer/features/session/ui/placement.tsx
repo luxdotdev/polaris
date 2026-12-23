@@ -37,7 +37,7 @@ export interface WhereLineProps {
   readonly tail?: ReactNode;
 }
 
-/** "Runs on Mac Studio in ~/code/polaris, on a new worktree from main.", placement as a menu. */
+/** "Runs on Vega Studio in ~/code/polaris, on a new worktree from main.", placement as a menu. */
 export const WhereLine = ({
   hostLabel,
   path,

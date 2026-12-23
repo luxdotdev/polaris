@@ -14,8 +14,14 @@ const input = (overrides: Partial<HostInput> & Pick<HostInput, "name" | "state">
 });
 
 const hosts = [
-  input({ name: "lucas-rpi", state: "reconnecting", lastSeenAt: NOW - 42_000, latencyMs: 30 }),
-  input({ name: "mac-studio", state: "connected", route: "dev-bridge", latencyMs: 4, sessions: 6 }),
+  input({ name: "attic-rpi", state: "reconnecting", lastSeenAt: NOW - 42_000, latencyMs: 30 }),
+  input({
+    name: "vega-studio",
+    state: "connected",
+    route: "dev-bridge",
+    latencyMs: 4,
+    sessions: 6,
+  }),
   input({ name: "build-vm", state: "offline", lastSeenAt: NOW - 3 * 3600_000, sessions: 2 }),
   input({ name: "gpu-box", state: "connected", latencyMs: 181.6, sessions: 1 }),
 ];
@@ -31,7 +37,7 @@ test("hosts that aren't connected group under Needs a look, above Connected (MX-
     [
       "Needs a look",
       [
-        ["lucas-rpi", "Reconnecting · 42s", "—", "via Polaris Relay"],
+        ["attic-rpi", "Reconnecting · 42s", "—", "via Polaris Relay"],
         ["build-vm", "Offline · last seen 3h ago", "—", "via Polaris Relay"],
       ],
     ],
@@ -39,7 +45,7 @@ test("hosts that aren't connected group under Needs a look, above Connected (MX-
       "Connected",
       [
         ["gpu-box", "1 agent session", "182 ms", "via Polaris Relay"],
-        ["mac-studio", "6 agent sessions", "4 ms", "on this network"],
+        ["vega-studio", "6 agent sessions", "4 ms", "on this network"],
       ],
     ],
   ]);
@@ -62,7 +68,7 @@ test("a group with no hosts is left out", () => {
 test("the details sheet says how long the state has lasted and keeps the last failure", () => {
   const details = hostDetails(
     input({
-      name: "lucas-rpi",
+      name: "attic-rpi",
       state: "reconnecting",
       lastSeenAt: NOW - 42_000,
       latencyMs: 30,

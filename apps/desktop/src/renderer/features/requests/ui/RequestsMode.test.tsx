@@ -241,7 +241,7 @@ test("a Daemon without Requests says so instead of the view", () => {
   mount(api, state);
 
   expect(screen.getByTestId("requests-unsupported").textContent).toContain(
-    "Requests need a newer daemon on Mac Studio"
+    "Requests need a newer daemon on Vega Studio"
   );
 });
 

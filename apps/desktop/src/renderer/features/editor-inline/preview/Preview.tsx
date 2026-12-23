@@ -45,7 +45,7 @@ const file = { hostKey: HOST, workspaceId, path: "/code/polaris/daemon/src/hosts
 
 const host: HostView = {
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

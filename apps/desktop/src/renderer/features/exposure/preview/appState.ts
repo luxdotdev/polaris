@@ -1,5 +1,5 @@
 /**
- * The app state the previews and tests start from: Mac Studio with every capability, the ledger
+ * The app state the previews and tests start from: Vega Studio with every capability, the ledger
  * Workspace and one Agent Session on its main checkout. `offline` takes the Host away.
  */
 import { AgentSession, Sequence, SessionId, SessionSummary, Workspace } from "@polaris/protocol";

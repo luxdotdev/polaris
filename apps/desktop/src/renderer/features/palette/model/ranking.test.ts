@@ -26,7 +26,7 @@ describe("palette ranking", () => {
   });
 
   test("every word must match, in the title or a keyword", () => {
-    const planning = item("Polaris planning", ["Mac Studio", "polaris", "working", "Claude Code"]);
+    const planning = item("Polaris planning", ["Vega Studio", "polaris", "working", "Claude Code"]);
 
     expect(itemScore("plan working", planning)).not.toBeNull();
     expect(itemScore("plan codex", planning)).toBeNull();

@@ -32,7 +32,7 @@ import {
 const host = (items: ReadonlyArray<HostStreamItem>, connection: ConnectionState = "connected") =>
   ({
     hostId: "studio",
-    name: "Mac Studio",
+    name: "Vega Studio",
     connection,
     followed: { state: items.reduce(applyHostItem, emptyHostFeed), seen: true, error: null },
   }) satisfies HomeHost;

@@ -39,7 +39,7 @@ export interface BrowserPaneProps {
   readonly workspaceId: WorkspaceId;
   readonly sessionId: SessionId;
   readonly harness: Harness | null;
-  /** The Host's name, for the empty state ("Host addresses load from Mac Studio"). */
+  /** The Host's name, for the empty state ("Host addresses load from Vega Studio"). */
   readonly hostLabel: string;
   /** The Host stages attachments, so a picked element can go to the next message. */
   readonly canAttach: boolean;

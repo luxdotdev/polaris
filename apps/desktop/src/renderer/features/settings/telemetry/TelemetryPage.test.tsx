@@ -46,7 +46,7 @@ afterEach(() => {
   resetChoice();
 });
 
-const STUDIO = host("studio", "Mac Studio");
+const STUDIO = host("studio", "Vega Studio");
 
 const VM = host("vm", "Linux VM");
 
@@ -88,7 +88,7 @@ test("sending hosts show their last report hour, and a DO_NOT_TRACK host is dash
     pi: { status: DNT },
   });
 
-  expect(nodeFact("studio")).toBe("Mac Studio14:00");
+  expect(nodeFact("studio")).toBe("Vega Studio14:00");
   expect(nodeFact("vm")).toBe("Linux VM15:00");
   expect(toneOf("pi")).toBe("off");
   const where = card("Where it goes").textContent;
@@ -104,10 +104,10 @@ test("a held host and one with no report yet each say so", async () => {
     vm: { status: status({ lastReportHour: null }), lastReport: null },
   });
 
-  expect(nodeFact("studio")).toBe("Mac StudioHELD");
+  expect(nodeFact("studio")).toBe("Vega StudioHELD");
   expect(nodeFact("vm")).toBe("Linux VMNO REPORT");
   expect(card("Where it goes").textContent).toContain(
-    "Mac Studio holds its reports until you dismiss the notice."
+    "Vega Studio holds its reports until you dismiss the notice."
   );
 });
 
@@ -160,7 +160,7 @@ test("while hosts are still answering the card says it is checking, not that all
 
   const where = card("Where it goes").textContent;
   expect(where).toContain("Sending from 1 of 3 · checking 2");
-  expect(where).toContain("Checking Mac Studio, Linux VM…");
+  expect(where).toContain("Checking Vega Studio, Linux VM…");
   expect(where).not.toContain("Every host sends");
   expect(card("Last report").textContent).toContain("Checking hosts…");
 });
@@ -172,7 +172,7 @@ test("no report on any host shows the empty Last report, without Copy", async ()
   const last = within(card("Last report"));
   expect(last.getByText("No report yet")).not.toBeNull();
   expect(last.queryByRole("button", { name: "Copy" })).toBeNull();
-  expect(card("Where it goes").textContent).toContain("Mac Studio hasn’t sent a report yet");
+  expect(card("Where it goes").textContent).toContain("Vega Studio hasn’t sent a report yet");
 });
 
 test("the newest report is shown as JSON with its host and hour, and Copy copies it", async () => {
@@ -207,9 +207,9 @@ test("a Daemon whose telemetry RPCs are not implemented yet reads as an error, n
     { status: DEV_APP }
   );
 
-  expect(nodeFact("studio")).toBe("Mac StudioERROR");
+  expect(nodeFact("studio")).toBe("Vega StudioERROR");
   expect(card("Where it goes").textContent).toContain(
-    "Couldn’t read Mac Studio: telemetry.status is not implemented yet"
+    "Couldn’t read Vega Studio: telemetry.status is not implemented yet"
   );
   expect(
     within(card("Installation IDs")).getByRole("button", { name: "Reset IDs" })
@@ -225,7 +225,7 @@ test("a host whose own choice differs shows what it actually sends", async () =>
   });
 
   expect(card("Where it goes").textContent).toContain(
-    "Mac Studio sends usage metrics only, as set there."
+    "Vega Studio sends usage metrics only, as set there."
   );
 });
 
@@ -277,15 +277,15 @@ test.each(CLIENTS)(
     const web = client === "Web App";
 
     expect(fake.sent("telemetry.installationIds").length === 0).toBe(web);
-    expect(nodeFact("studio")).toBe("Mac Studio14:00");
+    expect(nodeFact("studio")).toBe("Vega Studio14:00");
     expect(card("Where it goes").textContent).toContain(
       web ? "Sending from 1 of 1 · last report 14:00" : "Sending from 2 of 2 · last report 14:00"
     );
-    expect(card("Last report").textContent).toContain("Exactly what left Mac Studio");
+    expect(card("Last report").textContent).toContain("Exactly what left Vega Studio");
     expect(screen.getByTestId("telemetry-report-json").textContent).toContain("orchestrate");
     const ids = within(card("Installation IDs"));
     expect(card("Installation IDs").textContent).toContain(
-      web ? "Mac StudioDesktop App only" : "Mac Studio3f9a…3f9a"
+      web ? "Vega StudioDesktop App only" : "Vega Studio3f9a…3f9a"
     );
     expect(ids.queryByRole("button", { name: "Reset IDs" }) === null).toBe(web);
     expect(fake.sent("telemetry.resetInstallationIds")).toEqual([]);
@@ -301,7 +301,7 @@ test("a host whose last report couldn't be read says so, not that nothing was se
   );
 
   const last = card("Last report").textContent;
-  expect(last).toContain("Couldn’t read the last report from Mac Studio, Raspberry Pi 4");
+  expect(last).toContain("Couldn’t read the last report from Vega Studio, Raspberry Pi 4");
   expect(last).toContain("No report to show");
   expect(last).not.toContain("Nothing has left any host yet");
 });
@@ -343,7 +343,7 @@ test("Reset IDs closes its confirm when the last Host it would reset drops", asy
 
   fireEvent.click(ids().getByRole("button", { name: "Reset IDs" }));
   expect(ids().getByRole("button", { name: "Cancel" })).toBeTruthy();
-  await act(async () => store.setState({ hosts: [host("studio", "Mac Studio", "reconnecting")] }));
+  await act(async () => store.setState({ hosts: [host("studio", "Vega Studio", "reconnecting")] }));
 
   expect(ids().queryByRole("button", { name: "Cancel" })).toBeNull();
   expect(ids().getByRole("button", { name: "Reset IDs" })).toHaveProperty("disabled", true);

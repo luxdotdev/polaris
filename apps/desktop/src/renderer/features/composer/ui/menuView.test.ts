@@ -67,7 +67,7 @@ const DOMAINS = {
   dismissed: [false, true],
   mentionsOn: [false, true],
   menu: [null, MENU],
-  notice: [null, { message: "Skills need a newer daemon on Mac Studio", action: null }],
+  notice: [null, { message: "Skills need a newer daemon on Vega Studio", action: null }],
   loading: [false, true],
   listed: [false, true],
   results: RESULTS,

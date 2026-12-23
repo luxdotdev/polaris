@@ -37,7 +37,7 @@ afterEach(() => {
 const mount = (dotfilesIsGit = true) => {
   const state: AppState = {
     ...initialState,
-    hosts: [{ ...hostView("mac"), label: "Mac Studio" }],
+    hosts: [{ ...hostView("mac"), label: "Vega Studio" }],
     hostModels: {
       mac: hostModel([{ id: "polaris" }, { id: "dotfiles", isGitRepo: dotfilesIsGit }]),
     },
@@ -96,7 +96,7 @@ test("a workspace that commits differently names its host, and × makes it follo
   const { card } = mount();
   const accepting = card("Accepting work");
 
-  expect(accepting.getByText("Mac Studio · overrides")).toBeTruthy();
+  expect(accepting.getByText("Vega Studio · overrides")).toBeTruthy();
   expect(accepting.getByText("1 workspace differs")).toBeTruthy();
 
   act(() => {
@@ -112,7 +112,7 @@ test("an override for a workspace that isn't a git repo still names it and its h
   const accepting = card("Accepting work");
 
   expect(accepting.getByText("dotfiles")).toBeTruthy();
-  expect(accepting.getByText("Mac Studio · overrides")).toBeTruthy();
+  expect(accepting.getByText("Vega Studio · overrides")).toBeTruthy();
 });
 
 const suggestedReplies = () => {

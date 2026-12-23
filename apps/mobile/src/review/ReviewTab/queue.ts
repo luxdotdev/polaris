@@ -197,7 +197,7 @@ const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
 const away = (item: QueueItem, withHost: boolean): string | null =>
   awayLabel(item.row.connection, withHost ? item.row.hostName : null);
 
-/** The hero's line in two parts, so the away state ("mac-studio reconnecting") never truncates with the rest. */
+/** The hero's line in two parts, so the away state ("vega-studio reconnecting") never truncates with the rest. */
 export interface HeroLine {
   readonly away: string | null;
   readonly detail: string;
@@ -212,7 +212,7 @@ export const heroLine = (item: QueueItem, withHost: boolean): HeroLine => ({
   ),
 });
 
-/** A well's line: "Turn 3 · 2 files · lucas-rpi"; a clean one says "no findings" before the host. */
+/** A well's line: "Turn 3 · 2 files · attic-rpi"; a clean one says "no findings" before the host. */
 export const wellMeta = (item: QueueItem, withHost: boolean): string =>
   parts(
     away(item, withHost),

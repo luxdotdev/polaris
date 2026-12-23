@@ -25,7 +25,7 @@ afterEach(() => {
 
 const LINK = "polaris-link:v2:secret-part";
 
-const hosts = [host("studio", "Mac Studio"), host("pi", "Raspberry Pi 4")];
+const hosts = [host("studio", "Vega Studio"), host("pi", "Raspberry Pi 4")];
 
 /** Both Hosts on the relay; `devices.finishLink` waits for the returned `finish`. */
 const relayOn = async () => {
@@ -60,7 +60,7 @@ test("linking shows the link as a QR code, copies it through the clearing clipbo
 
   expect(await view.findByRole("img", { name: "Link QR code" })).toBeTruthy();
   expect(
-    view.getByText(/reaches Mac Studio and Raspberry Pi 4 through the Polaris Relay/)
+    view.getByText(/reaches Vega Studio and Raspberry Pi 4 through the Polaris Relay/)
   ).toBeTruthy();
   expect(view.queryByText(LINK)).toBeNull();
 
@@ -202,7 +202,7 @@ test("with the relay off everywhere, linking points to Hosts instead", async () 
 
 test("a host with presence keeps the map live while its device's session is open (ENG-629)", async () => {
   const withPresence = [
-    host("studio", "Mac Studio", "connected", ["linked-devices", "linked-devices.presence"]),
+    host("studio", "Vega Studio", "connected", ["linked-devices", "linked-devices.presence"]),
   ];
 
   const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
@@ -231,7 +231,7 @@ describe("the reach map's packets", () => {
     delete document.documentElement.dataset.reduceMotion;
   });
 
-  /** Mac Studio's relay connected with the iPhone fresh; the Pi's relay still connecting. */
+  /** Vega Studio's relay connected with the iPhone fresh; the Pi's relay still connecting. */
   const oneLiveRoute = async () => {
     const iphone = noiseKey();
     const fresh = new Date(Date.now() - 60_000).toISOString();
@@ -280,7 +280,7 @@ describe("a link's cancel (V-339)", () => {
     fireEvent.click(view.getByRole("button", { name: "Cancel" }));
 
     expect(
-      await view.findByText(/Couldn't cancel the link on Mac Studio: host not connected/)
+      await view.findByText(/Couldn't cancel the link on Vega Studio: host not connected/)
     ).toBeTruthy();
     expect(view.queryByRole("img", { name: "Link QR code" })).toBeNull();
     expect(view.queryByRole("button", { name: "Link a device" })).toBeNull();
@@ -378,7 +378,7 @@ describe("Unlink's reach (V-340)", () => {
       expect(row.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(false)
     );
     fireEvent.click(row.getByRole("button", { name: "Unlink" }));
-    expect(row.getByText(/cuts it off from Mac Studio and Raspberry Pi 4 now/)).toBeTruthy();
+    expect(row.getByText(/cuts it off from Vega Studio and Raspberry Pi 4 now/)).toBeTruthy();
 
     shown.rerender(<Devices hosts={after} onOpenHosts={() => undefined} />);
 
@@ -411,7 +411,7 @@ describe("Unlink's reach (V-340)", () => {
     const view = within(
       render(
         <Devices
-          hosts={[host("studio", "Mac Studio"), host("pi", "Raspberry Pi 4", "offline")]}
+          hosts={[host("studio", "Vega Studio"), host("pi", "Raspberry Pi 4", "offline")]}
           onOpenHosts={() => undefined}
         />
       ).container
@@ -422,7 +422,7 @@ describe("Unlink's reach (V-340)", () => {
 
     expect(
       row.getByText(
-        "Unlinking cuts it off from Mac Studio now. Raspberry Pi 4 isn't connected to this app: if it's linked there, it stays linked until you unlink it again."
+        "Unlinking cuts it off from Vega Studio now. Raspberry Pi 4 isn't connected to this app: if it's linked there, it stays linked until you unlink it again."
       )
     ).toBeTruthy();
     expect(row.queryByText(/every host/)).toBeNull();

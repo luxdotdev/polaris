@@ -32,7 +32,7 @@ const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Ef
         ]);
 
         const source = daemonThreadSource({ live: host.live, capabilities });
-        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "lucas-rpi" });
+        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "attic-rpi" });
 
         yield* Effect.ensuring(
           run(host, thread),
@@ -70,7 +70,7 @@ describe("staged files while the host is away (MX-AV)", () => {
         thread.hostLive(true);
         yield* Effect.promise(() => sending);
         expect(host.commands).toEqual([]);
-        expect(failed).toMatchObject({ status: "failed", error: lostAnswer("lucas-rpi") });
+        expect(failed).toMatchObject({ status: "failed", error: lostAnswer("attic-rpi") });
 
         const files = thread.editSteer(failed?.id ?? "");
         yield* Effect.promise(() => thread.submit(files, true));
@@ -183,7 +183,7 @@ describe("Stop while the host is away (MX-AV)", () => {
         thread.hostLive(true);
         yield* Effect.promise(() => stopping);
         expect(host.commands.filter((c) => Predicate.isTagged(c, "Interrupt"))).toEqual([]);
-        expect(errorWhileAway).toBe(cantStop("lucas-rpi"));
+        expect(errorWhileAway).toBe(cantStop("attic-rpi"));
 
         yield* Effect.promise(() => thread.interrupt());
         expect(host.commands.filter((c) => Predicate.isTagged(c, "Interrupt")).length).toBe(1);

@@ -111,10 +111,10 @@ describe("answering from a cold start", () => {
   });
 
   test("an answer that couldn't be sent says so, naming the host", () => {
-    expect(unsentNotice("sent", "Mac Studio")).toBeNull();
-    expect(unsentNotice("offline", "Mac Studio")).toEqual({
+    expect(unsentNotice("sent", "Vega Studio")).toBeNull();
+    expect(unsentNotice("offline", "Vega Studio")).toEqual({
       title: "Your answer wasn't sent",
-      body: "Mac Studio didn't answer. Open Polaris to answer again.",
+      body: "Vega Studio didn't answer. Open Polaris to answer again.",
     });
   });
 });
@@ -134,7 +134,7 @@ describe("unlinking the announced browser", () => {
     expect(second.unlinked).toEqual(["safari"]);
     expect(first.unlinked).toEqual([]);
     expect(second.sent).toEqual([]);
-    expect(unlinkNotice("sent", "Mac Studio")).toBeNull();
+    expect(unlinkNotice("sent", "Vega Studio")).toBeNull();
   });
   test("refusal, a removed Host, and a timeout never report success", async () => {
     const { host, unlinked } = fakeHost("never");
@@ -142,6 +142,6 @@ describe("unlinking the announced browser", () => {
     expect(await sendAnswer([host], target, 10)).toBe("offline");
     expect(await sendAnswer([{ ...host, isLive: () => true }], target)).toBe("failed");
     expect(unlinked).toEqual([]);
-    expect(unlinkNotice("failed", "Mac Studio")?.body).toContain("Devices to check Mac Studio");
+    expect(unlinkNotice("failed", "Vega Studio")?.body).toContain("Devices to check Vega Studio");
   });
 });

@@ -20,7 +20,7 @@ export const StatesGallery = ({ at }: { readonly at: RequestsSessionKey }) => {
         target={STAGING_POST}
         who="Fix overdue totals"
         turn={12}
-        hostLabel="Mac Studio"
+        hostLabel="Vega Studio"
       />
       <EmptyCheckout
         at={at}

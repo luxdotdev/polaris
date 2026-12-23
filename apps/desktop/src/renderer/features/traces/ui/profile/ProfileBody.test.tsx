@@ -73,16 +73,16 @@ test("a read in flight when the Host drops says the Host is away instead of read
 
   expect(within(shown).queryByTestId("profile-reading")).toBeNull();
   expect(within(shown).getByTestId("profile-away").textContent).toContain(
-    "Reconnecting to Mac Studio…"
+    "Reconnecting to Vega Studio…"
   );
 
   // Only Reconnecting promises to come back by itself.
   act(() => store.setState({ hosts: [hostIn("offline", 1)] }));
   expect(within(shown).getByTestId("profile-away").textContent).toBe(
-    "Mac Studio is offlinePolaris keeps trying; the profile is read once its daemon answers."
+    "Vega Studio is offlinePolaris keeps trying; the profile is read once its daemon answers."
   );
   act(() => store.setState({ hosts: [hostIn("needs-attention", 1)] }));
   expect(within(shown).getByTestId("profile-away").textContent).toBe(
-    "Mac Studio needs attentionSettings → Hosts says what happened; the profile is read once it’s connected."
+    "Vega Studio needs attentionSettings → Hosts says what happened; the profile is read once it’s connected."
   );
 });

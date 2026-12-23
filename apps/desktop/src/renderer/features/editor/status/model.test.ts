@@ -23,7 +23,7 @@ describe("language status pill", () => {
     expect(view.facts.map((fact) => [fact.label, fact.value, fact.note])).toEqual([
       ["TypeScript", "7.0.2", "from this project"],
       ["Server", "TypeScript native server", "up 14m"],
-      ["Host", "Mac Studio", undefined],
+      ["Host", "Vega Studio", undefined],
       ["Trust", "You trust polaris", undefined],
     ]);
     expect(ids(view)).toEqual(["restart", "use-bundled", "show-log", "settings"]);
@@ -77,14 +77,14 @@ describe("language status pill", () => {
       title: "Setting up TypeScript",
     });
     expect(checking.why).toBe(
-      "Checking language tools on Mac Studio. Highlighting works meanwhile."
+      "Checking language tools on Vega Studio. Highlighting works meanwhile."
     );
 
     const view = statusView(
       input({ file: file({ phase: "checking" }), runtimes: [], tools: downloading })
     );
 
-    expect(view.why).toBe("Downloading its Node to Mac Studio. Highlighting works meanwhile.");
+    expect(view.why).toBe("Downloading its Node to Vega Studio. Highlighting works meanwhile.");
     expect(view.progress).toEqual({
       tool: "node 24.18.0",
       fraction: 18 / 46,

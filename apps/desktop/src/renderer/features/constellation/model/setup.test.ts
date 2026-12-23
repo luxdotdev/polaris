@@ -12,7 +12,7 @@ import type { TaskRow } from "./task.ts";
 const source = (sessions: ReadonlyArray<SetupSession>, hostId: string = STUDIO) => ({
   hostKey: hostId === STUDIO ? "local" : "devbox",
   hostId,
-  hostLabel: hostId === STUDIO ? "Mac Studio" : "devbox",
+  hostLabel: hostId === STUDIO ? "Vega Studio" : "devbox",
   sessions,
 });
 

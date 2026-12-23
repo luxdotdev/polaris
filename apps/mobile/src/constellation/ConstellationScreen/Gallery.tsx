@@ -92,7 +92,7 @@ const useGalleryHost = () => {
     let gone = false;
     let opened: GalleryHost | null = null;
 
-    void galleryHost("gallery-constellation", "mac-studio.local", THREADS.demo()).then((host) => {
+    void galleryHost("gallery-constellation", "vega-studio.local", THREADS.demo()).then((host) => {
       opened = host;
 
       if (gone) host.close();

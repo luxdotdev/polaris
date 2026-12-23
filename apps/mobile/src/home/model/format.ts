@@ -20,7 +20,7 @@ export const age = (since: number, now: number): string => {
   return `${Math.floor(elapsed / DAY)}d`;
 };
 
-/** "lucas-mac-studio.tail0.ts.net" → "lucas-mac-studio"; IP addresses stay whole. */
+/** "ada-vega-studio.tail0.ts.net" → "ada-vega-studio"; IP addresses stay whole. */
 export const shortHostName = (name: string): string =>
   /^\p{L}[\p{L}\p{N}_-]*\./u.test(name) ? (name.split(".")[0] ?? name) : name;
 

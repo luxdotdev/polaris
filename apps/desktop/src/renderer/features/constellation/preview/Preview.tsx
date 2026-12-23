@@ -381,7 +381,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
   return {
     ...initialState,
     hosts: [
-      host(LOCAL, "Mac Studio", STUDIO, "connected"),
+      host(LOCAL, "Vega Studio", STUDIO, "connected"),
       host("devbox", "devbox", DEVBOX, "reconnecting"),
     ],
     hostModels: {

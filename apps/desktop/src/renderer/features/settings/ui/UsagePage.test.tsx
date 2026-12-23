@@ -100,7 +100,7 @@ const mount = async (hosts: ReadonlyArray<HostView>) => {
 const figures = () => screen.getByTestId("usage-figures").textContent;
 
 test("choosing a host in By host narrows the figures to it, and choosing it again shows every host", async () => {
-  await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+  await mount([usageHost("mac", "Vega Studio"), usageHost("vm", "Linux VM")]);
 
   expect(figures()).toContain("7K");
   expect(figures()).toContain("tokens · 2 hosts");
@@ -121,7 +121,7 @@ test("choosing a host in By host narrows the figures to it, and choosing it agai
 });
 
 test("with one host reporting usage there is no host choice and no By host", async () => {
-  await mount([usageHost("mac", "Mac Studio"), hostView("pi")]);
+  await mount([usageHost("mac", "Vega Studio"), hostView("pi")]);
 
   expect(figures()).toContain("5K");
   expect(screen.queryByTestId("usage-host-filter")).toBeNull();
@@ -133,10 +133,10 @@ describe("Read limits from CodexBar", () => {
 
   test("shows only where CodexBar is found, reads on while unset, and writes nothing until flipped", async () => {
     bridge.answerOk("usage.codexbar", null);
-    await mount([usageHost("mac", "Mac Studio", true), usageHost("vm", "Linux VM", true)]);
+    await mount([usageHost("mac", "Vega Studio", true), usageHost("vm", "Linux VM", true)]);
 
     expect(screen.getAllByRole("switch", { name: /Read limits from CodexBar/ })).toHaveLength(1);
-    expect(screen.getByTestId("usage-codexbar").textContent).toContain("Mac Studio");
+    expect(screen.getByTestId("usage-codexbar").textContent).toContain("Vega Studio");
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(bridge.sent("usage.setCodexbar")).toEqual([]);
 
@@ -158,7 +158,7 @@ describe("Read limits from CodexBar", () => {
           answer = (value) => resolve({ ok: true, value });
         })
     );
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
     fireEvent.click(codexbarSwitch() ?? document.body);
@@ -173,7 +173,7 @@ describe("Read limits from CodexBar", () => {
   test("a refused write puts the switch back and says why", async () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
@@ -181,7 +181,7 @@ describe("Read limits from CodexBar", () => {
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("alert").textContent).toBe(
-      "Couldn't save on Mac Studio: only the user can"
+      "Couldn't save on Vega Studio: only the user can"
     );
   });
 
@@ -198,7 +198,7 @@ describe("Read limits from CodexBar", () => {
           );
         })
     );
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
@@ -250,7 +250,7 @@ describe("Read limits from CodexBar", () => {
         )
     );
 
-    const mac = usageHost("mac", "Mac Studio", true);
+    const mac = usageHost("mac", "Vega Studio", true);
     const store = await mount([mac]);
 
     await release();
@@ -297,12 +297,12 @@ describe("Read limits from CodexBar", () => {
       "usage.setCodexbar",
       () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
     );
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
     cleanup();
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
@@ -324,7 +324,7 @@ describe("Read limits from CodexBar", () => {
       "usage.setCodexbar",
       () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
     );
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
@@ -341,24 +341,24 @@ describe("Read limits from CodexBar", () => {
     expect(codexBarStore.getState()["mac"]).toMatchObject({ confirmed: false, op: null });
 
     bridge.answerOk("usage.codexbar", false);
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
   });
 
   test("a refused write's message stays through a later successful read", async () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
     cleanup();
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     expect(bridge.sent("usage.codexbar")).toHaveLength(2);
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("alert").textContent).toBe(
-      "Couldn't save on Mac Studio: only the user can"
+      "Couldn't save on Vega Studio: only the user can"
     );
   });
 
@@ -386,7 +386,7 @@ describe("Read limits from CodexBar", () => {
   };
 
   const reconnected = (epoch: number): HostView => {
-    const mac = usageHost("mac", "Mac Studio", true);
+    const mac = usageHost("mac", "Vega Studio", true);
 
     return { ...mac, status: { ...mac.status, epoch } };
   };
@@ -429,13 +429,13 @@ describe("Read limits from CodexBar", () => {
 
   test("reads off only when the host's setting is false", async () => {
     bridge.answerOk("usage.codexbar", false);
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
   });
 
   test("is hidden on a Daemon without plan limit sources, even with CodexBar found", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
 
     expect(codexbarSwitch()).toBeNull();
     expect(bridge.sent("usage.codexbar")).toEqual([]);
@@ -460,7 +460,7 @@ describe("plan limits for many providers", () => {
   });
 
   const report = async (providers: ReadonlyArray<string>) => {
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     const [feed] = bridge.feeds("usage");
 
     await act(async () => {
@@ -479,7 +479,7 @@ describe("plan limits for many providers", () => {
   });
 
   test("a PlanLimitRemoved drops that account's five-hour window and keeps the rest", async () => {
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     const [feed] = bridge.feeds("usage");
 
     const claude = (account: string, kind: "five-hour" | "weekly"): Limit => ({
@@ -512,7 +512,7 @@ describe("plan limits for many providers", () => {
   test("switching CodexBar off drops its rows at once; a fresh reading brings them back once on", async () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.answerOk("usage.setCodexbar", null);
-    await mount([usageHost("mac", "Mac Studio", true)]);
+    await mount([usageHost("mac", "Vega Studio", true)]);
     const [feed] = bridge.feeds("usage");
     const own: Limit = { ...reading("codex"), source: "harness", harness: "codex" };
 

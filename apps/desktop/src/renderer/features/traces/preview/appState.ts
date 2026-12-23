@@ -1,5 +1,5 @@
 /**
- * The app state Traces' previews and tests start from: Mac Studio connected with every
+ * The app state Traces' previews and tests start from: Vega Studio connected with every
  * capability, the ledger Workspace and "Fix overdue totals" in its checkout.
  */
 import {
@@ -26,7 +26,7 @@ const WORKTREE = WorktreeId.make("wt-overdue-totals");
 
 export const host: HostView = {
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

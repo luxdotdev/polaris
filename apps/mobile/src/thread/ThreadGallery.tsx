@@ -96,14 +96,14 @@ const SEGMENTS: ReadonlyArray<readonly [Dataset, string]> = [
 ];
 
 const HOST_NAMES: Readonly<Record<Dataset, string>> = {
-  demo: "mac-studio",
+  demo: "vega-studio",
   worst: "aleksandra-wisniewska-kowalczyk-macbook-pro-16-northwind",
   one: "pi",
-  empty: "mac-studio",
-  started: "mac-studio",
-  visuals: "mac-studio",
-  lead: "mac-studio",
-  worker: "mac-studio",
+  empty: "vega-studio",
+  started: "vega-studio",
+  visuals: "vega-studio",
+  lead: "vega-studio",
+  worker: "vega-studio",
 };
 
 /** The Lead and worker datasets' constellation, as their screens would hold it. */

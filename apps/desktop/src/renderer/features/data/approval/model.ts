@@ -99,7 +99,7 @@ export const targetRows = (
 export const scopeNote = (target: DataSourceTarget, scope: DataScope) =>
   scope === "server" && target.branch !== undefined ? "branches too" : null;
 
-/** "Remembered on Mac Studio": an approval lives on the Host that holds the connection. */
+/** "Remembered on Vega Studio": an approval lives on the Host that holds the connection. */
 export const rememberedOn = (hostLabel: string) => `Remembered on ${hostLabel}`;
 
 export const DATA_APPROVAL_FOOTNOTE =

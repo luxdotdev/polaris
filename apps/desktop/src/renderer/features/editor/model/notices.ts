@@ -10,7 +10,7 @@ export interface ToastText {
   readonly message: string;
 }
 
-/** "Couldn't open daemon/src/a.ts" / "Not found on Mac Studio.", or the Daemon's reason. */
+/** "Couldn't open daemon/src/a.ts" / "Not found on Vega Studio.", or the Daemon's reason. */
 export const unreadableToast = (
   path: string,
   root: string | null,

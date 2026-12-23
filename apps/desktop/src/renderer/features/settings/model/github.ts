@@ -115,7 +115,7 @@ export type OwnerAccess =
 
 export interface OwnerRow {
   readonly owner: string;
-  /** "3 on 2 hosts", "2 on Mac Studio", "No workspaces". */
+  /** "3 on 2 hosts", "2 on Vega Studio", "No workspaces". */
   readonly workspaces: string;
   /** Mapped account; null uses the default. */
   readonly accountId: number | null;

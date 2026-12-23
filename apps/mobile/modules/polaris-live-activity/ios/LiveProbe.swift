@@ -67,7 +67,7 @@
             attributes: PolarisActivityAttributes(),
             content: .init(state: try state([
               slice("studio", seq: 1, working: 2, step: "Edit apps/relay/src/hub.ts", need: false),
-              slice("lucas-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
+              slice("attic-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
             ], key), staleDate: nil),
             pushType: .token)
           NSLog("POLARIS_LIVE started id=%@", activity.id)
@@ -79,13 +79,13 @@
           try await Task.sleep(for: .seconds(8))
           await activity.update(.init(state: try state([
             slice("studio", seq: 2, working: 2, step: "Read packages/protocol/src/relay/wire.ts", need: false),
-            slice("lucas-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
+            slice("attic-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
           ], key), staleDate: nil))
           NSLog("POLARIS_LIVE updated step")
           try await Task.sleep(for: .seconds(8))
           await activity.update(.init(state: try state([
             slice("studio", seq: 3, working: 1, step: "Read packages/protocol/src/relay/wire.ts", need: true),
-            slice("lucas-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
+            slice("attic-rpi", seq: 1, working: 1, step: "Bash: bun test", need: false),
           ], key), staleDate: nil))
           NSLog("POLARIS_LIVE updated needs-you")
         } catch {

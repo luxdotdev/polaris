@@ -180,7 +180,7 @@ test("a Daemon without traces.profiles is never asked, and Profiles names the up
   fireEvent.click(screen.getByRole("radio", { name: /Profiles/ }));
 
   expect((await screen.findByTestId("profiles-quiet")).textContent).toContain(
-    "Profiles need a newer daemon on Mac Studio. Update it in Settings → Hosts."
+    "Profiles need a newer daemon on Vega Studio. Update it in Settings → Hosts."
   );
   expect(watched).toBe(0);
 });

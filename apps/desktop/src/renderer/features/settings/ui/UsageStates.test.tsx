@@ -121,7 +121,7 @@ const figures = () => screen.queryByTestId("usage-figures")?.textContent ?? null
 
 describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => {
   test("before the first answer it says it is reading, not that there are no tokens", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
 
     expect(screen.queryByText(/No tokens in the last/)).toBeNull();
     expect(screen.queryByText(/No plan limits reported yet/)).toBeNull();
@@ -129,7 +129,7 @@ describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => 
   });
 
   test("a new range never shows the previous range's figures under it", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
     await reply("mac", { ok: true, value: view(5_000) });
     expect(figures()).toContain("5K");
 
@@ -140,7 +140,7 @@ describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => 
   });
 
   test("a refused query says it couldn't read usage, not that there are no tokens", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
     await reply("mac", {
       ok: false,
       error: { code: "Timeout", message: "The host didn't answer" },
@@ -151,14 +151,14 @@ describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => 
   });
 
   test("one Host that hasn't answered doesn't hold back another's figures", async () => {
-    await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+    await mount([usageHost("mac", "Vega Studio"), usageHost("vm", "Linux VM")]);
     await reply("mac", { ok: true, value: view(5_000) });
 
     expect(figures()).toContain("5K");
   });
 
   test("a query asked before the Daemon said it is indexing doesn't clear 'Indexing usage…'", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
     const [feed] = bridge.feeds("usage");
 
     await act(async () =>
@@ -178,7 +178,7 @@ describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => 
 
 describe("Settings → Usage, Plan limits beside the range's query (13-1)", () => {
   test("a failed query says nothing about plan limits: the Tokens card already says it failed", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
     await reply("mac", { ok: false, error: { code: "Timeout", message: "No answer" } });
 
     expect(screen.getByText(/Couldn't read usage/)).not.toBeNull();
@@ -186,7 +186,7 @@ describe("Settings → Usage, Plan limits beside the range's query (13-1)", () =
   });
 
   test("a new range keeps saying no plan limits were reported: limits don't depend on the range", async () => {
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
     await reply("mac", { ok: true, value: view(5_000) });
     expect(screen.getByText(NO_LIMITS)).not.toBeNull();
 
@@ -198,15 +198,15 @@ describe("Settings → Usage, Plan limits beside the range's query (13-1)", () =
 
 describe("Settings → Usage, By host while a Host is out or failed (13-1)", () => {
   test("a Host still reading says so instead of 0 tokens", async () => {
-    await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+    await mount([usageHost("mac", "Vega Studio"), usageHost("vm", "Linux VM")]);
     await reply("mac", { ok: true, value: view(5_000) });
 
     expect(hostRow("Linux VM").textContent).toContain("Reading…");
-    expect(hostRow("Mac Studio").textContent).toContain("5K");
+    expect(hostRow("Vega Studio").textContent).toContain("5K");
   });
 
   test("a Host whose query failed says so instead of 0 tokens", async () => {
-    await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+    await mount([usageHost("mac", "Vega Studio"), usageHost("vm", "Linux VM")]);
     await reply("mac", { ok: true, value: view(5_000) });
     await reply("vm", { ok: false, error: { code: "Timeout", message: "No answer" } });
 
@@ -216,7 +216,7 @@ describe("Settings → Usage, By host while a Host is out or failed (13-1)", () 
 
 describe("Settings → Usage across a reconnect or a broken request (14-4)", () => {
   test("a Host that failed is asked again when it reconnects", async () => {
-    const mac = usageHost("mac", "Mac Studio");
+    const mac = usageHost("mac", "Vega Studio");
     const store = await mount([mac]);
 
     await reply("mac", { ok: false, error: { code: "Timeout", message: "No answer" } });
@@ -228,7 +228,7 @@ describe("Settings → Usage across a reconnect or a broken request (14-4)", () 
 
   test("a request that rejects says it couldn't read usage instead of reading forever", async () => {
     bridge.answer("usage.query", () => Promise.reject(new Error("bridge gone")));
-    await mount([usageHost("mac", "Mac Studio")]);
+    await mount([usageHost("mac", "Vega Studio")]);
 
     expect(screen.queryByText("Reading usage…")).toBeNull();
     expect(screen.getByText(/Couldn't read usage/)).not.toBeNull();

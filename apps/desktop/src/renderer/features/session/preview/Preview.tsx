@@ -110,7 +110,7 @@ const HOST = "local";
 
 const host: HostView = {
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",
@@ -145,7 +145,7 @@ const windowsHost = (): HostView => ({
     host: {
       hostId: HostId.make("h-desktop"),
       startedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
-      hostname: "lucas-desktop",
+      hostname: "ada-desktop",
       platform: "windows-x64",
       daemonVersion: "0.2.1",
       homeDir: "C:\\Users\\lucas",

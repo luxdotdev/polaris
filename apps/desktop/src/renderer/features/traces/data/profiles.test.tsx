@@ -11,7 +11,7 @@ import {
 
 afterEach(resetProfilesTest);
 
-const DISCONNECTED = { code: "Disconnected", message: "The connection to Mac Studio closed" };
+const DISCONNECTED = { code: "Disconnected", message: "The connection to Vega Studio closed" };
 
 test("after the connection drops and comes back, Profiles watches again", async () => {
   const fake = watching(fixtureProfilesApi());
