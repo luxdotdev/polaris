@@ -155,13 +155,37 @@ const calculate = async (request: WorktreeRequest, hideTitle = false) => {
       request.branch === null && (await resolveCommit(repoPath, `refs/heads/${branch}`)) === null,
   });
 
-  return { prepared, generated: registered === undefined && prepared.managedBranch };
+  return {
+    prepared,
+    absent: registered === undefined,
+    generated: registered === undefined && prepared.managedBranch,
+  };
 };
 
 const cleanAtBase = (status: Awaited<ReturnType<typeof gitStatus>>, branch: string, base: string) =>
   status.branch === branch && status.head === base && status.entries.length === 0;
 
-const alignToBase = async ({ repoPath, worktree, base, managed, branch }: PreparedWorktree) => {
+/** Why a worktree stays where it is, or null when a fast-forward to `base` loses nothing. */
+const alignBlock = async (
+  status: Awaited<ReturnType<typeof gitStatus>>,
+  { worktree, base, managed, branch }: PreparedWorktree
+) => {
+  if (status.head === null || status.branch !== branch) return `it is no longer on ${branch}`;
+
+  if (status.entries.length > 0) {
+    const paths = status.entries.map((e) => e.path);
+    const more = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
+
+    return `it has uncommitted changes (${paths.slice(0, 5).join(", ")}${more})`;
+  }
+
+  if (!(await mergedInto(worktree, status.head, base))) return "it has commits that base lacks";
+
+  return managed ? null : "Polaris didn't create it, so doesn't move it";
+};
+
+const alignToBase = async (prepared: PreparedWorktree) => {
+  const { repoPath, worktree, base, branch } = prepared;
   const foreign = await foreignCheckout(repoPath, worktree);
 
   if (foreign !== null) throw foreign;
@@ -169,13 +193,9 @@ const alignToBase = async ({ repoPath, worktree, base, managed, branch }: Prepar
 
   if (cleanAtBase(status, branch, base)) return;
 
-  if (
-    managed &&
-    status.branch === branch &&
-    status.head !== null &&
-    status.entries.length === 0 &&
-    (await mergedInto(worktree, status.head, base))
-  ) {
+  const blocked = await alignBlock(status, prepared);
+
+  if (blocked === null) {
     const result = await runGitRaw(worktree, [
       ...HOOKS_OFF,
       "merge",
@@ -190,7 +210,7 @@ const alignToBase = async ({ repoPath, worktree, base, managed, branch }: Prepar
 
   throw new ConstellationTransferError({
     code: "E-WORKTREE-BASE",
-    message: `The worktree at ${worktree} cannot move safely to the requested base ${base}`,
+    message: `The worktree at ${worktree} cannot move safely to the base ${base}: ${blocked ?? "git could not fast-forward it without overwriting local files"}`,
     retryable: false,
     fix: `Retry with a new worktree path and a new branch at ${base}, or preserve any local files (including ignored files) before aligning the existing branch yourself. Polaris did not reset it.`,
   });
@@ -226,16 +246,19 @@ const ensure = async (prepared: PreparedWorktree, explicitBase: boolean) => {
 const reservePlacement = Effect.fnUntraced(function* (
   storage: TransferStorage["Service"],
   key: string,
-  encoded: string,
-  calculated: PreparedWorktree
+  request: WorktreeRequest,
+  calculated: PreparedWorktree,
+  absent: boolean
 ) {
-  // A removed placement's record ends with it: a new one starts its own (V-9).
-  const previous = (yield* storage.placements).find(
+  const same = (yield* storage.placements).filter(
     (p) =>
-      !p.removed &&
-      samePath(p.prepared.worktree, calculated.worktree) &&
-      p.prepared.branch === calculated.branch
+      samePath(p.prepared.worktree, calculated.worktree) && p.prepared.branch === calculated.branch
   );
+
+  // A removed placement's record ends with it (V-9), unless Polaris makes its worktree again here.
+  const previous =
+    same.find((p) => !p.removed) ??
+    (absent ? same.find((p) => p.prepared.managed && !otherTask(request, p.request)) : undefined);
 
   const prepared =
     previous === undefined
@@ -252,7 +275,7 @@ const reservePlacement = Effect.fnUntraced(function* (
   yield* storage.put(
     "placements",
     key,
-    encodePlacement({ request: encoded, prepared, removed: false })
+    encodePlacement({ request: requestJson(request), prepared, removed: false })
   );
 
   return prepared;
@@ -348,12 +371,14 @@ export class ConstellationWorktrees extends Context.Service<
                   fix: "Dispatch this Task with its own worktree and branch at the requested base.",
                 });
 
-              const { prepared: ordinary, generated } = yield* gitOperation(() =>
-                calculate(request)
-              );
+              const {
+                prepared: ordinary,
+                absent,
+                generated,
+              } = yield* gitOperation(() => calculate(request));
 
               const reserve = (p: PreparedWorktree) =>
-                reservePlacement(storage, request.key, encoded, p);
+                reservePlacement(storage, request.key, request, p, absent);
 
               const prepared = yield* local !== undefined && generated
                 ? reserveGeneratedBranch(

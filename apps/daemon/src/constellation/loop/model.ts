@@ -36,6 +36,13 @@ export const dispatchLoop = (graph: Constellation, taskId: TaskId) => {
   return loop === undefined ? null : { taskId: loop.taskId, round: loop.round };
 };
 
+/** Whether dispatching this Task now starts it on a later Round of its Loop than `previous` ran in. */
+export const startsRound = (graph: Constellation, taskId: TaskId, previous: Attempt | null) => {
+  const loop = dispatchLoop(graph, taskId);
+
+  return loop !== null && previous !== null && previous.round !== loop.round;
+};
+
 export const acceptanceLoop = (attempt: Attempt | undefined) => attempt?.dispatchedInLoop ?? null;
 
 /** Every Task under `id`, to any depth. */
