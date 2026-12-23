@@ -4,9 +4,9 @@ import { EditorState } from "@codemirror/state";
 import { codeToTokens, type Lang, tokenNames } from "@pierre/highlights";
 import { highlightTree } from "@lezer/highlight";
 import { loadLanguage } from "../editor/cm/languages.ts";
-import { moonlit } from "../editor/cm/theme.ts";
+import { moonlit, SYNTAX } from "../editor/cm/theme.ts";
 import type { LanguageId } from "../editor/model/language.ts";
-import { HIGHLIGHT_THEMES } from "./theme.ts";
+import { HIGHLIGHT_THEMES, TOKEN_PREFIX } from "./theme.ts";
 
 const TOKENS_CSS = new URL("../../../../../../packages/ui/src/styles/tokens.css", import.meta.url);
 
@@ -121,7 +121,9 @@ describe("the theme", () => {
     );
 
     const code = tokenNames.map((name) => `${name}\n`).join("");
-    const painted = new Set<string>();
+
+    // Every colour the theme names, whether or not this code paints it.
+    const painted = new Set(Object.values(SYNTAX).map((name) => `var(${TOKEN_PREFIX}${name})`));
 
     for (const theme of Object.values(HIGHLIGHT_THEMES))
       for (const lang of LANGS) {

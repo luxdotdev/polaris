@@ -152,18 +152,25 @@ describe("Go to file while it asks (04-3)", () => {
 
   test("an answer for text no longer typed is dropped", async () => {
     mount("files");
+    type("finder-input", "a");
+    await asked(paths, "a");
     type("finder-input", "ap");
     await asked(paths, "ap");
     type("finder-input", "app");
-    await reply(paths, "ap", hits("src/app.ts"));
+    await reply(paths, "a", hits("src/a.ts"));
 
     expect(page().queryAllByTestId("finder-item")).toHaveLength(0);
     await reply(paths, "app", hits("src/apple.ts"));
-    expect(
+
+    const listed = () =>
       page()
         .getAllByTestId("finder-item")
-        .map((row) => row.textContent?.startsWith("apple.ts"))
-    ).toEqual([true]);
+        .map((row) => row.textContent?.startsWith("apple.ts"));
+
+    expect(listed()).toEqual([true]);
+    // One that comes after the typed text's own answer doesn't take it away either.
+    await reply(paths, "ap", hits("src/app.ts"));
+    expect(listed()).toEqual([true]);
   });
 });
 
@@ -194,6 +201,18 @@ describe("Find in workspace while it asks (04-4)", () => {
     expect(page().queryAllByTestId("search-match")).toHaveLength(0);
     expect(page().queryByTestId("search-count")).toBeNull();
     expect(page().getByText("Searching…")).toBeTruthy();
+  });
+
+  test("matches for a pattern no longer typed don't take the typed one's away", async () => {
+    mount("text");
+    type("search-input", "foo");
+    await asked(greps, "foo|false|false");
+    type("search-input", "food");
+    await reply(greps, "food|false|false", matches("const food = 1"));
+    await reply(greps, "foo|false|false", matches("const foo = 1", "foo()"));
+
+    expect(page().getAllByTestId("search-match")).toHaveLength(1);
+    expect(page().getByTestId("search-count").textContent).toBe("1 result in 1 file");
   });
 
   test("a toggle is a new search: the old matches don't stand for it", async () => {
