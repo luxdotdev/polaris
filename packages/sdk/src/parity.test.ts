@@ -1,6 +1,6 @@
 /**
  * Projection parity: one log folded by the Daemon's read model and by both SDK
- * feeds ends in the same Agent Session and Turns.
+ * feeds ends in the same Agent Session and Turns, whichever Snapshot the session feed starts from.
  */
 import { expect, test } from "bun:test";
 import {
@@ -18,7 +18,9 @@ import {
   SessionId,
   SessionStreamItem,
   Turn,
+  TurnDetail,
   TurnId,
+  TurnItem,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -87,6 +89,14 @@ const done = (n: number, reply: string) =>
 
 const on = { sessionId: id };
 
+const says = (n: number, itemId: string, text: string) =>
+  DomainEvent.cases.TurnItemCompleted.make({
+    ...on,
+    turnId: turn(n).id,
+    item: TurnItem.cases.AssistantMessage.make({ id: itemId, text }),
+    subagentId: null,
+  });
+
 const { cases } = DomainEvent;
 
 const log: ReadonlyArray<DomainEvent> = [
@@ -121,6 +131,9 @@ const log: ReadonlyArray<DomainEvent> = [
   cases.InterruptRequested.make({ ...on, turnId: turn(0).id, requestedAt: time(2) }),
   cases.InterruptUnconfirmed.make({ ...on, turnId: turn(0).id, at: time(3) }),
   cases.CheckpointRecorded.make({ ...on, turnId: turn(0).id, ref: "r/before", commit: "a" }),
+  // Two replies in one Turn: a feed may open between them.
+  says(0, "m1", "a first draft"),
+  says(0, "m2", "first reply"),
   cases.TurnEnded.make({ turn: done(0, "first reply") }),
   cases.SessionContextUsed.make({
     ...on,
@@ -148,6 +161,7 @@ const log: ReadonlyArray<DomainEvent> = [
     ...on,
     reply: { turnId: turn(0).id, text: "late", source: "harness" },
   }),
+  says(1, "m3", "second reply"),
   cases.TurnEnded.make({ turn: done(1, "second reply") }),
   cases.SessionPinned.make({ ...on, pinnedAt: null }),
   cases.SessionStartLimitChanged.make({ ...on, limit: 3 }),
@@ -175,20 +189,21 @@ const envelopes = log.map(
 const daemon = (through: ReadonlyArray<EventEnvelope>) =>
   through.reduce(project, emptyModel).sessions.get(id)!;
 
-const created = envelopes[1]!;
-
-const sessionFeed = (through: ReadonlyArray<EventEnvelope>) =>
+/** The session feed of a Client that subscribed after the log's first `opened` events. */
+const sessionFeed = (through: ReadonlyArray<EventEnvelope>, opened: number) =>
   through
-    .slice(2)
+    .slice(opened)
     .map((envelope) => SessionStreamItem.cases.Event.make({ envelope }))
     .reduce<SessionState | null>(
       applySessionItem,
       applySessionItem(
         null,
         SessionStreamItem.cases.Snapshot.make({
-          sequence: created.sequence,
-          session: daemon(envelopes.slice(0, 2)).session,
-          turns: [],
+          sequence: through[opened - 1]!.sequence,
+          session: daemon(through.slice(0, opened)).session,
+          turns: daemon(through.slice(0, opened)).turns.map(
+            (opening) => new TurnDetail({ turn: opening, items: [], subagents: [] })
+          ),
           pendingApprovals: [],
         })
       )
@@ -199,15 +214,25 @@ const hostFeed = (through: ReadonlyArray<EventEnvelope>): HostState =>
     .map((envelope) => HostStreamItem.cases.Event.make({ envelope }))
     .reduce(applyHostItem, emptyHostState);
 
-test("the session feed matches the Daemon after every event", () => {
-  for (let end = 2; end <= envelopes.length; end++) {
-    const record = daemon(envelopes.slice(0, end));
-    const view = sessionFeed(envelopes.slice(0, end));
-    const after = envelopes[end - 1]!.event._tag;
+/** Turns without a working one's reply preview, which feeds leave until the end (README.md). */
+const settled = (turns: ReadonlyArray<Turn>) =>
+  turns.map((each) =>
+    each.status === "working" ? new Turn(Object.assign({}, each, { replyPreview: null })) : each
+  );
 
-    expect([after, view.session]).toEqual([after, record.session]);
-    expect([after, view.turns.map((entry) => entry.turn)]).toEqual([after, [...record.turns]]);
-  }
+test("the session feed matches the Daemon after every event, from every Snapshot", () => {
+  for (let opened = 2; opened <= envelopes.length; opened++)
+    for (let end = opened; end <= envelopes.length; end++) {
+      const record = daemon(envelopes.slice(0, end));
+      const view = sessionFeed(envelopes.slice(0, end), opened);
+      const after = `${envelopes[end - 1]!.event._tag} (${end}), opened at ${opened}`;
+
+      expect([after, view.session]).toEqual([after, record.session]);
+      expect([after, settled(view.turns.map((entry) => entry.turn))]).toEqual([
+        after,
+        settled(record.turns),
+      ]);
+    }
 });
 
 test("the Host feed matches the Daemon for every event the Host stream carries", () => {
