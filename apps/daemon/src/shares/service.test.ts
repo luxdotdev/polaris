@@ -145,17 +145,20 @@ const onHost = <A, E>(
 
 const TIMING = { waitS: 2, pauseMs: 5, retryMs: 20 };
 
-/** `server`, recording each request the Host sends it. */
+/** `server`, recording each request the Host sends it; `polled` holds its polls' signals. */
 const recorded = (server: FakeIssuer) => {
   const asked: Array<string> = [];
+  const polled: Array<AbortSignal> = [];
 
   const fetch: FakeIssuer["fetch"] = (url, init) => {
     asked.push(new URL(url).pathname);
 
+    if (new URL(url).searchParams.has("wait") && init?.signal) polled.push(init.signal);
+
     return server.fetch(url, init);
   };
 
-  return { asked, server: { ...server, fetch } };
+  return { asked, polled, server: { ...server, fetch } };
 };
 
 /**
@@ -495,7 +498,7 @@ test.each(unvouched)(
 );
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
-  const { asked, server } = recorded(await issuer());
+  const { asked, polled, server } = recorded(await issuer());
   const { listed: phone, serve } = withSession();
 
   await onHost(
@@ -509,8 +512,11 @@ test("revoking ends the person's session and stops admitting the device at once,
       const session = serve(shares);
 
       expect(session.isClosed).toBe(false);
+      expect(polled.length).toBeGreaterThan(0);
       const revoked = yield* shares.revoke(share.id, OWNER);
 
+      // The poll in flight is dropped rather than left to the issuer's answer.
+      expect(polled.every((signal) => signal.aborted)).toBe(true);
       // The person's open session is over by the time the owner has their answer.
       expect(session.isClosed).toBe(true);
       expect(revoked.revokedAt).not.toBeNull();
