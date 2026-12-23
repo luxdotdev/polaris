@@ -170,7 +170,12 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   };
 
   const sendForked = async (on: Target) => {
-    const command = forkStart(fork.view, sessionId, choice.chosen?.command ?? null);
+    const command = forkStart(
+      fork.view,
+      sessionId,
+      choice.chosen?.command ?? null,
+      host?.capabilities ?? []
+    );
 
     if (command === null) return;
     const text = takePrompt(voice, () => draft.text);

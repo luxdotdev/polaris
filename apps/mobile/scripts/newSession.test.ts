@@ -9,6 +9,7 @@ import { Effect, Option, Stream } from "effect";
 import { startDevBridge, type DevBridgeServer } from "./devBridge.ts";
 import { devBridgeTransport } from "../src/runtime/devBridge.ts";
 import { type HostConnection, openHostConnection } from "../src/runtime/hostConnection.ts";
+import { mayStopSubagents } from "../src/runtime/deviceMay.ts";
 import { newSessionApi, sheetHost } from "../src/newSession/connect.ts";
 import { defaultHarness, harnessOptions } from "../src/newSession/harness.ts";
 import { forkableIn, type ForkTurn, ForkView } from "../src/newSession/forkSource.ts";
@@ -86,6 +87,9 @@ test("the Host reads as its own name, connected, on this network", () => {
   expect(host).toMatchObject({ hostName: "Mac Studio", state: "connected", route: "network" });
   expect(permissionModeOn(host, undefined)).toBe("auto");
   expect(host.homeDir).not.toBeNull();
+  // This Daemon takes a Linked Device's fork and Stop, so it says so.
+  expect(host.forkable).toEqual([]);
+  expect(mayStopSubagents(host.capabilities)).toBe(true);
 });
 
 test("the first send makes a real agent session on a new worktree with the chosen harness", async () => {
@@ -168,11 +172,16 @@ test("Fork a turn lists a session's finished Turns, forks one and sends the prom
   if (session === undefined) throw new Error("the session isn't listed");
   const fork = newSessionId();
 
-  const command = forkStart(ForkView.Ready({ session, turn }), fork, {
-    model: null,
-    effort: null,
-    daybreak: false,
-  });
+  const command = forkStart(
+    ForkView.Ready({ session, turn }),
+    fork,
+    {
+      model: null,
+      effort: null,
+      daybreak: false,
+    },
+    connection.status().capabilities
+  );
 
   if (command === null) throw new Error("nothing to fork");
 

@@ -1,7 +1,7 @@
 /** "Fork a turn" on the mounted New session (ENG-1668), through the screen's own callbacks. */
 import { expect, test } from "bun:test";
-import { Command, decideDeviceAccess, TurnId } from "@polaris/protocol";
-import type { ForkTurn } from "./forkSource.ts";
+import { Command, decideDeviceAccess, ModelId, SessionId, TurnId } from "@polaris/protocol";
+import { type ForkTurn, ForkView } from "./forkSource.ts";
 import {
   cardsOf,
   fakeApi,
@@ -14,7 +14,7 @@ import {
   typeAndSend,
 } from "./mounted.testing.ts";
 import type { SheetHost } from "./model.ts";
-import { unsentNotice } from "./sendFork.ts";
+import { forkStart, unsentNotice } from "./sendFork.ts";
 
 const turnNumbered = (number: number): ForkTurn => ({
   turnId: TurnId.make(`t-${number}`),
@@ -73,6 +73,15 @@ test("a picked Turn forks on its session's Harness, then the prompt goes as its 
   expect(heard).toHaveLength(1);
   // Every command it sends is one a Linked Device may send.
   expect(fake.started.map((c) => decideDeviceAccess("dispatch", c._tag, c))).toEqual([null, null]);
+});
+
+test("a fork says its Daybreak is off, or its parent's stays on; an older Host isn't told", () => {
+  const view = ForkView.Ready({ session: forkable("h", "p", "codex"), turn: turnNumbered(1) });
+  const off = { model: ModelId.make("gpt"), effort: null, daybreak: false };
+  const id = SessionId.make("f");
+
+  expect(forkStart(view, id, off, ["session.daybreak"])).toHaveProperty("daybreak", false);
+  expect(forkStart(view, id, off, [])).not.toHaveProperty("daybreak");
 });
 
 test("a fork needs no prompt, and sends none", async () => {

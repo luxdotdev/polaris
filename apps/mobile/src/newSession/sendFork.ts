@@ -4,6 +4,7 @@
  */
 import {
   type AttachmentId,
+  type Capability,
   Command,
   type CommandId,
   type ModelId,
@@ -26,7 +27,8 @@ interface ForkModel {
 export const forkStart = (
   view: ForkView,
   sessionId: SessionId,
-  model: ForkModel | null
+  model: ForkModel | null,
+  capabilities: ReadonlyArray<Capability>
 ): Command | null => {
   if (!ForkView.$is("Ready")(view) || model === null) return null;
   const { session, turn } = view;
@@ -40,7 +42,12 @@ export const forkStart = (
     effort: model.effort,
   };
 
-  return Command.cases.ForkSession.make(model.daybreak ? { ...fork, daybreak: true } : fork);
+  // Off is sent too: a fork without `daybreak` keeps its parent's, as one on no chosen Model should.
+  return Command.cases.ForkSession.make(
+    model.model !== null && capabilities.includes("session.daybreak")
+      ? { ...fork, daybreak: model.daybreak }
+      : fork
+  );
 };
 
 export interface ForkPrompt {
