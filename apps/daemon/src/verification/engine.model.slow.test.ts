@@ -70,7 +70,6 @@ import {
 import { type HarnessWhat, reached, viewOfFeed, World } from "./engine.world.testing.ts";
 import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 import { settlesInProperty } from "./propertyWait.testing.ts";
-import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
 
@@ -718,9 +717,6 @@ const feedsBehind = async (world: World) => {
     );
 };
 
-const WINDOWS_SQLITE_BUG =
-  "Windows bug: the EventStore's SQLite files stay open after a crash and restart, so the world can't remove them (EBUSY)";
-
 /** One World on a server that closing a session doesn't stop, and that answers no Stop. */
 const sharedServerWorld = () =>
   new World(4, {
@@ -752,51 +748,47 @@ describe("Engine, model-based", () => {
   });
 
   // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
-  posixTest(WINDOWS_SQLITE_BUG)(
-    "a forced Stop and the session beside it match the reference model",
-    async () => {
-      const world = sharedServerWorld();
-      const [s1, s2] = [SessionId.make("s1"), SessionId.make("s2")];
-      const record = (id: SessionId) => world.model().sessions.get(id);
+  test("a forced Stop and the session beside it match the reference model", async () => {
+    const world = sharedServerWorld();
+    const [s1, s2] = [SessionId.make("s1"), SessionId.make("s2")];
+    const record = (id: SessionId) => world.model().sessions.get(id);
 
-      const stop = (force: boolean) =>
-        world.dispatch(
-          "mac",
-          `cmd-${++idCounter}`,
-          Command.cases.Interrupt.make({ sessionId: s1, force })
-        );
+    const stop = (force: boolean) =>
+      world.dispatch(
+        "mac",
+        `cmd-${++idCounter}`,
+        Command.cases.Interrupt.make({ sessionId: s1, force })
+      );
 
-      try {
-        await setUp(world);
-        await stop(false);
-        await eventually(
-          "the Stop runs out with the Turn in flight",
-          () => record(s1)?.turns.at(-1)?.interruptUnconfirmedAt != null
-        );
-        await stop(true);
-        await eventually(
-          "the server restarts under both sessions",
-          () => record(s1)?.session.state === "dormant" && record(s2)?.session.state === "needs-you"
-        );
+    try {
+      await setUp(world);
+      await stop(false);
+      await eventually(
+        "the Stop runs out with the Turn in flight",
+        () => record(s1)?.turns.at(-1)?.interruptUnconfirmedAt != null
+      );
+      await stop(true);
+      await eventually(
+        "the server restarts under both sessions",
+        () => record(s1)?.session.state === "dormant" && record(s2)?.session.state === "needs-you"
+      );
 
-        expect(world.driver.server.restarts).toBe(1);
-        expect([s1, s2].map((id) => record(id)?.turns.at(-1)?.status)).toEqual([
-          "interrupted",
-          "interrupted",
-        ]);
-        await checkInvariants(world);
-        const log = await world.readLog();
-        tally(world, log);
-        expect(reached.stopsForced).toBeGreaterThan(0);
-        writeTrace(world, log);
-      } finally {
-        await world.dispose();
-      }
-    },
-    60_000
-  );
+      expect(world.driver.server.restarts).toBe(1);
+      expect([s1, s2].map((id) => record(id)?.turns.at(-1)?.status)).toEqual([
+        "interrupted",
+        "interrupted",
+      ]);
+      await checkInvariants(world);
+      const log = await world.readLog();
+      tally(world, log);
+      expect(reached.stopsForced).toBeGreaterThan(0);
+      writeTrace(world, log);
+    } finally {
+      await world.dispose();
+    }
+  }, 60_000);
 
-  posixTest(WINDOWS_SQLITE_BUG)(
+  test(
     "commands, approvals, restarts and Client feeds match the reference model",
     async () => {
       await pbtAssert(
