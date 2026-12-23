@@ -29,8 +29,11 @@ privateStorage(
       release = resolve;
     });
 
+    const downloadStarted = Promise.withResolvers<void>();
+
     const f = await fixture({
       download: async function* () {
+        downloadStarted.resolve();
         await gate;
         yield artifactFixture().bytes;
       },
@@ -66,7 +69,7 @@ privateStorage(
         intent: "encounter",
       });
 
-      await Bun.sleep(10);
+      await downloadStarted.promise;
 
       const downloading = Schema.decodeUnknownSync(LanguageHostState)((await watched.next()).value)
         .tools[0]!.state;
@@ -118,13 +121,16 @@ privateStorage(
 
 privateStorage("failed and cancelled jobs remain visible without downloading again", async () => {
   for (const cancelled of [false, true]) {
+    const downloadStarted = Promise.withResolvers<void>();
+
     const f = await fixture({
       download: (_exact, incoming) =>
         (async function* () {
           if (cancelled)
-            await new Promise<void>((resolve) =>
-              incoming.addEventListener("abort", () => resolve(), { once: true })
-            );
+            await new Promise<void>((resolve) => {
+              incoming.addEventListener("abort", () => resolve(), { once: true });
+              downloadStarted.resolve();
+            });
           yield Promise.reject(new Error("Synthetic failed download"));
         })(),
     });
@@ -140,6 +146,13 @@ privateStorage("failed and cancelled jobs remain visible without downloading aga
     });
 
     try {
+      // A cancelled waiter rejects before its job settles, so wait for the job's last update.
+      const settled = Promise.withResolvers<void>();
+
+      f.installer.subscribe(({ phase }) => {
+        if (phase === "failed" || phase === "cancelled") settled.resolve();
+      });
+
       const job = f.installer.install({
         tool: f.source.tool,
         connected: true,
@@ -150,12 +163,12 @@ privateStorage("failed and cancelled jobs remain visible without downloading aga
       const result = job.result.catch(() => undefined);
 
       if (cancelled) {
-        await Bun.sleep(10);
+        await downloadStarted.promise;
         job.cancel();
       }
 
       await result;
-      await Bun.sleep(10);
+      await settled.promise;
       const row = (await states.read(input, signal())).tools[0]!;
 
       expect(Predicate.isTagged(row.state, "Failed")).toBe(true);
@@ -380,6 +393,7 @@ test("Host snapshots share private Node verification only within one read and bo
   const calls = new Map<string, number>();
   let active = 0;
   let peak = 0;
+  const fourReading = Promise.withResolvers<void>();
 
   const tools = ["node", "one", "two", "three", "four", "five"].map((id) =>
     Schema.decodeUnknownSync(Tool)({
@@ -411,7 +425,9 @@ test("Host snapshots share private Node verification only within one read and bo
         calls.set(id, (calls.get(id) ?? 0) + 1);
         active++;
         peak = Math.max(peak, active);
-        await Bun.sleep(5);
+
+        if (active === 4) fourReading.resolve();
+        await fourReading.promise;
         active--;
 
         return null;
@@ -426,8 +442,7 @@ test("Host snapshots share private Node verification only within one read and bo
 
   expect(first.tools.map((row) => row.toolId)).toEqual(tools.map((tool) => tool.id));
   expect(calls.get("node")).toBe(1);
-  expect(peak).toBeGreaterThan(1);
-  expect(peak).toBeLessThanOrEqual(4);
+  expect(peak).toBe(4);
   await states.read({ toolIds: [], refresh: false }, signal());
   expect(calls.get("node")).toBe(2);
   expect(states.stats().readers).toBe(0);

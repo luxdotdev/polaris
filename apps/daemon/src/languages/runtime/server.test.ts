@@ -19,6 +19,7 @@ import { Documents } from "./documents.ts";
 import { negotiate } from "./capabilities.ts";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { until } from "../../simulator/hub.testing.ts";
 
 /** A drive-rooted path on Windows, where a file URI needs one; as written on POSIX. */
 const project = resolve("/private/tmp/project");
@@ -85,6 +86,8 @@ function fixture(
     connection,
     bridge,
     events,
+    /** Resolves once the server has been sent its answer to `id`. */
+    answered: (id: number) => until(() => port.messages.some((value) => value.id === id)),
     close: async () => {
       bridge.close();
       await connection.close();
@@ -112,7 +115,7 @@ test("raw output reaches the live log hook without placeholder context events", 
       method: "window/showMessage",
       params: { type: 1, message: "private-show-output" },
     });
-    await Bun.sleep(0);
+    await until(() => texts.at(-1) === "private-show-output");
     expect(texts).toHaveLength(71);
     expect(texts.at(-1)).toBe("private-show-output");
     expect(f.events.filter(Schema.is(LanguageContextEvent.cases.Log))).toHaveLength(0);
@@ -136,7 +139,7 @@ test("prepared server edits cannot weaken the delivered document fence", async (
       method: "workspace/applyEdit",
       params: { edit: { changes: {} } },
     });
-    await Bun.sleep(5);
+    await f.answered(41);
     expect(f.events.some(Schema.is(LanguageContextEvent.cases.ServerRequest))).toBe(false);
     expect(f.messages.find((value) => value.id === 41)).toHaveProperty("error.code", -32602);
   } finally {
@@ -161,7 +164,7 @@ test("negotiated tree server delivery retains snapshots and fences its delayed r
       method: "workspace/applyEdit",
       params: { edit: { documentChanges: [{ kind: "create", uri }] } },
     });
-    await Bun.sleep(5);
+    await until(() => f.events.some(Schema.is(LanguageContextEvent.cases.ServerRequest)));
     const event = f.events.find(Schema.is(LanguageContextEvent.cases.ServerRequest));
 
     if (
@@ -218,7 +221,7 @@ test("configuration correspondence, registration/removal, progress and unsupport
       params: { token: "progress" },
     });
     f.bridge.receive({ jsonrpc: "2.0", id: 4, method: "custom/unsupported" });
-    await Bun.sleep(5);
+    await Promise.all([1, 2, 3, 4].map(f.answered));
     expect(f.messages.find((value) => value.id === 1)).toHaveProperty("result", [7, null]);
     expect(f.messages.find((value) => value.id === 2)).toHaveProperty("result", null);
     expect(f.messages.find((value) => value.id === 4)).toHaveProperty("error.code", -32601);
@@ -233,7 +236,7 @@ test("configuration correspondence, registration/removal, progress and unsupport
       method: "client/unregisterCapability",
       params: { unregisterations: [{ id: "hover", method: "textDocument/hover" }] },
     });
-    await Bun.sleep(5);
+    await f.answered(5);
     expect(f.events.some(Schema.is(LanguageContextEvent.cases.Progress))).toBe(true);
     const capabilities = f.events.filter(Schema.is(LanguageContextEvent.cases.CapabilitiesChanged));
     expect(capabilities[1]?.capabilities.methods).toContain("textDocument/hover");
@@ -267,7 +270,7 @@ test("stale push diagnostics discarded, unversioned labelled and applyEdit fails
       method: "workspace/applyEdit",
       params: { edit: { changes: {} } },
     });
-    await Bun.sleep(5);
+    await f.answered(1);
     const diagnostics = f.events.filter(Schema.is(LanguageContextEvent.cases.Diagnostics));
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]?.diagnostics.freshness).toBe("unversioned");

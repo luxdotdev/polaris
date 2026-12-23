@@ -76,8 +76,21 @@ test.skipIf(process.platform === "win32").each([false, true])(
             yield* Effect.promise(() => until(() => registered() === null));
             expect(registered()).toBeNull();
 
-            const sibling = Bun.spawn([Bun.which("node")!, script], {
-              env: { ...process.env, ...environment },
+            // Presents the retired capability as the bootstrap does, and exits once it is refused.
+            const peer = join(root, "peer.cjs");
+            yield* Effect.promise(() =>
+              writeFile(
+                peer,
+                `const socket = require('node:net').connect(process.env.POLARIS_PROFILE_SOCKET);
+const token = process.env.POLARIS_PROFILE_TOKEN;
+socket.on('error', () => {});
+socket.on('close', () => process.exit(0));
+socket.on('connect', () => socket.write(JSON.stringify({kind:'register',runtime:'node',pid:process.pid,token})+'\\n'));`
+              )
+            );
+
+            const sibling = Bun.spawn([Bun.which("node")!, peer], {
+              env: { ...process.env, ...environment, NODE_OPTIONS: "" },
               stdout: "ignore",
               stderr: "ignore",
             });
@@ -88,8 +101,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
                 await sibling.exited;
               })
             );
-            yield* Effect.sleep(250);
-            expect(() => targets.get(TEST_SESSION, sibling.pid)).toThrow("not registered");
+            expect(yield* Effect.promise(() => sibling.exited)).toBe(0);
           })
         ).pipe(Effect.provide(layer))
       );
