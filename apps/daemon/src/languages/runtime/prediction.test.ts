@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
 import { LanguageDocumentNotification } from "@polaris/protocol";
-import { fixture } from "./fixtures.testing.ts";
+import { admissionFixture } from "./processAdmission.testing.ts";
 
 test("prediction lookup never starts a server and requires the requesting Client's exact synchronized draft", async () => {
-  const f = await fixture();
+  const f = await admissionFixture();
 
   try {
     const { context } = await f.acquire("one");
     expect(f.broker.predictionDocument("one", f.checkout, f.uri, "draft")).toBeUndefined();
-    expect(f.processes).toHaveLength(0);
-    await f.open("one", context);
-    await f.ready("one", context);
+    expect(f.spawnCount()).toBe(0);
+    await f.openReady(context);
     expect(f.broker.predictionDocument("two", f.checkout, f.uri, "draft")).toBeUndefined();
     expect(f.broker.predictionDocument("one", f.checkout, f.uri, "different")).toBeUndefined();
     const found = f.broker.predictionDocument("one", f.checkout, f.uri, "draft");
@@ -29,10 +28,10 @@ test("prediction lookup never starts a server and requires the requesting Client
     expect(
       f.broker.predictionDocument("one", f.checkout, f.uri, "new")?.fence.documents[0]?.version
     ).toBe(2);
-    f.revoke();
+    f.broker.invalidateTrust(f.checkout);
     expect(f.broker.predictionDocument("one", f.checkout, f.uri, "new")).toBeUndefined();
-    expect(f.processes).toHaveLength(1);
+    expect(f.spawnCount()).toBe(1);
   } finally {
-    await f.dispose();
+    await f.broker.close();
   }
 });
