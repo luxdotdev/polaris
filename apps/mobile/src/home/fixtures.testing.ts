@@ -145,9 +145,14 @@ export const question = (
     openedAt,
   });
 
-export const summary = (s: AgentSession, pending: ReadonlyArray<ApprovalRequest> = []) =>
+export const summary = (
+  s: AgentSession,
+  pending: ReadonlyArray<ApprovalRequest> = [],
+  unseenSince: string | null = null
+) =>
   new SessionSummary({
     session: s,
+    unseenSince,
     pendingApprovals: pending,
     lastTurnPreview: null,
     subagents: [],

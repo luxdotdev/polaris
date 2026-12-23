@@ -54,7 +54,9 @@ Only `__DEV__` builds read the variable; the bridge itself is a script and never
 `HostConnection`, so a Host offline at launch is followed once it connects) and folds it
 (`fold.ts`); `model/` turns the folded Hosts into Home's sections, lines and replies; `ui/` draws
 them. An approval whose command runs past four lines is answered in the agent session, never
-inline. `scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
+inline. An Unseen agent session (ADR 0140) that stays in front for 5 seconds is marked seen on its
+Host (`feed/visits.ts`, run from the shell), so it leaves Finished on every Client.
+`scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
 `src/hosts/` is Paper M7: each Host's Connection State and route, read only.
 
 ## Navigation

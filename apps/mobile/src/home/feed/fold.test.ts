@@ -17,7 +17,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { applyHostItem, emptyHostFeed } from "./fold.ts";
+import { applyHostItem, emptyHostFeed, hostItemFold } from "./fold.ts";
 
 const at = "2026-10-29T00:00:00.000Z";
 
@@ -128,6 +128,58 @@ test("idle compaction's Turn leaves the last reply on Home", () => {
 
   expect(entry?.replyPreview).toBe("The parser is split");
   expect(entry?.session.turnCount).toBe(2);
+});
+
+test("a Turn ending makes a session Unseen until any Client sees it, without moving it on Home", () => {
+  const start = HostStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(1),
+    workspaces: [],
+    worktrees: [],
+    sessions: [session("s", "w")],
+    constellations: [],
+  });
+
+  const later = "2026-10-29T00:05:00.000Z";
+
+  const seen = HostStreamItem.cases.Event.make({
+    envelope: new EventEnvelope({
+      sequence: Sequence.make(3),
+      occurredAt: later,
+      commandId: null,
+      event: DomainEvent.cases.SessionSeenChanged.make({
+        sessionId: SessionId.make("s"),
+        unseenSince: null,
+      }),
+    }),
+  });
+
+  const apply = hostItemFold(["session.unseen"]);
+  const finished = [start, ended(2, turn(0, {}))].reduce(apply, emptyHostFeed);
+  const read = apply(finished, seen).sessions.get("s");
+
+  expect(finished.sessions.get("s")?.unseenSince).toBe(at);
+  expect(read?.unseenSince).toBeNull();
+  expect(read?.session.updatedAt).toBe(at);
+});
+
+test.each([
+  ["idle compaction's Turn", ["session.unseen"] as const, { idleCompaction: true }],
+  ["a Turn on a Host that never announced session.unseen", [] as const, {}],
+])("%s leaves the session seen", (_, capabilities, fields) => {
+  const items = [
+    HostStreamItem.cases.Snapshot.make({
+      sequence: Sequence.make(1),
+      workspaces: [],
+      worktrees: [],
+      sessions: [session("s", "w")],
+      constellations: [],
+    }),
+    ended(2, turn(0, fields)),
+  ];
+
+  const state = items.reduce(hostItemFold(capabilities), emptyHostFeed);
+
+  expect(state.sessions.get("s")?.unseenSince).toBeNull();
 });
 
 test("Home folds inherited Approvals under the parent and clears their attention on withdrawal", () => {

@@ -14,6 +14,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useVisits } from "../home/feed/useVisits.ts";
 import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
@@ -170,6 +171,8 @@ const Arranged = ({
   const top = frontOf(navigation.top, leads);
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
+
+  useVisits(top);
 
   const thread = useMemo<DuoThread>(() => {
     if (session === null) return {};
