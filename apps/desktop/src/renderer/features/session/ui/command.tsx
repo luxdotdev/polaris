@@ -19,6 +19,7 @@ import { useSettled } from "./commandFold.ts";
 import { CommandLine, commandLabel, commandLineOf, commandOpenOf } from "./commandLine.ts";
 import { type Hue, LiveMark, WELL } from "./items.tsx";
 import { SyntaxRuns } from "./LineCode.tsx";
+import { OutputText } from "./OutputText.tsx";
 import { SummaryLine } from "./runSummary.tsx";
 
 type CommandView = Extract<ItemView, { kind: "command" }>;
@@ -30,9 +31,11 @@ const OWN = "rounded-card bg-fill-selected";
 
 const Output = ({
   output,
+  cwd,
   newlines,
 }: {
   readonly output: string;
+  readonly cwd: string | undefined;
   readonly newlines: number | undefined;
 }) => {
   const [all, setAll] = useState(false);
@@ -50,7 +53,7 @@ const Output = ({
         </button>
       ) : null}
       <pre className="text-code-inline text-text-subtle max-h-[480px] overflow-auto px-3 py-2 font-mono leading-[18px] break-all whitespace-pre-wrap">
-        {all ? output : tail.text}
+        <OutputText text={all ? output : tail.text} cwd={cwd} />
       </pre>
     </div>
   );
@@ -221,7 +224,9 @@ export const Command = ({
           <BackgroundAction itemId={item.id} />
         </div>
       )}
-      {hasOutput && open ? <Output output={item.output} newlines={item.outputNewlines} /> : null}
+      {hasOutput && open ? (
+        <Output output={item.output} cwd={item.cwd} newlines={item.outputNewlines} />
+      ) : null}
       {!hasOutput && open ? (
         <p className="text-caption text-text-subtle border-hairline border-t px-3 py-1.5">
           No output
