@@ -16,7 +16,7 @@ import { createCommandRegistry } from "../routes/commands.ts";
 import { createNavigation, disposeNavigations, settle } from "../routes/navigation.testing.ts";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../test/bridge.testing.ts";
-import { useShownApproval } from "./approvalInView.ts";
+import { REVEAL_APPROVAL, useShownApproval } from "./approvalInView.ts";
 import { shellCommands } from "./commands.ts";
 
 // Bound at call time: a top-level `screen` binds before dom.testing.ts gives a document.
@@ -170,6 +170,35 @@ test("⌘⇧A answers the lowest card on screen, not the first pending (F4)", as
   commands.run("approval.approve");
   await waitFor(() => expect(answered().map(([id]) => id)).toEqual([second.id]));
 });
+
+test.each(["approval.approve", "approval.deny"] as const)(
+  "%s under Output's overlay shows the card first and answers only on the next press",
+  async (command) => {
+    const [first, second] = requests(2);
+
+    if (first === undefined || second === undefined) throw new Error("two requests");
+    const commands = mount([first, second]);
+    const sections = [...document.querySelectorAll("section")];
+    const conversation = sections[0]?.parentElement;
+
+    if (conversation == null) throw new Error("no conversation");
+
+    sections.forEach((section, i) => {
+      section.getBoundingClientRect = () => new DOMRect(0, 100 + i * 300, 400, 200);
+    });
+    conversation.setAttribute("inert", "");
+    // As the lane does: revealing a card closes the overlay.
+    conversation.addEventListener(REVEAL_APPROVAL, () => conversation.removeAttribute("inert"));
+
+    commands.run(command);
+    await settle();
+    expect(answered()).toEqual([]);
+    expect(conversation.hasAttribute("inert")).toBe(false);
+
+    commands.run(command);
+    await waitFor(() => expect(answered().map(([id]) => id)).toEqual([second.id]));
+  }
+);
 
 test("with several pending and none in view, ⌘⇧A answers none", async () => {
   const commands = mount(requests(2), []);
