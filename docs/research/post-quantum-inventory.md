@@ -27,7 +27,7 @@ Verdicts: **this release** (the one that carries ENG-1215), **follow-up** (an is
 | 1 | Relay end-to-end channel | Noise IK, X25519 | Yes | **This release**: ADR 0127 |
 | 2 | Sealed pushes and Live Activity slices | HPKE, DHKEM(P-256) | Yes | **Follow-up**: X-Wing HPKE |
 | 3 | SSH to Hosts | The user's OpenSSH | Yes | **Not needed** in code; hybrid by default since OpenSSH 9.0 |
-| 4 | TLS to the relay, gateway, Account Server, site | The provider's edge | Yes | **Not needed**: already `X25519MLKEM768`; one **follow-up** for the relay's own client |
+| 4 | TLS to the relay, gateway, Account Server, site | The provider's edge | Yes | **Not needed**: already `X25519MLKEM768`; the relay's own client since ENG-1231 |
 | 5 | Remote Access (Tailscale) | WireGuard, Curve25519; plus ML-KEM-768 when both peers run Tailscale v1.106+ | Only with a peer older than v1.106 | **Not needed**: Tailscale's to change |
 | 6 | Relay key proofs, gateway key, push and live tickets | Ed25519 | Signature | **Not needed** yet |
 | 7 | Account statements, Remote Agent and registration tokens | EdDSA JWT | Signature | **Not needed** yet |
@@ -129,10 +129,9 @@ What isn't hybrid:
 
 - **The Mobile App** on iOS before 26: `URLSession` offers the hybrid group from iOS 26.
   Not measured here. What it carries to the relay is already end-to-end encrypted (item 1).
-- **The relay's own HTTPS client** (`apps/relay/Cargo.toml`: reqwest on rustls 0.23 with the
-  `ring` provider, which has no ML-KEM), used for `POST /api/push`. It carries the APNs token
-  and a payload that is sealed anyway (item 2). Switching to the `aws-lc-rs` provider with
-  `prefer-post-quantum` is a dependency change in one file. **Follow-up** (ENG-1231), low.
+- **The relay's own HTTPS client**, used for `POST /api/push`, until ENG-1231: rustls's `ring`
+  provider has no ML-KEM. It now uses `aws-lc-rs` with `prefer-post-quantum`, and negotiated
+  `X25519MLKEM768` with `polaris.lux.dev` on 2026-12-23.
 - **A Remote Agent's client** to `mcp.polaris.lux.dev`: the gateway reads that traffic by
   design (ADR 0124), so TLS is all that protects it on the way in. The edge offers the hybrid
   group; whether it is used is the agent vendor's client's choice.
@@ -140,7 +139,7 @@ What isn't hybrid:
   (voice) and AWS KMS were not tested. Theirs to change.
 - **Certificates** are RSA and ECDSA everywhere: signatures, so not harvestable.
 
-- **Verdict**: **not needed** beyond the relay client follow-up. Check again when a provider
+- **Verdict**: **not needed** beyond the relay's client (done, ENG-1231). Check again when a provider
   or a runtime changes; the commands are in Method.
 
 ## 5. Remote Access over Tailscale
