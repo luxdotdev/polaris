@@ -3,7 +3,12 @@
  * on WebGL, fed by the `terminal` feed), and the "Open in terminal" hand-off.
  * The shell wraps a pane in `TerminalDock` or `PaneTerminal`; other features run commands in it.
  */
-export { TerminalDock, type TerminalDockProps } from "./ui/TerminalDock.tsx";
+export {
+  TerminalDock,
+  type TerminalDockProps,
+  toggleHint,
+  useTerminalDock,
+} from "./ui/TerminalDock.tsx";
 
 export {
   EditorColumn,

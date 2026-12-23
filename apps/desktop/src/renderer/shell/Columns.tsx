@@ -6,7 +6,6 @@
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import type { SharedSessionRef } from "../routes/selection.ts";
 import { Panel } from "@polaris/ui";
-import { useRef } from "react";
 import { slots } from "../app/slots.tsx";
 import { HostStage } from "../features/empty/index.ts";
 import { useStage, WaitingStage } from "../features/onboarding/index.ts";
@@ -14,6 +13,7 @@ import { PaneTerminal } from "../features/terminal/index.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "./hooks.ts";
 import { OutputLane } from "./OutputLane.tsx";
+import { useOutputLane } from "./useOutputLane.ts";
 import { hasClientCapability } from "../features/bridge.ts";
 import { InDesktopApp } from "../features/desktop-only/InDesktopApp.tsx";
 
@@ -41,26 +41,45 @@ const WorkspacePane = ({
   </section>
 );
 
-/** A session shared with you: the owner's Workspace is known only by its id in the session. */
-const SharedColumns = ({ hostKey, sessionId }: SharedSessionRef) => {
-  const lane = useRef<HTMLDivElement>(null);
+interface LaneProps {
+  readonly hostKey: string;
+  /** Null until a shared session says which Workspace it is in: no Output yet. */
+  readonly workspaceId: string | null;
+  readonly sessionId: SessionId;
+}
 
-  const workspaceId = useApp(
-    (s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.workspaceId ?? null
-  );
+/** Intent and Output; under Output's overlay Intent takes no focus or clicks. */
+const SessionColumns = ({ hostKey, workspaceId, sessionId }: LaneProps) => {
+  const { lane, panel, view, covering } = useOutputLane(hostKey, workspaceId ?? "", sessionId);
 
   return (
-    <div ref={lane} className="flex min-w-0 flex-1 gap-2">
+    <div ref={lane} className="relative isolate flex min-w-0 flex-1 gap-2">
       <Panel asChild className="mb-2 min-w-[320px] flex-1">
-        <section aria-label="Intent">
+        <section aria-label="Intent" inert={covering && workspaceId !== null}>
           <slots.SessionIntent hostKey={hostKey} sessionId={sessionId} />
         </section>
       </Panel>
       {workspaceId === null ? null : (
-        <OutputLane hostKey={hostKey} workspaceId={workspaceId} sessionId={sessionId} lane={lane} />
+        <OutputLane
+          hostKey={hostKey}
+          workspaceId={workspaceId}
+          sessionId={sessionId}
+          view={view}
+          lane={lane}
+          panel={panel}
+        />
       )}
     </div>
   );
+};
+
+/** A session shared with you: the owner's Workspace is known only by its id in the session. */
+const SharedColumns = ({ hostKey, sessionId }: SharedSessionRef) => {
+  const workspaceId = useApp(
+    (s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.workspaceId ?? null
+  );
+
+  return <SessionColumns hostKey={hostKey} workspaceId={workspaceId} sessionId={sessionId} />;
 };
 
 export const Columns = () => {
@@ -128,24 +147,5 @@ const NewSchedulePane = ({ hostKey, workspaceId }: PaneAt) => {
         </div>
       )}
     </WorkspacePane>
-  );
-};
-
-const SessionColumns = ({
-  hostKey,
-  workspaceId,
-  sessionId,
-}: PaneAt & { readonly sessionId: SessionId }) => {
-  const lane = useRef<HTMLDivElement>(null);
-
-  return (
-    <div ref={lane} className="flex min-w-0 flex-1 gap-2">
-      <Panel asChild className="mb-2 min-w-[320px] flex-1">
-        <section aria-label="Intent">
-          <slots.SessionIntent hostKey={hostKey} sessionId={sessionId} />
-        </section>
-      </Panel>
-      <OutputLane hostKey={hostKey} workspaceId={workspaceId} sessionId={sessionId} lane={lane} />
-    </div>
   );
 };
