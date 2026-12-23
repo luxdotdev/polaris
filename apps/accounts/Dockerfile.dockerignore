@@ -1,4 +1,4 @@
-# Manifests, the lockfile and patches for the install; then only the Account Server's sources.
+# Manifests, the lockfile and patches for the install; then only the Account Server's sources and the packages it bundles.
 *
 !package.json
 !bun.lock
@@ -8,6 +8,7 @@
 !extensions/*/package.json
 !tooling/package.json
 !packages/protocol/src
+!packages/view-state/src
 !apps/accounts
 apps/accounts/node_modules
 apps/accounts/.turbo
