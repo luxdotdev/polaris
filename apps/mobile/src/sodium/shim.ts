@@ -104,7 +104,16 @@ export const sodiumOver = (native: NativeSodium) => ({
     out: Uint8Array,
     parts: ReadonlyArray<Uint8Array>,
     key?: Uint8Array | null
-  ) => native.crypto_generichash(out, concat(parts), key ?? EMPTY),
+  ) => {
+    const joined = concat(parts);
+
+    // HMAC passes its key pads here and zeroes only its own copies (ADR 0127, Code).
+    try {
+      native.crypto_generichash(out, joined, key ?? EMPTY);
+    } finally {
+      joined.fill(0);
+    }
+  },
   sodium_memzero: (buffer: Uint8Array) => {
     buffer.fill(0);
   },

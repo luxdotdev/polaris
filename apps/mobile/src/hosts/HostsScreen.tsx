@@ -244,7 +244,8 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
   const dev = useDevHosts();
   const hosts = dev ?? followed.map(toInput);
   const [openId, setOpenId] = useState<string | null>(DEV_HOST_SHEET);
-  const notes = useUnlinkNotes();
+  // Every note says a Host stayed linked; one that revoked this iPhone after the wait didn't.
+  const notes = useUnlinkNotes().filter(({ hostId }) => relay.routeOf(hostId) !== null);
   const unlinking = useUnlinking(openId);
   const linkAnother = useLinkAnother(DEV_HOST_LINK);
   const now = useTicking(hosts.some(({ state }) => state === "reconnecting"));

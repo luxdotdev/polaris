@@ -63,7 +63,8 @@ Push to Linked Devices (`devices.registerPush`, `wake`) is in `../push/README.md
    while the link is still open: a link that ends first links nothing.
 4. The device closes that socket and dials as itself; from then on it handshakes normally.
 
-A link is used once and expires after five minutes (`LINK_TTL_MS`). `devices.add` links a
+A link is spent once the whole handshake succeeds: an init with a valid proof but a bad ML-KEM
+key gets no reply and leaves it open. It is used once and expires after five minutes (`LINK_TTL_MS`). `devices.add` links a
 device another Host already linked, from its relay address and Noise key.
 
 ## Web App access (ADR 0148)

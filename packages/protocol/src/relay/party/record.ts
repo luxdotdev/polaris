@@ -83,8 +83,12 @@ export const attempt = <A>(
 export const sameBytes = (a: Uint8Array, b: Uint8Array) =>
   a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
 
-/** One established Noise session: seals plaintext into data records and opens the peer's. */
+/**
+ * One established Noise session: seals plaintext into data records and opens the peer's.
+ * It owns its two transport keys; whoever ends the session calls `dispose`.
+ */
 export class RelaySession {
+  private disposed = false;
   private sent = 0;
   private received = 0;
   private readonly sender: CipherState;
@@ -97,16 +101,30 @@ export class RelaySession {
     readonly remoteStatic: Uint8Array,
     /** Noise's handshake hash: equal on both sides, usable as a channel binding. */
     readonly handshakeHash: Uint8Array,
-    sendKey: Uint8Array,
-    receiveKey: Uint8Array
+    private readonly sendKey: Uint8Array,
+    private readonly receiveKey: Uint8Array
   ) {
     this.sender = new CipherState(sendKey);
     this.receiver = new CipherState(receiveKey);
     this.ad = writeRecord(RecordType.Data, tag, new Uint8Array(0));
   }
 
+  /** Zeroes both transport keys (ADR 0127); `seal` and `open` fail from then on. Safe to repeat. */
+  dispose(): void {
+    this.disposed = true;
+    this.sendKey.fill(0);
+    this.receiveKey.fill(0);
+  }
+
+  // A zeroed key still encrypts, so nothing may reach the ciphers after `dispose`.
+  private assertOpen(): void {
+    if (this.disposed)
+      throw new RelayChannelError({ reason: "exhausted", message: "the session ended" });
+  }
+
   /** Data records for `bytes`, split into chunks of at most MAX_PLAINTEXT_CHUNK, in order. */
   seal(bytes: Uint8Array): Array<Uint8Array> {
+    this.assertOpen();
     const records: Array<Uint8Array> = [];
     let offset = 0;
 
@@ -127,6 +145,7 @@ export class RelaySession {
 
   /** The plaintext of the next data record. Records must arrive in order; a gap fails here. */
   open(record: Uint8Array): Uint8Array {
+    this.assertOpen();
     const { type, tag, body } = readRecord(record);
 
     if (type !== RecordType.Data || !sameBytes(tag, this.tag))
