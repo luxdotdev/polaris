@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { gen, property } from "@anomaly/tear/pbt";
+import { gen, property, registerProfile } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { redactText } from "./index.ts";
 
@@ -7,11 +7,14 @@ import { redactText } from "./index.ts";
 // match", and everything after that point came back as written.
 const TIMEOUT_MS = 600_000;
 
-// No limit per case: a busy CI runner takes seconds over 2 MiB. linearGuard.slow.test.ts guards speed.
+// No limit per case or in all: a busy CI runner takes seconds over 2 MiB. linearGuard.slow.test.ts
+// guards speed.
+registerProfile("unhurried", { slowCaseMs: null, totalGenerationTimeoutMs: null });
+
 const prOptions =
   process.env.PBT_PROFILE === "nightly"
     ? { timeout: TIMEOUT_MS }
-    : { seed: 0x2eda_0516n, maxRuns: 60, timeout: TIMEOUT_MS, slowCaseMs: null };
+    : { profile: "unhurried", seed: 0x2eda_0516n, maxRuns: 60, timeout: TIMEOUT_MS };
 
 const SECRET = "hunter2secret";
 
