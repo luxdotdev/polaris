@@ -21,10 +21,11 @@ const onLinux = () => probeClaudeSandbox({ platform: "linux", find: which });
 
 const cleanup: Array<string> = [];
 
-const original = process.env.PATH;
+let originalPath: string | undefined;
 
 afterEach(() => {
-  process.env.PATH = original;
+  if (originalPath === undefined) delete process.env.PATH;
+  else process.env.PATH = originalPath;
 
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
 });
@@ -45,14 +46,17 @@ describe("the Reviewer under a bare systemd PATH", () => {
     async () => {
       const home = tempDir();
       cleanup.push(home);
+      originalPath = process.env.PATH;
+      const bareBin = join(home, "bare-bin");
       const bin = join(home, ".local", "bin");
+      mkdirSync(bareBin, { recursive: true });
       mkdirSync(bin, { recursive: true });
       const claude = stub(bin, "claude", 'echo "2.1.0 (Claude Code)"');
       stub(bin, "bwrap", "exit 0");
       stub(bin, "socat", "exit 0");
 
       // What runServe does at start: the service's bare PATH, merged with the user's.
-      process.env.PATH = userPath({ env: { HOME: home, PATH: "/usr/bin:/bin", SHELL: "" } });
+      process.env.PATH = userPath({ env: { HOME: home, PATH: bareBin, SHELL: "" } });
 
       const fake = new FakeClaude();
       const driver = makeClaudeDriver({ query: fake.query, stagingDir: join(home, "staging") });
@@ -79,10 +83,10 @@ describe("the Reviewer under a bare systemd PATH", () => {
       expect(reviewerShell("claude", onLinux)).toBe("checks");
       await Effect.runPromise(Scope.close(scope, Exit.void));
 
-      process.env.PATH = "/usr/bin:/bin";
+      process.env.PATH = bareBin;
       expect(reviewerShell("claude", onLinux)).toBe("none");
       // It starts real stub processes, which take seconds to launch on a loaded macOS runner.
     },
-    15_000
+    60_000
   );
 });

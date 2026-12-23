@@ -39,8 +39,9 @@ export const gitDirsOf = async (cwd: string): Promise<GitDirs> => {
     await gitText(cwd, ["rev-parse", "--absolute-git-dir", "--git-common-dir"])
   ).split("\n");
 
+  // Git prints `/` on Windows, where watches report `\`: `realpath` gives the form they compare in.
   // `--git-common-dir` is relative to `cwd` in the main checkout.
-  return { gitDir, commonDir: await realpath(resolve(cwd, common)) };
+  return { gitDir: await realpath(gitDir), commonDir: await realpath(resolve(cwd, common)) };
 };
 
 const tryWatch = (directory: string, changed: (path: string) => void) => {
@@ -68,7 +69,8 @@ export const watchGitState = (dirs: GitDirs, changed: () => void): (() => void) 
   const own = subscribeDirectoryChanges(dirs.gitDir, (path) => {
     const name = basename(path);
 
-    if (name === "logs") armLogs();
+    // The directory itself stands for changes that were dropped: `logs` may be one of them.
+    if (name === "logs" || path === dirs.gitDir) armLogs();
 
     // No name (or a watcher error) reports the directory itself: count it.
     if (path === dirs.gitDir || STATE.has(name)) changed();

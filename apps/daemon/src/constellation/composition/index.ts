@@ -1,10 +1,11 @@
 import {
   type Attempt,
+  type AttemptId,
   ConstellationTransferError,
   RemoteDeliveryPacket,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Effect, Layer, Option, Stream } from "effect";
+import { Context, Effect, Layer, Option, Stream } from "effect";
 import { frameLine } from "../delivery/framing.ts";
 import { registerStartupGraphs } from "../../engine/sessionBoundary.ts";
 import { Engine } from "../../engine/Engine.ts";
@@ -65,10 +66,16 @@ import { validateRemoteDelivery } from "./remoteDelivery.ts";
 
 export { StartupAbandoned } from "./startupAbandoned.ts";
 
+/** Observe completion of the per-Attempt resume callback, not its scheduling. */
+export class ResumeAttemptObserved extends Context.Reference<
+  ((id: AttemptId) => Effect.Effect<void>) | undefined
+>("polaris/daemon/constellation/ResumeAttemptObserved", { defaultValue: () => undefined }) {}
+
 const localRuntime = Layer.unwrap(
   Effect.gen(function* () {
     const owner = yield* ConstellationOwner;
     const store = yield* EventStore;
+    const resumed = yield* ResumeAttemptObserved;
 
     const context = yield* Effect.context<
       | WorktreeSetupService
@@ -106,7 +113,10 @@ const localRuntime = Layer.unwrap(
 
         if (graph !== undefined) yield* startAttempt(graph, attempt);
       }),
-      resumeWorker: resumeAttempt,
+      resumeWorker:
+        resumed === undefined
+          ? resumeAttempt
+          : (attempt) => resumeAttempt(attempt).pipe(Effect.tap(() => resumed(attempt.id))),
       failed: workerFailed,
     });
   })

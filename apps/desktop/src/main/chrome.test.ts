@@ -77,7 +77,7 @@ describe("menuKeys", () => {
     expect(keys.opens(key("keyUp", "Alt"))).toBe(false);
   });
 
-  test("Alt as a modifier, AltGr and Alt+Tab away don't", () => {
+  test("Alt as a modifier, AltGr, Alt+Tab away and Alt+Space's system menu don't", () => {
     const keys = menuKeys();
 
     keys.opens(key("keyDown", "Alt", { alt: true }));
@@ -87,15 +87,6 @@ describe("menuKeys", () => {
     keys.opens(key("keyDown", "Alt", { alt: true, control: true }));
     expect(keys.opens(key("keyUp", "Alt", { control: true }))).toBe(false);
 
-    keys.opens(key("keyDown", "Alt", { alt: true }));
-    keys.reset();
-    expect(keys.opens(key("keyUp", "Alt"))).toBe(false);
-  });
-
-  test("Alt+Space: the system menu's loop resets, so its Alt release opens nothing", () => {
-    const keys = menuKeys();
-
-    // The Space never reaches the page; the window sees WM_ENTERMENULOOP instead.
     keys.opens(key("keyDown", "Alt", { alt: true }));
     keys.reset();
     expect(keys.opens(key("keyUp", "Alt"))).toBe(false);

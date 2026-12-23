@@ -158,14 +158,12 @@ type Desktop = Effect.Success<ReturnType<typeof daemon>>;
 
 const waitConnected = (desktop: Desktop) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 600; i++) {
+    for (;;) {
       const status: RemoteAgentRouteStatus = yield* desktop["remoteAgents.status"]();
 
       if (status.connected) return status;
       yield* Effect.sleep("25 millis");
     }
-
-    throw new Error("the route never connected");
   });
 
 const enable = (desktop: Desktop, gateway: TestDevice) =>
@@ -185,13 +183,18 @@ const enable = (desktop: Desktop, gateway: TestDevice) =>
   });
 
 /** The gateway's session to the Host and an RPC client over it; null when refused. */
-const openLink = (status: RemoteAgentRouteStatus, gateway: TestDevice, noise = gateway.noise) =>
+const openLink = (
+  status: RemoteAgentRouteStatus,
+  gateway: TestDevice,
+  noise = gateway.noise,
+  tries?: number
+) =>
   Effect.gen(function* () {
     const socket = yield* Effect.promise(() => DeviceSocket.connect(relay.url, gateway.identity));
     const noiseKey = Option.getOrThrow(fromBase64Url(status.host.noiseKey));
 
     const session = yield* Effect.promise(() =>
-      handshake(socket, { address: status.host.relayAddress, noiseKey }, noise, undefined, 2)
+      handshake(socket, { address: status.host.relayAddress, noiseKey }, noise, undefined, tries)
     );
 
     if (session === null) {
@@ -222,7 +225,7 @@ test("a gateway with a valid token delegates and reads a session; other people a
 
         // Another key from the gateway's address is not the gateway.
         const stranger = yield* Effect.promise(makeDevice);
-        expect(yield* openLink(status, gateway, stranger.noise)).toBeNull();
+        expect(yield* openLink(status, gateway, stranger.noise, 2)).toBeNull();
 
         const link = yield* openLink(status, gateway);
 
@@ -278,7 +281,7 @@ test("a gateway with a valid token delegates and reads a session; other people a
         );
 
         expect(after._tag).not.toBe("RemoteAgentRefused");
-        expect(yield* openLink(status, gateway)).toBeNull();
+        expect(yield* openLink(status, gateway, gateway.noise, 2)).toBeNull();
         link.socket.close();
         expect((yield* desktop["remoteAgents.status"]()).agents).toEqual([]);
       })

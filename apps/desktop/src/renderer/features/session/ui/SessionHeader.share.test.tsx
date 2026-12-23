@@ -108,6 +108,7 @@ test("a session the feed lists as shared with you offers neither", () => {
 
   act(() => feed?.listener.items?.([listed("shared-abc")]));
 
+  expect(page.getByTestId("share-role").textContent).toBe("Contributor");
   expect(page.queryByTestId("session-menu")).toBeNull();
   expect(renamable(page)).toBe(false);
 });

@@ -9,10 +9,16 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { Effect, Exit, SubscriptionRef } from "effect";
+import { Effect, Exit, Fiber, SubscriptionRef } from "effect";
 import { testSealer } from "../secure/secure.testing.ts";
-import { harness, signIn, until } from "./github.testing.ts";
+import { harness, signIn, signInQuietly, until } from "./github.testing.ts";
 import { GitHub } from "./index.ts";
+
+const polls = (h: ReturnType<typeof harness>) =>
+  h.fake.requests.filter((r) => r.name === "/login/oauth/access_token").length;
+
+/** The device flow's next wait: any sleep but the poll loop's minute. */
+const nextWait = (h: ReturnType<typeof harness>) => h.asleep((ms) => ms !== 60_000);
 
 const harnesses: Array<ReturnType<typeof harness>> = [];
 
@@ -46,7 +52,7 @@ describe("signing in with the device flow", () => {
     expect(readFileSync(join(h.dir, "accounts.json"), "utf8")).not.toContain("gho_");
   });
 
-  test("keeps polling while pending and slows down when told to", async () => {
+  test("keeps polling while pending", async () => {
     const h = open();
 
     await h.run(
@@ -54,17 +60,20 @@ describe("signing in with the device flow", () => {
         const gh = yield* GitHub;
         const started = yield* gh.startSignIn();
 
-        yield* h.advance(5000);
-        yield* h.advance(5000);
+        for (const polled of [1, 2]) {
+          expect(yield* nextWait(h)).toBe(5000);
+          yield* h.advance(5000);
+          yield* nextWait(h);
+          expect(polls(h)).toBe(polled);
+        }
+
         h.fake.approveDevice(started.userCode, "hubot");
         yield* h.advance(5000);
         yield* until(gh.accounts, (v) => v.accounts.length === 1);
       })
     );
 
-    const polls = h.fake.requests.filter((r) => r.name === "/login/oauth/access_token");
-
-    expect(polls.length).toBe(3);
+    expect(polls(h)).toBe(3);
   });
 
   test("a slow_down answer adds five seconds before the next poll", async () => {
@@ -75,16 +84,21 @@ describe("signing in with the device flow", () => {
         const gh = yield* GitHub;
         const started = yield* gh.startSignIn();
 
-        // Polling at 4.9 s is too fast for the fake: it says slow_down (interval 10).
+        h.network.answer = () => {
+          h.network.answer = null;
+
+          return Response.json({ error: "slow_down" });
+        };
+
+        yield* nextWait(h);
         yield* h.advance(5000);
+        expect(yield* nextWait(h)).toBe(10_000);
+
         h.fake.approveDevice(started.userCode, "mona");
-        yield* h.advance(9000);
-        yield* h.advance(1000);
+        yield* h.advance(10_000);
         yield* until(gh.accounts, (v) => v.accounts.length === 1);
       })
     );
-
-    expect(h.fake.requests.filter((r) => r.name === "/login/oauth/access_token").length).toBe(2);
   });
 
   test("a denied code fails the sign-in and stores nothing", async () => {
@@ -220,25 +234,34 @@ describe("tokens", () => {
   test("a 401 refreshes once, even for calls made at the same time", async () => {
     const h = open();
 
-    const titles = await h.run(
+    const { exits, before } = await h.run(
       Effect.gen(function* () {
         const gh = yield* GitHub;
 
-        yield* signIn(h, "mona");
+        yield* signInQuietly(h, "mona");
         h.fake.expireAccessTokens();
 
-        const pull = { repo: { owner: "acme", name: "widgets" }, number: 42 };
-        const both = yield* Effect.all([gh.detail(pull), gh.detail(pull)], { concurrency: 2 });
+        const before = polls(h);
+        const { promise, resolve } = Promise.withResolvers<void>();
 
-        return both.map((d) => d.title);
+        const search = Effect.exit(
+          gh.searchReviewers({ repo: { owner: "acme", name: "widgets" }, number: 42 }, "")
+        );
+
+        h.network.hold = promise;
+        const calls = yield* Effect.forkChild(Effect.all([search, search], { concurrency: 2 }));
+
+        yield* h.requestsHeld(2);
+        h.network.hold = null;
+        resolve();
+
+        return { exits: yield* Fiber.join(calls), before };
       })
     );
 
-    expect(titles).toEqual([
-      "Retry webhook deliveries with backoff",
-      "Retry webhook deliveries with backoff",
-    ]);
-    expect(h.fake.requests.filter((r) => r.name === "/login/oauth/access_token").length).toBe(2);
+    expect(exits.map(Exit.isSuccess)).toEqual([true, true]);
+    expect(h.fake.requests.filter((r) => r.status === 401).length).toBe(2);
+    expect(polls(h) - before).toBe(1);
   });
 
   test("refreshes ahead of the 8-hour expiry", async () => {

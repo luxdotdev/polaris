@@ -5,7 +5,7 @@ import { WorktreeRequest } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { A, B, CID, task } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
-import { commitAll, makeRepo, removeTempDir, write } from "../git/testing.ts";
+import { commitAll, HEAVY_GIT_MS, makeRepo, removeTempDirSettled, write } from "../git/testing.ts";
 import { TransferStorage } from "./transfers/storage.ts";
 import { ConstellationWorktrees } from "./worktrees.ts";
 
@@ -45,100 +45,119 @@ const bump = async (cwd: string, content: string) => {
   return commitAll(cwd, content.trim());
 };
 
-test("an explicit base fast-forwards a reused clean worktree and refuses a dirty retry", async () => {
-  const root = await makeRepo({ "README.md": "base\n" });
+test(
+  "an explicit base fast-forwards a reused clean worktree and refuses a dirty retry",
+  async () => {
+    const root = await makeRepo({ "README.md": "base\n" });
 
-  try {
-    await run(
-      Effect.gen(function* () {
-        const trees = yield* ConstellationWorktrees;
-        const review = yield* trees.prepare(request(root, "review"));
-        const base = yield* Effect.promise(() => bump(root, "new base\n"));
-        const reused = { worktree: review.worktree, branch: review.branch };
-        const retried = yield* trees.prepare(request(root, "review:2", A, { ...reused, base }));
+    try {
+      await run(
+        Effect.gen(function* () {
+          const trees = yield* ConstellationWorktrees;
+          const review = yield* trees.prepare(request(root, "review"));
+          const base = yield* Effect.promise(() => bump(root, "new base\n"));
+          const reused = { worktree: review.worktree, branch: review.branch };
+          const retried = yield* trees.prepare(request(root, "review:2", A, { ...reused, base }));
 
-        expect(retried.worktree).toBe(review.worktree);
-        expect(yield* Effect.promise(() => head(retried.worktree))).toBe(base);
+          expect(retried.worktree).toBe(review.worktree);
+          expect(yield* Effect.promise(() => head(retried.worktree))).toBe(base);
 
-        write(review.worktree, "README.md", "do not discard\n");
+          write(review.worktree, "README.md", "do not discard\n");
 
-        const refused = yield* Effect.flip(
-          trees.prepare(request(root, "review:3", A, { ...reused, base }))
-        );
+          const refused = yield* Effect.flip(
+            trees.prepare(request(root, "review:3", A, { ...reused, base }))
+          );
 
-        expect(refused.code).toBe("E-WORKTREE-BASE");
-        expect(refused.fix).toContain("new worktree path and a new branch");
-        expect(readFileSync(join(review.worktree, "README.md"), "utf8")).toBe("do not discard\n");
-      })
-    );
-  } finally {
-    removeTempDir(`${root}.worktrees`);
-    removeTempDir(root);
-  }
-}, 15_000);
+          expect(refused.code).toBe("E-WORKTREE-BASE");
+          expect(refused.fix).toContain("new worktree path and a new branch");
+          expect(readFileSync(join(review.worktree, "README.md"), "utf8")).toBe("do not discard\n");
+        })
+      );
+    } finally {
+      await removeTempDirSettled(`${root}.worktrees`);
+      await removeTempDirSettled(root);
+    }
+  },
+  HEAVY_GIT_MS
+);
 
-test("an explicit base cannot overwrite ignored files in a reused worktree", async () => {
-  const root = await makeRepo({ ".gitignore": "local.conf\n" });
+test(
+  "an explicit base cannot overwrite ignored files in a reused worktree",
+  async () => {
+    const root = await makeRepo({ ".gitignore": "local.conf\n" });
 
-  try {
-    await run(
-      Effect.gen(function* () {
-        const trees = yield* ConstellationWorktrees;
-        const review = yield* trees.prepare(request(root, "review"));
-        const oldHead = yield* Effect.promise(() => head(review.worktree));
-        write(review.worktree, "local.conf", "keep the local file\n");
-        write(root, ".gitignore", "");
-        write(root, "local.conf", "newly tracked\n");
-        const base = yield* Effect.promise(() => commitAll(root, "Track local.conf"));
+    try {
+      await run(
+        Effect.gen(function* () {
+          const trees = yield* ConstellationWorktrees;
+          const review = yield* trees.prepare(request(root, "review"));
+          const oldHead = yield* Effect.promise(() => head(review.worktree));
+          write(review.worktree, "local.conf", "keep the local file\n");
+          write(root, ".gitignore", "");
+          write(root, "local.conf", "newly tracked\n");
+          const base = yield* Effect.promise(() => commitAll(root, "Track local.conf"));
 
-        const refused = yield* Effect.flip(
-          trees.prepare(
-            request(root, "review:2", A, {
-              worktree: review.worktree,
-              branch: review.branch,
-              base,
-            })
-          )
-        );
+          const refused = yield* Effect.flip(
+            trees.prepare(
+              request(root, "review:2", A, {
+                worktree: review.worktree,
+                branch: review.branch,
+                base,
+              })
+            )
+          );
 
-        expect(refused.code).toBe("E-WORKTREE-BASE");
-        expect(refused.fix).toContain("new worktree path and a new branch");
-        expect(yield* Effect.promise(() => head(review.worktree))).toBe(oldHead);
-        expect(readFileSync(join(review.worktree, "local.conf"), "utf8")).toBe(
-          "keep the local file\n"
-        );
-      })
-    );
-  } finally {
-    removeTempDir(`${root}.worktrees`);
-    removeTempDir(root);
-  }
-}, 15_000);
+          expect(refused.code).toBe("E-WORKTREE-BASE");
+          expect(refused.fix).toContain("new worktree path and a new branch");
+          expect(yield* Effect.promise(() => head(review.worktree))).toBe(oldHead);
+          expect(readFileSync(join(review.worktree, "local.conf"), "utf8")).toBe(
+            "keep the local file\n"
+          );
+        })
+      );
+    } finally {
+      await removeTempDirSettled(`${root}.worktrees`);
+      await removeTempDirSettled(root);
+    }
+  },
+  HEAVY_GIT_MS
+);
 
-test("an exact-base review cannot borrow another Task's worktree and can read that head in its own", async () => {
-  const root = await makeRepo({ "README.md": "base\n" });
+test(
+  "an exact-base review cannot borrow another Task's worktree and can read that head in its own",
+  async () => {
+    const root = await makeRepo({ "README.md": "base\n" });
 
-  try {
-    await run(
-      Effect.gen(function* () {
-        const trees = yield* ConstellationWorktrees;
-        const author = yield* trees.prepare(request(root, "author"));
-        const claimed = yield* Effect.promise(() => bump(author.worktree, "claimed\n"));
-        const borrowed = request(root, "borrowed", B, { base: claimed, worktree: author.worktree });
-        const refusal = yield* Effect.flip(trees.prepare(borrowed));
+    try {
+      await run(
+        Effect.gen(function* () {
+          const trees = yield* ConstellationWorktrees;
+          const author = yield* trees.prepare(request(root, "author"));
+          const claimed = yield* Effect.promise(() => bump(author.worktree, "claimed\n"));
 
-        expect(refusal.code).toBe("E-WORKTREE-BASE");
-        expect(refusal.fix).toContain("its own worktree");
-        const review = yield* trees.prepare(request(root, "review", B, { base: claimed }));
-        const replacement = yield* Effect.promise(() => bump(author.worktree, "replacement\n"));
+          const borrowed = request(root, "borrowed", B, {
+            base: claimed,
+            worktree: author.worktree,
+          });
 
-        expect(replacement).not.toBe(claimed);
-        expect(review.worktree).not.toBe(author.worktree);
-        expect(yield* Effect.promise(() => head(review.worktree))).toBe(claimed);
-      })
-    );
-  } finally {
-    removeTempDir(`${root}.worktrees`);
-    removeTempDir(root);
-  }
-}, 15_000);
+          const refusal = yield* Effect.flip(trees.prepare(borrowed));
+
+          expect(refusal.code).toBe("E-WORKTREE-BASE");
+          expect(refusal.fix).toContain("its own worktree");
+          const review = yield* trees.prepare(request(root, "review", B, { base: claimed }));
+
+          const replacement = yield* Effect.promise(() => bump(author.worktree, "replacement\n"));
+
+          expect(replacement).not.toBe(claimed);
+          expect(review.worktree).not.toBe(author.worktree);
+
+          expect(yield* Effect.promise(() => head(review.worktree))).toBe(claimed);
+        })
+      );
+    } finally {
+      await removeTempDirSettled(`${root}.worktrees`);
+      await removeTempDirSettled(root);
+    }
+  },
+  HEAVY_GIT_MS
+);

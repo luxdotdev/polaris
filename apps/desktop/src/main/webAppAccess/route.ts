@@ -18,7 +18,7 @@ import {
   type WebAppAccount,
   WebAppHostRegistration,
 } from "@polaris/protocol";
-import { Deferred, Effect, Option, Redacted, Schema } from "effect";
+import { Clock, Deferred, Effect, Option, Redacted, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import {
   APPROVAL_CANCELLED,
@@ -233,7 +233,7 @@ export const finishEnable = Effect.fn("WebAppAccess.finishEnable")(function* (
 
   const wait = (n: number): Effect.Effect<BoundWebAppHost, IpcError, Accounts> =>
     Effect.gen(function* () {
-      if (Date.now() >= pending.expiresAt.getTime())
+      if ((yield* Clock.currentTimeMillis) >= pending.expiresAt.getTime())
         return yield* Effect.fail(expired(account.login));
 
       const bound = yield* bindOnce(account, pending.signed);

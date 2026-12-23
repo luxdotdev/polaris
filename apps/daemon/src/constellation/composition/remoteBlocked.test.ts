@@ -38,12 +38,12 @@ import {
   send,
   setup,
   STANDALONE,
-  wait,
   WORKER,
   world,
   fakeWorkerAdmission,
 } from "../delivery/testing.ts";
 import { validateRemoteDelivery } from "./remoteDelivery.ts";
+import { watchInputDelivered } from "./remoteDelivery.testing.ts";
 import { recordRemoteBlockTrace } from "./remoteBlocked.trace.testing.ts";
 
 const acceptFeed = Effect.fnUntraced(function* () {
@@ -81,7 +81,7 @@ const acceptFeed = Effect.fnUntraced(function* () {
 
   for (const { command, context } of commands)
     yield* store.commit({
-      commandId: CommandId.make(crypto.randomUUID()),
+      commandId: CommandId.make(`feed:${command._tag}`),
       decide: (model) => {
         const result = decideConstellation(model.constellations.get(CID), command, context);
         expect(result.rejection).toBeNull();
@@ -124,7 +124,6 @@ test.each(["accepted dependency", "answer before block", "amendment"] as const)(
         yield* send(WORKER);
         const workerContext = yield* Effect.context<EventStore | ConstellationSessionEffects>();
         const arrived = yield* Deferred.make<void>();
-        const settled = yield* Deferred.make<void>();
         const remoteId = HostId.make("remote-worker");
         let checks = 0;
         let ownerStore: EventStore["Service"] | undefined;
@@ -150,13 +149,13 @@ test.each(["accepted dependency", "answer before block", "amendment"] as const)(
                   yield* Deferred.succeed(arrived, undefined);
                 })
               ).pipe(Effect.provide(workerContext));
-              yield* Deferred.succeed(settled, undefined);
             }).pipe(Effect.orDie),
         });
 
         yield* Effect.promise(() =>
           owner.run(
             Effect.gen(function* () {
+              const delivered = yield* watchInputDelivered(yield* EventStore, CID, WORKER);
               yield* setup();
               const graphs = yield* Constellations;
               const store = yield* EventStore;
@@ -223,13 +222,7 @@ test.each(["accepted dependency", "answer before block", "amendment"] as const)(
                 amendment ? "working" : "blocked"
               );
               yield* finish(WORKER).pipe(Effect.provide(workerContext));
-              yield* Deferred.await(settled);
-              yield* wait(() =>
-                Effect.map(
-                  store.model,
-                  (m) => m.constellations.get(CID)!.inputDeliveries.size === 1
-                )
-              );
+              yield* delivered(input.id);
               expect(checks).toBeGreaterThanOrEqual(2);
               expect(worker.turns).toHaveLength(1);
 
@@ -274,5 +267,6 @@ test.each(["accepted dependency", "answer before block", "amendment"] as const)(
         );
       })
     );
-  }
+  },
+  60_000
 );

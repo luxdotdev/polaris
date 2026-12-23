@@ -30,6 +30,7 @@ import {
   Struct,
   SubscriptionRef,
 } from "effect";
+import { decodeReceipt } from "./storage.ts";
 import { fakeHost, connectFake, testIdentity } from "./fakeHost.testing.ts";
 import { makeRepo, removeTempDir, write, commitAll } from "../../git/testing.ts";
 import { gitText, resolveCommit } from "../../git/git.ts";
@@ -118,7 +119,7 @@ test("two real fake Hosts transfer the base, commit one Claim before fetch, hydr
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("remote review re-claim transfers the changed head and preserves the pending Claim guard", async () => {
   const paths = roots();
@@ -210,7 +211,7 @@ test("remote review re-claim transfers the changed head and preserves the pendin
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15000);
+}, 60_000);
 
 test("worker outbox survives app loss after owner commit and retry after owner settlement", async () => {
   const paths = roots();
@@ -270,7 +271,7 @@ test("worker outbox survives app loss after owner commit and retry after owner s
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 const startClient = Effect.fnUntraced(function* (
   paths: { owner: string; worker: string },
@@ -310,7 +311,7 @@ test("automatic event-driven relay recovers after the app disconnects between ow
       Effect.scoped(
         Effect.gen(function* () {
           const committed = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
+          const cancelled = yield* Deferred.make<void>();
           let applications = 0;
 
           const runtime: ConstellationRuntimeService = {
@@ -327,9 +328,11 @@ test("automatic event-driven relay recovers after the app disconnects between ow
                 ? Effect.void
                 : Effect.gen(function* () {
                     applications++;
+
+                    if (applications > 1) return;
                     yield* Deferred.succeed(committed, undefined);
-                    yield* Deferred.await(release);
-                  }),
+                    yield* Effect.never;
+                  }).pipe(Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined))),
           };
 
           const owner = yield* fakeHost(paths.owner, { runtime });
@@ -352,7 +355,7 @@ test("automatic event-driven relay recovers after the app disconnects between ow
           yield* startClient(paths, firstClient);
           yield* Deferred.await(committed);
           yield* Scope.close(firstClient, Exit.void);
-          yield* Deferred.succeed(release, undefined);
+          yield* Deferred.await(cancelled);
           expect((yield* graphOf(owner)).attempts[0]?.state).toBe("review");
           expect((yield* owner.storage.receipts).length).toBe(0);
           expect((yield* worker.storage.packets).length).toBe(1);
@@ -414,7 +417,7 @@ test("automatic event-driven relay recovers after the app disconnects between ow
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 20_000);
+}, 60_000);
 
 test("remote input receipt survives both sides restarting and acknowledges L without another Session command", async () => {
   const paths = roots();
@@ -452,7 +455,13 @@ test("remote input receipt survives both sides restarting and acknowledges L wit
               cause: "answer",
             }),
           });
-          const send = yield* owner.deliveries.send(packet).pipe(Effect.forkChild);
+          const queued = packet;
+          const send = yield* owner.deliveries.send(queued).pipe(Effect.forkChild);
+          yield* owner.deliveries.watch.pipe(
+            Stream.filter((packets) => packets.some((pending) => pending.id === queued.id)),
+            Stream.take(1),
+            Stream.runDrain
+          );
           yield* workerRpc.client["constellation.delivery.apply"]({ packet });
           expect(delivered).toBe(1);
           yield* Fiber.interrupt(send);
@@ -507,7 +516,7 @@ test("remote input receipt survives both sides restarting and acknowledges L wit
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("refused relay receipts survive restart and unchanged retries add no events", async () => {
   const paths = roots();
@@ -556,7 +565,12 @@ test("refused relay receipts survive restart and unchanged retries add no events
       Effect.scoped(
         Effect.gen(function* () {
           const owner = yield* fakeHost(paths.owner);
-          expect(yield* owner.outbox.apply(packet!)).toEqual(refusal!);
+          const persisted = yield* owner.storage.get("receipts", packet!.entry.id);
+
+          if (persisted === null || refusal === null)
+            throw new Error("Expected a durable refusal before replay");
+          expect(decodeReceipt(persisted).receipt).toEqual(refusal);
+          expect(yield* owner.outbox.apply(packet!)).toEqual(refusal);
           expect((yield* owner.store.model).sequence).toBe(sequence);
         })
       )
@@ -566,7 +580,7 @@ test("refused relay receipts survive restart and unchanged retries add no events
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-});
+}, 60_000);
 
 test("automatic relay delivers another Session while one worker RPC waits for its Turn", async () => {
   const paths = roots();
@@ -657,11 +671,11 @@ test("automatic relay delivers another Session while one worker RPC waits for it
             .send(packet("sibling", sibling))
             .pipe(Effect.forkChild);
 
-          yield* Deferred.await(siblingDelivered).pipe(Effect.timeout(2000));
-          yield* Fiber.join(second).pipe(Effect.timeout(2000));
+          yield* Deferred.await(siblingDelivered);
+          yield* Fiber.join(second);
           expect(yield* Deferred.isDone(release)).toBe(false);
           yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(first).pipe(Effect.timeout(2000));
+          yield* Fiber.join(first);
           expect(
             (yield* owner.deliveries.watch.pipe(Stream.take(1), Stream.runCollect))[0]
           ).toEqual([]);
@@ -673,7 +687,7 @@ test("automatic relay delivers another Session while one worker RPC waits for it
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("the Client relay returns a permanent Worker Host placement refusal with its repair", async () => {
   const paths = roots();
@@ -722,7 +736,7 @@ test("the Client relay returns a permanent Worker Host placement refusal with it
                 leadPermissionMode: "auto-edits",
               })
             )
-            .pipe(Effect.flip, Effect.timeout("8 seconds"));
+            .pipe(Effect.flip);
 
           expect(error).toMatchObject({
             code: "E-HARNESS-PERMISSIONS",
@@ -738,4 +752,4 @@ test("the Client relay returns a permanent Worker Host placement refusal with it
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);

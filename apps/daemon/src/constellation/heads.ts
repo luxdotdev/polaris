@@ -5,7 +5,7 @@ import {
   type ConstellationRejected,
   type HostId,
 } from "@polaris/protocol";
-import { type Duration, Effect, Predicate, Struct } from "effect";
+import { Context, type Duration, Effect, Predicate, Struct } from "effect";
 import { gitText, runGitRaw } from "../git/git.ts";
 import { interruptibleGit } from "../git/interrupt.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -43,6 +43,10 @@ const commitsWithPrefix = async (cwd: string, prefix: string): Promise<ReadonlyA
   });
 };
 
+export class HeadLookup extends Context.Reference<
+  (cwd: string, prefix: string, signal: AbortSignal) => Promise<ReadonlyArray<string>>
+>("polaris/constellation/HeadLookup", { defaultValue: () => commitsWithPrefix }) {}
+
 /** What a short head names: one commit, several, nothing git knows (left as given), or no answer in time. */
 export type HeadResolution =
   | { readonly head: string }
@@ -60,19 +64,23 @@ export const resolveHead = (
 ): Effect.Effect<HeadResolution> => {
   if (!isShortSha(value)) return Effect.succeed({ head: value });
 
-  return interruptibleGit({
-    try: () => commitsWithPrefix(cwd, value),
-    catch: () => "unreadable" as const,
-  }).pipe(
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    Effect.map((commits): HeadResolution =>
-      commits.length > 1 ? { ambiguous: commits } : { head: commits[0] ?? value }
-    ),
-    Effect.timeoutOrElse({
-      duration: deadline,
-      orElse: () => Effect.succeed({ timedOut: true } as const),
-    })
-  );
+  return Effect.gen(function* () {
+    const lookup = yield* HeadLookup;
+
+    return yield* interruptibleGit({
+      try: (signal) => lookup(cwd, value, signal),
+      catch: () => "unreadable" as const,
+    }).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      Effect.map((commits): HeadResolution =>
+        commits.length > 1 ? { ambiguous: commits } : { head: commits[0] ?? value }
+      ),
+      Effect.timeoutOrElse({
+        duration: deadline,
+        orElse: () => Effect.succeed({ timedOut: true } as const),
+      })
+    );
+  });
 };
 
 const refused = (

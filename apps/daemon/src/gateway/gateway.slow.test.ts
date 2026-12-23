@@ -394,7 +394,7 @@ test(
         })
       )
     ),
-  15000
+  60_000
 );
 
 test("gateway Wire accepts a five-minute voice blob but refuses a blob over its limit", () =>

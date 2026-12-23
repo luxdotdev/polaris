@@ -27,10 +27,10 @@ const W = BYTE_STREAM_WINDOW_BYTES;
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
-/** Polls `probe` for up to a second. */
+/** Polls until `probe` holds, and returns it. */
 const eventually = (probe: () => boolean) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 100 && !probe(); i++) yield* Effect.sleep("10 millis");
+    while (!probe()) yield* Effect.sleep("10 millis");
 
     return probe();
   });

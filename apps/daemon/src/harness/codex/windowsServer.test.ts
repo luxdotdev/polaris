@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { join } from "node:path";
-import { isRunning, system32 } from "../../platform/processes.ts";
+import { isRunning, killTree, system32 } from "../../platform/processes.ts";
 import { processCreated, writePrivateFile } from "../../platform/windowsNative.ts";
 import { readAppServerState, stopAppServer, tokenFileOf } from "./AppServer.ts";
 import { ownsListen, serverArgs } from "./windowsServer.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const windowsOnly = test.skipIf(process.platform !== "win32");
 
@@ -30,6 +31,9 @@ test.skipIf(!elevated)("a state file another account owns is not trusted", () =>
 });
 
 describe("a server a previous Daemon left", () => {
+  /** The recorded server, gone by now; only its listener still runs. */
+  const RECORDED_PID = 0x7fff_fff0;
+
   /** A stand-in for its listener: a cmd.exe whose command line ends in `note`. */
   const standIn = (note: string) =>
     Bun.spawn(
@@ -55,15 +59,25 @@ describe("a server a previous Daemon left", () => {
       };
 
       try {
-        await Bun.sleep(300);
+        const createdAt = async (pid: number) => {
+          for (;;) {
+            const created = processCreated(pid);
+
+            if (created !== null) return created;
+
+            await Bun.sleep(20);
+          }
+        };
+
+        const stopped: Record<string, number | null> = {};
 
         for (const [name, child] of Object.entries(children)) {
-          const created = processCreated(child.pid)!;
+          const created = await createdAt(child.pid);
 
           writePrivateFile(
             stateFile,
             JSON.stringify({
-              pid: 0x7fff_fff0,
+              pid: RECORDED_PID,
               version: null,
               codexPath: "codex.cmd",
               socketPath: join(home, "codex.sock"),
@@ -75,10 +89,24 @@ describe("a server a previous Daemon left", () => {
               listenerCreated: String(name === "reusedPid" ? created - 1n : created),
             })
           );
-          await Effect.runPromise(stopAppServer({ stateFile }));
+          stopped[name] = (await Effect.runPromise(stopAppServer({ stateFile }))).stopped;
         }
 
-        await Bun.sleep(500);
+        expect(stopped).toEqual({
+          unrelated: null,
+          otherHome: null,
+          reusedPid: null,
+          ours: RECORDED_PID,
+        });
+
+        const arrived = stillWaiting(
+          () => `ours listener pid ${children.ours.pid} still running after stop`
+        );
+
+        while (isRunning(children.ours.pid)) await Bun.sleep(20);
+
+        arrived();
+
         expect(
           Object.fromEntries(
             Object.entries(children).map(([name, child]) => [name, isRunning(child.pid)])
@@ -90,10 +118,12 @@ describe("a server a previous Daemon left", () => {
           ours: false,
         });
       } finally {
-        for (const child of Object.values(children)) child.kill("SIGKILL");
+        for (const child of Object.values(children)) await killTree(child.pid, "SIGKILL");
+        await Promise.all(Object.values(children).map((child) => child.exited));
         removeTempDir(home);
       }
-    }
+    },
+    60_000
   );
 });
 

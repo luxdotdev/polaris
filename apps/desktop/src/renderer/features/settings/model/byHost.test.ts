@@ -54,8 +54,8 @@ const HOSTS: ReadonlyArray<HostUsage> = [
   },
   {
     key: "vm",
-    // The 90-day-old bucket is outside a 7-day range.
-    buckets: [bucket("2026-09-30T10:00:00Z", 2_000, 0.5), bucket("2026-07-01T10:00:00Z", 9_000, 9)],
+    // The August bucket is outside a 7-day range, though inside a 90-day one.
+    buckets: [bucket("2026-09-30T10:00:00Z", 2_000, 0.5), bucket("2026-08-15T10:00:00Z", 9_000, 9)],
     limits: [limit(20, "2026-09-30T14:20:00Z")],
     indexing: true,
     codexbarFound: false,
@@ -90,7 +90,7 @@ describe("scopeOf", () => {
 
 describe("byHost", () => {
   test("one row per Host for the range, most tokens first, summing to All hosts", () => {
-    const rows = byHost({ hosts: HOSTS, days: 7, now: NOW, estimate: pricedEstimate });
+    const rows = byHost({ hosts: HOSTS.toReversed(), days: 7, now: NOW, estimate: pricedEstimate });
 
     const all = usageSummary({
       buckets: scopeOf(HOSTS, null).buckets,

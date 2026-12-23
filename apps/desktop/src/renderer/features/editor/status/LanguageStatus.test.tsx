@@ -37,9 +37,18 @@ beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 });
 
-afterEach(cleanup);
+const resetStores = () => {
+  standInBridge(null);
+  trustStore.setState(trustStore.getInitialState(), true);
+  statusStore.setState(statusStore.getInitialState(), true);
+};
 
-beforeEach(() => standInBridge(null));
+beforeEach(resetStores);
+
+afterEach(() => {
+  cleanup();
+  resetStores();
+});
 
 test("an unchanged prerequisite retry announces its completed check", () => {
   render(

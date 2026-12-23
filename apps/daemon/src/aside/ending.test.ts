@@ -1,18 +1,20 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Effect, Latch, Predicate, Stream } from "effect";
+import { Deferred, Effect, Latch, Predicate, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { Engine } from "../engine/Engine.ts";
 import { tempDir, waitUntil } from "../engine/testing.ts";
 import { sessionId } from "../suggestedReply/testing.ts";
 import { AsideAnswering } from "./answering.ts";
 import type { AsideRunner } from "./runner.ts";
 import { Asides, TIMED_OUT, WENT_SILENT } from "./service.ts";
-import { asides, eventually, run, seed } from "./testing.ts";
+import { asides, eventually, run, seed, world } from "./testing.ts";
 
-/** A runner that writes `first`, then keeps writing; its process is reaped only once `letGo` runs. */
-const stubborn = (first: string) => {
+/** A runner that writes `chunks`, then waits; its process is reaped only once `letGo` runs. */
+const stubborn = (first: string, ...more: ReadonlyArray<string>) => {
   const state = { reaped: false };
   const gone = Latch.makeUnsafe(false);
+  const written = Deferred.makeUnsafe<void>();
 
   const runner: AsideRunner = (_harness, _job, _cwd, progress) =>
     Effect.gen(function* () {
@@ -26,18 +28,19 @@ const stubborn = (first: string) => {
       );
       yield* progress(first);
 
-      return yield* Effect.forever(
-        Effect.sleep("10 millis").pipe(Effect.andThen(progress(" more")))
-      );
+      for (const chunk of more) yield* progress(chunk);
+      Deferred.doneUnsafe(written, Effect.void);
+
+      return yield* Effect.never;
     });
 
-  return { runner, state, letGo: gone.open };
+  return { runner, state, letGo: gone.open, written: Deferred.await(written) };
 };
 
 /** Each `AsideDelta` text the session stream carried, as it arrives. */
 const deltas = Effect.gen(function* () {
   const seen: Array<string> = [];
-  let live = false;
+  const live = yield* Deferred.make<void>();
 
   yield* (yield* Engine)
     .subscribeSession({
@@ -48,15 +51,17 @@ const deltas = Effect.gen(function* () {
     })
     .pipe(
       Stream.runForEach((item) =>
-        Effect.sync(() => {
-          if (Predicate.isTagged(item, "Synchronized")) live = true;
-
-          if (Predicate.isTagged(item, "AsideDelta")) seen.push(item.text);
-        })
+        Predicate.isTagged(item, "Synchronized")
+          ? Deferred.succeed(live, undefined).pipe(Effect.asVoid)
+          : Predicate.isTagged(item, "AsideDelta")
+            ? Effect.sync(() => {
+                seen.push(item.text);
+              })
+            : Effect.void
       ),
       Effect.forkScoped
     );
-  yield* waitUntil(() => live);
+  yield* Deferred.await(live);
 
   return seen;
 });
@@ -64,7 +69,7 @@ const deltas = Effect.gen(function* () {
 const entry = Effect.map(asides, (all) => all[0]?.entries[0]);
 
 test("Stop records the answer as stopped while its runner is still being ended, and no later text streams", async () => {
-  const { runner, state, letGo } = stubborn("Partial");
+  const { runner, state, letGo, written } = stubborn("Partial", " more");
 
   const seen = await run(
     { runner, filename: join(tempDir(), "state.sqlite") },
@@ -76,7 +81,11 @@ test("Stop records the answer as stopped while its runner is still being ended, 
         const { entryId } = yield* service.ask(sessionId, "Status?");
         const answering = yield* AsideAnswering;
 
-        yield* waitUntil(() => answering.current(sessionId)?.text.startsWith("Partial") === true);
+        yield* written;
+        yield* waitUntil(
+          () => answering.current(sessionId)?.text.startsWith("Partial") === true,
+          15_000
+        );
         yield* service.stop(sessionId, entryId);
         const atStop = { entry: yield* entry, reaped: state.reaped };
 
@@ -87,10 +96,11 @@ test("Stop records the answer as stopped while its runner is still being ended, 
         yield* letGo;
         yield* eventually(
           Effect.sync(() => state.reaped),
-          (done) => done
+          (done) => done,
+          "reaped"
         );
         yield* service.clear(sessionId);
-        yield* eventually(service.inFlight, (n) => n === 0);
+        yield* eventually(service.inFlight, (n) => n === 0, "inFlight === 0");
 
         return {
           atStop,
@@ -115,24 +125,31 @@ test("Stop records the answer as stopped while its runner is still being ended, 
 });
 
 test("a timeout records the failure with the partial answer before its runner is reaped", async () => {
-  const { runner, state, letGo } = stubborn("Half an answer");
+  const { runner, state, letGo, written } = stubborn("Half an answer");
 
-  const seen = await run(
-    { runner, filename: join(tempDir(), "state.sqlite"), timeout: "60 millis" },
+  const seen = await Effect.runPromise(
     Effect.gen(function* () {
       yield* seed();
       const service = yield* Asides;
 
       yield* service.ask(sessionId, "Status?");
-      const failed = yield* eventually(entry, (e) => e?.status === "failed");
+      yield* written;
+      yield* TestClock.adjust("60 millis");
+
+      const failed = yield* eventually(entry, (e) => e?.status === "failed", "timeout failure");
       const reaped = state.reaped;
       const left = yield* service.inFlight;
 
       yield* letGo;
-      yield* eventually(service.inFlight, (n) => n === 0);
+      yield* eventually(service.inFlight, (n) => n === 0, "inFlight === 0");
 
       return { failed, reaped, left, reapedInTheEnd: state.reaped };
-    })
+    }).pipe(
+      Effect.provide(
+        world({ runner, filename: join(tempDir(), "state.sqlite"), timeout: "60 millis" })
+      ),
+      Effect.provide(TestClock.layer())
+    )
   );
 
   expect(seen.failed).toMatchObject({ status: "failed", error: TIMED_OUT });
@@ -145,10 +162,12 @@ test("a timeout records the failure with the partial answer before its runner is
 /** Text once, then `ticks` signs of life 20 ms apart without any text, then nothing at all. */
 const thenSilent = (ticks: number) => {
   const state = { ticks: 0 };
+  const started = Deferred.makeUnsafe<void>();
 
   const runner: AsideRunner = (_harness, _job, _cwd, progress, alive) =>
     Effect.gen(function* () {
       yield* progress("Thinking");
+      Deferred.doneUnsafe(started, Effect.void);
 
       while (state.ticks < ticks) {
         yield* Effect.sleep("20 millis");
@@ -159,30 +178,49 @@ const thenSilent = (ticks: number) => {
       return yield* Effect.never;
     });
 
-  return { runner, state };
+  return { runner, state, started: Deferred.await(started) };
 };
 
 test("a runner that goes silent fails early with its own message; one that only thinks is left alone", async () => {
-  const { runner, state } = thenSilent(15);
+  const { runner, state, started } = thenSilent(15);
 
-  const failed = await run(
-    {
-      runner,
-      filename: join(tempDir(), "state.sqlite"),
-      silence: "120 millis",
-      timeout: "30 seconds",
-    },
+  const failed = await Effect.runPromise(
     Effect.gen(function* () {
       yield* seed();
       const service = yield* Asides;
 
       yield* service.ask(sessionId, "Status?");
-      const ended = yield* eventually(entry, (e) => e?.status === "failed");
+      yield* started;
 
-      yield* eventually(service.inFlight, (n) => n === 0);
+      // Advance 20 ms at a time for 15 ticks (300 ms, over twice the 120 ms silence limit).
+      for (let i = 0; i < 15; i++) {
+        yield* TestClock.adjust("20 millis");
+        yield* eventually(
+          Effect.sync(() => state.ticks),
+          (n) => n >= i + 1,
+          `tick ${i + 1}`
+        );
+      }
+
+      expect((yield* entry)?.status).toBe("answering");
+      // Now go silent past the 120 ms limit.
+      yield* TestClock.adjust("120 millis");
+      const ended = yield* eventually(entry, (e) => e?.status === "failed", "silence failure");
+
+      yield* eventually(service.inFlight, (n) => n === 0, "inFlight === 0");
 
       return ended;
-    })
+    }).pipe(
+      Effect.provide(
+        world({
+          runner,
+          filename: join(tempDir(), "state.sqlite"),
+          silence: "120 millis",
+          timeout: "30 seconds",
+        })
+      ),
+      Effect.provide(TestClock.layer())
+    )
   );
 
   // It showed life for 300 ms without text, over twice the limit, and was cut only after that.
@@ -191,7 +229,7 @@ test("a runner that goes silent fails early with its own message; one that only 
 });
 
 test("a Stop whose commit batch fails and is retried keeps every delta it published", async () => {
-  const { runner, letGo } = stubborn("Partial");
+  const { runner, letGo, written } = stubborn("Partial", " more");
   let failNext = false;
 
   const seen = await run(
@@ -214,13 +252,17 @@ test("a Stop whose commit batch fails and is retried keeps every delta it publis
         const { entryId } = yield* service.ask(sessionId, "Status?");
         const answering = yield* AsideAnswering;
 
-        yield* waitUntil(() => answering.current(sessionId)?.text.includes(" more") === true);
+        yield* written;
+        yield* waitUntil(
+          () => answering.current(sessionId)?.text.includes(" more") === true,
+          15_000
+        );
         failNext = true;
         yield* service.stop(sessionId, entryId);
         const stopped = yield* entry;
 
         yield* letGo;
-        yield* eventually(service.inFlight, (n) => n === 0);
+        yield* eventually(service.inFlight, (n) => n === 0, "inFlight === 0");
 
         return { stopped, streamed: [...streamed], left: answering.size() };
       })

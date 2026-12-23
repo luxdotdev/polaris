@@ -4,6 +4,11 @@ status: accepted
 
 # Every change reaches main through the required lane
 
+> Superseded in part by [ADR 0151](0151-only-deterministic-checks-gate-a-merge-and-the-nightly-finds.md):
+> macOS, benchmarks and the darwin build are nightly only, and an expired quarantine entry fails
+> nothing. [Checks](../../CONTRIBUTING.md#checks) has the current policy; what follows records the
+> original lane.
+
 ## Context
 
 CI was slow and mostly red, and a red run blocked nothing, so real breaks sat on main for days

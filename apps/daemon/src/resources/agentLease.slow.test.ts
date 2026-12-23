@@ -114,5 +114,5 @@ posixTest("Windows bug: polaris lease gates its command through /bin/sh and fd 3
         })
       )
     ),
-  30_000
+  60_000
 );

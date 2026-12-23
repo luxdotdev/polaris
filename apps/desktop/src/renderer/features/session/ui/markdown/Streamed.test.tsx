@@ -72,6 +72,7 @@ describe("a streamed message", () => {
       )
     );
 
+    expect(container.textContent).toContain("Hi");
     expect(container.querySelector("svg, image, b, [id='root']")).toBeNull();
   });
 

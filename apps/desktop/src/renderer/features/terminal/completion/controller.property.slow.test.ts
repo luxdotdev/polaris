@@ -107,6 +107,8 @@ function generatorTerminal() {
   };
 }
 
+const SEED = Number(process.env.POLARIS_PBT_SEED ?? 1740);
+
 const outputFrames = fc.array(
   fc.record({
     suffix: fc.string({ unit: fc.constantFrom("c", "k", "h", "🍒"), minLength: 1, maxLength: 8 }),
@@ -116,8 +118,7 @@ const outputFrames = fc.array(
 );
 
 test("Host generators only start for a user-typed line, never for background output", async () => {
-  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
-  console.info(`Generator property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  console.info(`Generator property: 2000 runs; POLARIS_PBT_SEED=${SEED}`);
   await fc.assert(
     fc.asyncProperty(outputFrames, async (outputs) => {
       const t = generatorTerminal();
@@ -143,9 +144,9 @@ test("Host generators only start for a user-typed line, never for background out
       expect(await t.runTimers()).toBe(1);
       t.dispose();
     }),
-    { numRuns: 2_000, seed }
+    { numRuns: 2_000, seed: SEED }
   );
-}, 30_000);
+}, 60_000);
 
 test("async-framed bursts and no-op keys never leave surplus credit for background output (V-174)", async () => {
   const registry = createSpecRegistry({});
@@ -244,6 +245,6 @@ test("async-framed bursts and no-op keys never leave surplus credit for backgrou
       expect(starts).toBe(0);
       popup.dispose();
     }),
-    { numRuns: 300 }
+    { numRuns: 300, seed: SEED }
   );
-}, 30_000);
+}, 60_000);

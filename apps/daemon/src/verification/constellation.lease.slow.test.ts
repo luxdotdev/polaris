@@ -16,7 +16,7 @@ import { WORKER, send, setup, silentTwice, world } from "../constellation/delive
 import { observeWorkerHost } from "../constellation/recovery.ts";
 import { ConstellationOwner } from "../constellation/runtime.ts";
 import { Constellations } from "../constellation/service.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const ATTEMPT = AttemptId.make("a1");
 
@@ -98,7 +98,8 @@ const runs = pbtRuns(25);
 test(
   "a lease settles lost exactly when the spec's leaseExpire is enabled",
   async () => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(fc.array(op, { minLength: 1, maxLength: 8 }), async (ops) => {
         const w = world();
         await w.run(

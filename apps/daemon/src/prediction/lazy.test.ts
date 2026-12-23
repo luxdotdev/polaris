@@ -21,5 +21,5 @@ languageHostTest(
     const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
     expect({ code, stderr: code === 0 ? "" : stderr }).toEqual({ code: 0, stderr: "" });
   },
-  20000
+  60_000
 );

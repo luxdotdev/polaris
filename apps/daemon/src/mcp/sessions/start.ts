@@ -21,7 +21,9 @@ import { sessionStartCommand, type SessionDefaultsFor, type StartInput } from ".
 import { type PlacedStart, placeStart, type Probed, type StartRefusal } from "./placement.ts";
 
 export type StartEngine = Pick<Engine["Service"], "dispatch"> &
-  Partial<Pick<Engine["Service"], "detectWorktrees" | "authorizeSessionAction">>;
+  Partial<Pick<Engine["Service"], "detectWorktrees" | "authorizeSessionAction">> & {
+    readonly onDetectionJoined?: Effect.Effect<void>;
+  };
 
 export interface PreparedStart {
   readonly command: Command;
@@ -35,14 +37,14 @@ type Detect = NonNullable<StartEngine["detectWorktrees"]>;
 /** Detections in flight per Engine and Workspace: concurrent misses share one `git worktree list`. */
 const flights = new WeakMap<Detect, Map<WorkspaceId, Deferred.Deferred<void>>>();
 
-export const detectOnce = (detect: Detect, workspace: Workspace) =>
+export const detectOnce = (detect: Detect, workspace: Workspace, onJoin = Effect.void) =>
   Effect.suspend(() => {
     const running = flights.get(detect) ?? new Map<WorkspaceId, Deferred.Deferred<void>>();
 
     flights.set(detect, running);
     const current = running.get(workspace.id);
 
-    if (current !== undefined) return Deferred.await(current);
+    if (current !== undefined) return onJoin.pipe(Effect.andThen(Deferred.await(current)));
     const done = Deferred.makeUnsafe<void>();
 
     running.set(workspace.id, done);
@@ -131,7 +133,7 @@ export const prepareStart = (
     );
 
     yield* authorizeSessionAction(caller, { rpc: "dispatch", command: provisional });
-    yield* detectOnce(detectWorktrees, workspace);
+    yield* detectOnce(detectWorktrees, workspace, engine.onDetectionJoined);
     const second = placeStart(yield* store.model, own, input, probed);
 
     if (Result.isFailure(second)) return yield* second.failure;

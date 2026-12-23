@@ -4,8 +4,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { openFile } from "../../api.ts";
 import { createFakeFiles } from "../../files/fake.ts";
 import { fileKey, memoryKeyValue, workspaceKey } from "../../model/drafts.ts";
-import { pinFile, setMarkdownLocked, startEditor } from "../../runtime/actions.ts";
-import { resetBuffers, whenLoaded } from "../../runtime/buffers.ts";
+import { pinFile, setMarkdownLocked, startEditor, stopEditor } from "../../runtime/actions.ts";
+import { configureEditor, resetBuffers, whenLoaded } from "../../runtime/buffers.ts";
 import {
   activateTab,
   closeTab,
@@ -90,7 +90,10 @@ const reset = () => {
 };
 
 afterEach(() => {
+  // The Editor one test starts would otherwise serve the next test file.
+  stopEditor();
   resetBuffers();
+  configureEditor(null);
   reset();
 });
 

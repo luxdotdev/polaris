@@ -21,7 +21,7 @@ The Daemon's socket listener, the RPC server on it, and `polaris bridge`. The se
 | `localDaemon.ts` | How the Daemon's own CLIs reach it: the socket, or on Windows the pipe once its owner is checked. |
 | `serve.ts` | `polaris serve`: `startServer` with `upgrades: true` until SIGINT / SIGTERM. |
 | `byteStreams.ts` | The byte-stream RPCs (ENG-613): `hostAddress.open` bridges a loopback socket to a stream's blobs and credits; `browser.*` and `byteStream.credit` route to `BrowserHosting` (`../browser/`). See Byte streams below. |
-| `byteStreamsHarness.ts` | The byte-stream suites' harness: a throwaway home, a Daemon with these handlers, Clients over the socket, `polaris bridge` or a raw socket, loopback servers. The Browser smoke (`../browser/smoke.e2e.test.ts`) uses it too. |
+| `byteStreamsHarness.ts` | The byte-stream suites' harness: a throwaway home, a Daemon with these handlers, Clients over the socket, `polaris bridge` or a raw socket, loopback servers. The Browser smoke (`../browser/smoke.slow.test.ts`) uses it too. |
 
 The framing and blob channel live in `packages/protocol/src/wire.ts` (shared with the Client): each RPC message is one JSON frame serialized with `RpcSerialization.json`; blobs are kind-1 frames. The writer drains queued JSON before each blob chunk and round-robins between blobs, so a large read never holds up a stream by more than one 256 KiB chunk. Limits (per connection): 512 MiB per blob, 1 GiB buffered, 60 s without progress fails a `take`, unclaimed blobs expire after 5 minutes; stream-sourced outgoing blobs buffer at most 4 chunks.
 
@@ -54,6 +54,8 @@ export const daemonHandlers = Layer.mergeAll(
 ```
 
 and add their capabilities with `startServer({ capabilities: [...] })` (the transport announces `blobs`).
+
+**Startup imports (ENG-1739).** Check the graph with `bun tooling/imports/check.ts --report`. Keep a feature's recovery and watchers eager, but import its optional implementation at the first operation that needs it. For example, `SchedulesLive` starts its timer during startup, while only `schedules.readTime` loads the time reader. `cacheDaemonBuild` shares one build across concurrent calls and finishes it even if the first caller cancels. It keeps only a success: a failure reaches the calls that waited on it, and the next call builds again. A build that puts resources or Layers in a longer-lived scope uses `cacheScopedBuild`, whose attempts each get a child scope that closes on failure; built in the parent, a failed Layer would stay in the memo map and fail every retry.
 
 **BlobChannel is per connection.** Every RPC in `ServerRpcs` carries the `ConnectionBlobs` middleware, which provides the calling connection's `BlobChannel` around each request; handlers read it with `yield* BlobChannel` inside the handler (not while the layer is built). A handler layer that lists `BlobChannel` as a requirement is satisfied at build time by a placeholder that dies if used outside a request, so `startServer` removes `BlobChannel` from the requirements. `transport.slow.test.ts` runs `GitRpcsLive`'s `git.diff` through it.
 

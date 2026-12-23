@@ -123,7 +123,7 @@ const callWithSnapshot = (snapshot: QuotaSnapshot) =>
     )
   );
 
-test("reads per-account cached windows and X4F named-plan evidence without inventing Ultra windows", async () => {
+test("reads cached windows by account and hides the older Max five-hour window when Claude Ultra evidence is newer", async () => {
   const weekly = limit({});
   const fiveHour = limit({ kind: "five-hour", windowMinutes: 300, usedPercent: 72 });
 
@@ -132,7 +132,7 @@ test("reads per-account cached windows and X4F named-plan evidence without inven
       PlanEvidence.make({
         provider: "claude",
         account: ultraAccount,
-        plan: "ultra",
+        plan: "Ultra",
         observedAt: latest,
       }),
     ],
@@ -258,31 +258,6 @@ test.each(["Ultra", "ultra", "Claude Max 20x"])(
     expect(reading.noFiveHour).toMatchObject({ provider: "claude", observedAt: latest });
   }
 );
-
-test("cached Claude Ultra evidence suppresses older Max readings without waiting for CodexBar", async () => {
-  const result = await callWithSnapshot({
-    limits: [limit({ kind: "five-hour", windowMinutes: 300 }), limit({})],
-    plans: [
-      PlanEvidence.make({
-        provider: "claude",
-        account: ultraAccount,
-        plan: "Ultra",
-        observedAt: latest,
-      }),
-    ],
-  });
-
-  expect(result.structuredContent).toMatchObject({
-    accounts: [
-      {
-        provider: "claude",
-        account: ultraAccount,
-        plan: "ultra",
-        windows: [{ kind: "weekly" }],
-      },
-    ],
-  });
-});
 
 test("a reopened legacy CodexBar cache hides only Ultra's unscoped primary with no duration", async () => {
   let sourceRuns = 0;
@@ -521,6 +496,7 @@ test("neither MCP text nor structured output carries credentials, identity or ra
 
 test("an empty cache answers without opening the Usage database or queuing a source run", async () => {
   let sourceRuns = 0;
+  const activeRequests: Array<string> = [];
   const started = Deferred.makeUnsafe<void>();
 
   const queueSource = Effect.sync(() => {
@@ -531,11 +507,35 @@ test("an empty cache answers without opening the Usage database or queuing a sou
   await Effect.runPromise(
     withMcp(
       (root) =>
-        UsageIndexLive({
-          dbPath: join(root, "usage.sqlite"),
-          env: { HOME: root, CODEX_HOME: root },
-          refreshLimitSources: queueSource,
-        }).pipe(Layer.provide(sourceSessions)),
+        Layer.effect(
+          UsageIndex,
+          Effect.map(UsageIndex, (usage) => ({
+            ...usage,
+            changes: (userAccess) => {
+              activeRequests.push("watch");
+
+              return usage.changes(userAccess);
+            },
+            refresh: (harnesses) => {
+              activeRequests.push("refresh");
+
+              return usage.refresh(harnesses);
+            },
+            query: (input, userAccess) => {
+              activeRequests.push("query");
+
+              return usage.query(input, userAccess);
+            },
+          }))
+        ).pipe(
+          Layer.provide(
+            UsageIndexLive({
+              dbPath: join(root, "usage.sqlite"),
+              env: { HOME: root, CODEX_HOME: root },
+              refreshLimitSources: queueSource,
+            }).pipe(Layer.provide(sourceSessions))
+          )
+        ),
       (origin, root) =>
         Effect.gen(function* () {
           const client = yield* connect(origin, workerBinding);
@@ -549,11 +549,13 @@ test("an empty cache answers without opening the Usage database or queuing a sou
           ]);
           expect(result.structuredContent).toEqual({ accounts: [] });
           expect(existsSync(join(root, "usage.sqlite"))).toBe(false);
+          expect(activeRequests).toEqual([]);
           expect(sourceRuns).toBe(0);
 
           const usage = yield* UsageIndex;
           yield* Effect.forkScoped(Stream.runDrain(usage.changes(() => true)));
           yield* Deferred.await(started);
+          expect(activeRequests).toEqual(["watch"]);
           expect(sourceRuns).toBe(1);
         })
     )

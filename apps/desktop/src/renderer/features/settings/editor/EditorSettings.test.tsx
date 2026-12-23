@@ -7,6 +7,7 @@ import type { ConnectionState } from "@polaris/protocol";
 import type { HostView, IpcError, LanguageApi } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { EditorSettings, type EditorSettingsProps } from "./EditorSettings.tsx";
 import { HOST_ID, catalog, hostState } from "./fixture.testing.ts";
 import { resetRecords } from "./record.ts";
@@ -92,6 +93,7 @@ const fakeApi = () => {
   let conflictOnce = false;
   let refuseGets = 0;
   let refuseSets = 0;
+  let languageReads: Promise<void> | null = null;
 
   const get = (scope: SettingsScope) =>
     records.get(JSON.stringify(scope)) ??
@@ -146,8 +148,12 @@ const fakeApi = () => {
 
   const request = async (method: string, input: Input) => {
     calls.push({ method, input });
+    const reply = answer(method, input);
 
-    return answer(method, input);
+    if (method === "languages.settings.get" && input.scope?._tag === "Language")
+      await languageReads;
+
+    return reply;
   };
 
   const api: LanguageApi = {
@@ -175,6 +181,10 @@ const fakeApi = () => {
     },
     refuseWrites: (n: number) => {
       refuseSets = n;
+    },
+    /** Reads of a language's record asked from now on answer once `reads` does; null ends that. */
+    holdLanguageReads: (reads: Promise<void> | null) => {
+      languageReads = reads;
     },
   };
 };
@@ -293,6 +303,27 @@ describe("languages", () => {
     await waitFor(() => expect(fake.records.get(scope)?.settings.providers).toBeUndefined());
   });
 
+  test("a row switched off before the page's first reads answer stays off when they do", async () => {
+    const fake = fakeApi();
+    const reads = Promise.withResolvers<void>();
+
+    fake.holdLanguageReads(reads.promise);
+    renderPage(undefined, fake);
+    const toggle = await page().findByRole("switch", { name: "Rust language tools" });
+
+    // Every read the page asks for has to be held before the hold ends.
+    await act(drained);
+    fake.holdLanguageReads(null);
+    await act(async () => fireEvent.click(toggle));
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+
+    await act(async () => {
+      reads.resolve();
+      await drained();
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+
   test("the host picker shows the picked host and reads its facts", async () => {
     const { fake } = renderPage([
       host("local", "this Mac"),
@@ -354,7 +385,7 @@ describe("advanced", () => {
     fireEvent.click(page().getByRole("button", { name: /Advanced/ }));
     const servers = within(await page().findByRole("region", { name: "Custom language servers" }));
 
-    expect(servers.getByText("/usr/local/bin/zls")).toBeTruthy();
+    expect(await servers.findByText("/usr/local/bin/zls")).toBeTruthy();
     fireEvent.click(servers.getByRole("button", { name: "Remove" }));
     expect(fake.records.get(JSON.stringify(scope))?.revision).toBe(3);
     await act(async () => fireEvent.click(servers.getByRole("button", { name: "Remove zls" })));
@@ -407,6 +438,7 @@ describe("commit messages", () => {
     await waitFor(() => expect(preview()).toContain("feat(ui): the Settings kit"));
     expect(preview()).toContain("Last commit");
     expect(preview()).toContain("Cards and wells.");
+    expect(preview()).not.toContain("a cancel reaches queued requests");
     expect(bridge.sent("git.log")).toEqual([{ ...repo, limit: 1 }]);
   });
 
@@ -632,7 +664,7 @@ describe("custom servers removed elsewhere (12-9)", () => {
     });
     await act(async () => fireEvent.click(overrides.getByRole("button", { name: "Add override" })));
 
-    await waitFor(() => expect(servers.queryByText("zls")).toBeNull());
+    await waitFor(() => expect(servers.queryByText("zls") === null).toBe(true));
     expect(servers.getByRole("button", { name: "Add server" })).toBeTruthy();
     expect(servers.getByLabelText("Server ID")).toHaveProperty("value", "");
     expect(servers.getByLabelText("Executable on the host")).toHaveProperty("value", "");

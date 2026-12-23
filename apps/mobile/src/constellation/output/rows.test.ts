@@ -8,8 +8,6 @@ mockNative();
 
 void mock.module("../../motion/index.ts", () => ({ haptics: { approve: () => undefined } }));
 
-void mock.module("react", () => ({ ...React, memo: <T>(component: T) => component }));
-
 void mock.module("../claim.tsx", () => ({ HandedClaimActions: "HandedClaimActions" }));
 
 void mock.module("../glyphs.tsx", () => ({ GroupGlyph: "GroupGlyph", TaskGlyph: "TaskGlyph" }));

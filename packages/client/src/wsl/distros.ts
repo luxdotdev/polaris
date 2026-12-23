@@ -4,7 +4,7 @@
  * state word still yields the name; the first line is always the header.
  * Verified against WSL 2.7 in English; localized output only through the fake.
  */
-import { Data, Effect, Schema } from "effect";
+import { Data, Deferred, Effect, Exit, Schema } from "effect";
 import { type ChildProcessApi, childProcesses } from "../process/index.ts";
 import { decodeWslOutput, wslEnv } from "./output.ts";
 
@@ -138,38 +138,52 @@ type Run = (file: string, args: ReadonlyArray<string>) => Effect.Effect<RawResul
 const runner =
   (env: Record<string, string | undefined>, timeoutMs: number, processes: ChildProcessApi): Run =>
   (file, args) =>
-    Effect.callback<RawResult>((resume) => {
-      const child = processes.spawn({ file, args, env: wslEnv(env) });
+    Effect.scoped(
+      Effect.gen(function* () {
+        const closed = yield* Deferred.make<RawResult>();
+        const stdout: Array<Uint8Array> = [];
+        const stderr: Array<Uint8Array> = [];
+        let spawnError: NodeJS.ErrnoException | null = null;
+        let timedOut = false;
 
-      const stdout: Array<Uint8Array> = [];
-      const stderr: Array<Uint8Array> = [];
-      let spawnError: NodeJS.ErrnoException | null = null;
-      let timedOut = false;
-      child.stdout?.on("data", (chunk: Uint8Array) => stdout.push(chunk));
-      child.stderr?.on("data", (chunk: Uint8Array) => stderr.push(chunk));
-      child.on("error", (error: NodeJS.ErrnoException) => (spawnError = error));
-      child.on("close", (code) =>
-        resume(
-          Effect.succeed({
-            code: timedOut ? null : code,
-            stdout: concat(stdout),
-            stderr: concat(stderr),
-            spawnError,
-            timedOut,
-          })
-        )
-      );
+        const child = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spawned = processes.spawn({ file, args, env: wslEnv(env) });
+            spawned.stdout?.on("data", (chunk: Uint8Array) => stdout.push(chunk));
+            spawned.stderr?.on("data", (chunk: Uint8Array) => stderr.push(chunk));
+            spawned.on("error", (error: NodeJS.ErrnoException) => (spawnError = error));
+            spawned.on("close", (code) =>
+              Deferred.doneUnsafe(
+                closed,
+                Exit.succeed({
+                  code: timedOut ? null : code,
+                  stdout: concat(stdout),
+                  stderr: concat(stderr),
+                  spawnError,
+                  timedOut,
+                })
+              )
+            );
 
-      const timer = setTimeout(() => {
-        timedOut = true;
-        child.kill();
-      }, timeoutMs);
+            return spawned;
+          }),
+          (spawned) => Effect.sync(() => spawned.kill())
+        );
 
-      return Effect.sync(() => {
-        clearTimeout(timer);
-        child.kill();
-      });
-    });
+        yield* Effect.forkScoped(
+          Effect.sleep(timeoutMs).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                timedOut = true;
+                child.kill();
+              })
+            )
+          )
+        );
+
+        return yield* Deferred.await(closed);
+      })
+    );
 
 /** The names `wsl.exe --list --quiet` printed, one per line; it prints no header or message. */
 export const parseQuietList = (text: string): ReadonlyArray<string> =>

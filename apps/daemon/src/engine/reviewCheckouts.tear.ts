@@ -104,10 +104,12 @@ const tick = () =>
   });
 
 const settleApp = async (app: App): Promise<void> => {
-  const deadline = Date.now() + 2000;
+  // A trial must reject for Tear to shrink it, so this gives up: 10 s is only a hang guard.
+  const deadline = Date.now() + 10_000;
   let stable = 0;
   let lastKey = "";
 
+  // oxlint-disable-next-line polaris/no-capped-poll -- see above
   while (Date.now() < deadline) {
     const model = await runIn(
       app,
@@ -134,6 +136,8 @@ const settleApp = async (app: App): Promise<void> => {
 
     await tick();
   }
+
+  throw new Error(`the checkout never settled: ${lastKey}`);
 };
 
 const dispatchCmd = (app: App, command: Command): Promise<Reply> =>
@@ -255,25 +259,26 @@ const daemon = host<App, Act, Reply, Snap>({
 
     const scope = Effect.runSync(Scope.make());
 
-    const services: Context.Context<Env> = await Effect.runPromise(
-      Layer.buildWithScope(layer, scope)
-    );
-
-    const workspaceId = await Effect.runPromise(
+    const { services, workspaceId } = await Effect.runPromise(
       Effect.gen(function* () {
-        const engine = yield* Engine;
-        const store = yield* EventStore;
-        yield* engine
-          .dispatch({
+        const services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
+
+        const workspaceId = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const store = yield* EventStore;
+          yield* engine.dispatch({
             commandId: CommandId.make("tear-register-ws"),
             command: Command.cases.RegisterWorkspace.make({ path: repoPath, name: "repo" }),
             deviceLabel: "tear",
-          })
-          .pipe(Effect.orDie);
-        const model = yield* store.model;
+          });
 
-        return [...model.workspaces.keys()][0]!;
-      }).pipe(Effect.provide(services))
+          return [...(yield* store.model).workspaces.keys()][0]!;
+        }).pipe(Effect.provide(services));
+
+        return { services, workspaceId };
+      }).pipe(
+        Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void))
+      )
     );
 
     return {

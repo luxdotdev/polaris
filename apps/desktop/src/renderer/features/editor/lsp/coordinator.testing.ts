@@ -142,12 +142,8 @@ export const coordinatorFixture = (
   };
 
   const settled = async (file: ReturnType<typeof open>) => {
-    for (let count = 0; count < 100; count++) {
-      if (file.entry()?.features.options.providers().length) return;
+    while (!file.entry()?.features.options.providers().length)
       await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-
-    throw new Error("Fixture did not become ready");
   };
 
   const providerOf = (file: ReturnType<typeof open>) =>

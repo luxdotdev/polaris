@@ -374,7 +374,7 @@ describe("Daemon Product Telemetry end-to-end", () => {
     } finally {
       await server.close();
     }
-  }, 20_000);
+  }, 60_000);
 
   const verifyOptOut = async (reenabled: boolean) => {
     const root = tempDir();
@@ -496,19 +496,20 @@ describe("Daemon Product Telemetry end-to-end", () => {
                 yield* Deferred.await(secondSleepReached);
               } else {
                 controlled.advanceBy(3_600_000);
-                yield* Effect.yieldNow;
+                yield* Deferred.succeed(releaseFirstTick, undefined);
               }
-
-              expect(server.registrations).toHaveLength(reenabled ? 1 : 0);
-              expect(server.received.map(({ report }) => report.kind)).toEqual(
-                reenabled ? ["heartbeat"] : []
-              );
             }).pipe(
               Effect.provide(telemetryLayer),
               Effect.provideService(Clock.Clock, controlled.clock)
             );
           })
         )
+      );
+
+      // The scope has closed, so no tick is left that could still send.
+      expect(server.registrations).toHaveLength(reenabled ? 1 : 0);
+      expect(server.received.map(({ report }) => report.kind)).toEqual(
+        reenabled ? ["heartbeat"] : []
       );
     } finally {
       await server.close();
@@ -518,12 +519,12 @@ describe("Daemon Product Telemetry end-to-end", () => {
   test(
     "opting out mid-hour cancels the scheduled tick and sends nothing",
     () => verifyOptOut(false),
-    20_000
+    60_000
   );
 
   test(
     "re-enabling Usage Metrics with Crash Reports still on sends a heartbeat, not earlier Usage",
     () => verifyOptOut(true),
-    20_000
+    60_000
   );
 });

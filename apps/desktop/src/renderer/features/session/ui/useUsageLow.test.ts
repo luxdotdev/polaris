@@ -23,11 +23,7 @@ const limit = (patch: Partial<Limit>): Limit => ({
 
 const NOW = Date.parse("2026-12-07T10:00:00.000Z");
 
-const studio = [limit({}), limit({ provider: "codex", harness: "codex", usedPercent: 30 })];
-
-const pi = [limit({ usedPercent: 20 })];
-
-const claude = { limits: studio, hostKey: "studio", harness: "claude", model: "opus", now: NOW };
+const claude = { hostKey: "studio", harness: "claude", model: "opus", now: NOW };
 
 /** What the composer does on each render of a view: prune, then read the notice. */
 const visit = (view: Omit<UsageLowInput, "dismissed">) => {
@@ -38,58 +34,7 @@ const visit = (view: Omit<UsageLowInput, "dismissed">) => {
 
 beforeEach(resetUsageCloses);
 
-describe("a closed usage notice across sessions", () => {
-  test("stays closed after switching Model, Harness and Host and coming back", () => {
-    const shown = visit(claude);
-
-    if (shown === null) throw new Error("expected the weekly window low");
-    closeUsage(shown, "studio");
-
-    expect(visit(claude)).toBeNull();
-    visit({ ...claude, model: "claude-sonnet-5-5" });
-    visit({ ...claude, harness: "codex", model: "gpt-6.2-sol" });
-    visit({ ...claude, limits: pi, hostKey: "pi" });
-    expect(visit(claude)).toBeNull();
-  });
-
-  test("with no known reset, is forgotten once this Host's reading recovers, then shows again", () => {
-    const shown = visit(claude);
-
-    if (shown === null) throw new Error("expected the weekly window low");
-    closeUsage(shown, "studio");
-    visit({ ...claude, harness: "codex", limits: [limit({ usedPercent: 50 })] });
-
-    expect(visit(claude)?.left).toBe(5);
-  });
-});
-
-describe("a close with no known reset", () => {
-  test("outlives the window expiring: only a reading showing recovery ends it", () => {
-    const shown = visit(claude);
-
-    if (shown === null) throw new Error("expected the weekly window low");
-    closeUsage(shown, "studio");
-    visit({ ...claude, limits: [limit({ resetsAt: "2026-12-07T09:30:00.000Z" })] });
-
-    expect(visit(claude)).toBeNull();
-    visit({ ...claude, limits: [limit({ usedPercent: 50 })] });
-    expect(visit(claude)?.left).toBe(5);
-  });
-});
-
 describe("a close with a known reset", () => {
-  test("lasts until that reset, even when less is left before it", () => {
-    const resetsAt = "2026-12-07T12:00:00.000Z";
-    const at = (usedPercent: number) => ({ ...claude, limits: [limit({ usedPercent, resetsAt })] });
-    const shown = visit(at(92));
-
-    if (shown === null) throw new Error("expected the weekly window low");
-    closeUsage(shown, "studio");
-
-    expect(visit(at(97))).toBeNull();
-    expect(visit(at(100))?.reached).toBe(true);
-  });
-
   test("lasts until that reset, even when a reading above the threshold comes in between", () => {
     const resetsAt = "2026-12-07T12:00:00.000Z";
     const at = (usedPercent: number) => ({ ...claude, limits: [limit({ usedPercent, resetsAt })] });

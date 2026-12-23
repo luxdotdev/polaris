@@ -4,10 +4,15 @@ import { C1_STATS, USAGE } from "../../sessions/preview/settingsFixtures.ts";
 import { byConstellation, duration } from "./byConstellation.ts";
 import type { Bucket } from "./usage.ts";
 
+const reversed = {
+  ...C1,
+  constellation: { ...C1.constellation, tasks: C1.constellation.tasks.toReversed() },
+};
+
 const buckets: ReadonlyArray<Bucket> = USAGE.report.buckets;
 
 describe("byConstellation", () => {
-  const rows = byConstellation({ buckets, views: [C1, C2], now: Date.now() });
+  const rows = byConstellation({ buckets, views: [C2, reversed], now: Date.now() });
 
   test("splits the Lead from its workers, per Task, most tokens first", () => {
     expect(rows.map((r) => r.name)).toEqual(["Constellations v1", "Bench leases"]);

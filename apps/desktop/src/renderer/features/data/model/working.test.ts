@@ -93,16 +93,16 @@ describe("the Working strip over a table (DESIGN.md, Data)", () => {
   });
 
   test("its newest query here decides reading or changing", () => {
+    // The Query Log is oldest first; the answer is the newest's either way.
     const entries = [
-      read("update invoices set status = 'overdue'", 1),
       read("select * from invoices", 2),
+      read("update invoices set status = 'overdue'", 1),
     ];
 
-    const reader = tableReader(entries, fixtureSessionLookup, invoices);
-
-    expect(reader === null ? null : readerTitle(reader)).toBe(
-      "Fix overdue totals is changing this table"
-    );
+    expect([title(entries), title(entries.toReversed())]).toEqual([
+      "Fix overdue totals is changing this table",
+      "Fix overdue totals is changing this table",
+    ]);
   });
 
   test("an unknown session is skipped", () => {

@@ -14,7 +14,7 @@ import {
   VulnerabilityFeedItem,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Scope, Stream } from "effect";
+import { Deferred, Effect, Fiber, Predicate, type Scope, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { AT, AWAY, FINDER, HOME, layerAt, OUTSIDER, seed, start } from "./service.testing.ts";
 import type { Vulnerabilities } from "./service.ts";
@@ -122,9 +122,21 @@ test("R1 finding 9: another Workspace's Constellation events do not wake the wat
       yield* commit([started("c-away", AWAY)]);
       const store = yield* EventStore;
       let reads = 0;
+      const woken: Array<string> = [];
 
-      const counted = {
+      const counted: EventStore["Service"] = {
         ...store,
+        subscribe: (options) =>
+          store.subscribe({
+            ...options,
+            filter: (item) => {
+              const passes = options?.filter?.(item) ?? true;
+
+              if (passes && Predicate.isTagged(item, "Event")) woken.push(item.envelope.event._tag);
+
+              return passes;
+            },
+          }),
         model: Effect.tap(
           store.model,
           Effect.sync(() => {
@@ -133,9 +145,10 @@ test("R1 finding 9: another Workspace's Constellation events do not wake the wat
         ),
       };
 
-      const before = yield* store.subscriberCount;
+      const listed = yield* Deferred.make<void>();
 
       const feed = yield* watchSelectedBooks(counted, HOME, ALL).pipe(
+        Stream.tap(() => Deferred.succeed(listed, undefined)),
         Stream.takeUntil(
           (item) => VulnerabilityFeedItem.guards.Changed(item) && item.sweeps.length > 0
         ),
@@ -143,14 +156,14 @@ test("R1 finding 9: another Workspace's Constellation events do not wake the wat
         Effect.forkScoped
       );
 
-      yield* subscribed(before);
+      // Its filter knows HOME's Constellations once it has listed them.
+      yield* Deferred.await(listed);
       yield* commit([accepted("c-away", "L-away")]);
       yield* commit([started("c-away-2", AWAY)]);
-      // Time for a woken watch to read the model before the HOME Sweep is committed.
-      yield* Effect.sleep("50 millis");
       yield* start(FINDER);
       yield* Fiber.join(feed);
 
+      expect(woken).toEqual(["SweepStarted"]);
       // The opening read and the Sweep in HOME; the two AWAY events never woke it.
       expect(reads).toBe(2);
     })

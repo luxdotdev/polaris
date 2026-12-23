@@ -1,10 +1,11 @@
 import { ownError } from "../../transport/userAccess.testing.ts";
 import { expect } from "bun:test";
 import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as P from "@polaris/protocol";
 import { connectRpc, socketTransport } from "@polaris/client";
-import { Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { startServer } from "../../transport/server.ts";
 import { ServerRpcs } from "../../transport/rpcs.ts";
@@ -273,25 +274,49 @@ treeEditTest(
             previewFingerprint: fingerprint(proposal),
           });
 
-          let challenged = 0;
-          let moving = 0;
+          const ready = yield* Deferred.make<void>();
+          let firstMoveVerified = false;
+          let undoVerified = false;
+
+          const expectOriginalTree = Effect.promise(async () => {
+            expect((await readdir(f.root)).sort()).toEqual(["source", "target"]);
+            expect(await readFile(join(f.root, "source", "nested", "file"), "utf8")).toBe(
+              "alpha\r\n"
+            );
+            expect(await readFile(join(f.root, "target", "original"), "utf8")).toBe("overwritten");
+          });
 
           const feed = yield* Stream.runForEach(
             owned.client["languages.context.watch"]({ context }),
             (event) =>
               Effect.gen(function* () {
+                if (Schema.is(P.LanguageContextEvent.cases.Log)(event)) {
+                  yield* Deferred.succeed(ready, undefined);
+
+                  return;
+                }
+
                 if (
                   !Schema.is(P.LanguageContextEvent.cases.ServerRequest)(event) ||
                   !Schema.is(P.LanguageServerRequestPayload.cases.ResourceReceipt)(event.payload)
                 )
                   return;
                 const challenge = event.payload.challenge;
-                challenged++;
 
-                if (Schema.is(P.LanguageResourceReceiptChallenge.cases.Verify)(challenge)) {
-                  expect(challenge.phase).toBeDefined();
+                if (
+                  !firstMoveVerified &&
+                  Schema.is(P.LanguageResourceReceiptChallenge.cases.Verify)(challenge) &&
+                  challenge.phase === "moving"
+                ) {
+                  yield* expectOriginalTree;
+                  firstMoveVerified = true;
+                }
 
-                  if (challenge.phase === "moving") moving++;
+                if (Schema.is(P.LanguageResourceReceiptChallenge.cases.Recover)(challenge)) {
+                  expect(challenge.intent).toBe("undo");
+                  expect(challenge.groupId).toBe(drafts.groupId);
+                  expect(recoveredRevision).toBe(challenge.hostReceiptRevision);
+                  undoVerified = true;
                 }
 
                 const result: P.LanguageResourceReceiptResponse = {
@@ -327,13 +352,22 @@ treeEditTest(
               })
           ).pipe(Effect.forkChild);
 
-          for (let i = 0; i < 100 && issued === undefined; i++) yield* Effect.sleep(1);
-          expect(issued).toBeDefined();
+          yield* Effect.raceFirst(
+            Deferred.await(ready),
+            Fiber.join(feed).pipe(
+              Effect.andThen(Effect.die("Language feed closed before readiness"))
+            )
+          ).pipe(
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () => Effect.die("Language feed did not deliver its readiness snapshot"),
+            })
+          );
           const outcome = yield* owned.client["languages.tree.edit.decide"]({ acceptance, drafts });
           expect(outcome.state).toBe("applied");
           expect(outcome.format).toBe(2);
-          expect(challenged).toBeGreaterThan(4);
-          expect(moving).toBeGreaterThan(0);
+          expect(firstMoveVerified).toBe(true);
+          expect(yield* Effect.promise(() => readdir(f.root))).toEqual([]);
           recoveredRevision = outcome.receiptRevision;
 
           const restored = yield* owned.client["languages.tree.operation.recover"]({
@@ -345,11 +379,14 @@ treeEditTest(
           });
 
           expect(restored.state).toBe("restored");
+          expect(undoVerified).toBe(true);
+          yield* expectOriginalTree;
           expect(provider.messages).toHaveLength(0);
           yield* Effect.sync(() => events.close());
           yield* Fiber.join(feed);
         })
       ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
-  }
+  },
+  60_000
 );

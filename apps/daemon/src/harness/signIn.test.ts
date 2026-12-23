@@ -89,23 +89,22 @@ test("a Turn refused for its sign-in re-probes and shows Codex signed out until 
       const session = yield* watchSignIn(scriptedDriver(events), signIn).open(openOptions);
       yield* Effect.forkScoped(Stream.runDrain(session.events));
 
-      const codexNow = Effect.map(availability.get(false), (report) =>
-        report.harnesses.find((entry) => entry.harness === "codex")
-      );
-
       const until = (want: Partial<HarnessAvailability>) =>
-        Effect.gen(function* () {
-          for (let i = 0; i < 200; i++) {
-            const codex = yield* codexNow;
+        availability.changes.pipe(
+          Stream.map((report) => report.harnesses.find((entry) => entry.harness === "codex")),
+          Stream.filter(
+            (codex): codex is HarnessAvailability =>
+              codex !== undefined && codex.status === want.status && codex.detail === want.detail
+          ),
+          Stream.runHead,
+          Effect.timeout("15 seconds")
+        );
 
-            if (codex?.status === want.status && codex?.detail === want.detail) return codex;
-            yield* Effect.sleep("10 millis");
-          }
-
-          return yield* Effect.die(`codex never became ${JSON.stringify(want)}`);
-        });
-
-      yield* until({ status: "ready", detail: null });
+      const initial = yield* availability.get(false);
+      expect(initial.harnesses.find((entry) => entry.harness === "codex")).toMatchObject({
+        status: "ready",
+        detail: null,
+      });
 
       // The provider refused it and `codex login status` now agrees: the re-probe shows it.
       host.signOut();
@@ -128,4 +127,4 @@ test("a Turn refused for its sign-in re-probes and shows Codex signed out until 
       });
     }).pipe(Effect.scoped, Effect.provide(Availability.layer({ env: host.env, bench: false })))
   );
-});
+}, 60_000);

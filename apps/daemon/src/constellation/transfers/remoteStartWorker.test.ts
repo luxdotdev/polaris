@@ -10,13 +10,13 @@ import {
   RemoteWorkerAssignment,
   Task,
 } from "@polaris/protocol";
-import { Context, Effect, Exit, Layer, Struct } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Struct } from "effect";
 import { AT, CID, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { session } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { RemoteWorkers, type RemoteWorkerHooks } from "./assignments.ts";
 import { connectFake, fakeHost } from "./fakeHost.testing.ts";
@@ -26,7 +26,9 @@ import { TransferStorage } from "./storage.ts";
 // ENG-349: Start reaches a stalled worker placed on a remote worker Host, not only a local one.
 test("Start on a remote worker Host restarts a stalled worker's startup once, behind a fresh slot", async () => {
   const root = newTempDir("remote-start-", { short: true });
-  let held = 0;
+  const stalled = Deferred.makeUnsafe<void>();
+  const resumed = Deferred.makeUnsafe<void>();
+  const slotEvents: string[] = [];
   let resumes = 0;
   let real: RemoteWorkerHooks | undefined;
   const fallback = Context.get(Context.empty(), RemoteWorkers);
@@ -48,11 +50,11 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
     acquireWorker: () =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          held++;
+          slotEvents.push("acquire");
         }),
         () =>
           Effect.sync(() => {
-            held--;
+            slotEvents.push("release");
           })
       ),
   });
@@ -96,7 +98,7 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
             remoteWorkingAttemptsLayer({
               prepare: () => Effect.die("unused"),
               // The first startup takes its slot and never sends the brief.
-              start: () => Effect.never,
+              start: () => Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never)),
               // The brief Turn commits the startup receipt, as startAttempt does.
               resume: () =>
                 worker.store
@@ -112,6 +114,7 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
                         resumes++;
                       })
                     ),
+                    Effect.andThen(Deferred.succeed(resumed, undefined)),
                     Effect.asVoid
                   ),
               failed: () => Effect.void,
@@ -131,7 +134,8 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
           real = Context.get(built, RemoteWorkers);
           yield* worker.storage.assign(assignment);
           yield* real.assigned(assignment);
-          yield* wait(() => Effect.succeed(held === 1));
+          yield* Deferred.await(stalled);
+          expect(slotEvents).toEqual(["acquire"]);
 
           const rpc = yield* connectFake(worker.server.socketPath);
           const start = rpc.client["constellation.worker.start"];
@@ -146,8 +150,8 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
 
           const result = yield* start({ constellationId: CID, attemptId: attempt.id });
           expect(result.summary).toStartWith("Starting");
-          yield* wait(() => Effect.succeed(resumes === 1));
-          expect(held).toBe(1);
+          yield* Deferred.await(resumed);
+          expect(slotEvents).toEqual(["acquire", "release", "acquire"]);
 
           // Its brief went out: a second Start is refused and sends nothing.
           const again = yield* Effect.exit(start({ constellationId: CID, attemptId: attempt.id }));
@@ -160,4 +164,4 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
   } finally {
     removeTempDir(root);
   }
-});
+}, 60_000);

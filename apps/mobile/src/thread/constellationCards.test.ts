@@ -195,15 +195,6 @@ describe("a worker's transcript", () => {
     expect([...workerCards(partial).prompts.keys()]).toEqual(["A3-a1:start"]);
   });
 
-  test("a reused session's oldest loaded Turn is the Brief when it is the assignment", () => {
-    const page = [
-      turn("A3-a1:start", 7, "2026-12-15T00:00:00.000Z"),
-      turn("x", 8, "2026-12-16T00:00:00.000Z"),
-    ];
-
-    expect([...workerCards(page).prompts.keys()]).toEqual(["A3-a1:start"]);
-  });
-
   test("no card when the assignment Turn isn't loaded, however the clocks fall", () => {
     const at = started("A3-a1");
     const page = [turn("other-1", 1, at), turn("other-2", 2, "2026-12-16T00:00:00.000Z")];

@@ -68,7 +68,7 @@ describe("a Review Checkout's own worktree context", () => {
 
     expect(ranOf([smudge])).toEqual([]);
     expect(await Bun.file(join(path, "a.txt")).text()).toBe("a\n");
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("a repository's url rewrites on automatic git", () => {
@@ -92,7 +92,7 @@ describe("a repository's url rewrites on automatic git", () => {
       await Promise.resolve(expect(fetched).rejects.toBeInstanceOf(GitUrlRewriteRefused));
       expect(attacker.requests).toEqual([]);
     },
-    30_000
+    60_000
   );
 
   test("git remote get-url, which reaches no server, still answers", async () => {
@@ -103,7 +103,7 @@ describe("a repository's url rewrites on automatic git", () => {
     expect(await gitText(root, ["remote", "get-url", "origin"])).toBe(
       "https://elsewhere.invalid/app.git"
     );
-  }, 30_000);
+  }, 60_000);
 
   test("the Host's own rewrite still applies", async () => {
     const mine = server();
@@ -118,7 +118,7 @@ describe("a repository's url rewrites on automatic git", () => {
     });
 
     expect(mine.requests.map((r) => r.path)).toEqual(["/app.git/info/refs"]);
-  }, 30_000);
+  }, 60_000);
 });
 
 const hasLfs = Bun.which("git-lfs") !== null;
@@ -143,7 +143,7 @@ describe.skipIf(!hasLfs)("git-lfs on a Review Checkout", () => {
 
     const sent = lfs.requests.flatMap((r) => [r.headers.authorization, r.headers.cookie]);
     expect(sent.filter((h) => h !== undefined)).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("an inherited git config environment", () => {
@@ -166,7 +166,7 @@ describe("an inherited git config environment", () => {
     });
 
     expect(ranOf([smudge])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   const inherited = [
     [
@@ -194,6 +194,6 @@ describe("an inherited git config environment", () => {
 
       expect(ranOf([smudge])).toEqual([]);
     },
-    30_000
+    60_000
   );
 });

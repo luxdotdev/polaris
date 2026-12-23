@@ -103,8 +103,11 @@ describe("EffectStepScheduler.settle", () => {
 
   test("reports the earliest pending virtual timer, so idle-with-timers isn't truly idle", async () => {
     const sched = new EffectStepScheduler();
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
     const later = sched.fork(Effect.sleep("45 millis"));
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
     sched.fork(Effect.sleep("20 millis"));
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
     sched.fork(Effect.sleep("35 millis"));
 
     expect(await sched.settle()).toMatchObject({ settled: true, nextTimerNs: 20_000_000n });
@@ -188,7 +191,7 @@ describe("EffectStepScheduler.settle", () => {
   });
 
   test("one settle shares its quanta budget across the pumps of a long I/O wait", async () => {
-    const sched = new EffectStepScheduler({ maxQuanta: 100, ioDeadlineMs: 5_000 });
+    const sched = new EffectStepScheduler({ maxQuanta: 100 });
     let pending: (() => void) | undefined;
 
     const busyOnEachWake = (): Effect.Effect<void> =>
@@ -201,13 +204,22 @@ describe("EffectStepScheduler.settle", () => {
 
     sched.fork(busyOnEachWake());
 
-    const timer = setInterval(() => {
-      pending?.();
-      pending = undefined;
-    }, 1);
+    let wakes = 0;
 
-    const out = await sched.settle(() => false);
-    clearInterval(timer);
+    // Each wake yields 20 times: 10 wakes need 200 quanta, so a shared 100-quanta budget stops early.
+    const out = await sched.settle(() => {
+      if (wakes >= 10) return true;
+
+      if (pending !== undefined) {
+        const resume = pending;
+        pending = undefined;
+        wakes++;
+        resume();
+      }
+
+      return false;
+    });
+
     sched.teardown();
 
     expect(out).toMatchObject({ settled: false, reason: "quanta" });
@@ -219,6 +231,7 @@ describe("EffectStepScheduler clock", () => {
     const sched = new EffectStepScheduler({ epochMs: 1_000 });
     const woke: Array<number> = [];
     sched.fork(
+      // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
       Effect.sleep("50 millis").pipe(Effect.andThen(Effect.sync(() => woke.push(sched.nowMs()))))
     );
     sched.pump();
@@ -245,6 +258,7 @@ describe("EffectStepScheduler.pump", () => {
 
   test("pumpWithSleeps throws when a woken fiber never goes quiet", () => {
     const sched = new EffectStepScheduler();
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
     sched.fork(Effect.sleep("10 millis").pipe(Effect.andThen(Effect.forever(Effect.yieldNow))));
 
     expect(() => sched.pumpWithSleeps(4, 100)).toThrow(SchedulerStalled);
@@ -253,6 +267,7 @@ describe("EffectStepScheduler.pump", () => {
 
   test("pumpWithSleeps returns the timer still pending after its sleep budget", () => {
     const sched = new EffectStepScheduler();
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
     sched.fork(Effect.forever(Effect.sleep("10 millis")));
 
     expect(sched.pumpWithSleeps(2)).toBe(30_000_000n);

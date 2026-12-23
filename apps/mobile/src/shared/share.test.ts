@@ -159,31 +159,41 @@ const refusedShare = async (refusal: HostRefusal | Error, withdraws = true) => {
 
 test.each([
   [
+    "no grant",
     new NotGranted({ what: "shares.create", needed: null }),
     "Mac Studio needs a newer Polaris to share from your phone.",
   ],
   [
+    "a worker",
     new ShareRefused({ reason: "worker" }),
     "A worker's session is shared through its constellation.",
   ],
   [
+    "a navigated lead",
     new ShareRefused({ reason: "navigated" }),
     "A lead with a navigator is shared through its navigator.",
   ],
   [
+    "no server",
     new ShareRefused({ reason: "issuer-unreachable" }),
     "Mac Studio couldn't reach your Polaris account's server. Try again.",
   ],
   [
+    "private context",
     new ShareRefused({ reason: "private-context" }),
     "This share would expose private session context.",
   ],
-  [new NotFound({ what: "session", id: "s-1" }), "This session is no longer on Mac Studio."],
   [
+    "a session gone",
+    new NotFound({ what: "session", id: "s-1" }),
+    "This session is no longer on Mac Studio.",
+  ],
+  [
+    "an RPC error",
     new Error("RpcClientError: Expected string, got undefined"),
     "Mac Studio didn't share the session. Try again.",
   ],
-])("a refused Share withdraws its Invite and says so plainly: %p", async (refusal, copy) => {
+])("a refused Share withdraws its Invite and says so plainly: %s", async (_, refusal, copy) => {
   expect(await refusedShare(refusal)).toEqual({
     said: copy,
     withdrawn: [["a1", "inv-1", "cap-secret"]],

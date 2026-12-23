@@ -1,15 +1,8 @@
 /** A newer Release replaces a ready or half-downloaded one (ENG-975). */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
-import { UPDATE_BASE_URL } from "./index.ts";
-import {
-  bytesOf,
-  FakeSquirrel,
-  fixture,
-  serveAsset,
-  until,
-  type Asset,
-} from "./updates.testing.ts";
+import { HANDOVER_TIMEOUT_MS, UPDATE_BASE_URL } from "./index.ts";
+import { bytesOf, FakeSquirrel, fixture, serveAsset, turn, type Asset } from "./updates.testing.ts";
 import { isNewer, versionFromAsset } from "./version.ts";
 
 const FEED = `${UPDATE_BASE_URL}/api/update/darwin-arm64/0.4.0`;
@@ -39,6 +32,20 @@ const asset = (version: string, patch: Partial<Asset> = {}): Asset => ({
   ...patch,
 });
 
+/** A download that stops after its first chunk until `resume`, so a test can act in its middle. */
+const paused = (version: string, bytes: number) => {
+  let resume = () => {};
+
+  const rest = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+
+  return { asset: asset(version, { bytes: bytesOf(bytes), rest }), resume: () => resume() };
+};
+
+const midDownload = (f: ReturnType<typeof fixture>) =>
+  f.until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+
 /** Polaris's own copies of downloads; Squirrel has the ready one. */
 const pendingFiles = (f: ReturnType<typeof fixture>) =>
   existsSync(f.pendingDir) ? readdirSync(f.pendingDir) : [];
@@ -49,18 +56,17 @@ const downloadsOf = (f: ReturnType<typeof fixture>, version: string) =>
 
 describe("ready → a newer Release", () => {
   test("the next check downloads it while the older stays installable, then it replaces the older", async () => {
-    const six = asset("0.6.0", { bytes: bytesOf(40_000), chunk: 200, delayMs: 1 });
-    const feed = releases({ "0.5.0": asset("0.5.0"), "0.6.0": six });
+    const six = paused("0.6.0", 40_000);
+    const feed = releases({ "0.5.0": asset("0.5.0"), "0.6.0": six.asset });
     const f = fixture({ internet: feed.internet });
 
     await f.checked();
-    await until(() => f.updates.get().phase === "ready");
     expect(f.updates.get().readyVersion).toBe("0.5.0");
 
     // 0.6.0 is published; the six-hour timer is still armed while ready and its check finds it.
     feed.offer.now = "0.6.0";
     f.tick();
-    await until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+    await midDownload(f);
     expect(f.updates.get()).toMatchObject({
       phase: "downloading",
       readyVersion: "0.5.0",
@@ -74,17 +80,18 @@ describe("ready → a newer Release", () => {
     expect(f.native.installs).toBe(1);
     expect(f.native.checks).toBe(1);
 
+    six.resume();
     await f.settled();
-    await until(() => f.updates.get().readyVersion === "0.6.0");
     expect(f.updates.get()).toMatchObject({
       phase: "ready",
+      readyVersion: "0.6.0",
       availableVersion: "0.6.0",
       download: null,
       replaces: null,
       failure: null,
     });
     expect(f.native.checks).toBe(2);
-    expect(f.native.received).toEqual(six.bytes);
+    expect(f.native.received).toEqual(six.asset.bytes);
     expect(pendingFiles(f)).toEqual([]);
     f.cleanup();
   });
@@ -102,12 +109,10 @@ describe("ready → a newer Release", () => {
     const f = fixture({ internet: feed.internet }, native);
 
     await f.checked();
-    await until(() => f.updates.get().phase === "ready");
 
     feed.offer.now = "0.6.0";
     native.rejects = refuses;
     await f.checked();
-    await native.done;
 
     return { native, feed, f };
   };
@@ -136,8 +141,7 @@ describe("ready → a newer Release", () => {
     const { f } = await readyThenSix({ dropAfter: 1000 }, false);
 
     await f.checked();
-    await until(() => f.updates.get().readyVersion === "0.6.0");
-    expect(f.updates.get()).toMatchObject({ phase: "ready", failure: null });
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.6.0", failure: null });
     f.cleanup();
   });
 
@@ -153,63 +157,63 @@ describe("ready → a newer Release", () => {
 
     feed.offer.now = "0.7.0";
     await f.checked();
-    await until(() => f.updates.get().readyVersion === "0.7.0");
-    expect(f.updates.get()).toMatchObject({ phase: "ready", failure: null });
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.7.0", failure: null });
     f.cleanup();
   });
 
   test("a handover whose call throws fails at once, even with a quiet operation outstanding", async () => {
     const native = new FakeSquirrel();
-    let letGo = () => {};
 
-    native.hold = new Promise((resolve) => {
-      letGo = resolve;
-    });
-
+    native.holds = true;
     const feed = releases({ "0.5.0": asset("0.5.0"), "0.6.0": asset("0.6.0") });
-    const f = fixture({ handoverTimeoutMs: 40, internet: feed.internet }, native);
+    const f = fixture({ internet: feed.internet }, native);
 
     // 0.5.0 goes quiet past the limit: stale but unanswered. 0.6.0 waits out its grace.
     await f.checked();
-
-    const rightAfter: Array<unknown> = [];
+    f.lapse();
 
     native.checkForUpdates = () => {
-      // What the row says on the next turn of the loop, long before the handover's timeout.
-      setTimeout(() => rightAfter.push(f.updates.get()), 0);
       throw new Error("Squirrel refused the call");
     };
 
     feed.offer.now = "0.6.0";
-    await f.checked();
-    await until(() => rightAfter.length === 1);
-    expect(rightAfter).toMatchObject([
-      { phase: "failed", download: null, failure: { stage: "verify", version: "0.6.0" } },
-    ]);
-    letGo();
+    f.updates.check();
+    await f.until(() => f.staged.length === 2);
+    f.lapse();
+    await f.settled();
+    expect(f.updates.get()).toMatchObject({
+      phase: "failed",
+      download: null,
+      failure: { stage: "verify", version: "0.6.0" },
+    });
+    // It failed by the throw, not by a second time limit.
+    expect(f.timers.count(HANDOVER_TIMEOUT_MS)).toBe(0);
     f.cleanup();
   });
 
   test("a Release newer than the one downloading replaces it; the older is never handed over", async () => {
-    const six = asset("0.6.0", { bytes: bytesOf(60_000), chunk: 100, delayMs: 2 });
+    const six = paused("0.6.0", 60_000);
     const seven = asset("0.7.0");
-    const feed = releases({ "0.6.0": six, "0.7.0": seven });
+    const feed = releases({ "0.6.0": six.asset, "0.7.0": seven });
     const f = fixture({ internet: feed.internet });
 
     f.updates.check();
-    await until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+    await midDownload(f);
 
     feed.offer.now = "0.7.0";
     f.updates.check();
-    await until(() => f.updates.get().download?.version === "0.7.0");
+    await f.until(() => f.updates.get().download?.version === "0.7.0");
     expect(f.updates.get()).toMatchObject({
       phase: "downloading",
       replaces: "0.6.0",
       readyVersion: null,
     });
 
-    await until(() => f.updates.get().phase === "ready");
-    expect(f.updates.get()).toMatchObject({ readyVersion: "0.7.0", failure: null });
+    // The rest of 0.6.0 arrives: a download that ignored its replacement would finish now.
+    six.resume();
+    await f.settled();
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.7.0", failure: null });
+    expect(f.staged).toEqual(["0.7.0"]);
     expect(f.native.checks).toBe(1);
     expect(f.native.received).toEqual(seven.bytes);
     expect(pendingFiles(f)).toEqual([]);
@@ -217,14 +221,18 @@ describe("ready → a newer Release", () => {
   });
 
   test("a check that finds the Release already downloading leaves it alone", async () => {
-    const six = asset("0.6.0", { bytes: bytesOf(20_000), chunk: 200, delayMs: 1 });
-    const f = fixture({ internet: releases({ "0.6.0": six }).internet });
+    const six = paused("0.6.0", 20_000);
+    const f = fixture({ internet: releases({ "0.6.0": six.asset }).internet });
 
     f.updates.check();
-    await until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+    await midDownload(f);
     f.updates.check();
-    await until(() => f.requests.filter((r) => r.url === FEED).length === 2);
-    await until(() => f.updates.get().phase === "ready");
+    expect(f.requests.filter((r) => r.url === FEED)).toHaveLength(2);
+    // The feed's second answer has no network behind it: one turn is enough to act on it.
+    await turn();
+    six.resume();
+    await f.settled();
+    expect(f.updates.get().phase).toBe("ready");
     expect(downloadsOf(f, "0.6.0")).toBe(1);
     expect(f.native.checks).toBe(1);
     f.cleanup();
@@ -233,19 +241,15 @@ describe("ready → a newer Release", () => {
   test("a feed answer that arrives while Squirrel reads an Update starts nothing beside it", async () => {
     const native = new FakeSquirrel();
 
-    let letSquirrelGo = () => {};
-
     let answer = () => {};
 
     const gate = new Promise<void>((resolve) => {
       answer = resolve;
     });
 
-    native.hold = new Promise((resolve) => {
-      letSquirrelGo = resolve;
-    });
-    const five = asset("0.5.0", { bytes: bytesOf(20_000), chunk: 200, delayMs: 1 });
-    const feed = releases({ "0.5.0": five, "0.6.0": asset("0.6.0") });
+    native.holds = true;
+    const five = paused("0.5.0", 20_000);
+    const feed = releases({ "0.5.0": five.asset, "0.6.0": asset("0.6.0") });
     let asked = 0;
 
     const f = fixture(
@@ -261,18 +265,20 @@ describe("ready → a newer Release", () => {
     );
 
     f.updates.check();
-    await until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+    await midDownload(f);
     feed.offer.now = "0.6.0";
     f.updates.check();
-    await until(() => native.checks === 1);
+    five.resume();
+    await f.until(() => f.staged.length === 1);
+    await turn();
+    expect(native.checks).toBe(1);
 
     answer();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await f.settled();
     expect(downloadsOf(f, "0.6.0")).toBe(0);
 
-    letSquirrelGo();
-    await until(() => f.updates.get().phase === "ready");
-    expect(f.updates.get().readyVersion).toBe("0.5.0");
+    native.finish();
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.5.0" });
     expect(native.checks).toBe(1);
     f.cleanup();
   });
@@ -280,7 +286,7 @@ describe("ready → a newer Release", () => {
   test("a Release found earlier that never became ready is named as skipped", async () => {
     const feed = releases({
       "0.5.0": asset("0.5.0", { dropAfter: 500 }),
-      "0.6.0": asset("0.6.0", { bytes: bytesOf(20_000), chunk: 200, delayMs: 1 }),
+      "0.6.0": asset("0.6.0"),
     });
 
     const f = fixture({ internet: feed.internet });
@@ -290,7 +296,7 @@ describe("ready → a newer Release", () => {
 
     feed.offer.now = "0.6.0";
     f.updates.check();
-    await until(() => f.updates.get().download?.version === "0.6.0");
+    await f.until(() => f.updates.get().download?.version === "0.6.0");
     expect(f.updates.get()).toMatchObject({ skipped: "0.5.0", replaces: null });
     await f.settled();
     f.cleanup();
@@ -350,7 +356,6 @@ describe("Nightly builds (vX.Y.Z-nightly.YYYYMMDD)", () => {
     });
 
     await f.checked();
-    await f.native.done;
     expect(f.updates.get()).toMatchObject(
       downloads ? { phase: "ready", readyVersion: offer } : { phase: "current", readyVersion: null }
     );

@@ -1,38 +1,35 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import assert from "node:assert/strict";
 import { LanguageDocumentNotification } from "@polaris/protocol";
-import { OrderedConnection } from "../transport/index.ts";
-import { fixture } from "./fixtures.testing.ts";
+import { LspFramer } from "../transport/index.ts";
+import {
+  providerReady,
+  runtimeTest as test,
+  settlementFixture as fixture,
+} from "./cleanup.testing.ts";
 
 for (const operation of ["restart", "configure", "disconnect"] as const) {
   test(`held provider delivery cannot acknowledge a retired context after ${operation}`, async () => {
-    const f = await fixture();
-    // oxlint-disable-next-line typescript/unbound-method -- Restore the prototype method; call it with each actual connection as receiver.
-    const original = OrderedConnection.prototype.send;
-    let release = () => {};
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
 
-    let delivered = () => {};
+    const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+      ...port,
+      write: async (bytes) => {
+        await port.write(bytes);
 
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-
-    const entered = new Promise<void>((resolve) => {
-      delivered = resolve;
-    });
+        for (const message of new LspFramer().push(bytes)) {
+          if (!("method" in message) || message.method !== "textDocument/didChange") continue;
+          entered.resolve();
+          await gate.promise;
+        }
+      },
+    }));
 
     try {
       const { context } = await f.acquire();
       await f.open("one", context);
-      await f.ready("one", context);
-      OrderedConnection.prototype.send = async function (message) {
-        await original.call(this, message);
-
-        if ("method" in message && message.method === "textDocument/didChange") {
-          delivered();
-          await gate;
-        }
-      };
+      await providerReady(f, "one", context);
 
       const pending = f.broker.sync("one", {
         context,
@@ -45,8 +42,12 @@ for (const operation of ["restart", "configure", "disconnect"] as const) {
         }),
       });
 
-      const rejected = assert.rejects(pending, { reason: "stale-generation" });
-      await entered;
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error("Change acknowledged before delivery reached the provider");
+        }),
+      ]);
 
       switch (operation) {
         case "restart":
@@ -60,12 +61,11 @@ for (const operation of ["restart", "configure", "disconnect"] as const) {
           break;
       }
 
-      release();
-      await rejected;
+      gate.resolve();
+      await assert.rejects(pending, { reason: "stale-generation" });
       expect(() => f.broker.snapshot("one", context)).toThrow();
     } finally {
-      release();
-      OrderedConnection.prototype.send = original;
+      gate.resolve();
       await f.dispose();
     }
 

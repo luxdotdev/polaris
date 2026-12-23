@@ -36,7 +36,10 @@ describe("a finding's inline hunk", () => {
   });
 
   test("an old-side finding matches on the deleted lines' numbers", () => {
-    expect(header(findingHunk(files, finding("a", "high", { line: 3, side: "old" })))).toBe(2);
+    // The second hunk ends at line 42 on the new side and at 41 on the old one.
+    expect(header(findingHunk(files, finding("a", "high", { line: 42 })))).toBe(40);
+    expect(header(findingHunk(files, finding("a", "high", { line: 41, side: "old" })))).toBe(40);
+    expect(findingHunk(files, finding("a", "high", { line: 42, side: "old" }))).toBeNull();
   });
 
   test("is null for a line no hunk covers or a path the diff lacks", () => {

@@ -1,4 +1,5 @@
 import "../../../test/dom.testing.ts";
+import { dismissToast } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -19,6 +20,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Sonner replays toasts still active to the next file's Toaster.
+  dismissToast();
   resetRemoteAgents();
   standInBridge(null);
 });
@@ -69,7 +72,7 @@ test("a read sent before a Grant change that answers after it never puts the old
 
   const turns = () => screen.getByRole("switch", { name: "Send turns" });
   await waitFor(() => expect(line()).toContain("On · connecting…"));
-  await waitFor(() => expect(release).not.toBeNull(), { timeout: 3000 });
+  await waitFor(() => expect(release).not.toBeNull());
   fireEvent.click(turns());
   await waitFor(() => expect(turns().getAttribute("aria-checked")).toBe("true"));
 

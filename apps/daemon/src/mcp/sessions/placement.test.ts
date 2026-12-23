@@ -12,7 +12,7 @@ import {
   SessionPlacement,
   type Workspace,
 } from "@polaris/protocol";
-import { Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -181,13 +181,28 @@ const calls = (
           { path: paths.twinLate, branch: "twin-branch", head: "t1", isMain: false },
         ]);
 
+        const requests = inputs(paths);
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const joined = yield* Deferred.make<void>();
+        let joins = 0;
+
         const counted = {
           ...engine,
           detectWorktrees: (workspace: Workspace) =>
             Effect.sync(() => detections++).pipe(
-              Effect.andThen(Effect.sleep("30 millis")),
+              Effect.andThen(
+                options.concurrent === true
+                  ? Deferred.succeed(entered, undefined).pipe(
+                      Effect.andThen(Deferred.await(release))
+                    )
+                  : Effect.void
+              ),
               Effect.andThen(engine.detectWorktrees(workspace))
             ),
+          onDetectionJoined: Effect.suspend(() =>
+            ++joins === requests.length - 1 ? Deferred.succeed(joined, undefined) : Effect.void
+          ),
           authorizeSessionAction:
             options.deny === true
               ? () =>
@@ -200,8 +215,8 @@ const calls = (
           control: sessionControl(store, counted, undefined, probe),
         });
 
-        const results = yield* Effect.forEach(
-          inputs(paths),
+        const runTool = Effect.forEach(
+          requests,
           (input) =>
             Effect.gen(function* () {
               const result = yield* Effect.promise(() => tool.call(input));
@@ -225,6 +240,18 @@ const calls = (
             }),
           { concurrency: options.concurrent === true ? "unbounded" : 1 }
         );
+
+        const results =
+          options.concurrent !== true
+            ? yield* runTool
+            : yield* Effect.gen(function* () {
+                const running = yield* Effect.forkChild(runTool);
+                yield* Deferred.await(entered);
+                yield* Deferred.await(joined);
+                yield* Deferred.succeed(release, undefined);
+
+                return yield* Fiber.join(running);
+              }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
 
         const recorded = [...(yield* store.model).worktrees.values()].map((w) => w.path);
 
@@ -393,16 +420,33 @@ describe("a refused start names the field and the shape it takes", () => {
   });
 
   test("input the schema refuses", async () => {
-    const { results } = await calls(() => [
+    const tool = sessionControlTool(CALLER, {
+      ...unavailableSessions,
+      control: () => Effect.die("invalid input reached session control"),
+    });
+
+    const inputs = [
       wire('{ "verb": "start", "prompt": "Work", "placement": { "_tag": "ExistingWorktree" } }'),
       wire(
         '{ "verb": "start", "prompt": "Work", "placement": { "_tag": "Existing", "path": "/x" } }'
       ),
       { verb: "start", prompt: "Work", workdir: "/x" },
       { verb: "send", sessionId: 3, prompt: "Hi" },
-    ]);
+    ];
 
-    expect(results.map((r) => r.text.split("\n").slice(0, 2).join("\n"))).toEqual([
+    const results = await Promise.all(inputs.map((input) => tool.call(input)));
+    expect(results.every((result) => result.isError === true)).toBe(true);
+
+    expect(
+      results.map((r) =>
+        r.content
+          .map((part) => part.text)
+          .join("\n")
+          .split("\n")
+          .slice(0, 2)
+          .join("\n")
+      )
+    ).toEqual([
       "E-INPUT: Invalid input for session_control: placement.path is missing; expected a string.\nFix: Add placement.path: a string. The tool's input schema lists every field.",
       'E-INPUT: Invalid input for session_control: placement._tag got a string of 8 characters; expected one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout".\nFix: Set placement._tag to one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout". The tool\'s input schema lists every field.',
       "E-INPUT: Invalid input for session_control: workdir is not a field here; expected one of the fields workspaceId?, harness?, placement?, permissionMode?, model?, effort?, daybreak?, prompt, cwd?, verb.\nFix: Remove workdir; the fields here are workspaceId?, harness?, placement?, permissionMode?, model?, effort?, daybreak?, prompt, cwd?, verb. The tool's input schema lists every field.",

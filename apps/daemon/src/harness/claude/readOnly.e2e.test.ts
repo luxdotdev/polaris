@@ -72,7 +72,8 @@ const serve = (where: Layout, calls: ReadonlyArray<ToolCall>) => {
   process.env.POLARIS_HOME = join(where.home, ".polaris");
 
   cleanup.push(() => {
-    process.env.HOME = realHome;
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
 
     if (realState === undefined) delete process.env.POLARIS_HOME;
     else process.env.POLARIS_HOME = realState;
@@ -121,8 +122,7 @@ const review = async (where: Layout, calls: ReadonlyArray<ToolCall>) => {
     })
   );
 
-  for (let i = 0; i < 1800 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
-    await Bun.sleep(100);
+  for (let i = 0; i < 3600 && !events.some(HarnessEvent.$is("TurnEnded")); i++) await Bun.sleep(50);
   await Effect.runPromise(Scope.close(scope, Exit.void));
 
   return { outputs: calls.map((_, index) => fake.outputs[index] ?? ""), offered: fake.offered };

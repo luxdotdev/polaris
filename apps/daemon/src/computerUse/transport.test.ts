@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { connectRpcWith, socketTransport } from "@polaris/client";
 import { AppId, ComputerUseItem, DaemonRpcs, SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
 import { HostSecrets } from "../secrets/index.ts";
 import { startServer } from "../transport/server.ts";
@@ -73,11 +73,21 @@ test("the Desktop App turns computer use on, watches it turn ready, and the app 
 
         const off = yield* client["computerUse.status"]({ refresh: false });
 
-        const feed = yield* Effect.forkChild(
-          Stream.runCollect(Stream.take(client["computerUse.watch"]({}), 4))
+        const opened = yield* Deferred.make<void>();
+
+        const feed = yield* client["computerUse.watch"]({}).pipe(
+          // The last of the feed's opening items: later ones are changes.
+          Stream.tap((item) =>
+            ComputerUseItem.guards.ControlledApps(item)
+              ? Deferred.succeed(opened, undefined)
+              : Effect.void
+          ),
+          Stream.take(4),
+          Stream.runCollect,
+          Effect.forkChild
         );
 
-        yield* Effect.sleep("50 millis");
+        yield* Deferred.await(opened);
         const on = yield* client["computerUse.enable"]({});
         const items = yield* Fiber.join(feed);
 

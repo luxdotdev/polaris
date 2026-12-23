@@ -4,7 +4,7 @@ import { walkMachine } from "@polaris/view-state/testing";
 import type { UsageQueryView } from "../../../../shared/api.ts";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -15,6 +15,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { ContextReadout } from "./ContextCard.tsx";
 import { contextOpenMachine } from "./contextOpen.ts";
+import { backToRealTimers } from "../timers.testing.ts";
 
 const HOST = "context-host";
 
@@ -36,11 +37,21 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  backToRealTimers();
   standInBridge(null);
 
   if (focusDescriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, "focus");
   else Object.defineProperty(HTMLElement.prototype, "focus", focusDescriptor);
 });
+
+/** Moves the fake clock on. */
+const pass = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+
+/** Longer than the hover card's open delay. */
+const PAST_OPEN_MS = 1000;
 
 const listed = hostModel([{ id: "app", sessions: [{ id: "session-a", state: "idle" }] }]);
 
@@ -184,26 +195,27 @@ test("traced: after Compact now, a hover that opens the card leaves focus in the
   const compact = await screen.findByTestId("context-compact");
 
   // A click moves focus into the card.
-  await waitFor(() => expect(focused).toContain("context-card"));
+  await waitFor(() => expect(focused).toContain("context-card"), { timeout: 10_000 });
 
   await act(async () => {
     fireEvent.click(compact);
   });
-  await waitFor(() => expect(screen.queryByTestId("context-card")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("context-card") === null).toBe(true), {
+    timeout: 10_000,
+  });
 
   const prompt = screen.getByLabelText("Prompt");
 
   prompt.focus();
   focused = [];
+  jest.useFakeTimers();
   await act(async () => {
     fireEvent.pointerMove(chip, { pointerType: "mouse" });
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
   });
-  await screen.findByTestId("context-card", {}, { timeout: 1500 });
+  await pass(PAST_OPEN_MS);
+  expect(screen.getByTestId("context-card")).not.toBeNull();
 
-  await act(async () => {
-    await Promise.resolve();
-  });
   expect(focused).not.toContain("context-card");
 });
 
@@ -245,17 +257,20 @@ test("a hover that opens the card asks for its spend once", async () => {
   const screen = mount();
   const chip = screen.getByTestId("session-context");
 
+  jest.useFakeTimers();
   await act(async () => {
     fireEvent.pointerMove(chip, { pointerType: "mouse" });
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
   });
-  await screen.findByTestId("context-card", {}, { timeout: 1500 });
+  await pass(PAST_OPEN_MS);
+  expect(screen.getByTestId("context-card")).not.toBeNull();
   await flush();
 
   expect(asked(screen)).toBe(1);
 });
 
 test("a pointer that passes over the readout without opening the card asks for nothing", async () => {
+  jest.useFakeTimers();
   const screen = mount();
   const chip = screen.getByTestId("session-context");
 
@@ -264,9 +279,9 @@ test("a pointer that passes over the readout without opening the card asks for n
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
     fireEvent.pointerLeave(chip, { pointerType: "mouse" });
   });
-  await flush();
+  await pass(PAST_OPEN_MS);
 
-  expect([screen.queryByTestId("context-card"), asked(screen)]).toEqual([null, 0]);
+  expect([screen.queryByTestId("context-card") === null, asked(screen)]).toEqual([true, 0]);
 });
 
 test("another session in the readout asks for nothing until its own card opens", async () => {

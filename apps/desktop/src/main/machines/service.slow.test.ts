@@ -4,7 +4,7 @@
  * and SHA-256 scripts run. The Host list is a stand-in the test drives, to
  * play reconnects.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,6 +26,9 @@ import { openApprovals } from "./approvals.ts";
 import { locateBuilds } from "./builds.ts";
 import { hostPlatform, runOnFakeHost, writeDist } from "./fakeHost.testing.ts";
 import { Machines } from "./service.ts";
+
+// Each test runs several real shells against the fake Host.
+setDefaultTimeout(60_000);
 
 const platform = hostPlatform();
 
@@ -74,6 +77,7 @@ const setup = (
   const hostViews = Effect.runSync(SubscriptionRef.make<ReadonlyArray<HostView>>([]));
   const entries = new Map<string, HostEntry>();
   const retried: Array<string> = [];
+  let retry = Promise.withResolvers<void>();
 
   const directory = Layer.succeed(
     HostDirectory,
@@ -83,7 +87,13 @@ const setup = (
       connection: (key) =>
         key === "studio" || key === "local"
           ? // SAFETY: the service only calls `retryNow` on the connection here.
-            Effect.succeed({ retryNow: Effect.sync(() => void retried.push(key)) } as never)
+            Effect.succeed({
+              retryNow: Effect.sync(() => {
+                retried.push(key);
+                retry.resolve();
+                retry = Promise.withResolvers<void>();
+              }),
+            } as never)
           : Effect.fail(new UnknownHost(key)),
       add: (entry) => Effect.sync(() => void entries.set(entry.key, entry)),
       remove: (key) => Effect.sync(() => void entries.delete(key)),
@@ -153,63 +163,33 @@ const setup = (
     Layer.provideMerge(Layer.provide(machines, Layer.mergeAll(access, localHost)), directory)
   );
 
-  /** Waits until the studio row satisfies `predicate`. */
-  const studio = (predicate: (view: MachineView) => boolean) =>
+  /** Waits until the Host `key`'s row satisfies `predicate`. */
+  const rowOf = (key: string) => (predicate: (view: MachineView) => boolean) =>
     runtime.runPromise(
       Machines.use((m) =>
         SubscriptionRef.changes(m.views).pipe(
-          Stream.map((views) => views.find((v) => v.key === "studio")),
+          Stream.map((views) => views.find((v) => v.key === key)),
           Stream.filter((view): view is MachineView => view !== undefined && predicate(view)),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
-          Effect.timeout(5000)
+          Effect.timeout(30_000)
         )
       )
     );
 
-  const setStatus = (patch: Partial<ConnectionStatusView>) =>
-    runtime.runPromise(
-      SubscriptionRef.set(hostViews, [
-        {
-          key: "studio",
-          label: "Mac Studio",
-          colour: null,
-          alias: "studio",
-          kind: "ssh",
-          proofHarness: false,
-          status: status(patch),
-        },
-      ])
-    );
+  const setHost =
+    (host: Pick<HostView, "key" | "label" | "alias" | "kind">) =>
+    (patch: Partial<ConnectionStatusView>) =>
+      runtime.runPromise(
+        SubscriptionRef.set(hostViews, [
+          { ...host, colour: null, proofHarness: false, status: status(patch) },
+        ])
+      );
 
-  /** Waits until this Mac's row satisfies `predicate`. */
-  const local = (predicate: (view: MachineView) => boolean) =>
-    runtime.runPromise(
-      Machines.use((m) =>
-        SubscriptionRef.changes(m.views).pipe(
-          Stream.map((views) => views.find((v) => v.key === "local")),
-          Stream.filter((view): view is MachineView => view !== undefined && predicate(view)),
-          Stream.runHead,
-          Effect.map(Option.getOrUndefined),
-          Effect.timeout(5000)
-        )
-      )
-    );
-
-  const setLocal = (patch: Partial<ConnectionStatusView>) =>
-    runtime.runPromise(
-      SubscriptionRef.set(hostViews, [
-        {
-          key: "local",
-          label: "This Mac",
-          colour: null,
-          alias: null,
-          kind: "local",
-          proofHarness: false,
-          status: status(patch),
-        },
-      ])
-    );
+  const studio = rowOf("studio");
+  const local = rowOf("local");
+  const setStatus = setHost({ key: "studio", label: "Mac Studio", alias: "studio", kind: "ssh" });
+  const setLocal = setHost({ key: "local", label: "This Mac", alias: null, kind: "local" });
 
   const call = <A, E>(use: (m: Machines["Service"]) => Effect.Effect<A, E>) =>
     runtime.runPromise(Machines.use(use));
@@ -222,6 +202,10 @@ const setup = (
     setLocal,
     call,
     retried,
+    /** Waits until the Host was asked to reconnect: a finished install shows a moment before. */
+    reconnected: async (key: string) => {
+      while (!retried.includes(key)) await retry.promise;
+    },
     commands,
     settings: () => settings,
     entries,
@@ -229,6 +213,9 @@ const setup = (
 };
 
 const installed = () => existsSync(join(home, ".polaris", "bin", "current", "polaris"));
+
+const installedVersion = () =>
+  runOnFakeHost(home, '"$HOME/.polaris/bin/current/polaris" version').stdout.trim();
 
 const info = (daemonVersion: string, reportedPlatform = platform) =>
   new HostInfo({
@@ -363,6 +350,10 @@ describe("Machines", () => {
           keepUpToDate: false,
           keepUpToDateOverride: null,
         });
+        // Background passes run one at a time: a second one's row means the first is over.
+        await setStatus({ state: "connected", epoch: 2, host: info("0.1.0", buildPlatform) });
+        const settled = await studio((v) => v.status?.epoch === 2);
+        expect(settled?.daemon?.progress).toBeNull();
         expect(commands).toHaveLength(0);
         await Promise.all([
           call((m) => m.updateDaemon("studio")),
@@ -414,6 +405,7 @@ describe("Machines", () => {
       await call((m) => m.setKeepDaemonsUpToDate(true));
       const held = await studio((v) => v.daemon?.keepDaemonsUpToDate === true);
       expect(held?.daemon?.keepUpToDate).toBe(false);
+      expect(held?.daemon?.progress).toBeNull();
       expect(commands).toHaveLength(0);
       await call((m) => m.setDaemonUpdateOverride("studio", null));
       const updated = await studio((v) => v.daemon?.lastUpdate?.result === "updated");
@@ -434,13 +426,14 @@ describe("Machines", () => {
         result: "failed",
         problem: { kind: "ssh", sshFailure: "host-key" },
       });
+      expect(failed?.daemon?.lastUpdate?.at).toBeGreaterThan(0);
     } finally {
       await runtime.dispose();
     }
   });
   test("add, approve and install; the approval persists and the Host reconnects", async () => {
     const sha = writeDist(dist, { version: "0.2.0", platform });
-    const { runtime, studio, call, retried, settings, entries } = setup();
+    const { runtime, studio, call, reconnected, settings, entries } = setup();
 
     await call((m) =>
       m.add({ alias: "studio", label: "Mac Studio", colour: null, forwardAgent: false })
@@ -458,7 +451,7 @@ describe("Machines", () => {
     const done = await studio((v) => v.install?.step === "ready");
     expect(done?.install?.outcome?.kind).toBe("installed");
     expect(installed()).toBe(true);
-    expect(retried).toContain("studio");
+    await reconnected("studio");
     expect([...openApprovals(join(root, "approvals.json")).approved("studio")]).toEqual([sha]);
     await runtime.dispose();
   });
@@ -492,15 +485,19 @@ describe("Machines", () => {
     writeDist(dist, { version: "0.1.0", platform });
     runOnFakeHost(home, `mkdir -p "$HOME" && "${join(dist, platform, "polaris")}" install`);
     writeDist(dist, { version: "0.2.0", platform });
-    const { runtime, studio, setStatus, call } = setup();
+    const { runtime, studio, setStatus, call, commands } = setup();
+    const upgrades = () => commands.filter((command) => command.includes(" upgrade ")).length;
+
     await call((m) => m.add({ alias: "studio", label: "", colour: null, forwardAgent: false }));
     await studio((v) => v.install?.step === "ready");
+    expect(upgrades()).toBe(1);
 
-    // An upgrade happens whatever the trigger; make sure this one is the reconnect's.
+    // Adding the Host upgraded it; put the old version back, so the next one is the reconnect's.
     runOnFakeHost(home, `ln -sfn 0.1.0 "$HOME/.polaris/bin/current"`);
     await setStatus({ state: "connected", epoch: 7, host: info("0.1.0") });
-    const upgraded = await studio((v) => v.install?.outcome?.kind === "upgraded");
+    const upgraded = await studio((v) => upgrades() === 2 && v.install?.step === "ready");
     expect(upgraded?.install?.outcome).toMatchObject({ from: "0.1.0", version: "0.2.0" });
+    expect(installedVersion()).toContain("0.2.0");
     await runtime.dispose();
   });
 
@@ -698,14 +695,11 @@ describe("this Mac's own Daemon", () => {
     }
   });
 
-  const installedVersion = () =>
-    runOnFakeHost(home, '"$HOME/.polaris/bin/current/polaris" version').stdout.trim();
-
   test("an older installed Daemon upgrades on connection, with no approval, and says so", async () => {
     writeDist(dist, { version: "0.1.0", platform });
     runOnFakeHost(home, `mkdir -p "$HOME" && "${join(dist, platform, "polaris")}" install`);
     writeDist(dist, { version: "0.0.0-dev.412.abc1234", platform });
-    const { runtime, local, setLocal, retried } = setup(false, home);
+    const { runtime, local, setLocal, reconnected } = setup(false, home);
 
     await setLocal({ state: "connected", epoch: 3, host: info("0.1.0") });
     const upgraded = await local((v) => v.install?.outcome?.kind === "upgraded");
@@ -716,7 +710,7 @@ describe("this Mac's own Daemon", () => {
       version: "0.0.0-dev.412.abc1234",
     });
     expect(installedVersion()).toContain("0.0.0-dev.412.abc1234");
-    expect(retried).toContain("local");
+    await reconnected("local");
     await runtime.dispose();
   });
 
@@ -725,9 +719,11 @@ describe("this Mac's own Daemon", () => {
     const { runtime, local, setLocal, call } = setup(false, null);
 
     await setLocal({ state: "connected", epoch: 1, host: info("0.1.0") });
-    const row = await local(() => true);
+    // The second pass's row means the first, which would have checked this Daemon, is over.
+    await setLocal({ state: "connected", epoch: 2, host: info("0.1.0") });
+    const row = await local((v) => v.status?.epoch === 2);
 
-    expect(row?.install).toBeNull();
+    expect([row?.install, row?.daemon?.progress ?? null]).toEqual([null, null]);
     const refused = await call((m) => Effect.flip(m.check("local")));
 
     expect(refused.message).toContain("not one Polaris installed");
@@ -738,7 +734,7 @@ describe("this Mac's own Daemon", () => {
     writeDist(dist, { version: "0.2.0", platform });
     const listened: Array<string> = [];
 
-    const { runtime, local, call, commands, retried } = setup(
+    const { runtime, local, call, commands, reconnected } = setup(
       false,
       home,
       {},
@@ -753,7 +749,7 @@ describe("this Mac's own Daemon", () => {
     expect(done?.install?.outcome?.version).toBe("0.2.0");
     expect(installedVersion()).toContain("0.2.0");
     expect(listened).toEqual([home]);
-    expect(retried).toContain("local");
+    await reconnected("local");
     // Never over ssh: this Mac's commands run in a local shell.
     expect(commands).toEqual([]);
     await runtime.dispose();

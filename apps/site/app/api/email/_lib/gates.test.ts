@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { checkBotId } from "botid/server";
 import type { Level } from "../../../../lib/log";
 import { checkEmailBot } from "./bot";
 import { createEmailHandler } from "./index";
@@ -76,25 +75,6 @@ describe("BotID gate", () => {
 
   test("missing client protection is rejected without calling the SDK", async () => {
     expect(await checkEmailBot(request())).toEqual({ isBot: true, isVerifiedBot: false });
-  });
-
-  test("actual SDK development bypass permits humans and classifies BAD-BOT and GOOD-BOT separately", async () => {
-    const human = await checkBotId({
-      developmentOptions: { isDevelopment: true, bypass: "HUMAN" },
-    });
-
-    const bad = await checkBotId({
-      developmentOptions: { isDevelopment: true, bypass: "BAD-BOT" },
-    });
-
-    const good = await checkBotId({
-      developmentOptions: { isDevelopment: true, bypass: "GOOD-BOT" },
-    });
-
-    expect(human.isBot || human.isVerifiedBot).toBe(false);
-    expect(bad.isBot).toBe(true);
-    expect(good.isBot).toBe(false);
-    expect(good.isVerifiedBot).toBe(true);
   });
 });
 

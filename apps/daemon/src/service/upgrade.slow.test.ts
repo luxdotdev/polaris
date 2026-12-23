@@ -66,13 +66,8 @@ const info = (socketPath: string): Promise<Info> =>
     }).catch(reject);
   });
 
-const waitFor = async (condition: () => boolean, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(20);
-  }
+const waitFor = async (condition: () => boolean) => {
+  while (!condition()) await Bun.sleep(20);
 };
 
 const alive = (pid: number) => {
@@ -198,7 +193,7 @@ exec ${launch.map((arg) => `"${arg}"`).join(" ")} --as 2.0.0
 execveOnly("execve hand-off", () => {
   test("keeps the PID, the Harness child and the listener across an upgrade", async () => {
     await handoffScenario([process.execPath, fixture]);
-  }, 30_000);
+  }, 60_000);
 
   test("works between compiled binaries (bun:ffi inside bun build --compile)", async () => {
     const binary = join(home, "fixture-bin");
@@ -242,7 +237,7 @@ execveOnly("execve hand-off", () => {
 
     expect(error.message).toContain("plan9-mips");
     expect((await info(socketPath)).version).toBe("1.0.0");
-  }, 30_000);
+  }, 60_000);
 
   test("a SIGUSR2 sent the moment the pid file appears doesn't kill the Daemon", async () => {
     const pidFile = join(home, "daemon.pid");
@@ -251,19 +246,24 @@ execveOnly("execve hand-off", () => {
       stdio: ["ignore", "ignore", "ignore"],
     });
 
-    const deadline = Date.now() + 10_000;
-
-    // Spin, not sleep: the signal must land right after the pid file is written.
-    while (!existsSync(pidFile) && Date.now() < deadline) {}
+    // No pause, only a turn, so the test can time out: the signal must land right after the pid file.
+    while (!existsSync(pidFile)) await new Promise((resolve) => setImmediate(resolve));
 
     process.kill(daemon.pid, "SIGUSR2");
-    await Bun.sleep(300);
+    const booted = daemon;
+    // It serves only once it is past the signal; one killed by it never does.
+    await waitFor(
+      () =>
+        existsSync(join(home, "daemon.sock")) ||
+        booted.exitCode !== null ||
+        booted.signalCode !== null
+    );
     expect({ exit: daemon.exitCode, signal: daemon.signalCode }).toEqual({
       exit: null,
       signal: null,
     });
     expect((await info(join(home, "daemon.sock"))).version).toBe("1.0.0");
-  }, 30_000);
+  }, 60_000);
 
   test("a Daemon that dies instead of upgrading fails the request at once", async () => {
     // `sleep` has no SIGUSR2 handler, so the request's signal kills it.
@@ -279,5 +279,5 @@ execveOnly("execve hand-off", () => {
 
     expect(error.message).toBe(`the Daemon (PID ${daemon.pid}) exited instead of upgrading`);
     expect(Date.now() - started).toBeLessThan(5000);
-  }, 30_000);
+  }, 60_000);
 });

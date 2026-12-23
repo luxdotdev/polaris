@@ -11,6 +11,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
@@ -26,8 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 
-  // A refused send toasts; Sonner keeps toasts across files, numbered from 1.
-  for (let id = 1; id <= 200; id++) dismissToast(id);
+  // A refused send toasts, and Sonner keeps toasts across files.
+  dismissToast();
   resetLive();
   standInBridge(null);
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -145,9 +146,7 @@ const mount = async (
   };
 
   // Let the Models listing answer.
-  await act(async () => {
-    await Bun.sleep(5);
-  });
+  await act(drained);
 
   return { screen, picked, bridge, rerender };
 };
@@ -316,7 +315,7 @@ test("a staged change isn't sent once the account turns out not to have the Mode
   });
   await act(async () => {
     fireEvent.click(screen.getByTestId("refresh-models"));
-    await Bun.sleep(5);
+    await drained();
   });
   open(screen);
   expect(picked).toEqual([]);

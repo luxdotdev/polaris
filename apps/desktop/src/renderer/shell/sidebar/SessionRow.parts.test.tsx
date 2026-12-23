@@ -7,11 +7,11 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { standInBridge } from "../../features/bridge.ts";
 import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
 import { hostModel, hostView } from "../../routes/fixtures.testing.ts";
-import { createNavigation } from "../../routes/navigation.ts";
-import { stageOf, viewedOf } from "../../routes/stage.ts";
+import { createNavigation, disposeNavigations } from "../../routes/navigation.testing.ts";
 import type { SessionEntry } from "../../store/hostModel.ts";
 import { approval } from "../../store/fixtures.testing.ts";
 import { type AppState, initialState } from "../../store/store.ts";
@@ -30,6 +30,8 @@ afterEach(() => {
   cleanup();
   // A test that dismisses must not leave later ones calm.
   restoreDismissed();
+  standInBridge(null);
+  disposeNavigations();
 });
 
 const entryOf = (state: SessionState, asks: boolean, watchTurn = false): SessionEntry => {
@@ -174,7 +176,9 @@ describe("a row's hover card and state come from its one view (LA-P2)", () => {
     // Both were entered together, the dismissed one first: had it a card, it would be open too.
     await waitFor(() => expect(screen.get().queryAllByTestId("needs-you-hover")).not.toEqual([]));
 
-    expect(screen.get().getAllByTestId("needs-you-hover")).toHaveLength(1);
+    const cards = screen.get().getAllByTestId("needs-you-hover");
+
+    expect(cards.map((card) => within(card).queryByText("t") !== null)).toEqual([true]);
   });
 });
 
@@ -197,8 +201,12 @@ test("a row is the selected one exactly when its session is the one on stage (LA
     } as const,
     (choice) => {
       act(() => navigation.store.setState(choice));
-      const viewed = viewedOf(stageOf(navigation.current()));
-      const onStage = viewed?.hostKey === "local" && viewed.sessionId === entry.session.id;
+
+      const onStage =
+        choice.mode === "orchestrate" &&
+        choice.settings === null &&
+        choice.pane === "session" &&
+        choice.shared === null;
 
       expect(row()?.getAttribute("aria-current")).toBe(String(onStage));
     }

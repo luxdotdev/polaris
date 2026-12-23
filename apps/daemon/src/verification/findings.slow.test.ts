@@ -5,21 +5,40 @@
  * ("Findings").
  */
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { toQuint, toUnits } from "../../../../packages/spec/scripts/replay.ts";
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { type DaemonClient, openHostFeed } from "@polaris/client";
 import {
   ApprovalDecision,
+  BackgroundTask,
   Command,
   CommandRejected,
+  DomainEvent,
+  HostStreamItem,
   RequestId,
   SessionId,
   Sequence,
   SessionPlacement,
+  type SubscribeHost,
   TurnId,
+  TurnItem,
 } from "@polaris/protocol";
-import { Effect, type Layer, type Scope, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  type Layer,
+  Option,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { Engine } from "../engine/Engine.ts";
+import { confirms } from "../engine/Engine.interrupt.testing.ts";
 import {
   cid,
   completesTurns,
@@ -29,8 +48,12 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitForModel,
+  waitUntil,
+  type FakeHarnessSession,
 } from "../engine/testing.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { EventStore, LiveItem } from "../store/EventStore.ts";
+import { abstractEvent } from "./engine.reference.testing.ts";
 
 type Env = Engine | EventStore;
 
@@ -108,14 +131,18 @@ test("the host feed follows a Turn that records items and checkpoints", async ()
       });
 
       yield* Effect.forkScoped(Stream.runDrain(feed.stream));
-      yield* Effect.sleep(20);
+      yield* waitUntil(() => feed.lastSequence() !== null, undefined, "the feed's Snapshot");
       yield* startSession(SessionId.make("s1"));
 
       const model = yield* waitFor(
         (m) => m.sessions.get(SessionId.make("s1"))?.session.state === "idle"
       );
 
-      yield* Effect.sleep(100);
+      yield* waitUntil(
+        () => (feed.lastSequence() ?? 0) >= model.sequence,
+        undefined,
+        "the feed to catch up"
+      );
 
       return { last: feed.lastSequence(), cut: model.sequence, opens: opens.length };
     })
@@ -152,7 +179,6 @@ test("archiving an In Terminal session mid-Turn is refused, and nothing is left 
       yield* startSession(s);
       yield* dispatch(Command.cases.OpenInTerminal.make({ sessionId: s }));
       yield* waitFor((m) => m.sessions.get(s)?.session.state === "in-terminal");
-      yield* Effect.sleep(20);
       // The user types a Turn in the terminal UI, which asks for approval.
       const turnId = TurnId.make("t-typed");
       claude.follow.emit(
@@ -249,10 +275,13 @@ test("a late approval request cannot leave a session Working without a Turn", as
           title: "Run a command",
           detail: null,
           options: [],
+        }),
+        // Handled after the late request, so once it is recorded the request was too, or was ignored.
+        HarnessEvent.BackgroundTasksChanged({
+          tasks: [new BackgroundTask({ id: "build", kind: "command", description: "Build" })],
         })
       );
-      yield* waitFor((m) => m.sessions.get(s)?.turns[0]?.status === "completed");
-      yield* Effect.sleep(50);
+      yield* waitFor((m) => m.sessions.get(s)?.session.backgroundTasks.length === 1);
       const late = (yield* Effect.flatMap(EventStore, (store) => store.model)).sessions.get(s)!;
       expect(late.pending.size).toBe(0);
       expect(late.session.state).toBe("idle");
@@ -343,11 +372,221 @@ test("an accepted Interrupted Turn is not continued", async () => {
   );
 });
 
-// Finding 7 (open, ENG-1266): trace replay rejects late HItem after a confirmed Stop (QNT513).
-// See packages/spec/README.md ("Findings", item 7).
-test.todo("trace replay handles late Harness items after a confirmed Stop (ENG-1266)", () => {
-  throw new Error("Late Harness item replay test is not implemented (ENG-1266)");
+// Finding 5 (ENG-492): a chunk that cannot be decoded used to leave the Host feed hanging.
+test("a Host stream decode defect reaches both live and cached subscribers", async () => {
+  await run(
+    engineLayer({ filename: join(tempDir(), "state.sqlite"), fakes: makeFakes(), drivers: [] }),
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const liveReady = yield* Deferred.make<void>();
+      const cachedReady = yield* Deferred.make<void>();
+
+      const invalidChunk = Stream.fromEffect(
+        Deferred.await(cachedReady).pipe(
+          Effect.andThen(Schema.decodeUnknownEffect(HostStreamItem)(null)),
+          Effect.orDie
+        )
+      );
+
+      let opens = 0;
+
+      const subscribeHost = ({ afterSequence }: typeof SubscribeHost.payloadSchema.Type) => {
+        opens++;
+
+        return engine
+          .subscribeHost(afterSequence)
+          .pipe(Stream.take(2), Stream.concat(invalidChunk));
+      };
+
+      // SAFETY: openHostFeed uses only subscribeHost.
+      const client = Object.assign(Object.create(null) as DaemonClient, { subscribeHost });
+      const feed = yield* openHostFeed({ next: () => Effect.succeed({ epoch: 1, client }) });
+
+      const subscribe = (ready: Deferred.Deferred<void>) =>
+        feed.stream.pipe(
+          Stream.tap((item) =>
+            HostStreamItem.guards.Synchronized(item)
+              ? Deferred.succeed(ready, undefined)
+              : Effect.void
+          ),
+          Stream.runDrain,
+          Effect.exit,
+          Effect.forkScoped
+        );
+
+      const live = yield* subscribe(liveReady);
+      yield* Deferred.await(liveReady);
+      const cached = yield* subscribe(cachedReady);
+
+      const exits = yield* Effect.all([Fiber.join(live), Fiber.join(cached)]).pipe(
+        Effect.timeout("1 second")
+      );
+
+      const [liveDefect, cachedDefect] = exits.map((exit) =>
+        Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+      );
+
+      expect(liveDefect).toBeInstanceOf(Schema.SchemaError);
+      expect(cachedDefect).toBe(liveDefect);
+      expect(opens).toBe(1);
+    })
+  );
 });
+
+const stoppedSession = SessionId.make("s1");
+
+const recordLateReply = Effect.fnUntraced(function* (
+  harness: FakeHarnessSession,
+  turnId: TurnId,
+  id: string
+) {
+  const store = yield* EventStore;
+  const before = (yield* store.model).sessions.get(stoppedSession);
+  const reply = TurnItem.cases.AssistantMessage.make({ id, text: "Finished writing after Stop" });
+  const committed = yield* store.subscribe({ sessionId: stoppedSession });
+  harness.emit(HarnessEvent.ItemCompleted({ turnId, item: reply }));
+
+  const envelope = yield* committed.pipe(
+    Stream.filter(LiveItem.$is("Event")),
+    Stream.map((item) => item.envelope),
+    Stream.filter(
+      ({ event }) => DomainEvent.guards.TurnItemCompleted(event) && event.item.id === id
+    ),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow)
+  );
+
+  expect(envelope.event).toMatchObject({ turnId, item: reply });
+  expect((yield* store.model).sessions.get(stoppedSession)).toEqual(before);
+
+  const items = yield* store.readTurnItems({ turnIds: [turnId], upTo: envelope.sequence });
+  expect(items.get(turnId)).toContainEqual(reply);
+});
+
+const stoppedTrace = (driver: ReturnType<typeof makeFakeDriver>) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine;
+    const store = yield* EventStore;
+    const commands: Record<string, { device: string; command: Command }> = {};
+
+    const send = (command: Command, label?: string) => {
+      const commandId = cid(label);
+      commands[commandId] = { device: "mac", command };
+
+      return engine.dispatch({ commandId, command, deviceLabel: "mac" });
+    };
+
+    yield* send(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
+    const workspaceId = [...(yield* store.model).workspaces.keys()][0]!;
+    yield* send(
+      Command.cases.StartSession.make({
+        sessionId: stoppedSession,
+        workspaceId,
+        harness: "codex",
+        placement: SessionPlacement.cases.InPlace.make({}),
+        permissionMode: "supervised",
+        model: null,
+        effort: null,
+        prompt: "Start work",
+        attachments: [],
+      }),
+      "setup-s1"
+    );
+    yield* waitForModel((m) => m.sessions.get(stoppedSession)?.session.state === "working");
+    const harness = driver.latest(stoppedSession)!;
+    const turnId = harness.turns[0]!.turnId;
+    yield* send(Command.cases.Interrupt.make({ sessionId: stoppedSession }));
+
+    const stopped = yield* waitForModel(
+      (m) => m.sessions.get(stoppedSession)?.session.state === "idle"
+    );
+
+    expect(stopped.sessions.get(stoppedSession)?.turns[0]?.status).toBe("interrupted");
+    yield* Effect.scoped(recordLateReply(harness, turnId, "late-idle"));
+
+    yield* send(
+      Command.cases.SendTurn.make({
+        sessionId: stoppedSession,
+        prompt: "Next work",
+        attachments: [],
+      })
+    );
+
+    const next = yield* waitForModel(
+      (m) => m.sessions.get(stoppedSession)?.session.state === "working"
+    );
+
+    const live = driver.latest(stoppedSession)!;
+    live.emit(
+      HarnessEvent.ApprovalRequested({
+        turnId: next.sessions.get(stoppedSession)!.turns.at(-1)!.id,
+        requestId: RequestId.make("next-request"),
+        kind: "command",
+        title: "Run the next command",
+        detail: null,
+        options: [],
+      })
+    );
+    const pending = yield* waitForModel((m) => m.sessions.get(stoppedSession)?.pending.size === 1);
+    expect(pending.sessions.get(stoppedSession)?.session.state).toBe("needs-you");
+    yield* Effect.scoped(recordLateReply(live, turnId, "late-after-next"));
+
+    const upTo = (yield* store.model).sequence;
+    const log = yield* store.readEvents({ sessionId: stoppedSession, after: 0, upTo });
+
+    return { log: log.map(abstractEvent), commands, restarts: [] };
+  });
+
+// Finding 7 (ENG-1266): committed late replies still belong to the stopped Turn.
+test("trace replay handles late Harness items after a confirmed Stop (ENG-1266)", async () => {
+  const driver = makeFakeDriver("codex", { onInterrupt: confirms });
+
+  const trace = await run(
+    engineLayer({
+      filename: join(tempDir(), "state.sqlite"),
+      fakes: makeFakes(),
+      drivers: [driver],
+    }),
+    stoppedTrace(driver)
+  );
+
+  const items = toUnits(trace).units.filter((unit) => unit.label === "s1 HItem");
+  expect(items.flatMap((unit) => unit.events.map((event) => event.kind))).toEqual([
+    "ItemCompleted(1)",
+    "ItemCompleted(1)",
+  ]);
+
+  const spec = resolve(import.meta.dir, "../../../../packages/spec");
+  const dir = mkdtempSync(join(spec, ".finding7-"));
+
+  try {
+    const path = join(dir, "finding7_replay.qnt");
+    writeFileSync(path, toQuint("finding7_replay", trace));
+
+    const quint = Bun.spawn(
+      [
+        process.execPath,
+        "run",
+        "quint",
+        "test",
+        path,
+        "--match=replayTest",
+        "--backend=typescript",
+      ],
+      { cwd: spec, stdout: "pipe", stderr: "pipe", timeout: 90_000 }
+    );
+
+    const [exit, stdout, stderr] = await Promise.all([
+      quint.exited,
+      new Response(quint.stdout).text(),
+      new Response(quint.stderr).text(),
+    ]);
+
+    expect(exit, stdout + stderr).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
 
 // Finding 8 (open, ENG-1320): Constellation trace replay rejects AttemptSettled without batch.context.
 // See packages/spec/README.md ("Findings", item 8).

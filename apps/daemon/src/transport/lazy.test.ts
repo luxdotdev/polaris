@@ -8,7 +8,7 @@ import { RequestId } from "effect/rpc/RpcMessage";
 import { BlobChannel } from "../services.ts";
 import { ConnectionBlobs } from "./rpcs.ts";
 import { ConnectionActor } from "./actor.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheDaemonBuild, cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 import { seedDataSession, started } from "../data/approvals.testing.ts";
 import { newTempDir, removeTempDir, tempDir } from "../platform/tempDir.testing.ts";
 import { hostSettings } from "../settings/index.ts";
@@ -77,6 +77,26 @@ test("Daemon startup imports only the interfaces of Vulnerabilities, Exposure an
       .map((path) => path.split("/apps/daemon/src/")[1] ?? path)
       .toSorted((a, b) => a.localeCompare(b))
   ).toEqual(["exposure/service.ts", "vulnerabilities/service.ts"]);
+});
+
+test("serve imports neither optional handlers nor Codex's model-listing client", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `await import(${JSON.stringify(join(import.meta.dir, "serve.ts"))});
+       const loaded = Object.keys(require.cache).map(path => path.replaceAll("\\\\", "/"));
+       const implementations = [
+         "harness/codex/models.ts", "harness/claude/hooks.ts", "schedules/timeReader/service.ts",
+         "terminal/completion/index.ts", "files/archive/index.ts"
+       ];
+       console.log(JSON.stringify(implementations.filter(name => loaded.some(path => path.endsWith("/daemon/src/" + name)))));`,
+    ],
+    { stdout: "pipe", stderr: "inherit" }
+  );
+
+  expect(await new Response(child.stdout).json()).toEqual([]);
+  expect(await child.exited).toBe(0);
 });
 
 test("Shared Memory refuses exposure if the user opts out during a privacy read", async () => {
@@ -400,6 +420,37 @@ test("a failed lazy build fails each request and stream with its typed error, no
     read: Exit.fail(new BuildFailed({ rpc: "test.read" })),
     watch: Exit.fail(new BuildFailed({ rpc: "test.watch" })),
   });
+});
+
+test("a Layer that failed once is built again, though the memo map keeps failed Layers", async () => {
+  let builds = 0;
+
+  const layer = Layer.effectContext(
+    Effect.suspend(() =>
+      ++builds === 1
+        ? Effect.fail("EMFILE")
+        : rpcs.toHandlers({
+            "test.read": () => Effect.succeed("ready"),
+            "test.watch": () => Stream.succeed("ready"),
+          })
+    )
+  );
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const memo = yield* Layer.makeMemoMap;
+
+        const load = yield* cacheScopedBuild(yield* Effect.scope, (attempt) =>
+          Layer.buildWithMemoMap(layer, memo, attempt)
+        );
+
+        expect(yield* Effect.flip(load)).toBe("EMFILE");
+        expect(yield* load).toBe(yield* load);
+        expect(builds).toBe(2);
+      })
+    )
+  );
 });
 
 class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}

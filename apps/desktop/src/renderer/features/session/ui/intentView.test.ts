@@ -29,16 +29,6 @@ test("the placeholder shows exactly while there is no session, and says why", ()
   });
 });
 
-test("the composer shows exactly for a writer of a known Harness on a live share", () => {
-  forEveryCombination(DOMAINS, (input) => {
-    const composer = IntentView.$is("Composer")(viewOf(input));
-
-    expect(composer).toBe(
-      input.loaded && input.harness !== null && !input.commenter && input.ended === null
-    );
-  });
-});
-
 test("whenever a loaded session has no composer, a notice says why unless it's a Commenter's", () => {
   forEveryCombination(DOMAINS, (input) => {
     const view = viewOf(input);

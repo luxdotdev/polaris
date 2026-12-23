@@ -8,7 +8,12 @@ import type { Effect, Fiber } from "effect";
 import type { AuthInfo, Session } from "electron";
 import { configurePartition, type PartitionRoute, retirePartition } from "./partition.ts";
 import { PROXY_USER } from "./proxy.ts";
-import { type OpenHostAddress, type ProxyServer, startProxyServer } from "./server.ts";
+import {
+  type OpenHostAddress,
+  type ProxyServer,
+  type ProxyServerOptions,
+  startProxyServer,
+} from "./server.ts";
 
 export interface ProxyCredentials {
   readonly username: string;
@@ -52,6 +57,8 @@ export interface HostAddressesInput<R> {
   ) => Promise<void>;
   /** Takes a removed Host's rules off a partition; `retirePartition` outside tests. */
   readonly retire?: (session: Session) => Promise<void>;
+  /** Starts a Host's proxy; `startProxyServer` outside tests. */
+  readonly startProxy?: (options: ProxyServerOptions<R>) => Promise<ProxyServer>;
 }
 
 interface Setup {
@@ -72,6 +79,7 @@ export const createHostAddresses = <R>({
   run,
   configure = configurePartition,
   retire = retirePartition,
+  startProxy = startProxyServer,
 }: HostAddressesInput<R>): HostAddresses => {
   /** Each remote Host's hosts-file loopback names, as of its latest partition setup. */
   const hostNames = new Map<string, ReadonlySet<string>>();
@@ -127,7 +135,7 @@ export const createHostAddresses = <R>({
     let server = servers.get(hostKey);
 
     if (server === undefined) {
-      const starting = startProxyServer({
+      const starting = startProxy({
         open: open(hostKey),
         isHostAddress: isHostAddressOn(hostKey),
         run,

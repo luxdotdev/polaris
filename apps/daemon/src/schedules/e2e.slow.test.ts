@@ -28,6 +28,7 @@ import { localEndpoint } from "@polaris/protocol/endpoint";
 import { Effect, Option, Predicate, Schedule as Spacing, Stream } from "effect";
 import { makeRepo, removeTempDir, tempDir } from "../git/testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const dirs: Array<string> = [];
 
@@ -138,20 +139,20 @@ const hostSnapshot = (client: RpcClient) =>
       Effect.map(Option.getOrThrow)
     );
 
-/** Polls `read` until it gives a value, for at most `ms`. */
-const poll = <A, E>(read: Effect.Effect<A | undefined, E>, ms: number, what: string) =>
-  read.pipe(
+/** Polls `read` until it gives a value; the test's own timeout is the only limit. */
+const poll = <A, E>(read: Effect.Effect<A | undefined, E>, what: string) => {
+  const arrived = stillWaiting(() => what, 90_000);
+
+  return read.pipe(
     Effect.repeat({
       until: (found) => found !== undefined,
       schedule: Spacing.spaced("250 millis"),
     }),
-    Effect.timeoutOrElse({
-      duration: ms,
-      orElse: () => Effect.die(new Error(`Timed out waiting for ${what}`)),
-    }),
+    Effect.ensuring(Effect.sync(arrived)),
     // SAFETY: the repeat above ends only once `read` gave a value.
     Effect.map((found) => found as A)
   );
+};
 
 const scheduleIn = (client: RpcClient, id: ScheduleId) =>
   client["schedules.list"]({}).pipe(
@@ -219,13 +220,11 @@ test("a weekly Schedule made over the RPC starts a new session at its time, Star
 
         const [started] = yield* poll(
           sessionsStartedBy(client, id).pipe(Effect.map((s) => (s.length > 0 ? s : undefined))),
-          at.getTime() - Date.now() + 30_000,
           "the firing's session"
         );
 
         const fired = yield* poll(
           scheduleIn(client, id).pipe(Effect.map((s) => (s?.lastFiring === null ? undefined : s))),
-          10_000,
           "the firing"
         );
 
@@ -295,7 +294,6 @@ test("an agent schedules a one-off into its own session after the Grant Approval
 
         const approval = yield* poll(
           Effect.sync(() => events.find(DomainEvent.guards.ApprovalRequested)?.request),
-          30_000,
           "the schedule Grant Approval"
         );
 
@@ -317,7 +315,6 @@ test("an agent schedules a one-off into its own session after the Grant Approval
                 (item) => TurnItem.guards.ToolCall(item) && item.name === "mcp__polaris__schedule"
               )
           ),
-          30_000,
           "the schedule tool's answer"
         );
 
@@ -340,7 +337,6 @@ test("an agent schedules a one-off into its own session after the Grant Approval
                 .filter(DomainEvent.guards.TurnStarted)
                 .find((e) => Predicate.isTagged(e.actor ?? e.turn.actor, "Schedule"))?.turn
           ),
-          at.getTime() - Date.now() + 30_000,
           "the scheduled Turn"
         );
 
@@ -353,7 +349,6 @@ test("an agent schedules a one-off into its own session after the Grant Approval
           scheduleIn(client, schedule!.id).pipe(
             Effect.map((s) => (s?.state === "done" ? s : undefined))
           ),
-          15_000,
           "the one-off to be done"
         );
 
@@ -408,7 +403,6 @@ test("a Daemon restarted across a due time fires the occurrence once, inside its
 
         const fired: Schedule = yield* poll(
           scheduleIn(client, id).pipe(Effect.map((s) => (s?.state === "done" ? s : undefined))),
-          30_000,
           "the restarted Daemon's firing"
         );
 

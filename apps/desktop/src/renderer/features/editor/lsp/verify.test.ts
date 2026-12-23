@@ -81,6 +81,8 @@ const setup = async (server: Server, doc = MODULE, importFix: string | null = nu
 
   const file = f.open("a.ts");
   await f.settled(file);
+  // The Editor's own pull, 150 ms after opening, would add its diagnostics to the ones counted here.
+  file.entry()?.pull.stop();
   const verifier = file.view.state.facet(diagnosticsVerifier);
 
   if (verifier === null) throw new Error("The coordinator provides no verifier");
@@ -204,12 +206,7 @@ const held = (f: ReturnType<typeof coordinatorFixture>) => {
 };
 
 const opened = async (f: ReturnType<typeof coordinatorFixture>) => {
-  for (
-    let i = 0;
-    i < 100 && !syncs(f).some(([tag]) => tag === "Open" && f.service.requests.length > 0);
-    i++
-  )
-    await flush(1);
+  while (!syncs(f).some(([tag]) => tag === "Open" && f.service.requests.length > 0)) await flush(1);
 };
 
 test("Editor requests wait while a shadow is open, so no answer can mention it", async () => {

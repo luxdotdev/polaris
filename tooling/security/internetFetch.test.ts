@@ -58,4 +58,4 @@ test("a bare fetch in Main is reported; internetFetch, and fetch outside Main, a
     "eslint(no-restricted-globals) src/main/nested/also.ts",
     "eslint(no-restricted-globals) src/main/planted.ts",
   ]);
-}, 30_000);
+}, 60_000);

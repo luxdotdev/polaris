@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { type Schedule, ScheduleTarget, SessionId, Starter, TurnId } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
 import { startBudgetRefusal, starterChain } from "../engine/sessionGrantPolicy.ts";
-import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
+import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
+import { waitForModel } from "./events.testing.ts";
 import type { ReadModel } from "../store/model.ts";
 import { patchSession } from "../store/patch.ts";
 import type { Actor } from "../transport/actor.ts";
@@ -74,7 +75,7 @@ test("at Workspace scope another chain's Schedule, own-session or new-session, m
     Effect.gen(function* () {
       const s = yield* setup();
       yield* s.start(other);
-      yield* waitFor((m) => m.sessions.get(other)?.session.state === "working");
+      yield* waitForModel((m) => m.sessions.get(other)?.session.state === "working");
       yield* allowStarts(s);
 
       const own = yield* made(s, root, ownSession(root));
@@ -249,7 +250,7 @@ test("an own-session Schedule is changed, resumed or run only by its session or 
       const s = yield* setup();
       // Started with a one-time Allow, so the Schedule fires with no Grant the child lacks.
       const starting = yield* Effect.forkChild(s.start(child, root));
-      yield* s.respond(root, true);
+      yield* s.respond(root, true, undefined, "start");
       yield* Fiber.join(starting);
       const own = yield* made(s, root, ownSession(root));
       yield* made(s, child, ownSession(child), "workspace");
@@ -276,7 +277,7 @@ test("a change can't point a Schedule into a session other than the one that mad
       const starts = yield* made(s, root, input(s.workspace).target);
       const grandchild = SessionId.make("grandchild");
       const starting = yield* Effect.forkChild(s.start(grandchild, child));
-      yield* s.respond(child, true, "workspace");
+      yield* s.respond(child, true, "workspace", "start");
       yield* Fiber.join(starting);
       yield* made(s, child, ownSession(child), "workspace");
 

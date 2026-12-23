@@ -145,29 +145,30 @@ test.each([
 
         if (gateway === null) throw new Error("no gateway");
         const accepted = yield* Deferred.make<GatewayTransport>();
+        const ended = yield* Deferred.make<void>();
 
         yield* gateway.connections.pipe(
           Stream.runForEach((transport) =>
             Effect.sync(() => transport.authenticated()).pipe(
               Effect.andThen(Deferred.succeed(accepted, transport)),
-              Effect.andThen(transport.incoming.pipe(Stream.runDrain, Effect.ignore))
+              Effect.andThen(transport.incoming.pipe(Stream.runDrain, Effect.ignore)),
+              Effect.andThen(Deferred.succeed(ended, undefined))
             )
           ),
           Effect.forkScoped
         );
 
-        yield* Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              const socket = new WebSocket(gateway.url);
+        const socket = new WebSocket(gateway.url);
+        const opened = Promise.withResolvers<void>();
+        const closed = Promise.withResolvers<void>();
+        socket.onopen = () => opened.resolve();
+        socket.onclose = () => closed.resolve();
 
-              socket.onopen = () => setTimeout(() => send(socket), 50);
-              socket.onclose = () => resolve();
-            })
-        );
         const transport = yield* Deferred.await(accepted);
-
-        yield* Effect.sleep("50 millis");
+        yield* Effect.promise(() => opened.promise);
+        send(socket);
+        yield* Effect.promise(() => closed.promise);
+        yield* Deferred.await(ended);
         expect(transport.summary()).toMatch(expected);
       })
     )

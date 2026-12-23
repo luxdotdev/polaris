@@ -9,7 +9,7 @@ import {
   SessionPlacement,
   SubagentId,
 } from "@polaris/protocol";
-import { Effect, Fiber } from "effect";
+import { Clock, Duration, Effect, Latch } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { patchSession } from "../store/patch.ts";
@@ -127,6 +127,19 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
 
   const commands: string[] = [];
   const workers: SubagentId[] = [];
+  const stopEntered = Latch.makeUnsafe(false);
+  const liveClock = Effect.runSync(Clock.Clock);
+
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => liveClock.currentTimeMillisUnsafe(),
+    currentTimeMillis: liveClock.currentTimeMillis,
+    currentTimeNanosUnsafe: () => liveClock.currentTimeNanosUnsafe(),
+    currentTimeNanos: liveClock.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => liveClock.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: liveClock.monotonicTimeNanos,
+    sleep: (duration) =>
+      Duration.toMillis(duration) === 2_000 ? Effect.never : liveClock.sleep(duration),
+  };
 
   const driver = {
     ...fake.driver,
@@ -140,7 +153,7 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
         stopSubagent: (id: SubagentId) =>
           Effect.sync(() => {
             workers.push(id);
-          }),
+          }).pipe(Effect.andThen(stopEntered.open)),
       })),
   };
 
@@ -175,22 +188,13 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
       yield* archiveAsHandover(parent);
       expect((yield* store.model).sessions.get(parent)?.session.state).toBe("archived");
       expect(retiring.closed).toBe(false);
-      const retirement = yield* Effect.forkChild(engine.retireLead(parent));
-
-      yield* waitUntil(
-        () => commands.length > 0 && workers.length > 0,
-        700,
-        "native Stop requests from Lead retirement"
-      );
+      yield* engine.retireLead(parent);
+      expect(retiring.closed).toBe(true);
+      yield* stopEntered.await;
+      yield* waitUntil(() => commands.includes(task.id));
       expect(commands).toEqual([task.id]);
       expect(workers).toEqual([worker]);
       expect(harness.closed).toBe(false);
-      yield* waitUntil(
-        () => retiring.closed,
-        700,
-        "retiring the old Lead without waiting on the child"
-      );
-      yield* Fiber.join(retirement);
 
       const pending = (yield* store.model).sessions.get(child);
       expect(pending?.session.backgroundTasks).toEqual([task]);
@@ -222,14 +226,15 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
       expect(settled.sessions.get(child)?.subagents.has(worker)).toBe(false);
       expect(retiring.closed).toBe(true);
       expect(fake.server.restarts).toBe(0);
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, clock))
   );
 });
 
 test.each(["native end reports", "a shared Harness disconnect"] as const)(
   "Workspace removal after Lead retirement distinguishes %s from an unanswered Stop",
   async (outcome) => {
-    const { start, layer, requests } = background.setup();
+    const stopEntered = Latch.makeUnsafe(false);
+    const { start, layer } = background.setup({ holdWorkerStop: stopEntered.open });
     await Effect.runPromise(
       Effect.gen(function* () {
         const harness = yield* start;
@@ -239,7 +244,7 @@ test.each(["native end reports", "a shared Harness disconnect"] as const)(
         const remove = Command.cases.RemoveWorkspace.make({ workspaceId });
         yield* archiveAsHandover(background.parent);
         yield* (yield* Engine).retireLead(background.parent);
-        yield* waitUntil(() => requests.workers.length > 0);
+        yield* stopEntered.await;
         const rejected = yield* Effect.flip(dispatch(remove));
 
         if (!(rejected instanceof CommandRejected)) throw rejected;

@@ -17,7 +17,7 @@ const SCRIPT = join(import.meta.dir, "nightly.py");
 const REPO_ROOT = join(import.meta.dir, "../..");
 
 // Each test spawns python3; CI's macOS runners take over 5 s for some (ENG-976).
-setDefaultTimeout(30_000);
+setDefaultTimeout(60_000);
 
 const REPO = "luxdotdev/polaris";
 
@@ -314,7 +314,7 @@ describe("nightly bump", () => {
       cpSync(join(REPO_ROOT, path), join(root, "repo", path));
     }
 
-    const before = readFileSync(join(root, "repo", "bun.lock"), "utf8");
+    const before = readFileSync(join(root, "repo", "bun.lock"), "utf8").split("\n");
 
     expect(
       run("bump", "--version", "0.11.1-nightly.20261119", "--root", join(root, "repo")).ok
@@ -329,7 +329,7 @@ describe("nightly bump", () => {
     }
 
     const after = readFileSync(join(root, "repo", "bun.lock"), "utf8");
-    const changed = after.split("\n").filter((line, i) => line !== before.split("\n")[i]);
+    const changed = after.split("\n").filter((line, i) => line !== before[i]);
 
     expect(changed).toEqual([
       '      "version": "0.11.1-nightly.20261119",',

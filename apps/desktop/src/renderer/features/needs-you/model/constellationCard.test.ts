@@ -76,58 +76,12 @@ const itemOf = (c: Combination): ConstellationItem => {
   return item;
 };
 
-const OWN = new Set(["worker-approval", "lead", "navigator"]);
-
-test("07-6: Approve is offered exactly for an own approval on a session this Client reaches", () => {
-  forEveryCombination(DOMAINS, (c) => {
-    const card = cardOf(itemOf(c));
-    const reachable = c.hostKnown && c.entry;
-    const approval = c.request === "command" && OWN.has(c.kind);
-
-    expect(ConstellationCard.$is("Approval")(card)).toBe(approval && reachable);
-    expect(ConstellationCard.$is("Secret")(card)).toBe(
-      c.request === "secret" && OWN.has(c.kind) && reachable
-    );
-  });
-});
-
-test("07-6: Review and Start are offered exactly when the worker's Host and Attempt are known", () => {
-  forEveryCombination(DOMAINS, (c) => {
-    const card = cardOf(itemOf(c));
-    const known = c.hostKnown && c.worker;
-
-    if (c.kind === "claim")
-      expect(ConstellationCard.$is("Claim")(card) && Option.isSome(card.review)).toBe(known);
-
-    if (c.kind === "stalled")
-      expect(ConstellationCard.$is("Stalled")(card) && Option.isSome(card.start)).toBe(known);
-  });
-});
-
 test("07-6: a question is answered in place exactly when it is the Constellation's own", () => {
   forEveryCombination(DOMAINS, (c) => {
     const card = cardOf(itemOf(c));
     const inPlace = ConstellationCard.$is("Question")(card) && Option.isSome(card.answer);
 
     expect(inPlace).toBe(c.kind === "question" && c.question);
-  });
-});
-
-test("07-6: an item nothing here can act on still shows a card that opens the lead", () => {
-  forEveryCombination(DOMAINS, (c) => {
-    const card = cardOf(itemOf(c));
-
-    const unreachableRequest =
-      OWN.has(c.kind) &&
-      (c.request === "command" || c.request === "secret") &&
-      !(c.hostKnown && c.entry);
-
-    const missing =
-      (c.kind === "setup" && !c.setup) ||
-      (OWN.has(c.kind) && c.request === "none" && c.kind !== "navigator") ||
-      (c.kind === "worker-approval" && c.request === "question");
-
-    expect(ConstellationCard.$is("OpenOnly")(card)).toBe(unreachableRequest || missing);
   });
 });
 

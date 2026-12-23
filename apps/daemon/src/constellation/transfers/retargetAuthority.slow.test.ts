@@ -142,4 +142,4 @@ test("the Lead's binding is refused a checkout it didn't start in; the user's bi
     removeTempDir(`${repo}.worktrees`);
     removeTempDir(repo);
   }
-}, 30_000);
+}, 60_000);

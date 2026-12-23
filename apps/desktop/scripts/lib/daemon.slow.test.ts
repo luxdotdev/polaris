@@ -49,5 +49,5 @@ test.each(["inherited", "override"])(
       rmSync(home, { recursive: true, force: true });
     }
   },
-  30_000
+  60_000
 );

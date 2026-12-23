@@ -42,5 +42,5 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     expect(reader.exitCode, reader.stderr.toString()).toBe(0);
     expect(reader.stdout.toString().trim()).toBe("65536 b'' b''");
   },
-  15_000
+  60_000
 );

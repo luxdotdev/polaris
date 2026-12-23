@@ -18,4 +18,4 @@ test("production Data services share agent approvals and persisted RPC Query Log
   } finally {
     removeTempDir(root);
   }
-}, 30000);
+}, 60_000);

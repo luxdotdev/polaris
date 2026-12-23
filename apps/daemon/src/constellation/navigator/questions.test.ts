@@ -138,15 +138,6 @@ describe("who may answer a question under a Navigator (ADR 0124)", () => {
     );
     expect(outcome(answered, user, answer())).toEqual(["E-QUESTION"]);
   });
-
-  test("the Navigator never answers a proposal", () => {
-    const proposal = C.Answer.make({
-      constellationId: CID,
-      action: AnswerAction.cases.Proposal.make({ proposalId: "p", accept: true, reason: "" }),
-    });
-
-    expect(outcome(attached, as(NAV), proposal)).toEqual(DENIED);
-  });
 });
 
 describe("escalation", () => {

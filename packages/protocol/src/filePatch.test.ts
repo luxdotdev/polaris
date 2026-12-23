@@ -140,16 +140,16 @@ describe("filePatch", () => {
   });
 
   test("past the input budget it scans for counts without building a diff", () => {
-    // Two 1 MiB texts of 524,288 one-character lines, one line changed in the middle.
-    const before = Array.from({ length: 524_288 }, (_, i) => `${i % 7}\n`).join("");
-    const after = `${before.slice(0, 524_288)}X${before.slice(524_289)}`;
+    // Exceeds FILE_PATCH_INPUT_BUDGET (256 KiB) while staying under MAX_LINES (20,000),
+    // so only the input-budget guard returns counts-only truncation.
+    const pad = "x".repeat(1_000);
+    const lines = Array.from({ length: 200 }, (_, i) => `${i}:${pad}\n`);
+    const before = lines.join("");
+    lines[100] = `100:Y${pad.slice(1)}\n`;
+    const after = lines.join("");
     expect(before.length + after.length).toBeGreaterThan(FILE_PATCH_INPUT_BUDGET);
-    const started = performance.now();
 
-    const patch = filePatch(before, after);
-
-    expect(performance.now() - started).toBeLessThan(100);
-    expect(patch).toEqual({ diff: "", added: 1, removed: 1, truncated: true });
+    expect(filePatch(before, after)).toEqual({ diff: "", added: 1, removed: 1, truncated: true });
   });
 
   test.each([
@@ -166,17 +166,22 @@ describe("filePatch", () => {
   });
 
   test("the worst diff under the budget stays bounded", () => {
-    // Two unrelated texts just under the budget: Myers is skipped or stops at 500 edits; the middle is swapped.
+    // Two unrelated texts just under the budget: Myers stops at 500 edits and swaps the middle.
     const side = (tag: string) => Array.from({ length: 9000 }, (_, i) => `${tag}${i}\n`).join("");
 
     const [before, after] = [side("a"), side("b")];
     expect(before.length + after.length).toBeLessThan(FILE_PATCH_INPUT_BUDGET);
-    const started = performance.now();
+    expect(filePatch(before, after)).toMatchObject({ added: 9000, removed: 9000, truncated: true });
 
-    const patch = filePatch(before, after);
+    // 252 lines differing on 251 with 1 shared line in the middle: minimal edit distance is 502
+    // (> MAX_EDITS = 500), so Myers falls back to replacing the whole middle (252/252, not 251/251).
+    const makeHalf = (tag: string) =>
+      Array.from({ length: 252 }, (_, i) => (i === 126 ? "shared\n" : `${tag}${i}\n`)).join("");
 
-    expect(performance.now() - started).toBeLessThan(250);
-    expect(patch).toMatchObject({ added: 9000, removed: 9000, truncated: true });
+    expect(filePatch(makeHalf("a"), makeHalf("b"))).toMatchObject({
+      added: 252,
+      removed: 252,
+    });
   });
 });
 

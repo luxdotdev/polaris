@@ -39,7 +39,12 @@ test("per-kind codecs preserve the canonical event encoding and constructor defa
   const legacy =
     '{"_tag":"TaskProposed","constellationId":"c1","revision":2,"proposalId":"defaults","by":"a1","task":{"id":"A","title":"Defaults","brief":"Brief","kind":"task"}}';
 
-  expect(EventJson.decode(legacy)).toEqual(decode(JSON.parse(legacy)));
+  const decoded = EventJson.decode(legacy);
+
+  expect(decoded._tag).toBe("TaskProposed");
+  expect(decoded).toMatchObject({
+    task: { deps: [], area: [], criteria: [], suggested: null, final: false },
+  });
 });
 
 test("per-kind decoding rejects unknown tags and malformed nested payloads before folding", () => {

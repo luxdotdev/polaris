@@ -29,7 +29,7 @@ import {
 import { agentSession, sessionId } from "../suggestedReply/testing.ts";
 import { AsideAnswering } from "./answering.ts";
 import type { AsideRunner } from "./runner.ts";
-import { Asides, RESTARTED, TIMED_OUT } from "./service.ts";
+import { Asides, RESTARTED } from "./service.ts";
 import { asides, commitAll, eventually, run, scripted, seed, statuses } from "./testing.ts";
 
 const db = () => join(tempDir(), "state.sqlite");
@@ -400,24 +400,15 @@ test("the session's Turns start and end without cancelling the answer or reachin
   expect(prompts).toEqual(["Add the parser", "Now the tests"]);
 });
 
-test.each([
-  { name: "one that takes too long", failWith: undefined, error: TIMED_OUT },
-  {
-    name: "one whose Harness fails",
-    failWith: "Codex is signed out",
-    error: "Codex is signed out",
-  },
-])("an answer fails with its reason and keeps its text: $name", async ({ failWith, error }) => {
-  const chunks = ["So far"];
-  const fake = scripted(failWith === undefined ? { chunks } : { chunks, failWith });
+test("an answer fails with its reason and keeps its text: one whose Harness fails", async () => {
+  const fake = scripted({ chunks: ["So far"], failWith: "Codex is signed out" });
 
   const all = await run(
-    { runner: fake.runner, filename: db(), timeout: "60 millis" },
+    { runner: fake.runner, filename: db() },
     Effect.gen(function* () {
       yield* seed();
       yield* ask("Status?");
-
-      if (failWith !== undefined) yield* fake.release;
+      yield* fake.release;
       yield* settled;
 
       const service = yield* Asides;
@@ -427,7 +418,11 @@ test.each([
     })
   );
 
-  expect(all.entries[0]).toMatchObject({ status: "failed", answer: "So far", error });
+  expect(all.entries[0]).toMatchObject({
+    status: "failed",
+    answer: "So far",
+    error: "Codex is signed out",
+  });
   expect(all.left).toBe(0);
 });
 

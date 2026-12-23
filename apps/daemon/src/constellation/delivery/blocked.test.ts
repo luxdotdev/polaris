@@ -8,6 +8,7 @@ import {
   PlanOperation,
   ReviewAction,
   type ConstellationCommand,
+  type DomainEvent,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { TestClock } from "effect/testing";
@@ -18,7 +19,17 @@ import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { pendingInputs } from "./messages.ts";
-import { finish, send, setup, STANDALONE, wait, WORKER, world } from "./testing.ts";
+import {
+  awaitDelivery,
+  finish,
+  finishObserved,
+  send,
+  setup,
+  STANDALONE,
+  wait,
+  WORKER,
+  world,
+} from "./testing.ts";
 
 const id = () => CommandId.make(crypto.randomUUID());
 
@@ -90,7 +101,23 @@ const acceptFeed = Effect.fnUntraced(function* () {
 test.each([false, true])(
   "acceptance commits unblock with the worker's next Turn (with a direct message: %s)",
   async (withMessage) => {
-    const w = world();
+    const commits: Array<ReadonlyArray<DomainEvent>> = [];
+
+    const w = world(":memory:", {
+      wrapStore: (store) => ({
+        ...store,
+        commit: (options) =>
+          store.commit(options).pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                if (Predicate.isTagged(result, "Committed"))
+                  commits.push(result.envelopes.map(({ event }) => event));
+              })
+            )
+          ),
+      }),
+    });
+
     await w.run(
       Effect.gen(function* () {
         yield* setup();
@@ -115,8 +142,8 @@ test.each([false, true])(
         yield* acceptFeed();
         yield* delivery.flush();
         expect(w.turns).toHaveLength(0);
-        yield* finish(WORKER);
-        yield* wait(() => Effect.succeed(w.turns.length === 1));
+        yield* finishObserved(WORKER);
+        expect(w.turns).toHaveLength(1);
         expect(w.prompts[0]).toContain(
           "B accepted at feed-head. Merge it into your branch and continue A; call claim when finished, or block again."
         );
@@ -132,24 +159,20 @@ test.each([false, true])(
           nudgedAt: null,
         });
 
-        const events = yield* store.readConstellationEvents({
-          constellationId: CID,
-          after: 0,
-          upTo: model.sequence,
-        });
+        const unblockCommits = commits.filter((batch) =>
+          batch.some((event) => Predicate.isTagged(event, "AttemptUnblocked"))
+        );
 
-        const marker = events.findIndex((e) => Predicate.isTagged(e.event, "AttemptUnblocked"));
-        expect(marker).toBeGreaterThanOrEqual(0);
+        expect(unblockCommits).toHaveLength(1);
 
-        const turns = yield* store.readEvents({
-          after: events[marker]!.sequence - 3,
-          upTo: events[marker]!.sequence,
-          sessionId: WORKER,
-        });
+        const started = unblockCommits[0]?.find((event) =>
+          Predicate.isTagged(event, "TurnStarted")
+        );
 
-        const started = turns.find((e) => Predicate.isTagged(e.event, "TurnStarted"))!;
-        expect(started.occurredAt).toBe(events[marker]!.occurredAt);
+        expect(started?.turn.id).toBe(w.turns[0]!.id);
+
         yield* delivery.flush();
+
         expect(w.turns).toHaveLength(1);
       })
     );
@@ -295,20 +318,13 @@ test("second silent end queues Stopped once and reaches the Lead digest", async 
       const delivery = yield* ConstellationDelivery;
       const store = yield* EventStore;
       yield* delivery.start();
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* awaitDelivery();
+      yield* finishObserved(WORKER);
+      expect(w.turns).toHaveLength(1);
       expect(w.prompts[0]).toContain("call block");
-      yield* finish(WORKER);
-      yield* wait(() =>
-        Effect.map(
-          store.model,
-          (m) => m.constellations.get(CID)!.graph.pendingNotifications.length === 1
-        )
-      );
-      yield* delivery.flush();
-      expect(
-        (yield* store.model).constellations.get(CID)!.graph.pendingNotifications[0]!.item._tag
-      ).toBe("Stopped");
+      yield* finishObserved(WORKER);
+      const notices = (yield* store.model).constellations.get(CID)!.graph.pendingNotifications;
+      expect(notices.map((notice) => notice.item._tag)).toEqual(["Stopped"]);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.turns.length === 2));
       expect(w.prompts[1]).toContain("A stopped without claiming.");
@@ -503,13 +519,14 @@ test("unblock clears an earlier nudge so the resumed Attempt can be nudged once 
       const delivery = yield* ConstellationDelivery;
       const store = yield* EventStore;
       yield* delivery.start();
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* awaitDelivery();
+      yield* finishObserved(WORKER);
+      expect(w.turns).toHaveLength(1);
       expect(
         (yield* store.model).constellations.get(CID)!.graph.attempts[0]!.nudgedAt
       ).not.toBeNull();
       yield* graphs.command(worker, id(), block([]));
-      yield* finish(WORKER);
+      yield* finishObserved(WORKER);
       yield* graphs.command(
         { kind: "user" },
         id(),
@@ -522,8 +539,8 @@ test("unblock clears an earlier nudge so the resumed Attempt can be nudged once 
       yield* delivery.flush();
       expect(w.turns).toHaveLength(2);
       expect((yield* store.model).constellations.get(CID)!.graph.attempts[0]!.nudgedAt).toBeNull();
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 3));
+      yield* finishObserved(WORKER);
+      expect(w.turns).toHaveLength(3);
       expect(w.prompts[2]).toContain("call block");
     })
   );

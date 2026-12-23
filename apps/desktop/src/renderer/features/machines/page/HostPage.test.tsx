@@ -196,6 +196,28 @@ describe("Restart daemon", () => {
     expect(page.calls).not.toContain("machines.restartDaemon");
   });
 
+  test.each([
+    [3, ["Session 1", "Session 2", "Session 3"]],
+    [5, ["Session 1", "Session 2", "Session 3", "+2 more"]],
+  ])("with %i sessions working, Confirm lists three, then how many more", async (n, lines) => {
+    const workingSessions = Array.from({ length: n }, (_, i) => ({
+      sessionId: `s${i + 1}`,
+      title: `Session ${i + 1}`,
+      harness: "claude",
+      turn: 1,
+    }));
+
+    const interrupts = { workingSessions, terminals: 0, pendingApprovals: 0 };
+
+    mount(machine(), { preview: { ...nothing, interrupts }, result: back });
+    fireEvent.click(restartButton());
+    await settle();
+
+    const items = within(screen.getByTestId("restart-confirm")).getAllByRole("listitem");
+
+    expect(items.map((item) => item.textContent.replace("Working · turn 1", ""))).toEqual(lines);
+  });
+
   test("a failed restart reads Needs attention with Retry now, over the reason card", async () => {
     const page = mount(machine(), { preview: nothing, result: failed });
 

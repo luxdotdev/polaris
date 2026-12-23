@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { join } from "node:path";
 import { Schema, Predicate } from "effect";
 import {
@@ -10,8 +10,12 @@ import {
   LanguageFeatureResult,
   LanguageSyncInput,
 } from "@polaris/protocol";
-import type { LanguageContextIdentity } from "@polaris/protocol";
-import { fixture } from "./fixtures.testing.ts";
+import type { LanguageContextEvent, LanguageContextIdentity } from "@polaris/protocol";
+import {
+  providerReady,
+  runtimeTest as test,
+  settlementFixture as fixture,
+} from "./cleanup.testing.ts";
 
 function hover(
   context: LanguageContextIdentity,
@@ -19,19 +23,28 @@ function hover(
   requestId = "hover",
   version = 1,
   sequence = 1,
-  slow = false
+  held = false
 ) {
   return LanguageFeatureRequest.make({
     requestId,
     fence: { context, requiredSequence: sequence, documents: [{ uri, version }] },
     method: "textDocument/hover",
-    params: { textDocument: { uri }, slow },
-    deadline: Date.now() + 1000,
+    params: { textDocument: { uri }, held },
+    deadline: Date.now() + 10_000,
   });
 }
 
 test("demand-only startup, initialization configuration and typed ordered ack", async () => {
-  const f = await fixture("slow-init");
+  const drafted = Promise.withResolvers<void>();
+
+  // The server is not initialized until the draft has been opened and changed.
+  const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+    ...port,
+    write: async (bytes) => {
+      await drafted.promise;
+      await port.write(bytes);
+    },
+  }));
 
   try {
     const { context } = await f.acquire();
@@ -51,7 +64,8 @@ test("demand-only startup, initialization configuration and typed ordered ack", 
         }),
       })
     );
-    await f.ready("one", context);
+    drafted.resolve();
+    await providerReady(f, "one", context);
     const result = await f.broker.request("one", hover(context, f.uri, "hover", 2, 2));
     expect(Schema.is(LanguageFeatureResult)(result)).toBe(true);
 
@@ -88,7 +102,10 @@ test("two Clients share installed executable but never draft content or context 
       f.open("one", first.context, "one private"),
       f.open("two", second.context, "two private"),
     ]);
-    await Promise.all([f.ready("one", first.context), f.ready("two", second.context)]);
+    await Promise.all([
+      providerReady(f, "one", first.context),
+      providerReady(f, "two", second.context),
+    ]);
     const a = await f.broker.request("one", hover(first.context, f.uri));
     const b = await f.broker.request("two", hover(second.context, f.uri));
     expect(a.result).toHaveProperty("text", "one private");
@@ -131,7 +148,7 @@ test("typing invalidates in-flight results; explicit cancel and stale queue cuts
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
     const slowSent = f.sent("textDocument/hover");
     const pending = f.broker.request("one", hover(context, f.uri, "slow", 1, 1, true));
 
@@ -185,7 +202,7 @@ test("an explicit cancel reaches a request still waiting to be sent to the serve
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
     let sent = false;
     void f.sent("textDocument/hover").then(() => (sent = true));
     const queued = f.broker.request("one", hover(context, f.uri, "queued", 1, 1, true));
@@ -203,12 +220,12 @@ test("restart retains drafts while disconnect clears snapshots and generation-bo
   try {
     const original = await f.acquire();
     await f.open("one", original.context);
-    await f.ready("one", original.context);
+    await providerReady(f, "one", original.context);
     const restart = await f.broker.restart("one", original.context);
     expect(restart.context.generation).toBeGreaterThan(original.context.generation);
     expect(restart.ack.documents).toHaveLength(1);
     await rejects(f.broker.request("one", hover(original.context, f.uri)), "stale-generation");
-    await f.ready("one", restart.context);
+    await providerReady(f, "one", restart.context);
     expect((await f.broker.request("one", hover(restart.context, f.uri))).result).toHaveProperty(
       "text",
       "draft"
@@ -218,7 +235,7 @@ test("restart retains drafts while disconnect clears snapshots and generation-bo
     expect(reconnected.context.generation).toBeGreaterThan(restart.context.generation);
     expect(reconnected.ack.acceptedSequence).toBe(0);
     await f.open("one", reconnected.context, "fresh");
-    await f.ready("one", reconnected.context);
+    await providerReady(f, "one", reconnected.context);
     expect(
       (await f.broker.request("one", hover(reconnected.context, f.uri))).result
     ).toHaveProperty("text", "fresh");
@@ -227,16 +244,50 @@ test("restart retains drafts while disconnect clears snapshots and generation-bo
   }
 });
 
+function idleFeed(f: Awaited<ReturnType<typeof fixture>>, context: LanguageContextIdentity) {
+  const signal = AbortSignal.timeout(10_000);
+  const feed = f.broker.watch(context.clientId, context, signal)[Symbol.asyncIterator]();
+
+  return { feed, signal };
+}
+
+async function idleReplacement(feed: AsyncIterator<LanguageContextEvent>) {
+  for (;;) {
+    const event = await feed.next();
+
+    if (event.done) throw new Error("Context ended without an idle replacement");
+
+    if (Predicate.isTagged(event.value, "Replaced")) {
+      expect(event.value.runtime).toMatchObject({ reason: "no-demand" });
+
+      return;
+    }
+  }
+}
+
+async function idleCleanup({ feed, signal }: ReturnType<typeof idleFeed>) {
+  while (!(await feed.next()).done) {
+    // The stopped runtime event may be queued before the feed ends.
+  }
+
+  signal.throwIfAborted();
+}
+
 test("open documents retain process across view release; last close cleans process after grace", async () => {
-  const f = await fixture();
+  const armed: string[] = [];
+
+  const f = await fixture("ordinary", 10, ({ event, contextId }) => {
+    if (event.type === "empty") armed.push(contextId);
+  });
 
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
     await f.broker.release("one", context, "file");
-    await Bun.sleep(20);
+    expect(armed).toEqual([]);
     expect(f.broker.stats().processes).toBe(1);
+    const idle = idleFeed(f, context);
     await f.broker.sync(
       "one",
       LanguageSyncInput.make({
@@ -246,11 +297,12 @@ test("open documents retain process across view release; last close cleans proce
       })
     );
 
-    for (let i = 0; i < 100 && (f.broker.stats().cleanup > 0 || f.broker.stats().contexts > 0); i++)
-      await Bun.sleep(10);
+    await idleReplacement(idle.feed);
+    await idleCleanup(idle);
+    await f.broker.disconnectAndWait("one");
     expect(f.broker.stats().contexts).toBe(0);
     expect(f.broker.stats().cleanup).toBe(0);
-    expect(await f.processes[0]!.exited).toBe(0);
+    expect(f.broker.stats().processSlots).toBe(0);
   } finally {
     await f.dispose();
   }
@@ -269,7 +321,7 @@ test("trust revocation fences long-lived generations and prevents any untrusted 
     f.grant();
     const trusted = await f.acquire();
     await f.open("one", trusted.context);
-    await f.ready("one", trusted.context);
+    await providerReady(f, "one", trusted.context);
     f.revoke();
     await rejects(f.broker.request("one", hover(trusted.context, f.uri)), "stale-generation");
   } finally {
@@ -317,7 +369,10 @@ test("one Client uses separate processes and drafts for Workspace and Worktree",
         }),
       })
     );
-    await Promise.all([f.ready("one", workspace.context), f.ready("one", worktree.context)]);
+    await Promise.all([
+      providerReady(f, "one", workspace.context),
+      providerReady(f, "one", worktree.context),
+    ]);
     expect((await f.broker.request("one", hover(workspace.context, f.uri))).result).toHaveProperty(
       "text",
       "workspace draft"
@@ -338,10 +393,8 @@ test("malformed actual server output invalidates generation and cleans child", a
     const original = await f.acquire();
     await f.open("one", original.context);
     let current = await f.acquire();
-    // Deadlines, not iteration counts: each respawn takes longer on a loaded runner.
-    const regenerated = Date.now() + 10_000;
 
-    while (Date.now() < regenerated && current.context.generation === original.context.generation) {
+    while (current.context.generation === original.context.generation) {
       await Bun.sleep(5);
       current = await f.acquire();
     }
@@ -349,27 +402,44 @@ test("malformed actual server output invalidates generation and cleans child", a
     expect(current.context.generation).toBeGreaterThan(original.context.generation);
     expect(current.ack.documents).toHaveLength(1);
 
-    const stopped = Date.now() + 10_000;
-
-    while (Date.now() < stopped && !Predicate.isTagged((await f.acquire()).runtime, "Stopped"))
-      await Bun.sleep(5);
+    while (!Predicate.isTagged((await f.acquire()).runtime, "Stopped")) await Bun.sleep(5);
     expect((await f.acquire()).runtime).toHaveProperty("reason", "crash-budget");
     expect(f.broker.stats().processes).toBe(0);
   } finally {
     await f.dispose();
   }
-}, 30_000);
+});
 
 test("grace cleanup waits for every Client and preserves a newly acquired context", async () => {
-  const f = await fixture("slow-shutdown");
+  const teardown = Promise.withResolvers<void>();
+  const armed: string[] = [];
+
+  const f = await fixture(
+    "ordinary",
+    10,
+    ({ event, contextId }) => {
+      if (event.type === "empty") armed.push(contextId);
+    },
+    undefined,
+    (port) => ({
+      ...port,
+      stop: async (graceful) => {
+        await port.stop(graceful);
+
+        if (graceful) await teardown.promise;
+      },
+    })
+  );
 
   try {
     const first = await f.acquire("one");
     const second = await f.acquire("two");
     await f.open("one", first.context);
     await f.open("two", second.context, "other Client");
-    await f.ready("one", first.context);
-    await f.ready("two", second.context);
+    await providerReady(f, "one", first.context);
+    await providerReady(f, "two", second.context);
+    const firstIdle = idleFeed(f, first.context);
+    const secondIdle = idleFeed(f, second.context);
     await f.broker.release("one", first.context, "file");
     await f.broker.sync(
       "one",
@@ -380,7 +450,7 @@ test("grace cleanup waits for every Client and preserves a newly acquired contex
       })
     );
 
-    await Bun.sleep(30);
+    expect(armed).toEqual([]);
     expect(f.broker.stats().contexts).toBe(2);
     await f.broker.sync("two", {
       context: second.context,
@@ -389,16 +459,21 @@ test("grace cleanup waits for every Client and preserves a newly acquired contex
     });
     await f.broker.release("two", second.context, "file");
 
-    for (let i = 0; i < 100 && f.broker.stats().contexts > 0; i++) await Bun.sleep(5);
+    await Promise.all([idleReplacement(firstIdle.feed), idleReplacement(secondIdle.feed)]);
     expect(f.broker.stats().contexts).toBe(0);
+    expect(f.broker.stats().processSlots).toBe(2);
     const replacement = await f.acquire("one");
     expect(replacement.context.generation).toBeGreaterThan(first.context.generation);
     await f.open("one", replacement.context, "replacement");
-    await f.ready("one", replacement.context);
-    expect(await f.processes[0]!.exited).toBe(0);
+    await providerReady(f, "one", replacement.context);
+
+    teardown.resolve();
+    await Promise.all([idleCleanup(firstIdle), idleCleanup(secondIdle)]);
+    expect(f.broker.stats().processSlots).toBe(1);
     expect(f.broker.snapshot("one", replacement.context).ack.documents).toHaveLength(1);
     await rejects(f.broker.request("two", hover(second.context, f.uri)), "stale-generation");
   } finally {
+    teardown.resolve();
     await f.dispose();
   }
 });
@@ -435,8 +510,8 @@ test("checkout and Workspace restarts preserve edited drafts and isolate another
     const two = await f.acquire("two");
     await f.open("one", one.context, "one unsaved");
     await f.open("two", two.context, "two unsaved");
-    await f.ready("one", one.context);
-    await f.ready("two", two.context);
+    await providerReady(f, "one", one.context);
+    await providerReady(f, "two", two.context);
 
     const changed = await f.broker.sync("one", {
       context: one.context,
@@ -460,7 +535,7 @@ test("checkout and Workspace restarts preserve edited drafts and isolate another
     const current = restarted[0]!;
     expect(current.ack.documents).toEqual(changed.documents);
     expect(current.ack.acceptedSequence).toBe(2);
-    await f.ready("one", current.context);
+    await providerReady(f, "one", current.context);
     expect(
       (await f.broker.request("one", hover(current.context, f.uri, "latest", 2, 2))).result
     ).toHaveProperty("text", "latest unsaved");
@@ -511,9 +586,9 @@ test("Workspace interpreter selection restarts both Clients' basedpyright drafts
     await f.open("two", two.context, "two private draft");
     await f.open("one", ruff.context, "lint draft");
     await Promise.all([
-      f.ready("one", one.context),
-      f.ready("two", two.context),
-      f.ready("one", ruff.context),
+      providerReady(f, "one", one.context),
+      providerReady(f, "two", two.context),
+      providerReady(f, "one", ruff.context),
     ]);
 
     const restarted = await f.broker.restartMatching(
@@ -531,7 +606,7 @@ test("Workspace interpreter selection restarts both Clients' basedpyright drafts
 
       expect(current.ack.documents).toEqual([{ uri: f.uri, version: 1 }]);
       expect(current.ack.acceptedSequence).toBe(1);
-      await f.ready(client, current.context);
+      await providerReady(f, client, current.context);
       expect((await f.broker.request(client, hover(current.context, f.uri))).result).toHaveProperty(
         "text",
         text

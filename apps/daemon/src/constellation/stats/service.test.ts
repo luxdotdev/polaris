@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { CommandId, DomainEvent, SessionId, UsageReport } from "@polaris/protocol";
 import { Effect, Layer, ManagedRuntime, Predicate, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { CID } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { ConstellationStatsService } from "./index.ts";
-import { statsFixture } from "./stats.testing.ts";
+import { statsFixture, time } from "./stats.testing.ts";
 import { seedStats } from "./store.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
@@ -64,6 +65,7 @@ test("views reuse history, refresh Usage independently, enforce authority, and w
   try {
     await Effect.runPromise(
       Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(time(30_000)));
         const stats = yield* ConstellationStatsService;
         const store = yield* EventStore;
         expect(graphReads + filteredReads + usageReads).toBe(0);
@@ -106,7 +108,7 @@ test("views reuse history, refresh Usage independently, enforce authority, and w
         expect(filteredReads).toBe(8);
         const record = (yield* store.model).constellations.get(CID)!;
         const attempt = record.graph.attempts[1]!;
-        const at = new Date(Date.now() - 2000).toISOString();
+        const at = time(28_000);
         yield* store.commit({
           commandId: CommandId.make("stats-stale"),
           decide: () =>
@@ -122,11 +124,14 @@ test("views reuse history, refresh Usage independently, enforce authority, and w
         });
         const stale = yield* stats.get({ kind: "user" }, CID);
         expect(stale.revision).toBe(record.graph.revision);
-        expect(stale.workers.attempts[1]?.times.staleMs).toBe(
-          Date.parse(stale.asOf) - Date.parse(at)
-        );
+        expect(stale.workers.attempts[1]?.times.staleMs).toBe(2000);
         expect(graphReads).toBe(3);
-        const freshAt = new Date().toISOString();
+        yield* TestClock.adjust(1000);
+        const stillStale = yield* stats.get({ kind: "user" }, CID);
+        expect(stillStale.revision).toBe(stale.revision);
+        expect(stillStale.workers.attempts[1]?.times.staleMs).toBe(3000);
+        expect(graphReads).toBe(3);
+        const freshAt = time(31_000);
         yield* store.commit({
           commandId: CommandId.make("stats-fresh"),
           decide: () =>
@@ -141,9 +146,9 @@ test("views reuse history, refresh Usage independently, enforce authority, and w
         });
         const fresh = yield* stats.get({ kind: "user" }, CID);
         expect(fresh.revision).toBe(record.graph.revision);
-        expect(fresh.workers.attempts[1]?.times.staleMs).toBe(Date.parse(freshAt) - Date.parse(at));
+        expect(fresh.workers.attempts[1]?.times.staleMs).toBe(3000);
         expect(graphReads).toBe(4);
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
     );
   } finally {
     removeTempDir(home);
@@ -202,7 +207,16 @@ test("a fresh Stats service after restart reconstructs the open owner stale inte
   );
 
   let runtime = ManagedRuntime.make(layer);
-  const at = new Date(Date.now() - 1000).toISOString();
+  const at = time(30_000);
+
+  const readAt = (milliseconds: number) =>
+    runtime.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(time(milliseconds)));
+
+        return yield* (yield* ConstellationStatsService).get({ kind: "user" }, CID);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
 
   try {
     await runtime.runPromise(
@@ -227,22 +241,16 @@ test("a fresh Stats service after restart reconstructs the open owner stale inte
       })
     );
 
-    const before = await runtime.runPromise(
-      Effect.flatMap(ConstellationStatsService, (stats) => stats.get({ kind: "user" }, CID))
-    );
+    const before = await readAt(31_000);
 
     await runtime.dispose();
     runtime = ManagedRuntime.make(layer);
 
-    const after = await runtime.runPromise(
-      Effect.flatMap(ConstellationStatsService, (stats) => stats.get({ kind: "user" }, CID))
-    );
+    const after = await readAt(34_000);
 
     expect(after.revision).toBe(before.revision);
-    expect(after.workers.attempts[1]?.times.staleMs).toBe(Date.parse(after.asOf) - Date.parse(at));
-    expect(after.workers.attempts[1]?.times.staleMs).toBeGreaterThanOrEqual(
-      before.workers.attempts[1]!.times.staleMs!
-    );
+    expect(before.workers.attempts[1]?.times.staleMs).toBe(1000);
+    expect(after.workers.attempts[1]?.times.staleMs).toBe(4000);
   } finally {
     await runtime.dispose();
     removeTempDir(home);

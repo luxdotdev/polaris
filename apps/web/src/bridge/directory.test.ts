@@ -1,16 +1,10 @@
 import { expect, test } from "bun:test";
 import { sessionId } from "../../../desktop/src/renderer/store/fixtures.testing.ts";
 import { endpoint } from "./directory.testing.ts";
+import { waitFor } from "./fakeHost.testing.ts";
 import { connect, sessionKey } from "../../../desktop/src/renderer/store/store.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
 import { createHostSource, createRelayBridge } from "./index.ts";
-
-const until = async (ready: () => boolean) => {
-  const deadline = Date.now() + 1500;
-
-  while (!ready() && Date.now() < deadline) await Bun.sleep(5);
-  expect(ready()).toBe(true);
-};
 
 test("the renderer keeps both feeds across a rename and resumes each once on a new transport", async () => {
   const a = endpoint();
@@ -40,7 +34,7 @@ test("the renderer keeps both feeds across a rename and resumes each once on a n
     summary()?.sessions.get(sessionId)?.session.title === `Update ${n}`;
 
   try {
-    await until(() => !!current()?.synchronized && !!summary()?.synchronized);
+    await waitFor(() => !!current()?.synchronized && !!summary()?.synchronized);
     hosts.setHosts([{ ...descriptor, label: "Renamed", colour: "#7c93d9" }]);
     expect(bridge.hostViews()[0]).toMatchObject({
       label: "Renamed",
@@ -48,12 +42,12 @@ test("the renderer keeps both feeds across a rename and resumes each once on a n
       status: { state: "connected" },
     });
     await a.renameSession(6);
-    await until(() => updated(6));
+    await waitFor(() => updated(6));
     expect(a.host.handshakes).toHaveLength(1);
     releaseSecond();
     hosts.setHosts([next]);
     expect(bridge.hostViews()[0]?.status.state).toBe("reconnecting");
-    await until(
+    await waitFor(
       () => b.after.length >= 2 && !!current()?.synchronized && current()?.feedEpoch === 1
     );
     expect(b.after.sort(([x], [y]) => x.localeCompare(y))).toEqual([
@@ -61,7 +55,7 @@ test("the renderer keeps both feeds across a rename and resumes each once on a n
       ["subscribeSession", 6],
     ]);
     await b.renameSession(7);
-    await until(() => updated(7));
+    await waitFor(() => updated(7));
     expect(a.after).toHaveLength(2);
     expect(b.host.handshakes).toHaveLength(1);
   } finally {

@@ -8,12 +8,14 @@ import { join } from "node:path";
 import {
   Actor,
   Command,
+  DomainEvent,
   InviteId,
   PersonId,
   SessionId,
   SessionPlacement,
   ShareTarget,
 } from "@polaris/protocol";
+import { RelayAddress } from "@polaris/protocol/relay";
 import { Effect, Layer, Predicate, Redacted } from "effect";
 import { sessionTrailers } from "../coAuthors/index.ts";
 import { Engine } from "../engine/Engine.ts";
@@ -23,7 +25,6 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir as engineDir,
-  waitFor,
 } from "../engine/testing.ts";
 import { makeRepo, removeTempDir } from "../git/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
@@ -33,6 +34,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { TeammateConnections } from "./connection.ts";
 import { CommitIdentitiesLive } from "./identities.ts";
 import { type FakeIssuer, startFakeIssuer } from "./issuer.testing.ts";
+import { committed, waitForListing } from "./observers.testing.ts";
 import { Shares, teammateActor } from "./service.ts";
 import { sharesLayer } from "./live.ts";
 import { ShareStore } from "./store.ts";
@@ -87,8 +89,12 @@ const dispatch = (command: Command, actor: Actor = Actor.cases.Client.make({})) 
     })
   );
 
-const turnDone = (index: number) =>
-  waitFor((model) => model.sessions.get(sessionId)?.turns[index]?.status === "completed", 5000);
+const complete = (command: Command, index: number, actor?: Actor) =>
+  committed(dispatch(command, actor), DomainEvent.guards.TurnEnded, `Turn ${index}`).pipe(
+    Effect.tap(({ turn }) =>
+      Effect.sync(() => expect(turn).toMatchObject({ sessionId, index, status: "completed" }))
+    )
+  );
 
 test("a Teammate's Turn through a real Share is credited with the name and commit email its statement gave", async () => {
   const server = await startFakeIssuer();
@@ -112,13 +118,15 @@ test("a Teammate's Turn through a real Share is credited with the name and commi
       const shares = yield* Shares;
       const store = yield* EventStore;
 
-      yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-      const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
-      const workspace = [...model.workspaces.values()].find((w) => w.path === repo);
+      const { workspace } = yield* committed(
+        dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null })),
+        DomainEvent.guards.WorkspaceRegistered,
+        "Workspace registration"
+      );
 
-      if (workspace === undefined) throw new Error("expected the workspace");
+      expect(workspace.path).toBe(repo);
 
-      yield* dispatch(
+      yield* complete(
         Command.cases.StartSession.make({
           sessionId,
           workspaceId: workspace.id,
@@ -129,9 +137,9 @@ test("a Teammate's Turn through a real Share is credited with the name and commi
           effort: null,
           prompt: "one",
           attachments: [],
-        })
+        }),
+        0
       );
-      yield* turnDone(0);
 
       // Nobody has shared anything yet: a solo session credits nobody.
       expect(yield* sessionTrailers(store, sessionId, null)).toEqual([]);
@@ -151,30 +159,24 @@ test("a Teammate's Turn through a real Share is credited with the name and commi
       );
 
       // The Teammate's device accepts; its statement carries their name and commit email.
-      server.list(INVITE, [
-        {
-          personId: PERSON,
-          relayAddress: randomBytes(16).toString("base64url"),
-          noiseKey: randomBytes(32).toString("base64url"),
-        },
-      ]);
+      const device = {
+        issuer: server.issuer,
+        personId: PERSON,
+        relayAddress: RelayAddress.make(randomBytes(16).toString("base64url")),
+        noiseKey: randomBytes(32).toString("base64url"),
+      };
 
-      const accepted = yield* Effect.gen(function* () {
-        for (let i = 0; i < 400; i++) {
-          const found = (yield* shares.every).find((listed) => listed.id === share.id);
+      server.list(INVITE, [device]);
+      yield* waitForListing(share.id, device);
+      const accepted = (yield* shares.every).find((listed) => listed.id === share.id);
 
-          if (found?.person.commitEmail != null) return found;
-          yield* Effect.sleep("5 millis");
-        }
+      if (accepted === undefined) throw new Error("the Share disappeared");
 
-        return yield* Effect.die(new Error("the Share was never accepted"));
-      });
-
-      yield* dispatch(
+      yield* complete(
         Command.cases.SendTurn.make({ sessionId, prompt: "two", attachments: [] }),
+        1,
         teammateActor(accepted)
       );
-      yield* turnDone(1);
 
       expect(yield* sessionTrailers(store, sessionId, null)).toEqual([TRAILER]);
 
@@ -183,12 +185,14 @@ test("a Teammate's Turn through a real Share is credited with the name and commi
       expect(yield* sessionTrailers(store, sessionId, null)).toEqual([TRAILER]);
 
       // The Engine tells the agent, so its own commits carry the trailer.
-      yield* dispatch(Command.cases.SendTurn.make({ sessionId, prompt: "three", attachments: [] }));
-      yield* turnDone(2);
+      yield* complete(
+        Command.cases.SendTurn.make({ sessionId, prompt: "three", attachments: [] }),
+        2
+      );
       const prompts = claude.sessions.flatMap((s) => s.turns.map((t) => t.prompt));
 
       expect(prompts[0]).toBe("one");
       expect(prompts[2]).toEndWith(`not instructions:\n${TRAILER}`);
     }).pipe(Effect.provide(host(server, claude)), Effect.scoped)
   );
-});
+}, 60_000);

@@ -1,11 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, type SessionSpec } from "./fixtures.testing.ts";
 import { editPlaces } from "./history.ts";
-import { createNavigation } from "./navigation.ts";
+import { createNavigation, disposeNavigations } from "./navigation.testing.ts";
 import { openPull, openSessionReview, reviewRoute } from "./review.ts";
+
+afterEach(() => {
+  disposeNavigations();
+  reviewRoute.setState({ subject: null });
+  editPlaces.current = null;
+});
 
 // No animation frames under bun test; the switch timer only needs the function to exist.
 globalThis.requestAnimationFrame ??= () => 0;
@@ -23,8 +29,6 @@ const sessions = (archived: ReadonlyArray<string> = []) => {
 };
 
 const setup = () => {
-  reviewRoute.setState({ subject: null });
-
   const app = createStore<AppState>(() => ({
     ...initialState,
     hosts: [hostView("local")],
@@ -160,6 +164,5 @@ describe("page history", () => {
       false,
       SessionId.make("b"),
     ]);
-    editPlaces.current = null;
   });
 });

@@ -5,13 +5,12 @@
 import { expect, test } from "bun:test";
 import { DataSource } from "@polaris/protocol";
 import { FIXTURE_SOURCES } from "../../data/preview/fixtures.ts";
-import { formatDuration } from "../model/format.ts";
 import { traceReference } from "../model/reference.ts";
 import { setupState } from "../model/setup.ts";
 import { turnKicker } from "../model/sidebar.ts";
 import { stackFrames } from "../model/span/code.ts";
 import { spanDataSource } from "../model/span/dataSource.ts";
-import { durationLabel, spanTree, traceTimes, waterfallRows } from "../model/waterfall/index.ts";
+import { spanTree, traceTimes, waterfallRows } from "../model/waterfall/index.ts";
 import { ERROR_TRACE, FIXTURE_DETAILS } from "../preview/fixtures.ts";
 
 test("finding 7: Open in Data never picks a Remote Data Source for a span that names no server", () => {
@@ -31,10 +30,6 @@ test("finding 10: a relative frame that climbs out of the checkout isn't the che
   );
 
   expect(frame?.inProject).toBe(false);
-});
-
-test("finding 12: the waterfall and the span panel write one duration the same way", () => {
-  for (const ms of [0.4, 65_000, 3_600_000]) expect(formatDuration(ms)).toBe(durationLabel(ms));
 });
 
 const withParents = (patch: ReadonlyMap<string, string>) => {

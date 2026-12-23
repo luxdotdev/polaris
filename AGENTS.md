@@ -2,7 +2,7 @@
 
 Polaris is an IDE and agent orchestrator: a Bun Daemon per Host, an Electron Desktop App, and an Expo React Native Mobile App (in TestFlight). Read these before changing anything:
 
-- `CONTRIBUTING.md`, before changing code: its Checks section defines the required and report lanes, test tiers, quarantine, budgets and the PR flow.
+- `CONTRIBUTING.md`, before changing code: its Checks section defines the required and report lanes, test tiers, seeds, quarantine and the PR flow.
 - `CONTEXT.md`: the glossary. Use its terms exactly (Host, Daemon, Workspace, Agent Session, Turn, Session State…) in code, comments and UI copy.
 - `PRODUCT.md` and `DESIGN.md`: product truth, voice and the UI spec.
 - Any user-facing work (Paper mockups, the Desktop App, copy, brand): load the `product-design` skill (`.agents/skills/product-design/`) first.
@@ -50,7 +50,9 @@ Polaris is an IDE and agent orchestrator: a Bun Daemon per Host, an Electron Des
   - repeating a behaviour another test already covers at the same level (parametrize instead).
   Assert observable outcomes through the real code, with fakes only at the boundary (the fake GitHub, fake Harnesses, test Layers). Product copy is a real requirement and may be asserted; incidental output is not. When you fix a bug, add the test that fails without the fix.
 - Each package's `test` script runs `bun test` through `tooling/test/watchdog.ts`: a run silent for `POLARIS_TEST_STALL_S` seconds (default 300) is killed and the stuck file named. Local runs are parallel (`--parallel=N`, N half the cores, at least 2); `POLARIS_TEST_PARALLEL=N` overrides it, 1 is serial; CI keeps its own flags. Keep new packages on it.
-- Tests come in two tiers (ADR 0096). A file is slow-tier, named `*.slow.test.ts`, when it runs a real Daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or takes over 2 s; every other file is fast-tier and keeps under 2 s. The watchdog takes `--tier=fast|slow|all` (default all): pre-push runs the fast tier, CI runs both, and a run lists the fast files over budget.
+- Tests come in three tiers (ADR 0096, 0151): fast (under 2 s a file); slow, `*.slow.test.ts` (a real Daemon, network or SSH, heavy git, model-based or property runs, Quint, or over 2 s); and nightly, `*.nightly.test.ts(x)`, only for what can't be made deterministic. The watchdog's `--tier` defaults to `all`, which is fast and slow.
+- PR checks are deterministic: seeds are pinned and a test waits on an event, `TestClock` or a polling loop. `polaris/no-fixed-sleep` rejects a sleep of any length that no `while`/`do`/`for(;;)` loop polls with, and `polaris/no-capped-poll` a poll that gives up after N tries or N seconds (nightly files exempt).
+- A nightly find is committed with its fix as a fixed-seed case (`CONTRIBUTING.md`, "Regression entries").
 - New or changed concurrent or stateful code (locks, caches, controllers, retries, queues, anything with async interleavings) ships with a `*.tear.ts` model, or a `*.prop.test.ts` for a pure transform (ADR 0143). If it doesn't, the PR says why; review checks the model's invariants fail on a planted bug.
 - A view chosen by more than one value goes through a `viewOf` (a pure function to a tagged union, tested over every combination with `forEveryCombination`) or a machine (tested with a graph walk, `walkMachine`), with the pieces in `@polaris/view-state` (ADR 0145). A user action goes through the action store, a Host's feed through `resourceOf`, a request that can be superseded through `createLatest`.
 - Never use node-pty; terminals use `Bun.Terminal`.
@@ -77,7 +79,7 @@ Repo-wide formatting commits are listed in `.git-blame-ignore-revs`, GitHub's bl
 
 ## Pull requests
 
-Every change reaches main through a PR, so the required lane runs on it; none is pushed to main directly. `CONTRIBUTING.md`, "The pull request flow", has the merge command and the bypass line.
+Every change reaches main through a PR; none is pushed to main directly. A merge requires the required lane (`CI`) green; the nightly may be red. `CONTRIBUTING.md`, "The pull request flow", has the merge command and the bypass line.
 
 ## Git hooks
 
@@ -103,8 +105,8 @@ All work is tracked in Linear: the luxdev workspace (`linear.app/luxdev`), the E
 
 Performance is a product requirement: the Daemon must stay light on a Raspberry Pi 4 and a small Linux VM as well as a Mac, and the Desktop App has budgets (< 1 GB total in a heavy session, ≥ 120 Hz, Workspace switch < 100 ms). See `packages/bench/README.md`.
 
-- Before and after a change that could move memory, CPU or latency (engine, store, streams, transport, wire, files, git, terminals, Harness drivers, anything on a hot path or a timer), run the relevant scenarios against the committed baseline for your machine, e.g. `bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json`. Use `--profile` to see where the time and memory go.
-- Never regress a baseline silently: fix the regression, or explain it in the commit and update the baseline (`--save-baseline`) in the same change.
+- Before and after a change that could move memory, CPU or latency (engine, store, streams, transport, wire, files, git, terminals, Harness drivers, hot paths, timers), run the relevant scenarios against your machine's baseline, e.g. `bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json` (`--profile` shows where time and memory go). No benchmark gates a PR, so this run is the check: fix a regression, or explain it in the commit and `--save-baseline` in the same change.
+- `bun run lint` holds the Daemon's start-up imports to `tooling/imports/budget.json`. The limit only goes down: load new work on first use (`apps/daemon/src/transport/lazy*.ts`).
 - Anything that wakes an idle Daemon (timers, polling, watchers) must justify itself in the `idle` scenario.
 - **Script leases.** `bun run bench` and the Desktop smoke take a Host lease (`tooling/leases.ts`): `bench` and `smoke`, which every Daemon declares at startup with capacity 1 (Settings → Hosts can change it). Outside Polaris they take `/tmp/polaris-<name>-lock`. A new script lease is added to `SCRIPT_RESOURCES` in `apps/daemon/src/resources/model.ts`.
 
@@ -113,7 +115,7 @@ Performance is a product requirement: the Daemon must stay light on a Raspberry 
 The event store, the Engine's streams, recovery and approvals, and the Client's resume are specified in `packages/spec/polaris.qnt` (Quint) and tested against the real code by the model-based tests in `apps/daemon/src/verification/`. See `packages/spec/README.md`.
 
 - A change to the protocol, `apps/daemon/src/engine/`, `apps/daemon/src/store/` or `packages/client/src/resume.ts` that changes how commands are decided, committed, acknowledged, streamed, resumed or recovered must update the spec (and its README mapping) in the same change, and keep the spec checks, the model-based tests and trace validation green.
-- Run locally: `bun run spec` (Quint typecheck, scenario tests, simulator), `bun test apps/daemon/src/verification` (model-based tests; `POLARIS_PBT_RUNS=500` for a longer run, `POLARIS_PBT_SEED` to replay a failure), and trace validation as in the spec README. `bun run spec -- --verify` also runs Apalache (Java 17+).
+- Run locally: `bun run spec` (Quint typecheck, scenario tests, simulator), `bun test apps/daemon/src/verification` (model-based tests; `POLARIS_PBT_RUNS=500` for a longer run, `POLARIS_PBT_SEED` to change the fixed default seed or replay a nightly failure), and trace validation as in the spec README.
 - A bug they find that you cannot fix in the same change goes into `apps/daemon/src/verification/findings.slow.test.ts` as a `test.todo` with a note, and into the spec README's Findings.
 
 ## Attribution (required)

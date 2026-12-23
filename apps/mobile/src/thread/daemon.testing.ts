@@ -186,6 +186,8 @@ export interface FakeHost extends FakeAsides {
   readonly commandIds: ReadonlyArray<CommandId>;
   /** Every draft the Host stored, oldest first. */
   readonly saved: ReadonlyArray<string>;
+  /** How many drafts were sent to be stored, answered or not. */
+  readonly saveCalls: () => number;
   /** Holds dispatch answers until `releaseDispatches`. */
   readonly holdDispatches: () => void;
   readonly releaseDispatches: () => Effect.Effect<void>;
@@ -195,6 +197,8 @@ export interface FakeHost extends FakeAsides {
   readonly refuseNext: (reason: string) => void;
   /** The connection drops: calls wait for the next one, as on a reconnecting Host. */
   readonly goAway: () => void;
+  /** How many calls have waited for the next connection. */
+  readonly parked: () => number;
   /** The next connection is up; calls that waited go on it. */
   readonly comeBack: () => Effect.Effect<void>;
   readonly reads: ReadonlyArray<number>;
@@ -236,6 +240,8 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
   let refusal: string | null = null;
   let back: Deferred.Deferred<void> | null = null;
   let epoch = 1;
+  let parked = 0;
+  let saveCalls = 0;
   const reads: Array<number> = [];
   const summariesAsked: Array<string> = [];
   const pagesAsked: Array<number> = [];
@@ -324,15 +330,20 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
           })
       );
     },
+    // As the Daemon does: subscribed before the Snapshot is read, so no change falls in between.
     "continuity.watch": () =>
-      Stream.concat(
-        Stream.make(
-          ContinuityItem.cases.Snapshot.make({
-            reads: readPosition === null ? [] : [readPosition],
-            drafts: [...drafts.values()],
-          })
-        ),
-        Stream.fromPubSub(changes)
+      Stream.unwrap(
+        Effect.map(PubSub.subscribe(changes), (live) =>
+          Stream.concat(
+            Stream.sync(() =>
+              ContinuityItem.cases.Snapshot.make({
+                reads: readPosition === null ? [] : [readPosition],
+                drafts: [...drafts.values()],
+              })
+            ),
+            Stream.fromSubscription(live)
+          )
+        )
       ),
     "continuity.markRead": ({ turnId }) =>
       Effect.sync(() => {
@@ -345,6 +356,8 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
         return readPosition;
       }),
     "continuity.saveDraft": ({ text }) => {
+      saveCalls++;
+
       if (failNext) {
         failNext = false;
 
@@ -423,9 +436,14 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
     live: {
       current: () => (back === null ? lossy : null),
       next: () =>
-        Effect.suspend(() =>
-          Effect.as(back === null ? Effect.void : Deferred.await(back), { epoch, client: lossy })
-        ),
+        Effect.suspend(() => {
+          if (back !== null) parked++;
+
+          return Effect.as(back === null ? Effect.void : Deferred.await(back), {
+            epoch,
+            client: lossy,
+          });
+        }),
     },
     ...asides.controls,
     push,
@@ -433,6 +451,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
     commands,
     commandIds,
     saved,
+    saveCalls: () => saveCalls,
     holdDispatches: () => {
       dispatchGate = Deferred.makeUnsafe<void>();
     },
@@ -449,6 +468,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
     goAway: () => {
       back ??= Deferred.makeUnsafe<void>();
     },
+    parked: () => parked,
     comeBack: () =>
       Effect.suspend(() => {
         const waiting = back;

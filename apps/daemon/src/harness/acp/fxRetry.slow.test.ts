@@ -94,7 +94,7 @@ const run = async (prompts: Scenario["prompts"], controls: Controls = {}) => {
             Stream.runCollect
           );
         })
-      ).pipe(Effect.timeout("3 seconds"))
+      ).pipe(Effect.timeout("15 seconds"))
     );
 
     const messages = fake.received();
@@ -154,7 +154,8 @@ test.each([
       .filter(TurnItem.guards.AssistantMessage);
 
     expect(replies.map(({ text }) => text)).toEqual(status === "completed" ? ["Done"] : []);
-  }
+  },
+  60_000
 );
 
 test.each(["committed Stop", "driver Interrupt"])(

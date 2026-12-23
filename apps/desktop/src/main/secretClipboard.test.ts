@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  SECRET_CLIPBOARD_MS,
-  SECRET_MARKERS,
-  type SystemClipboard,
-  writeSecret,
-} from "./secretClipboard.ts";
+import { SECRET_MARKERS, type SystemClipboard, writeSecret } from "./secretClipboard.ts";
 
 /** A pasteboard: the current entry's formats, and the history a clipboard manager would keep. */
 const fake = () => {
@@ -36,7 +31,7 @@ test("a copied secret is cleared after a minute and never enters clipboard histo
   expect(history).toEqual([]);
 
   await timers[0]?.run();
-  expect(timers[0]?.ms).toBe(SECRET_CLIPBOARD_MS);
+  expect(timers[0]?.ms).toBe(60_000);
   expect(read()).toBe("");
 });
 

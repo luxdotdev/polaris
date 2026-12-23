@@ -127,24 +127,40 @@ test("query binds params and limit, preserving NULL and database numerics in ali
 });
 
 test("invalid sample and limit fail before execution", async () => {
+  const calls: Array<string> = [];
+
   const tools = toolsWithData({
     query: () => {
-      throw new Error("must not execute");
+      calls.push("query");
+
+      return Effect.succeed(result);
     },
     describe: () => {
-      throw new Error("must not execute");
+      calls.push("describe");
+
+      return Effect.succeed(table);
     },
   });
 
-  for (const limit of [0, 201, 1.5])
-    expect((await tools("query").call({ source: "app", sql: "select 1", limit })).isError).toBe(
-      true
-    );
+  const query = (limit: number) => tools("query").call({ source: "app", sql: "select 1", limit });
 
-  for (const sample of [-1, 21, 1.5])
-    expect(
-      (await tools("describe").call({ source: "app", table: "invoices", sample })).isError
-    ).toBe(true);
+  const describe = (sample: number) =>
+    tools("describe").call({ source: "app", table: "invoices", sample });
+
+  for (const [call, invalid] of [
+    [query, [0, 201, 1.5]],
+    [describe, [-1, 21, 1.5]],
+  ] as const)
+    for (const value of invalid) {
+      const response = await call(value);
+      expect(response.isError).toBe(true);
+      expect(response.structuredContent?.code).toBe("E-INPUT");
+      expect(calls).toEqual([]);
+    }
+
+  expect((await query(1)).isError).not.toBe(true);
+  expect((await describe(1)).isError).not.toBe(true);
+  expect(calls).toEqual(["query", "describe"]);
 });
 
 test("query values and samples redact URLs, passwords and tokens before clipping in both outputs", async () => {
@@ -291,13 +307,13 @@ for (const name of ["query", "describe"])
         Effect.suspend(() => (approved ? Effect.succeed(result) : Effect.fail(required))),
       describe: () =>
         Effect.suspend(() => (approved ? Effect.succeed(table) : Effect.fail(required))),
-      awaitApproval: (_id, timeoutMs) => {
-        expect(timeoutMs).toBeGreaterThan(54000);
-        expect(timeoutMs).toBeLessThanOrEqual(55000);
-        waits++;
+      awaitApproval: (id) =>
+        Effect.sync(() => {
+          expect(id).toBe(required.approvalId);
+          waits++;
 
-        return Effect.succeed({ status: "pending" });
-      },
+          return { status: "pending" as const };
+        }),
     });
 
     const input =

@@ -7,7 +7,7 @@ import {
   type Workspace,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, type Layer } from "effect";
+import { Effect, Latch, type Layer, Predicate } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -18,7 +18,6 @@ import {
   makeFakes,
   tempDir,
   waitFor,
-  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -34,7 +33,7 @@ const dispatch = (command: Command) =>
 const registerWorkspace = Effect.gen(function* () {
   const repo = fakeRepo();
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-  const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+  const model = yield* (yield* EventStore).model;
 
   return [...model.workspaces.values()].find((w) => w.path === repo)!;
 });
@@ -57,7 +56,16 @@ const start = (workspaceId: WorkspaceId, sessionId: SessionId, placement: Sessio
   );
 
 const setup = () => {
-  const claude = makeFakeDriver("claude");
+  const handed = new Map<SessionId, Latch.Latch>();
+
+  const claude = makeFakeDriver("claude", {
+    onTurn: (_, session) => {
+      handed.get(session.options.sessionId)?.openUnsafe();
+
+      return [];
+    },
+  });
+
   const fakes = makeFakes();
 
   const layer = engineLayer({
@@ -66,21 +74,26 @@ const setup = () => {
     drivers: [claude],
   });
 
-  return { claude, fakes, layer };
+  return { claude, fakes, handed, layer };
 };
 
 const inPlace = SessionPlacement.cases.InPlace.make({});
 
 describe("placement", () => {
   test("several sessions with the same prompt work in the Workspace directory at once", async () => {
-    const { claude, fakes, layer } = setup();
+    const { claude, fakes, handed, layer } = setup();
     await run(
       layer,
       Effect.gen(function* () {
         const workspace: Workspace = yield* registerWorkspace;
         const ids = ["s-a", "s-b", "s-c"].map((s) => SessionId.make(s));
 
-        for (const id of ids) yield* start(workspace.id, id, inPlace);
+        for (const id of ids) {
+          handed.set(id, Latch.makeUnsafe());
+          yield* start(workspace.id, id, inPlace);
+        }
+
+        for (const id of ids) yield* handed.get(id)!.await;
 
         const model = yield* waitFor((m) =>
           ids.every((id) => m.sessions.get(id)?.session.state === "working")
@@ -93,8 +106,6 @@ describe("placement", () => {
             title: PROMPT,
           });
         }
-
-        yield* waitUntil(() => ids.every((id) => claude.latest(id) !== undefined));
 
         for (const id of ids) expect(claude.latest(id)!.options.cwd).toBe(workspace.path);
         expect(fakes.worktreeCalls).toEqual([]);
@@ -123,7 +134,7 @@ describe("placement", () => {
           worktree("polaris/fix-the-flaky-test-b71e")
         );
         yield* waitFor((m) => m.worktrees.size === 2);
-        expect(fakes.worktreeCalls.map((c) => c.path)).toEqual([
+        expect(fakes.worktreeCalls.map((c) => c.path).toSorted()).toEqual([
           join(workspace.worktreeRoot, "polaris/fix-the-flaky-test-3f9a"),
           join(workspace.worktreeRoot, "polaris/fix-the-flaky-test-b71e"),
         ]);
@@ -132,7 +143,9 @@ describe("placement", () => {
           start(workspace.id, SessionId.make("s-3"), worktree("polaris/fix-the-flaky-test-3f9a"))
         );
 
-        expect(taken._tag).toBe("CommandRejected");
+        expect(Predicate.isTagged(taken, "CommandRejected") && taken.reason).toBe(
+          `a Worktree already exists at ${join(workspace.worktreeRoot, "polaris/fix-the-flaky-test-3f9a")}`
+        );
         // The Workspace directory stays open to more sessions alongside them.
         yield* start(workspace.id, SessionId.make("s-4"), inPlace);
         yield* waitFor((m) => m.sessions.get(SessionId.make("s-4"))?.session.state === "working");

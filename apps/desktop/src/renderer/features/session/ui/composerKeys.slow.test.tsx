@@ -19,6 +19,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { uiKey } from "../state.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -107,24 +108,30 @@ const mount = (state: SessionState, harness: "codex" | "claude" = "codex") => {
   return { screen, bridge };
 };
 
-const settle = () => act(async () => await Bun.sleep(5));
+const settle = () => act(async () => await drained());
 
 const interrupts = (bridge: FakeBridge): ReadonlyArray<Command> =>
   bridge
     .sent("dispatch")
     .flatMap(({ command }) => (Predicate.isTagged(command, "Interrupt") ? [command] : []));
 
-test("11-2: esc doesn't stop a working Turn while no Stop shows (the session waits on you)", async () => {
-  const { screen, bridge } = mount("needs-you");
+test.each([
+  ["needs-you", 0],
+  ["working", 1],
+] as const)(
+  "11-2: in a %s session, %i Stop shows and esc stops as many Turns",
+  async (state, stops) => {
+    const { screen, bridge } = mount(state);
 
-  await settle();
-  expect(screen.queryByRole("button", { name: /Stop/ })).toBeNull();
+    await settle();
+    expect(screen.queryAllByRole("button", { name: /Stop/ })).toHaveLength(stops);
 
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
-  await settle();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    await settle();
 
-  expect(interrupts(bridge)).toEqual([]);
-});
+    expect(interrupts(bridge)).toHaveLength(stops);
+  }
+);
 
 /** The 1 s timers running now (the working strip's clock ticks at 1 s). */
 const secondTimers = () => {

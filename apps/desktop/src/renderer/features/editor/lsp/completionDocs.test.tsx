@@ -329,11 +329,13 @@ describe("the completion source", () => {
 
     if (!Predicate.isFunction(info)) throw new Error("no lazy info");
     const first = await info(options[0]!);
-    await info(options[0]!);
+    const second = await info(options[0]!);
 
     expect(resolves).toBe(1);
     expect(first && "dom" in first ? first.dom.textContent : "").toContain(
       "URLSearchParams.append"
     );
+
+    for (const shown of [first, second]) if (shown && "dom" in shown) shown.destroy?.();
   });
 });

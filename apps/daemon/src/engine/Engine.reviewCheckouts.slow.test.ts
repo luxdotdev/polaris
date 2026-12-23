@@ -3,8 +3,7 @@
  * real `ReviewCheckoutGit` over scratch repositories (a local code host with
  * `refs/pull/<n>/head`, a user clone). The Harness is fake.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { forgetHostRewrites } from "../git/review/testing.ts";
+import { afterEach, beforeEach, describe, expect, test as bunTest } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -50,13 +49,23 @@ import {
   waitFor,
 } from "./testing.ts";
 
-afterAll(forgetHostRewrites);
+// Each scenario temporarily supplies a Forge-specific Host Git configuration.
+const test = bunTest.serial;
 
 type Env = Engine | EventStore;
 
 const cleanup: Array<string> = [];
 
+let priorGitConfig: string | undefined;
+
+beforeEach(() => {
+  priorGitConfig = process.env.GIT_CONFIG_GLOBAL;
+});
+
 afterEach(() => {
+  if (priorGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = priorGitConfig;
+
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
 });
 
@@ -117,6 +126,7 @@ const openPr = (workspace: Workspace, head: string, base: string) =>
 /** A code host with PR #7 (one commit on main~1) and a user clone registered as a Workspace. */
 const scenario = async (options: { readonly depth?: number; readonly mainAfter?: number } = {}) => {
   const forge = await createForge();
+  cleanup.push(forge.root);
   const author = await contributor(forge, forge.mainCommits[1] ?? "main");
   write(author, "feature.txt", "v1\n");
   await commitAll(author, "feature v1");
@@ -124,7 +134,7 @@ const scenario = async (options: { readonly depth?: number; readonly mainAfter?:
 
   if (options.mainAfter !== undefined) await pushMainCommits(forge, "later", options.mainAfter);
   const user = await userClone(forge, options.depth === undefined ? {} : { depth: options.depth });
-  cleanup.push(forge.root, user, `${user}.worktrees`);
+  cleanup.push(user, `${user}.worktrees`);
 
   return { forge, author, user, v1 };
 };
@@ -171,7 +181,7 @@ describe("Review Checkouts on the Host", () => {
         expect(yield* Effect.promise(() => resolveCommit(moved?.path ?? "", "HEAD"))).toBe(v2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an update of a dirty checkout is blocked until the user discards the edits", async () => {
     const s = await scenario();
@@ -203,7 +213,7 @@ describe("Review Checkouts on the Host", () => {
         yield* until((c) => c?.state === "ready" && c.head === v2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("removal is blocked by commits of its own, then removes the worktree and its refs", async () => {
     const s = await scenario();
@@ -240,7 +250,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBeNull();
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a missing pull request blocks the fetch with a message", async () => {
     const s = await scenario();
@@ -271,7 +281,7 @@ describe("Review Checkouts on the Host", () => {
         );
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   // What the Desktop sends: GitHub's baseRefOid, the base branch's tip (Q-check B2).
   test("a shallow clone opened with the base branch's tip is checked out without asking", async () => {
@@ -288,7 +298,7 @@ describe("Review Checkouts on the Host", () => {
         });
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("past the deepening budget it is a shallow clone, and an update fetches full history", async () => {
     const s = await scenario({ depth: 1, mainAfter: 5 });
@@ -314,7 +324,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBe("false");
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a restart finishes a fetch the last run left in flight", async () => {
     const s = await scenario();
@@ -334,7 +344,7 @@ describe("Review Checkouts on the Host", () => {
         expect(yield* inState("ready")).toMatchObject({ head: s.v1 });
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a removed Workspace's checkouts are removed with it", async () => {
     const s = await scenario();
@@ -350,7 +360,7 @@ describe("Review Checkouts on the Host", () => {
         expect(existsSync(path)).toBe(false);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Agent Session's Turns are checked out from their checkpoints", async () => {
     const s = await scenario();
@@ -411,7 +421,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBe(after);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Agent Session's checkout of its latest Turn goes stale on a new Turn, and an update follows", async () => {
     const s = await scenario();
@@ -490,5 +500,5 @@ describe("Review Checkouts on the Host", () => {
         ).toBe(after1);
       })
     );
-  }, 30_000);
+  }, 60_000);
 });

@@ -27,8 +27,8 @@ describe("where a database error points", () => {
 
   test("the Host's line wins over a name the message quotes", () => {
     expect(
-      marked("select id,\n  totl\nfrom t", 'column "totl" does not exist', { line: 2 })
-    ).toEqual({ text: "totl", at: [2, 3] });
+      marked("select totl,\n  id\nfrom t", 'column "totl" does not exist', { line: 2 })
+    ).toEqual({ text: "id", at: [2, 3] });
   });
 
   test("Postgres' quoted name, as a whole word and not inside another", () => {

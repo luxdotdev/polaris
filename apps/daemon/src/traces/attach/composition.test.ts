@@ -11,15 +11,14 @@ import { withInstrumentation } from "../instrumentation/integration.testing.ts";
 import { appendNodeImport } from "../nodeOptions.ts";
 import { TargetRegistry } from "./registry.ts";
 
+/** Bounds a hang, not the work: every wait below ends as soon as its state is there. */
 const eventually = async <A>(read: () => Promise<A>, accept: (value: A) => boolean) => {
-  for (let n = 0; n < 250; n++) {
+  for (;;) {
     const value = await read();
 
     if (accept(value)) return value;
     await Bun.sleep(20);
   }
-
-  throw new Error("The composed Node imports did not become ready.");
 };
 
 test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
@@ -125,5 +124,5 @@ server.listen(0,'127.0.0.1', async () => {
       await removeTempDirSettled(root);
     }
   },
-  30000
+  60_000
 );

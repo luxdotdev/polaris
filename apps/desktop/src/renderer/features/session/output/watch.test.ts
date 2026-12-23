@@ -28,17 +28,19 @@ describe("the tick", () => {
   const app = createStore<AppState>(() => initialState);
 
   beforeEach(() => {
+    jest.useFakeTimers();
     bridge = installFakeBridge();
   });
 
   afterEach(() => {
     for (const release of releases.splice(0)) release();
+    // A watch let go of lingers a moment before it closes.
+    jest.runAllTimers();
     jest.useRealTimers();
     standInBridge(null);
   });
 
   test("a refused file watch does not restart either feed", () => {
-    jest.useFakeTimers();
     releases.push(acquireWatch(app, "refused", "/repo", 1, true));
     bridge.feeds("files.watch")[0]?.listener.end?.({ code: "NotGranted", message: "refused" });
     jest.runOnlyPendingTimers();
@@ -46,15 +48,18 @@ describe("the tick", () => {
     expect(bridge.feeds("git.watch")).toHaveLength(1);
   });
 
-  test("a burst of git state changes (a git add in a terminal) bumps it once", async () => {
+  test("a burst of git state changes (a git add in a terminal) bumps it once", () => {
     releases.push(acquireWatch(app, "host", "/repo", 1, true));
     const before = filesTick("host", "/repo");
     const feed = bridge.feeds("git.watch").find((f) => f.input.cwd === "/repo");
 
     feed?.listener.items([null]);
     feed?.listener.items([null, null]);
-    await Bun.sleep(SETTLE_MS + 50);
-
+    jest.advanceTimersByTime(SETTLE_MS - 1);
+    expect(filesTick("host", "/repo")).toBe(before);
+    jest.advanceTimersByTime(1);
+    expect(filesTick("host", "/repo")).toBe(before + 1);
+    jest.advanceTimersByTime(SETTLE_MS * 2);
     expect(filesTick("host", "/repo")).toBe(before + 1);
   });
 

@@ -4,7 +4,7 @@
  */
 import { join } from "node:path";
 import { type PermissionMode, SessionId } from "@polaris/protocol";
-import { Effect, Schema, type Scope, Stream } from "effect";
+import { Effect, Fiber, Schema, type Scope, Stream } from "effect";
 import {
   type OpenOptions,
   type HarnessDriver,
@@ -77,6 +77,7 @@ export const sessionWith =
       readonly constellations?: NonNullable<OpenOptions["constellations"]>;
       readonly environment?: NonNullable<OpenOptions["environment"]>;
       readonly sharedMemoryStartup?: NonNullable<OpenOptions["sharedMemoryStartup"]>;
+      readonly now?: () => number;
     } = {}
   ): Promise<{
     result: A;
@@ -90,12 +91,23 @@ export const sessionWith =
     const events: Array<HarnessEvent> = [];
     const stamped: Array<HarnessEvent> = [];
 
+    const waiters: Array<{
+      readonly tag: HarnessEvent["_tag"];
+      readonly where: (e: HarnessEvent) => boolean;
+      readonly resolve: (e: HarnessEvent) => void;
+    }> = [];
+
+    let collector: Fiber.Fiber<void, unknown> | null = null;
+
     const program = Effect.gen(function* () {
-      const driver = yield* makeDriver({
+      const driverOptions: CodexDriverOptions = {
         socketPath: path,
         spawnAppServer: false,
         codexPath: "/opt/codex/bin/codex",
-      });
+        ...(options.now === undefined ? undefined : { now: options.now }),
+      };
+
+      const driver = yield* makeDriver(driverOptions);
 
       const session = yield* driver.open({
         sessionId: SessionId.make("s1"),
@@ -108,11 +120,21 @@ export const sessionWith =
         ...options,
       });
 
-      yield* session.events.pipe(
+      collector = yield* session.events.pipe(
         Stream.runForEach((e) =>
           Effect.sync(() => {
             stamped.push(e);
-            events.push(unstamped(e));
+            const normalized = unstamped(e);
+            events.push(normalized);
+
+            for (let i = waiters.length - 1; i >= 0; i--) {
+              const waiter = waiters[i]!;
+
+              if (normalized._tag === waiter.tag && waiter.where(normalized)) {
+                waiters.splice(i, 1);
+                waiter.resolve(normalized);
+              }
+            }
           })
         ),
         // Detached, so it keeps reading through scope close and sees the final `Exited`.
@@ -123,27 +145,56 @@ export const sessionWith =
         tag: T,
         where: (e: EventOf<T>) => boolean = () => true
       ) =>
-        Effect.promise(async () => {
-          for (let i = 0; i < 200; i++) {
-            const found = ofTag(events, tag).find(where);
+        Effect.promise(
+          () =>
+            new Promise<EventOf<T>>((resolve, reject) => {
+              const existing = ofTag(events, tag).find(where);
 
-            if (found) return found;
-            await Bun.sleep(10);
-          }
+              if (existing !== undefined) {
+                resolve(existing);
 
-          throw new Error(
-            `timed out waiting for ${tag}; saw ${events.map((e) => e._tag).join(",")}`
-          );
-        });
+                return;
+              }
+
+              const entry = {
+                tag,
+                // SAFETY: only invoked when `normalized._tag === tag`.
+                where: (e: HarnessEvent) => where(e as EventOf<T>),
+                resolve: (e: HarnessEvent) => {
+                  clearTimeout(timer);
+                  // SAFETY: only resolved when `normalized._tag === tag`.
+                  resolve(e as EventOf<T>);
+                },
+              };
+
+              const timer = setTimeout(() => {
+                const index = waiters.indexOf(entry);
+
+                if (index >= 0) waiters.splice(index, 1);
+                reject(
+                  new Error(
+                    `timed out waiting for ${tag}; saw ${events.map((e) => e._tag).join(",")}`
+                  )
+                );
+              }, 15_000);
+
+              waiters.push(entry);
+            })
+        );
 
       return yield* body({ session, server, events, stamped, waitFor });
     });
 
-    return Effect.runPromise(Effect.scoped(program)).then(async (result) => {
-      await Bun.sleep(20);
+    return Effect.runPromise(Effect.scoped(program))
+      .then(async (result) => {
+        if (collector !== null) await Effect.runPromise(Fiber.await(collector));
 
-      return { result, events, stamped, server };
-    });
+        return { result, events, stamped, server };
+      })
+      .catch(async (error) => {
+        if (collector !== null) await Effect.runPromise(Fiber.await(collector));
+        throw error;
+      });
   };
 
 /** A handler for the handshake and thread lifecycle, delegating the rest. */

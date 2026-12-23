@@ -162,7 +162,8 @@ const startProbe = async (
   argv: ReadonlyArray<string>,
   env: ProbeEnv,
   signal: AbortSignal,
-  lookupEnv: ProbeEnv
+  lookupEnv: ProbeEnv,
+  timeoutMs = PROBE_TIMEOUT_MS
 ): Promise<RunResult> => {
   const owned = spawnOwnedProcess(
     argv,
@@ -183,7 +184,7 @@ const startProbe = async (
   try {
     return await collectUntilRetired(
       owned,
-      { signal, timeoutMs: PROBE_TIMEOUT_MS },
+      { signal, timeoutMs },
       async () => {
         const [stdout, stderr, code] = await Promise.all([
           readOutput(out),
@@ -210,16 +211,21 @@ const startProbe = async (
 const runCommand = (
   argv: ReadonlyArray<string>,
   env: ProbeEnv,
-  lookupEnv: ProbeEnv = env
+  lookupEnv: ProbeEnv = env,
+  timeoutMs = PROBE_TIMEOUT_MS
 ): Effect.Effect<RunResult> =>
   runOwnedCommand(
-    (signal) => startProbe(argv, env, signal, lookupEnv),
+    (signal) => startProbe(argv, env, signal, lookupEnv, timeoutMs),
     () => failedRun("could not start")
   );
 
 /** Runs one probe command in the user's home directory; never fails. */
-export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Effect<RunResult> =>
-  Effect.suspend(() => runCommand(argv, baseProbeEnv(env), env));
+export const runProbe = (
+  argv: ReadonlyArray<string>,
+  env: ProbeEnv,
+  timeoutMs = PROBE_TIMEOUT_MS
+): Effect.Effect<RunResult> =>
+  Effect.suspend(() => runCommand(argv, baseProbeEnv(env), env, timeoutMs));
 
 /** Run Muse's machine-readable allowance command, independently of its sign-in probe. */
 export const runMuseUsageJson = (path: string): Effect.Effect<RunResult> =>

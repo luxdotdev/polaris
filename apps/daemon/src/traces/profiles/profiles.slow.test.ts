@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   readFile,
   stat,
@@ -17,6 +18,7 @@ import { TEST_SESSION } from "../testing.ts";
 import { Profiles } from "./index.ts";
 import { cpuWork, withProfiles } from "./testing.ts";
 import { isRunning } from "../../platform/processes.ts";
+import { until } from "../../simulator/hub.testing.ts";
 import { profileJob } from "./workerClient.ts";
 import { sampled } from "./parser.testing.ts";
 import { commit, turn } from "../authority.testing.ts";
@@ -74,7 +76,7 @@ for (const binary of ["node", "bun"])
 
         expect(result.list.map((p) => p.id)).toContain(profile.id);
       }),
-    30000
+    60_000
   );
 
 test(
@@ -82,7 +84,11 @@ test(
   () =>
     withProfiles(async ({ root, runtime, addSession }) => {
       const script = join(root, "server.js");
-      await writeFile(script, `${cpuWork} setTimeout(()=>{},1800);`);
+      const finish = join(root, "finish");
+      await writeFile(
+        script,
+        `${cpuWork} const held=setInterval(()=>{if(require("node:fs").existsSync(${JSON.stringify(finish)}))clearInterval(held)},10);`
+      );
       const profiles = await runtime.runPromise(Profiles);
 
       const original = await runtime.runPromise(
@@ -109,11 +115,12 @@ test(
 
       const snapshots = await runtime.runPromise(
         profiles.watch(TEST_SESSION).pipe(
+          // The server runs until the first snapshot has shown it recording.
+          Stream.tap(() => Effect.promise(() => writeFile(finish, ""))),
           Stream.takeUntil((s) =>
             s.profiles.some((p) => p.id === next.id && p.status === "completed")
           ),
-          Stream.runCollect,
-          Effect.timeout(10000)
+          Stream.runCollect
         )
       );
 
@@ -124,7 +131,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -160,7 +167,7 @@ test(
       readonly(true);
       await check(TEST_SESSION, "read-only");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -175,7 +182,7 @@ test(
 
       expect(error.code).toBe("E-PROFILE-NOT-FOUND");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -212,7 +219,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -251,7 +258,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -282,7 +289,7 @@ test(
       expect(await stat(directory).catch(() => null)).toBe(null);
       expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
     }),
-  30000
+  60_000
 );
 
 test("shutdown stops a spawned command while its metadata is still awaiting the worker", async () => {
@@ -300,9 +307,7 @@ test("shutdown stops a spawned command while its metadata is still awaiting the 
       const closing = runtime.dispose();
 
       try {
-        const deadline = Date.now() + 1000;
-
-        while (isRunning(pid) && Date.now() < deadline) await Bun.sleep(10);
+        await until(() => !isRunning(pid));
         expect(isRunning(pid)).toBe(false);
       } finally {
         release.resolve();
@@ -321,7 +326,7 @@ test("shutdown stops a spawned command while its metadata is still awaiting the 
       },
     }
   );
-}, 30000);
+}, 60_000);
 
 test(
   "capture preserves explicit upstream tracing, prior Bun options and the known service name",
@@ -375,7 +380,7 @@ test(
         else process.env.OTEL_SERVICE_NAME = previous.service;
       }
     }),
-  30000
+  60_000
 );
 
 test(
@@ -401,7 +406,7 @@ test(
         join("package", "relative.js")
       );
     }),
-  30000
+  60_000
 );
 
 test(
@@ -427,10 +432,7 @@ test(
 
       try {
         // Windows holds a process's cwd open; the child leaves it before this path attack.
-        const deadline = Date.now() + 5000;
-
-        while (!(await Bun.file(ready).exists()) && Date.now() < deadline) await Bun.sleep(10);
-        expect(await Bun.file(ready).exists()).toBe(true);
+        await until(() => existsSync(ready));
         await rename(directory, join(outside, "moved"));
         await symlink(join(outside, "moved"), directory);
 
@@ -447,5 +449,5 @@ test(
         await rm(outside, { recursive: true, force: true });
       }
     }),
-  30000
+  60_000
 );

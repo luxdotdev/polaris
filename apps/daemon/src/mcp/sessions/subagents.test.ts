@@ -3,6 +3,7 @@ import {
   ApprovalDecision,
   Command,
   ConstellationId,
+  HostStreamItem,
   PlanLimit,
   SessionId,
   SessionPlacement,
@@ -15,7 +16,7 @@ import antigravityCall from "../../cli/mcpGateway/testing/antigravity-1.5.27-cal
 import { runTool } from "../../cli/mcpGateway/tools.ts";
 import { arrayOf, isObject, type Json, stringOf } from "../../cli/mcpWire.ts";
 import { Engine } from "../../engine/Engine.ts";
-import { cid, waitFor, waitUntil } from "../../engine/testing.ts";
+import { cid, waitFor } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { ToolCallFields } from "../../harness/acp/protocol.ts";
 import { toolCallItem } from "../../harness/acp/translate.ts";
@@ -35,7 +36,7 @@ import {
   started,
   task,
   text,
-  waitForForegroundReceipt,
+  recordParentItem,
 } from "./subagents.testing.ts";
 
 const plain = (sessionId: SessionId, workspaceId: WorkspaceId) =>
@@ -78,10 +79,10 @@ test("MCP fans out without a Grant or Starter payment, caps permissions, shares 
         expect(started((yield* call(client, startArgs)).structuredContent).started).toEqual(first);
         const [one, two] = first;
         const secondId = two!.sessionId;
-        yield* waitUntil(
-          () =>
-            antigravity.latest(one.sessionId)?.turns.length === 1 &&
-            antigravity.latest(secondId)?.turns.length === 1
+        yield* antigravity.awaitTurn(() =>
+          [one.sessionId, secondId].every(
+            (id) => antigravity.latest(id)?.turns[0]?.prompt === task.prompt
+          )
         );
         const model = yield* (yield* EventStore).model;
         const own = model.sessions.get(parent);
@@ -105,9 +106,12 @@ test("MCP fans out without a Grant or Starter payment, caps permissions, shares 
           .subscribeHost(null, { capabilities: ["session.polaris-subagents"] })
           .pipe(Stream.runHead);
 
-        expect(Option.getOrThrow(snapshot)).toMatchObject({
-          sessions: [{ session: { id: parent } }, { session: { id: independent } }],
-        });
+        const visible = Option.getOrThrow(snapshot);
+        expect(
+          HostStreamItem.guards.Snapshot(visible)
+            ? visible.sessions.map(({ session }) => session.id).sort()
+            : []
+        ).toEqual([parent, independent].sort());
       })
     ).pipe(Effect.provide(composition))
   );
@@ -129,7 +133,7 @@ test("foreground MCP waits without holding the spawn lock and replays the same r
 
         const inFlight = yield* call(client, args).pipe(Effect.forkScoped);
 
-        yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.sessions[0]?.turns.length === 1);
         const harness = antigravity.sessions[0]!;
         const turnId = harness.turns[0]!.turnId;
         expect(inFlight.pollUnsafe()).toBeUndefined();
@@ -137,7 +141,7 @@ test("foreground MCP waits without holding the spawn lock and replays the same r
         const parallel = yield* call(client, { start: [{ ...task, name: "parallel" }] });
         expect(text(parallel)).toContain("Started: parallel.");
         const { sessionId: parallelId } = started(parallel.structuredContent).started[0];
-        yield* waitUntil(() => antigravity.latest(parallelId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(parallelId)?.turns.length === 1);
         expect(
           workingTurn((yield* (yield* EventStore).model).sessions.get(parallelId)!)?.status
         ).toBe("working");
@@ -183,8 +187,10 @@ test("a partial foreground batch fits the MCP budget and confirms only on the re
           background: false,
         }).pipe(Effect.forkScoped);
 
-        yield* waitUntil(
-          () => antigravity.sessions.filter(({ turns }) => turns.length > 0).length === 2
+        yield* antigravity.awaitTurn(
+          () =>
+            antigravity.sessions.filter(({ turns }) => turns[0]?.prompt === task.prompt).length ===
+            2
         );
 
         for (const child of antigravity.sessions) {
@@ -205,7 +211,14 @@ test("a partial foreground batch fits the MCP budget and confirms only on the re
 
         const store = yield* EventStore;
         expect(yield* store.subagentReports.pending(parent)).toHaveLength(2);
-        const output = recordForegroundResult(fx.latest(parent)!, result, "failed");
+        const parentHarness = fx.latest(parent)!;
+
+        const output = yield* recordParentItem(
+          store,
+          parentHarness,
+          "foreground-result",
+          Effect.sync(() => recordForegroundResult(parentHarness, result, "failed"))
+        );
 
         expect(result.isError).toBe(true);
         expect(output).toContain("Started: first, second.");
@@ -220,7 +233,7 @@ test("a partial foreground batch fits the MCP budget and confirms only on the re
         }
 
         expect(output.length).toBeLessThanOrEqual(16_000);
-        yield* waitForForegroundReceipt(store, parent);
+        expect(yield* store.subagentReports.pending(parent)).toEqual([]);
       })
     ).pipe(Effect.provide(composition))
   );
@@ -278,7 +291,7 @@ test.each(["text", "content blocks", "agy 1.5.27"] as const)(
             Effect.forkScoped
           );
 
-          yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+          yield* antigravity.awaitTurn(() => antigravity.sessions[0]?.turns.length === 1);
           const child = antigravity.sessions[0]!;
           const turnId = child.turns[0]!.turnId;
           child.emit(
@@ -346,24 +359,42 @@ test.each(["text", "content blocks", "agy 1.5.27"] as const)(
           yield* record("cut-report", false);
 
           if (encoding === "agy 1.5.27") yield* record("other-gateway", true, "other");
-          parentHarness.emit(
-            HarnessEvent.ItemCompleted({
-              turnId: parentTurnId,
-              item: TurnItem.cases.AssistantMessage.make({ id: "marker", text: "Checked batch" }),
-            })
-          );
-          yield* waitFor((m) => m.sessions.get(parent)?.turns[0]?.replyPreview === "Checked batch");
           const store = yield* EventStore;
+          yield* recordParentItem(
+            store,
+            parentHarness,
+            "marker",
+            Effect.sync(() =>
+              parentHarness.emit(
+                HarnessEvent.ItemCompleted({
+                  turnId: parentTurnId,
+                  item: TurnItem.cases.AssistantMessage.make({
+                    id: "marker",
+                    text: "Checked batch",
+                  }),
+                })
+              )
+            )
+          );
           expect((yield* store.subagentReports.pending(parent)).map(({ turn }) => turn.id)).toEqual(
             [turnId]
           );
 
-          yield* record("complete-report", true);
-          yield* waitForForegroundReceipt(store, parent);
+          yield* recordParentItem(
+            store,
+            parentHarness,
+            "complete-report",
+            record("complete-report", true)
+          );
+          expect(yield* store.subagentReports.pending(parent)).toEqual([]);
           parentHarness.emit(
             HarnessEvent.TurnEnded({ turnId: parentTurnId, status: "completed", error: null })
           );
-          yield* waitFor((m) => m.sessions.get(parent)?.turns[0]?.status === "completed");
+          yield* waitFor(
+            (m) =>
+              m.sessions.get(parent)?.turns.find(({ id }) => id === parentTurnId)?.status ===
+              "completed"
+          );
           expect(yield* store.subagentReports.pending(parent)).toEqual([]);
         })
       ).pipe(Effect.provide(composition))
@@ -383,7 +414,7 @@ test("queued parent sends are not attributed to the user in the child's next rep
           (yield* call(client, { start: [task] })).structuredContent
         ).started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const original = antigravity.latest(sessionId)!;
         const fromParent = "Follow up from the parent agent";
         const fromUser = "Follow up from the user";
@@ -397,7 +428,9 @@ test("queued parent sends are not attributed to the user in the child's next rep
             error: null,
           })
         );
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromParent);
+        yield* antigravity.awaitTurn(
+          () => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromParent
+        );
         const controlled = antigravity.latest(sessionId)!;
         controlled.emit(
           HarnessEvent.TurnEnded({
@@ -414,7 +447,9 @@ test("queued parent sends are not attributed to the user in the child's next rep
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId, prompt: fromUser, attachments: [] })
         );
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromUser);
+        yield* antigravity.awaitTurn(
+          () => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromUser
+        );
         const guided = antigravity.latest(sessionId)!;
         guided.emit(
           HarnessEvent.TurnEnded({
@@ -459,7 +494,7 @@ test("the child's real MCP still has session tools, but no subagent or Constella
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const endpoint = antigravity.latest(sessionId)?.options.constellations?.[0]?.url;
         const child = yield* connect(endpoint!);
 
@@ -494,11 +529,16 @@ test("ordinary session_control still asks for a start Grant over MCP HTTP", () =
           "session_control"
         ).pipe(Effect.forkScoped);
 
-        const model = yield* waitFor(
-          (model) => (model.sessions.get(parent)?.pending.size ?? 0) > 0
+        const model = yield* waitFor((model) =>
+          [...(model.sessions.get(parent)?.pending.values() ?? [])].some(
+            ({ grant }) => grant?.kind === "start"
+          )
         );
 
-        const pending = [...model.sessions.get(parent)!.pending.values()][0]!;
+        const pending = [...model.sessions.get(parent)!.pending.values()].find(
+          ({ grant }) => grant?.kind === "start"
+        )!;
+
         expect(pending).toMatchObject({ kind: "grant" });
         expect(model.sessions.size).toBe(1);
         yield* dispatch(
@@ -530,8 +570,8 @@ test("an exhausted preferred Harness is refused, rather than rerouted to another
         status: "reached",
         usedPercent: 100,
         plan: null,
-        observedAt: new Date().toISOString(),
-        resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        observedAt: "2025-01-01T00:00:00.000Z",
+        resetsAt: null,
       }),
     ],
   });
@@ -553,7 +593,7 @@ test("an exhausted preferred Harness is refused, rather than rerouted to another
         const result = yield* call(client, { start: [{ ...entry, harness: "fx" }] });
         const { sessionId } = started(result.structuredContent).started[0];
 
-        yield* waitUntil(() => fx.latest(sessionId)?.turns[0]?.prompt === entry.prompt);
+        yield* fx.awaitTurn(() => fx.latest(sessionId)?.turns[0]?.prompt === entry.prompt);
       })
     ).pipe(Effect.provide(composition))
   );
@@ -567,8 +607,10 @@ test.each(["ready", "needs-sign-in"] as const)(
     return Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, antigravity } = yield* start;
+          const { client, antigravity, availabilityReads } = yield* start;
+          const before = availabilityReads.length;
           const reply = yield* call(client, { start: [task] });
+          expect(availabilityReads.slice(before)).toEqual([false, true]);
 
           if (status === "needs-sign-in") {
             expect(reply.isError).toBe(true);
@@ -576,7 +618,9 @@ test.each(["ready", "needs-sign-in"] as const)(
             expect(antigravity.sessions).toEqual([]);
           } else {
             expect(reply.isError).toBe(false);
-            yield* waitUntil(() => antigravity.sessions[0]?.turns[0]?.prompt === task.prompt);
+            yield* antigravity.awaitTurn(
+              () => antigravity.sessions[0]?.turns[0]?.prompt === task.prompt
+            );
           }
         })
       ).pipe(Effect.provide(composition))
@@ -595,7 +639,7 @@ test("Copilot can open a Subagent when its full probe cannot determine sign-in",
         const reply = yield* call(client, { start: [{ model: sol, harness: "copilot", prompt }] });
         expect(reply.isError).toBe(false);
         const { sessionId } = started(reply.structuredContent).started[0];
-        yield* waitUntil(() => copilot.latest(sessionId)?.turns[0]?.prompt === prompt);
+        yield* copilot.awaitTurn(() => copilot.latest(sessionId)?.turns[0]?.prompt === prompt);
       })
     ).pipe(Effect.provide(composition))
   );
@@ -611,7 +655,7 @@ test("an effort-suffixed model id starts the base model with that effort on the 
         const reply = yield* call(client, { start: [{ ...task, model: `${neon}-medium` }] });
         expect(reply.isError).toBe(false);
         const { sessionId } = started(reply.structuredContent).started[0];
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         expect(antigravity.latest(sessionId)?.options).toMatchObject({
           model: neon,
           effort: "medium",
@@ -635,7 +679,7 @@ test("an Antigravity title suggestion does not replace a Polaris Subagent's name
         const name = "build-check";
         const reply = yield* call(client, { start: [{ ...task, name }] });
         const { sessionId } = started(reply.structuredContent).started[0];
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const child = antigravity.latest(sessionId)!;
         child.emit(
           HarnessEvent.TitleSuggested({ title: "Polaris IDE Context And Guidelines" }),
@@ -675,7 +719,7 @@ test("an unavailable preferred Harness is refused with a fix; an explicit overri
         });
 
         const { sessionId } = started(reply.structuredContent).started[0];
-        yield* waitUntil(() => codex.latest(sessionId)?.turns.length === 1);
+        yield* codex.awaitTurn(() => codex.latest(sessionId)?.turns.length === 1);
         expect(codex.latest(sessionId)?.turns[0]?.prompt).toBe("Explicit choice");
         expect(antigravity.latest(sessionId)).toBeUndefined();
       })

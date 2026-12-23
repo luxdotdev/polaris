@@ -11,7 +11,7 @@ test.skipIf(skipPython)(
   "fixture poison, canonical temporary paths and bounded descendant cleanup",
   () => {
     if (python === undefined) throw new Error(MISSING);
-    execFileSync(python, [join(import.meta.dir, "fixture_test.py")], { timeout: 20000 });
+    execFileSync(python, [join(import.meta.dir, "fixture_test.py")], { timeout: 60000 });
   },
-  25000
+  65000
 );

@@ -47,7 +47,9 @@ export const startFakeGitHub = (): FakeGitHub => {
     return id === undefined ? undefined : users.get(id);
   };
 
+  // On macOS another process can take a wildcard-bound port over on 127.0.0.1.
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
       const url = new URL(request.url);

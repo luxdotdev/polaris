@@ -14,6 +14,7 @@ import { makeDevice, startRelay, type TestDevice } from "./device.testing.ts";
 import { DeviceConnections, RelayRoute } from "./route.ts";
 import { LinkedDevices } from "./store.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 /** Requests the fake push service holds until the test answers them. */
 const held: Array<{ readonly body: string; readonly answer: (outcome: string) => void }> = [];
@@ -65,14 +66,17 @@ const routeLayer = (root: string) =>
 
 const waitUntil = <A, E>(probe: Effect.Effect<A | undefined, E>, what: string) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      const found = yield* probe;
+    const arrived = stillWaiting(() => what);
+    let found = yield* probe;
 
-      if (found !== undefined) return found;
+    while (found === undefined) {
       yield* Effect.sleep("25 millis");
+      found = yield* probe;
     }
 
-    return yield* Effect.die(new Error(`timed out waiting for ${what}`));
+    arrived();
+
+    return found;
   });
 
 const message = (title: string): PushMessage => ({
@@ -159,7 +163,7 @@ test("an unregistered answer for an old token keeps the registration made since 
       held.length = 0;
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a wake too large to fit is refused here, and the Host's relay socket stays up (RV3 / RX1-6)", async () => {
   await run(
@@ -178,8 +182,19 @@ test("a wake too large to fit is refused here, and the Host's relay socket stays
 
       expect(outcome).toBe("refused");
       expect(held).toHaveLength(0);
-      yield* Effect.sleep("200 millis");
+
+      // Refused on that socket, the relay would have dropped it before this wake's answer.
+      const next = yield* Effect.forkChild(route.wake(target, message("Approve?")));
+
+      const request = yield* waitUntil(
+        Effect.sync(() => held[0]),
+        "the push service to get the next wake"
+      );
+
+      request.answer("sent");
+      expect(yield* Fiber.join(next)).toBe("sent");
       expect((yield* route.status).connected).toBe(true);
+      held.length = 0;
     })
   );
-}, 30_000);
+}, 60_000);

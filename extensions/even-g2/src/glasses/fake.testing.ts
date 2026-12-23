@@ -2,6 +2,7 @@
 import type { Page } from "../model/page.ts";
 import type { Glasses } from "./bridge.ts";
 import type { GlassesEvent } from "./input.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 export interface FakeGlasses extends Glasses {
   /** What the display shows now; null before the first page. */
@@ -12,11 +13,7 @@ export interface FakeGlasses extends Glasses {
   readonly exits: () => number;
   readonly send: (event: GlassesEvent) => void;
   /** Resolves once `predicate` holds for what is shown. */
-  readonly until: (
-    predicate: (glasses: FakeGlasses) => boolean,
-    what: string,
-    timeoutMs?: number
-  ) => Promise<void>;
+  readonly until: (predicate: (glasses: FakeGlasses) => boolean, what: string) => Promise<void>;
 }
 
 export const fakeGlasses = (): FakeGlasses => {
@@ -69,16 +66,15 @@ export const fakeGlasses = (): FakeGlasses => {
     send: (event) => {
       for (const listener of listeners) listener(event);
     },
-    until: async (predicate, what, timeoutMs = 20_000) => {
-      const deadline = Date.now() + timeoutMs;
+    until: async (predicate, what) => {
+      const arrived = stillWaiting(
+        () =>
+          `the glasses never showed ${what}; they show:\n${glasses.text()}\n${glasses.rows().join("\n")}`
+      );
 
-      while (!predicate(glasses)) {
-        if (Date.now() > deadline)
-          throw new Error(
-            `the glasses never showed ${what}; they show:\n${glasses.text()}\n${glasses.rows().join("\n")}`
-          );
-        await Bun.sleep(20);
-      }
+      while (!predicate(glasses)) await Bun.sleep(20);
+
+      arrived();
     },
   };
 

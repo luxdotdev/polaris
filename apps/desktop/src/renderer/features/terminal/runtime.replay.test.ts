@@ -6,6 +6,7 @@ import type { PolarisApi, SubscriptionListener, TerminalItem } from "../../../sh
 import { standInBridge } from "../bridge.ts";
 import { completionOf } from "./completion/index.ts";
 import { disposeTerminal, mountTerminal } from "./runtime.ts";
+import { stillWaiting } from "../../../../../../tooling/test/stillWaiting.ts";
 
 interface Feed {
   readonly hostKey: string;
@@ -51,12 +52,11 @@ const typed = (terminalId: string) =>
   );
 
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 2000;
+  const arrived = stillWaiting(() => label);
 
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  arrived();
 };
 
 const parsedOutput = async (id: string, text: string) => {
@@ -177,13 +177,12 @@ describe("scrollback replay gate (V-175)", () => {
       const fullReplay = bytes(`echo 🚀 é\r\n${shellPrompt("git che", true)}`);
       // Cut 1 splits the 4-byte 🚀 UTF-8 sequence; cut 2 splits inside OSC 6973;accept;1.
       const utf8Cut = fullReplay.indexOf(0xf0) + 2;
-      const oscIndex = fullReplay.indexOf(0x36);
-      const oscCut = Math.max(utf8Cut + 1, oscIndex + 5);
+      const oscCut = Buffer.from(fullReplay).indexOf("6973;accept;1") + 5;
 
       outputBytes(feed, fullReplay.subarray(0, utf8Cut), nonce, fullReplay.byteLength);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await until(() => screen(id)?.includes("echo") === true, "the first chunk parsed");
       outputBytes(feed, fullReplay.subarray(utf8Cut, oscCut));
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await until(() => screen(id)?.includes("🚀 é") === true, "the second chunk parsed");
       outputBytes(feed, fullReplay.subarray(oscCut));
       await parsedOutput(id, "git che");
 
@@ -209,23 +208,36 @@ describe("scrollback replay gate (V-175)", () => {
     }
   );
 
-  test("merged replay+live chunk splits at raw replayBytes boundary", async () => {
-    const id = "t-merged-replay-live";
-    const { container } = mount("host", id);
-    const feed = latestFeed(id);
-    const replay = bytes(`🚀\r\n${shellPrompt("git che", true)}`);
-    // Live suffix redraws without announcing accept;1, so only the replay had accept;1.
-    const liveSuffix = bytes(`\r\n${shellPrompt("git che", true, false)}`);
-    const merged = new Uint8Array(replay.byteLength + liveSuffix.byteLength);
+  test.each([
+    ["without accept;1 passes Tab", false, "\t"],
+    [
+      "with accept;1 takes it",
+      true,
+      { expected: "git chec", replacement: "git checkout", separator: true },
+    ],
+  ] as const)(
+    "a live prompt merged into the replay's chunk %s",
+    async (_, announces, sentByTab) => {
+      const id = `t-merged-replay-live-${announces}`;
+      const { container } = mount("host", id);
+      const feed = latestFeed(id);
+      const replay = bytes(`🚀\r\n${shellPrompt("git che", true)}`);
+      // Unless the live prompt announces accept;1 too, only the replay had it.
+      const liveSuffix = bytes(`\r\n${shellPrompt("git chec", true, announces)}`);
+      const merged = new Uint8Array(replay.byteLength + liveSuffix.byteLength);
 
-    merged.set(replay, 0);
-    merged.set(liveSuffix, replay.byteLength);
-    outputBytes(feed, merged, nonce, replay.byteLength);
-    await parsedOutput(id, "git che");
+      merged.set(replay, 0);
+      merged.set(liveSuffix, replay.byteLength);
+      outputBytes(feed, merged, nonce, replay.byteLength);
+      await parsedOutput(id, "git chec");
+      expect(completionOf("host", id)?.view().open).toBe(true);
 
-    press(container, { key: "Tab", keyCode: 9 });
-    expect(typed(id)).toEqual(["\t"]);
-  });
+      press(container, { key: "Tab", keyCode: 9 });
+      expect(typed(id).map((data) => decodeShellAcceptRequest(data, nonce) ?? data)).toEqual([
+        sentByTab,
+      ]);
+    }
+  );
 
   test("older Daemon omitting replayBytes fails closed until authenticated 133;C/D then 133;A", async () => {
     const id = "t-legacy-daemon-replay";

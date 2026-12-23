@@ -1,22 +1,26 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { isWithin } from "../files/fs.ts";
 import { gitText } from "../git/git.ts";
-import { makeRepo, removeTempDir, tempDir } from "../git/testing.ts";
+import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir } from "../git/testing.ts";
+import { newTempDir } from "../platform/tempDir.testing.ts";
 import { readConfinement } from "./confinement.ts";
 import { posixTest } from "../platform/testing.ts";
 
+setDefaultTimeout(HEAVY_GIT_MS);
+
 const cleanup: Array<string> = [];
 
-const savedHome = process.env.POLARIS_HOME;
+let savedHome: string | undefined;
 
 let polarisHome = "";
 
 // The confined git's config is generated under Polaris's state, never the real ~/.polaris here.
 beforeAll(() => {
-  polarisHome = tempDir("polaris-confine-state-");
+  savedHome = process.env.POLARIS_HOME;
+  polarisHome = newTempDir("polaris-confine-state-");
   process.env.POLARIS_HOME = polarisHome;
 });
 
@@ -167,35 +171,38 @@ sandboxed(
   }
 );
 
-test("a SHA-256 repository keeps its object format, so the shell's git still reads its history", async () => {
-  const repo = tempDir("polaris-confine-sha256-");
-  const base = tempDir("polaris-confine-");
-  cleanup.push(repo, base);
-  await gitText(repo, ["init", "-q", "-b", "main", "--object-format=sha256"]);
-  writeFileSync(join(repo, "README.md"), "hello\n");
-  await gitText(repo, ["add", "-A"]);
-  await gitText(repo, [
-    "-c",
-    "user.name=T",
-    "-c",
-    "user.email=t@e",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-q",
-    "-m",
-    "initial",
-  ]);
-  const checkout = join(base, "pr-8");
-  await gitText(repo, ["worktree", "add", "-q", "--detach", checkout]);
+sandboxed(
+  "a SHA-256 repository keeps its object format, so the shell's git still reads its history",
+  async () => {
+    const repo = tempDir("polaris-confine-sha256-");
+    const base = tempDir("polaris-confine-");
+    cleanup.push(repo, base);
+    await gitText(repo, ["init", "-q", "-b", "main", "--object-format=sha256"]);
+    writeFileSync(join(repo, "README.md"), "hello\n");
+    await gitText(repo, ["add", "-A"]);
+    await gitText(repo, [
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@e",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "-m",
+      "initial",
+    ]);
+    const checkout = join(base, "pr-8");
+    await gitText(repo, ["worktree", "add", "-q", "--detach", checkout]);
 
-  const { shellEnv } = await readConfinement(checkout, { PATH: "" });
+    const { shellEnv } = await readConfinement(checkout, { PATH: "" });
 
-  expect(shellGit(checkout, ["log", "--format=%s"], shellEnv)).toMatchObject({
-    code: 0,
-    out: "initial",
-  });
-});
+    expect(shellGit(checkout, ["log", "--format=%s"], shellEnv)).toMatchObject({
+      code: 0,
+      out: "initial",
+    });
+  }
+);
 
 sandboxed(
   "the shell's git reads a config generated outside the repository, which a later change to the repository can't reach",

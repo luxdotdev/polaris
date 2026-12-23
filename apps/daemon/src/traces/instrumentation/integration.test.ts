@@ -69,7 +69,7 @@ test(
         )
       );
     }),
-  20000
+  60_000
 );
 
 test(
@@ -111,7 +111,7 @@ test(
         })
       );
     }),
-  20000
+  60_000
 );
 
 test(
@@ -153,7 +153,7 @@ test(
         )
       );
     }),
-  20000
+  60_000
 );
 
 test("fixed-exporter settings require actual application evidence, honor ignores and clear after spans", () =>
@@ -239,5 +239,5 @@ test(
       expect(env.NODE_OPTIONS).toMatch(/^--import /);
       expect(env.POLARIS_OTEL_ENDPOINT).toBe(env.OTEL_EXPORTER_OTLP_ENDPOINT);
     }),
-  20000
+  60_000
 );

@@ -1,6 +1,7 @@
 /** Download, verify, then serve one Update to Squirrel from loopback (docs/adr/0116). */
 import { rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import type { Schedule } from "./clock.ts";
 import { downloadUpdate, removeTree } from "./download.ts";
 import { openPackage, serveLocalFeed, stillNames, type LocalFeed } from "./localFeed.ts";
 import type { OfferedUpdate } from "./release.ts";
@@ -25,7 +26,7 @@ export interface StageInput {
   readonly signal: AbortSignal;
   readonly onProgress: (receivedBytes: number, totalBytes: number | null) => void;
   readonly verify?: Verify | undefined;
-  readonly stallMs?: number | undefined;
+  readonly schedule?: Schedule | undefined;
 }
 
 export type Staged =
@@ -52,7 +53,7 @@ export const stageUpdate = async (input: StageInput): Promise<Staged> => {
     expectedBytes: input.update.bytes,
     signal: input.signal,
     onProgress: input.onProgress,
-    stallMs: input.stallMs,
+    schedule: input.schedule,
   });
 
   if (!downloaded.ok)

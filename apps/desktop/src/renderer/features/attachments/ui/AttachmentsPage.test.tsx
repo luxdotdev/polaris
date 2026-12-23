@@ -9,6 +9,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { AttachmentsPage } from "./AttachmentsPage.tsx";
 
 let fake: FakeBridge;
@@ -28,7 +29,10 @@ beforeEach(() => {
   fake.answerOk("attachments.clear", { bytes: 3 * 1024 * 1024, files: 5 });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 const supported = (host: HostView): HostView => ({
   ...host,

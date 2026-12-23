@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { framePainter } from "./frames.ts";
+import { drained } from "../../drain.testing.ts";
 
 /** A decode the test finishes by hand, one frame at a time. */
 const manualDecode = () => {
@@ -14,7 +15,7 @@ const manualDecode = () => {
     finishNext: async () => {
       pending.shift()?.finish();
       // Let the painter's `finally` start the next decode.
-      await Bun.sleep(0);
+      await drained();
     },
   };
 };

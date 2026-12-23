@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ApprovalRequest } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { Predicate } from "effect";
+import { Decisions } from "../../commands.ts";
 import { isApprovalOnScreen } from "../../shell/approvalInView.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
@@ -15,6 +16,7 @@ import type { DataWrite } from "../data/write/model.ts";
 import { WriteApprovalCard } from "../data/write/WriteApprovalCard.tsx";
 import { onNeedsYouEvent } from "./bridge.ts";
 import { approve } from "./respond.ts";
+import { drained } from "../session/drain.testing.ts";
 
 /** What the window and the page say about being seen; each test sets it, teardown restores it. */
 interface Seen {
@@ -154,7 +156,7 @@ describe("a write runs from outside its card only while the user sees it (V-381,
         },
         () => [request]
       );
-      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      await act(() => drained());
 
       expect(decisions()).toEqual([]);
       expect(opened).toBe(true);
@@ -168,8 +170,8 @@ describe("a write runs from outside its card only while the user sees it (V-381,
     shownInView(request);
 
     expect(
-      await act(() => approve({ hostKey: "local", sessionId: request.sessionId, request }))
+      await act(() => approve({ hostKey: "local", sessionId: request.sessionId, request }, true))
     ).toBe(true);
-    expect(decisions()).toHaveLength(1);
+    expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
   });
 });

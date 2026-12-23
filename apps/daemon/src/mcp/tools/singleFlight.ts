@@ -22,7 +22,12 @@ interface Settled {
  * One per Daemon, inside its `Idempotency`. A run in flight is joined; a settled answer is kept
  * for `windowMs`, the newest `kept` of them; a failure or a transient answer is forgotten.
  */
-export const callOutcomes = (now: () => number, windowMs: number, kept: number) => {
+export const callOutcomes = (
+  now: () => number,
+  windowMs: number,
+  kept: number,
+  onJoin?: () => void
+) => {
   const running = new Map<string, Flight>();
   const settled = new Map<string, Settled>();
 
@@ -72,14 +77,18 @@ export const callOutcomes = (now: () => number, windowMs: number, kept: number) 
         return Effect.succeed(value);
       }
 
+      const open = running.get(key);
+
       const flight =
-        running.get(key) ??
+        open ??
         start(
           key,
           Effect.map(effect, (value): Answer => ({ value, keep: keep(value) }))
         );
 
       flight.waiters += 1;
+
+      if (open !== undefined) onJoin?.();
 
       // SAFETY: the run under this key is this tool's `effect`, so it fails with E and answers A.
       const joined = Deferred.await(flight.done) as Effect.Effect<Answer, E>;

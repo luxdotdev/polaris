@@ -21,6 +21,7 @@ describe("failure words", () => {
   test("only an implementation failure keeps the failed colour", () => {
     expect(neutralFailure("capacity")).toBe(true);
     expect(neutralFailure("transport")).toBe(true);
+    expect(neutralFailure("harness")).toBe(true);
     expect(neutralFailure("implementation")).toBe(false);
     expect(neutralFailure(null)).toBe(false);
   });

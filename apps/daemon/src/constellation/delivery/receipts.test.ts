@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AttemptId, CommandId, CommandRejected, MessageTarget } from "@polaris/protocol";
-import { Effect, Fiber, Scope } from "effect";
+import { Deferred, Effect, Fiber, Scope, Stream } from "effect";
 import { registerWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { CID, C, HOST } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -11,7 +11,7 @@ import {
   applyWorkerDelivery,
   type DeliveryPacket,
 } from "./index.ts";
-import { setup, world, WORKER, send, finish, signal, wait } from "./testing.ts";
+import { awaitDelivery, setup, world, WORKER, send, finish, signal } from "./testing.ts";
 
 const packet = (id: string): DeliveryPacket => ({
   id,
@@ -21,6 +21,46 @@ const packet = (id: string): DeliveryPacket => ({
   attemptId: AttemptId.make("a1"),
   sessionId: WORKER,
   input: DeliveryInput.Turn({ text: "Use base2", cause: "message" }),
+});
+
+const startQueuedDelivery = Effect.fnUntraced(function* (
+  input: DeliveryPacket,
+  requireAdmission = false
+) {
+  const store = yield* EventStore;
+  const waiting = yield* Deferred.make<void>();
+
+  const observedStore = EventStore.of({
+    ...store,
+    subscribe: (options) =>
+      store
+        .subscribe(options)
+        .pipe(
+          Effect.map((feed) => feed.pipe(Stream.onStart(Deferred.succeed(waiting, undefined))))
+        ),
+  });
+
+  if (requireAdmission)
+    yield* registerWorkerAdmission(
+      observedStore,
+      input.sessionId,
+      yield* Scope.Scope,
+      Effect.void,
+      Effect.succeed(false)
+    );
+
+  const fiber = yield* applyWorkerDelivery(input, () => Effect.void).pipe(
+    Effect.provideService(EventStore, observedStore),
+    Effect.forkChild
+  );
+
+  yield* Effect.raceFirst(
+    Deferred.await(waiting),
+    Fiber.join(fiber).pipe(Effect.andThen(Effect.die("Delivery completed instead of waiting")))
+  );
+  expect(yield* store.hasCommandReceipt(CommandId.make(input.id))).toBe(false);
+
+  return fiber;
 });
 
 test("worker receipt deduplicates before binding and archived-state checks", async () => {
@@ -60,11 +100,7 @@ test("a busy non-steering worker waits for a Session event without consuming the
       yield* setup();
       yield* send(WORKER);
 
-      const fiber = yield* applyWorkerDelivery(packet("opaque-2"), () => Effect.void).pipe(
-        Effect.forkChild
-      );
-
-      yield* Effect.promise(() => Bun.sleep(10));
+      const fiber = yield* startQueuedDelivery(packet("opaque-2"));
       expect(w.turns).toHaveLength(0);
       yield* finish(WORKER);
       yield* Fiber.join(fiber);
@@ -101,7 +137,7 @@ test("immutable recipient IDs acknowledge once; replay neither resolves early no
       expect((yield* store.model).constellations.get(CID)!.messages.size).toBe(0);
       expect((yield* store.model).constellations.get(CID)!.inputDeliveries.size).toBe(1);
       yield* delivery.start();
-      yield* wait(() => Effect.succeed(w.turns.length === 0));
+      yield* awaitDelivery();
       expect(w.turns).toHaveLength(0);
     })
   );
@@ -119,16 +155,7 @@ test("remote unblock waits for a Turn boundary even when the worker can steer; r
         input: DeliveryInput.Turn({ text: "B accepted at feed-head", cause: "unblock" }),
       };
 
-      yield* registerWorkerAdmission(
-        yield* EventStore,
-        WORKER,
-        yield* Scope.Scope,
-        Effect.void,
-        Effect.succeed(false)
-      );
-
-      const fiber = yield* applyWorkerDelivery(input, () => Effect.void).pipe(Effect.forkChild);
-      yield* Effect.promise(() => Bun.sleep(10));
+      const fiber = yield* startQueuedDelivery(input, true);
       expect(w.turns).toHaveLength(0);
       expect(w.steers).toHaveLength(0);
       yield* finish(WORKER);

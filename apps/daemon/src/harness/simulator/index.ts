@@ -43,6 +43,7 @@ export interface SimulatorMcpOptions {
     bun: BunRuntime
   ) => AgentDeviceRun;
   readonly softWaitMs?: number | undefined;
+  readonly softWait?: (() => Promise<void>) | undefined;
 }
 
 interface Entry {
@@ -152,6 +153,7 @@ export const SimulatorMcpLive = {
               activity,
               scratch: scratch ?? tmpdir(),
               softWaitMs: options.softWaitMs,
+              softWait: options.softWait,
             });
 
             byToken.set(token, { session, holders: 1 });

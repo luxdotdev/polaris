@@ -166,9 +166,8 @@ describe("invites", () => {
     const unchanged = await devices(inviteId, hostCapability, { "if-none-match": etag }, 0);
     expect(unchanged.status).toBe(304);
 
-    const started = Date.now();
     const waiting = devices(inviteId, hostCapability, { "if-none-match": etag }, 30);
-    await Bun.sleep(50);
+    await accounts.polls.parked();
     const noiseKey = randomNoiseKey();
     await accounts.call("POST", `/v1/invites/${inviteId}/accept`, {
       token: teammateToken,
@@ -176,7 +175,6 @@ describe("invites", () => {
     });
     const woken = await waiting;
     expect(woken.status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(5000);
     expect(woken.headers.get("etag")).not.toBe(etag);
     expect((await readJson(woken, Devices)).map((d) => d.noiseKey)).toEqual([noiseKey]);
   });
@@ -358,8 +356,11 @@ describe("a device leaves the Share when its session ends", () => {
     return { inviteId, hostCapability, token, etag: listed.headers.get("etag") ?? "" };
   };
 
-  test("signing out drops the device and its statements, and wakes a waiting Host", async () => {
+  test("signing out drops the device and its statements, and a waiting Host sees it at the next recheck", async () => {
     const { inviteId, hostCapability, token, etag } = await acceptOnNewSession();
+
+    const waiting = devices(inviteId, hostCapability, { "if-none-match": etag }, 30);
+    await accounts.polls.parked();
 
     const signedOut = await fetch(`${accounts.origin}/api/auth/sign-out`, {
       method: "POST",
@@ -367,10 +368,9 @@ describe("a device leaves the Share when its session ends", () => {
     });
 
     expect(signedOut.status).toBe(200);
-    const started = Date.now();
-    const after = await devices(inviteId, hostCapability, { "if-none-match": etag }, 30);
+    accounts.polls.recheck();
+    const after = await waiting;
     expect(after.status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(6000);
     expect(await after.json()).toEqual([]);
   });
 

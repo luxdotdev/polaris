@@ -1,60 +1,67 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppId } from "@polaris/protocol";
-import { readBundle } from "./pickApp.ts";
+import { plutilArgs, readBundle } from "./pickApp.ts";
 
-const root = mkdtempSync("/tmp/pl-pick-");
+/** Stands in for `plutil`: the Info.plist of `bundle` holds `entries`, and no other file exists. */
+const plistOf = (bundle: string, entries: Record<string, string>) => (plist: string) =>
+  Promise.resolve(plist === `${bundle}/Contents/Info.plist` ? JSON.stringify(entries) : null);
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
-
-const bundle = (name: string, plist: string | null) => {
-  const path = join(root, `${name}.app`);
-
-  mkdirSync(join(path, "Contents"), { recursive: true });
-
-  if (plist !== null) writeFileSync(join(path, "Contents", "Info.plist"), plist);
-
-  return path;
-};
-
-const xml = (entries: Record<string, string>) =>
-  `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${Object.entries(entries)
-    .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
-    .join("")}</dict></plist>`;
-
-describe.skipIf(process.platform !== "darwin")("readBundle", () => {
+describe("readBundle", () => {
   test("reads the bundle id and prefers the display name", async () => {
-    const path = bundle(
-      "Ghost",
-      xml({
-        CFBundleIdentifier: "com.mitchellh.ghostty",
-        CFBundleName: "ghostty",
-        CFBundleDisplayName: "Ghostty",
-      })
-    );
+    const plist = plistOf("/Applications/Ghost.app", {
+      CFBundleIdentifier: "com.mitchellh.ghostty",
+      CFBundleName: "ghostty",
+      CFBundleDisplayName: "Ghostty",
+    });
 
-    expect(await readBundle(path)).toEqual({
+    expect(await readBundle("/Applications/Ghost.app", plist)).toEqual({
       id: AppId.make("com.mitchellh.ghostty"),
       name: "Ghostty",
     });
   });
 
   test("falls back to the folder's name, and answers null without a bundle id or plist", async () => {
-    expect(
-      await readBundle(bundle("Trips", xml({ CFBundleIdentifier: "dev.example.trips" })))
-    ).toEqual({
+    const trips = plistOf("/Applications/Trips.app", { CFBundleIdentifier: "dev.example.trips" });
+    const nameless = plistOf("/Applications/Nameless.app", { CFBundleName: "Nameless" });
+
+    expect(await readBundle("/Applications/Trips.app", trips)).toEqual({
       id: AppId.make("dev.example.trips"),
       name: "Trips",
     });
-    expect(await readBundle(bundle("Nameless", xml({ CFBundleName: "Nameless" })))).toBeNull();
-    expect(await readBundle(bundle("Empty", null))).toBeNull();
+    expect(await readBundle("/Applications/Nameless.app", nameless)).toBeNull();
+    expect(await readBundle("/Applications/Empty.app", trips)).toBeNull();
   });
 
-  test("reads a binary plist, as Apple's own apps ship", async () => {
-    expect(await readBundle("/System/Applications/Calculator.app")).toEqual({
-      id: AppId.make("com.apple.calculator"),
-      name: "Calculator",
-    });
-  });
+  // Runs the real plutil synchronously: Bun 1.4.4's async execFile sometimes never settles in a
+  // test (ENG-1217). The app calls it from Electron's Node.
+  test.skipIf(process.platform !== "darwin")(
+    "reads a binary plist, as Apple's own apps ship",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "polaris-pick-"));
+
+      try {
+        const app = join(root, "Trips.app");
+        const plist = join(app, "Contents", "Info.plist");
+
+        mkdirSync(join(app, "Contents"), { recursive: true });
+        writeFileSync(plist, JSON.stringify({ CFBundleIdentifier: "dev.example.trips" }));
+        execFileSync("plutil", ["-convert", "binary1", plist]);
+
+        const json = (path: string) =>
+          Promise.resolve(execFileSync("plutil", plutilArgs(path), { encoding: "utf8" }));
+
+        expect(await readBundle(app, json)).toEqual({
+          id: AppId.make("dev.example.trips"),
+          name: "Trips",
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
 });

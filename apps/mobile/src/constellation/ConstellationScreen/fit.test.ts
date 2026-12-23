@@ -80,6 +80,7 @@ describe("the chart at the Tasks sheet's medium detent (MR-2b)", () => {
       0
     );
 
+    expect(fit.tasks.length).toBeGreaterThan(0);
     expect(SHEET_TOP + 466 - 252 + drawn + bottomPad).toBeLessThanOrEqual(medium);
   });
 

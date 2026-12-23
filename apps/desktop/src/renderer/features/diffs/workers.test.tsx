@@ -1,16 +1,20 @@
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { DIFF_HIGHLIGHTER, THEMES } from "./theme.ts";
 import { DiffWorkers } from "./workers.tsx";
 
 // Pierre logs a worker's error event when no onWorkerError is set; these tests cause them.
-const quiet = spyOn(console, "error").mockImplementation(() => undefined);
+let quiet: { mockRestore: () => void } | null = null;
+
+beforeEach(() => {
+  quiet = spyOn(console, "error").mockImplementation(() => undefined);
+});
 
 afterEach(() => {
   cleanup();
-  quiet.mockClear();
+  quiet?.mockRestore();
 });
 
 const diff = parseDiffFromFile(

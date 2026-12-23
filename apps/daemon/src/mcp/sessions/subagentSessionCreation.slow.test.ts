@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ApprovalDecision, Command, SessionId, SessionPlacement } from "@polaris/protocol";
 import { Effect, Fiber } from "effect";
 import { Engine } from "../../engine/Engine.ts";
-import { cid, waitFor, waitUntil } from "../../engine/testing.ts";
+import { cid, waitFor } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
@@ -28,7 +28,7 @@ test("a Workspace start Grant lets the parent start Agent Sessions, not its Pola
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
 
         const child = yield* connect(
           antigravity.latest(sessionId)!.options.constellations![0]!.url
@@ -40,11 +40,16 @@ test("a Workspace start Grant lets the parent start Agent Sessions, not its Pola
           Effect.forkScoped
         );
 
-        const waiting = yield* waitFor(
-          (model) => (model.sessions.get(parent)?.pending.size ?? 0) > 0
+        const waiting = yield* waitFor((model) =>
+          [...(model.sessions.get(parent)?.pending.values() ?? [])].some(
+            ({ grant }) => grant?.kind === "start"
+          )
         );
 
-        const request = [...waiting.sessions.get(parent)!.pending.values()][0]!;
+        const request = [...waiting.sessions.get(parent)!.pending.values()].find(
+          ({ grant }) => grant?.kind === "start"
+        )!;
+
         yield* dispatch(
           Command.cases.RespondToApproval.make({
             sessionId: parent,
@@ -77,7 +82,7 @@ test("a Workspace start Grant lets the parent start Agent Sessions, not its Pola
 });
 
 test("the Engine refuses both session-creating commands from a preauthorized Polaris Subagent", () => {
-  const { composition, start } = setup();
+  const { composition, start } = setup({ inMemory: true });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -92,7 +97,11 @@ test("the Engine refuses both session-creating commands from a preauthorized Pol
         const harness = fx.latest(parent)!;
         const turnId = harness.turns[0]!.turnId;
         harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
-        yield* waitFor((model) => model.sessions.get(parent)?.turns[0]?.status === "completed");
+        yield* waitFor(
+          (model) =>
+            model.sessions.get(parent)?.turns.find(({ id }) => id === turnId)?.status ===
+            "completed"
+        );
         const target = SessionId.make("independent-session");
 
         const commands = [

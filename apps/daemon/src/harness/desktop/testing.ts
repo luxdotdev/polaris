@@ -68,16 +68,27 @@ export const fakeHost = (overrides: Partial<DesktopHost> = {}): DesktopHost => (
 
 export const countingAwake = () => {
   const state = { held: 0, released: 0 };
+  const waiters: Array<() => void> = [];
 
   const awake: DisplayAwake = {
     hold: Effect.sync(() => {
       state.held += 1;
 
-      return () => void (state.released += 1);
+      return () => {
+        state.released += 1;
+
+        for (const notify of waiters.splice(0)) notify();
+      };
     }),
   };
 
-  return { awake, state };
+  const waitReleased = async (count: number) => {
+    const waitOne = (resolve: () => void) => void waiters.push(resolve);
+
+    while (state.released < count) await new Promise<void>(waitOne);
+  };
+
+  return { awake, state, waitReleased };
 };
 
 export const fakeDeps = (

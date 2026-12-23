@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { Session, type Profiler } from "node:inspector";
+import { mkdir, readFile, stat } from "node:fs/promises";
+import { Session } from "node:inspector";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -27,7 +27,7 @@ import { LATE_ATTACH_LIMIT, Profiles } from "../../traces/profiles/index.ts";
 import { profileJob } from "../../traces/profiles/workerClient.ts";
 import type { InspectorSession } from "../../traces/profiles/self.ts";
 import { ProfilesRpcsLive } from "../../traces/profiles/rpcs.ts";
-import { cpuWork, withProfiles } from "../../traces/profiles/testing.ts";
+import { withProfiles } from "../../traces/profiles/testing.ts";
 import { DAEMON_SERVICE } from "../../traces/self/tracer.ts";
 import { developerMode, makeTestDeveloperMode } from "../../traces/self/testing.ts";
 import { TEST_SESSION } from "../../traces/testing.ts";
@@ -42,6 +42,16 @@ import { sessionProfileTools } from "../sessions/profiles.ts";
 import { fakeCommands } from "../testing.ts";
 import { plainBinding } from "./data.testing.ts";
 import { profileTool } from "./profile.ts";
+import {
+  assertNoArtifacts,
+  CAPTURE_SECONDS,
+  captureGate,
+  fakeInspector,
+  GUARD,
+  pauseGate,
+  seedProfile,
+  waitForGate,
+} from "./profile.self.testing.ts";
 
 const ToolResult = Schema.Struct({
   isError: Schema.optionalKey(Schema.Boolean),
@@ -61,29 +71,18 @@ const CpuProfileFile = Schema.fromJsonString(
   })
 );
 
-const spinBriefly = () => {
-  const until = performance.now() + 40;
-  let total = 0;
-
-  while (performance.now() < until) for (let i = 0; i < 5000; i++) total += Math.sqrt(i);
-
-  return total;
-};
-
-const waitForRecording = (profiles: Profiles["Service"], id: SessionId) =>
-  profiles.watch(id).pipe(
-    Stream.filter((s) => s.profiles.some((p) => p.status === "recording")),
-    Stream.runHead,
-    Effect.timeout("5 seconds")
-  );
-
-const connectHttp = async (url: string) => {
+const withHttpClient = async <A>(url: string, use: (client: Client) => Promise<A>) => {
   const client = new Client({ name: "profile-self-test", version: "1" });
-  // SAFETY: the SDK transport contract differs only by sessionId's undefined under exactOptionalPropertyTypes.
+  // SAFETY: The SDK transport contract differs only by sessionId's undefined under exactOptionalPropertyTypes.
   const connection = new StreamableHTTPClientTransport(new URL(url)) as Transport;
-  await client.connect(connection);
 
-  return client;
+  try {
+    await client.connect(connection);
+
+    return await use(client);
+  } finally {
+    await client.close();
+  }
 };
 
 const SelfInputSchema = Schema.Struct({
@@ -91,69 +90,6 @@ const SelfInputSchema = Schema.Struct({
     self: Schema.Struct({ description: Schema.String }),
   }),
 });
-
-type PostCallback = (error: Error | null, params?: Profiler.StopReturnType) => void;
-
-const spyInspector = () => {
-  const posts: string[] = [];
-  let disconnects = 0;
-  let resolveStart!: () => void;
-
-  const startResolved = new Promise<void>((resolve) => {
-    resolveStart = resolve;
-  });
-
-  // oxlint-disable-next-line typescript/unbound-method -- Save prototype method to forward and restore with receiver `this`.
-  const origPost = Session.prototype.post;
-
-  // SAFETY: Calling the saved overloaded post method via its generic `(method, callback?)` overload.
-  const invokeOrigPost = origPost as (
-    this: Session,
-    method: string,
-    callback?: PostCallback
-  ) => void;
-
-  // oxlint-disable-next-line typescript/unbound-method -- Save prototype method to forward and restore with receiver `this`.
-  const origDisconnect = Session.prototype.disconnect;
-
-  const wrapCallback =
-    (method: string, cb: PostCallback): PostCallback =>
-    (error, params) => {
-      if (method === "Profiler.start" && error === null) resolveStart();
-      cb(error, params);
-    };
-
-  const wrappedPost = function (this: Session, method: string, callback?: PostCallback): void {
-    posts.push(method);
-
-    if (callback !== undefined) {
-      invokeOrigPost.call(this, method, wrapCallback(method, callback));
-
-      return;
-    }
-
-    invokeOrigPost.call(this, method);
-  };
-
-  // SAFETY: wrappedPost forwards every Session.prototype.post overload verbatim to origPost.
-  Session.prototype.post = wrappedPost as typeof Session.prototype.post;
-
-  Session.prototype.disconnect = function (this: Session) {
-    disconnects += 1;
-
-    return origDisconnect.call(this);
-  };
-
-  return {
-    posts,
-    disconnects: () => disconnects,
-    startResolved,
-    restore: () => {
-      Session.prototype.post = origPost;
-      Session.prototype.disconnect = origDisconnect;
-    },
-  };
-};
 
 const makeProfilesRpc = () => RpcTest.makeClient(ProfilesRpcs);
 
@@ -168,7 +104,8 @@ interface HttpFixture {
   readonly profiles: Profiles["Service"];
   readonly rpc: ProfilesRpcClient;
   readonly callPrimary: (
-    args: Record<string, typeof Schema.Json.Type>
+    args: Record<string, typeof Schema.Json.Type>,
+    signal?: AbortSignal
   ) => Promise<ReturnType<typeof decodeResult>>;
   readonly callSecondary: (
     args: Record<string, typeof Schema.Json.Type>
@@ -176,7 +113,11 @@ interface HttpFixture {
   readonly listTools: () => ReturnType<Client["listTools"]>;
 }
 
-const withMcpHttpFixture = async (run: (fixture: HttpFixture) => Promise<void>) => {
+const withMcpHttpFixture = async (
+  inspector: InspectorSession,
+  gate: ReturnType<typeof captureGate>,
+  run: (fixture: HttpFixture) => Promise<void>
+) => {
   const root = newTempDir("self-prof-http-", { short: true });
   const cwd = join(root, "package");
   await mkdir(cwd);
@@ -214,12 +155,22 @@ const withMcpHttpFixture = async (run: (fixture: HttpFixture) => Promise<void>) 
         Effect.gen(function* () {
           const mode = yield* makeTestDeveloperMode();
 
-          const profilesLayer = Profiles.layerAt(join(root, "profiles")).pipe(
+          const real = Profiles.layerAt(join(root, "profiles"), {
+            self: { createSession: () => inspector },
+          }).pipe(
             Layer.provideMerge(traceRuntime),
             Layer.provideMerge(mode.layer),
             Layer.provide(policyLayer),
             Layer.provideMerge(McpTokens.layer(join(root, "mcp.sqlite")))
           );
+
+          const profilesLayer = Layer.effect(
+            Profiles,
+            Effect.map(Profiles, (profiles): Profiles["Service"] => ({
+              ...profiles,
+              self: (id, seconds, options) => gate.hold(profiles.self(id, seconds, options)),
+            }))
+          ).pipe(Layer.provideMerge(real));
 
           yield* Effect.gen(function* () {
             const store = yield* EventStore;
@@ -265,30 +216,36 @@ const withMcpHttpFixture = async (run: (fixture: HttpFixture) => Promise<void>) 
               commands
             );
 
-            yield* Effect.promise(async () => {
-              const primary = await connectHttp(primaryAttachment.url);
-              const secondary = await connectHttp(secondaryAttachment.url);
+            yield* Effect.promise(() =>
+              withHttpClient(primaryAttachment.url, (primary) =>
+                withHttpClient(secondaryAttachment.url, (secondary) =>
+                  run({
+                    root,
+                    workspace,
+                    secondSession,
+                    mode,
+                    store,
+                    profiles,
+                    rpc,
+                    callPrimary: async (args, signal) => {
+                      const timeout = 25_000;
+                      const options = signal === undefined ? { timeout } : { timeout, signal };
 
-              try {
-                await run({
-                  root,
-                  workspace,
-                  secondSession,
-                  mode,
-                  store,
-                  profiles,
-                  rpc,
-                  callPrimary: async (args) =>
-                    decodeResult(await primary.callTool({ name: "profile", arguments: args })),
-                  callSecondary: async (args) =>
-                    decodeResult(await secondary.callTool({ name: "profile", arguments: args })),
-                  listTools: () => primary.listTools(),
-                });
-              } finally {
-                await secondary.close();
-                await primary.close();
-              }
-            });
+                      return decodeResult(
+                        await primary.callTool(
+                          { name: "profile", arguments: args },
+                          undefined,
+                          options
+                        )
+                      );
+                    },
+                    callSecondary: async (args) =>
+                      decodeResult(await secondary.callTool({ name: "profile", arguments: args })),
+                    listTools: () => primary.listTools(),
+                  })
+                )
+              )
+            );
           }).pipe(Effect.provide(profilesLayer));
         })
       )
@@ -307,318 +264,315 @@ const readWatchIds = (
     Stream.map((snapshot) => snapshot.profiles.map((p) => p.id)),
     Stream.filter(predicate),
     Stream.runHead,
-    Effect.timeout("5 seconds")
+    Effect.timeout(GUARD)
   );
 
-test(
-  "profile { self: true } and every read path enforce Developer Mode, Polaris Workspace, paired Sweeps and single-flight (ENG-1394, V-118, V-120)",
-  () =>
-    withMcpHttpFixture(async (f) => {
-      const listed = (await f.listTools()).tools.find((t) => t.name === "profile");
-      expect(listed?.description).toContain(
-        "or, with Developer Mode on in the Polaris Workspace, profile this Daemon itself"
-      );
+test("profile { self: true } and every read path enforce Developer Mode, Polaris Workspace, paired Sweeps and single-flight (ENG-1394, V-118, V-120)", () => {
+  const { inspector } = fakeInspector();
+  const capture = captureGate();
 
-      const schema = Schema.decodeUnknownSync(SelfInputSchema)(listed?.inputSchema);
-      expect(schema.properties.self.description).toBe("Profile this running Daemon in-process.");
+  return withMcpHttpFixture(inspector, capture, async (f) => {
+    const listed = (await f.listTools()).tools.find((t) => t.name === "profile");
+    expect(listed?.description).toContain(
+      "or, with Developer Mode on in the Polaris Workspace, profile this Daemon itself"
+    );
 
-      // 1. Developer Mode off -> E-DEVELOPER-MODE with Fix.
-      const whenOff = await f.callPrimary({ self: true, seconds: 1 });
-      expect(whenOff.isError).toBe(true);
-      expect(whenOff.structuredContent?.code).toBe("E-DEVELOPER-MODE");
-      expect(whenOff.content[0]!.text).toContain("Fix:");
+    const schema = Schema.decodeUnknownSync(SelfInputSchema)(listed?.inputSchema);
+    expect(schema.properties.self.description).toBe("Profile this running Daemon in-process.");
 
-      // 2. Developer Mode on, outside Polaris Workspace -> E-DEVELOPER-MODE.
-      await Effect.runPromise(
-        f.mode.set(
-          developerMode({ stored: true, polarisWorkspaceId: WorkspaceId.make("ws_other") })
-        )
-      );
-      const wrongWorkspace = await f.callPrimary({ self: true, seconds: 1 });
-      expect(wrongWorkspace.isError).toBe(true);
-      expect(wrongWorkspace.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+    // 1. Developer Mode off -> E-DEVELOPER-MODE with Fix.
+    const whenOff = await f.callPrimary({ self: true, seconds: 1 });
+    expect(whenOff.isError).toBe(true);
+    expect(whenOff.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+    expect(whenOff.content[0]!.text).toContain("Fix:");
 
-      // 3. Developer Mode on in Polaris Workspace -> succeeds, concurrent call is E-PROFILE-BUSY.
-      await Effect.runPromise(
-        f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }))
-      );
+    // 2. Developer Mode on, outside Polaris Workspace -> E-DEVELOPER-MODE.
+    await Effect.runPromise(
+      f.mode.set(developerMode({ stored: true, polarisWorkspaceId: WorkspaceId.make("ws_other") }))
+    );
+    const wrongWorkspace = await f.callPrimary({ self: true, seconds: 1 });
+    expect(wrongWorkspace.isError).toBe(true);
+    expect(wrongWorkspace.structuredContent?.code).toBe("E-DEVELOPER-MODE");
 
-      const recordingStarted = Effect.runPromise(
-        waitForRecording(f.profiles, plainBinding.sessionId)
-      );
+    // 3. Developer Mode on in Polaris Workspace -> succeeds, concurrent call is E-PROFILE-BUSY.
+    await Effect.runPromise(
+      f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }))
+    );
 
-      const firstPromise = f.callPrimary({ self: true, seconds: 1 });
-      const workTimer = setInterval(spinBriefly, 150);
+    const [busy, first] = await withCaptureCall(f, capture, async (pending) => {
+      const busy = await f.callPrimary({ self: true, seconds: 1 });
+      capture.release();
 
-      let busy: ReturnType<typeof decodeResult>;
-      let first: ReturnType<typeof decodeResult>;
+      return [busy, await pending] as const;
+    });
 
-      try {
-        await recordingStarted;
-        busy = await f.callPrimary({ self: true, seconds: 1 });
-        first = await firstPromise;
-      } finally {
-        clearInterval(workTimer);
-      }
+    expect(busy.isError).toBe(true);
+    expect(busy.structuredContent?.code).toBe("E-PROFILE-BUSY");
+    expect(busy.structuredContent?.fix).toBe(
+      "Wait for the current self-profile to finish, then retry."
+    );
+    expect(first.isError).not.toBe(true);
 
-      expect(busy.isError).toBe(true);
-      expect(busy.structuredContent?.code).toBe("E-PROFILE-BUSY");
-      expect(busy.structuredContent?.fix).toBe(
-        "Wait for the current self-profile to finish, then retry."
-      );
-      expect(first.isError).not.toBe(true);
+    const recorded = Schema.decodeUnknownSync(Profile)(first.structuredContent?.profile);
+    expect(recorded.status).toBe("completed");
+    expect(recorded.runtime).toBe("bun");
+    expect(recorded.origin).toBe("attach");
+    expect(recorded.pid).toBe(process.pid);
+    expect(recorded.command).toBe("polaris daemon");
+    expect(recorded.service).toBe(DAEMON_SERVICE);
+    expect(recorded.path).toEndWith("self.cpuprofile");
+    expect(first.content[0]!.text).toContain("Hot functions · self time");
+    expect(first.content[0]!.text).toContain("profileFixtureWork");
+    expect(first.content[0]!.text).not.toContain(LATE_ATTACH_LIMIT);
 
-      const recorded = Schema.decodeUnknownSync(Profile)(first.structuredContent?.profile);
-      expect(recorded.status).toBe("completed");
-      expect(recorded.runtime).toBe("bun");
-      expect(recorded.origin).toBe("attach");
-      expect(recorded.pid).toBe(process.pid);
-      expect(recorded.command).toBe("polaris daemon");
-      expect(recorded.service).toBe(DAEMON_SERVICE);
-      expect(recorded.path).toEndWith("self.cpuprofile");
-      expect(first.content[0]!.text).toContain("Hot functions · self time");
-      expect(first.content[0]!.text).toContain("spinBriefly");
-      expect(first.content[0]!.text).not.toContain(LATE_ATTACH_LIMIT);
+    if (process.platform !== "win32") expect((await stat(recorded.path!)).mode & 0o777).toBe(0o600);
 
-      if (process.platform !== "win32")
-        expect((await stat(recorded.path!)).mode & 0o777).toBe(0o600);
+    const raw = Schema.decodeUnknownSync(CpuProfileFile)(await readFile(recorded.path!, "utf8"));
+    expect(raw.nodes.length).toBeGreaterThan(0);
+    expect(raw.samples.length).toBeGreaterThan(0);
 
-      const raw = Schema.decodeUnknownSync(CpuProfileFile)(await readFile(recorded.path!, "utf8"));
-      expect(raw.nodes.length).toBeGreaterThan(0);
-      expect(raw.samples.length).toBeGreaterThan(0);
+    const ordinary = await Effect.runPromise(seedProfile(f.profiles, plainBinding.sessionId));
 
-      // Record an ordinary command profile beside it to prove normal profiles stay readable.
-      const normalResult = await f.callPrimary({ command: ["bun", "-e", cpuWork] });
-      expect(normalResult.isError).not.toBe(true);
-      const ordinary = Schema.decodeUnknownSync(Profile)(normalResult.structuredContent?.profile);
+    // 4. Read-time gate ON: list, watch, RPC get, MCP id reads all succeed.
+    expect(
+      (await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).map((p) => p.id)
+    ).toContain(recorded.id);
 
-      // 4. Read-time gate ON: list, watch, RPC get, MCP id reads all succeed.
-      expect(
-        (await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).map((p) => p.id)
-      ).toContain(recorded.id);
+    const rpcDetail = await Effect.runPromise(
+      f.rpc["profiles.get"]({ sessionId: plainBinding.sessionId, profileId: recorded.id })
+    );
 
-      const rpcDetail = await Effect.runPromise(
-        f.rpc["profiles.get"]({ sessionId: plainBinding.sessionId, profileId: recorded.id })
-      );
+    expect(rpcDetail.profile.id).toBe(recorded.id);
+    const reread = await f.callPrimary({ id: recorded.id });
+    expect(reread.isError).not.toBe(true);
+    expect(reread.content[0]!.text).not.toContain(LATE_ATTACH_LIMIT);
 
-      expect(rpcDetail.profile.id).toBe(recorded.id);
-      const reread = await f.callPrimary({ id: recorded.id });
-      expect(reread.isError).not.toBe(true);
-      expect(reread.content[0]!.text).not.toContain(LATE_ATTACH_LIMIT);
+    // 5. V-118/V-120: an open RPC watch stream drops self-profiles as soon as Developer Mode turns off.
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sawSelf = yield* Deferred.make<void>();
+        const dropped = yield* Deferred.make<ReadonlyArray<string>>();
 
-      // 5. V-118/V-120: an open RPC watch stream drops self-profiles as soon as Developer Mode turns off.
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const sawSelf = yield* Deferred.make<void>();
-          const dropped = yield* Deferred.make<ReadonlyArray<string>>();
-
-          const watcher = yield* Effect.forkChild(
-            f.rpc["profiles.watch"]({ sessionId: plainBinding.sessionId }).pipe(
-              Stream.map((snapshot) => snapshot.profiles.map((p) => p.id)),
-              Stream.runForEach((ids) =>
-                Effect.gen(function* () {
-                  if (ids.includes(recorded.id)) yield* Deferred.succeed(sawSelf, undefined);
-                  else if (yield* Deferred.isDone(sawSelf)) yield* Deferred.succeed(dropped, ids);
-                })
-              )
+        const watcher = yield* Effect.forkChild(
+          f.rpc["profiles.watch"]({ sessionId: plainBinding.sessionId }).pipe(
+            Stream.map((snapshot) => snapshot.profiles.map((p) => p.id)),
+            Stream.runForEach((ids) =>
+              Effect.gen(function* () {
+                if (ids.includes(recorded.id)) yield* Deferred.succeed(sawSelf, undefined);
+                else if (yield* Deferred.isDone(sawSelf)) yield* Deferred.succeed(dropped, ids);
+              })
             )
-          );
-
-          try {
-            yield* Deferred.await(sawSelf).pipe(Effect.timeout("5 seconds"));
-            yield* f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }));
-            const next = yield* Deferred.await(dropped).pipe(Effect.timeout("5 seconds"));
-            expect(next).toEqual([ordinary.id]);
-          } finally {
-            yield* Fiber.interrupt(watcher);
-          }
-        })
-      );
-
-      expect(
-        (await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).map((p) => p.id)
-      ).toEqual([ordinary.id]);
-
-      const rpcDenied = await Effect.runPromise(
-        f.rpc["profiles.get"]({
-          sessionId: plainBinding.sessionId,
-          profileId: recorded.id,
-        }).pipe(Effect.flip)
-      );
-
-      expect(Schema.is(ProfileError)(rpcDenied)).toBe(true);
-      expect(Schema.is(ProfileError)(rpcDenied) && rpcDenied.code).toBe("E-PROFILE-UNAVAILABLE");
-
-      // Ordinary profile still readable over RPC and MCP while Developer Mode is off.
-      const rpcOrdinary = await Effect.runPromise(
-        f.rpc["profiles.get"]({ sessionId: plainBinding.sessionId, profileId: ordinary.id })
-      );
-
-      expect(rpcOrdinary.profile.id).toBe(ordinary.id);
-      expect((await f.callPrimary({ id: ordinary.id })).isError).not.toBe(true);
-
-      // Same session and another session in the same checkout are both refused by MCP profile { id }.
-      for (const read of [
-        await f.callPrimary({ id: recorded.id }),
-        await f.callSecondary({ id: recorded.id }),
-      ]) {
-        expect(read.isError).toBe(true);
-        expect(read.structuredContent?.code).toBe("E-DEVELOPER-MODE");
-        expect(read.content[0]!.text).toContain("Fix:");
-      }
-
-      // 6. Developer Mode ON, wrong Workspace -> MCP profile { id } refused with E-DEVELOPER-MODE.
-      await Effect.runPromise(
-        f.mode.set(
-          developerMode({ stored: true, polarisWorkspaceId: WorkspaceId.make("ws_other") })
-        )
-      );
-      const wrongWsRead = await f.callPrimary({ id: recorded.id });
-      expect(wrongWsRead.isError).toBe(true);
-      expect(wrongWsRead.structuredContent?.code).toBe("E-DEVELOPER-MODE");
-
-      // 7. Developer Mode back ON in Polaris Workspace -> watch re-emits self-profile.
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const watchShown = yield* Effect.forkChild(
-            readWatchIds(f.rpc, plainBinding.sessionId, (ids) => ids.includes(recorded.id))
-          );
-
-          yield* f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }));
-          yield* Fiber.join(watchShown);
-        })
-      );
-
-      // 8. Paired Sweeps hold -> refuses both self capture and id read, even ahead of Developer Mode.
-      await Effect.runPromise(
-        f.store.commit({
-          commandId: null,
-          decide: () =>
-            Effect.succeed([
-              ...sweepingEvents(plainBinding.sessionId, SessionId.make("pair-other")),
-            ]),
-        })
-      );
-
-      for (const call of [
-        await f.callPrimary({ self: true, seconds: 1 }),
-        await f.callPrimary({ id: recorded.id }),
-      ]) {
-        expect(call.isError).toBe(true);
-        expect(call.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
-        expect(call.content[0]!.text).toContain("Polaris's own traces");
-        expect(call.content[0]!.text).toContain("Fix:");
-      }
-
-      expect((await f.callPrimary({ id: ordinary.id })).isError).not.toBe(true);
-
-      // SR nit: paired-Sweep hold is checked before Developer Mode.
-      await Effect.runPromise(
-        f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }))
-      );
-
-      for (const call of [
-        await f.callPrimary({ self: true, seconds: 1 }),
-        await f.callPrimary({ id: recorded.id }),
-      ]) {
-        expect(call.isError).toBe(true);
-        expect(call.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
-      }
-    }),
-  40_000
-);
-
-test(
-  "SR-1/V-120: turning Developer Mode off mid-capture over MCP HTTP stops the profiler promptly and discards the recording",
-  () =>
-    withMcpHttpFixture(async (f) => {
-      await Effect.runPromise(
-        f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }))
-      );
-
-      const spy = spyInspector();
-
-      try {
-        const started = performance.now();
-        const call = f.callPrimary({ self: true, seconds: 15 });
-        await spy.startResolved;
-        await Effect.runPromise(
-          f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }))
+          )
         );
-        const result = await call;
-
-        expect(performance.now() - started).toBeLessThan(3_000);
-        expect(result.isError).toBe(true);
-        expect(result.structuredContent?.code).toBe("E-DEVELOPER-MODE");
-        expect(result.content[0]!.text).toContain("Fix:");
-        expect(spy.posts).toContain("Profiler.start");
-        expect(spy.posts).toContain("Profiler.stop");
-        expect(spy.disconnects()).toBeGreaterThanOrEqual(1);
-      } finally {
-        spy.restore();
-      }
-
-      // Turning Developer Mode back on confirms nothing was retained on disk.
-      await Effect.runPromise(
-        f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }))
-      );
-      expect(await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).toEqual([]);
-    }),
-  30_000
-);
-
-test(
-  "SR-3: interrupting after Profiler.start resolves runs Profiler.stop and disconnect, discards recording and releases single-flight (ENG-1394)",
-  () =>
-    withProfiles(
-      async ({ runtime }) => {
-        const profiles = await runtime.runPromise(Profiles);
-
-        // Invalid durations fail before taking the single-flight slot.
-        for (const bad of [0, 31, 1.5]) {
-          const error = await runtime.runPromise(
-            profiles.self(TEST_SESSION, bad).pipe(Effect.flip)
-          );
-
-          expect(error.code).toBe("E-PROFILE-INVALID");
-        }
-
-        const spy = spyInspector();
 
         try {
-          await runtime.runPromise(
-            Effect.gen(function* () {
-              const fiber = yield* Effect.forkChild(profiles.self(TEST_SESSION, 10));
-              yield* Effect.promise(() => spy.startResolved);
+          yield* Deferred.await(sawSelf).pipe(Effect.timeout(GUARD));
+          yield* f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }));
+          const next = yield* Deferred.await(dropped).pipe(Effect.timeout(GUARD));
+          expect(next).toEqual([ordinary.id]);
+        } finally {
+          yield* Fiber.interrupt(watcher);
+        }
+      })
+    );
 
-              // While running, a concurrent call is refused with E-PROFILE-BUSY.
-              const busy = yield* profiles.self(TEST_SESSION, 1).pipe(Effect.flip);
-              expect(busy.code).toBe("E-PROFILE-BUSY");
+    expect(
+      (await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).map((p) => p.id)
+    ).toEqual([ordinary.id]);
 
-              yield* Fiber.interrupt(fiber);
-            })
+    const rpcDenied = await Effect.runPromise(
+      f.rpc["profiles.get"]({
+        sessionId: plainBinding.sessionId,
+        profileId: recorded.id,
+      }).pipe(Effect.flip)
+    );
+
+    expect(Schema.is(ProfileError)(rpcDenied)).toBe(true);
+    expect(Schema.is(ProfileError)(rpcDenied) && rpcDenied.code).toBe("E-PROFILE-UNAVAILABLE");
+
+    // Ordinary profile still readable over RPC and MCP while Developer Mode is off.
+    const rpcOrdinary = await Effect.runPromise(
+      f.rpc["profiles.get"]({ sessionId: plainBinding.sessionId, profileId: ordinary.id })
+    );
+
+    expect(rpcOrdinary.profile.id).toBe(ordinary.id);
+    expect((await f.callPrimary({ id: ordinary.id })).isError).not.toBe(true);
+
+    // Same session and another session in the same checkout are both refused by MCP profile { id }.
+    for (const read of [
+      await f.callPrimary({ id: recorded.id }),
+      await f.callSecondary({ id: recorded.id }),
+    ]) {
+      expect(read.isError).toBe(true);
+      expect(read.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+      expect(read.content[0]!.text).toContain("Fix:");
+    }
+
+    // 6. Developer Mode ON, wrong Workspace -> MCP profile { id } refused with E-DEVELOPER-MODE.
+    await Effect.runPromise(
+      f.mode.set(developerMode({ stored: true, polarisWorkspaceId: WorkspaceId.make("ws_other") }))
+    );
+    const wrongWsRead = await f.callPrimary({ id: recorded.id });
+    expect(wrongWsRead.isError).toBe(true);
+    expect(wrongWsRead.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+
+    // 7. Developer Mode back ON in Polaris Workspace -> watch re-emits self-profile.
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const watchShown = yield* Effect.forkChild(
+          readWatchIds(f.rpc, plainBinding.sessionId, (ids) => ids.includes(recorded.id))
+        );
+
+        yield* f.mode.set(developerMode({ stored: true, polarisWorkspaceId: f.workspace.id }));
+        yield* Fiber.join(watchShown);
+      })
+    );
+
+    // 8. Paired Sweeps hold -> refuses both self capture and id read, even ahead of Developer Mode.
+    await Effect.runPromise(
+      f.store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([...sweepingEvents(plainBinding.sessionId, SessionId.make("pair-other"))]),
+      })
+    );
+
+    for (const call of [
+      await f.callPrimary({ self: true, seconds: 1 }),
+      await f.callPrimary({ id: recorded.id }),
+    ]) {
+      expect(call.isError).toBe(true);
+      expect(call.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
+      expect(call.content[0]!.text).toContain("Polaris's own traces");
+      expect(call.content[0]!.text).toContain("Fix:");
+    }
+
+    expect((await f.callPrimary({ id: ordinary.id })).isError).not.toBe(true);
+
+    // SR nit: paired-Sweep hold is checked before Developer Mode.
+    await Effect.runPromise(
+      f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }))
+    );
+
+    for (const call of [
+      await f.callPrimary({ self: true, seconds: 1 }),
+      await f.callPrimary({ id: recorded.id }),
+    ]) {
+      expect(call.isError).toBe(true);
+      expect(call.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
+    }
+  });
+}, 60_000);
+
+const withCaptureCall = async <A>(
+  fixture: HttpFixture,
+  capture: ReturnType<typeof captureGate>,
+  run: (pending: ReturnType<HttpFixture["callPrimary"]>) => Promise<A>
+) => {
+  const controller = new AbortController();
+  const pending = fixture.callPrimary({ self: true, seconds: CAPTURE_SECONDS }, controller.signal);
+  void pending.catch(() => {});
+
+  try {
+    await Effect.runPromise(waitForGate(capture, "the started Inspector's capture duration"), {
+      signal: controller.signal,
+    });
+
+    return await run(pending);
+  } finally {
+    capture.release();
+    await pending.catch(() => {});
+    controller.abort();
+  }
+};
+
+test("SR-1/V-120: turning Developer Mode off mid-capture over MCP HTTP stops the profiler promptly and discards the recording", () => {
+  const fake = fakeInspector();
+  const capture = captureGate();
+
+  return withMcpHttpFixture(fake.inspector, capture, async (f) => {
+    const setMode = (stored: boolean) =>
+      Effect.runPromise(f.mode.set(developerMode({ stored, polarisWorkspaceId: f.workspace.id })));
+
+    await setMode(true);
+    await withCaptureCall(f, capture, async (pending) => {
+      expect(fake.calls).toEqual(["Profiler.enable", "Profiler.start"]);
+      await setMode(false);
+      const result = await pending;
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+      expect(result.content[0]!.text).toContain("Fix:");
+      expect(fake.calls).toEqual([
+        "Profiler.enable",
+        "Profiler.start",
+        "Profiler.stop",
+        "Profiler.disable",
+        "disconnect",
+      ]);
+    });
+    await setMode(true);
+    expect(await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).toEqual([]);
+    await assertNoArtifacts(f.root);
+  });
+}, 60_000);
+
+test("SR-3: interrupting after Profiler.start resolves runs Profiler.stop and disconnect, discards recording and releases single-flight (ENG-1394)", () => {
+  const fake = fakeInspector();
+  const capture = captureGate();
+  let first = true;
+
+  return withProfiles(
+    async ({ root, runtime }) => {
+      const profiles = await runtime.runPromise(Profiles);
+
+      for (const bad of [0, 31, 1.5]) {
+        const error = await runtime.runPromise(profiles.self(TEST_SESSION, bad).pipe(Effect.flip));
+        expect(error.code).toBe("E-PROFILE-INVALID");
+      }
+
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(
+            capture.hold(profiles.self(TEST_SESSION, CAPTURE_SECONDS))
           );
 
-          expect(spy.posts).toContain("Profiler.enable");
-          expect(spy.posts).toContain("Profiler.start");
-          expect(spy.posts).toContain("Profiler.stop");
-          expect(spy.disconnects()).toBeGreaterThanOrEqual(1);
-        } finally {
-          spy.restore();
-        }
+          yield* waitForGate(capture, "the started Inspector's capture duration");
+          const busy = yield* profiles.self(TEST_SESSION, 1).pipe(Effect.flip);
+          expect(busy.code).toBe("E-PROFILE-BUSY");
+          yield* Fiber.interrupt(fiber);
+        })
+      );
+      expect(fake.calls).toEqual([
+        "Profiler.enable",
+        "Profiler.start",
+        "Profiler.stop",
+        "Profiler.disable",
+        "disconnect",
+      ]);
+      expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
+      await assertNoArtifacts(root);
 
-        // No recording remains on disk and a fresh self-profile succeeds cleanly.
-        expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
+      // One native Inspector smoke: parse the actual artifact without assuming which code it sampled.
+      const next = await runtime.runPromise(profiles.self(TEST_SESSION, 1));
+      expect(next.status).toBe("completed");
+      expect(next.runtime).toBe("bun");
+      expect(next.service).toBe(DAEMON_SERVICE);
+      const raw = Schema.decodeUnknownSync(CpuProfileFile)(await readFile(next.path!, "utf8"));
+      expect(raw.nodes.length).toBeGreaterThan(0);
+    },
+    {
+      developerMode: developerMode({ stored: true }),
+      self: {
+        createSession: () => {
+          if (!first) return new Session();
+          first = false;
 
-        const next = await runtime.runPromise(profiles.self(TEST_SESSION, 1));
-        expect(next.status).toBe("completed");
-        expect(next.runtime).toBe("bun");
-        expect(next.service).toBe(DAEMON_SERVICE);
+          return fake.inspector;
+        },
       },
-      { developerMode: developerMode({ stored: true }) }
-    ),
-  30_000
-);
+    }
+  );
+}, 60_000);
 
 test(
   "SR-3: oversized self-profile payload discards the recording from real Profiles storage and leaves nothing retained",
@@ -631,97 +585,97 @@ test(
         expect(error.code).toBe("E-PROFILE-INVALID");
         expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
 
-        const buckets = await readdir(join(root, "profiles"));
-
-        for (const bucket of buckets) {
-          expect(await readdir(join(root, "profiles", bucket))).toEqual([]);
-        }
+        await assertNoArtifacts(root);
       },
-      { developerMode: developerMode({ stored: true }), self: { maxBytes: 16 } }
+      {
+        developerMode: developerMode({ stored: true }),
+        self: { createSession: () => fakeInspector().inspector, secondMs: 0, maxBytes: 16 },
+      }
     ),
-  30_000
+  60_000
 );
 
 test("V-119/V-121: a hung Profiler.stop against real Profiles disconnects, discards and releases both slots", () => {
-  let disconnects = 0;
-  let first = true;
-
-  function hungPost(
-    method: "Profiler.enable" | "Profiler.start" | "Profiler.disable",
-    callback: (error: Error | null) => void
-  ): void;
-  function hungPost(
-    method: "Profiler.stop",
-    callback: (error: Error | null, params: Profiler.StopReturnType) => void
-  ): void;
-  function hungPost(
-    method: "Profiler.enable" | "Profiler.start" | "Profiler.disable" | "Profiler.stop",
-    callback:
-      | ((error: Error | null) => void)
-      | ((error: Error | null, params: Profiler.StopReturnType) => void)
-  ): void {
-    if (method === "Profiler.stop") return;
-    queueMicrotask(() => {
-      // SAFETY: Non-stop profiler methods accept only `null` in their callback.
-      (callback as (error: Error | null) => void)(null);
-    });
-  }
-
-  const hungStop: InspectorSession = {
-    connect() {},
-    disconnect() {
-      disconnects += 1;
-    },
-    post: hungPost,
-  };
+  const hung = fakeInspector(true);
+  const healthy = fakeInspector();
+  const capture = captureGate();
+  const inspectors = [hung.inspector, healthy.inspector];
 
   return withProfiles(
-    async ({ runtime }) => {
+    async ({ root, runtime }) => {
       const profiles = await runtime.runPromise(Profiles);
 
-      const error = await runtime.runPromise(profiles.self(TEST_SESSION, 1).pipe(Effect.flip));
+      const error = await runtime.runPromise(
+        Effect.gen(function* () {
+          const pending = yield* Effect.forkChild(
+            capture.hold(profiles.self(TEST_SESSION, CAPTURE_SECONDS)).pipe(Effect.flip)
+          );
+
+          yield* waitForGate(capture, "the Inspector before its hung stop");
+          capture.release();
+
+          return yield* Fiber.join(pending);
+        })
+      );
+
       expect(error.code).toBe("E-PROFILE-UNAVAILABLE");
       expect(error.fix).toContain("The Daemon's profiler didn't answer");
       expect(error.fix).toContain("restart the Daemon");
-      expect(disconnects).toBe(1);
+      expect(hung.calls).toEqual([
+        "Profiler.enable",
+        "Profiler.start",
+        "Profiler.stop",
+        "disconnect",
+      ]);
       expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
+      await assertNoArtifacts(root);
 
-      // Both the single-flight slot and the recording slot are free for the next real capture.
-      const next = await runtime.runPromise(profiles.self(TEST_SESSION, 1));
+      const next = await runtime.runPromise(
+        capture.hold(profiles.self(TEST_SESSION, CAPTURE_SECONDS))
+      );
+
       expect(next.status).toBe("completed");
+      expect((await runtime.runPromise(profiles.list(TEST_SESSION))).map((p) => p.id)).toEqual([
+        next.id,
+      ]);
+      expect(healthy.calls.at(-1)).toBe("disconnect");
     },
     {
       developerMode: developerMode({ stored: true }),
       self: {
         createSession: () => {
-          if (first) {
-            first = false;
+          const inspector = inspectors.shift();
 
-            return hungStop;
-          }
+          if (inspector === undefined) throw new Error("Unexpected Inspector request");
 
-          return new Session();
+          return inspector;
         },
-        inspectorTimeoutMs: 50,
-        secondMs: 10,
+        inspectorTimeoutMs: 100,
       },
     }
   );
-}, 30_000);
+}, 60_000);
 
-const pauseGate = () => {
-  let markStarted!: () => void;
-  let release!: () => void;
+const whilePaused = async <A>(
+  gate: ReturnType<typeof pauseGate>,
+  name: string,
+  pending: Promise<A>,
+  change: () => void | Promise<void>
+) => {
+  const settled = pending.then(
+    () => undefined,
+    () => undefined
+  );
 
-  const started = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
+  try {
+    await Effect.runPromise(waitForGate(gate, name));
+    await change();
+  } finally {
+    gate.release();
+    await settled;
+  }
 
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  return { started, released, markStarted, release };
+  return pending;
 };
 
 test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real MCP profile { id }, Profiles.get and Profiles.list", () => {
@@ -754,11 +708,9 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
       const ctx = await runtime.runPromise(sessions.session(TEST_SESSION));
       await setDeveloperMode(developerMode({ stored: true, polarisWorkspaceId: ctx.workspaceId }));
 
-      const selfProf = await runtime.runPromise(profiles.self(TEST_SESSION, 1));
+      const selfProf = await runtime.runPromise(seedProfile(profiles, TEST_SESSION, true));
 
-      const ordinary = await runtime.runPromise(
-        profiles.capture(TEST_SESSION, ["bun", "-e", cpuWork])
-      );
+      const ordinary = await runtime.runPromise(seedProfile(profiles, TEST_SESSION));
 
       let overlapGate: ReturnType<typeof pauseGate> | null = null;
       let held: HeldRefusal | null = null;
@@ -789,10 +741,11 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
       const offGate = pauseGate();
       overlapGate = offGate;
       const pendingOff = tool.call({ id: selfProf.id });
-      await offGate.started;
-      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
-      offGate.release();
-      const offResult = await pendingOff;
+
+      const disableMode = () =>
+        setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
+
+      const offResult = await whilePaused(offGate, "MCP overlap read", pendingOff, disableMode);
 
       expect(offResult.isError).toBe(true);
       expect(offResult.structuredContent?.code).toBe("E-DEVELOPER-MODE");
@@ -804,13 +757,18 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
       const heldGate = pauseGate();
       overlapGate = heldGate;
       const pendingHeld = tool.call({ id: selfProf.id });
-      await heldGate.started;
-      held = {
-        message: "Paired Sweeps are running on Polaris's own traces.",
-        fix: "Wait for the paired Sweep to finish, then retry.",
-      };
-      heldGate.release();
-      const heldResult = await pendingHeld;
+
+      const heldResult = await whilePaused(
+        heldGate,
+        "MCP overlap read before hold",
+        pendingHeld,
+        () => {
+          held = {
+            message: "Paired Sweeps are running on Polaris's own traces.",
+            fix: "Wait for the paired Sweep to finish, then retry.",
+          };
+        }
+      );
 
       expect(heldResult.isError).toBe(true);
       expect(heldResult.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
@@ -826,10 +784,7 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
         profiles.get(TEST_SESSION, selfProf.id).pipe(Effect.flip)
       );
 
-      await getGate.started;
-      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
-      getGate.release();
-      const getError = await pendingGet;
+      const getError = await whilePaused(getGate, "Profiles.get worker", pendingGet, disableMode);
 
       expect(getError.code).toBe("E-PROFILE-UNAVAILABLE");
       expect(getError.fix).toContain("Developer Mode");
@@ -839,17 +794,13 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
       workerPause = { operation: "list", gate: pauseGate() };
       const listGate = workerPause.gate;
       const pendingList = runtime.runPromise(profiles.list(TEST_SESSION));
-      await listGate.started;
-      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
-      listGate.release();
-      const listed = await pendingList;
+      const listed = await whilePaused(listGate, "Profiles.list worker", pendingList, disableMode);
 
       expect(listed.map((p) => p.id)).toEqual([ordinary.id]);
     },
     {
       developerMode: developerMode({ stored: true }),
       worker: gatedWorker,
-      self: { secondMs: 50 },
     }
   );
-}, 30_000);
+}, 60_000);

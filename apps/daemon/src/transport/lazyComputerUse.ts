@@ -10,7 +10,7 @@ import type { PreviewTargets } from "../computerUse/preview/targets.ts";
 import { DesktopMcp, type RequestComputerUse } from "../harness/desktop/service.ts";
 import type { BlobChannel } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 type Live = typeof import("./computerUseLive.ts");
 
@@ -55,23 +55,23 @@ export const lazyComputerUse = Layer.fromBuild((memoMap, scope) =>
     const store = yield* EventStore;
     const bound: Bound = { ask: null, request: null, loaded: null };
 
-    const targets = yield* cacheDaemonBuild(
+    const targets = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { PreviewTargets } = yield* Effect.promise(
           () => import("../computerUse/preview/targets.ts")
         );
 
-        const built = yield* Layer.buildWithMemoMap(PreviewTargets.layerDaemon, memoMap, scope);
+        const built = yield* Layer.buildWithMemoMap(PreviewTargets.layerDaemon, memoMap, attempt);
 
         return Context.get(built, PreviewTargets);
       })
     );
 
-    const services = yield* cacheDaemonBuild(
+    const services = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const live = yield* Effect.promise(() => import("./computerUseLive.ts"));
 
-        const context = yield* Layer.buildWithMemoMap(live.computerUseLive, memoMap, scope).pipe(
+        const context = yield* Layer.buildWithMemoMap(live.computerUseLive, memoMap, attempt).pipe(
           Effect.provideService(EventStore, store),
           Effect.provideService(live.PreviewTargets, yield* targets),
           Effect.orDie
@@ -127,13 +127,15 @@ export const lazyComputerUseHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const loads = yield* ComputerUseLoads;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { live, context } = yield* loads.services;
 
-        return yield* Layer.buildWithMemoMap(live.ComputerUseHostRpcHandlers, memoMap, scope).pipe(
-          Effect.provide(context)
-        );
+        return yield* Layer.buildWithMemoMap(
+          live.ComputerUseHostRpcHandlers,
+          memoMap,
+          attempt
+        ).pipe(Effect.provide(context));
       })
     );
 
@@ -147,13 +149,13 @@ export const lazyPreviewHandlers = Layer.fromBuild((memoMap, scope) =>
     const context = yield* Effect.context<BlobChannel | EventStore>();
     const loads = yield* ComputerUseLoads;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { PreviewRpcsLive, PreviewTargets } = yield* Effect.promise(
           () => import("../computerUse/preview/index.ts")
         );
 
-        return yield* Layer.buildWithMemoMap(PreviewRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(PreviewRpcsLive, memoMap, attempt).pipe(
           Effect.provide(Context.add(context, PreviewTargets, yield* loads.targets))
         );
       })

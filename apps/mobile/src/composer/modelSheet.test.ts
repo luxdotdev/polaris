@@ -9,7 +9,6 @@ import {
   effortFor,
   forkCommand,
   ModelChange,
-  modelChange,
   ModelSection,
   modelSectionOf,
   modelLabel,
@@ -27,22 +26,6 @@ const model = (fields: Partial<Model> = {}) =>
     isDefault: true,
     ...fields,
   });
-
-const both: ReadonlyArray<Capability> = ["session.set-model", "session.fork"];
-
-describe("picking a model in a session", () => {
-  test.each<[string, boolean, ReadonlyArray<Capability>, boolean, boolean, ModelChange["_tag"]]>([
-    ["switches between turns", true, both, false, true, "Set"],
-    ["waits for the turn in flight", true, both, true, true, "Blocked"],
-    ["forks where the harness can't switch", false, both, false, true, "Fork"],
-    ["can't fork before a turn has ended", false, both, false, false, "Blocked"],
-    ["forks on a Host without set-model", true, ["session.fork"], false, true, "Fork"],
-  ])("%s", (_, switchesModel, capabilities, turnInFlight, hasFinishedTurn, tag) => {
-    expect(modelChange({ switchesModel, capabilities, turnInFlight, hasFinishedTurn })._tag).toBe(
-      tag
-    );
-  });
-});
 
 describe("effort", () => {
   test("a pick the model doesn't take falls back to its default, else medium", () => {

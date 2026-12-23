@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApprovalRequest, RequestId } from "@polaris/protocol";
 import { Effect, Fiber, Latch } from "effect";
+import { newTurn } from "../constellation/delivery/turns.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { CID } from "./constellation.testing.ts";
 import { recoveryCandidates, recoverSession } from "./recovery.constellation.ts";
@@ -48,48 +49,86 @@ test("an owner replaced while recovery waits to commit leaves the Turn and Attem
   );
 });
 
+const TURN_AT = "2027-01-01T00:00:01.000Z";
+
+const APPROVAL_AT = "2027-01-01T00:00:02.000Z";
+
+const END_AT = "2027-01-01T00:00:03.000Z";
+
+const begin = Effect.gen(function* () {
+  yield* setup();
+  const store = yield* EventStore;
+  const model = yield* store.model;
+  const attempt = model.constellations.get(CID)!.graph.attempts[0]!;
+  expect(attempt.startedAt < TURN_AT).toBe(true);
+  const turn = newTurn(model.sessions.get(WORKER)!.session, "Work", TURN_AT, "worker-turn");
+  yield* signal(WORKER, { type: "turn.send", turn });
+  yield* signal(WORKER, { type: "harness.opened" });
+  expect((yield* store.model).sessions.get(WORKER)?.turns.at(-1)).toMatchObject({
+    id: turn.id,
+    status: "working",
+  });
+
+  return { store, turn, attempt };
+});
+
 test("approval eligibility is recorded before daemon recovery withdraws approvals; user interruption is not proof", async () => {
-  const w = world();
-  await w.run(
+  await world().run(
     Effect.gen(function* () {
-      yield* setup();
-      yield* send(WORKER);
-      const store = yield* EventStore;
-      const turn = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!;
-      yield* signal(WORKER, { type: "harness.opened" });
-      yield* signal(WORKER, {
-        type: "harness.approvalRequested",
-        request: new ApprovalRequest({
-          id: RequestId.make("approval"),
-          sessionId: WORKER,
-          turnId: turn.id,
-          kind: "file-change",
-          title: "Edit",
-          detail: null,
-          options: [],
-          openedAt: new Date().toISOString(),
-        }),
+      const { store, turn, attempt } = yield* begin;
+
+      const approval = new ApprovalRequest({
+        id: RequestId.make("approval"),
+        sessionId: WORKER,
+        turnId: turn.id,
+        kind: "file-change",
+        title: "Edit",
+        detail: null,
+        options: [],
+        openedAt: APPROVAL_AT,
       });
-      // The recovery adapter uses only the EventStore; the production runtime supplies the rest.
-      const runtime = { store };
-      yield* recoverSession(runtime, WORKER, "upgrade", new Date().toISOString());
+
+      yield* signal(WORKER, { type: "harness.approvalRequested", request: approval });
+      expect((yield* store.model).sessions.get(WORKER)?.pending.get(approval.id)?.turnId).toBe(
+        turn.id
+      );
+
+      yield* recoverSession({ store }, WORKER, "upgrade", END_AT);
       const model = yield* store.model;
       expect(model.sessions.get(WORKER)!.pending.size).toBe(0);
-      expect(model.constellations.get(CID)!.interruptions.values().next().value?.eligible).toBe(
-        false
-      );
+      expect(model.sessions.get(WORKER)?.turns.at(-1)).toMatchObject({
+        id: turn.id,
+        status: "interrupted",
+        endedAt: END_AT,
+      });
+      expect([...model.constellations.get(CID)!.interruptions.values()]).toMatchObject([
+        { attemptId: attempt.id, turnId: turn.id, eligible: false, at: END_AT },
+      ]);
       expect(recoveryCandidates(model)).toEqual([]);
-      yield* signal(WORKER, { type: "turn.continue" });
-      yield* signal(WORKER, { type: "harness.opened" });
+    })
+  );
+
+  await world().run(
+    Effect.gen(function* () {
+      const { store, turn } = yield* begin;
+      yield* signal(WORKER, { type: "turn.interrupt", force: false, at: APPROVAL_AT });
       yield* signal(WORKER, {
         type: "harness.turnEnded",
         turnId: turn.id,
         status: "interrupted",
         error: null,
         checkpoint: null,
-        at: new Date(Date.now() + 1).toISOString(),
+        at: END_AT,
       });
-      expect(recoveryCandidates(yield* store.model)).toEqual([]);
+      const model = yield* store.model;
+      expect(model.sessions.get(WORKER)?.turns.at(-1)).toMatchObject({
+        id: turn.id,
+        status: "interrupted",
+        endedAt: END_AT,
+        interruptRequestedAt: APPROVAL_AT,
+      });
+      expect(model.constellations.get(CID)!.interruptions.size).toBe(0);
+      expect(recoveryCandidates(model)).toEqual([]);
     })
   );
 });

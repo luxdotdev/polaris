@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { CommandId } from "@polaris/protocol";
 import { CommandRejected, type HostView, HostUnreachable, type PolarisClient } from "@polaris/sdk";
+import { drained } from "../drain.testing.ts";
 import { fakeGlasses } from "../glasses/fake.testing.ts";
 import { entry, host, session } from "../model/fixtures.testing.ts";
 import { startApp } from "./controller.ts";
@@ -44,8 +45,6 @@ const client = (views: ReadonlyArray<HostView>, close: () => Promise<void>): Pol
 
 const views = [host("h", [entry(session("s", "idle"))])];
 
-const tick = () => Bun.sleep(10);
-
 test("a reconnect waiting for close cannot install a second client after a newer reconnect", async () => {
   const closing = Promise.withResolvers<void>();
   const glasses = fakeGlasses();
@@ -86,7 +85,7 @@ test("closing while connect is pending disposes it, and later reconnects cannot 
   });
 
   const pairing = app.pair(["first"]);
-  await tick();
+  await drained();
   await app.close();
   pending.resolve(
     client(views, async () => {
@@ -112,16 +111,16 @@ test.each(["double-click", "exited", "reconnect"] as const)(
     });
 
     await app.pair(["paired"]);
-    await tick();
+    await app.settled();
     glasses.send({ kind: "click", index: 0 });
     await app.settled();
     glasses.send({ kind: "long-press" });
-    await tick();
+    await drained();
     expect(glasses.microphoneOn()).toBe(true);
 
     if (action === "reconnect") await app.reconnect();
     else glasses.send({ kind: action });
-    await tick();
+    await drained();
     expect(glasses.microphoneOn()).toBe(false);
 
     if (action === "reconnect")
@@ -133,10 +132,19 @@ test.each(["double-click", "exited", "reconnect"] as const)(
 test("a tap cannot send a finished transcript until Send is actually on the glasses", async () => {
   const glasses = fakeGlasses();
   const sent: Array<string> = [];
+  /** While set, the display takes a page only once this resolves. */
+  let held: Promise<void> = Promise.resolve();
 
   const app = startApp({
-    glasses,
-    renderDelayMs: 50,
+    glasses: {
+      ...glasses,
+      rebuild: async (page) => {
+        await held;
+
+        return glasses.rebuild(page);
+      },
+    },
+    renderDelayMs: 0,
     connect: async () => ({
       ...client(views, async () => {}),
       transcribe: async function* () {
@@ -152,17 +160,22 @@ test("a tap cannot send a finished transcript until Send is actually on the glas
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
+
+  const drawing = Promise.withResolvers<void>();
+
+  held = drawing.promise;
   glasses.send({ kind: "long-press" });
-  await tick();
+  await drained();
   expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
   expect(glasses.rows()).toEqual([]);
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(sent).toEqual([]);
+  drawing.resolve();
   await app.settled();
   expect(glasses.rows()).toEqual(["Send", "Retry", "Cancel"]);
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(sent).toEqual(["run the tests"]);
   await app.close();
 });
@@ -195,17 +208,17 @@ test("a reconnect on the review screen keeps the transcript, and Send uses the n
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
   glasses.send({ kind: "long-press" });
-  await tick();
+  await drained();
   expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
   await app.reconnect();
-  await tick();
+  await drained();
   expect(app.state().screen).toMatchObject({
     kind: "voice",
     voice: { phase: "review", finalText: "run the tests" },
   });
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(sent).toEqual(["2:run the tests"]);
   await app.close();
 });
@@ -238,12 +251,12 @@ test("Send while a reconnect has no client keeps the transcript, and Send after 
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
   glasses.send({ kind: "long-press" });
-  await tick();
+  await drained();
   await app.settled();
   const reconnecting = app.reconnect();
   glasses.send({ kind: "click", index: 0 });
   await reconnecting;
-  await tick();
+  await drained();
   expect(sent).toEqual([]);
   expect(app.state()).toMatchObject({
     screen: { kind: "voice", voice: { phase: "review", finalText: "run the tests" } },
@@ -251,7 +264,7 @@ test("Send while a reconnect has no client keeps the transcript, and Send after 
   });
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(sent).toEqual(["2:run the tests"]);
   await app.close();
 });
@@ -281,10 +294,10 @@ test("a failed Send returns to its review with the reason, so it can be sent aga
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
   glasses.send({ kind: "long-press" });
-  await tick();
+  await drained();
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(app.state().screen).toMatchObject({
     kind: "voice",
     voice: { phase: "review", finalText: "run the tests" },
@@ -293,7 +306,7 @@ test("a failed Send returns to its review with the reason, so it can be sent aga
   fail = false;
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(sent).toEqual(["run the tests"]);
   expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
   await app.close();
@@ -323,7 +336,7 @@ const reviewTranscript = async (
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
   glasses.send({ kind: "long-press" });
-  await tick();
+  await drained();
   await app.settled();
 };
 
@@ -350,12 +363,12 @@ test("a Send whose reply is lost after the Host commits it is resent with its id
 
   await reviewTranscript(app, glasses);
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
   loseReply = false;
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(hostSide.turns).toEqual(["run the tests"]);
   expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
   await app.close();
@@ -388,12 +401,12 @@ test("a Send the Host refused is resent as a new command, so the refusal isn't r
 
   await reviewTranscript(app, glasses);
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(app.state().notice).toBe("The session is busy");
   refuse = false;
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
-  await tick();
+  await drained();
   expect(ids).toHaveLength(2);
   expect(ids[1]).not.toBe(ids[0]);
   await app.close();
@@ -424,37 +437,56 @@ const deferredSends = (said: ReadonlyArray<string> = ["run the tests"]) => {
     }),
   });
 
+  /** The Send at `index`; a tap the glasses dropped sent nothing. */
+  const sent = (index: number) => {
+    const send = replies[index];
+
+    if (send === undefined) throw new Error(`Send ${index} never reached the Host`);
+
+    return send;
+  };
+
+  /** Lets the reply reach the state, then waits for the glasses, which drop a tap before that. */
+  const answered = async () => {
+    await drained();
+    await app.settled();
+  };
+
   /** The Host commits the Send and answers it. */
   const ok = async (index: number) => {
-    replies[index]?.apply();
-    replies[index]?.reply.resolve();
-    await tick();
+    const { apply, reply } = sent(index);
+
+    apply();
+    reply.resolve();
+    await answered();
   };
 
   /** The Host commits the Send and its reply is lost. */
   const lose = async (index: number) => {
-    replies[index]?.apply();
-    replies[index]?.reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
-    await tick();
+    const { apply, reply } = sent(index);
+
+    apply();
+    reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
+    await answered();
   };
 
   /** The Host refuses the Send without applying it. */
   const refuse = async (index: number) => {
-    replies[index]?.reply.reject(
+    sent(index).reply.reject(
       new CommandRejected({ commandId: CommandId.make("any"), reason: "The session is busy" })
     );
-    await tick();
+    await answered();
   };
 
   const record = async () => {
     glasses.send({ kind: "long-press" });
-    await tick();
+    await drained();
     await app.settled();
   };
 
   const send = async () => {
     glasses.send({ kind: "click", index: 0 });
-    await tick();
+    await drained();
     await app.settled();
   };
 

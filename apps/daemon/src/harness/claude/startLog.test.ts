@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { Effect, Exit, Logger, References, Scope } from "effect";
 import type { QueryFn } from "./ClaudeDriver.ts";
@@ -6,15 +6,6 @@ import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init } from "./fakeClaude.ts";
 import { claudeStartLog, SLOW_SDK_REQUEST_MS } from "./startLog.ts";
 import { SHADOWED_WARNING, withoutShadowedWarning } from "./sdkWarnings.ts";
-
-const warnings: Array<Error> = [];
-
-const onWarning = (warning: Error) => void warnings.push(warning);
-
-afterEach(() => {
-  process.off("warning", onWarning);
-  warnings.length = 0;
-});
 
 /** Opens a Claude session over `query`, collecting every log line at every level. */
 const open = async (query: QueryFn, fake: FakeClaude) => {
@@ -59,11 +50,14 @@ describe("starting Claude Code", () => {
     const fake = new FakeClaude();
     const t = await open(fake.query, fake);
 
-    const lines = t.logs.filter((line) => line.includes("session session-1:"));
-    expect(lines.some((l) => l.includes("starting Claude Code at /opt/bin/claude"))).toBe(true);
-    expect(lines.some((l) => l.includes("Claude Code started; waiting"))).toBe(true);
-    expect(lines.some((l) => l.includes("Claude Code 2.1.0 ready"))).toBe(true);
-    await t.close();
+    try {
+      const lines = t.logs.filter((line) => line.includes("session session-1:"));
+      expect(lines.some((l) => l.includes("starting Claude Code at /opt/bin/claude"))).toBe(true);
+      expect(lines.some((l) => l.includes("Claude Code started; waiting"))).toBe(true);
+      expect(lines.some((l) => l.includes("Claude Code 2.1.0 ready"))).toBe(true);
+    } finally {
+      await t.close();
+    }
   });
 
   test("logs every in-process MCP request before init, and only slow ones after", () => {
@@ -94,25 +88,36 @@ describe("starting Claude Code", () => {
   });
 
   test("the shadowed canUseTool warning is one debug line, never a process warning", async () => {
-    process.on("warning", onWarning);
+    const forwarded: Array<unknown> = [];
+    const original = Object.getOwnPropertyDescriptor(process, "emitWarning");
     const fake = new FakeClaude();
 
-    const query: QueryFn = (input) => {
-      process.emitWarning("canUseTool will not be invoked for: Read, Glob", {
-        code: SHADOWED_WARNING,
-      });
-
-      return fake.query(input);
+    process.emitWarning = (warning: string | Error, ...rest: Array<unknown>) => {
+      forwarded.push([warning, ...rest]);
     };
 
-    const t = await open(query, fake);
-    await Bun.sleep(0);
+    let close: (() => Promise<void>) | null = null;
 
-    expect(warnings).toEqual([]);
-    const debug = t.logs.filter((line) => line.includes("canUseTool will not be invoked"));
-    expect(debug).toHaveLength(1);
-    expect(debug[0]).toContain("level=DEBUG");
-    await t.close();
+    try {
+      const query: QueryFn = (input) => {
+        process.emitWarning("canUseTool will not be invoked for: Read, Glob", {
+          code: SHADOWED_WARNING,
+        });
+
+        return fake.query(input);
+      };
+
+      const t = await open(query, fake);
+      close = t.close;
+
+      expect(forwarded).toEqual([]);
+      const debug = t.logs.filter((line) => line.includes("canUseTool will not be invoked"));
+      expect(debug).toHaveLength(1);
+      expect(debug[0]).toContain("level=DEBUG");
+    } finally {
+      if (original !== undefined) Object.defineProperty(process, "emitWarning", original);
+      await close?.();
+    }
   });
 
   test("other warnings still go through, and the original is put back", () => {

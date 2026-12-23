@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type HarnessKind, NotFound, SlashCommand } from "@polaris/protocol";
-import { Effect, Layer, Stream } from "effect";
+import { Deferred, Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { HarnessRegistry, ServiceError } from "../services.ts";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
@@ -189,7 +189,27 @@ describe("harness.commands", () => {
   });
 
   test("a stale answer is served while it is read again in the background, once", async () => {
-    const { driver, state } = counting();
+    const refreshStarted = Deferred.makeUnsafe<void>();
+    const releaseRefresh = Deferred.makeUnsafe<void>();
+    const refreshDone = Deferred.makeUnsafe<void>();
+    let calls = 0;
+
+    const driver: HarnessDriver = {
+      ...makeBenchDriver("codex"),
+      listCommands: () =>
+        Effect.gen(function* () {
+          const call = ++calls;
+
+          if (call === 2) {
+            yield* Deferred.succeed(refreshStarted, undefined);
+            yield* Deferred.await(releaseRefresh);
+            yield* Deferred.succeed(refreshDone, undefined);
+          }
+
+          return [command(`v${call}`)];
+        }),
+    };
+
     const list = handlerFor([driver]);
     const ask = list({ harness: "codex", cwd: "/a", refresh: false }).pipe(Effect.map(names));
 
@@ -198,9 +218,11 @@ describe("harness.commands", () => {
         const first = yield* ask;
         yield* TestClock.adjust(STALE_MS + 1);
         const stale = yield* ask;
+        yield* Deferred.await(refreshStarted);
         const again = yield* ask;
+        yield* Deferred.succeed(releaseRefresh, undefined);
+        yield* Deferred.await(refreshDone);
         yield* Effect.yieldNow;
-        yield* Effect.promise(() => Bun.sleep(10));
         const fresh = yield* ask;
 
         return [first, stale, again, fresh];
@@ -208,6 +230,6 @@ describe("harness.commands", () => {
     );
 
     expect(seen).toEqual([["v1"], ["v1"], ["v1"], ["v2"]]);
-    expect(state.calls).toBe(2);
+    expect(calls).toBe(2);
   });
 });

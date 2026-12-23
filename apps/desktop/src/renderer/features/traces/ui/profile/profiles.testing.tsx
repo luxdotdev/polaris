@@ -7,13 +7,15 @@ import "../../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../../app/slots.tsx";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { createStore } from "zustand/vanilla";
 import type { HostView, IpcError } from "../../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../../routes/commands.ts";
 import { createNavigation } from "../../../../routes/navigation.ts";
 import { AppProvider } from "../../../../shell/hooks.ts";
 import type { AppState } from "../../../../store/store.ts";
+import { editorRoute } from "../../../../routes/editor.ts";
+import { updateDraft } from "../../../session/state.ts";
 import { DataLayer } from "../../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
 import type { TracesApi } from "../../data/api.ts";
@@ -39,6 +41,7 @@ import { SpanPanel } from "../SpanPanel.tsx";
 import { TraceBar } from "../TraceBar.tsx";
 import { TraceMain } from "../TraceMain.tsx";
 import { workbenchOf, WorkbenchView } from "../workbench.ts";
+import { resetAttaches } from "../profiles/attach.ts";
 import { useProfilePlace } from "./placement.ts";
 import { ProfilePanel } from "./ProfilePanel.tsx";
 
@@ -197,6 +200,10 @@ export const resetProfilesTest = () => {
     setProfileMaximized(AT, false);
     setProfileFocused(AT, false);
     setMainView(AT, "waterfall");
+    resetAttaches();
+    updateDraft(AT.hostKey, AT.sessionId, () => "");
+    editorRoute.setState({ request: null });
+    dismissToast();
   });
 };
 

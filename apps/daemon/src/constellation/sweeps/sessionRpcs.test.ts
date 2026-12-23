@@ -5,12 +5,13 @@ import {
   AgentSession,
   DomainEvent,
   type HostStreamItem,
+  NotFound,
   Sequence,
   SessionId,
   TurnId,
   UsageReport,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Predicate, Schema, type Scope, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Predicate, Schema, type Scope, Stream } from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcMessage } from "effect/rpc";
 import { session } from "../delivery/testing.ts";
@@ -184,17 +185,27 @@ test("a pair's live Host feed passes its own session's events and drops the sibl
     Effect.gen(function* () {
       const engine = yield* Engine;
       const store = yield* EventStore;
+      const synchronized = yield* Deferred.make<void>();
 
       const live = yield* hostFeed(engine, READERS.pair, store.model, null).pipe(
-        Stream.filter((item) => Predicate.isTagged(item, "Event")),
+        Stream.tap((item) =>
+          Predicate.isTagged(item, "Synchronized")
+            ? Deferred.succeed(synchronized, undefined)
+            : Effect.void
+        ),
         Stream.takeUntil(
-          (item) => Predicate.isTagged(item, "Event") && sessionOf(item.envelope.event) === ONE
+          (item) =>
+            Predicate.isTagged(item, "Event") &&
+            Predicate.isTagged(item.envelope.event, "SessionRenamed") &&
+            item.envelope.event.sessionId === ONE &&
+            item.envelope.event.title === "Mine"
         ),
         Stream.runCollect,
         Effect.forkScoped
       );
 
-      yield* Effect.sleep("20 millis");
+      yield* Deferred.await(synchronized);
+
       yield* store.commit({
         commandId: null,
         decide: () =>
@@ -320,13 +331,17 @@ describe("usage.query while SR's pairs sweep", () => {
 
 describe("a Round that starts after the subscription", () => {
   const renamed = (sessionId: SessionId) =>
-    DomainEvent.cases.SessionRenamed.make({ sessionId, title: "SECRET finding" });
+    DomainEvent.cases.SessionRenamed.make({
+      sessionId,
+      title: `After the Round started: ${sessionId}`,
+    });
 
   test("cuts the pair's live feed of its sibling's session with NotFound", async () => {
     const answer = await run(
       Effect.gen(function* () {
         const engine = yield* Engine;
         const store = yield* EventStore;
+        const synchronized = yield* Deferred.make<void>();
 
         const feed = yield* sessionFeed(
           engine,
@@ -334,15 +349,28 @@ describe("a Round that starts after the subscription", () => {
           { sessionId: TWO, afterSequence: null, turnLimit: null },
           store.model
         ).pipe(
-          Stream.runCollect,
-          Effect.match({
-            onFailure: (error) => error._tag,
-            onSuccess: (items) => `ended after ${items.length}`,
-          }),
+          Stream.tap((item) =>
+            Predicate.isTagged(item, "Synchronized")
+              ? Deferred.succeed(synchronized, undefined)
+              : Effect.void
+          ),
+          Stream.takeUntil(
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "SessionRenamed")
+          ),
+          Stream.runDrain,
+          Effect.match({ onFailure: (error) => error, onSuccess: () => null }),
           Effect.forkScoped
         );
 
-        yield* Effect.sleep("20 millis");
+        yield* Effect.raceFirst(
+          Deferred.await(synchronized),
+          Fiber.join(feed).pipe(
+            Effect.andThen(Effect.die("Session feed ended before Synchronized"))
+          )
+        );
+
         yield* commit(sweepingEvents());
         yield* commit([renamed(TWO)]);
 
@@ -351,33 +379,40 @@ describe("a Round that starts after the subscription", () => {
       commit(sessionsCreated)
     );
 
-    expect(answer).toBe("NotFound");
+    expect(answer).toEqual(new NotFound({ id: TWO, what: "session" }));
   });
 
   test("leaves the sibling out of the pair's Host feed from then on: no live event, no row on resubscribe", async () => {
-    const { live, resubscribed } = await run(
+    const { before, live, resubscribed } = await run(
       Effect.gen(function* () {
         const engine = yield* Engine;
         const store = yield* EventStore;
+        const synchronized = yield* Deferred.make<void>();
 
         const feed = yield* hostFeed(engine, READERS.pair, store.model, null).pipe(
-          Stream.filter((item) => Predicate.isTagged(item, "Event")),
+          Stream.tap((item) =>
+            Predicate.isTagged(item, "Synchronized")
+              ? Deferred.succeed(synchronized, undefined)
+              : Effect.void
+          ),
           Stream.takeUntil(
             (item) =>
               Predicate.isTagged(item, "Event") &&
               Predicate.isTagged(item.envelope.event, "SessionRenamed") &&
-              sessionOf(item.envelope.event) === ONE
+              item.envelope.event.title === renamed(ONE).title
           ),
           Stream.runCollect,
           Effect.forkScoped
         );
 
-        yield* Effect.sleep("20 millis");
+        yield* Deferred.await(synchronized);
+
         yield* commit(sweepingEvents());
         yield* commit([renamed(TWO), renamed(ONE)]);
         const items = yield* Fiber.join(feed);
 
         return {
+          before: snapshotSessions(items),
           live: items.flatMap((item) =>
             Predicate.isTagged(item, "Event") &&
             Predicate.isTagged(item.envelope.event, "SessionRenamed")
@@ -390,6 +425,7 @@ describe("a Round that starts after the subscription", () => {
       commit(sessionsCreated)
     );
 
+    expect(before).toContain(TWO);
     expect(live).toEqual([ONE]);
     expect(resubscribed).toEqual([ONE]);
   });

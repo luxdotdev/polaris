@@ -99,7 +99,8 @@ export const attentionLedger = () => {
  */
 export const startAttention = Effect.fn("Constellation.startAttention")(function* (
   store: EventStore["Service"],
-  notifications: Notifier
+  notifications: Notifier,
+  observed?: (sequence: number) => Effect.Effect<void>
 ) {
   const ledger = attentionLedger();
 
@@ -117,7 +118,8 @@ export const startAttention = Effect.fn("Constellation.startAttention")(function
   const follow = (feed: Stream.Stream<LiveItem>) =>
     feed.pipe(
       Stream.runForEach((i) => {
-        const graph = Predicate.isTagged(i, "Event") ? graphEvent(i.envelope.event) : null;
+        if (!Predicate.isTagged(i, "Event")) return Effect.void;
+        const graph = graphEvent(i.envelope.event);
 
         if (graph === null) return Effect.void;
 
@@ -125,7 +127,7 @@ export const startAttention = Effect.fn("Constellation.startAttention")(function
           const record = model.constellations.get(graph.constellationId);
 
           return record === undefined ? Effect.void : scan([record], true);
-        });
+        }).pipe(Effect.andThen(observed?.(i.envelope.sequence) ?? Effect.void));
       })
     );
 

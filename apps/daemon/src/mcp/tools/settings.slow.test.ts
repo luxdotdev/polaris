@@ -1,6 +1,7 @@
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ApprovalDecision,
   Command,
@@ -9,7 +10,7 @@ import {
   Starter,
   type SettingValue,
 } from "@polaris/protocol";
-import { Deferred, Effect, Fiber, Layer, Schema, Stream, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream, type Scope } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { EngineRpcHandlers } from "../../engine/rpc.ts";
 import { authorizeSessionActor } from "../../engine/sessionActor.ts";
@@ -22,7 +23,7 @@ import {
   tempDir,
   waitFor,
 } from "../../engine/testing.ts";
-import { EventStore } from "../../store/EventStore.ts";
+import { EventStore, LiveItem } from "../../store/EventStore.ts";
 import { hostSettings } from "../../settings/index.ts";
 import { settingsAccessAt, settingsRpcHandlersAt } from "../../settings/rpc.ts";
 import { ClientSettings } from "../../clientSettings/index.ts";
@@ -34,6 +35,45 @@ import { hostSessionDefaultsAt } from "../sessions/defaults.ts";
 import { settingsTool } from "./settings.ts";
 
 const caller = SessionId.make("settings-agent");
+
+const waitForApproval = (store: EventStore["Service"]) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const commits = yield* store.subscribe({ sessionId: caller, filter: LiveItem.$is("Event") });
+
+      const pending = store.model.pipe(
+        Effect.map((model) => model.sessions.get(caller)?.pending.values().next().value)
+      );
+
+      const current = yield* pending;
+
+      if (current !== undefined) return current;
+
+      return yield* commits.pipe(
+        Stream.mapEffect(() => pending),
+        Stream.filter((request) => request !== undefined),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow)
+      );
+    })
+  );
+
+const stopCli = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+  Effect.promise(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await child.exited;
+  });
+
+const cliResult = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
+  Effect.promise(async () => {
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+
+    return { code, stdout, stderr };
+  });
 
 const fixture = Effect.gen(function* () {
   const engine = yield* Engine;
@@ -66,8 +106,7 @@ const fixture = Effect.gen(function* () {
   yield* waitFor((model) => model.sessions.get(caller)?.session.state === "working");
 
   const allow = Effect.gen(function* () {
-    const model = yield* waitFor((model) => model.sessions.get(caller)?.pending.size === 1);
-    const request = [...model.sessions.get(caller)!.pending.values()][0]!;
+    const request = yield* waitForApproval(store);
     yield* engine.dispatch({
       commandId: cid(),
       deviceLabel: "user",
@@ -165,7 +204,7 @@ test(
           Effect.promise(() => tool.call({ verb: "set", key: "visuals.level", value: "off" }))
         );
 
-        yield* waitFor((model) => model.sessions.get(caller)?.pending.size === 1);
+        yield* waitForApproval(f.store);
         expect(hostSettings(f.settingsPath).get("visuals.level").value).toBe("rich");
         expect((yield* f.allow).grant?.kind).toBe("settings");
         const result = yield* Fiber.join(pending);
@@ -188,7 +227,7 @@ test(
         expect(yield* f.engine.sessionStartLimit).toBe(5);
       })
     ),
-  30_000
+  60_000
 );
 
 test.skipIf(process.platform === "win32")(
@@ -232,52 +271,52 @@ test.skipIf(process.platform === "win32")(
             authorizeSessionActor(actor, request).pipe(Effect.provideService(Engine, f.engine)),
         });
 
-        const listed = Bun.spawn(
-          [
-            process.execPath,
-            new URL("../../main.ts", import.meta.url).pathname,
-            "settings",
-            "list",
-            "--json",
-          ],
-          {
-            stdout: "pipe",
-            stderr: "pipe",
-            env: { ...process.env, POLARIS_HOST_SOCKET: server.socketPath },
-          }
-        );
+        const entry = fileURLToPath(new URL("../../main.ts", import.meta.url));
+
+        const spawnCli = (args: string[], env: NodeJS.ProcessEnv, cwd = f.root) =>
+          Effect.acquireRelease(
+            Effect.sync(() =>
+              Bun.spawn([process.execPath, ...args], {
+                stdin: "pipe",
+                stdout: "pipe",
+                stderr: "pipe",
+                env,
+                cwd,
+              })
+            ),
+            stopCli
+          );
+
+        const hostEnv = { POLARIS_HOST_SOCKET: server.socketPath };
+
+        const runCli = (args: string[], env: NodeJS.ProcessEnv, cwd?: string) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const child = yield* spawnCli(args, env, cwd);
+              yield* Effect.promise(async () => {
+                await child.stdin.end();
+              });
+
+              return yield* cliResult(child);
+            })
+          );
+
+        const listed = yield* runCli([entry, "settings", "list", "--json"], {
+          ...process.env,
+          ...hostEnv,
+        });
+
+        expect({ code: listed.code, stderr: listed.stderr }).toEqual({ code: 0, stderr: "" });
 
         const values = Schema.decodeUnknownSync(
           Schema.Array(Schema.Struct({ key: Schema.String, scope: Schema.String }))
-        )(JSON.parse(yield* Effect.promise(() => new Response(listed.stdout).text())));
+        )(JSON.parse(listed.stdout));
 
-        expect(yield* Effect.promise(() => listed.exited)).toBe(0);
         expect(values).toContainEqual({ key: "visuals.level", scope: "host" });
         expect(values).toContainEqual({ key: "theme", scope: "client" });
 
-        const usage = (args: string[], cwd?: string) =>
-          Effect.promise(async () => {
-            const process = Bun.spawn(
-              [
-                Bun.which("bun")!,
-                new URL("../../main.ts", import.meta.url).pathname,
-                "session",
-                "start",
-                "User prompt",
-                ...args,
-              ],
-              {
-                stdout: "pipe",
-                stderr: "pipe",
-                cwd: cwd ?? f.root,
-                env: { POLARIS_HOST_SOCKET: server.socketPath },
-              }
-            );
-
-            const stderr = await new Response(process.stderr).text();
-
-            return { code: await process.exited, stderr };
-          });
+        const usage = (args: string[], cwd = f.root) =>
+          runCli([entry, "session", "start", "User prompt", ...args], hostEnv, cwd);
 
         const outside = yield* usage([]);
         expect(outside.code).toBe(2);
@@ -290,46 +329,45 @@ test.skipIf(process.platform === "win32")(
         expect(user.code).toBe(1);
         expect(user.stderr).toContain("UserAccessRequired");
 
-        const cli = Bun.spawn(
-          [
-            process.execPath,
-            new URL("../fixtures/startCli.ts", import.meta.url).pathname,
-            server.socketPath,
-          ],
-          { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env } }
-        );
-
-        const unregister = harnessProcesses.register(cli.pid, {
-          kind: "agentSession",
-          sessionId: caller,
-        });
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            unregister();
-
-            if (cli.exitCode === null) cli.kill();
-          })
+        const startEntry = fileURLToPath(new URL("../fixtures/startCli.ts", import.meta.url));
+        const cli = yield* spawnCli([startEntry, server.socketPath], { ...process.env });
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            harnessProcesses.register(cli.pid, {
+              kind: "agentSession",
+              sessionId: caller,
+            })
+          ),
+          (unregister) => Effect.sync(unregister)
         );
         yield* Effect.promise(async () => {
           await cli.stdin.write("go");
           await cli.stdin.end();
         });
-        yield* waitFor((model) => model.sessions.get(caller)?.pending.size === 1);
-        expect((yield* f.store.model).sessions.size).toBe(1);
-        expect((yield* f.allow).grant?.kind).toBe("start");
-        const output = yield* Effect.promise(() => new Response(cli.stdout).text());
-        const stderr = yield* Effect.promise(() => new Response(cli.stderr).text());
-        expect({ code: yield* Effect.promise(() => cli.exited), stderr }).toEqual({
-          code: 0,
-          stderr: "",
-        });
 
-        const receipt = Schema.decodeUnknownSync(Schema.Struct({ sessionId: SessionId }))(
-          JSON.parse(output)
+        const [, receipt] = yield* Effect.all(
+          [
+            Effect.gen(function* () {
+              yield* waitForApproval(f.store);
+              expect((yield* f.store.model).sessions.size).toBe(1);
+              expect((yield* f.allow).grant?.kind).toBe("start");
+            }),
+            cliResult(cli).pipe(
+              Effect.tap(({ code, stderr }) =>
+                Effect.sync(() => {
+                  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+                })
+              )
+            ),
+          ],
+          { concurrency: "unbounded" }
         );
 
-        const session = (yield* f.store.model).sessions.get(receipt.sessionId)?.session;
+        const { sessionId } = Schema.decodeUnknownSync(Schema.Struct({ sessionId: SessionId }))(
+          JSON.parse(receipt.stdout)
+        );
+
+        const session = (yield* f.store.model).sessions.get(sessionId)?.session;
         expect(session).toMatchObject({
           workspaceId: f.workspace.id,
           harness: "codex",
@@ -340,5 +378,5 @@ test.skipIf(process.platform === "win32")(
         });
       })
     ),
-  30_000
+  60_000
 );

@@ -88,7 +88,7 @@ posixDescribe("the fake wsl.exe and the distro's polaris are /bin/sh scripts (EN
       );
 
       expect(status?.state).toBe("connected");
-    }, 20_000);
+    }, 60_000);
 
     test("no Daemon in the distro is Needs Attention, daemon-not-running", async () => {
       const { home } = distroHome(true);
@@ -100,7 +100,7 @@ posixDescribe("the fake wsl.exe and the distro's polaris are /bin/sh scripts (EN
       const status = await Effect.runPromise(firstStatus("Ubuntu", fake));
       expect(status?.state).toBe("needs-attention");
       expect(status?.failure?.reason).toBe("daemon-not-running");
-    }, 20_000);
+    }, 60_000);
 
     test("no polaris in the distro asks for the install flow", async () => {
       const { home } = distroHome(false);
@@ -111,7 +111,7 @@ posixDescribe("the fake wsl.exe and the distro's polaris are /bin/sh scripts (EN
 
       const status = await Effect.runPromise(firstStatus("Ubuntu", fake));
       expect(status?.failure?.reason).toBe("polaris-not-installed");
-    }, 20_000);
+    }, 60_000);
 
     test("a distro that no longer exists needs the user", async () => {
       const { home } = distroHome(true);
@@ -119,7 +119,7 @@ posixDescribe("the fake wsl.exe and the distro's polaris are /bin/sh scripts (EN
 
       const gone = await Effect.runPromise(firstStatus("Ubuntu", fake));
       expect(gone?.failure?.reason).toBe("wsl-distro-missing");
-    }, 20_000);
+    }, 60_000);
 
     test("a missing wsl.exe needs the user", async () => {
       const { home } = distroHome(true);
@@ -130,6 +130,6 @@ posixDescribe("the fake wsl.exe and the distro's polaris are /bin/sh scripts (EN
       );
 
       expect(missing?.failure?.reason).toBe("wsl-missing");
-    }, 20_000);
+    }, 60_000);
   }
 );

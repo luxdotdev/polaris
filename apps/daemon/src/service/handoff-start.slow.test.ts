@@ -95,17 +95,22 @@ handoffTest(
       });
 
     try {
-      const deadline = Date.now() + 15_000;
-
       while (!(await connected())) {
-        if (daemon.exitCode !== null || Date.now() > deadline) throw new Error(logs);
+        if (daemon.exitCode !== null) throw new Error(logs);
         await sleep(50);
       }
 
-      await sleep(600);
-      expect(await connected()).toBe(true);
-      expect(daemon.exitCode).toBeNull();
       expect(logs).toContain("ignoring an invalid upgrade hand-off");
+
+      // Reported once startup is over: from here only a stop asked for here may end the Daemon.
+      while (!logs.includes("polaris Daemon listening on")) {
+        if (daemon.exitCode !== null) throw new Error(logs);
+        await sleep(50);
+      }
+
+      expect(await connected()).toBe(true);
+      daemon.kill("SIGTERM");
+      expect(await exited).toEqual([130, null]);
     } finally {
       daemon.kill("SIGTERM");
       const killed = setTimeout(() => daemon.kill("SIGKILL"), 3000);
@@ -115,7 +120,7 @@ handoffTest(
       removeTempDir(home);
     }
   },
-  25_000
+  60_000
 );
 
 for (const mode of [
@@ -147,6 +152,6 @@ for (const mode of [
         removeTempDir(home);
       }
     },
-    25_000
+    60_000
   );
 }

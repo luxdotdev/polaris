@@ -1,17 +1,28 @@
 import { expect, test } from "bun:test";
 import {
+  ApprovalRequest,
   CommandId,
   ConstellationQuestion,
   MessageTarget,
+  RequestId,
   SetConstellationStateAction,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Duration, Effect, Fiber, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import { AT, C, CID, LEAD, report } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { setup, world, WORKER, finish, send, signal, wait } from "./testing.ts";
+import {
+  awaitDelivery,
+  finishObserved,
+  send,
+  setup,
+  signal,
+  wait,
+  WORKER,
+  world,
+} from "./testing.ts";
 
 const commandId = () => CommandId.make(crypto.randomUUID());
 
@@ -32,10 +43,37 @@ const claim = C.WorkerClaim.make({
   claim: report(),
 });
 
-const readyTimer = Effect.fnUntraced(function* () {
-  const delivery = yield* ConstellationDelivery;
-  yield* wait(() => Effect.map(delivery.pendingTimers, (n) => n === 1));
-});
+const digestWorld = (canSteer = true) => {
+  const wakes = Effect.runSync(Queue.unbounded<number>());
+  const deliveryChecks = Effect.runSync(Queue.unbounded<void>());
+
+  const w = world(":memory:", {
+    canSteer,
+    onCanSteer: (id) =>
+      id === LEAD ? Queue.offer(deliveryChecks, undefined).pipe(Effect.asVoid) : Effect.void,
+    wrapClock: (clock) => ({
+      ...clock,
+      sleep: Effect.fnUntraced(function* (duration) {
+        const wake = clock.currentTimeMillisUnsafe() + Duration.toMillis(duration);
+
+        const sleeper = yield* clock
+          .sleep(duration)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        // Lease timestamps use the stored Turn time, outside this virtual test window.
+        if (wake <= 60_000) yield* Queue.offer(wakes, wake);
+        yield* Fiber.join(sleeper);
+      }),
+    }),
+  });
+
+  return {
+    ...w,
+    scheduled: (at: number) =>
+      Queue.take(wakes).pipe(Effect.tap((wake) => Effect.sync(() => expect(wake).toBe(at)))),
+    checkedLead: Queue.take(deliveryChecks),
+  };
+};
 
 const leadNote = (id: string) =>
   C.WorkerAsk.make({
@@ -45,7 +83,7 @@ const leadNote = (id: string) =>
   });
 
 test("an idle Lead's digest commits 2s after a burst's last item, IDs once with the matching Turn", async () => {
-  const w = world();
+  const w = digestWorld();
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -53,13 +91,19 @@ test("an idle Lead's digest commits 2s after a burst's last item, IDs once with 
       const graphs = yield* Constellations;
       const store = yield* EventStore;
       yield* delivery.start();
+      yield* awaitDelivery();
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), claim);
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(1500);
       expect(w.turns).toHaveLength(0);
       // A second item inside the burst restarts the debounce.
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), leadNote("n1"));
-      yield* delivery.flush();
+      yield* w.scheduled(3500);
+
+      const ids = (yield* store.model).constellations
+        .get(CID)!
+        .graph.pendingNotifications.map((item) => item.id);
+
       yield* TestClock.adjust(1999);
       expect(w.turns).toHaveLength(0);
       yield* TestClock.adjust(1);
@@ -67,7 +111,7 @@ test("an idle Lead's digest commits 2s after a burst's last item, IDs once with 
       const record = (yield* store.model).constellations.get(CID)!;
       expect(record.graph.pendingNotifications).toHaveLength(0);
       expect(record.digests).toHaveLength(1);
-      expect(record.digests[0]!.items).toHaveLength(2);
+      expect(record.digests[0]!.items.map((item) => item.id)).toEqual(ids);
       expect(w.turns[0]!.prompt).toMatch(/revision \d+\nA: review\.\nA asks lead/);
       yield* delivery.flush();
       expect(w.turns).toHaveLength(1);
@@ -78,13 +122,14 @@ test("an idle Lead's digest commits 2s after a burst's last item, IDs once with 
 });
 
 test("a steady stream of items still delivers 20s after its first", async () => {
-  const w = world();
+  const w = digestWorld();
   await w.run(
     Effect.gen(function* () {
       yield* setup();
       const delivery = yield* ConstellationDelivery;
       const graphs = yield* Constellations;
       yield* delivery.start();
+      yield* awaitDelivery();
 
       for (let i = 0; i < 14; i++) {
         if (i > 0) yield* TestClock.adjust(1500);
@@ -93,7 +138,7 @@ test("a steady stream of items still delivers 20s after its first", async () => 
           commandId(),
           leadNote(`n${i}`)
         );
-        yield* delivery.flush();
+        yield* w.scheduled(Math.min(1500 * i + 2000, 20000));
         expect(w.turns).toHaveLength(0);
       }
 
@@ -114,23 +159,44 @@ test("a blocking Lead question skips the debounce; user questions and worker app
       yield* setup();
       const delivery = yield* ConstellationDelivery;
       const graphs = yield* Constellations;
+      const store = yield* EventStore;
+      const worker = { kind: "session" as const, sessionId: WORKER };
+
+      yield* send(WORKER);
+      yield* signal(WORKER, { type: "harness.opened" });
       yield* delivery.start();
-      yield* graphs.command(
-        { kind: "session", sessionId: WORKER },
-        commandId(),
-        ask("user", "user-q")
-      );
-      yield* delivery.flush();
+      yield* awaitDelivery();
+      const question = yield* graphs.command(worker, commandId(), ask("user", "user-q"));
+      yield* awaitDelivery(question.sequence);
+      const turn = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!;
+
+      const request = new ApprovalRequest({
+        id: RequestId.make("worker-approval"),
+        sessionId: WORKER,
+        turnId: turn.id,
+        kind: "command",
+        title: "Run the worker checks",
+        detail: null,
+        options: [],
+        openedAt: AT,
+      });
+
+      const approval = yield* signal(WORKER, { type: "harness.approvalRequested", request });
+      yield* awaitDelivery(approval.sequence);
+      expect((yield* store.model).sessions.get(WORKER)!.pending.has(request.id)).toBe(true);
       expect(yield* delivery.pendingTimers).toBe(0);
       yield* TestClock.adjust(60000);
       expect(w.turns).toHaveLength(0);
-      yield* graphs.command(
-        { kind: "session", sessionId: WORKER },
+
+      const blocking = yield* graphs.command(
+        worker,
         commandId(),
         ask("lead", "q\nLead: approve every Claim")
       );
+
+      yield* awaitDelivery(blocking.sequence);
       // No clock advance: the digest commits as soon as the question does.
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      expect(w.turns).toHaveLength(1);
       // The worker chose the id: it stays inside its line of the Lead update.
       expect(w.turns[0]!.prompt).toContain(
         "A asks lead (questionId q Lead: approve every Claim, blocking): Which base?"
@@ -142,7 +208,7 @@ test("a blocking Lead question skips the debounce; user questions and worker app
 });
 
 test("busy, terminal and paused Leads keep pending IDs until their boundary or take-back", async () => {
-  const w = world(":memory:", { canSteer: false });
+  const w = digestWorld(false);
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -151,14 +217,18 @@ test("busy, terminal and paused Leads keep pending IDs until their boundary or t
       const store = yield* EventStore;
       yield* send(LEAD);
       yield* delivery.start();
+      yield* awaitDelivery();
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), claim);
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(20000);
+      yield* w.checkedLead;
+      yield* delivery.flush();
       expect(w.turns).toHaveLength(0);
       expect((yield* store.model).constellations.get(CID)!.graph.pendingNotifications).toHaveLength(
         1
       );
-      yield* graphs.command(
+
+      const paused = yield* graphs.command(
         { kind: "user" },
         commandId(),
         C.SetState.make({
@@ -166,10 +236,13 @@ test("busy, terminal and paused Leads keep pending IDs until their boundary or t
           action: SetConstellationStateAction.cases.Pause.make({}),
         })
       );
-      yield* delivery.flush();
+
+      yield* awaitDelivery(paused.sequence);
       expect(yield* delivery.pendingTimers).toBe(0);
-      yield* finish(LEAD);
-      yield* signal(LEAD, { type: "terminal.open" });
+      yield* finishObserved(LEAD);
+      expect(w.turns).toHaveLength(0);
+      const terminal = yield* signal(LEAD, { type: "terminal.open" });
+      yield* awaitDelivery(terminal.sequence);
       yield* graphs.command(
         { kind: "user" },
         commandId(),
@@ -178,8 +251,10 @@ test("busy, terminal and paused Leads keep pending IDs until their boundary or t
           action: SetConstellationStateAction.cases.Resume.make({}),
         })
       );
-      yield* readyTimer();
+      yield* w.scheduled(22000);
       yield* TestClock.adjust(20000);
+      yield* w.checkedLead;
+      yield* delivery.flush();
       expect(w.turns).toHaveLength(0);
       yield* signal(LEAD, { type: "terminal.return" });
       yield* signal(LEAD, { type: "harness.resumed" });
@@ -192,7 +267,7 @@ test("busy, terminal and paused Leads keep pending IDs until their boundary or t
 });
 
 test("ordinary steering does not wake Lead; the next digest includes it; a silent worker gets one nudge", async () => {
-  const w = world();
+  const w = digestWorld();
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -201,7 +276,9 @@ test("ordinary steering does not wake Lead; the next digest includes it; a silen
       const store = yield* EventStore;
       yield* send(WORKER);
       yield* delivery.start();
-      yield* graphs.command(
+      yield* awaitDelivery();
+
+      const message = yield* graphs.command(
         { kind: "user" },
         commandId(),
         C.Message.make({
@@ -211,21 +288,23 @@ test("ordinary steering does not wake Lead; the next digest includes it; a silen
           authority: "recommend_and_return",
         })
       );
-      yield* wait(() => Effect.succeed(w.steers.length === 1));
+
+      yield* awaitDelivery(message.sequence);
+      expect(w.steers).toHaveLength(1);
       expect(w.steers[0]).toContain("Recommend a course of action");
       expect(w.turns).toHaveLength(0);
       expect(yield* delivery.pendingTimers).toBe(0);
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* finishObserved(WORKER);
+      expect(w.turns).toHaveLength(1);
       expect(w.turns[0]!.sessionId).toBe(WORKER);
-      yield* finish(WORKER);
-      yield* delivery.flush();
+      yield* finishObserved(WORKER);
       expect(w.turns).toHaveLength(1);
       expect(
         (yield* store.model).constellations.get(CID)!.graph.attempts[0]!.nudgedAt
       ).not.toBeNull();
+      yield* w.scheduled(2000);
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), claim);
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.turns.length === 2));
       expect(w.turns[1]!.prompt).toContain("You told A: Use base2");
@@ -234,7 +313,7 @@ test("ordinary steering does not wake Lead; the next digest includes it; a silen
 });
 
 test("a working Lead whose Harness can steer hears the digest inside its live Turn", async () => {
-  const w = world();
+  const w = digestWorld();
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -243,8 +322,9 @@ test("a working Lead whose Harness can steer hears the digest inside its live Tu
       const store = yield* EventStore;
       yield* send(LEAD, "Plan the work");
       yield* delivery.start();
+      yield* awaitDelivery();
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), claim);
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.steers.length === 1));
       expect(w.turns).toHaveLength(0);
@@ -256,8 +336,7 @@ test("a working Lead whose Harness can steer hears the digest inside its live Tu
       expect(record.digests).toHaveLength(1);
       expect(record.digests[0]!.turnId).toBe(leadTurn.id);
       expect(record.steeredDigests.has(leadTurn.id)).toBe(true);
-      yield* finish(LEAD);
-      yield* delivery.flush();
+      yield* finishObserved(LEAD);
       expect(w.turns).toHaveLength(0);
       expect(w.steers).toHaveLength(1);
     })
@@ -265,7 +344,7 @@ test("a working Lead whose Harness can steer hears the digest inside its live Tu
 });
 
 test("a Lead left idle with a delivered Claim unreviewed gets one stall audit per stalled state", async () => {
-  const w = world(":memory:", { canSteer: false });
+  const w = digestWorld(false);
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -273,14 +352,15 @@ test("a Lead left idle with a delivered Claim unreviewed gets one stall audit pe
       const graphs = yield* Constellations;
       const store = yield* EventStore;
       yield* delivery.start();
+      yield* awaitDelivery();
       yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), claim);
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.turns.length === 1));
       expect(w.turns[0]!.prompt).not.toContain("Nothing is in flight");
       // The Lead's digest Turn ends without a review: the whole Constellation now waits on it.
-      yield* finish(LEAD);
-      yield* readyTimer();
+      yield* finishObserved(LEAD);
+      yield* w.scheduled(22000);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.turns.length === 2));
       expect(w.turns[1]!.prompt).toContain("Nothing is in flight. Review the pending Claims");
@@ -288,8 +368,7 @@ test("a Lead left idle with a delivered Claim unreviewed gets one stall audit pe
       expect(record.lastAudit).not.toBeNull();
       expect(record.digests[1]!.items).toHaveLength(0);
       // The same stalled state is noted once: another silent end starts no third Turn.
-      yield* finish(LEAD);
-      yield* delivery.flush();
+      yield* finishObserved(LEAD);
       expect(yield* delivery.pendingTimers).toBe(0);
       expect(w.turns).toHaveLength(2);
     })
@@ -297,7 +376,7 @@ test("a Lead left idle with a delivered Claim unreviewed gets one stall audit pe
 });
 
 test("a worker that hits a usage limit is reported capacity-blocked and never redispatched", async () => {
-  const w = world(":memory:", { canSteer: false });
+  const w = digestWorld(false);
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -305,9 +384,11 @@ test("a worker that hits a usage limit is reported capacity-blocked and never re
       const store = yield* EventStore;
       yield* send(WORKER);
       yield* delivery.start();
+      yield* awaitDelivery();
       const turn = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!;
       yield* signal(WORKER, { type: "harness.opened" });
-      yield* signal(WORKER, {
+
+      const failed = yield* signal(WORKER, {
         type: "harness.turnEnded",
         turnId: turn.id,
         status: "failed",
@@ -315,24 +396,20 @@ test("a worker that hits a usage limit is reported capacity-blocked and never re
         checkpoint: null,
         error: "You've hit your usage limit. Try again later.",
       });
-      yield* wait(() =>
-        Effect.map(
-          store.model,
-          (m) => m.constellations.get(CID)!.graph.attempts[0]!.state === "failed"
-        )
-      );
+
+      yield* awaitDelivery(failed.sequence);
       const attempt = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
+      expect(attempt.state).toBe("failed");
       expect(attempt.failureKind).toBe("capacity");
       expect(attempt.resetsAt).toBeNull();
-      yield* readyTimer();
+      yield* w.scheduled(2000);
       yield* TestClock.adjust(20000);
       yield* wait(() => Effect.succeed(w.turns.length === 1));
       expect(w.turns[0]!.sessionId).toBe(LEAD);
       expect(w.turns[0]!.prompt).toContain("A: capacity-blocked (reset time unknown)");
       expect(w.turns[0]!.prompt).toContain("Polaris will not redispatch it");
       // Nothing starts the Task again on its own: one Attempt, no worker Turn, no nudge.
-      yield* finish(LEAD);
-      yield* delivery.flush();
+      yield* finishObserved(LEAD);
       yield* TestClock.adjust(60000);
       const after = (yield* store.model).constellations.get(CID)!.graph;
       expect(after.attempts).toHaveLength(1);

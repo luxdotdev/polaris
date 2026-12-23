@@ -178,7 +178,7 @@ describe("the Aside sheet's latch (17-3)", () => {
     expect([second.get().sheet.value, second.get().sheet.context.earlier]).toEqual(["open", false]);
   });
 
-  test("the Host going away drops a failure, so it doesn't come back with the Host", async () => {
+  test("a dismissed failure is gone from the sheet", async () => {
     const asides = openAsides(null, SessionId.make("s-1"));
 
     expect(await asides.ask("why?")).toBe(false);

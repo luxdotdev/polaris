@@ -1,20 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ciRed } from "./ciRed.ts";
 import { decodeFixture, type Fixture, fakeFetch } from "./fake.ts";
 import { Annotations, checksOf, JobsPage } from "./github.ts";
-import { macosReasons } from "./macosScope.ts";
-import { macosResult } from "./macosResult.ts";
 import { rerun } from "./rerun.ts";
 import { SCOPES } from "./linear.ts";
 import {
   type Check,
   decideRerun,
   failingTestsIn,
-  macosResultOf,
   NO_RUNNER,
   type OpenIssue,
   plan,
@@ -25,7 +21,11 @@ const decodeWrite = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       variables: Schema.Struct({
-        input: Schema.Struct({ issueId: Schema.optional(Schema.String) }),
+        input: Schema.Struct({
+          issueId: Schema.optional(Schema.String),
+          description: Schema.optional(Schema.String),
+          body: Schema.optional(Schema.String),
+        }),
       }),
     })
   )
@@ -44,6 +44,7 @@ const check = (name: string, conclusion: string, failingTests: Array<string> = [
   conclusion,
   url: `https://gh/job/${name}`,
   failingTests,
+  replays: [],
 });
 
 const issue = (job: string, lastComment?: string): OpenIssue => ({
@@ -108,11 +109,14 @@ test("reads failing tests from a job log, through prefixes and timings, ignoring
     "2026-11-02T03:00:00.4Z bun test stalled: no output for 300s, in a.test.ts",
     "2026-11-02T03:00:00.5Z - `bun test stalled: no output for 300s, in quoted.test.ts`",
     "2026-11-02T03:00:00.6Z Failing tests: - `(fail) quoted`",
+    "2026-11-02T03:00:00.7Z FAIL test feeds (src/feeds.tear.ts) — 394/395 passed, 1 failed (4042 steps)",
+    "2026-11-02T03:00:00.8Z FAIL test: 12 tests, 11 passed, 1 not (199000ms)",
   ].join("\n");
 
   expect(failingTestsIn(log)).toEqual([
     "resume > replays",
     "bun test stalled: no output for 300s, in a.test.ts",
+    "feeds (src/feeds.tear.ts)",
   ]);
 });
 
@@ -137,29 +141,9 @@ describe("plan for jobs no runner acquired", () => {
   });
 });
 
-describe("macosResultOf and decideRerun", () => {
+describe("decideRerun", () => {
   const macos = (conclusion: string, name = "Test Daemon 1/3 (macos-15)") =>
     check(name, conclusion);
-
-  test.each([
-    ["every job passed", [macos("success")], "passed"],
-    [
-      "one has no runner",
-      [macos("success", "Platform checks (macos-15)"), macos(NO_RUNNER)],
-      "no-result",
-    ],
-    [
-      "one failed beside one with no runner",
-      [macos("failure", "Platform checks (macos-15)"), macos(NO_RUNNER)],
-      "red",
-    ],
-    ["one was cancelled after a runner took it", [macos("cancelled")], "red"],
-    ["one timed out", [macos("timed_out")], "red"],
-    ["none ran at all", [macos("skipped")], "no-result"],
-    ["a job off macOS failed", [macos("success"), check("Lint", "failure")], "passed"],
-  ] as const)("when %s", (_, checks, result) => {
-    expect(macosResultOf(checks)).toBe(result);
-  });
 
   test.each([
     ["nothing lacks a result", [macos("success")], 1, "none"],
@@ -217,7 +201,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual(["Test Daemon 1/3 (macos-15)"]);
     expect(named(checks, "cancelled")).toEqual([]);
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decideRerun(checks, 1).kind).toBe("rerun");
   });
 
@@ -227,7 +210,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toHaveLength(6);
     expect(named(checks, "failure")).toContain("Test Daemon 1/3 (windows-latest)");
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decision.kind === "blocked" && decision.by).toContain(
       "Test Daemon 1/3 (windows-latest)"
     );
@@ -239,7 +221,6 @@ describe("real runs", () => {
     );
 
     expect(named(checks, NO_RUNNER)).toEqual(["Test Daemon 2/3 (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decideRerun(checks, 1).kind).toBe("rerun");
     expect(plan(run, checks, [])).toEqual([]);
   });
@@ -249,14 +230,12 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual([]);
     expect(named(checks, "cancelled")).toContain("Test other packages (macos-15)");
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   test("41370043095: a job cancelled after running steps stays red", async () => {
     const checks = await checksFrom(real("main-cancelled-with-steps"));
 
     expect(named(checks, "cancelled")).toEqual(["Lint, typecheck, licences (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   test("a job that ran steps can't print its way out of red with GitHub's words", async () => {
@@ -280,7 +259,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual([]);
     expect(named(checks, "cancelled")).toEqual(["Test Daemon 1/3 (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   describe("rerun", () => {
@@ -312,55 +290,6 @@ describe("real runs", () => {
 
       expect(posted(fake)).toEqual([]);
     });
-  });
-
-  test("macosResult writes the result GitHub's `if` reads", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "macos-result-"));
-    const output = join(dir, "output");
-
-    await macosResult(
-      { GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
-      fakeFetch(real("pr-no-runner-only")).fetch
-    );
-
-    expect(readFileSync(output, "utf8")).toBe("result=no-result\n");
-  });
-});
-
-describe("macosReasons", () => {
-  const mentions = new Set([
-    "apps/daemon/src/service.ts",
-    "apps/daemon/src/service.test.ts",
-    "docs/adr/0097.md",
-    "apps/desktop/fixtures/mac.json",
-  ]);
-
-  test.each([
-    [
-      "docs and a test file that mentions darwin",
-      ["docs/adr/0097.md", "apps/daemon/src/service.test.ts"],
-      [],
-    ],
-    ["source that never mentions macOS", ["apps/desktop/src/app.ts"], []],
-    [
-      "tooling off the macOS jobs' path",
-      ["tooling/ci/plan.ts", ".github/workflows/nightly.yml"],
-      [],
-    ],
-    [
-      "source that branches on the platform",
-      ["apps/daemon/src/service.ts"],
-      ["apps/daemon/src/service.ts"],
-    ],
-    [
-      "the workflow that defines the jobs",
-      [".github/workflows/ci.yml"],
-      [".github/workflows/ci.yml"],
-    ],
-    ["the lockfile", ["bun.lock"], ["bun.lock"]],
-    ["the test runner", ["tooling/test/watchdog.ts"], ["tooling/test/watchdog.ts"]],
-  ] as const)("%s", (_, changed, reasons) => {
-    expect(macosReasons(changed, mentions)).toEqual(reasons);
   });
 });
 
@@ -397,6 +326,82 @@ describe("ciRed against a fake GitHub and Linear", () => {
     ]);
     expect(writes[0]?.body).toContain("store > replays after a crash");
     expect(writes[0]?.body).toContain("project-polaris");
+  });
+
+  describe("a nightly model failure", () => {
+    const seeded = '{"seed":91,"path":"312","case":"0123456789ab","issue":"ENG-"}';
+    const token = '{"token":"tpbt1_VFBCVAEBtEnL","issue":"ENG-"}';
+    const property = "PBT_REPLAY=tpbt1_VFBCVAEAP5lV bun test -t 'sums$'";
+
+    /** As GitHub's logs show the three engines: timestamped, the script echoed, tokens repeated. */
+    const log = [
+      '\u001B[36;1mecho "Replay the run: POLARIS_PBT_SEED=$seed bun run x"\u001B[0m',
+      "Replay the run: POLARIS_PBT_SEED=91 bun run x",
+      `Regression entry for apps/daemon/src/a.model.slow.regressions.json: ${seeded}`,
+      "FAIL test feeds (src/feeds.tear.ts) — 3/4 passed, 1 failed (42 steps)",
+      "  replay: tear test src/feeds.tear.ts --test feeds --replay tpbt1_VFBCVAEBtEnL",
+      `Regression entry for apps/mobile/src/feeds.tear.regressions.json: ${token}`,
+      `Regression entry for apps/mobile/src/feeds.tear.regressions.json: ${token}`,
+      `  Replay natively:  ${property}`,
+      `- \`Regression entry for quoted.regressions.json: ${token}\``,
+    ]
+      .map((line) => `2026-11-02T03:00:00.1Z ${line}`)
+      .join("\n");
+
+    const lines = [
+      `- \`apps/daemon/src/a.model.slow.regressions.json\`: \`${seeded}\``,
+      `- \`apps/mobile/src/feeds.tear.regressions.json\`: \`${token}\``,
+      `- \`${property}\``,
+      "- `POLARIS_PBT_SEED=91 bun run x`",
+    ];
+
+    /** The one write Linear got for job 1, failing with `log`, given its open issues. */
+    const written = async (open: Fixture["linear"]["issues"]["nodes"]) => {
+      const fake = fakeFetch({
+        ...fixture,
+        jobs: { total_count: 1, jobs: fixture.jobs.jobs.filter((job) => job.id === 1) },
+        logs: { 1: log },
+        linear: { ...fixture.linear, issues: { nodes: open } },
+      });
+
+      await ciRed(options, env, fake.fetch);
+      const [write] = fake.requests.filter((r) => r.body.includes("mutation"));
+      const { input } = decodeWrite(write?.body ?? "").variables;
+
+      return { onIssue: input.issueId, text: input.description ?? input.body ?? "" };
+    };
+
+    const bullets = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+
+    test("files an issue with each replay once, asking for the regression entries", async () => {
+      const { onIssue, text } = await written([]);
+
+      expect(onIssue).toBeUndefined();
+      expect(bullets(text)).toEqual(["- `feeds (src/feeds.tear.ts)`", ...lines]);
+      expect(text).toContain("Commit each of these as a regression entry in the PR that fixes it");
+    });
+
+    test("puts them in the comment on an issue already open", async () => {
+      const issue = {
+        id: "issue-ubuntu",
+        identifier: "ENG-902",
+        title: "CI red: Nightly / Test (ubuntu-latest)",
+        url: "https://linear.app/luxdev/issue/ENG-902",
+        comments: { nodes: [] },
+      };
+
+      const { onIssue, text } = await written([issue]);
+
+      expect(onIssue).toBe("issue-ubuntu");
+      expect(bullets(text).slice(1)).toEqual(lines);
+    });
+
+    test("a failure with no replay says nothing about regression entries", async () => {
+      const fake = fakeFetch(fixture);
+      await ciRed(options, env, fake.fetch);
+
+      expect(fake.requests.some((r) => r.body.includes("regression entry"))).toBe(false);
+    });
   });
 
   test("a dry run reads but writes nothing", async () => {

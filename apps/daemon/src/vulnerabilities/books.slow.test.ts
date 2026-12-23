@@ -3,6 +3,7 @@
  * `replaced` beside the current book, and ADR 0129 continuity for identity-less legacy Sweeps.
  */
 import { expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   checkoutOfBook,
@@ -180,7 +181,9 @@ test(
     try {
       await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
       const head = await gitText(cwd, ["rev-parse", "HEAD"]);
-      const startedAt = new Date().toISOString();
+      const markerMade = () => Math.floor(statSync(join(cwd, ".git")).birthtimeMs);
+      const madeAt = markerMade();
+      const startedAt = new Date(madeAt + 1).toISOString();
 
       const legacy = new Sweep({
         id: SweepId.make("S-1"),
@@ -228,9 +231,10 @@ test(
       ).toBe(true);
 
       // Replace marker on disk after legacy Sweep start -> continuity breaks, book becomes replaced with identity: null.
-      await Bun.sleep(20);
-      await gitText(root, ["worktree", "remove", cwd]);
-      await gitText(root, ["worktree", "add", cwd, "feature"]);
+      do {
+        await gitText(root, ["worktree", "remove", cwd]);
+        await gitText(root, ["worktree", "add", cwd, "feature"]);
+      } while (markerMade() <= madeAt);
 
       const afterReplace = await Effect.runPromise(
         Effect.scoped(

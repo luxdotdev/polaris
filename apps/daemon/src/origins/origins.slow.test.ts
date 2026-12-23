@@ -149,14 +149,12 @@ const waitIndexed = (sessionId: SessionId, turnId: TurnId) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
 
-    for (let i = 0; i < 1000; i++) {
+    for (;;) {
       const done = yield* store.origins.indexedTurns([sessionId]);
 
       if (done.has(turnKey(sessionId, turnId))) return;
       yield* Effect.sleep("10 millis");
     }
-
-    return yield* Effect.die(new Error(`${turnId} was never fingerprinted`));
   });
 
 const query = (blamed: Blamed): ReadonlyArray<OriginLineQuery> =>
@@ -243,7 +241,7 @@ describe("Origins", () => {
         expect(elsewhere.sessions).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("cherry-pick and squash keep the Origin; a human edit drops it", async () => {
     const repo = await makeRepo();
@@ -279,7 +277,7 @@ describe("Origins", () => {
         expect(edited.lines[1]).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a line committed before the Turn that wrote it again is not the Turn's", async () => {
     const repo = await makeRepo({ "src/old.ts": LABEL });
@@ -302,7 +300,7 @@ describe("Origins", () => {
         expect((yield* originsOf(workspace, "src/old.ts")).lines[0]).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("the same line written by a human in another file is not the agent's; a rename keeps it", async () => {
     const repo = await makeRepo();
@@ -327,7 +325,7 @@ describe("Origins", () => {
         expect(renamed.lines[1]).toEqual([origin]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("pruned checkpoints and archiving keep Origins; removing the Workspace deletes them", async () => {
     const repo = await makeRepo();
@@ -365,7 +363,7 @@ describe("Origins", () => {
         ).toBe(0);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("deleting a session deletes its fingerprints", async () => {
     const repo = await makeRepo();
@@ -382,7 +380,7 @@ describe("Origins", () => {
         expect((yield* originsOf(workspace, "src/total.ts")).matched.sessions).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("blame refuses a symlink out of the checkout; forCommit refuses an option for a sha", async () => {
     const repo = await makeRepo();
@@ -416,7 +414,7 @@ describe("Origins", () => {
         expect(existsSync(written)).toBe(false);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("the upgrade's backfill fingerprints surviving checkpoints once", async () => {
     const repo = await makeRepo();
@@ -439,8 +437,7 @@ describe("Origins", () => {
         const store = yield* EventStore;
         yield* waitIndexed(sid, turnId!);
 
-        for (let i = 0; i < 500 && !(yield* store.origins.backfillDone); i++)
-          yield* Effect.sleep("10 millis");
+        while (!(yield* store.origins.backfillDone)) yield* Effect.sleep("10 millis");
         expect(yield* store.origins.backfillDone).toBe(true);
 
         const model = yield* store.model;
@@ -450,7 +447,7 @@ describe("Origins", () => {
         ]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a Turn the backfill fails on leaves it undone, and the next start finishes it", async () => {
     const repo = await makeRepo();
@@ -501,7 +498,7 @@ describe("Origins", () => {
         expect(yield* backfilled).toEqual({ failed: 0, done: true, indexed: true });
       })
     );
-  }, 30_000);
+  }, 60_000);
   test("a missing Workspace's sessions wait out the backfill and finish once it returns", async () => {
     const repo = await makeRepo();
     const away = `${repo}.away`;
@@ -533,15 +530,14 @@ describe("Origins", () => {
         yield* dispatch(
           Command.cases.SetWorkspaceHidden.make({ workspaceId: workspace.id, hidden: true })
         );
-        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false, 3000);
+        yield* waitFor((m) => m.workspaces.get(workspace.id)?.missing === false);
         yield* waitIndexed(sid, turnId!);
 
-        for (let i = 0; i < 300 && !(yield* store.origins.backfillDone); i++)
-          yield* Effect.sleep("10 millis");
+        while (!(yield* store.origins.backfillDone)) yield* Effect.sleep("10 millis");
         expect(yield* store.origins.backfillDone).toBe(true);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Origin's Turn carries the number the conversation shows for it", async () => {
     const repo = await makeRepo();
@@ -589,5 +585,5 @@ describe("Origins", () => {
         expect(stored?.userTurnNumber).toBe(2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 });

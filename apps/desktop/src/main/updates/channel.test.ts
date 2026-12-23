@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { UPDATE_BASE_URL } from "./index.ts";
 import { updateFeedUrl } from "./platform.ts";
-import { bytesOf, fixture, serveAsset, until } from "./updates.testing.ts";
+import { bytesOf, fixture, serveAsset } from "./updates.testing.ts";
 
 const NIGHTLY = "0.12.0-nightly.20261118";
 
@@ -110,7 +110,6 @@ describe("leaving Nightly", () => {
 
     f.updates.setChannel("stable");
     await f.settled();
-    await f.native.done;
     expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.12.0" });
     f.cleanup();
   });
@@ -134,12 +133,11 @@ describe("leaving Nightly", () => {
     });
 
     f.updates.check();
-    await until(() => started);
+    await f.until(() => started);
     expect(f.updates.get().phase).toBe("downloading");
 
     f.updates.setChannel("stable");
     await f.settled();
-    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(f.updates.get()).toMatchObject({
       phase: "current",
       channel: "stable",
@@ -171,7 +169,6 @@ describe("leaving Nightly", () => {
     f.updates.check();
     f.updates.setChannel("stable");
     answer(offer(NIGHTLY));
-    await until(() => f.requests.length === 2);
     await f.settled();
     expect(f.requests.map((r) => r.url)).toEqual([
       `${feed("0.4.0")}?channel=nightly`,

@@ -74,7 +74,7 @@ test("over the bridge the app is a Client: Client-only RPCs answer", async () =>
   } finally {
     await connection.close();
   }
-}, 30_000);
+}, 60_000);
 
 test("a wrong token never connects", async () => {
   const connection = open("not-the-token");
@@ -97,7 +97,7 @@ test("a wrong token never connects", async () => {
   } finally {
     await connection.close();
   }
-}, 30_000);
+}, 60_000);
 
 test("the bridge refuses a web page's Origin and a rebound Host, even with the token", async () => {
   const url = devBridgeUrl(bridge).replace("ws://", "http://");

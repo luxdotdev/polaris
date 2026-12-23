@@ -80,9 +80,23 @@ const classifyError = (message: string): string => {
 
 const PAYLOAD = new TextEncoder().encode("payload-bytes");
 
+/** Enough event loop turns for another action of the round to land between two chunks. */
+const TURNS_BETWEEN_CHUNKS = 20;
+
+const nextTurn = () =>
+  new Promise<void>(function onTurn(resolve) {
+    setImmediate(resolve);
+  });
+
 const slowChunks = (): Stream.Stream<Uint8Array, ServiceError> =>
   Stream.fromIterable([PAYLOAD.subarray(0, 4), PAYLOAD.subarray(4)]).pipe(
-    Stream.mapEffect((chunk) => Effect.sleep("2 millis").pipe(Effect.as(chunk)))
+    Stream.mapEffect((chunk) =>
+      Effect.promise(async () => {
+        for (let turn = 0; turn < TURNS_BETWEEN_CHUNKS; turn++) await nextTurn();
+
+        return chunk;
+      })
+    )
   );
 
 const failingChunks = (): Stream.Stream<Uint8Array, ServiceError> =>
@@ -255,7 +269,8 @@ interface State {
   gone: Array<string>;
   archivedInStep: Array<"s1" | "s2">;
   clearedInStep: Array<WorkspaceKey>;
-  clearedAllInStep: boolean;
+  /** This step's `clearAll`s: sent, still to reply, files they must count together, files counted. */
+  clearAlls: { sent: number; waiting: number; sure: number; counted: number };
   lastStep: number;
 }
 
@@ -279,7 +294,8 @@ const handleStageReply = (
     action.workspace === "ws-arch" &&
     state.archivedInStep.includes(action.session);
 
-  if (state.clearedAllInStep || archived || state.clearedInStep.includes(action.workspace)) return;
+  if (state.clearAlls.sent > 0 || archived || state.clearedInStep.includes(action.workspace))
+    return;
 
   state.live.push({
     key: reply.key,
@@ -294,6 +310,25 @@ const removedInStep = (state: State, item: Tracked) =>
     state.archivedInStep.includes(item.session)) ||
   state.clearedInStep.includes(item.workspace);
 
+/** Two `clearAll`s in one step may split the files between them, so only their total is checked. */
+const handleClearAllReply = (state: State, files: number) => {
+  const { clearAlls } = state;
+
+  // Everything staged before this step, and not removed by another action in it, was counted.
+  if (clearAlls.waiting === clearAlls.sent) {
+    clearAlls.sure = state.live.filter((item) => !removedInStep(state, item)).length;
+  }
+
+  clearAlls.waiting -= 1;
+  clearAlls.counted += files;
+
+  assert(
+    clearAlls.waiting > 0 || clearAlls.counted >= clearAlls.sure,
+    "clear-all-counts",
+    `clearAll counted ${clearAlls.counted} of ${clearAlls.sure} files`
+  );
+};
+
 export default test<Act, State, { store: typeof attachmentsHost }>({
   id: "attachment-store",
   maxSteps: 10,
@@ -304,7 +339,7 @@ export default test<Act, State, { store: typeof attachmentsHost }>({
     gone: [],
     archivedInStep: [],
     clearedInStep: [],
-    clearedAllInStep: false,
+    clearAlls: { sent: 0, waiting: 0, sure: 0, counted: 0 },
     lastStep: 0,
   }),
   choices(): Choice<Act>[] {
@@ -325,14 +360,17 @@ export default test<Act, State, { store: typeof attachmentsHost }>({
       w.state.lastStep = w.step;
       w.state.archivedInStep = [];
       w.state.clearedInStep = [];
-      w.state.clearedAllInStep = false;
+      w.state.clearAlls = { sent: 0, waiting: 0, sure: 0, counted: 0 };
     }
 
     if (a.op === "archive") w.state.archivedInStep.push(a.session);
 
     if (a.op === "clearWorkspace") w.state.clearedInStep.push(a.workspace);
 
-    if (a.op === "clearAll") w.state.clearedAllInStep = true;
+    if (a.op === "clearAll") {
+      w.state.clearAlls.sent += 1;
+      w.state.clearAlls.waiting += 1;
+    }
 
     w.hosts.store.send(a);
   },
@@ -358,12 +396,7 @@ export default test<Act, State, { store: typeof attachmentsHost }>({
 
     assert(r.ok, "cleanup-succeeds", `${r.op} failed: ${r.error}`);
 
-    if (r.op === "clearAll") {
-      // Everything staged before this step, and not removed by another action in it, was counted.
-      const sure = w.state.live.filter((item) => !removedInStep(w.state, item)).length;
-
-      assert(r.files >= sure, "clear-all-counts", `clearAll counted ${r.files} of ${sure} files`);
-    }
+    if (r.op === "clearAll") handleClearAllReply(w.state, r.files);
 
     const removed = (item: Tracked) =>
       r.op === "clearAll" ||

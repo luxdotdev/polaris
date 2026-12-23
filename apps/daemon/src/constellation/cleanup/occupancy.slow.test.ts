@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -62,7 +62,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (existsSync(join(tree, "cache"))) chmodSync(join(tree, "cache"), 0o755);
   removeTempDir(dir);
 });
 
@@ -289,16 +288,16 @@ test("a HEAD that advances to an unmerged commit after the first check keeps the
 });
 
 test("a removal git refuses is kept with git's reason", async () => {
-  // An ignored, read-only directory: the worktree is clean, but git can't delete it.
-  mkdirSync(join(tree, "cache"));
-  writeFileSync(join(tree, "cache", "blob"), "x");
-  chmodSync(join(tree, "cache"), 0o555);
+  // Git refuses to remove a checkout with submodule metadata, even when status is clean.
+  mkdirSync(join(git(tree, "rev-parse", "--absolute-git-dir"), "modules"));
 
   const results = await withRead(2, () => null);
 
-  expect(results[0]?.reason).toStartWith("The removal failed:");
-  // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
-  expect(existsSync(join(tree, "cache"))).toBe(true);
+  expect(results[0]?.removed).toBe(false);
+  expect(results[0]?.reason).toMatch(
+    /^The removal failed:.*working trees containing submodules cannot be moved or removed/s
+  );
+  expect(existsSync(join(tree, "polaris-A.txt"))).toBe(true);
 });
 
 test("a Turn that starts after git's re-check keeps the worktree (V-6)", async () => {
@@ -315,7 +314,7 @@ test("a symlink swapped in after git's re-check never retargets removal (V-2)", 
 
   const results = await withRead(3, () => {
     renameSync(tree, moved);
-    symlinkSync(victim, tree);
+    symlinkSync(victim, tree, "junction");
 
     return null;
   });

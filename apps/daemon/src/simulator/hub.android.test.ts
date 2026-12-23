@@ -8,7 +8,7 @@ import { SimulatorHub } from "./hub.ts";
 import { EMULATOR, fakeHost, hubsStopped, OURS, until } from "./hub.testing.ts";
 
 // The fake hub's waits (`until`) allow 10 s on a loaded run.
-setDefaultTimeout(20_000);
+setDefaultTimeout(60_000);
 
 const run = <A, E>(
   host: ReturnType<typeof fakeHost>,

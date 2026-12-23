@@ -68,19 +68,6 @@ afterEach(() => {
 });
 
 describe("the explorer's git facts (04-7)", () => {
-  test("a refused git.status keeps the last facts and says the read failed", async () => {
-    const bridge = installFakeBridge();
-    bridge.answerOk("files.stat", dotGit);
-    bridge.answerOk("git.status", status("main"));
-    await refreshGit(KEY, HOST, ROOT);
-
-    bridge.refuse("git.status", { code: "GitError", message: "index.lock exists" });
-    await refreshGit(KEY, HOST, ROOT);
-
-    expect(facts()).toBe("main");
-    expect(explorerOf(KEY).gitFailure).toBe("index.lock exists");
-  });
-
   test("a first git.status refused is a failure, never 'not a repository'", async () => {
     const bridge = installFakeBridge();
     bridge.answerOk("files.stat", dotGit);
@@ -161,6 +148,7 @@ describe("the explorer's git facts (04-7)", () => {
     bridge.refuse("git.status", { code: "GitError", message: "index.lock exists" });
     await refreshGit(KEY, HOST, ROOT);
     expect(facts()).toBe("main");
+    expect(explorerOf(KEY).gitFailure).toBe("index.lock exists");
 
     await refreshGit(KEY, HOST, `${ROOT}.worktrees/feature`);
 

@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { ConstellationId, MessageTarget, ReviewAction, WorkerPlacement } from "@polaris/protocol";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -54,6 +54,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Sonner replays toasts still active to the next file's Toaster.
+  dismissToast();
   standInBridge(null);
   commentsStore.setState({ batches: {} });
   claimReviews.clear();

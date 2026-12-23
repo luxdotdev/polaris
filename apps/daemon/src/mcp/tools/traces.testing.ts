@@ -1,6 +1,6 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import {
   DEFAULT_DEVELOPER_MODE,
   type DataSource,
@@ -21,7 +21,10 @@ import { fakeCommands } from "../testing.ts";
 import { bindings } from "./data.testing.ts";
 import { traceTools } from "./traces.ts";
 
-export const NOW = BigInt(Date.now()) * 1_000_000n;
+// The SQLite Worker still uses live time for age retention.
+export const NOW_MS = Date.UTC(2090, 11, 5, 12);
+
+export const NOW = BigInt(NOW_MS) * 1_000_000n;
 
 /** `trace_capture`'s wait for late batches here: the test ingests each batch itself. */
 export const CAPTURE_TEST_GRACE_MS = 50;
@@ -69,6 +72,7 @@ export const withStoredTools = async (
       version?: string
     ) => Promise<void>;
     store: TraceStore["Service"];
+    databasePath: string;
     tool: (name: string) => BoundTool;
     catalogs: ReadonlyArray<ReadonlyArray<BoundTool>>;
     setAvailable: (value: boolean) => void;
@@ -77,15 +81,30 @@ export const withStoredTools = async (
     /** What running paired Sweeps keep from this session: the refusal, or null. */
     setHeld: (refusal: HeldRefusal | null) => void;
     sourceCalls: () => number;
-  }) => Promise<void>
+  }) => Promise<void>,
+  captureClock?: Clock.Clock,
+  wrapStore: (store: TraceStore["Service"]) => TraceStore["Service"] = (store) => store
 ) => {
   const root = newTempDir("t2-traces-", { short: true });
+  const databasePath = join(root, "traces.sqlite");
 
   try {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const store = yield* TraceStore;
+          const liveClock = yield* Clock.Clock;
+
+          const fixedClock: Clock.Clock = {
+            monotonicTimeNanosUnsafe: () => liveClock.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: liveClock.monotonicTimeNanos,
+            sleep: (duration) => liveClock.sleep(duration),
+            currentTimeMillisUnsafe: () => NOW_MS,
+            currentTimeMillis: Effect.succeed(NOW_MS),
+            currentTimeNanosUnsafe: () => NOW,
+            currentTimeNanos: Effect.succeed(NOW),
+          };
+
           let available = true;
           let sources: ReadonlyArray<DataSource> = [];
           let sourceCalls = 0;
@@ -105,8 +124,8 @@ export const withStoredTools = async (
               userExported: false,
             });
 
-          const sessions = sessionTraceTools(
-            store,
+          const traceSessions = sessionTraceTools(
+            wrapStore(store),
             { setup },
             { session: () => Effect.succeed(context) },
             {
@@ -122,6 +141,19 @@ export const withStoredTools = async (
             () => Effect.sync(() => held)
           );
 
+          const sessions =
+            captureClock === undefined
+              ? traceSessions
+              : ({
+                  ...traceSessions,
+                  capture: (context, options) =>
+                    Effect.provideService(
+                      traceSessions.capture(context, options),
+                      Clock.Clock,
+                      captureClock
+                    ),
+                } satisfies typeof traceSessions);
+
           const catalogs = bindings.map((binding) => {
             const commands = fakeCommands().commands;
             attachSessionTools(commands, { ...unavailableSessions, traces: sessions });
@@ -129,10 +161,16 @@ export const withStoredTools = async (
             return constellationTools(binding, commands);
           });
 
-          const tools = traceTools(TEST_SESSION, { ...unavailableSessions, traces: sessions });
+          const tools = traceTools(
+            TEST_SESSION,
+            { ...unavailableSessions, traces: sessions },
+            fixedClock
+          );
+
           yield* Effect.promise(() =>
             run({
               store,
+              databasePath,
               catalogs,
               tool: (name) => {
                 const tool = tools.find((tool) => tool.name === name);
@@ -184,7 +222,7 @@ export const withStoredTools = async (
               },
             })
           );
-        }).pipe(Effect.provide(TraceStore.layerAt(join(root, "traces.sqlite"))))
+        }).pipe(Effect.provide(TraceStore.layerAt(databasePath)))
       )
     );
   } finally {

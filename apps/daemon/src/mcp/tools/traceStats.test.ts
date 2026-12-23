@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Schema } from "effect";
 import { WorkspaceId } from "@polaris/protocol";
 import { SELF_CHECKOUT } from "../../traces/self/scope.ts";
 import { makeSpan, NOW, withStoredTools } from "./traces.testing.ts";
@@ -12,6 +13,12 @@ const sid = (id: number) => id.toString(16).padStart(16, "0");
 const failed = (span: ReturnType<typeof makeSpan>) => ({ ...span, status: { code: 2 } });
 
 const MINUTE = 60_000;
+
+const GroupExample = Schema.decodeUnknownSync(
+  Schema.Struct({
+    example: Schema.Struct({ span: Schema.String }),
+  })
+);
 
 test("trace_stats groups spans by name and service with counts, errors, percentiles and an errored example", () =>
   withStoredTools(async (f) => {
@@ -77,16 +84,25 @@ test("trace_stats groups spans by name and service with counts, errors, percenti
 
 test("trace_stats reads only the window: older spans count once sinceMinutes reaches them", () =>
   withStoredTools(async (f) => {
-    await f.ingest([makeSpan(1, undefined, "data.query", 10, -30 * MINUTE, trace(1))]);
-    await f.ingest([makeSpan(2, undefined, "data.query", 10, -90 * MINUTE, trace(2))]);
-    await f.ingest([makeSpan(3, undefined, "data.query", 10, -150 * MINUTE, trace(3))]);
+    await f.ingest([
+      makeSpan(1, undefined, "inside", 10, -60 * MINUTE + 1, trace(1)),
+      makeSpan(2, undefined, "on-boundary", 10, -60 * MINUTE, trace(2)),
+      makeSpan(3, undefined, "outside", 10, -60 * MINUTE - 1, trace(3)),
+      makeSpan(4, undefined, "old", 10, -150 * MINUTE, trace(4)),
+    ]);
 
-    const count = async (input: TraceStatsInput) =>
-      (await f.tool("trace_stats").call(input)).structuredContent?.spans;
+    const ids = async (input: TraceStatsInput) => {
+      const result = await f.tool("trace_stats").call(input);
+      const groups = result.structuredContent?.groups;
 
-    expect(await count({})).toBe(1);
-    expect(await count({ sinceMinutes: 120 })).toBe(2);
-    expect(await count({ sinceMinutes: 180 })).toBe(3);
+      if (!Array.isArray(groups)) throw new Error("Expected trace_stats groups");
+
+      return groups.map((group) => GroupExample(group).example.span).toSorted();
+    };
+
+    expect(await ids({})).toEqual([sid(1), sid(2)]);
+    expect(await ids({ sinceMinutes: 120 })).toEqual([sid(1), sid(2), sid(3)]);
+    expect(await ids({ sinceMinutes: 180 })).toEqual([sid(1), sid(2), sid(3), sid(4)]);
 
     const none = await f.tool("trace_stats").call({ sinceMinutes: 10 });
     expect(none.content[0]!.text).toEndWith(
@@ -142,15 +158,33 @@ test("trace_stats says the text cap, not limit, cut rows it fetched (ENG-1238)",
     example: { trace: "a".repeat(32), span: "b".repeat(16) },
   }));
 
+  const window = { since: "2026-12-05T00:00:00.000Z", minutes: 60 };
+
   const view = statsView(
     { groups, groupCount: 100, spans: 100, truncated: false, coveredSince: null },
-    { since: "2026-12-05T00:00:00.000Z", minutes: 60 }
+    window
   );
 
-  const shown = view.text.split("\n").length - 1;
+  const [header, ...rows] = view.text.split("\n");
+  const shown = rows.length;
 
+  const notice = (count: number) =>
+    `(${count} shown of 100; narrow filters: the 16,000-character cap cut ${100 - count} rows)`;
+
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(groups.length);
   expect(view.text.length).toBeLessThanOrEqual(16_000);
-  expect(view.text.split("\n")[0]).toContain(
-    `(${shown} shown of 100; narrow filters: the 16,000-character cap cut ${100 - shown} rows)`
+  expect(header).toContain(notice(shown));
+  expect(view.data.groups).toEqual(groups.slice(0, shown));
+
+  for (const [i, row] of rows.entries()) expect(row).toStartWith(`GET /reports/${i}/`);
+
+  const single = statsView(
+    { groups: [groups[shown]!], groupCount: 1, spans: 1, truncated: false, coveredSince: null },
+    window
   );
+
+  const firstOmitted = single.text.split("\n")[1]!;
+  const headerWithNext = header!.replace(notice(shown), notice(shown + 1));
+  expect([headerWithNext, ...rows, firstOmitted].join("\n").length).toBeGreaterThan(16_000);
 });

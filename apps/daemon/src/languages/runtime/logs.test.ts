@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { Predicate } from "effect";
+import type {
+  LanguageContextIdentity,
+  LanguageServerLogEvent,
+  LanguageServerLogLine,
+} from "@polaris/protocol";
 import { ServerLogs } from "./logs.ts";
-import { fixture } from "./fixtures.testing.ts";
+import { providerReady, runtimeTest, settlementFixture as fixture } from "./cleanup.testing.ts";
 
 test("log ring bounds line count, UTF-8 bytes and individual lines", async () => {
   const f = await fixture();
@@ -104,93 +109,88 @@ test("log backlog and live delivery are atomic; slow subscribers and cancellatio
   }
 });
 
-test("broker logs are private to Client/checkout and close on restart or disconnect", async () => {
-  const f = await fixture("logs");
+async function fixtureLogBatch(
+  feed: AsyncIterableIterator<LanguageServerLogEvent>,
+  context: LanguageContextIdentity
+) {
+  const expected = new Map<string, LanguageServerLogLine["source"]>([
+    ["private fixture log", "logMessage"],
+    ["private fixture show", "showMessage"],
+    ["private fixture stderr", "stderr"],
+  ]);
 
-  try {
-    const { context } = await f.acquire();
+  const sequences: number[] = [];
 
-    expect(() => f.broker.watchLog("one", context)).toThrow();
+  while (expected.size > 0) {
+    const event = await feed.next();
 
-    await f.open("one", context);
+    if (event.done) throw new Error(`Missing provider logs: ${[...expected.keys()].join(", ")}`);
 
-    await f.ready("one", context);
+    expect(event.value.context).toEqual(context);
 
-    const controller = new AbortController();
+    for (const line of Predicate.isTagged(event.value, "Snapshot")
+      ? event.value.lines
+      : [event.value.line]) {
+      const source = expected.get(line.text);
 
-    const timeout = setTimeout(() => controller.abort(), 5000);
+      if (source === undefined) throw new Error(`Unexpected provider log: ${line.text}`);
+      expect(line.source).toBe(source);
+      expected.delete(line.text);
+      sequences.push(line.sequence);
+    }
+  }
 
-    const source = f.broker.watchLog("one", context, controller.signal);
+  return sequences;
+}
 
-    const lines: string[] = [];
+runtimeTest(
+  "broker logs are private to Client/checkout and close on restart or disconnect",
+  async () => {
+    const f = await fixture("logs");
 
     try {
-      for await (const event of source) {
-        expect(event.context).toEqual(context);
+      const { context } = await f.acquire();
 
-        if (Predicate.isTagged(event, "Snapshot"))
-          lines.push(...event.lines.map((line) => line.text));
-        else lines.push(event.line.text);
+      expect(() => f.broker.watchLog("one", context)).toThrow();
 
-        if (lines.length >= 3) break;
-      }
+      await f.open("one", context);
+
+      await providerReady(f, "one", context);
+
+      const originalSignal = AbortSignal.timeout(10_000);
+      const source = f.broker.watchLog("one", context, originalSignal);
+      expect(await fixtureLogBatch(source, context)).toEqual([1, 2, 3]);
+
+      expect(() => f.broker.watchLog("two", context)).toThrow();
+
+      expect(() => f.broker.watchLog("one", { ...context, checkout: f.worktree })).toThrow();
+
+      const publicFeed = f.broker.watch("one", context)[Symbol.asyncIterator]();
+
+      const initial = await publicFeed.next();
+
+      expect(JSON.stringify(initial.value)).not.toContain("private fixture");
+
+      await publicFeed.return?.();
+
+      const waiting = source.next();
+      const restarted = await f.broker.restart("one", context);
+
+      expect((await waiting).done).toBe(true);
+      originalSignal.throwIfAborted();
+      expect(() => f.broker.watchLog("one", context)).toThrow();
+
+      await providerReady(f, "one", restarted.context);
+      const replacementSignal = AbortSignal.timeout(10_000);
+      const next = f.broker.watchLog("one", restarted.context, replacementSignal);
+      expect(await fixtureLogBatch(next, restarted.context)).toEqual([1, 2, 3]);
+
+      const disconnecting = next.next();
+      await f.broker.disconnectAndWait("one");
+      expect((await disconnecting).done).toBe(true);
+      replacementSignal.throwIfAborted();
     } finally {
-      clearTimeout(timeout);
-      controller.abort();
+      await f.dispose();
     }
-
-    expect(lines).toContain("private fixture log");
-
-    expect(lines).toContain("private fixture show");
-
-    expect(lines).toContain("private fixture stderr");
-
-    expect(() => f.broker.watchLog("two", context)).toThrow();
-
-    expect(() => f.broker.watchLog("one", { ...context, checkout: f.worktree })).toThrow();
-
-    const publicFeed = f.broker.watch("one", context)[Symbol.asyncIterator]();
-
-    const initial = await publicFeed.next();
-
-    expect(JSON.stringify(initial.value)).not.toContain("private fixture");
-
-    await publicFeed.return?.();
-
-    const retired = f.broker.watchLog("one", context);
-
-    await retired.next();
-
-    const waiting = retired.next();
-
-    const restarted = await f.broker.restart("one", context);
-
-    expect((await waiting).done).toBe(true);
-
-    expect(() => f.broker.watchLog("one", context)).toThrow();
-
-    await f.ready("one", restarted.context);
-
-    const next = f.broker.watchLog("one", restarted.context);
-
-    const backlog = await next.next();
-
-    if (backlog.done || !Predicate.isTagged(backlog.value, "Snapshot"))
-      throw new Error("No restart backlog");
-
-    if (backlog.value.lines.length === 0) {
-      const first = await next.next();
-
-      if (first.done || !Predicate.isTagged(first.value, "Line"))
-        throw new Error("No restart line");
-
-      expect(first.value.line.sequence).toBe(1);
-    } else expect(backlog.value.lines[0]?.sequence).toBe(1);
-
-    await f.broker.disconnectAndWait("one");
-
-    expect((await next.next()).done).toBe(true);
-  } finally {
-    await f.dispose();
   }
-});
+);

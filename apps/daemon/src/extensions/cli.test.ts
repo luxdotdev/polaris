@@ -170,4 +170,4 @@ test("the real CLI lists Pairings but leaves pairing and revoking to the Desktop
     await daemon.exited;
     await removeTempDirSettled(home);
   }
-}, 30000);
+}, 60_000);

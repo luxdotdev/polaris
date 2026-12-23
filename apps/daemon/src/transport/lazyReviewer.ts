@@ -3,7 +3,7 @@ import type { ReviewerLive } from "../reviewer/index.ts";
 import { followAutomatic } from "../reviewer/automatic.ts";
 import { needsReviewerStartup, registerReviewerSessions } from "../reviewer/recovery.ts";
 import { Reviewer } from "../reviewer/service.ts";
-import { cacheDaemonBuild } from "./lazy.ts";
+import { cacheScopedBuild } from "./lazy.ts";
 
 type ReviewerBase = Layer.Services<ReturnType<typeof ReviewerLive>>;
 
@@ -15,14 +15,14 @@ export const lazyReviewer = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<ReviewerBase>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("../reviewer/index.ts"));
 
         const built = yield* Layer.buildWithMemoMap(
           module.ReviewerLive({ automatic: false }),
           memoMap,
-          scope
+          attempt
         ).pipe(Effect.provide(context), Effect.orDie);
 
         return Context.get(built, Reviewer);

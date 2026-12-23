@@ -52,6 +52,7 @@ Two things in Polaris don't fit:
 
 - Per-chunk render time of a 7.5 KB streamed answer in 24-character chunks (happy-dom, the
   `streamTiming` harness): p50 0.24 ms, p95 0.85 ms, against Streamdown's 0.88 ms and 2.1 ms.
+  `streamWork.test.tsx` replaced the harness; it counts the HTML each chunk parses instead.
 - Words' own fade-in and caret, and its DOM patching, are not used. Raw HTML in a streamed message
   is dropped by the session (it was sanitized and shown before); Review and Preview keep it.
 - Pele's SVG does not pass through the hast sanitizer: it is rendered as trusted HTML once

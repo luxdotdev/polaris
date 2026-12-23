@@ -8,7 +8,7 @@ import {
 } from "@polaris/protocol/relay/party";
 import { Effect, Option, Redacted } from "effect";
 import curve from "noise-handshake/dh";
-import { memoryLog } from "../log.ts";
+import { type Log, memoryLog } from "../log.ts";
 import { type FakeHost, startFakeHost } from "../testing/host.ts";
 import { defaultHandlers } from "../testing/hosts.ts";
 import { type FakeRelay, startFakeRelay } from "../testing/relay.ts";
@@ -41,11 +41,12 @@ const linkTo = async (host: FakeHost) => {
   return { owner: { personId: "p", hostId: crypto.randomUUID(), linkAddress }, target };
 };
 
+/** The deadline only guards against a hang: no test here waits for it. */
 const summarise = (pool: ReturnType<typeof linkPool>, link: Awaited<ReturnType<typeof linkTo>>) =>
   pool.use(
     link.owner,
     async () => link.target,
-    Date.now() + 2_000,
+    Date.now() + 15_000,
     (open) =>
       Effect.runPromise(open.rpc.client["remoteAgent.summary"]({ token: Redacted.make("t") }))
   );
@@ -131,25 +132,29 @@ test("a hybrid link wipes the classic init's ephemeral secret too (ENG-1460)", a
   }
 });
 
+/** A pool's log, and the fields of its first `closed` line, once it is written. */
+const closingLog = () => {
+  const { promise: closed, resolve } = Promise.withResolvers<Parameters<Log>[1]>();
+
+  const log: Log = (event, fields) => {
+    if (event === "gateway.link" && fields?.change === "closed") resolve(fields);
+  };
+
+  return { log, closed };
+};
+
 test("a Host that goes offline ends the link at once, and the next call fails offline without waiting", async () => {
   const host = await startFakeHost(relay.url, defaultHandlers);
-  const { log, lines } = memoryLog();
+  const { log, closed } = closingLog();
   const pool = linkPool({ log, seen: () => {} });
   const link = await linkTo(host);
   await summarise(pool, link);
 
   host.stop();
-  await Bun.sleep(50);
-  expect(lines).toContainEqual({
-    event: "gateway.link",
-    host: link.owner.hostId,
-    change: "closed",
-    why: "presence",
-  });
+  expect(await closed).toEqual({ host: link.owner.hostId, change: "closed", why: "presence" });
 
-  const started = Date.now();
+  // A call that waited for a handshake reply would fail as "timeout".
   const failed = await rejection(summarise(pool, link));
   expect(failed).toBeInstanceOf(LinkError);
   expect(failed).toMatchObject({ reason: "offline" });
-  expect(Date.now() - started).toBeLessThan(500);
 });

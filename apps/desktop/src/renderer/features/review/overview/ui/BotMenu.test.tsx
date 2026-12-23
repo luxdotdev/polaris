@@ -51,8 +51,8 @@ afterEach(() => {
   poster.current = real;
   standInBridge(null);
 
-  // Sonner keeps toasts across files and numbers them from 1: none of ours may greet the next file.
-  for (let id = 1; id <= 500; id++) dismissToast(id);
+  // Sonner replays toasts still active to the next file's Toaster.
+  dismissToast();
 });
 
 let bots = 0;

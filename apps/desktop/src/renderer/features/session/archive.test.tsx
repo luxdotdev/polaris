@@ -1,6 +1,6 @@
 import "../../test/dom.testing.ts";
 import { SessionId } from "@polaris/protocol";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
@@ -19,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  dismissToast();
   cleanup();
   standInBridge(null);
 });

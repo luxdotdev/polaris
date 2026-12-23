@@ -72,7 +72,7 @@ const compileRustHelper = (): string => {
 
   const targetDir = process.env.CARGO_TARGET_DIR ?? join(workspace, "target");
 
-  const built = withBuildLock(join(targetDir, "contract", "build.lock"), () =>
+  const built = withBuildLock(join(targetDir, "contract", "build.sqlite"), () =>
     Bun.spawnSync(
       [
         cargo,
@@ -260,8 +260,8 @@ describe("TS↔Rust wire parity", () => {
 
   propTest(
     "from_base64url matches fromBase64Url on acceptance and decoded bytes",
-    { maxRuns: 150 },
-    property(gen.array(b64Input, { minLength: 1, maxLength: 8 }), (inputs, cx) => {
+    { maxRuns: 10 },
+    property(gen.array(b64Input, { minLength: 1, maxLength: 120 }), (inputs, cx) => {
       const rust = runRust({ base64url: inputs }).base64url;
 
       for (let i = 0; i < inputs.length; i++) {
@@ -294,18 +294,23 @@ describe("TS↔Rust wire parity", () => {
 
   propTest(
     "verify_ed25519 matches WebCrypto on valid, mutated, wrong-length, and non-canonical-S vectors",
-    { maxRuns: 100 },
-    property(standardEd25519Case, async (c, cx) => {
-      const { key, msg, sig } = buildStandardVector(c);
-      cx.collect(c.kind);
+    { maxRuns: 10 },
+    property(gen.array(standardEd25519Case, { minLength: 1, maxLength: 20 }), async (cases, cx) => {
+      const vectors = cases.map(buildStandardVector);
 
-      const tsOk = await verifyEd25519(key, msg, sig);
+      const rust = runRust({
+        ed25519: vectors.map(({ key, msg, sig }) => ({
+          keyHex: toHex(key),
+          msgHex: toHex(msg),
+          sigHex: toHex(sig),
+        })),
+      }).ed25519;
 
-      const rustOk = runRust({
-        ed25519: [{ keyHex: toHex(key), msgHex: toHex(msg), sigHex: toHex(sig) }],
-      }).ed25519[0]!;
-
-      expect(rustOk, `ed25519-parity:${c.kind}`).toBe(tsOk);
+      for (const [i, { key, msg, sig }] of vectors.entries()) {
+        const kind = cases[i]!.kind;
+        cx.collect(kind);
+        expect(rust[i], `ed25519-parity:${kind}`).toBe(await verifyEd25519(key, msg, sig));
+      }
     })
   );
 
@@ -340,7 +345,8 @@ describe("TS↔Rust wire parity", () => {
       const tsVerifyOk = await verifyEd25519(point, new Uint8Array(0), sig);
 
       expect(tsTicketOk, `ts-ticket:${toHex(point)}`).toBe(false);
-      expect(rustOk[i], `ed25519-small-order-parity:${toHex(point)}`).toBe(tsVerifyOk);
+      expect(tsVerifyOk, `ts-small-order:${toHex(point)}`).toBe(false);
+      expect(rustOk[i], `rust-small-order:${toHex(point)}`).toBe(false);
     }
   });
 });

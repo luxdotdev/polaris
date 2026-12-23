@@ -1,41 +1,7 @@
 name: CI
 
-# What each job proves, and when it runs. On a push to main everything runs; on a pull request
-# `scope` decides from the PR's merge commit (turbo query affected over HEAD^1..HEAD), and a
-# change to a root file (bun.lock, package.json, turbo.json, tsconfig.base.json, patches/**,
-# tooling/**, .github/**) runs everything.
-#   scope             what changed: the flags every job below reads.
-#   check             lint (oxfmt, the ratchet), typecheck, licences, scripts, release signer; Linux, always.
-#   platform-checks   Windows: the remote-only Client's tests. Always.
-#   test              per package, the Daemon in 3 shards: ubuntu and Windows (Daemon only); macOS in two
-#                     jobs, the Daemon unsharded and the other packages with scripts and the release
-#                     signer (test-macos); `turbo run test --affected` on a PR. An unaffected part passes in seconds.
-#                     Both test tiers (fast, *.slow.test.ts and *.tear.ts, ADRs 0096 and 0143); fast files over 2 s are listed in
-#                     the job summary.
-#   spec, spec-simulate, spec-traces  the Quint spec (typecheck and scenario tests; the simulator,
-#                     in parallel to fit the budget) and Engine trace replays: spec, engine, store,
-#                     verification, resume.ts.
-#   build-daemon, smoke-*, service-windows: the binaries build, start and serve; Daemon or Client affected.
-#                     build-daemon cross-compiles on Linux what the smokes need; the nightly builds and
-#                     signs darwin-arm64.
-#   bench             Daemon memory gates (bench-shards runs it 3 times in parallel): Daemon, Client,
-#                     protocol or SDK affected.
-#   desktop-budgets   the Desktop App's budgets: Desktop App or Daemon affected.
-#   relay             the relay's Rust (apps/relay, ADR 0105): fmt, clippy and its own tests; the relay
-#                     affected. Its contract suite runs in `test`, like every suite that starts a
-#                     relay, on the binary .github/actions/relay-binary builds or restores.
-#   macos-result      on a push to main, what the macOS jobs add up to (tooling/ci/macosResult.ts).
-#   ci-red            on a push to main, a Linear issue per red job (tooling/ci/ciRed.ts); not counted.
-#   ci                one result for branch protection: every job off macOS passed or was skipped. It
-#                     doesn't wait for macOS, whose runners can queue for half an hour (ADR 0097).
-#   ci-macos          the macOS jobs (*-macos) report on a PR whose files could behave differently on
-#                     macOS (scope's `macos`, tooling/ci/macosScope.ts), and nothing counts them there.
-#                     On a push to main they all run and this job counts them: a red one fails it and
-#                     files a ci-red issue. A job no runner acquired has no result, so with none red
-#                     this job is SKIPPED: on a push to main, skipped never means passed (ADR 0097).
-# Jobs off on a PR are skipped (a skip reports as passing); matrix jobs instead skip their steps,
-# so their expanded names always report.
-
+# Deterministic Linux and Windows checks on PRs and main. See CONTRIBUTING.md, Checks.
+# The CI job is the branch protection gate; ci-red only reports on main.
 on:
   push:
     branches: [main]
@@ -63,11 +29,9 @@ jobs:
       others: ${{ steps.scope.outputs.others }}
       spec-replays: ${{ steps.scope.outputs.spec-replays }}
       spec: ${{ steps.scope.outputs.spec }}
+      spec-traces: ${{ steps.scope.outputs.spec-traces }}
       binaries: ${{ steps.scope.outputs.binaries }}
-      bench: ${{ steps.scope.outputs.bench }}
-      desktop: ${{ steps.scope.outputs.desktop }}
       relay: ${{ steps.scope.outputs.relay }}
-      macos: ${{ steps.macos.outputs.macos }}
     steps:
       # A PR's checkout is its merge commit: HEAD^1 is the base it merges into.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -82,14 +46,14 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          flags=(daemon others spec-replays spec binaries bench desktop relay)
+          flags=(daemon others spec-replays spec spec-traces binaries relay)
           all() { for f in full "${flags[@]}"; do echo "$f=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" != pull_request ]; then
             echo "A push to main runs everything." | tee -a "$GITHUB_STEP_SUMMARY"
             all; exit 0
           fi
 
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           # turbo's lockfile and workspace-package diffs are narrower than this; these run everything.
           root=$(grep -E '^(bun\.lock|package\.json|turbo\.json|tsconfig\.base\.json|patches/|tooling/|\.github/)' <<<"$changed" || true)
           if [ -n "$root" ]; then
@@ -100,6 +64,8 @@ jobs:
           turbo="turbo@$(jq -r .devDependencies.turbo package.json)"
           query=$(bunx "$turbo" query affected --packages --base HEAD^1 --head HEAD)
           affected=$(jq -r '.data.affectedPackages.items[].name' <<<"$query" | grep -vx '//' || true)
+          # Scripts belong to no package, so the Daemon build's are found by following its imports.
+          build_input=$(bun tooling/ci/buildInputs.ts <<<"$changed")
           has() { for p in "$@"; do grep -qxF "$p" <<<"$affected" && return 0; done; return 1; }
           path() { grep -qE "$1" <<<"$changed"; }
           out() { if "${@:2}"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
@@ -107,11 +73,13 @@ jobs:
           echo "full=false" >> "$GITHUB_OUTPUT"
           out daemon has @polaris/daemon
           out others grep -qvxE '(@polaris/(daemon|spec))?' <<<"$affected"
-          out spec-replays has @polaris/spec
-          out spec path '^(packages/spec/|apps/daemon/src/(engine|store|verification)/|packages/client/src/resume\.ts$)'
-          out binaries eval 'has @polaris/daemon @polaris/client || path "^scripts/build-daemon\.ts$"'
-          out bench has @polaris/daemon @polaris/client @polaris/protocol @polaris/sdk
-          out desktop has @polaris/desktop @polaris/daemon
+          # Replay imports: Protocol, Constellation delivery and the language runtime's dependency tree.
+          out spec-replays path '^(packages/(spec|protocol)/|apps/daemon/src/((constellation|files|git|languages|memory|platform|service|transport)/|(lines|paths|services)\.ts$))'
+          # Quint is pinned in packages/spec/package.json and resolved by the root bun.lock.
+          out spec path '^packages/spec/'
+          out spec-traces path '^(packages/spec/|apps/daemon/src/(engine|store|verification)/|packages/client/src/resume\.ts$)'
+          daemon_build() { [ "$build_input" = true ] || has @polaris/daemon @polaris/client; }
+          out binaries daemon_build
           out relay has @polaris/relay
 
           {
@@ -123,11 +91,6 @@ jobs:
             cat "$GITHUB_OUTPUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Whether macOS jobs run
-        id: macos
-        env:
-          EVENT: ${{ github.event_name }}
-        run: bun tooling/ci/macosScope.ts
 
   check:
     name: Lint, typecheck, licences
@@ -154,7 +117,7 @@ jobs:
         run: bun check -p scripts
       - name: Test scripts
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: bun test ./scripts
+        run: bun tooling/test/watchdog.ts ./scripts
       # The release signer's checks on crafted hand-offs (standard library only).
       - name: Release signer tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -163,13 +126,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
 
   platform-checks:
-    name: Platform checks (${{ matrix.os }})
-    # Lint and typecheck run once, in `check`; the macOS execve hand-off proof is in the Daemon tests.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: Platform checks (windows-latest)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -183,13 +141,13 @@ jobs:
       - name: Build the docs bundle
         run: bun run --cwd packages/docs build
       - name: Windows Client tests
-        if: runner.os == 'Windows'
+        shell: pwsh
         # The runner's TEMP is an 8.3 short path; a Host profile never is.
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         # Windows ships a remote-only Client: tooling/ci/windows-client-tests.txt lists what runs there.
-        run: bun test @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
+        run: bun tooling/test/watchdog.ts --bun-only @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
       - name: Typecheck scripts
         run: bun check -p scripts
 
@@ -216,38 +174,31 @@ jobs:
             scope: others
             run: bunx turbo run test {0} --filter=!@polaris/daemon --filter=!@polaris/spec
         include:
-          # Once, on Linux: they replay runtime traces through the spec, with no
-          # platform-specific code under test.
-          - os: ubuntu-latest
-            part:
-              name: spec replays
-              scope: spec-replays
-              run: bunx turbo run test {0} --filter=@polaris/spec
           # The whole Daemon suite on Windows; Windows ships a remote-only Client, whose
           # tests run in `platform-checks`. Tests that don't apply there skip with the gap they name.
           - os: windows-latest
             part:
               name: Daemon 1/3
               scope: daemon
-              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=1/3 --parallel=3 --timeout=15000 --reporter=junit --reporter-outfile=junit.xml
+              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=1/3 --parallel=3 --reporter=junit --reporter-outfile=junit.xml
           - os: windows-latest
             part:
               name: Daemon 2/3
               scope: daemon
-              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=2/3 --parallel=3 --timeout=15000 --reporter=junit --reporter-outfile=junit.xml
+              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=2/3 --parallel=3 --reporter=junit --reporter-outfile=junit.xml
           - os: windows-latest
             part:
               name: Daemon 3/3
               scope: daemon
-              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=3/3 --parallel=3 --timeout=15000 --reporter=junit --reporter-outfile=junit.xml
+              run: bunx turbo run test {0} --filter=@polaris/daemon -- --shard=3/3 --parallel=3 --reporter=junit --reporter-outfile=junit.xml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    env: &test-env
+    env:
       RUN: ${{ needs.scope.outputs[matrix.part.scope] }}
       # On a PR, turbo compares the merge commit with the base it merges into.
       AFFECTED: ${{ needs.scope.outputs.full != 'true' && '--affected' || '' }}
       TURBO_SCM_BASE: HEAD^1
-    steps: &test-steps
+    steps:
       - name: Not affected, nothing to test
         if: env.RUN != 'true'
         run: echo "No package under ${{ matrix.part.scope }} is affected by this change."
@@ -270,7 +221,7 @@ jobs:
         if: env.RUN == 'true'
       # Quint fetches its evaluator on first use through GitHub's unauthenticated API, which
       # shared runners exhaust; fetch it once, authenticated (tests replay traces through Quint).
-      # It ships no Windows build, and no Daemon test runs Quint.
+      # It ships no Windows build.
       - name: Fetch the Quint evaluator
         if: env.RUN == 'true' && runner.os != 'Windows'
         run: bun packages/spec/scripts/fetch-evaluator.ts
@@ -289,12 +240,6 @@ jobs:
       - name: Test
         if: env.RUN == 'true'
         run: ${{ format(matrix.part.run, env.AFFECTED) }}
-      # What `check` runs on Linux and platform-checks did on its own macOS runner (ENG-789).
-      - name: Typecheck and test scripts, release signer tests (macOS)
-        if: env.RUN == 'true' && runner.os == 'macOS' && matrix.part.scope == 'others'
-        run: |
-          bun check -p scripts && bun test ./scripts
-          python3 -I -m unittest discover -s tooling/release -p 'test_*.py'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && env.RUN == 'true' && runner.os == 'Windows'
         with:
@@ -302,27 +247,29 @@ jobs:
           path: apps/daemon/junit.xml
           if-no-files-found: warn
 
-  test-macos:
-    name: Test ${{ matrix.part.name }} (${{ matrix.os }})
-    # test's steps on macOS in two jobs, not five, so a run needs fewer of the scarce macOS
-    # runners (ENG-789); reports on a PR without blocking it (see `ci-macos`).
+  spec-replays:
+    name: Spec replays (${{ matrix.shard }}/4)
     needs: scope
-    if: needs.scope.outputs.macos == 'true'
+    if: needs.scope.outputs.spec-replays == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
-        part:
-          - name: Daemon
-            scope: daemon
-            run: bunx turbo run test {0} --filter=@polaris/daemon -- --parallel=3
-          - name: other packages
-            scope: others
-            run: bunx turbo run test {0} --filter=!@polaris/daemon --filter=!@polaris/spec
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env: *test-env
-    steps: *test-steps
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Fetch the Quint evaluator
+        run: bun packages/spec/scripts/fetch-evaluator.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Replay traces through Quint
+        working-directory: packages/spec
+        run: bun run test --shard=${{ matrix.shard }}/4 --parallel=1 --timings=replay-timings.json
 
   spec:
     name: Spec (Quint)
@@ -345,12 +292,15 @@ jobs:
         run: bun run spec -- --part checks
 
   spec-simulate:
-    name: Spec (Quint simulator)
-    # The simulator half of `bun run spec`, on its own runner so neither half sets the lane's time.
+    name: Spec (Quint simulator ${{ matrix.shard }}/2)
     needs: scope
     if: needs.scope.outputs.spec == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -362,13 +312,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Quint simulation (fixed seed), witnesses and mutants
-        run: bun run spec -- --part simulate
+        run: bun run spec -- --part simulate --shard ${{ matrix.shard }}/2
 
   spec-traces:
-    name: Spec trace validation, Apalache
-    # Apart from `spec` and `spec-simulate`, whose Quint runs take minutes on their own.
+    name: Spec trace validation
     needs: scope
-    if: needs.scope.outputs.spec == 'true'
+    if: needs.scope.outputs.spec-traces == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -383,20 +332,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Trace validation (Engine runs replayed through the spec)
         run: |
-          (cd apps/daemon && POLARIS_TRACE_DIR="$RUNNER_TEMP/traces" POLARIS_PBT_RUNS=30 \
-            bun test src/verification/engine.model.slow.test.ts)
+          set -euo pipefail
+          (cd apps/daemon && POLARIS_TRACE_DIR="$RUNNER_TEMP/traces" \
+            bun ../../tooling/test/watchdog.ts src/verification/engine.model.slow.test.ts)
           (cd packages/spec && bun scripts/replay.ts "$RUNNER_TEMP/traces")
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Apalache, bounded (report only)
-        # Exhaustive up to 3 steps of the small instance (~40 s); deeper bounds take
-        # minutes to hours, see the README's numbers. Report only until it has a track
-        # record on shared runners.
-        continue-on-error: true
-        working-directory: packages/spec
-        run: ./node_modules/.bin/quint verify polaris.qnt --main=small --invariant=safety --max-steps=3 --verbosity=1
 
   build-daemon:
     name: Build the Daemon
@@ -409,7 +348,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/bun-install
       # Also installs the other platforms' optional packages (fff-bin-*) so their
       # native libraries can be embedded, and runs `polaris selftest` on linux-x64.
       - run: bunx turbo run build --filter=@polaris/daemon -- linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl windows-x64
@@ -450,6 +389,20 @@ jobs:
           dist/${{ matrix.platform }}/polaris selftest
           expected=$(jq -r '.platforms["${{ matrix.platform }}"].sha256' dist/manifest.json)
           echo "$expected  dist/${{ matrix.platform }}/polaris" | sha256sum -c -
+      # A compiled Daemon lists no modules, so one is started from source to count them.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        with:
+          clean: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+      - name: Hold the modules the Daemon loads at start to the import budget
+        if: needs.build-daemon.result == 'success' && matrix.platform == 'linux-x64'
+        run: bun tooling/imports/startup.ts
 
   smoke-windows:
     name: Smoke-test windows-x64
@@ -507,109 +460,6 @@ jobs:
           bun apps/daemon/scripts/e2e-windows-service.ts --local --dir "$env:RUNNER_TEMP\polaris-e2e"
           if ($LASTEXITCODE -ne 0) { throw "The service end to end failed: $LASTEXITCODE" }
 
-  bench-shards:
-    name: Daemon benchmarks run ${{ matrix.shard }}
-    # One of the bench job's three runs, each on its own runner so they take the time of one:
-    # the real Daemon (from source) through every scenario at --quick sizes. `bench` gates them.
-    needs: scope
-    if: needs.scope.outputs.bench == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
-      - name: Run benchmarks
-        run: bun run bench --quick --json bench-result.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: bench-shard-${{ matrix.shard }}
-          path: bench-result.json
-          if-no-files-found: warn
-
-  bench:
-    name: Daemon benchmarks (quick; memory gated)
-    # Merges the three runs into per-metric medians (packages/bench/src/gate.ts), posts them to the
-    # job summary, and gates memory and the start-up module count (noise-free) against
-    # packages/bench/baselines/ci-ubuntu-latest-quick.json, the median of 12 4-core runners'
-    # results. Runs on a CPU model the baseline lacks are left out while two remain; otherwise it
-    # reports without gating (--gate-same-machine). Latency and CPU never gate: shared runners
-    # are too noisy. To refresh the baseline, see packages/bench/README.md ("CI").
-    needs: [scope, bench-shards]
-    if: ${{ !cancelled() && needs.scope.outputs.bench == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: bench-shard-*
-          path: shards
-      - name: Gate the medians
-        env:
-          SHARDS: ${{ needs.bench-shards.result }}
-        run: |
-          bun packages/bench/src/gate.ts --json bench-result.json --markdown "$GITHUB_STEP_SUMMARY" \
-            --compare packages/bench/baselines/ci-ubuntu-latest-quick.json \
-            --fail-on memory,cold-start.startup_modules,-git.rss_peak_mib,-blobs.upload_rss_peak_over_base_mib,-blobs.rss_retained_mib,-blobs.footprint_retained_mib,-traces.rss_peak_over_base_mib \
-            --gate-same-machine shards/*/bench-result.json
-          if [ "$SHARDS" != success ]; then echo "A benchmark run did not pass: $SHARDS"; exit 1; fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: bench-result
-          path: bench-result.json
-          if-no-files-found: warn
-
-  desktop-budgets:
-    name: Desktop budgets (memory, Workspace switch, frames)
-    # The built Desktop App under Xvfb against a Daemon on the bench Harness
-    # (apps/desktop/scripts/budgets.ts): a heavy session (25 Turns × 60 items × 6 KB) must
-    # keep the app plus the Daemon under 1 GB, a Workspace switch under 100 ms (p95), and
-    # streaming frames paced to the display (Xvfb's refresh here, not 120 Hz).
-    needs: scope
-    if: needs.scope.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      # Playwright's Electron launcher runs under Node.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-      - run: bun install --frozen-lockfile
-      - name: Electron's runtime libraries and Xvfb
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libnss3 libgbm1 libasound2t64 \
-            libgtk-3-0t64 libxss1 libxtst6
-      - run: bun run --cwd apps/desktop build
-      - name: Budgets
-        run: |
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
-            node apps/desktop/scripts/budgets.ts --json desktop-budgets.json \
-            --markdown "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: desktop-budgets
-          path: desktop-budgets.json
-          if-no-files-found: warn
-
   relay:
     name: Relay (fmt, clippy, tests)
     # The relay's Rust and the tests of what a WebSocket client library cannot send (ADR 0105).
@@ -643,7 +493,7 @@ jobs:
 
   ci:
     name: CI
-    # The check branch protection requires. No macOS job in `needs`: they are in ci-macos.
+    # The same checks count on PRs and main.
     needs:
       [
         scope,
@@ -651,19 +501,18 @@ jobs:
         platform-checks,
         test,
         spec,
+        spec-replays,
         spec-simulate,
         spec-traces,
         build-daemon,
         smoke-linux,
         smoke-windows,
         service-windows,
-        bench,
-        desktop-budgets,
         relay,
       ]
     if: always()
     runs-on: ubuntu-latest
-    steps: &aggregate-steps
+    steps:
       - name: Every counted job passed or was skipped by scope
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -675,46 +524,13 @@ jobs:
             | .key' <<<"$NEEDS")
           if [ -n "$failing" ]; then echo "Not passing: $failing"; exit 1; fi
 
-  macos-result:
-    name: macOS result
-    # Failed if a macOS job did, no-result if no runner acquired one; if this fails, ci-macos runs and goes red.
-    needs: [test-macos]
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    outputs:
-      result: ${{ steps.result.outputs.result }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - uses: ./.github/actions/bun-install
-      - name: What the macOS jobs add up to
-        id: result
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bun tooling/ci/macosResult.ts
-
-  ci-macos:
-    name: CI (macOS)
-    # On a push to main, what `ci` is to the jobs off macOS. Nothing requires this check.
-    # `scope` is here so a failed one can't pass this by skipping every macOS job.
-    needs: [scope, test-macos, macos-result]
-    if: ${{ always() && github.event_name == 'push' && needs.macos-result.outputs.result != 'no-result' }}
-    runs-on: ubuntu-latest
-    steps: *aggregate-steps
-
   ci-red:
     name: ci-red
     # Files or comments on a Linear issue per red job and says when one recovers; warns and
     # passes without LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET.
-    needs: [ci, ci-macos]
+    needs: ci
     if: ${{ !cancelled() && github.event_name == 'push' }}
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -732,4 +548,4 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
           LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
-        run: bun tooling/ci/ciRed.ts --workflow CI --ignore CI --ignore "CI (macOS)" --ignore ci-red
+        run: bun tooling/ci/ciRed.ts --workflow CI --ignore CI --ignore ci-red

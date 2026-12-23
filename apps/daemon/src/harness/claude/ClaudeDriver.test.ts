@@ -8,11 +8,19 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { join } from "node:path";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { type ClaudeDriverOptions, makeClaudeDriver, parseVersion } from "./ClaudeDriver.ts";
-import { assistant, FakeClaude, init, result, streamEvent, toolResult } from "./fakeClaude.ts";
+import {
+  assistant,
+  collectEvents,
+  FakeClaude,
+  init,
+  result,
+  streamEvent,
+  toolResult,
+} from "./fakeClaude.ts";
 import { unstamped } from "../itemClock.testing.ts";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
@@ -57,28 +65,8 @@ const openFake = async (
       .pipe(Scope.provide(scope))
   );
 
-  const events: HarnessEvent[] = [];
-  /** The same events with their start stamps; `events` has them cleared. */
-  const stamped: HarnessEvent[] = [];
-  let ended = false;
-  Effect.runFork(
-    Stream.runForEach(session.events, (e) =>
-      Effect.sync(() => {
-        stamped.push(e);
-        events.push(unstamped(e));
-      })
-    ).pipe(Effect.ensuring(Effect.sync(() => (ended = true))))
-  );
-
-  const until = async (predicate: () => boolean, label = "condition") => {
-    for (let i = 0; i < 400; i++) {
-      if (predicate()) return;
-      await Bun.sleep(2);
-    }
-
-    throw new Error(`timed out waiting for ${label}; events: ${JSON.stringify(events, null, 1)}`);
-  };
-
+  const collector = collectEvents(session.events, { map: unstamped });
+  const { events } = collector;
   const has = (tag: HarnessEvent["_tag"]) => () => events.some(HarnessEvent.$is(tag));
 
   /** The first event with this tag; fails the test when there is none. */
@@ -94,13 +82,17 @@ const openFake = async (
     fake,
     session,
     events,
-    stamped,
-    until,
+    stamped: collector.raw,
+    until: collector.waitFor,
+    drain: collector.drain,
     has,
     first,
-    isEnded: () => ended,
+    isEnded: collector.isEnded,
     run: <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect),
-    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    close: async () => {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
+    },
   };
 };
 
@@ -535,7 +527,8 @@ describe("Claude driver", () => {
 
     // Claude finished the first run before it could fold the steer in: still pending.
     t.fake.emit(result([inputUuid(first)]));
-    await Bun.sleep(20);
+    await t.fake.waitProcessed();
+    await t.drain();
     expect(steers()).toEqual([]);
 
     t.fake.emit(replayOf(second));
@@ -617,7 +610,8 @@ describe("Claude driver", () => {
     expect(t.fake.options!.resume).toBe("claude-session-0");
     expect(t.fake.options!.permissionMode).toBe("bypassPermissions");
     t.fake.emit(init("claude-session-0"));
-    await Bun.sleep(10);
+    await t.fake.waitProcessed();
+    await t.drain();
     // An unchanged cursor is not re-announced.
     expect(t.events.some(HarnessEvent.$is("CursorAssigned"))).toBe(false);
     expect(await t.run(t.session.terminalCommand)).toEqual([

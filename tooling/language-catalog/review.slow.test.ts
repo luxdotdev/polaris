@@ -7,6 +7,9 @@ import { catalog } from "../../apps/daemon/src/languages/catalog";
 import { Tool } from "../../apps/daemon/src/languages/catalog/model";
 import { ReviewRecord, readReviewRecords, reviewFailures, reviewRootFailures } from "./review";
 
+// Reads and hashes every offered tool's evidence: over 5 s on a hosted macOS runner.
+const AUDIT_TIMEOUT_MS = 60_000;
+
 const activeRead = (path: string): Uint8Array => readFileSync(join(import.meta.dir, path));
 
 const read = (path: string): Uint8Array =>
@@ -89,17 +92,21 @@ test("record cannot migrate to another version, artifact or evaluation root", ()
   );
 });
 
-test("the exact catalog remains blocked on real evidence gaps, without circular A1 requirements", () => {
-  const actual = reviewFailures({ tools: catalog.tools, records, read: activeRead });
-  expect(
-    actual
-      .filter((failure) => failure.includes(":missing-evidence:"))
-      .map((failure) => failure.split(":")[0])
-      .sort((a, b) => (a ?? "").localeCompare(b ?? ""))
-  ).toEqual(["jdtls", "shellcheck"]);
-  expect(actual.some((failure) => failure.includes("false-awaiting-review"))).toBe(false);
-  expect(reviewRootFailures(catalog.tools, activeRead)).toEqual([]);
-});
+test(
+  "the exact catalog remains blocked on real evidence gaps, without circular A1 requirements",
+  () => {
+    const actual = reviewFailures({ tools: catalog.tools, records, read: activeRead });
+    expect(
+      actual
+        .filter((failure) => failure.includes(":missing-evidence:"))
+        .map((failure) => failure.split(":")[0])
+        .sort((a, b) => (a ?? "").localeCompare(b ?? ""))
+    ).toEqual(["jdtls", "shellcheck"]);
+    expect(actual.some((failure) => failure.includes("false-awaiting-review"))).toBe(false);
+    expect(reviewRootFailures(catalog.tools, activeRead)).toEqual([]);
+  },
+  AUDIT_TIMEOUT_MS
+);
 
 const retainedNativeEvidence = [
   ["jdtls", "jdt-nested-metadata.json"],
@@ -132,5 +139,5 @@ for (const [id, path] of retainedNativeEvidence) {
       `${id}:false-awaiting-review`
     );
     expect(candidate.artifacts.every((artifact) => artifact.audit === "pending")).toBe(true);
-  }, 25000);
+  }, 60_000);
 }

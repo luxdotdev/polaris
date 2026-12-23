@@ -30,7 +30,7 @@ beforeAll(async () => {
 
   await highlight("warm.ts", "const a = `${1}`; // x");
   await highlight("warm.py", "def a():\n    return 1");
-}, 30_000);
+}, 60_000);
 
 /** Pierre's highlight as the pool's workers run it, counting the texts it was asked for. */
 const highlights = () => {
@@ -143,11 +143,23 @@ describe("the Changes tab's syntax colours", () => {
 
     const syntax = await syntaxOf(file);
 
-    for (const line of file.hunks.flatMap((h) => h.lines)) {
-      const runs = lineSyntax(syntax, file.path, line);
+    const texts = file.hunks
+      .flatMap((h) => h.lines)
+      .map((line) => ({
+        text: line.text,
+        drawn: lineSyntax(syntax, file.path, line)
+          ?.map((r) => r.text)
+          .join(""),
+      }));
 
-      if (runs !== undefined) expect(runs.map((r) => r.text).join("")).toBe(line.text);
-    }
+    expect(texts).toHaveLength(4);
+    expect(texts.map(({ drawn }) => drawn)).toEqual(texts.map(({ text }) => text));
+    expect(coloured(syntax, file)).toEqual([
+      "context  * still the comment */ | punctuation:* punctuation:* string:/",
+      "remove   more `template` text`; | string:`template` string:`;",
+      "add   more `template` text`; const x = 1; | string:`template` string:`; const x = 1;",
+      "context } | string:}",
+    ]);
   });
 
   test("a highlighted row that doesn't spell its line stays plain", () => {

@@ -102,6 +102,8 @@ test("V-398: a Loop reading cut at its cap keeps the Critical and counts the res
     ...leadDismissedReading(all),
   });
 
+  expect(reading.leadDismissed).toHaveLength(LEAD_DISMISSED_MAX);
+  expect(reading.leadDismissedTotal).toBe(all.length);
   expect(reading.leadDismissed.map((e) => e.severity).slice(0, 2)).toEqual(["critical", "medium"]);
   expect(reading.leadDismissedBySeverity).toEqual([
     { severity: "critical", count: 1 },
@@ -116,6 +118,8 @@ test("V-398: a Loop reading cut at its cap keeps the Critical and counts the res
       .slice(0, 2)
       .map((line) => line.trim().slice(0, 14))
   ).toEqual(["V-1 (Critical,", "V-2 (Medium, M"]);
+  expect(lines[0]).toContain(`(${all.length}):`);
+  expect(lines.at(-1)).toContain('vulnerabilities { status: "dismissed", checkout: "all" }');
   expect(lines.at(-1)).toContain(
     `and ${LEAD_DISMISSED_MAX + 12 - DISMISSALS_SHOWN} more left out (${LEAD_DISMISSED_MAX + 12 - DISMISSALS_SHOWN} Low)`
   );

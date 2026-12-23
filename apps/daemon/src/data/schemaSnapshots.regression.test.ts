@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import {
   AgentSession,
   DomainEvent,
@@ -12,6 +12,7 @@ import {
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import { targetKey, targetOf } from "./approvalStore.ts";
 import {
+  FIXTURE_NOW,
   catalog,
   entry,
   fixture,
@@ -26,6 +27,15 @@ type Environment =
   | import("./queryLog.ts").QueryLog
   | import("./database.ts").DataDatabase
   | import("../store/EventStore.ts").EventStore;
+
+// Baselines, activity and Turns are compared by timestamp: one instant for all of them.
+beforeEach(() => {
+  setSystemTime(FIXTURE_NOW);
+});
+
+afterEach(() => {
+  setSystemTime();
+});
 
 const run = (effect: Effect.Effect<void, unknown, Environment>) =>
   Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(snapshotLayer())));
@@ -225,25 +235,24 @@ test("a write waits for first-use baseline capture before its statement runs", (
           }),
       });
 
-      let written = false;
+      const baselineAtWrite: boolean[] = [];
+      const baseline = () => f.records.records(turn.sessionId, turn.id)[0]?.before ?? null;
 
       const write = yield* f.log.beforeWrite(entry()).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            written = true;
+            baselineAtWrite.push(baseline() !== null);
           })
         ),
         Effect.forkScoped
       );
 
-      yield* Deferred.await(entered).pipe(Effect.timeout(3000));
-      expect(written).toBe(false);
+      yield* Deferred.await(entered);
+      expect(baselineAtWrite).toEqual([]);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(write);
-      expect(written).toBe(true);
-      expect(f.records.records(turn.sessionId, turn.id)[0]?.before?.tables[0]?.name).toBe(
-        "invoices"
-      );
+      expect(baselineAtWrite).toEqual([true]);
+      expect(baseline()?.tables[0]?.name).toBe("invoices");
     })
   ));
 
@@ -323,13 +332,13 @@ test("a blocked target does not delay another target's committed Turn-start capt
             DomainEvent.cases.TurnStarted.make({ turn }),
           ]),
       });
-      yield* Deferred.await(entered).pipe(Effect.timeout(3000));
+      yield* Deferred.await(entered);
       f.source(new DataSource({ ...Schema.encodeSync(DataSource)(source), database: "other" }));
       yield* f.store.commit({
         commandId: null,
         decide: () => Effect.succeed([DomainEvent.cases.TurnStarted.make({ turn: other })]),
       });
-      yield* Deferred.await(otherEntered).pipe(Effect.timeout(3000));
+      yield* Deferred.await(otherEntered);
       yield* f.worker.begin(other);
       expect(f.records.records(otherId, other.id)[0]?.capturedLate).toBe(true);
       yield* Deferred.succeed(release, undefined);

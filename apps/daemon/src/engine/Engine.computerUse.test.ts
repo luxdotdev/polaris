@@ -1,7 +1,15 @@
 /** Computer use through the real Engine (ENG-846): first use, always allow and the refused apps. */
 import { describe, expect, test } from "bun:test";
-import { AppId, ApprovalDecision, type Capability, Command, SessionId } from "@polaris/protocol";
-import { Effect, Option, Predicate, Stream } from "effect";
+import {
+  AppId,
+  ApprovalDecision,
+  type Capability,
+  Command,
+  DomainEvent,
+  PermissionMode,
+  SessionId,
+} from "@polaris/protocol";
+import { Deferred, Effect, Fiber, Option, Predicate, Stream } from "effect";
 import { ComputerUseHost } from "../computerUse/index.ts";
 import { DesktopMcp } from "../harness/desktop/index.ts";
 import {
@@ -24,36 +32,38 @@ import { waitFor } from "./testing.ts";
 
 describe("the first use of an app", () => {
   test("asks in every permission mode, and nothing runs until the user allows it", async () => {
-    const { layer, ran, driver } = await setup();
-    const S = SessionId.make("cu-first");
+    for (const mode of PermissionMode.literals) {
+      const { layer, ran, driver } = await setup();
+      const S = SessionId.make("cu-first");
 
-    const seen = await run(
-      layer,
-      Effect.gen(function* () {
-        const server = yield* open(S, "full-access");
-        const { result, request } = yield* asking(server, S, "snapshot", { app: "TextEdit" });
-        const state = (yield* waitFor(() => true)).sessions.get(S)?.session.state;
-        const before = ranCommand(ran, "snapshot");
-        yield* respond(request, allow());
-        const first = yield* Effect.promise(() => result);
-        const second = yield* Effect.promise(() => call(server, "snapshot", { app: "TextEdit" }));
+      const seen = await run(
+        layer,
+        Effect.gen(function* () {
+          const server = yield* open(S, mode);
+          const { result, request } = yield* asking(server, S, "snapshot", { app: "TextEdit" });
+          const state = (yield* waitFor(() => true)).sessions.get(S)?.session.state;
+          const before = ranCommand(ran, "snapshot");
+          yield* respond(request, allow());
+          const first = yield* Effect.promise(() => result);
+          const second = yield* Effect.promise(() => call(server, "snapshot", { app: "TextEdit" }));
 
-        return { request, state, before, first, second, pending: yield* pendingOf(S) };
-      })
-    );
+          return { request, state, before, first, second, pending: yield* pendingOf(S) };
+        })
+      );
 
-    expect(seen.request).toMatchObject({
-      kind: "app",
-      app: { id: "com.apple.TextEdit", name: "TextEdit" },
-    });
-    expect(seen.state).toBe("needs-you");
-    expect(seen.before).toBe(0);
-    expect(seen.first.isError).toBeUndefined();
-    expect(seen.second.isError).toBeUndefined();
-    expect(seen.pending).toEqual([]);
-    expect(ranCommand(ran, "snapshot")).toBe(2);
-    // Polaris asked, not the Harness: the answer never goes to it.
-    expect(driver.latest(S)?.responses).toEqual([]);
+      expect(seen.request).toMatchObject({
+        kind: "app",
+        app: { id: "com.apple.TextEdit", name: "TextEdit" },
+      });
+      expect(seen.state).toBe("needs-you");
+      expect(seen.before).toBe(0);
+      expect(seen.first.isError).toBeUndefined();
+      expect(seen.second.isError).toBeUndefined();
+      expect(seen.pending).toEqual([]);
+      expect(ranCommand(ran, "snapshot")).toBe(2);
+      // Polaris asked, not the Harness: the answer never goes to it.
+      expect(driver.latest(S)?.responses).toEqual([]);
+    }
   });
 
   test("a deny tells the agent, runs nothing, and the next use asks again", async () => {
@@ -126,12 +136,46 @@ describe("the first use of an app", () => {
     const { layer } = await setup();
     const S = SessionId.make("cu-gated");
 
-    const [older, newer] = await run(
+    const [older, newer, olderEvents, newerEvents] = await run(
       layer,
       Effect.gen(function* () {
         const server = yield* open(S);
-        const { result, request } = yield* asking(server, S, "snapshot", { app: "TextEdit" });
         const engine = yield* Engine;
+
+        const live = (capabilities: ReadonlyArray<Capability>) =>
+          Effect.gen(function* () {
+            const ready = yield* Deferred.make<void>();
+
+            const items = yield* engine
+              .subscribeSession({
+                sessionId: S,
+                afterSequence: null,
+                turnLimit: null,
+                capabilities,
+              })
+              .pipe(
+                Stream.tap((item) =>
+                  Predicate.isTagged(item, "Synchronized")
+                    ? Deferred.succeed(ready, undefined)
+                    : Effect.void
+                ),
+                Stream.takeUntil(
+                  (item) =>
+                    Predicate.isTagged(item, "Event") &&
+                    DomainEvent.guards.SessionRenamed(item.envelope.event)
+                ),
+                Stream.runCollect,
+                Effect.forkChild
+              );
+
+            yield* Deferred.await(ready);
+
+            return items;
+          });
+
+        const oldFeed = yield* live([]);
+        const newFeed = yield* live(["computer-use"]);
+        const { result, request } = yield* asking(server, S, "snapshot", { app: "TextEdit" });
 
         const snapshot = (capabilities: ReadonlyArray<Capability>) =>
           engine
@@ -147,15 +191,26 @@ describe("the first use of an app", () => {
             );
 
         const counts = [yield* snapshot([]), yield* snapshot(["computer-use"])] as const;
+        yield* dispatch(Command.cases.RenameSession.make({ sessionId: S, title: "Feed marker" }));
         yield* respond(request, allow());
         yield* Effect.promise(() => result);
 
-        return counts;
+        return [...counts, yield* Fiber.join(oldFeed), yield* Fiber.join(newFeed)] as const;
       })
     );
 
     expect(older).toBe(0);
     expect(newer).toBe(1);
+
+    const approvals = (items: typeof olderEvents) =>
+      items.filter(
+        (item) =>
+          Predicate.isTagged(item, "Event") &&
+          DomainEvent.guards.ApprovalRequested(item.envelope.event)
+      );
+
+    expect(approvals(olderEvents)).toHaveLength(0);
+    expect(approvals(newerEvents)).toHaveLength(1);
   });
 });
 
@@ -251,6 +306,7 @@ describe("the always-refused apps", () => {
     );
     expect(pending).toEqual([]);
     expect(ranCommand(ran, "launch")).toBe(0);
+    expect(ranCommand(ran, "mouse-click")).toBe(0);
   });
 
   test("an app that only shares a refused app's name is asked about like any other", async () => {

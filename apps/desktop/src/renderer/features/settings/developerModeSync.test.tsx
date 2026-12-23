@@ -14,10 +14,13 @@ import { standInBridge } from "../bridge.ts";
 import { DeveloperModePublisher, developerModes } from "./developerModeSync.ts";
 import { settingsStore } from "./store.ts";
 
+const settings = settingsStore.getState();
+
 afterEach(() => {
   cleanup();
   standInBridge(null);
   developerModes.setState({}, true);
+  settingsStore.setState(settings, true);
 });
 
 const capable = (key: string, epoch: number): HostView => {

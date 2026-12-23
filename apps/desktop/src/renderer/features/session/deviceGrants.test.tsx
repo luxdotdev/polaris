@@ -44,9 +44,10 @@ import type { OutboxActions } from "./outbox.ts";
 import { NewSessionPage } from "./ui/NewSessionPage.tsx";
 import { SessionIntent } from "./ui/SessionIntent.tsx";
 import { useShellMode } from "./ui/useShellMode.ts";
+import { drained } from "./drain.testing.ts";
+import { withoutIdleWork } from "./idle.testing.ts";
 
-// happy-dom has no idle callback; the Markdown preload it schedules never runs here.
-globalThis.requestIdleCallback ??= () => 0;
+withoutIdleWork();
 
 const HOST = "studio";
 
@@ -122,9 +123,7 @@ const mount = async (children: ReactNode, patch: Partial<AppState> = {}) => {
       <TooltipProvider>{children}</TooltipProvider>
     </AppProvider>
   );
-  await act(async () => {
-    await Bun.sleep(20);
-  });
+  await act(drained);
 
   return { store, connection, navigation, commands };
 };
@@ -286,6 +285,7 @@ describe.each(CLIENTS)("the %s", (client) => {
     // The gate is the Client's, not a Host's: no Host keeps the page's other reads quiet.
     await mount(<SessionsPage />, { hosts: [], hostModels: {}, sessions: {} });
 
+    expect(screen.queryByText("Start on a new worktree") === null).toBe(false);
     expect(screen.queryByText("Hidden workspaces") === null).toBe(web);
     expect(screen.queryByText("Worker worktree setup") === null).toBe(web);
   });

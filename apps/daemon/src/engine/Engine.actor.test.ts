@@ -24,6 +24,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -89,7 +90,11 @@ describe("actors", () => {
           }),
           raycast
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const requestId = RequestId.make("req-actor");
         harness.emit(
@@ -163,7 +168,11 @@ describe("actors", () => {
             attachments: [],
           })
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const requestId = RequestId.make("req-teammate");
         harness.emit(

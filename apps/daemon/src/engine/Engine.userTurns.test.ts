@@ -10,7 +10,7 @@ import {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { Effect, type Layer, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, type Layer, Predicate, Stream } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
@@ -22,6 +22,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -57,16 +58,41 @@ const hostSummary = (sessionId: SessionId) =>
   });
 
 /** The Host stream's Turn events, as user-Turn number and reply preview, in order. */
-const hostTurnEvents = Effect.gen(function* () {
-  const store = yield* EventStore;
-  const { sequence } = yield* store.model;
-  const events = yield* store.readEvents({ after: 0, upTo: sequence, sessionId: null });
+const watchHostTurns = Effect.gen(function* () {
+  const engine = yield* Engine;
+  const ready = yield* Deferred.make<void>();
+  const finished = yield* Deferred.make<TurnId>();
+  let finalTurn: TurnId | undefined;
+  const turns: Array<readonly [string, number | null | undefined, string | null | undefined]> = [];
 
-  return events.flatMap(({ event }) =>
-    DomainEvent.guards.TurnStarted(event) || DomainEvent.guards.TurnEnded(event)
-      ? [[event._tag, event.turn.userTurnNumber, event.turn.replyPreview]]
-      : []
+  const watching = yield* engine.subscribeHost(null, { capabilities: ["session.user-turns"] }).pipe(
+    Stream.runForEach((item) => {
+      if (Predicate.isTagged(item, "Synchronized")) return Deferred.succeed(ready, undefined);
+
+      if (!Predicate.isTagged(item, "Event")) return Effect.void;
+      const { event } = item.envelope;
+
+      if (!DomainEvent.guards.TurnStarted(event) && !DomainEvent.guards.TurnEnded(event))
+        return Effect.void;
+      turns.push([event._tag, event.turn.userTurnNumber, event.turn.replyPreview]);
+
+      return DomainEvent.guards.TurnEnded(event) && event.turn.id === finalTurn
+        ? Deferred.succeed(finished, event.turn.id)
+        : Effect.void;
+    }),
+    Effect.forkChild
   );
+
+  yield* Deferred.await(ready);
+
+  return {
+    turns,
+    finished,
+    watching,
+    finishAt: (id: TurnId) => {
+      finalTurn = id;
+    },
+  };
 });
 
 test("the Host stream numbers user Turns, previews replies, and names the current user Turn", async () => {
@@ -82,6 +108,7 @@ test("the Host stream numbers user Turns, previews replies, and names the curren
     layer,
     Effect.gen(function* () {
       const sessionId = SessionId.make("s-user-turns");
+      const live = yield* watchHostTurns;
       yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
       const workspace = [...(yield* waitFor((m) => m.workspaces.size > 0)).workspaces.values()][0]!;
       yield* dispatch(
@@ -97,7 +124,7 @@ test("the Host stream numbers user Turns, previews replies, and names the curren
           attachments: [],
         })
       );
-      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+      yield* waitUntil(() => driver.latest(sessionId)?.turns.length === 1);
       const harness = driver.latest(sessionId)!;
       const first = harness.turns[0]!.turnId;
 
@@ -135,10 +162,14 @@ test("the Host stream numbers user Turns, previews replies, and names the curren
         lastReplyPreview: "The build finished.",
       });
 
+      yield* waitUntil(() => harness.turns.at(-1)?.turnId === next.id);
+      live.finishAt(next.id);
       harness.emit(ended(next.id));
       yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
 
-      expect(yield* hostTurnEvents).toEqual([
+      expect(yield* Deferred.await(live.finished)).toBe(next.id);
+      yield* Fiber.interrupt(live.watching);
+      expect(live.turns).toEqual([
         ["TurnStarted", 1, null],
         ["TurnEnded", 1, "Done All tests pass."],
         ["TurnStarted", 1, null],

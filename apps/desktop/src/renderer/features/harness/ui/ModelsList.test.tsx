@@ -11,6 +11,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import type { ModelData } from "../model/models.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
 import { resetLive } from "../live.ts";
@@ -93,28 +94,26 @@ const mount = async (blocked?: string) => {
     </AppProvider>
   );
 
-  await act(async () => {
-    await Bun.sleep(1);
-  });
+  await act(drained);
 
   const answer = async (result: Result<Listed>) => {
     await act(async () => {
       asks.at(-1)?.(result);
-      await Bun.sleep(1);
+      await drained();
     });
   };
 
   const toggle = async () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("model-picker"));
-      await Bun.sleep(1);
+      await drained();
     });
   };
 
   const refresh = async () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("refresh-models"));
-      await Bun.sleep(1);
+      await drained();
     });
   };
 
@@ -146,6 +145,9 @@ describe("The model picker's Models list (06-11)", () => {
 
     await picker.answer(FAILED);
     await picker.toggle();
+    // Opening asked again on its own: that ask fails too, so only Refresh is left asking.
+    await picker.answer(FAILED);
+    expect(picker.card()).toContain("No answer");
     await picker.refresh();
     expect(picker.card()).not.toContain("No answer");
     expect(picker.card()).toContain("Loading…");

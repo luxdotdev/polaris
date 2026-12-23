@@ -25,7 +25,7 @@ import { Effect, Layer, Option, Scope } from "effect";
 import { HarnessRegistry, ServiceError } from "../services.ts";
 import { ACP_HARNESSES } from "./acp/harnesses.ts";
 import { isBenchKind } from "./bench/kinds.ts";
-import { ClaudeHookReceiver } from "./claude/hooks.ts";
+import { ClaudeHookReceiver } from "./claude/hookReceiver.ts";
 import { type HarnessDriver, HarnessError } from "./HarnessDriver.ts";
 import { modelListing } from "./modelListing.ts";
 import { DRIVER_CAPABILITIES } from "./capabilities.ts";

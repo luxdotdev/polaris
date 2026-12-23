@@ -30,6 +30,10 @@ interface App {
   asked: number;
   /** Turns the reviewer has answered. */
   readonly done: Set<number>;
+  /** Questions the Host took. */
+  readonly taken: Set<number>;
+  /** Sessions whose feed dropped old Turns or stopped: their answers may be lost. */
+  readonly lossy: Set<string>;
   connected: boolean;
   mounted: boolean;
   following: string;
@@ -59,6 +63,8 @@ interface Snap {
   readonly replied: ReadonlyArray<boolean>;
   readonly kept: ReadonlyArray<readonly [number, string]>;
   readonly done: ReadonlyArray<number>;
+  /** Questions whose answer must be on screen now. */
+  readonly due: ReadonlyArray<number>;
 }
 
 const settle = async () => {
@@ -111,6 +117,7 @@ const run = (app: App, a: Act) => {
   } else if (a.op === "reply") {
     const [p] = app.pending.splice(a.index, 1);
 
+    if (p !== undefined && a.ok) app.taken.add(p.i);
     p?.reply.resolve(
       a.ok
         ? { ok: true, sessionId: sessionOf(p.i), turnId: `t-${p.i}` }
@@ -119,10 +126,12 @@ const run = (app: App, a: Act) => {
   } else if (a.op === "answer") {
     app.done.add(a.i);
     app.feeds.get(sessionOf(a.i))?.item(itemFor(app, sessionOf(a.i), false));
-  } else if (a.op === "trim") app.feeds.get(a.session)?.item(itemFor(app, a.session, true));
+  } else if (a.op === "trim" || a.op === "end") app.lossy.add(a.session);
+
+  if (a.op === "trim") app.feeds.get(a.session)?.item(itemFor(app, a.session, true));
   else if (a.op === "end") app.feeds.get(a.session)?.end();
   else if (a.op === "away" || a.op === "back") app.connected = a.op === "back";
-  else app.mounted = a.op === "mount";
+  else if (a.op === "mount" || a.op === "unmount") app.mounted = a.op === "mount";
 };
 
 const observe = (app: App): Snap => {
@@ -145,6 +154,10 @@ const observe = (app: App): Snap => {
     replied: entries.map((_, i) => !app.pending.some((p) => p.i === i)),
     kept: [...app.kept],
     done: [...app.done],
+    due:
+      app.mounted && app.connected
+        ? [...app.taken].filter((i) => app.done.has(i) && !app.lossy.has(sessionOf(i)))
+        : [],
   };
 };
 
@@ -155,6 +168,8 @@ const asksHost = host<App, Act, null, Snap>({
     feeds: new Map(),
     asked: 0,
     done: new Set(),
+    taken: new Set(),
+    lossy: new Set(),
     connected: true,
     mounted: true,
     following: "",
@@ -218,6 +233,13 @@ export default test<Act, undefined, { asks: typeof asksHost }>({
         `question ${i} showed "${text}", now ${JSON.stringify(now)}`
       );
     }
+
+    for (const i of s.due)
+      assert(
+        s.answers[i]?.kind === "answered",
+        "an-answer-shows",
+        `question ${i} was answered and reads ${JSON.stringify(s.answers[i])}`
+      );
 
     s.answers.forEach((answer, i) => {
       if (answer.kind === "answered")

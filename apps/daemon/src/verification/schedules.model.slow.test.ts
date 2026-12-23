@@ -18,6 +18,7 @@ import { Effect, Predicate } from "effect";
 import fc from "fast-check";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { observeSends } from "../schedules/driver.testing.ts";
 import { requestReceipt } from "../schedules/firing.ts";
 import { userActor } from "../transport/actor.ts";
 import {
@@ -36,7 +37,8 @@ import {
 } from "../schedules/live.testing.ts";
 import { Schedules } from "../schedules/service.ts";
 import { command } from "../schedules/testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { settlesInProperty } from "./propertyWait.testing.ts";
 
 type Step =
   | { readonly kind: "advance"; readonly minutes: number }
@@ -293,7 +295,7 @@ interface World {
 
 const fixture = () => ({
   filename: stateFile(),
-  driver: makeFakeDriver("claude"),
+  driver: observeSends(makeFakeDriver("claude")),
   fakes: makeFakes(),
   clock: testClock(),
 });
@@ -312,14 +314,17 @@ const passed = (world: World, id: ScheduleId) =>
 // A TestClock wakes only sleepers set before it moved, so it is set again until the pass is done.
 const settle = (world: World, id: ScheduleId) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 300; tries++) {
-      yield* world.f.clock.setTime(world.now);
+    const context = yield* Effect.context<EventStore>();
 
-      if (yield* passed(world, id)) return;
-      yield* Effect.sleep(10);
-    }
+    const pass = world.f.clock.setTime(world.now).pipe(Effect.andThen(passed(world, id)));
 
-    return yield* Effect.die(new Error("the timer's pass never settled"));
+    yield* Effect.promise(() =>
+      settlesInProperty(
+        () => Effect.runPromiseWith(context)(pass),
+        () => "the timer's pass",
+        10
+      )
+    );
   });
 
 const finish = (world: World, id: ScheduleId) =>
@@ -439,7 +444,8 @@ const play = async (steps: ReadonlyArray<Step>) => {
 test(
   "the real scheduler keeps the schedules safety properties",
   async () => {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 24 }), async (steps) => {
         await play(steps);
       }),

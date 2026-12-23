@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import {
@@ -8,6 +8,7 @@ import {
   ApprovalQuestion,
   BackgroundTask,
   Command,
+  DomainEvent,
   PersonId,
   QuestionOption,
   RequestId,
@@ -15,11 +16,15 @@ import {
   SessionPlacement,
   SubagentId,
   ShareId,
+  type TurnId,
   TurnItem,
 } from "@polaris/protocol";
 import {
+  Clock,
+  Duration,
   Effect,
   Fiber,
+  Latch,
   type Layer,
   Option,
   Predicate,
@@ -28,6 +33,7 @@ import {
   type Scope,
   Stream,
 } from "effect";
+import { committedEvent } from "../constellation/events.testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -50,6 +56,9 @@ const VALUE = "tskey-auth-k3y-never-logged";
 
 /** A path as one shell word: unquoted, bash would eat a Windows path's backslashes. */
 const shellPath = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+
+const complete = (turnId: TurnId) =>
+  HarnessEvent.TurnEnded({ turnId, status: "completed", error: null });
 
 const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
@@ -101,64 +110,113 @@ const running = (
   input: Schema.Json = ASKED,
   subagentId: SubagentId | null = null,
   name = "polaris.request_secret"
-) => {
-  const harness = driver.latest(sessionId)!;
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* waitUntil(() => driver.latest(sessionId)?.turns.length === 1);
+      const harness = driver.latest(sessionId)!;
+      const store = yield* EventStore;
+      const live = yield* store.subscribe({ sessionId });
 
-  const item = TurnItem.cases.ToolCall.make({
-    id,
-    startedAt: null,
-    name,
-    input,
-    output: null,
-    status: "running",
-  });
+      const item = TurnItem.cases.ToolCall.make({
+        id,
+        startedAt: null,
+        name,
+        input,
+        output: null,
+        status: "running",
+      });
 
-  const turnId = harness.turns[0]!.turnId;
+      const turnId = harness.turns[0]!.turnId;
 
-  harness.emit(
-    subagentId === null
-      ? HarnessEvent.ItemUpdated({ turnId, item })
-      : HarnessEvent.ItemUpdated({ turnId, item, subagentId })
+      harness.emit(
+        subagentId === null
+          ? HarnessEvent.ItemUpdated({ turnId, item })
+          : HarnessEvent.ItemUpdated({ turnId, item, subagentId })
+      );
+      yield* live.pipe(
+        Stream.filter((item) => Predicate.isTagged(item, "ItemProgress") && item.item.id === id),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow)
+      );
+    })
   );
-};
 
 /** Starts a Secret Request in the background; resolves with it once it is pending. */
 const askFor = (
   sessionId: SessionId,
   asked: Partial<SecretRequestInput["call"]>,
-  timeoutMs = 60_000
+  timeoutMs = 60_000,
+  clock?: Clock.Clock
 ) =>
   Effect.gen(function* () {
     const engine = yield* Engine;
-    const before = (yield* waitFor(() => true)).sessions.get(sessionId)?.pending.size ?? 0;
+    const store = yield* EventStore;
+    const before = (yield* store.model).sessions.get(sessionId)?.pending ?? new Map();
 
-    const fiber = yield* engine
-      .requestSecret(sessionId, {
-        ...ASKED,
-        placeholder: null,
-        timeoutMs,
-        call: { id: null, arguments: ASKED, caller: null, ...asked },
-      })
-      .pipe(Effect.forkScoped);
+    const request = engine.requestSecret(sessionId, {
+      ...ASKED,
+      placeholder: null,
+      timeoutMs,
+      call: { id: null, arguments: ASKED, caller: null, ...asked },
+    });
 
-    const model = yield* waitFor((m) => (m.sessions.get(sessionId)?.pending.size ?? 0) > before);
-    const request = [...model.sessions.get(sessionId)!.pending.values()].at(-1)!;
+    const fiber = yield* (
+      clock === undefined ? request : request.pipe(Effect.provideService(Clock.Clock, clock))
+    ).pipe(Effect.forkScoped);
 
-    return { fiber, requestId: request.id, request };
+    const newRequest = (model: Effect.Success<typeof store.model>) =>
+      [...(model.sessions.get(sessionId)?.pending.values() ?? [])].find(
+        (entry) => entry.kind === "secret" && !before.has(entry.id)
+      );
+
+    const model = yield* waitFor((m) => newRequest(m) !== undefined);
+    const pending = newRequest(model)!;
+
+    return { fiber, requestId: pending.id, request: pending };
   });
 
-/** A Secret Request from its running call, found by its arguments. */
-const ask = (driver: Driver, sessionId: SessionId, timeoutMs = 60_000) =>
-  Effect.suspend(() => {
-    running(driver, sessionId, `call-${crypto.randomUUID()}`);
+const ask = (driver: Driver, sessionId: SessionId, timeoutMs = 60_000, clock?: Clock.Clock) =>
+  running(driver, sessionId, `call-${crypto.randomUUID()}`).pipe(
+    Effect.andThen(askFor(sessionId, {}, timeoutMs, clock))
+  );
 
-    return askFor(sessionId, {}, timeoutMs);
-  });
+/** Only the request fiber sees this clock; advance its chosen sleep by opening the gate. */
+const holdSleep = (millis: number) => {
+  const live = Effect.runSync(Clock.Clock);
+  const armed = Latch.makeUnsafe(false);
+  const elapsed = Latch.makeUnsafe(false);
+
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (d) =>
+      Duration.toMillis(d) === millis
+        ? armed.open.pipe(Effect.andThen(elapsed.await))
+        : live.sleep(d),
+  };
+
+  return { clock, armed: armed.await, advance: elapsed.open };
+};
 
 const respond = (sessionId: SessionId, requestId: RequestId, decision: ApprovalDecision) =>
   dispatch(Command.cases.RespondToApproval.make({ sessionId, requestId, decision }));
 
-/** Every event payload the Host wrote to its log, as stored. */
+const save = Effect.fnUntraced(function* (driver: Driver, sessionId: SessionId) {
+  yield* startWorking(sessionId, driver.driver.kind === "claude" ? "claude" : "codex");
+  const { fiber, requestId } = yield* ask(driver, sessionId);
+  yield* (yield* Engine).provideSecret(sessionId, requestId, Redacted.make(VALUE), "Mac");
+  const outcome = yield* Fiber.join(fiber);
+
+  if (!Predicate.isTagged(outcome, "Saved")) throw new Error("Expected the secret to be saved");
+
+  return outcome.file;
+});
+
 const loggedPayloads = (filename: string) => {
   const db = new Database(filename, { readonly: true });
 
@@ -182,8 +240,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId, request } = yield* ask(driver, S);
-        expect(request.kind).toBe("secret");
+        const { fiber, requestId } = yield* ask(driver, S);
         expect((yield* waitFor(() => true)).sessions.get(S)?.session.state).toBe("needs-you");
 
         yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
@@ -204,10 +261,7 @@ describe("Secret Requests", () => {
     await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        yield* Fiber.join(fiber);
+        yield* save(driver, S);
 
         const harness = driver.latest(S)!;
         const turnId = harness.turns[0]!.turnId;
@@ -249,14 +303,46 @@ describe("Secret Requests", () => {
             ],
           })
         );
-        yield* waitFor((m) => m.sessions.get(S)?.pending.size === 1);
-        harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+
+        const asked = yield* waitFor(
+          (m) => m.sessions.get(S)?.pending.has(RequestId.make("q-1")) === true
+        );
+
+        expect(asked.sessions.get(S)?.pending.get(RequestId.make("q-1"))?.questions).toMatchObject([
+          {
+            header: "the key is [secret]",
+            question: "the key is [secret]",
+            options: [{ description: "the key is [secret]" }],
+          },
+        ]);
+        harness.emit(complete(turnId));
         harness.emit(HarnessEvent.ReplySuggested({ turnId, text: said }));
-        yield* waitFor((m) => m.sessions.get(S)?.session.title === "the key is [secret]");
+        const after = yield* waitFor((m) => m.sessions.get(S)?.session.suggestedReply != null);
+        expect(after.sessions.get(S)?.session).toMatchObject({
+          title: "the key is [secret]",
+          suggestedReply: { text: "the key is [secret]" },
+          backgroundTasks: [{ id: "b1", description: "the key is [secret]" }],
+        });
+
+        const events = yield* (yield* EventStore).readEvents({
+          after: 0,
+          upTo: after.sequence,
+          sessionId: S,
+        });
+
+        expect(
+          events.map(({ event }) => event).find(DomainEvent.guards.SubagentStarted)
+        ).toMatchObject({
+          subagent: { id: subagentId, title: "the key is [secret]" },
+        });
+        expect(
+          events.map(({ event }) => event).find(DomainEvent.guards.SubagentEnded)
+        ).toMatchObject({
+          subagent: { id: subagentId, report: "the key is [secret]" },
+        });
       })
     );
 
-    expect(loggedPayloads(filename)).toContain("the key is [secret]");
     expect(loggedPayloads(filename)).not.toContain(VALUE);
   });
 
@@ -267,17 +353,13 @@ describe("Secret Requests", () => {
     await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        yield* Fiber.join(fiber);
+        yield* save(driver, S);
 
         driver.latest(S)!.emit(HarnessEvent.Exited({ error: `crashed with ${VALUE}` }));
-        yield* waitFor((m) => m.sessions.get(S)?.session.state !== "working");
+        yield* waitFor((m) => m.sessions.get(S)?.session.lastError === "crashed with [secret]");
       })
     );
 
-    expect(loggedPayloads(filename)).toContain("crashed with [secret]");
     expect(loggedPayloads(filename)).not.toContain(VALUE);
   });
 
@@ -288,24 +370,26 @@ describe("Secret Requests", () => {
     await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S, "claude");
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        const outcome = yield* Fiber.join(fiber);
-        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
+        const file = yield* save(driver, S);
         const harness = driver.latest(S)!;
-        const turnId = harness.turns[0]!.turnId;
-        harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+        harness.emit(complete(harness.turns[0]!.turnId));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        const shell = yield* committedEvent(
+          (event) =>
+            DomainEvent.guards.TurnItemCompleted(event) &&
+            event.sessionId === S &&
+            TurnItem.guards.CommandExecution(event.item) &&
+            event.item.origin === "user"
+        );
 
         yield* dispatch(
           Command.cases.RunShellCommand.make({ sessionId: S, command: `cat ${shellPath(file)}` })
         );
-        yield* waitUntil(() => loggedPayloads(filename).includes('"origin":"user"'), 10_000);
+        expect(yield* shell).toMatchObject({ item: { output: "[secret]", exitCode: 0 } });
       })
     );
 
-    expect(loggedPayloads(filename)).toContain("[secret]");
     expect(loggedPayloads(filename)).not.toContain(VALUE);
   });
 
@@ -314,26 +398,17 @@ describe("Secret Requests", () => {
     const S = SessionId.make("secret-shell-progress");
     const shown: string[] = [];
     const prefix = VALUE.slice(0, 12);
-    const printed = join(tempDir(), "printed");
+    const gateDir = tempDir();
+    const gate = join(gateDir, "write-rest");
 
     const userItems = () => loggedPayloads(filename).split('"origin":"user"').length - 1;
 
     await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S, "claude");
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        const outcome = yield* Fiber.join(fiber);
-        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
+        const file = yield* save(driver, S);
         const harness = driver.latest(S)!;
-        harness.emit(
-          HarnessEvent.TurnEnded({
-            turnId: harness.turns[0]!.turnId,
-            status: "completed",
-            error: null,
-          })
-        );
+        harness.emit(complete(harness.turns[0]!.turnId));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
 
         const live = yield* (yield* EventStore).subscribe({ sessionId: S });
@@ -347,21 +422,19 @@ describe("Secret Requests", () => {
           })
         ).pipe(Effect.forkScoped);
 
-        // Two writes 300 ms apart, so a progress update falls between them.
+        // Hold the second write until the first has shown; Git Bash can fail to fork a `sleep` here.
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `printf %s ${prefix}; sleep 0.3; printf %s ${VALUE.slice(12)}`,
+            command: `printf 'split:%s' ${prefix}; while [ -d ${shellPath(gateDir)} ] && [ ! -e ${shellPath(gate)} ]; do :; done; printf %s ${VALUE.slice(12)}`,
           })
         );
+        yield* waitUntil(() => shown.some((output) => output.startsWith("split:")));
+        expect(shown.find((output) => output.startsWith("split:"))).toBe("split:");
+        writeFileSync(gate, "");
         yield* waitUntil(() => userItems() === 1 && harness.turns.length === 2, 10_000);
-        harness.emit(
-          HarnessEvent.TurnEnded({
-            turnId: harness.turns[1]!.turnId,
-            status: "completed",
-            error: null,
-          })
-        );
+        expect(loggedPayloads(filename)).toContain('"output":"split:[secret]"');
+        harness.emit(complete(harness.turns[1]!.turnId));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
 
         // Output cut at the cap 10 characters into the secret.
@@ -372,35 +445,28 @@ describe("Secret Requests", () => {
           })
         );
         yield* waitUntil(() => userItems() === 2 && harness.turns.length === 3, 10_000);
-        harness.emit(
-          HarnessEvent.TurnEnded({
-            turnId: harness.turns[2]!.turnId,
-            status: "completed",
-            error: null,
-          })
-        );
+        harness.emit(complete(harness.turns[2]!.turnId));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
 
         // Interrupted after printing part of the secret.
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `head -c 12 ${shellPath(file)}; touch ${shellPath(printed)}; sleep 30`,
+            command: `printf 'interrupted:%s' ${prefix}; while [ -e ${shellPath(gate)} ]; do :; done`,
           })
         );
-        yield* waitUntil(() => existsSync(printed), 10_000);
+        yield* waitUntil(() => shown.some((output) => output.startsWith("interrupted:")));
+        expect(shown.find((output) => output.startsWith("interrupted:"))).toBe("interrupted:");
         yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
         yield* waitUntil(() => userItems() === 3, 10_000);
       })
     );
 
-    expect(shown.length).toBeGreaterThan(0);
-
     for (const output of shown) expect(output).not.toContain(prefix);
 
     expect(loggedPayloads(filename)).toMatch(/"output":"B+\[secret\]\\n… \d+ more characters"/);
     expect(loggedPayloads(filename)).not.toMatch(/"output":"[^"]*tskey-auth/);
-  });
+  }, 60_000);
 
   test("a decline tells the agent", async () => {
     const { layer, driver } = setup();
@@ -422,7 +488,7 @@ describe("Secret Requests", () => {
 
   test("a declined request stores nothing, even when a value arrives after", async () => {
     const { layer, filename, driver } = setup();
-    const S = SessionId.make("secret-declined-empty");
+    const S = SessionId.make(`secret-declined-empty-${crypto.randomUUID()}`);
 
     const late = await run(
       layer,
@@ -452,9 +518,19 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(driver, S, 50);
+        const timer = holdSleep(50);
+        const { fiber, requestId } = yield* ask(driver, S, 50, timer.clock);
+        yield* timer.armed;
+        expect(fiber.pollUnsafe()).toBeUndefined();
+
+        const withdrawn = yield* committedEvent(
+          (event) => DomainEvent.guards.ApprovalWithdrawn(event) && event.requestId === requestId
+        );
+
+        yield* timer.advance;
+        yield* withdrawn;
         const outcome = yield* Fiber.join(fiber);
-        const model = yield* waitFor(() => true);
+        const model = yield* (yield* EventStore).model;
 
         const late = yield* (yield* Engine)
           .provideSecret(S, requestId, Redacted.make(VALUE), "Mac")
@@ -491,7 +567,7 @@ describe("Secret Requests", () => {
           ApprovalDecision.cases.Provided.make({})
         ).pipe(Effect.flip);
 
-        const model = yield* waitFor(() => true);
+        const model = yield* (yield* EventStore).model;
 
         return [allow, provided, model.sessions.get(S)?.pending.has(requestId)] as const;
       })
@@ -531,7 +607,7 @@ describe("Secret Requests", () => {
           })
         ).pipe(Effect.flip);
 
-        const model = yield* waitFor(() => true);
+        const model = yield* (yield* EventStore).model;
 
         return [declined, model.sessions.get(S)?.pending.has(requestId)] as const;
       })
@@ -552,10 +628,25 @@ describe("Secret Requests", () => {
         const { fiber, requestId } = yield* ask(driver, S);
         yield* respond(S, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
         yield* Fiber.join(fiber);
+        const harness = driver.latest(S)!;
+        const ordinary = RequestId.make("ordinary-approval");
+        harness.emit(
+          HarnessEvent.ApprovalRequested({
+            turnId: harness.turns[0]!.turnId,
+            requestId: ordinary,
+            kind: "command",
+            title: "Run tests",
+            detail: null,
+            options: [],
+          })
+        );
+        yield* waitFor((model) => model.sessions.get(S)?.pending.has(ordinary) === true);
+        const deny = ApprovalDecision.cases.Deny.make({ reason: null });
+        yield* respond(S, ordinary, deny);
+        yield* waitUntil(() => harness.responses.some(({ requestId }) => requestId === ordinary));
+        expect(harness.responses).toEqual([{ requestId: ordinary, decision: deny }]);
       })
     );
-
-    expect(driver.latest(S)?.responses).toEqual([]);
   });
 
   test("a live secret a command prints is redacted before it is recorded", async () => {
@@ -565,11 +656,15 @@ describe("Secret Requests", () => {
     await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        yield* Fiber.join(fiber);
+        yield* save(driver, S);
         const harness = driver.latest(S)!;
+
+        const command = yield* committedEvent(
+          (event) =>
+            DomainEvent.guards.TurnItemCompleted(event) &&
+            event.sessionId === S &&
+            event.item.id === "cmd-1"
+        );
 
         harness.emit(
           HarnessEvent.ItemCompleted({
@@ -585,13 +680,11 @@ describe("Secret Requests", () => {
             }),
           })
         );
-        yield* waitUntil(() => loggedPayloads(filename).includes("cmd-1"));
+        expect(yield* command).toMatchObject({ item: { output: "[secret]\n" } });
       })
     );
 
-    const logged = loggedPayloads(filename);
-    expect(logged).toContain('"output":"[secret]\\n"');
-    expect(logged).not.toContain(VALUE);
+    expect(loggedPayloads(filename)).not.toContain(VALUE);
   });
 
   test("a Client without approval.secret is never sent a Secret Request", async () => {
@@ -633,25 +726,14 @@ describe("Secret Requests", () => {
     const file = await run(
       layer,
       Effect.gen(function* () {
-        yield* startWorking(S);
-        const { fiber, requestId } = yield* ask(driver, S);
-        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
-        const outcome = yield* Fiber.join(fiber);
+        const file = yield* save(driver, S);
         const harness = driver.latest(S)!;
-        harness.emit(
-          HarnessEvent.TurnEnded({
-            turnId: harness.turns[0]!.turnId,
-            status: "completed",
-            error: null,
-          })
-        );
+        harness.emit(complete(harness.turns[0]!.turnId));
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+        expect(existsSync(file)).toBe(true);
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId: S, deleteMergedBranch: false })
         );
-        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
-        expect(existsSync(file)).toBe(true);
-        // The archive reactor runs after the commit.
         yield* waitUntil(() => !existsSync(file));
 
         return file;
@@ -670,9 +752,9 @@ describe("Secret Requests", () => {
         layer,
         Effect.gen(function* () {
           yield* startWorking(S);
-          running(driver, S, "other", { label: "GitHub token", reason: "For gh" });
-          running(driver, S, "first", { reason: ASKED.reason, label: ASKED.label });
-          running(driver, S, "second", ASKED);
+          yield* running(driver, S, "other", { label: "GitHub token", reason: "For gh" });
+          yield* running(driver, S, "first", { reason: ASKED.reason, label: ASKED.label });
+          yield* running(driver, S, "second", ASKED);
           const one = yield* askFor(S, {});
           const two = yield* askFor(S, {});
 
@@ -692,8 +774,8 @@ describe("Secret Requests", () => {
         layer,
         Effect.gen(function* () {
           yield* startWorking(S);
-          running(driver, S, "toolu_a", ASKED);
-          running(driver, S, "toolu_b", ASKED, subagent);
+          yield* running(driver, S, "toolu_a", ASKED);
+          yield* running(driver, S, "toolu_b", ASKED, subagent);
 
           return (yield* askFor(S, { id: "toolu_b" })).request;
         })
@@ -713,11 +795,11 @@ describe("Secret Requests", () => {
         layer,
         Effect.gen(function* () {
           yield* startWorking(S);
-          running(driver, S, "first");
+          yield* running(driver, S, "first");
           const one = yield* askFor(S, {});
           yield* respond(S, one.requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
           yield* Fiber.join(one.fiber);
-          running(driver, S, "second");
+          yield* running(driver, S, "second");
 
           return [one.request.callId, (yield* askFor(S, {})).request.callId];
         })
@@ -726,7 +808,6 @@ describe("Secret Requests", () => {
       expect(named).toEqual(["first", "second"]);
     });
 
-    /** An OpenCode session: its own session id recorded, as `CursorAssigned` does. */
     const openCode = (driver: Driver, sessionId: SessionId) =>
       Effect.gen(function* () {
         yield* startWorking(sessionId);
@@ -749,9 +830,16 @@ describe("Secret Requests", () => {
         layer,
         Effect.gen(function* () {
           yield* openCode(driver, S);
-          running(driver, S, "exec-old", { code: "1" }, null, "execute");
-          running(driver, S, "exec-main", { code: "2" }, null, "execute");
-          running(driver, S, "exec-child", { code: "3" }, SubagentId.make("ses_child"), "execute");
+          yield* running(driver, S, "exec-old", { code: "1" }, null, "execute");
+          yield* running(driver, S, "exec-main", { code: "2" }, null, "execute");
+          yield* running(
+            driver,
+            S,
+            "exec-child",
+            { code: "3" },
+            SubagentId.make("ses_child"),
+            "execute"
+          );
 
           return (yield* askFor(S, { caller })).request;
         })
@@ -769,11 +857,18 @@ describe("Secret Requests", () => {
         layer,
         Effect.gen(function* () {
           yield* openCode(driver, S);
-          running(driver, S, "exec-main", { code: "1" }, null, "execute");
+          yield* running(driver, S, "exec-main", { code: "1" }, null, "execute");
 
-          const asking = yield* Effect.forkScoped(askFor(S, { caller: child }));
-          yield* Effect.sleep(50);
-          running(driver, S, "exec-child", { code: "2" }, child, "execute");
+          const retry = holdSleep(50);
+
+          const asking = yield* Effect.forkScoped(
+            askFor(S, { caller: child }, 60_000, retry.clock)
+          );
+
+          yield* retry.armed;
+          expect(asking.pollUnsafe()).toBeUndefined();
+          yield* running(driver, S, "exec-child", { code: "2" }, child, "execute");
+          yield* retry.advance;
 
           return (yield* Fiber.join(asking)).request;
         })

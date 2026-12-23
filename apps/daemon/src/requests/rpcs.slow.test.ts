@@ -104,8 +104,10 @@ const follow = <A, E>(stream: Stream.Stream<A, E>) =>
     const queue = yield* Queue.unbounded<A>();
     yield* Effect.forkScoped(Stream.runForEach(stream, (item) => Queue.offer(queue, item)));
 
-    return Queue.take(queue).pipe(Effect.timeout("5 seconds"));
+    return Queue.take(queue).pipe(Effect.timeout("15 seconds"));
   });
+
+const SLOW_TEST_MS = 60_000;
 
 const paths = (snapshot: RequestsSnapshot) =>
   snapshot.files.map((file) => [file.path, file.requests.map((request) => request.name)]);
@@ -113,193 +115,213 @@ const paths = (snapshot: RequestsSnapshot) =>
 const run = (body: (fixture: TraceFixture) => Effect.Effect<void, unknown>) =>
   withTraceFixture((fixture) => Effect.runPromise(body(fixture)));
 
-test("the Desktop lists, saves, sends and pages the Send Log over RPC", () =>
-  withServer(
-    (request) =>
-      new Response(`invoices for ${request.headers.get("authorization")}`, { status: 200 }),
-    (base) =>
-      run((fixture) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const checkout = yield* Effect.promise(async () =>
-              checkoutWith(files(base, await closedPort()))
-            );
+test(
+  "the Desktop lists, saves, sends and pages the Send Log over RPC",
+  () =>
+    withServer(
+      (request) =>
+        new Response(`invoices for ${request.headers.get("authorization")}`, { status: 200 }),
+      (base) =>
+        run((fixture) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const checkout = yield* Effect.promise(async () =>
+                checkoutWith(files(base, await closedPort()))
+              );
 
-            const { client, capabilities } = yield* connect(fixture, checkout);
-            const sessionId = TEST_SESSION;
+              const { client, capabilities } = yield* connect(fixture, checkout);
+              const sessionId = TEST_SESSION;
 
-            expect(capabilities).toContain("requests");
-            const next = yield* follow(client["requests.watch"]({ sessionId }));
-            const first = yield* next;
+              expect(capabilities).toContain("requests");
+              const next = yield* follow(client["requests.watch"]({ sessionId }));
+              const first = yield* next;
 
-            expect(paths(first)).toEqual([["api.http", ["List invoices"]]]);
-            expect(first.environments).toEqual(["dev", "staging", "prod"]);
+              expect(paths(first)).toEqual([["api.http", ["List invoices"]]]);
+              expect(first.environments).toEqual(["dev", "staging", "prod"]);
 
-            const request = HttpRequest.make({
-              file: NEW_REQUEST_FILE,
-              name: "Health",
-              method: "GET",
-              url: "{{base}}/health",
-              headers: [],
-            });
-
-            const saved = yield* client["requests.save"]({ sessionId, request });
-            expect(saved.path).toBe(NEW_REQUEST_FILE);
-            expect(saved.requests.map((item) => item.name)).toEqual(["Health"]);
-            // The new file reaches the open watch through the files/ watcher.
-            expect(paths(yield* next)).toEqual([
-              ["api.http", ["List invoices"]],
-              [NEW_REQUEST_FILE, ["Health"]],
-            ]);
-
-            const sent = yield* client["requests.send"]({
-              sessionId,
-              target: RequestTarget.cases.Saved.make({
-                ref: { file: "api.http", name: "List invoices" },
-              }),
-              environment: "dev",
-            });
-
-            expect(sent).toMatchObject({
-              outcome: "ok",
-              status: 200,
-              by: { kind: "user", sessionId },
-              requestRef: { file: "api.http", name: "List invoices" },
-            });
-            expect(sent.responseBody).toBe(`invoices for Bearer ${MASK}`);
-            expect(JSON.stringify(sent)).not.toContain(SECRET);
-
-            const page = yield* client["requests.sendLog.page"]({ sessionId });
-            expect(page.sends.map((item) => item.id)).toEqual([sent.id]);
-
-            const byTrace = yield* client["requests.send.get"]({
-              sessionId,
-              lookup: SendLookup.cases.ByTrace.make({ traceId: sent.traceId! }),
-            });
-
-            expect(byTrace.id).toBe(sent.id);
-
-            const log = yield* client["requests.sendLog.watch"]({ sessionId }).pipe(
-              Stream.take(1),
-              Stream.runCollect
-            );
-
-            expect(log[0]?.map((item) => item.id)).toEqual([sent.id]);
-          })
-        )
-      )
-  ));
-
-test("VARIABLES shows each origin's locality and the .env file a $dotenv value came from", () =>
-  run((fixture) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const checkout = yield* Effect.promise(async () =>
-          checkoutWith(files("http://unused", await closedPort()))
-        );
-
-        const { client } = yield* connect(fixture, checkout);
-
-        const target = RequestTarget.cases.Saved.make({
-          ref: { file: "api.http", name: "List invoices" },
-        });
-
-        const variables = (environment: string) =>
-          client["requests.variables"]({ sessionId: TEST_SESSION, target, environment });
-
-        // Nothing listens on staging's loopback port: the Send can't leave the Host. Windows
-        // can't verify a loopback port's owner, so every origin there stays remote.
-        const staging = yield* variables("staging");
-        expect(staging[0]).toMatchObject({
-          name: "base",
-          origin: process.platform === "win32" ? "remote" : "local",
-        });
-        expect(staging[1]).toEqual({
-          name: "$dotenv LEDGER_TOKEN",
-          source: "dotenv",
-          masked: true,
-          file: ".env.local",
-        });
-        expect((yield* variables("prod"))[0]).toMatchObject({ name: "base", origin: "remote" });
-      })
-    )
-  ));
-
-test("the watch re-emits when a gitignored env file adds an environment", () =>
-  run((fixture) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const checkout = yield* Effect.promise(async () =>
-          checkoutWith(files("http://unused", await closedPort()))
-        );
-
-        const { client } = yield* connect(fixture, checkout);
-        const next = yield* follow(client["requests.watch"]({ sessionId: TEST_SESSION }));
-        yield* next;
-
-        const write = Effect.promise(() =>
-          writeFile(
-            join(checkout, "http-client.private.env.json"),
-            JSON.stringify({ qa: { token: "x" } })
-          )
-        );
-
-        // A native watch arms asynchronously: under load the first write can precede it.
-        const writes = write.pipe(
-          Effect.repeat(Schedule.spaced("200 millis")),
-          Effect.andThen(Effect.never)
-        );
-
-        expect((yield* Effect.raceFirst(next, writes)).environments).toContain("qa");
-      })
-    )
-  ));
-
-test("an unknown Agent Session is an input error", () =>
-  run((fixture) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { client } = yield* connect(fixture, tempDir("rq-rpc-"));
-
-        const error = yield* Effect.flip(
-          client["requests.sendLog.page"]({ sessionId: SessionId.make("someone-else") })
-        );
-
-        expect(error).toBeInstanceOf(RequestsError);
-        expect(error).toMatchObject({ code: "E-INPUT" });
-      })
-    )
-  ));
-
-test("save refuses a path outside the checkout and a file too large to edit", () =>
-  run((fixture) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const checkout = yield* Effect.promise(() =>
-          checkoutWith({ "big.http": `GET https://a.example/\n# ${"x".repeat(1024 * 1024)}\n` })
-        );
-
-        const { client } = yield* connect(fixture, checkout);
-
-        const save = (file: string) =>
-          Effect.flip(
-            client["requests.save"]({
-              sessionId: TEST_SESSION,
-              request: HttpRequest.make({
-                file,
-                name: "Probe",
+              const request = HttpRequest.make({
+                file: NEW_REQUEST_FILE,
+                name: "Health",
                 method: "GET",
-                url: "https://a.example/",
+                url: "{{base}}/health",
                 headers: [],
-              }),
+              });
+
+              const saved = yield* client["requests.save"]({ sessionId, request });
+              expect(saved.path).toBe(NEW_REQUEST_FILE);
+              expect(saved.requests.map((item) => item.name)).toEqual(["Health"]);
+              // The new file reaches the open watch through the files/ watcher.
+              expect(paths(yield* next)).toEqual([
+                ["api.http", ["List invoices"]],
+                [NEW_REQUEST_FILE, ["Health"]],
+              ]);
+
+              const sent = yield* client["requests.send"]({
+                sessionId,
+                target: RequestTarget.cases.Saved.make({
+                  ref: { file: "api.http", name: "List invoices" },
+                }),
+                environment: "dev",
+              });
+
+              expect(sent).toMatchObject({
+                outcome: "ok",
+                status: 200,
+                by: { kind: "user", sessionId },
+                requestRef: { file: "api.http", name: "List invoices" },
+              });
+              expect(sent.responseBody).toBe(`invoices for Bearer ${MASK}`);
+              expect(JSON.stringify(sent)).not.toContain(SECRET);
+
+              const page = yield* client["requests.sendLog.page"]({ sessionId });
+              expect(page.sends.map((item) => item.id)).toEqual([sent.id]);
+
+              const byTrace = yield* client["requests.send.get"]({
+                sessionId,
+                lookup: SendLookup.cases.ByTrace.make({ traceId: sent.traceId! }),
+              });
+
+              expect(byTrace.id).toBe(sent.id);
+
+              const log = yield* client["requests.sendLog.watch"]({ sessionId }).pipe(
+                Stream.take(1),
+                Stream.runCollect
+              );
+
+              expect(log[0]?.map((item) => item.id)).toEqual([sent.id]);
             })
+          )
+        )
+    ),
+  SLOW_TEST_MS
+);
+
+test(
+  "VARIABLES shows each origin's locality and the .env file a $dotenv value came from",
+  () =>
+    run((fixture) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const checkout = yield* Effect.promise(async () =>
+            checkoutWith(files("http://unused", await closedPort()))
           );
 
-        expect(yield* save("../escape.http")).toMatchObject({ code: "E-INPUT" });
-        expect(yield* save("big.http")).toMatchObject({ code: "E-INPUT" });
-        expect(
-          (yield* Effect.promise(() => Bun.file(join(checkout, "big.http")).text())).length
-        ).toBeGreaterThan(1024 * 1024);
-      })
-    )
-  ));
+          const { client } = yield* connect(fixture, checkout);
+
+          const target = RequestTarget.cases.Saved.make({
+            ref: { file: "api.http", name: "List invoices" },
+          });
+
+          const variables = (environment: string) =>
+            client["requests.variables"]({ sessionId: TEST_SESSION, target, environment });
+
+          // Nothing listens on staging's loopback port: the Send can't leave the Host. Windows
+          // can't verify a loopback port's owner, so every origin there stays remote.
+          const staging = yield* variables("staging");
+          expect(staging[0]).toMatchObject({
+            name: "base",
+            origin: process.platform === "win32" ? "remote" : "local",
+          });
+          expect(staging[1]).toEqual({
+            name: "$dotenv LEDGER_TOKEN",
+            source: "dotenv",
+            masked: true,
+            file: ".env.local",
+          });
+          expect((yield* variables("prod"))[0]).toMatchObject({ name: "base", origin: "remote" });
+        })
+      )
+    ),
+  SLOW_TEST_MS
+);
+
+test(
+  "the watch re-emits when a gitignored env file adds an environment",
+  () =>
+    run((fixture) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const checkout = yield* Effect.promise(async () =>
+            checkoutWith(files("http://unused", await closedPort()))
+          );
+
+          const { client } = yield* connect(fixture, checkout);
+          const next = yield* follow(client["requests.watch"]({ sessionId: TEST_SESSION }));
+          yield* next;
+
+          const write = Effect.promise(() =>
+            writeFile(
+              join(checkout, "http-client.private.env.json"),
+              JSON.stringify({ qa: { token: "x" } })
+            )
+          );
+
+          // A native watch arms asynchronously: under load the first write can precede it.
+          const writes = write.pipe(
+            Effect.repeat(Schedule.spaced("200 millis")),
+            Effect.andThen(Effect.never)
+          );
+
+          expect((yield* Effect.raceFirst(next, writes)).environments).toContain("qa");
+        })
+      )
+    ),
+  SLOW_TEST_MS
+);
+
+test(
+  "an unknown Agent Session is an input error",
+  () =>
+    run((fixture) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* connect(fixture, tempDir("rq-rpc-"));
+
+          const error = yield* Effect.flip(
+            client["requests.sendLog.page"]({ sessionId: SessionId.make("someone-else") })
+          );
+
+          expect(error).toBeInstanceOf(RequestsError);
+          expect(error).toMatchObject({ code: "E-INPUT" });
+        })
+      )
+    ),
+  SLOW_TEST_MS
+);
+
+test(
+  "save refuses a path outside the checkout and a file too large to edit",
+  () =>
+    run((fixture) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const checkout = yield* Effect.promise(() =>
+            checkoutWith({ "big.http": `GET https://a.example/\n# ${"x".repeat(1024 * 1024)}\n` })
+          );
+
+          const { client } = yield* connect(fixture, checkout);
+
+          const save = (file: string) =>
+            Effect.flip(
+              client["requests.save"]({
+                sessionId: TEST_SESSION,
+                request: HttpRequest.make({
+                  file,
+                  name: "Probe",
+                  method: "GET",
+                  url: "https://a.example/",
+                  headers: [],
+                }),
+              })
+            );
+
+          expect(yield* save("../escape.http")).toMatchObject({ code: "E-INPUT" });
+          expect(yield* save("big.http")).toMatchObject({ code: "E-INPUT" });
+          expect(
+            (yield* Effect.promise(() => Bun.file(join(checkout, "big.http")).text())).length
+          ).toBeGreaterThan(1024 * 1024);
+        })
+      )
+    ),
+  SLOW_TEST_MS
+);

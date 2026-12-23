@@ -33,8 +33,6 @@ export interface RelayConfig {
   readonly liveHostGoneMs: number;
 }
 
-const START_TIMEOUT_MS = 10_000;
-
 /** The variables that give a relay process `config`. */
 const environment = (config: RelayConfig) => ({
   PORT: String(config.port),
@@ -61,6 +59,9 @@ const environment = (config: RelayConfig) => ({
   POLARIS_RELAY_LIVE_HOST_GONE_MS: String(config.liveHostGoneMs),
 });
 
+/** Also how a relay that exits at once shows: the wait never yields, so Bun can't set its `exitCode`. */
+const START_TIMEOUT_MS = 30_000;
+
 /** The whole lines of a relay's log, as the events the suite asserts on (no `time`). */
 const parse = (log: string): Array<WideEvent> =>
   log
@@ -74,40 +75,49 @@ const parse = (log: string): Array<WideEvent> =>
       return event;
     });
 
+/** How a relay ended: its exit code, and what it wrote to stderr. */
+export interface Stopped {
+  readonly exitCode: number;
+  readonly stderr: string;
+}
+
 export interface ProcessRelay {
   readonly port: number;
   readonly events: ReadonlyArray<WideEvent>;
-  readonly stop: () => Promise<void>;
+  readonly stop: () => Promise<Stopped>;
 }
 
 /**
- * Starts `binary` and waits, without yielding, for its start line. Its stdout is a file, so
+ * Starts `binary` and waits, without yielding, for its start line. Its output goes to files, so
  * `events` reads everything the relay has written by the time it is asked.
  */
 export const startProcessRelay = (binary: string, config: RelayConfig): ProcessRelay => {
   const log = join(tmpdir(), `polaris-relay-${crypto.randomUUID()}.log`);
+  const errors = `${log}.stderr`;
 
   const child = Bun.spawn([binary], {
     env: { ...process.env, ...environment(config) },
     stdout: Bun.file(log),
-    stderr: "inherit",
+    stderr: Bun.file(errors),
   });
 
   const read = () => parse(readFileSync(log, "utf8"));
-  const deadline = Date.now() + START_TIMEOUT_MS;
   let port: number | undefined;
+  const deadline = Date.now() + START_TIMEOUT_MS;
 
+  // oxlint-disable-next-line polaris/no-capped-poll -- this never yields, so no test timeout could end it
   while (port === undefined) {
     port = read().find((event) => event.event === "relay.start")?.port;
 
     if (port !== undefined) break;
 
-    if (child.exitCode !== null || Date.now() > deadline)
-      throw new Error(`the relay did not start: ${binary}`);
+    if (Date.now() > deadline)
+      throw new Error(`the relay did not start: ${binary}\n${readFileSync(errors, "utf8")}`);
     Bun.sleepSync(2);
   }
 
   let final: ReadonlyArray<WideEvent> | null = null;
+  let stopped: Stopped | null = null;
 
   return {
     port,
@@ -115,11 +125,20 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
       return final ?? read();
     },
     stop: async () => {
-      if (final !== null) return;
+      if (stopped !== null) return stopped;
       child.kill("SIGTERM");
-      await child.exited;
+      const exitCode = await child.exited;
+
+      // A second caller may have finished while this one waited for the exit.
+      if (stopped !== null) return stopped;
       final = read();
-      rmSync(log, { force: true });
+      stopped = { exitCode, stderr: readFileSync(errors, "utf8") };
+
+      if (stopped.stderr !== "") process.stderr.write(stopped.stderr);
+
+      for (const file of [log, errors]) rmSync(file, { force: true });
+
+      return stopped;
     },
   };
 };

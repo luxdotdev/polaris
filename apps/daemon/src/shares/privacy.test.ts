@@ -283,39 +283,51 @@ test("Share create rechecks the fence after waiting for the issuer", async () =>
   const root = tempDir("pl-share-order-");
   const requested = Promise.withResolvers<void>();
   const response = Promise.withResolvers<void>();
-  const unstick = setTimeout(response.resolve, 1000);
+  await withIssuer(async (server) => {
+    const fetch: Fetch = (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
 
-  try {
-    await withIssuer(async (server) => {
-      const fetch: Fetch = (...args) => {
-        requested.resolve();
+      if (
+        request.method !== "GET" ||
+        url.pathname !== `/v1/shares/${INVITE}/devices` ||
+        url.searchParams.get("wait") !== "0"
+      )
+        return server.fetch(input, init);
 
-        return response.promise.then(() => server.fetch(...args));
-      };
+      requested.resolve();
 
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const store = yield* EventStore;
-          const shares = yield* Shares;
-          yield* seed(store);
+      return response.promise.then(() => server.fetch(input, init));
+    };
 
-          const creating = yield* Effect.forkChild(
-            refusal(shares.create(invite(server, direct(PRIVATE)), OWNER))
-          );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const shares = yield* Shares;
+        yield* seed(store);
 
-          yield* Effect.promise(() => requested.promise);
+        const creating = yield* Effect.forkChild(
+          refusal(shares.create(invite(server, direct(PRIVATE)), OWNER))
+        );
+
+        try {
+          const reachedIssuer = yield* Effect.raceFirst(
+            Effect.promise(() => requested.promise).pipe(Effect.as(true)),
+            Fiber.await(creating).pipe(Effect.as(false))
+          ).pipe(Effect.timeout("10 seconds"));
+
+          expect(reachedIssuer).toBe(true);
           yield* fence(store);
+        } finally {
           response.resolve();
+        }
 
-          expect(yield* Fiber.join(creating)).toMatchObject({ reason: "private-context" });
-          expect(yield* shares.every).toEqual([]);
-        }).pipe(Effect.provide(host(root, server, fetch)))
-      );
-    });
-  } finally {
-    clearTimeout(unstick);
-  }
-});
+        expect(yield* Fiber.join(creating)).toMatchObject({ reason: "private-context" });
+        expect(yield* shares.every).toEqual([]);
+      }).pipe(Effect.provide(host(root, server, fetch)))
+    );
+  });
+}, 60_000);
 
 const EXISTING_WORKER = addWorker(OTHER, "a-existing");
 

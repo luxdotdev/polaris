@@ -16,6 +16,7 @@ import {
   type SessionPreview,
   useSessionPreview,
 } from "./usePreview.ts";
+import { drained } from "../../drain.testing.ts";
 
 const A = SessionId.make("session-a");
 
@@ -108,7 +109,10 @@ test("another session in the same view never paints the last one's frame", async
   expect(onCanvas()).toEqual([]);
 });
 
-test("a frame that came before the canvas mounted is dropped when the session changes", async () => {
+test.each([
+  ["painted once it mounts", A, [A_BYTES]],
+  ["dropped when the session changes", B, []],
+])("a frame that came before the canvas mounted is %s", async (_, next, painted) => {
   const bridge = installFakeBridge();
   const view = render(<Probe sessionId={A} refresh="1" />);
 
@@ -117,10 +121,10 @@ test("a frame that came before the canvas mounted is dropped when the session ch
   });
 
   await act(async () => {
-    view.rerender(<Probe sessionId={B} refresh="1" canvas />);
+    view.rerender(<Probe sessionId={next} refresh="1" canvas />);
   });
 
-  expect(onCanvas()).toEqual([]);
+  expect(onCanvas()).toEqual(painted);
 });
 
 test("a still request that throws ends in no frame rather than waiting for good", async () => {
@@ -132,7 +136,7 @@ test("a still request that throws ends in no frame rather than waiting for good"
   await act(async () => {
     bridge.feeds("computerUse.preview.watch")[0]?.listener.items([PreviewFeedItem.NoLive()]);
   });
-  await act(async () => Bun.sleep(1));
+  await act(async () => drained());
 
   expect(shown?.status.kind).toBe("empty");
 });
@@ -154,7 +158,8 @@ test("traced: on a Host without live capture, a refresh that finds nothing never
     view.rerender(<Probe sessionId={A} refresh="2" />);
   });
 
-  expect([shown?.painted, shown?.status.kind]).not.toEqual([true, "empty"]);
+  expect(bridge.sent("computerUse.preview.latest")).toHaveLength(2);
+  expect([shown?.painted, shown?.status.kind]).toEqual([true, "frames"]);
 });
 
 test("another session in the same view starts from waiting, with nothing of the last one's painted", async () => {

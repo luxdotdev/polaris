@@ -10,16 +10,8 @@ import {
 } from "@polaris/protocol";
 import { Deferred, Duration, Effect, Stream } from "effect";
 import { Engine } from "../../engine/Engine.ts";
-import {
-  cid,
-  engineLayer,
-  fakeRepo,
-  makeFakes,
-  tempDir,
-  waitFor,
-  waitUntil,
-} from "../../engine/testing.ts";
-import { newTempDir } from "../../platform/tempDir.testing.ts";
+import { cid, engineLayer, fakeRepo, makeFakes, tempDir, waitFor } from "../../engine/testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { type HarnessDriver, HarnessEvent } from "../HarnessDriver.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
@@ -44,11 +36,12 @@ const started = (conn: FakeConnection, id: string) =>
 const completed = (conn: FakeConnection, id: string) =>
   conn.notify("turn/completed", { threadId: THREAD, turn: turn(id, "completed") });
 
+const WAIT_MS = 15_000;
+
 /** The items recorded in the session's Turns, waiting until `count` have been. */
 const items = (count: number) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
-    const deadline = Date.now() + 2000;
 
     for (;;) {
       const model = yield* store.model;
@@ -58,7 +51,8 @@ const items = (count: number) =>
         DomainEvent.guards.TurnItemCompleted(envelope.event) ? [envelope.event] : []
       );
 
-      if (found.length >= count || Date.now() > deadline) return found;
+      if (found.length >= count) return found;
+
       yield* Effect.sleep(Duration.millis(5));
     }
   });
@@ -71,9 +65,11 @@ const refusedIn = (found: ReadonlyArray<{ readonly item: TurnItem }>) =>
 const runEngine = <A, E>(
   handler: Handler,
   body: (server: FakeAppServer) => Effect.Effect<A, E, Engine | EventStore>,
-  wrap: (driver: HarnessDriver) => HarnessDriver = (driver) => driver
+  wrap: (driver: HarnessDriver) => HarnessDriver = (driver) => driver,
+  extraEngine: { readonly steerRecallTimeout?: Duration.Input } = {}
 ) => {
   const socketDir = newTempDir("pcx-", { short: true });
+  cleanup.push(() => removeTempDir(socketDir));
   const socketPath = join(socketDir, "s.sock");
   const server = startFakeAppServer(socketPath, handler);
 
@@ -81,7 +77,7 @@ const runEngine = <A, E>(
 
   const program = Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-    const model = yield* waitFor((m) => m.workspaces.size > 0);
+    const model = yield* waitFor((m) => m.workspaces.size > 0, WAIT_MS);
     const workspace = [...model.workspaces.values()][0]!;
 
     yield* dispatch(
@@ -117,6 +113,7 @@ const runEngine = <A, E>(
           const layer = engineLayer({
             filename: join(tempDir(), "state.sqlite"),
             fakes: makeFakes(),
+            ...extraEngine,
             drivers: [
               {
                 driver,
@@ -141,6 +138,7 @@ const idle = (m: { sessions: ReadonlyMap<SessionId, { session: { state: string }
 test("a steer sent while /compact waits for its turn/started stays in the Turn, refused", async () => {
   // The order `fixtures/slash-turns.jsonl` recorded: compact's reply comes before its turn/started.
   let connection: FakeConnection | null = null;
+  const compactStarted = Deferred.makeUnsafe<void>();
 
   const { server, run } = runEngine(
     scripted((request, conn) => {
@@ -152,27 +150,33 @@ test("a steer sent while /compact waits for its turn/started stays in the Turn, 
         completed(conn, "t1");
       }
 
-      if (request.method === "thread/compact/start") conn.reply({});
+      if (request.method === "thread/compact/start") {
+        conn.reply({});
+        Deferred.doneUnsafe(compactStarted, Effect.void);
+      }
 
       if (request.method === "turn/steer") conn.reply({ turnId: "c1" });
     }),
-    (server) =>
+    () =>
       Effect.gen(function* () {
-        yield* waitFor(idle, 5000, "the first Turn ends");
+        yield* waitFor(idle, WAIT_MS, "the first Turn ends");
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId, prompt: "/compact", attachments: [] })
         );
-        yield* waitUntil(() => server.requests("thread/compact/start").length === 1, 5000);
+        yield* Deferred.await(compactStarted);
 
         yield* dispatch(
           Command.cases.Steer.make({ sessionId, text: "then fix the tests", attachments: [] })
         );
         const found = yield* items(2);
-        const compactTurn = (yield* waitFor(() => true)).sessions.get(sessionId)!.turns.at(-1)!;
+
+        const compactTurn = (yield* waitFor(() => true, WAIT_MS)).sessions
+          .get(sessionId)!
+          .turns.at(-1)!;
 
         started(connection!, "c1");
         completed(connection!, "c1");
-        yield* waitFor(idle, 5000, "the compact Turn ends");
+        yield* waitFor(idle, WAIT_MS, "the compact Turn ends");
 
         return { found, compactTurn };
       })
@@ -187,10 +191,11 @@ test("a steer sent while /compact waits for its turn/started stays in the Turn, 
     { text: "then fix the tests" },
     { message: "This message didn't reach the agent: No Turn is in progress to steer" },
   ]);
-});
+}, 60_000);
 
 test("a steer Codex refuses on its running Turn stays in the Turn, refused", async () => {
   let connection: FakeConnection | null = null;
+  const turnStarted = Deferred.makeUnsafe<void>();
 
   const { server, run } = runEngine(
     scripted((request, conn) => {
@@ -199,21 +204,22 @@ test("a steer Codex refuses on its running Turn stays in the Turn, refused", asy
       if (request.method === "turn/start") {
         conn.reply({ turn: turn("t1") });
         started(conn, "t1");
+        Deferred.doneUnsafe(turnStarted, Effect.void);
       }
 
       // What Codex answers a steer on a compact or review Turn (NonSteerableTurnKind).
       if (request.method === "turn/steer") conn.replyError(-32600, "cannot steer a compact turn");
     }),
-    (server) =>
+    () =>
       Effect.gen(function* () {
-        yield* waitUntil(() => server.requests("turn/start").length === 1, 5000);
+        yield* Deferred.await(turnStarted);
         yield* dispatch(
           Command.cases.Steer.make({ sessionId, text: "also lint", attachments: [] })
         );
         const found = yield* items(2);
 
         completed(connection!, "t1");
-        yield* waitFor(idle, 5000, "the Turn ends");
+        yield* waitFor(idle, WAIT_MS, "the Turn ends");
 
         return found;
       })
@@ -228,7 +234,7 @@ test("a steer Codex refuses on its running Turn stays in the Turn, refused", asy
     message:
       "This message didn't reach the agent: turn/steer: cannot steer a compact turn (code -32600)",
   });
-});
+}, 60_000);
 
 /** The driver, with each session's TurnEnded held from the Engine until `release` completes. */
 const holdingTurnEnded =
@@ -252,6 +258,7 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
   let connection: FakeConnection | null = null;
   const held = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
+  const turnStarted = Deferred.makeUnsafe<void>();
 
   const { server, run } = runEngine(
     scripted((request, conn) => {
@@ -260,16 +267,17 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
       if (request.method === "turn/start") {
         conn.reply({ turn: turn("t1") });
         started(conn, "t1");
+        Deferred.doneUnsafe(turnStarted, Effect.void);
       }
 
       if (request.method === "turn/steer") conn.reply({ turnId: "t1" });
     }),
-    (server) =>
+    () =>
       Effect.gen(function* () {
-        yield* waitUntil(() => server.requests("turn/start").length === 1, 5000);
+        yield* Deferred.await(turnStarted);
         yield* waitFor(
           (m) => m.sessions.get(sessionId)?.turns.length === 1,
-          5000,
+          WAIT_MS,
           "the Turn starts"
         );
 
@@ -280,10 +288,10 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
           Command.cases.Steer.make({ sessionId, text: "and the docs", attachments: [] })
         );
         const found = yield* items(2);
-        const before = (yield* waitFor(() => true)).sessions.get(sessionId)!;
+        const before = (yield* waitFor(() => true, WAIT_MS)).sessions.get(sessionId)!;
 
         yield* Deferred.succeed(release, undefined);
-        const after = yield* waitFor(idle, 5000, "the Turn ends");
+        const after = yield* waitFor(idle, WAIT_MS, "the Turn ends");
 
         return { found, before, ended: after.sessions.get(sessionId)!.turns.at(-1)! };
       }),
@@ -301,10 +309,11 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
     { message: "This message didn't reach the agent: No Turn is in progress to steer" },
   ]);
   expect(ended).toMatchObject({ status: "completed" });
-});
+}, 60_000);
 
 test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and its Turn shows it", async () => {
   let connection: FakeConnection | null = null;
+  const turnStarted = Deferred.makeUnsafe<void>();
 
   const { server, run } = runEngine(
     scripted((request, conn) => {
@@ -313,16 +322,17 @@ test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and
       if (request.method === "turn/start") {
         conn.reply({ turn: turn("t1") });
         started(conn, "t1");
+        Deferred.doneUnsafe(turnStarted, Effect.void);
       }
 
       if (request.method === "turn/steer") conn.reply({ turnId: "t1" });
     }),
-    (server) =>
+    () =>
       Effect.gen(function* () {
         const engine = yield* Engine;
         const steerId = cid("steer");
 
-        yield* waitUntil(() => server.requests("turn/start").length === 1, 5000);
+        yield* Deferred.await(turnStarted);
         yield* engine.dispatch({
           commandId: steerId,
           command: Command.cases.Steer.make({ sessionId, text: "also lint", attachments: [] }),
@@ -331,10 +341,12 @@ test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and
         const answer = yield* dispatch(Command.cases.RecallSteer.make({ sessionId, steerId }));
 
         completed(connection!, "t1");
-        yield* waitFor(idle, 5000, "the Turn ends");
+        yield* waitFor(idle, WAIT_MS, "the Turn ends");
 
         return { answer, found: yield* items(1) };
-      })
+      }),
+    undefined,
+    { steerRecallTimeout: "15 seconds" }
   );
 
   const { answer, found } = await run;
@@ -345,4 +357,4 @@ test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and
     ["UserMessage", "also lint"],
   ]);
   expect(refusedIn(found)).toEqual([]);
-});
+}, 60_000);

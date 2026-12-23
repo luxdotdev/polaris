@@ -20,7 +20,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { resetSharedSessions } from "../data/feeds.ts";
+import { refreshSharedSessions, resetSharedSessions } from "../data/feeds.ts";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { shareActions } from "./shareActions.ts";
 
@@ -198,21 +198,16 @@ test("a failed read of who has access says so and can be retried", async () => {
   expect(page().getAllByTestId("share-person")).toHaveLength(1);
 });
 
-test("a refused revoke says the person keeps access", async () => {
+/** The header read this Host's shared sessions once, so a change may read them again. */
+const headerRead = async () => {
+  bridge.answerOk("sharing.sharedSessions", ["s1"]);
+  await refreshSharedSessions("local", 1);
+};
+
+test("a refused revoke keeps saying the person has access when the Host would refuse a re-read too", async () => {
   bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
   bridge.refuse("sharing.revoke", { code: "Unavailable", message: "Host away" });
-  sheet();
-  signIn([account("a1", "hubot")]);
-  await settle();
-  fireEvent.click(page().getByRole("button", { name: "Revoke" }));
-  await settle();
-
-  expect(page().getByTestId("share-person-failed").textContent).toContain("still has access");
-});
-
-test("a refused revoke keeps saying so when the Host would refuse a re-read too", async () => {
-  bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
-  bridge.refuse("sharing.revoke", { code: "Unavailable", message: "Host away" });
+  await headerRead();
   sheet();
   signIn([account("a1", "hubot")]);
   await settle();
@@ -223,12 +218,13 @@ test("a refused revoke keeps saying so when the Host would refuse a re-read too"
   expect(page().getByTestId("share-person-failed").textContent).toContain("still has access");
   expect(page().queryByTestId("share-access-failed")).toBeNull();
   expect(bridge.sent("sharing.list")).toHaveLength(1);
-  expect(bridge.sent("sharing.sharedSessions")).toEqual([]);
+  expect(bridge.sent("sharing.sharedSessions")).toHaveLength(1);
 });
 
 test("a refused renew says so, and reads nothing again", async () => {
   bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
   bridge.refuse("sharing.renew", { code: "Unavailable", message: "Host away" });
+  await headerRead();
   sheet();
   signIn([account("a1", "hubot")]);
   await settle();
@@ -237,12 +233,13 @@ test("a refused renew says so, and reads nothing again", async () => {
 
   expect(page().getByTestId("share-person-failed").textContent).toContain("Couldn't renew");
   expect(bridge.sent("sharing.list")).toHaveLength(1);
-  expect(bridge.sent("sharing.sharedSessions")).toEqual([]);
+  expect(bridge.sent("sharing.sharedSessions")).toHaveLength(1);
 });
 
-test("a revoke the Host takes reads who has access again", async () => {
+test("a revoke the Host takes reads who has access, and which sessions are shared, again", async () => {
   bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
   bridge.answerOk("sharing.revoke", share("sh1", "octocat"));
+  await headerRead();
   sheet();
   signIn([account("a1", "hubot")]);
   await settle();
@@ -251,6 +248,7 @@ test("a revoke the Host takes reads who has access again", async () => {
   await settle();
 
   expect(bridge.sent("sharing.list")).toHaveLength(2);
+  expect(bridge.sent("sharing.sharedSessions")).toHaveLength(2);
   expect(page().queryAllByTestId("share-person")).toHaveLength(0);
 });
 

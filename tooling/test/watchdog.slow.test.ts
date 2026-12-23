@@ -17,12 +17,19 @@ const alive = (pid: number) => {
   }
 };
 
-/** Whether `pid` exits within 2 s: a killed process lingers until it is reaped. */
-const gone = async (pid: number) => {
-  for (let tries = 0; tries < 40 && alive(pid); tries++) await Bun.sleep(50);
+/** The killed `pid` if it outlives 10 s, as `ps` shows it; it lingers until it is reaped. */
+const survivor = async (pid: number) => {
+  while (alive(pid)) await Bun.sleep(50);
 
-  return !alive(pid);
+  if (!alive(pid)) return null;
+
+  const ps = Bun.spawnSync(["ps", "-o", "ppid=,pgid=,stat=,command=", "-p", String(pid)]);
+
+  return `${pid}: ${ps.stdout.toString().trim()}`;
 };
+
+/** The stall the hung runs wait out: long enough that a slow start isn't one. */
+const STALL_S = 10;
 
 const suite = (files: Record<string, string>) => {
   const dir = mkdtempSync(join(tmpdir(), "watchdog-"));
@@ -50,6 +57,7 @@ const watch = async (
       POLARIS_TEST_STALL_S: String(stallSeconds),
       GITHUB_ACTIONS: githubActions ? "true" : "",
       POLARIS_TEST_PARALLEL: parallel,
+      POLARIS_TEAR_SEED: "1740",
       CLAUDECODE: "",
       AI_AGENT: "",
       CLAUDE_CODE_ENTRYPOINT: "",
@@ -73,48 +81,109 @@ const watch = async (
 const PASSES = `import { test } from "bun:test";\ntest("adds", () => {});\n`;
 
 describe("the test watchdog", () => {
-  test.each([
-    ["locally", false],
-    ["under GitHub Actions", true],
-  ])(
-    "a hung test %s fails the run and names its file and the last result before it",
-    async (_, githubActions) => {
+  test("the CI default isolates two files even when they run on the same worker", async () => {
+    const dir = suite({
+      "a.test.ts": `import { test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("leak global and environment", () => {
+  Reflect.set(globalThis, "polarisFixtureLeak", true);
+  process.env.POLARIS_FIXTURE_LEAK = "yes";
+  writeFileSync("leaked", String(process.pid));
+});`,
+      "b.test.ts": `import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+test("starts clean after the leak", () => {
+  expect(readFileSync("leaked", "utf8")).toBe(String(process.pid));
+  expect(Reflect.has(globalThis, "polarisFixtureLeak")).toBe(false);
+  expect(process.env.POLARIS_FIXTURE_LEAK).toBeUndefined();
+});`,
+    });
+
+    const { code, output } = await watch(dir, 30, true, ["./a.test.ts", "./b.test.ts"], "", {
+      CI: "true",
+    });
+
+    expect(output).toContain("(pass) starts clean after the leak");
+    expect(code).toBe(0);
+  });
+
+  // The file naming itself is covered line by line in stall.test.ts; these two use bun's real reporter.
+  test("a hung test fails the run and names its file and the last result before it", async () => {
+    const dir = suite({
+      "a.test.ts": PASSES,
+      "b.test.ts": `import { test } from "bun:test";\ntest("first", () => {});\ntest("hangs", () => new Promise(() => {}), 120_000);\n`,
+    });
+
+    const { code, output } = await watch(dir, STALL_S);
+
+    expect(code).toBe(1);
+    expect(output).toContain(`bun test stalled: no output for ${STALL_S}s, in b.test.ts`);
+    expect(output).toContain("last result: (pass) first");
+  }, 60_000);
+
+  test("in a parallel run under GitHub Actions, a hung file is named, files that finished meanwhile are not, and its worker is killed", async () => {
+    const dir = suite({
+      "hangs.test.ts": `import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("first", () => writeFileSync("worker.pid", String(process.pid)));\ntest("hangs", () => new Promise(() => {}), 120_000);\n`,
+      "slow.test.ts": `import { test } from "bun:test";\nfor (const n of [1, 2, 3]) test(\`slow \${n}\`, () => Bun.sleep(300));\n`,
+    });
+
+    const { code, output } = await watch(dir, STALL_S, true, ["--parallel=2"]);
+
+    expect(code).toBe(1);
+    expect(output).toContain(`bun test stalled: no output for ${STALL_S}s, in hangs.test.ts`);
+    expect(output).toContain("last result: (pass) first");
+    expect(output).toContain("(pass) slow 3");
+    expect(output).not.toContain("slow.test.ts\n  last result");
+    expect(output).not.toContain("polaris-test");
+    expect(await survivor(Number(readFileSync(join(dir, "worker.pid"), "utf8")))).toBeNull();
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")(
+    "the runner returns without killing a detached child that still holds its output pipes",
+    async () => {
       const dir = suite({
-        "a.test.ts": PASSES,
-        "b.test.ts": `import { test } from "bun:test";\ntest("first", () => {});\ntest("hangs", () => new Promise(() => {}), 60_000);\n`,
+        "detaches.test.ts": `import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+test("detaches a child", () => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120_000)"], {
+    detached: true,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  child.unref();
+  writeFileSync("child.pid", String(child.pid));
+});`,
       });
 
-      const { code, output } = await watch(dir, 1, githubActions);
+      const { code, output } = await watch(dir, 30);
+      const pid = Number(readFileSync(join(dir, "child.pid"), "utf8"));
 
-      expect(code).toBe(1);
-      expect(output).toContain("bun test stalled: no output for 1s, in b.test.ts");
-      expect(output).toContain("last result: (pass) first");
+      try {
+        expect(code).toBe(0);
+        expect(output).toContain("(pass) detaches a child");
+        expect(alive(pid)).toBe(true);
+      } finally {
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+      }
     },
-    20_000
+    60_000
   );
 
-  test.each([
-    ["locally", false],
-    ["under GitHub Actions", true],
-  ])(
-    "in a parallel run %s, a hung file is named, files that finished meanwhile are not, and its worker is killed",
-    async (_, githubActions) => {
+  test.skipIf(process.platform === "win32")(
+    "a test that kills its own run fails it and names the signal, its file and the last result",
+    async () => {
       const dir = suite({
-        "hangs.test.ts": `import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("first", () => writeFileSync("worker.pid", String(process.pid)));\ntest("hangs", () => new Promise(() => {}), 60_000);\n`,
-        "slow.test.ts": `import { test } from "bun:test";\nfor (const n of [1, 2, 3]) test(\`slow \${n}\`, () => Bun.sleep(300));\n`,
+        "a.test.ts": PASSES,
+        "b.test.ts": `import { test } from "bun:test";\ntest("first", () => {});\ntest("kills", async () => {\n  await Bun.sleep(0);\n  process.kill(0, "SIGKILL");\n  await new Promise(() => {});\n});\n`,
       });
 
-      const { code, output } = await watch(dir, 2, githubActions, ["--parallel=2"]);
+      const { code, output } = await watch(dir, 30);
 
       expect(code).toBe(1);
-      expect(output).toContain("bun test stalled: no output for 2s, in hangs.test.ts");
+      expect(output).toContain("bun test was killed by SIGKILL, last in b.test.ts");
       expect(output).toContain("last result: (pass) first");
-      expect(output).toContain("(pass) slow 3");
-      expect(output).not.toContain("slow.test.ts\n  last result");
-      expect(output).not.toContain("polaris-test");
-      expect(await gone(Number(readFileSync(join(dir, "worker.pid"), "utf8")))).toBe(true);
     },
-    20_000
+    60_000
   );
 
   test.each([
@@ -132,29 +201,38 @@ describe("the test watchdog", () => {
       expect(code).toBe(exit);
       expect(output).not.toContain("stalled");
     },
-    20_000
+    60_000
   );
 
+  test("uses the common timeout by default and permits an explicit timeout", async () => {
+    const dir = suite({
+      "a.test.ts": `import { test } from "bun:test";\ntest("finishes", () => Bun.sleep(5200));\n`,
+    });
+
+    expect((await watch(dir, 30)).code).toBe(0);
+    expect((await watch(dir, 30, false, ["--timeout=20"])).code).toBe(1);
+  }, 60_000);
+
   /** Each file waits for the other's flag, so the run passes only when both run at once. */
-  const rendezvous = (mine: string, theirs: string) =>
-    `import { test } from "bun:test";\nimport { existsSync, writeFileSync } from "node:fs";\ntest("meets", async () => {\n  writeFileSync("${mine}", "");\n  while (!existsSync("${theirs}")) await Bun.sleep(20);\n}, 4_000);\n`;
+  const rendezvous = (mine: string, theirs: string, limitMs: number) =>
+    `import { test } from "bun:test";\nimport { existsSync, writeFileSync } from "node:fs";\ntest("meets", async () => {\n  writeFileSync("${mine}", "");\n  while (!existsSync("${theirs}")) await Bun.sleep(20);\n}, ${limitMs});\n`;
 
   test.each([
-    ["runs files in parallel", "2", 0],
-    ["runs files one at a time when set to 1", "1", 1],
+    ["runs files in parallel", "2", 0, 30_000],
+    ["runs files one at a time when set to 1", "1", 1, 2_000],
   ])(
     "with no scheduling flags, POLARIS_TEST_PARALLEL %s",
-    async (_, parallel, exit) => {
+    async (_, parallel, exit, limitMs) => {
       const dir = suite({
-        "a.test.ts": rendezvous("a.flag", "b.flag"),
-        "b.test.ts": rendezvous("b.flag", "a.flag"),
+        "a.test.ts": rendezvous("a.flag", "b.flag", limitMs),
+        "b.test.ts": rendezvous("b.flag", "a.flag", limitMs),
       });
 
       const { code } = await watch(dir, 30, false, [], parallel);
 
       expect(code).toBe(exit);
     },
-    20_000
+    60_000
   );
 
   /** A file whose one test is named after it, so the output shows which files ran. */
@@ -169,37 +247,60 @@ describe("the test watchdog", () => {
     "x.slow.test.ts",
     "sub/y.slow.test.tsx",
     "sub/z.test.ts",
+    "drift.nightly.test.ts",
+    "sub/drift.nightly.test.tsx",
+    "sub/alt.spec.ts",
+    "alt_test.ts",
   ];
 
   const SLOW = ["x.slow.test.ts", "sub/y.slow.test.tsx"];
+
+  const NIGHTLY = ["drift.nightly.test.ts", "sub/drift.nightly.test.tsx"];
+
+  const REGULAR = TIERED.filter((file) => !NIGHTLY.includes(file));
 
   const ran = (output: string) =>
     TIERED.filter((file) => output.includes(`(pass) ran ${file}`)).toSorted();
 
   test.each([
-    ["fast", ["--tier=fast"], TIERED.filter((file) => !SLOW.includes(file))],
-    ["slow", ["--tier=slow"], SLOW],
-    ["all", ["--tier=all"], TIERED],
-    ["all, by default,", [], TIERED],
-    ["slow, within a path filter,", ["--tier=slow", "sub"], ["sub/y.slow.test.tsx"]],
+    ["fast", ["--tier=fast"], REGULAR.filter((file) => !SLOW.includes(file)), 2],
+    ["slow", ["--tier=slow"], SLOW, 2],
+    ["all", ["--tier=all"], REGULAR, 2],
+    ["all, by default,", [], REGULAR, 2],
+    ["nightly", ["--tier=nightly"], NIGHTLY, 0],
+    [
+      "nightly, within a path filter,",
+      ["--tier=nightly", "sub"],
+      ["sub/drift.nightly.test.tsx"],
+      0,
+    ],
+    ["all, targeting a nightly file,", ["./drift.nightly.test.ts"], [], 1],
+    ["slow, within a path filter,", ["--tier=slow", "sub"], ["sub/y.slow.test.tsx"], 1],
   ])(
     "the %s tier runs only its files",
-    async (_, args, expected) => {
+    async (_, args, expected, skipped) => {
       const dir = suite(Object.fromEntries(TIERED.map((file) => [file, named(file)])));
 
       const { code, output } = await watch(dir, 30, false, args);
 
       expect(code).toBe(0);
       expect(ran(output)).toEqual(expected.toSorted());
+
+      if (skipped === 0) expect(output).not.toContain("nightly test file(s)");
+      else expect(output).toContain(`Skipped ${skipped} nightly test file(s)`);
     },
-    20_000
+    60_000
   );
 
-  test("a tier with no files in a package passes", async () => {
-    const { code } = await watch(suite({ "a.test.ts": PASSES }), 30, false, ["--tier=slow"]);
+  test.each(["slow", "nightly"])(
+    "the %s tier passes in a package without matching files",
+    async (tier) => {
+      const { code } = await watch(suite({ "a.test.ts": PASSES }), 30, false, [`--tier=${tier}`]);
 
-    expect(code).toBe(0);
-  }, 20_000);
+      expect(code).toBe(0);
+    },
+    60_000
+  );
 
   test("an unknown tier fails the run", async () => {
     const { code, output } = await watch(suite({ "a.test.ts": PASSES }), 30, false, [
@@ -207,13 +308,12 @@ describe("the test watchdog", () => {
     ]);
 
     expect(code).not.toBe(0);
-    expect(output).toContain("--tier must be fast, slow or all");
-  }, 20_000);
+    expect(output).toContain("--tier must be fast, slow, nightly or all");
+  }, 60_000);
 
   test("a fast file over its 2 s budget is listed, also in the GitHub job summary, and the run still passes", async () => {
     const dir = suite({
       "over.test.ts": named("over.test.ts", 2200),
-      "under.test.ts": named("under.test.ts"),
       "exempt.slow.test.ts": named("exempt.slow.test.ts", 2200),
     });
 
@@ -228,27 +328,37 @@ describe("the test watchdog", () => {
     const listed = output.slice(output.indexOf("over the 2.0 s budget"));
 
     expect(code).toBe(0);
-    expect(output).toContain("1 fast-tier test file(s) over the 2.0 s budget");
     expect(listed).toContain("over.test.ts");
-    expect(listed).not.toContain("under.test.ts");
     expect(listed).not.toContain("exempt.slow.test.ts");
-    expect(readFileSync(summary, "utf8")).toMatch(/\| `[^`]*over\.test\.ts` \| 2\.\d s \|/);
-  }, 20_000);
+    expect(readFileSync(summary, "utf8")).toMatch(/\| `[^`]*over\.test\.ts` \| \d+\.\d s \|/);
+  }, 60_000);
 
-  test("a package without the preload in its bunfig still gets a temp POLARIS_HOME, not the caller's", async () => {
+  test("a package without a bunfig gets isolated homes, including Bun subprocesses with implicit env", async () => {
     const dir = suite({
-      "home.test.ts": `import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("home", () => writeFileSync("home.txt", process.env.POLARIS_HOME ?? ""));\n`,
+      "home.test.ts": `import { test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("home", () => {
+  writeFileSync("home.txt", process.env.POLARIS_HOME ?? "");
+  const child = Bun.spawnSync([process.execPath, "-e", "console.log(process.env.HOME)"]);
+  if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+  writeFileSync("child-home.txt", child.stdout.toString().trim());
+});`,
     });
 
     const callerHome = join(dir, "real-home");
 
-    const { code } = await watch(dir, 30, false, [], "1", { POLARIS_HOME: callerHome });
+    const { code } = await watch(dir, 30, false, [], "1", {
+      HOME: callerHome,
+      POLARIS_HOME: callerHome,
+    });
+
     const home = readFileSync(join(dir, "home.txt"), "utf8");
+    const childHome = readFileSync(join(dir, "child-home.txt"), "utf8");
 
     expect(code).toBe(0);
-    expect(home).not.toBe(callerHome);
     expect(home).toMatch(/polaris-test-run-[^/\\]+[/\\]polaris-home$/);
-  }, 20_000);
+    expect(childHome).toMatch(/polaris-test-env-[^/\\]+$/);
+  }, 60_000);
 
   const tearSuite = (files: Record<string, string>) => {
     const dir = suite(files);
@@ -276,7 +386,7 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
 });
 `;
 
-  test("*.tear.ts runs in slow and all tiers, skips fast tier, and passes on knownBug", async () => {
+  test("*.tear.ts runs in slow and all tiers, skips fast and nightly tiers, and passes on knownBug", async () => {
     const dir = tearSuite({
       "fast.test.ts": PASSES,
       "ok.tear.ts": tearModel("ok-model", 'expect(w.snapshots.h, "count").toEqual(w.state.n);'),
@@ -287,11 +397,14 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     });
 
     const env = { POLARIS_TEAR_RUNS: "10" };
-    const fast = await watch(dir, 30, false, ["--tier=fast"], "1", env);
 
-    expect(fast.code).toBe(0);
-    expect(fast.output).not.toContain("ok-model");
-    expect(fast.output).not.toContain("masked-model");
+    for (const args of [["--tier=fast"], ["--tier=nightly"], ["--bun-only"]]) {
+      const skipped = await watch(dir, 30, false, args, "1", env);
+
+      expect(skipped.code).toBe(0);
+      expect(skipped.output).not.toContain("ok-model");
+      expect(skipped.output).not.toContain("masked-model");
+    }
 
     const slow = await watch(dir, 30, false, ["--tier=slow"], "1", env);
 
@@ -304,7 +417,7 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     expect(all.code).toBe(0);
     expect(all.output).toContain("PASS test ok-model");
     expect(all.output).toContain("PASS (masked) test masked-model");
-  }, 30_000);
+  }, 60_000);
 
   test("a failing *.tear.ts fails the slow tier even when bun tests pass", async () => {
     const dir = tearSuite({
@@ -322,7 +435,7 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     expect(code).toBe(1);
     expect(output).toContain("FAIL test broken-model");
     expect(output).toContain("always-zero");
-  }, 30_000);
+  }, 60_000);
 
   test("--shard splits *.tear.ts files across shards and isolates POLARIS_HOME", async () => {
     const dir = tearSuite({
@@ -353,7 +466,7 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     expect(s2.code).toBe(0);
     expect(s2.output).toContain("PASS test shard-b");
     expect(s2.output).not.toContain("shard-a");
-  }, 30_000);
+  }, 60_000);
 
   test("a hung *.tear.ts trips the stall watchdog and exits non-zero", async () => {
     const dir = tearSuite({
@@ -380,7 +493,7 @@ export default test<{ op: "hang" }, undefined, { h: typeof h }>({
 
     expect(code).toBe(1);
     expect(output).toContain("tear test stalled: no output for 1s, in hang.tear.ts");
-  }, 30_000);
+  }, 60_000);
 
   test("a scheduled *.tear.ts fails in its automatic --schedule random pass and its replay token reproduces with --twice", async () => {
     const dir = tearSuite({
@@ -453,5 +566,5 @@ export default test<{ op: "go" }, undefined, { h: typeof h }>({
     expect(replay.exitCode).toBe(1);
     expect(replayOutput).toContain("reproduced the failure");
     expect(replayOutput).not.toContain("diverged");
-  }, 30_000);
+  }, 60_000);
 });

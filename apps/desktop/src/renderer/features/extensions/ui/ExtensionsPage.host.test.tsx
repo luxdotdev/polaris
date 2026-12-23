@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { HostId, HostInfo, Pairing, PairingId, Timestamp } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -13,6 +13,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { inspectionView } from "../../../../shared/inspectionView.ts";
+import { standInBridge } from "../../bridge.ts";
 import { ExtensionsPage } from "./ExtensionsPage.tsx";
 
 let fake: FakeBridge;
@@ -21,7 +22,10 @@ beforeEach(() => {
   fake = installFakeBridge();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 /** A synthetic pairing string: the reveal shows whatever the Host sent. */
 const SECRET = "polaris-pair:synthetic-test-value";
@@ -255,6 +259,10 @@ test("a pair reply from an earlier connection is dropped", async () => {
     });
     await late.promise;
   });
+  // The form takes input again only once the late reply has been dealt with.
+  await waitFor(() =>
+    expect(view.getByRole("button", { name: "Pair" })).toHaveProperty("disabled", false)
+  );
 
   expect(view.queryByTestId("pairing-reveal")).toBeNull();
   expect(view.queryByText(SECRET)).toBeNull();

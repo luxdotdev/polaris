@@ -12,6 +12,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { useStartChoices } from "./NewSessionPage.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -76,6 +77,6 @@ test("a pick made on one Host isn't carried to another the page switches to", as
   expect(hook.result.current.models.codex).toBeUndefined();
 
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 });

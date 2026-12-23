@@ -2,12 +2,13 @@ import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentSession, CommandId, DomainEvent, Turn, TurnId, Workspace } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Queue } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { TraceRuntime } from "./runtime.ts";
 import { TraceSessions } from "./sessions.ts";
 import { TraceStore } from "./store.ts";
 import { TEST_SESSION, TEST_WORKSPACE } from "./testing.ts";
+import { TraceTokenReconciled } from "./tokenLifecycle.ts";
 
 export const at = "2026-10-31T00:00:00.000Z";
 
@@ -73,13 +74,25 @@ export const seed = (root: string) =>
   ]);
 
 export const withAuthority = async (
-  run: (root: string, layer: ReturnType<typeof authorityLayer>) => Promise<void>
+  run: (
+    root: string,
+    layer: ReturnType<typeof authorityLayer>,
+    reconciled: Effect.Effect<DomainEvent | null>
+  ) => Promise<void>
 ) => {
   const root = newTempDir("tf1-authority-", { short: true });
 
   try {
     await mkdir(join(root, "package"));
-    await run(root, authorityLayer(root));
+    const reconciled = await Effect.runPromise(Queue.unbounded<DomainEvent | null>());
+
+    const layer = authorityLayer(root).pipe(
+      Layer.provide(
+        Layer.succeed(TraceTokenReconciled, (event) => Queue.offerUnsafe(reconciled, event))
+      )
+    );
+
+    await run(root, layer, Queue.take(reconciled));
   } finally {
     await removeTempDirSettled(root);
   }

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { Attachment, AttachmentId, SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
-import { assistant, FakeClaude, result } from "./fakeClaude.ts";
+import { assistant, collectEvents, FakeClaude, result } from "./fakeClaude.ts";
 
 const gate = () => {
   let release = () => {};
@@ -13,16 +13,6 @@ const gate = () => {
   });
 
   return { promise, release: () => release() };
-};
-
-/** Events reach the test through a forked consumer: poll for them rather than sleep a fixed time. */
-const until = async (predicate: () => boolean, label: string) => {
-  for (let i = 0; i < 500; i++) {
-    if (predicate()) return;
-    await Bun.sleep(2);
-  }
-
-  throw new Error(`timed out waiting for ${label}`);
 };
 
 const ended = (events: ReadonlyArray<HarnessEvent>) =>
@@ -69,10 +59,8 @@ test.each(["controls", "attachments"])(
         .pipe(Scope.provide(scope))
     );
 
-    const events: HarnessEvent[] = [];
-    Effect.runFork(
-      Stream.runForEach(session.events, (event) => Effect.sync(() => events.push(event)))
-    );
+    const collector = collectEvents(session.events);
+    const { events } = collector;
     const turnId = TurnId.make("prepared-user");
 
     const sending = Effect.runPromise(
@@ -104,7 +92,7 @@ test.each(["controls", "attachments"])(
       fake.emit({ ...result([]), origin: { kind: "task-notification" } });
       await fake.waitProcessed();
 
-      await until(
+      await collector.waitFor(
         () =>
           events.some(
             (event) =>
@@ -113,7 +101,7 @@ test.each(["controls", "attachments"])(
           ),
         "the background report"
       );
-      await Bun.sleep(5);
+      await collector.drain();
       expect(events.filter(HarnessEvent.$is("TurnStarted"))).toMatchObject([{ turnId }]);
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toHaveLength(0);
       expect(
@@ -127,7 +115,7 @@ test.each(["controls", "attachments"])(
       const input = await fake.nextInput(0);
       fake.emit(result([input.uuid!]));
       await fake.waitProcessed();
-      await until(() => ended(events) >= 1, "the Turn's end");
+      await collector.waitFor(() => ended(events) >= 1, "the Turn's end");
       expect(events.filter(HarnessEvent.$is("TurnStarted"))).toHaveLength(1);
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toMatchObject([
         { turnId, status: "completed" },
@@ -136,6 +124,7 @@ test.each(["controls", "attachments"])(
       ready.release();
       await sending;
       await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
     }
   }
 );
@@ -169,10 +158,8 @@ test.each(["validation", "attachments"])(
         .pipe(Scope.provide(scope))
     );
 
-    const events: HarnessEvent[] = [];
-    Effect.runFork(
-      Stream.runForEach(session.events, (event) => Effect.sync(() => events.push(event)))
-    );
+    const collector = collectEvents(session.events);
+    const { events } = collector;
 
     try {
       const failedId = TurnId.make("failed-preparation");
@@ -220,7 +207,7 @@ test.each(["validation", "attachments"])(
       fake.emit(assistant("native", [{ type: "text", text: "Native run works too." }]));
       fake.emit({ ...result([]), origin: { kind: "task-notification" } });
       await fake.waitProcessed();
-      await until(() => ended(events) >= 3, "three Turn ends");
+      await collector.waitFor(() => ended(events) >= 3, "three Turn ends");
       expect(events.filter(HarnessEvent.$is("TurnStarted"))).toHaveLength(3);
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toMatchObject([
         { turnId: failedId, status: "failed" },
@@ -229,6 +216,7 @@ test.each(["validation", "attachments"])(
       ]);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
     }
   }
 );
@@ -301,16 +289,17 @@ test.each(["steerTurn", "sendTurn"])(
         .pipe(Scope.provide(scope))
     );
 
-    const events: HarnessEvent[] = [];
-    Effect.runFork(
-      Stream.runForEach(session.events, (event) => Effect.sync(() => events.push(event)))
-    );
+    const collector = collectEvents(session.events);
+    const { events } = collector;
     let sending: Promise<unknown> | null = null;
 
     try {
       fake.emit(assistant("native", [{ type: "text", text: "A background continuation." }]));
       await fake.waitProcessed();
-      await until(() => events.some(HarnessEvent.$is("TurnStarted")), "the autonomous Turn");
+      await collector.waitFor(
+        () => events.some(HarnessEvent.$is("TurnStarted")),
+        "the autonomous Turn"
+      );
       const started = events.find(HarnessEvent.$is("TurnStarted"));
 
       if (started === undefined) throw new Error("No autonomous Turn");
@@ -341,11 +330,11 @@ test.each(["steerTurn", "sendTurn"])(
       await entered.promise;
       fake.emit({ ...result([]), origin: { kind: "task-notification" } });
       await fake.waitProcessed();
-      await Bun.sleep(5);
+      await collector.drain();
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toHaveLength(0);
       release.release();
       expect(await sending).toMatchObject({ message: "Could not read the attachment shot.png" });
-      await until(() => ended(events) >= 1, "the native Turn's end");
+      await collector.waitFor(() => ended(events) >= 1, "the native Turn's end");
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toMatchObject([
         {
           turnId: started.turnId,
@@ -369,7 +358,7 @@ test.each(["steerTurn", "sendTurn"])(
       fake.emit(assistant("after-native", [{ type: "text", text: "Another continuation." }]));
       fake.emit({ ...result([]), origin: { kind: "task-notification" } });
       await fake.waitProcessed();
-      await until(() => ended(events) >= 3, "three Turn ends");
+      await collector.waitFor(() => ended(events) >= 3, "three Turn ends");
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toMatchObject([
         { turnId: started.turnId, status: "failed" },
         { turnId: nextId, status: "completed" },
@@ -380,6 +369,7 @@ test.each(["steerTurn", "sendTurn"])(
       release.release();
       await sending;
       await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
     }
   }
 );
@@ -409,10 +399,8 @@ test.each(["steerTurn", "sendTurn"])(
         .pipe(Scope.provide(scope))
     );
 
-    const events: HarnessEvent[] = [];
-    Effect.runFork(
-      Stream.runForEach(session.events, (event) => Effect.sync(() => events.push(event)))
-    );
+    const collector = collectEvents(session.events);
+    const { events } = collector;
     const turnId = TurnId.make("still-running");
 
     try {
@@ -446,7 +434,14 @@ test.each(["steerTurn", "sendTurn"])(
       );
 
       expect(error.message).toContain("Could not read");
-      await Bun.sleep(5);
+      await collector.waitFor(
+        () =>
+          events.some(
+            (event) => HarnessEvent.$is("ItemCompleted")(event) && TurnItem.guards.Error(event.item)
+          ),
+        "attachment error item"
+      );
+      await collector.drain();
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toHaveLength(0);
 
       const errors = events
@@ -473,12 +468,13 @@ test.each(["steerTurn", "sendTurn"])(
       const next = await fake.nextInput(1);
       fake.emit(result([original.uuid!, next.uuid!]));
       await fake.waitProcessed();
-      await until(() => ended(events) >= 1, "the Turn's end");
+      await collector.waitFor(() => ended(events) >= 1, "the Turn's end");
       expect(events.filter(HarnessEvent.$is("TurnEnded"))).toMatchObject([
         { turnId, status: "completed" },
       ]);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
     }
   }
 );

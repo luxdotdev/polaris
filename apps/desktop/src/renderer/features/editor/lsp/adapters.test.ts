@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { fixture, uri } from "./adapters.testing.ts";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
@@ -268,9 +268,16 @@ test("a pull-capable provider's diagnostics are pulled for the open buffer", asy
       capabilities: { ...p.capabilities, methods: [...p.capabilities.methods, pullMethod] },
     }))
   );
-  pull.schedule();
-  pull.schedule();
-  await Bun.sleep(200);
+  jest.useFakeTimers();
+
+  try {
+    pull.schedule();
+    pull.schedule();
+    jest.advanceTimersByTime(150);
+  } finally {
+    jest.useRealTimers();
+  }
+
   expect(f.pending.map((entry) => entry.request.method)).toEqual([
     "textDocument/diagnostic",
     "textDocument/diagnostic",
@@ -312,7 +319,7 @@ test("format preflight rejects wrong snapshot before IPC", async () => {
       }),
       options: {},
       reason: "manual",
-      deadline: Date.now() + 100,
+      deadline: Date.now() + 60_000,
     })
   );
 
@@ -483,7 +490,7 @@ const preflight = (f: ReturnType<typeof fixture>): P.LanguageFormatPreflight =>
     formatter: P.LanguageFormatterSelection.cases.Provider.make({ providerId: "first" }),
     options: {},
     reason: "manual",
-    deadline: Date.now() + 100,
+    deadline: Date.now() + 60_000,
   });
 
 test("format is awaitable, stale-safe and cancelled by disposal without applying edits", async () => {
@@ -573,7 +580,7 @@ test("completion applies a single atomic local edit transaction with additional 
   // Acceptance waits on the provider's resolve, then applies the resolved item.
   expect(f.pending.at(-1)?.request.method).toBe("completionItem/resolve");
   f.reply(f.pending.length - 1, { label: "replacement" });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await Bun.sleep(0);
   expect(state.doc.toString()).toBe("b😀é\nreplacement");
   f.features.dispose();
 });
@@ -604,9 +611,8 @@ test("early provider answer is revalidated after the remaining providers settle"
   const f = fixture();
   const task = f.features.hover(0);
   f.reply(0, { contents: "early" });
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  // Drains the early answer's promises, so it passed its own check before the text changes.
+  await Bun.sleep(0);
   f.change();
   f.reply(1, { contents: "late" });
   expect(await task).toEqual([]);
@@ -652,7 +658,7 @@ test("completion list defaults retain edits/snippets/data and provider trigger c
   // SAFETY: a proposed completion's apply only reads state and counts dispatches.
   completion.apply(fake as EditorView, completion, 0, 4);
   f.reply(f.pending.length - 1, { label: "completion" });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await Bun.sleep(0);
   const [proposal] = proposed;
 
   expect(proposal?.item).toMatchObject({

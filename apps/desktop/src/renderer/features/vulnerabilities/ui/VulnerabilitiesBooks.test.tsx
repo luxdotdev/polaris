@@ -258,7 +258,7 @@ test("a loop's entry says how many the lead dismissed; a filter that matches not
   );
 });
 
-test("a truncated checkout carries its full name, and a reopened lead dismissal's note wraps", async () => {
+test("a truncated checkout carries its full name, and a reopened lead dismissal stays in the history, its note wrapping", async () => {
   mount(books());
   await waitFor(() => expect(rows()).toHaveLength(11));
 
@@ -275,15 +275,8 @@ test("a truncated checkout carries its full name, and a reopened lead dismissal'
   const note = await screen.findByText(/^claude · opus-5\.5 · The refresh handler/);
 
   expect(note.classList.contains("truncate")).toBe(false);
-});
-
-test("a lead's dismissal the user reopened shows in the record's history", async () => {
-  mount(books());
-  await waitFor(() => expect(rows()).toHaveLength(11));
-  fireEvent.click(rowOf("Token form is cached by the browser"));
-
-  await waitFor(() => expect(screen.getByText("Reopened by you")).toBeTruthy());
   expect(screen.getByText("Dismissed as False positive by the lead")).toBeTruthy();
+  expect(screen.getByText("Reopened by you")).toBeTruthy();
 });
 
 test("a lead's dismissal reads as the lead's, with its reason, note, harness and model, and the user can reopen it", async () => {
@@ -381,9 +374,9 @@ const parkingParts = (base: ReturnType<typeof books>) => {
       }),
   };
 
-  const release = () =>
+  const release = (count = parked.length) =>
     act(() => {
-      for (const send of parked.splice(0)) send();
+      for (const send of parked.splice(0, count)) send();
     });
 
   return { api, release };
@@ -394,10 +387,15 @@ test("a snapshot in parts fills the list as each part arrives, and says it is st
 
   mount(api);
   await waitFor(() => expect(screen.getByText(/· reading more/)).toBeTruthy());
-  expect(rows().length).toBeLessThan(11);
 
-  release();
-  await waitFor(() => expect(rows()).toHaveLength(11));
+  // The Open records of each part of four: 4, 3, 1, then 3.
+  for (const held of [4, 7, 8]) {
+    expect(rows()).toHaveLength(held);
+    expect(screen.getByText(/· reading more/)).toBeTruthy();
+    release(1);
+  }
+
+  expect(rows()).toHaveLength(11);
   expect(screen.queryByText(/· reading more/)).toBeNull();
 });
 
@@ -445,7 +443,6 @@ test("a late item from a superseded selection's watch is dropped", async () => {
       })
     )
   );
-  await new Promise((resolve) => setTimeout(resolve, 10));
   expect(rows()).toHaveLength(1);
 });
 

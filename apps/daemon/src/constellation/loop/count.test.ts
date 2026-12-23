@@ -13,7 +13,8 @@ import {
   WorkspaceId,
   WorktreeId,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, Ref } from "effect";
+import { Effect, Fiber, Layer, Option, Predicate, Ref, References, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { A, B, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -23,7 +24,6 @@ import { draft, USER, v } from "../../vulnerabilities/decider.testing.ts";
 import { fingerprintsOf } from "../../vulnerabilities/fingerprint.ts";
 import { as, fix, fixtureSession, start } from "../../vulnerabilities/service.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
-import { wait } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { loopChecksLayer } from "./host.ts";
@@ -135,15 +135,28 @@ const loop = Effect.gen(function* () {
 
 const checked = Effect.gen(function* () {
   const store = yield* EventStore;
+  const events = yield* store.subscribe({ includeConstellation: true });
 
   yield* (yield* LoopRunner).refresh(CID);
-  yield* wait(() =>
-    loop.pipe(
-      Effect.map((l) => l.rounds[0]?.reading != null),
-      Effect.provideService(EventStore, store)
-    )
+
+  const event = yield* events.pipe(
+    Stream.filter((item) => {
+      if (!Predicate.isTagged(item, "Event")) return false;
+      const { event } = item.envelope;
+
+      return (
+        Predicate.isTagged(event, "LoopChecked") &&
+        event.constellationId === CID &&
+        event.taskId === L &&
+        event.round === 1
+      );
+    }),
+    Stream.runHead
   );
 
+  if (Option.isNone(event)) return yield* Effect.die("Store feed closed before LoopChecked");
+
+  // The Store publishes after the whole transaction, including the exit or next Round.
   return yield* loop;
 });
 
@@ -189,10 +202,13 @@ test.each(["working", "accepted"])(
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { record: fixture, events, planned } = firstRound(noHigh);
+          yield* TestClock.setTime(Date.parse(AT));
+          const { record: fixture, events } = firstRound(noHigh);
           const attempt = fixture.graph.attempts[0]!;
           const worktreeId = worktreeIdFor(attempt.worktree);
           const store = yield* EventStore;
+          const claim = events.findIndex((event) => Predicate.isTagged(event, "AttemptClaimed"));
+          const beforeSweep = state === "working" ? claim : events.length;
 
           const commit = (events: ReadonlyArray<DomainEvent>) =>
             store.commit({ commandId: null, decide: () => Effect.succeed(events) });
@@ -205,20 +221,23 @@ test.each(["working", "accepted"])(
                 worktreeId,
               }),
             }),
-            ...events.slice(0, planned),
+            ...events.slice(0, beforeSweep),
           ]);
 
-          if (state === "accepted") yield* commit(events.slice(planned));
+          expect((yield* store.model).constellations.get(CID)?.graph.attempts[0]?.state).toBe(
+            state
+          );
           yield* start(attempt.sessionId);
           yield* record(attempt.sessionId, "Worktree finding", "high");
 
-          if (state === "working") yield* commit(events.slice(planned));
+          if (state === "working") yield* commit(events.slice(beforeSweep));
+          yield* TestClock.adjust("1 second");
           yield* commit([DomainEvent.cases.WorktreeRemoved.make({ workspaceId: WS, worktreeId })]);
 
           const after = yield* checked;
 
           expect(after.rounds[0]).toMatchObject({ reading: { count: 1 }, met: false });
-        }).pipe(Effect.provide(world))
+        }).pipe(Effect.provide(world), Effect.provide(TestClock.layer()))
       )
     )
 );
@@ -372,25 +391,34 @@ const queueRecordBeforeCount = (armed: Ref.Ref<boolean>) =>
           Effect.gen(function* () {
             if (!(yield* Ref.getAndSet(armed, false))) return yield* store.commit(options);
 
-            const [, checked] = yield* Effect.all(
-              [
-                store.commit({ commandId: null, decide: () => Effect.succeed([syntheticRecord]) }),
+            const [recorded, checked] = yield* Effect.gen(function* () {
+              // Each commit enqueues synchronously before awaiting its receipt.
+              // Run both enqueue prefixes in order before the Store's drain microtask.
+              const launch = Effect.forkChild({ startImmediately: true });
+
+              const recorded = yield* launch(
+                store.commit({ commandId: null, decide: () => Effect.succeed([syntheticRecord]) })
+              );
+
+              const checked = yield* launch(
                 store.commit({
                   ...options,
-                  decide: (model) =>
+                  decide: (model, ...args) =>
                     Effect.gen(function* () {
-                      // The write is visible to this decision, but wasn't published to the runner.
                       expect(model.vulnerabilities?.get(WS)?.vulnerabilities.has(v(1))).toBe(true);
                       expect((yield* store.model).vulnerabilities?.get(WS)).toBeUndefined();
 
-                      return yield* options.decide(model);
+                      return yield* options.decide(model, ...args);
                     }),
-                }),
-              ],
-              { concurrency: "unbounded" }
-            );
+                })
+              );
 
-            return checked;
+              return [recorded, checked] as const;
+            }).pipe(Effect.provideService(References.PreventSchedulerYield, true));
+
+            yield* Fiber.join(recorded);
+
+            return yield* Fiber.join(checked);
           }),
       });
     })

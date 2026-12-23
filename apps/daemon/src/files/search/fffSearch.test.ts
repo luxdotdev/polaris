@@ -1,17 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { FileFinder } from "@ff-labs/fff-bun";
-import { removeTempDir, suiteTempDir, write } from "../../git/testing.ts";
-import { fffGrep, MAX_CANDIDATES, narrowRegexGrep } from "./fffSearch.ts";
+import { write } from "../../git/testing.ts";
+import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
+import { fffGrep, narrowRegexGrep } from "./fffSearch.ts";
 import type { GrepQuery } from "./types.ts";
 
 let root: string;
 
 let finder: FileFinder;
 
-const createRoot = suiteTempDir("polaris-fffsearch-");
-
 beforeAll(async () => {
-  root = createRoot();
+  root = newTempDir("polaris-fffsearch-");
 
   // Filler files so the bigram index has something to tell apart.
   for (let i = 0; i < 300; i++) {
@@ -65,12 +64,16 @@ beforeAll(async () => {
 
   if (!created.ok) throw new Error(created.error);
   finder = created.value;
-  await finder.waitForIndexReady(10_000);
-});
+  const ready = await finder.waitForIndexReady(10_000);
 
-afterAll(() => {
+  if (!ready.ok) throw new Error(`fff indexing failed: ${ready.error}`);
+  expect(ready.value, "the fixture index must be ready before grep").toBe(true);
+}, 60_000);
+
+afterAll(async () => {
   finder?.destroy();
-  removeTempDir(root);
+
+  if (root !== undefined) await removeTempDirSettled(root);
 });
 
 const run = (query: GrepQuery, narrow: boolean) => {
@@ -78,6 +81,18 @@ const run = (query: GrepQuery, narrow: boolean) => {
     return { hits: fffGrep(finder, root, query, { narrow }) };
   } catch (cause) {
     return { error: cause instanceof Error ? cause.message : String(cause) };
+  }
+};
+
+const withClock = <T>(now: () => number, run: () => T): T => {
+  const prior = Object.getOwnPropertyDescriptor(performance, "now");
+  Object.defineProperty(performance, "now", { value: now, configurable: true });
+
+  try {
+    return run();
+  } finally {
+    if (prior === undefined) Reflect.deleteProperty(performance, "now");
+    else Object.defineProperty(performance, "now", prior);
   }
 };
 
@@ -137,15 +152,46 @@ describe("fff grep narrowing", () => {
   });
 
   test("a selective literal narrows; an unselective or missing one doesn't", () => {
-    expect("glob" in narrowRegexGrep(finder, "export const needle\\w+ = true")).toBe(true);
-    expect("glob" in narrowRegexGrep(finder, "(?i)needle")).toBe(true);
-    expect("glob" in narrowRegexGrep(finder, "nothingMatchesThis\\d")).toBe(true);
-    // In every filler file: more candidates than the cap.
-    expect(MAX_CANDIDATES).toBeLessThan(300);
-    expect(narrowRegexGrep(finder, "filler\\d+")).toEqual({ full: true });
-    expect(narrowRegexGrep(finder, "[a-z]+")).toEqual({ full: true });
-    // Tokens fff could read as constraints.
-    expect(narrowRegexGrep(finder, "needle /src/")).toEqual({ full: true });
+    const untimed: Pick<FileFinder, "grep"> = {
+      grep: (query, options) =>
+        finder.grep(query, { ...options, enforceTimeBudget: false, timeBudgetMs: 0 }),
+    };
+
+    const plan = (query: string) =>
+      withClock(
+        () => 0,
+        () => narrowRegexGrep(untimed, query)
+      );
+
+    const selective = plan("export const needle\\w+ = true");
+
+    if (!("glob" in selective)) throw new Error("the selective literal did not narrow the search");
+    expect(new Set(selective.glob.slice(1, -1).split(","))).toEqual(
+      new Set(["docs/notes.md", "src/alpha.ts"])
+    );
+    expect("glob" in plan("(?i)needle")).toBe(true);
+    expect("glob" in plan("nothingMatchesThis\\d")).toBe(true);
+    // The filler literal occurs in every filler file, so it can't narrow.
+    expect(plan("filler\\d+")).toEqual({ full: true });
+    expect(plan("[a-z]+")).toEqual({ full: true });
+    expect(plan("needle /src/")).toEqual({ full: true });
+  });
+
+  test("an exhausted planning budget falls back without scanning for a literal", () => {
+    const uncalled: Pick<FileFinder, "grep"> = {
+      grep: () => {
+        throw new Error("an exhausted plan must not scan");
+      },
+    };
+
+    let stamp = 0;
+
+    expect(
+      withClock(
+        () => (stamp += 1000),
+        () => narrowRegexGrep(uncalled, "needle\\w+")
+      )
+    ).toEqual({ full: true });
   });
 
   test("an invalid regex still fails when no file has the literal", () => {

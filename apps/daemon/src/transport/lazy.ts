@@ -24,10 +24,9 @@ import { paths } from "../paths.ts";
 import { needsConstellationStartup } from "../constellation/composition/startup.ts";
 import type { constellationHandlers } from "../constellation/composition/index.ts";
 import { ConstellationHarness } from "../constellation/composition/attachments.ts";
+import { cacheScopedBuild } from "./lazyBuild.ts";
 
-/** Protect publication of the cached Exit as well as construction (ADR 0031). */
-export const cacheDaemonBuild = <A, E, R>(build: Effect.Effect<A, E, R>) =>
-  Effect.cached(build).pipe(Effect.map((load) => load.pipe(Effect.uninterruptible)));
+export { cacheDaemonBuild, cacheScopedBuild } from "./lazyBuild.ts";
 
 type ConstellationBase = Layer.Services<ReturnType<typeof constellationHandlers>>;
 
@@ -111,14 +110,14 @@ export const lazyConstellationHandlers = Layer.fromBuild((memoMap, scope) =>
     const store = yield* EventStore;
     const root = paths().root;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("../constellation/composition/index.ts"));
 
         return yield* Layer.buildWithMemoMap(
           module.constellationHandlers(root),
           memoMap,
-          scope
+          attempt
         ).pipe(Effect.provide(context), Effect.orDie);
       })
     );
@@ -145,11 +144,11 @@ export const lazyHostResources = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const module = yield* Effect.promise(() => import("../resources/index.ts"));
 
-        const context = yield* Layer.buildWithMemoMap(module.resourcesLayer, memoMap, scope).pipe(
+        const context = yield* Layer.buildWithMemoMap(module.resourcesLayer, memoMap, attempt).pipe(
           Effect.provideService(EventStore, store),
           Effect.provideService(module.HostLoad, module.osHostLoad),
           Effect.orDie

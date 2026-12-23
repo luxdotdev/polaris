@@ -14,10 +14,12 @@ import type { HostResourcesSnapshot } from "../model/resources.ts";
 import { resetResourcesClient, type ResourcesClient, setResourcesClient } from "../resources.ts";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
 import { HostResources } from "./HostResources.tsx";
+import { dismissToast } from "@polaris/ui";
 
 afterEach(() => {
   cleanup();
   resetResourcesClient();
+  dismissToast();
 });
 
 const HOST = HostId.make("studio-id");

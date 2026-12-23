@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import * as P from "@polaris/protocol";
 import { Schema } from "effect";
 import type { HostKind, IpcError, LanguageApi } from "../../../../shared/api.ts";
@@ -170,19 +170,10 @@ const card = (container: HTMLElement) => container.querySelector('[data-testid="
 
 const settle = () => act(async () => await Promise.resolve());
 
-beforeEach(() =>
-  trustStore.setState({
-    asks: {},
-    files: {},
-    settled: {},
-    statuses: {},
-    trusts: {},
-    workspaces: {},
-    dismissed: {},
-  })
-);
-
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  trustStore.setState(trustStore.getInitialState(), true);
+});
 
 describe("Trust card states", () => {
   test("asking: says what would run, where, and offers Not now then Trust", () => {

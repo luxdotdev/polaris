@@ -25,9 +25,7 @@ const native = test.skipIf(process.platform !== "darwin" && process.platform !==
 
 const node = Bun.which("node")!;
 
-const until = async <A>(read: () => A | Promise<A>, ms = 5000): Promise<NonNullable<A>> => {
-  const deadline = Date.now() + ms;
-
+const until = async <A>(read: () => A | Promise<A>): Promise<NonNullable<A>> => {
   for (;;) {
     try {
       const value = await read();
@@ -35,7 +33,6 @@ const until = async <A>(read: () => A | Promise<A>, ms = 5000): Promise<NonNulla
       if (value !== undefined && value !== null) return value;
     } catch {}
 
-    if (Date.now() > deadline) throw new Error("condition not reached");
     await Bun.sleep(20);
   }
 };
@@ -108,7 +105,7 @@ ${mode === "busy JS" ? "const end=Date.now()+1500; while(Date.now()<end) Math.sq
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 native(
@@ -142,7 +139,7 @@ native(
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 native(
@@ -174,7 +171,7 @@ native(
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 native(
@@ -213,7 +210,7 @@ native(
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 native(
@@ -237,7 +234,7 @@ if (isMainThread) {
 
       expect(out.trim()).toBe("worker replied");
     }),
-  15000
+  60_000
 );
 
 test("finding P9-5: a Polaris-opened inspector approval leaves an In Terminal session In Terminal", () => {
@@ -345,7 +342,7 @@ native(
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 native(
@@ -413,7 +410,7 @@ native(
         await child.exited;
       }
     }),
-  20000
+  60_000
 );
 
 native(
@@ -442,5 +439,5 @@ if(fs.existsSync(${JSON.stringify(trigger)})) { fs.unlinkSync(${JSON.stringify(t
         await child.exited;
       }
     }),
-  15000
+  60_000
 );

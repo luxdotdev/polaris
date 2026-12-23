@@ -43,46 +43,67 @@ const fakeApi = (state: "off" | "held") => {
   };
 };
 
+/** The fake answers in promise turns, so by the next macrotask every status check has acted. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const stores = () => ({
-  app: createStore<AppState>(() => initialState),
-  nav: createStore<NavState>(() => initialNav),
-});
+let uninstall = () => {};
+
+afterEach(() => uninstall());
+
+const install = (fake: ReturnType<typeof fakeApi>) => {
+  const app = createStore<AppState>(() => initialState);
+  const nav = createStore<NavState>(() => initialNav);
+
+  uninstall = installClientTelemetry({ api: fake.api, app, nav });
+
+  /** A view change, then the page hiding, which sends the batch. */
+  const change = (mode: NavState["mode"]) => {
+    nav.setState({ mode });
+    window.dispatchEvent(new Event("pagehide"));
+  };
+
+  return { change };
+};
+
+const REVIEW = { features: [{ feature: "review", count: 1 }] };
 
 test("while Product telemetry collects, a view change reaches main in the next batch", async () => {
   const fake = fakeApi("held");
-  const { app, nav } = stores();
-  const uninstall = installClientTelemetry({ api: fake.api, app, nav });
+  const { change } = install(fake);
+
   await settle();
+  change("review");
 
-  nav.setState({ mode: "review" });
-  window.dispatchEvent(new Event("pagehide"));
-
-  expect(fake.records()).toEqual([
-    expect.objectContaining({ features: [{ feature: "review", count: 1 }] }),
-  ]);
-  uninstall();
+  expect(fake.records()).toMatchObject([REVIEW]);
 });
 
 test("when it is off nothing is recorded, and turning it off stops listening", async () => {
-  const off = fakeApi("off");
-  const first = stores();
-  const uninstallOff = installClientTelemetry({ api: off.api, ...first });
-  await settle();
-  first.nav.setState({ mode: "review" });
-  window.dispatchEvent(new Event("pagehide"));
-  expect(off.records()).toEqual([]);
-  uninstallOff();
+  const fake = fakeApi("off");
+  const { change } = install(fake);
 
-  const held = fakeApi("held");
-  const second = stores();
-  const uninstall = installClientTelemetry({ api: held.api, ...second });
   await settle();
-  held.turn("off");
+  change("review");
+  expect(fake.records()).toEqual([]);
+
+  change("orchestrate");
+  fake.turn("held");
   await settle();
-  second.nav.setState({ mode: "edit" });
-  window.dispatchEvent(new Event("pagehide"));
-  expect(held.records()).toEqual([]);
+  change("review");
+  expect(fake.records()).toMatchObject([REVIEW]);
+
+  fake.turn("off");
+  await settle();
+  change("edit");
+  expect(fake.records()).toHaveLength(1);
+});
+
+test("uninstalled before main says whether to collect, it never starts", async () => {
+  const fake = fakeApi("held");
+  const { change } = install(fake);
+
   uninstall();
+  await settle();
+  change("review");
+
+  expect(fake.records()).toEqual([]);
 });

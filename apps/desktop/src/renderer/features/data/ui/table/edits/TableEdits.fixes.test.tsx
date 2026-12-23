@@ -13,7 +13,7 @@ import type { CommitEditsInput, DataApi } from "../../../data/api.ts";
 import type { DataRow } from "../../../grid/value.ts";
 import { openTable } from "../../../model/store.ts";
 import { fixtureDataApi } from "../../../preview/fixtureApi.ts";
-import { FIXTURE_SOURCES } from "../../../preview/fixtures.ts";
+import { FIXTURE_SESSIONS, FIXTURE_SOURCES } from "../../../preview/fixtures.ts";
 import { at, cell, footer, grid, installGridHarness, mount, tabOn } from "./edits.testing.tsx";
 import { connectShelf, editsOf, editsStore } from "./store.ts";
 import { FLOAT_KEY, NO_KEY_ORDER } from "./useTableEdits.ts";
@@ -400,6 +400,10 @@ test("F12: staged edits come back after a reload, per agent session and tab", as
   await ready(3);
   expect(footer()).toContain("1 change staged · 1 row");
   expect(cell(0, COL.n).dataset["staged"]).toBe("true");
+
+  const other = { ...at, sessionId: FIXTURE_SESSIONS.backfill.id };
+
+  expect(editsOf(other, tabOn("app", "ef_typed").id).staged.cells.size).toBe(0);
 });
 
 test("F15: closing a tab during a commit says Committing… and closes once it lands", async () => {

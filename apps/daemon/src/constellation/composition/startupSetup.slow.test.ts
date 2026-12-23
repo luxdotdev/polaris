@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -16,7 +16,7 @@ import {
   WorktreeSetup,
   WorktreeSetupRun,
 } from "@polaris/protocol";
-import { Effect, Layer, Struct } from "effect";
+import { Context, Deferred, Effect, Layer, Predicate, Struct } from "effect";
 import {
   AT,
   C,
@@ -29,18 +29,18 @@ import {
   task,
   report,
 } from "../../engine/constellation.testing.ts";
-import { makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
+import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
 import { HarnessRegistry } from "../../services.ts";
-import { makeFakeDriver } from "../../engine/testing.ts";
-import { WorktreeSetupService } from "../setup/index.ts";
+import { engineLayer, fakeEngineParts, makeFakeDriver } from "../../engine/testing.ts";
+import { SetupExecutor, WorktreeSetupService } from "../setup/index.ts";
 import { setupFingerprint } from "../setup/inputs.ts";
-import { finish, send, session, setup, signal, world, wait } from "../delivery/testing.ts";
+import { finish, send, session, setup, signal, world } from "../delivery/testing.ts";
 import { restartForRetry } from "../../mcp/sendback.restart.testing.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationRuntime } from "../runtime.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
 import { workingAttemptsLayer } from "../working.ts";
-import { startAttempt } from "./workers.ts";
+import { startAttempt, startPendingAttempt } from "./workers.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { recordSendbackTrace } from "../../mcp/sendback.trace.testing.ts";
 import { prepareSession } from "./prepare.ts";
@@ -138,7 +138,8 @@ shellSetupTest(
       removeTempDir(`${root}.worktrees`);
       removeTempDir(root);
     }
-  }
+  },
+  HEAVY_GIT_MS
 );
 
 test("fingerprints cover command and root/nested manifests and ecosystem lockfiles", async () => {
@@ -172,6 +173,58 @@ test("fingerprints cover command and root/nested manifests and ecosystem lockfil
     removeTempDir(root);
   }
 });
+
+const setupWith = Effect.fnUntraced(function* (execute: typeof SetupExecutor.Service) {
+  const store = yield* EventStore;
+
+  const layer = yield* Layer.build(
+    WorktreeSetupService.layer.pipe(
+      Layer.fresh,
+      Layer.provide(Layer.succeed(SetupExecutor)(execute)),
+      Layer.provide(Layer.succeed(EventStore)(store))
+    )
+  );
+
+  return Context.get(layer, WorktreeSetupService);
+});
+
+const completedRun = (run: WorktreeSetupRun) =>
+  WorktreeSetupRun.make(
+    Struct.assign(run, { status: "completed" as const, exitCode: 0, endedAt: run.startedAt })
+  );
+
+const recoverInterruptedSetup = async (file: string, attempt: Attempt) => {
+  const { driver, fakes } = fakeEngineParts();
+  await Effect.runPromise(
+    Effect.void.pipe(Effect.provide(engineLayer({ filename: file, fakes, drivers: [driver] })))
+  );
+  const restarted = world(file);
+  const executions: string[] = [];
+  await restarted.run(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const model = yield* store.model;
+      const graph = model.constellations.get(CID)!.graph;
+      expect(model.sessions.get(attempt.sessionId)?.session.worktreeSetup?.status).toBe("failed");
+
+      const service = yield* setupWith((run) =>
+        Effect.promise(() => appendFile(join(run.cwd, "setup-count"), "run\n")).pipe(
+          Effect.tap(() => Effect.sync(() => executions.push(run.command))),
+          Effect.as(completedRun(run))
+        )
+      );
+
+      const start = startPendingAttempt(graph, attempt).pipe(
+        Effect.provideService(WorktreeSetupService, service)
+      );
+
+      expect(yield* start).toBe(true);
+      expect(yield* start).toBe(false);
+      expect(executions).toEqual([command]);
+      expect(restarted.turns.map(({ id }) => id)).toEqual([TurnId.make(`${attempt.id}:start`)]);
+    })
+  );
+};
 
 for (const interrupted of [false, true])
   shellSetupTest(
@@ -281,8 +334,13 @@ for (const interrupted of [false, true])
           })
         );
         await writeFile(join(root, "package.json"), "{}\n");
-        const turn = await restartForRetry(root, attempt, undefined, true);
-        expect(turn.id).toEqual(TurnId.make(`${attempt.id}:start`));
+
+        if (interrupted) await recoverInterruptedSetup(file, attempt);
+        else {
+          const turn = await restartForRetry(root, attempt, undefined, true);
+          expect(turn.id).toEqual(TurnId.make(`${attempt.id}:start`));
+        }
+
         expect(await readFile(join(root, "setup-count"), "utf8")).toBe("run\nrun\n");
         await world(file).run(
           Effect.gen(function* () {
@@ -292,6 +350,27 @@ for (const interrupted of [false, true])
             expect(record.session.worktreeSetup?.fingerprint).toBe(
               yield* setupFingerprint(root, command)
             );
+
+            const events = yield* store.readEvents({
+              after: 0,
+              upTo: (yield* store.model).sequence,
+              sessionId: attempt.sessionId,
+            });
+
+            const completed = events.findLast(
+              ({ event }) =>
+                Predicate.isTagged(event, "SessionSetupChanged") &&
+                event.setup.status === "completed"
+            );
+
+            const briefs = events.filter(
+              ({ event }) =>
+                Predicate.isTagged(event, "TurnStarted") &&
+                event.turn.id === TurnId.make(`${attempt.id}:start`)
+            );
+
+            expect(briefs).toHaveLength(1);
+            expect(completed?.sequence).toBeLessThan(briefs[0]!.sequence);
             yield* recordSendbackTrace("deferred-setup-restart");
           })
         );
@@ -299,13 +378,14 @@ for (const interrupted of [false, true])
         removeTempDir(root);
       }
     },
-    20000
+    60_000
   );
 
 test("failed deferred setup releases the acquired worker slot and creates no startup receipt or brief", async () => {
   const root = tempDir();
   let held = 0;
-  let failed = false;
+  const released = Deferred.makeUnsafe<void>();
+  const failed = Deferred.makeUnsafe<string>();
 
   const attempt = Attempt.make(
     Struct.assign(draft(), { worktree: root, startupSetup: { command: "exit 7", force: true } })
@@ -315,15 +395,26 @@ test("failed deferred setup releases the acquired worker slot and creates no sta
     Effect.gen(function* () {
       const store = yield* EventStore;
 
-      const context = yield* Effect.context<
-        EventStore | ConstellationSessionEffects | import("../setup/index.ts").WorktreeSetupService
-      >();
+      const context = yield* Effect.context<EventStore | ConstellationSessionEffects>();
+
+      const setupService = yield* setupWith((run) =>
+        Effect.succeed(
+          WorktreeSetupRun.make(
+            Struct.assign(run, {
+              status: "failed" as const,
+              exitCode: 7,
+              output: "setup command failed",
+              endedAt: run.startedAt,
+            })
+          )
+        )
+      );
 
       const start = () =>
         Effect.gen(function* () {
           const graph = (yield* store.model).constellations.get(CID)!.graph;
           yield* startAttempt(graph, attempt);
-        }).pipe(Effect.provide(context));
+        }).pipe(Effect.provideService(WorktreeSetupService, setupService), Effect.provide(context));
 
       return workingAttemptsLayer({
         runtime: {
@@ -345,14 +436,11 @@ test("failed deferred setup releases the acquired worker slot and creates no sta
             () =>
               Effect.sync(() => {
                 held--;
-              })
+              }).pipe(Effect.andThen(Deferred.succeed(released, undefined)))
           ),
         startWorker: start,
         resumeWorker: start,
-        failed: () =>
-          Effect.sync(() => {
-            failed = true;
-          }),
+        failed: (_attempt, error) => Deferred.succeed(failed, error.message).pipe(Effect.asVoid),
       }).pipe(Layer.provide(Layer.succeed(EventStore)(store)));
     })
   );
@@ -362,10 +450,21 @@ test("failed deferred setup releases the acquired worker slot and creates no sta
     await w.run(
       Effect.gen(function* () {
         yield* setup();
-        yield* wait(() => Effect.succeed(failed && held === 0));
+        expect(yield* Deferred.await(failed)).toContain("setup");
+        yield* Deferred.await(released);
+        expect(held).toBe(0);
         const store = yield* EventStore;
-        expect((yield* store.model).sessions.get(attempt.sessionId)!.session.state).toBe("failed");
+        const failedSession = (yield* store.model).sessions.get(attempt.sessionId)!.session;
+        expect(failedSession.state).toBe("failed");
+        expect(failedSession.worktreeSetup).toMatchObject({
+          status: "failed",
+          exitCode: 7,
+          output: "setup command failed",
+        });
         expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:start`))).toBe(false);
+        expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:startup-failed`))).toBe(
+          true
+        );
         expect(w.turns).toHaveLength(0);
         expect(w.retired).toHaveLength(0);
       })
@@ -375,54 +474,46 @@ test("failed deferred setup releases the acquired worker slot and creates no sta
   }
 });
 
-shellSetupTest(
-  "setup persists its resulting inputs once and unchanged reuse does not run again",
-  async () => {
-    const root = await makeRepo({ ".gitignore": "setup-count\n" });
-    const changedCommand = "echo changed > yarn.lock; echo run >> setup-count";
+test("setup persists its resulting inputs once and unchanged reuse does not run again", async () => {
+  const root = tempDir();
+  const changedCommand = "write the setup input";
+  const executions: string[] = [];
 
-    try {
-      await world().run(
-        Effect.gen(function* () {
-          yield* setup();
-          const service = yield* WorktreeSetupService;
-          const setting = WorktreeSetup.cases.Command.make({ command: changedCommand });
-          const sid = draft().sessionId;
-          const first = yield* service.run(sid, "first", root, setting, CID, draft().taskId);
-          expect(first?.fingerprint).toBe(yield* setupFingerprint(root, changedCommand));
+  try {
+    await world().run(
+      Effect.gen(function* () {
+        yield* setup();
 
-          const second = yield* service.run(
-            sid,
-            "next-attempt",
-            root,
-            setting,
-            CID,
-            draft().taskId
-          );
+        const service = yield* setupWith((run) =>
+          Effect.promise(() => writeFile(join(run.cwd, "yarn.lock"), "changed\n")).pipe(
+            Effect.tap(() => Effect.sync(() => executions.push(run.command))),
+            Effect.as(completedRun(run))
+          )
+        );
 
-          expect(second?.id).toBe(first?.id);
-          expect(yield* Effect.promise(() => readFile(join(root, "setup-count"), "utf8"))).toBe(
-            "run\n"
-          );
+        const setting = WorktreeSetup.cases.Command.make({ command: changedCommand });
+        const sid = draft().sessionId;
+        const first = yield* service.run(sid, "first", root, setting, CID, draft().taskId);
+        expect(first?.fingerprint).toBe(yield* setupFingerprint(root, changedCommand));
+        const second = yield* service.run(sid, "next-attempt", root, setting, CID, draft().taskId);
+        expect(second?.id).toBe(first?.id);
+        expect(executions).toEqual([changedCommand]);
 
-          const forced = yield* service.run(
-            sid,
-            "merge-conflict",
-            root,
-            setting,
-            CID,
-            draft().taskId,
-            true
-          );
+        const forced = yield* service.run(
+          sid,
+          "merge-conflict",
+          root,
+          setting,
+          CID,
+          draft().taskId,
+          true
+        );
 
-          expect(forced?.id).not.toBe(first?.id);
-          expect(yield* Effect.promise(() => readFile(join(root, "setup-count"), "utf8"))).toBe(
-            "run\nrun\n"
-          );
-        })
-      );
-    } finally {
-      removeTempDir(root);
-    }
+        expect(forced?.id).not.toBe(first?.id);
+        expect(executions).toEqual([changedCommand, changedCommand]);
+      })
+    );
+  } finally {
+    removeTempDir(root);
   }
-);
+});

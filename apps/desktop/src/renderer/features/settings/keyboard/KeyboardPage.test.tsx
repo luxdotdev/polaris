@@ -11,7 +11,7 @@ import { initialState } from "../../../store/store.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { installKeyboard } from "../../../routes/keyboard.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import type { AppEvent } from "../../../../shared/api.ts";
 import { connectSettings, settingsStore, setKeybindings } from "../store.ts";
 import { KeyboardPage } from "./KeyboardPage.tsx";
@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   disconnect();
+  standInBridge(null);
   setKeybindingOverrides({});
 });
 
@@ -62,7 +63,7 @@ test("record, conflict, unbind and reset update the running registry and persist
   await act(async () => {
     fireEvent.click(screen().getByText("Save shortcut"));
   });
-  await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
+  await waitFor(() => expect(document.querySelector("[role=dialog]") === null).toBe(true));
   expect(getKeybindingOverrides()).toEqual({ "settings.open": "CmdOrCtrl+N" });
   expect(fake.sent("clientSettings.set")).toEqual([
     { key: "keybindings", value: { "settings.open": "CmdOrCtrl+N" } },

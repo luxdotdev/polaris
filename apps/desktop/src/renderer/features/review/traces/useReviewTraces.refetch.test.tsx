@@ -58,7 +58,7 @@ test("P8U-5: a comparison that failed while the Host was away is asked again on 
   await waitFor(() => expect(result.current?.answer.status).toBe("failed"));
   rerender({ ...away, host: host("connected", 2) });
 
-  await waitFor(() => expect(result.current?.answer.status).toBe("ready"), { timeout: 500 });
+  await waitFor(() => expect(result.current?.answer.status).toBe("ready"));
 });
 
 test("P8U-6: Route timings keeps the diff pane while a new pick's comparison loads", async () => {

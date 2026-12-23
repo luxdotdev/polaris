@@ -20,6 +20,8 @@ import { HOSTS, MODELS, QUESTION } from "../../needs-you/preview/fixtures.ts";
 import { question } from "../preview/questionScene.ts";
 import { patchSessionUi, readSessionUi, uiKey } from "../state.ts";
 import { SessionIntent } from "./SessionIntent.tsx";
+import { drained } from "../drain.testing.ts";
+import { withoutIdleWork } from "../idle.testing.ts";
 
 type Ack = Result<RequestOutput<"dispatch">>;
 
@@ -30,7 +32,7 @@ let key = "";
 /** Each dispatch waits here until the test answers it, as a Daemon still deciding. */
 let pending: Array<(ack: Ack) => void>;
 
-globalThis.requestIdleCallback ??= () => 0;
+withoutIdleWork();
 
 const SIZES = ["clientHeight", "offsetHeight", "clientWidth", "offsetWidth"] as const;
 
@@ -59,7 +61,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A test may end with an answer still out: refuse it while its session is mounted.
+  await refuseAll();
+
   for (const [name, descriptor] of originals)
     if (descriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
     else Object.defineProperty(HTMLElement.prototype, name, descriptor);
@@ -71,7 +76,7 @@ afterEach(() => {
 
 const page = () => within(document.body);
 
-const settle = () => act(async () => await Bun.sleep(5));
+const settle = () => act(async () => await drained());
 
 const answers = () =>
   bridge.sent("dispatch").filter(({ command }) => Predicate.isTagged(command, "RespondToApproval"));

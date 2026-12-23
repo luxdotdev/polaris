@@ -31,11 +31,23 @@ let searches: Held<ReadonlyArray<ReviewerView>>;
 
 let changes: Held<null>;
 
+/** Settles when the next search reaches GitHub. */
+let searched: PromiseWithResolvers<void>;
+
 beforeEach(() => {
   bridge = installFakeBridge();
   searches = [];
   changes = [];
-  bridge.answer("github.reviewers.search", () => new Promise((resolve) => searches.push(resolve)));
+  searched = Promise.withResolvers();
+  bridge.answer(
+    "github.reviewers.search",
+    () =>
+      new Promise((resolve) => {
+        searches.push(resolve);
+        searched.resolve();
+        searched = Promise.withResolvers();
+      })
+  );
   bridge.answer("github.reviewers.request", () => new Promise((resolve) => changes.push(resolve)));
   bridge.refuse("github.pull.actions", { code: "GitHubError", message: "not now" });
   setPanelOpen("reviewers", true);
@@ -51,16 +63,21 @@ afterEach(() => {
 
 const panel = () => screen.getByTestId("reviewers-panel");
 
-const settle = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const settle = () =>
+  act(async () => {
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  });
 
-/** Types a query and waits out the search's debounce, so its request is out. */
+/** Types a query and waits for its request to go out, past the search's debounce. */
 const search = async (query: string) => {
+  const asked = searched.promise;
+
   act(() => {
     fireEvent.change(screen.getByPlaceholderText("Search people and teams"), {
       target: { value: query },
     });
   });
-  await settle(250);
+  await act(() => asked);
 };
 
 const answerSearch = async (result: Result<ReadonlyArray<ReviewerView>>) => {
@@ -76,6 +93,7 @@ test("while a search is out, the list says it is searching and lists no unfilter
   render(<Reviewers pull={PULL} view={VIEW} viewer="lin" />);
   await search("zed");
 
+  expect(bridge.sent("github.reviewers.search")).toMatchObject([{ pull: PULL, query: "zed" }]);
   expect(candidates()).toEqual([]);
   expect(panel().textContent).toContain("Searching…");
   expect(panel().textContent).not.toContain("Matches");
@@ -132,10 +150,14 @@ test("another pull request opened with the same query searches it, never listing
   await answerSearch({ ok: true, value: [{ kind: "user", login: "zed", name: "Zed" }] });
   expect(candidates()).toHaveLength(1);
 
-  rerender(<Reviewers pull={{ ...PULL, number: 89 }} view={VIEW} viewer="lin" />);
+  const next = { ...PULL, number: 89 };
+  const asked = searched.promise;
+  rerender(<Reviewers pull={next} view={VIEW} viewer="lin" />);
 
   expect(candidates()).toEqual([]);
   expect(panel().textContent).toContain("Searching…");
+  await act(() => asked);
+  expect(bridge.sent("github.reviewers.search").at(-1)).toMatchObject({ pull: next, query: "zed" });
 });
 
 test("a search that found no one to ask says so, without the people already asked", async () => {

@@ -156,7 +156,11 @@ describe("deployment-wide admission", () => {
   test("the store holds digests, never an address or IP", async () => {
     const clock = { now: 0 };
     const upstash = fakeUpstash(clock);
-    await instance(upstash.fetcher, clock)(from("192.0.2.77"), "private-recipient@example.com");
+    const admit = instance(upstash.fetcher, clock);
+
+    expect(await admit(from("192.0.2.77"), "private-recipient@example.com")).toBe("admitted");
+    // The network's, the host's and the total's counters, and the recipient's cooldown.
+    expect(upstash.keys.size).toBe(4);
 
     const stored = [...upstash.keys.keys()].join(" ");
     expect(stored).not.toContain("private-recipient");

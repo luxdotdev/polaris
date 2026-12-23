@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createDaemonRoutes, daemonAssetName } from "./index.ts";
+import { createDaemonRoutes } from "./index.ts";
 import type { WideEvent } from "../../../../lib/log";
 import type { AnalyticsValue, Track } from "../../../../lib/analytics";
 
@@ -41,12 +41,6 @@ function setup(track?: Track) {
 
   return { get, flush, events, tracked, callbacks };
 }
-
-test("asset names match the release workflow's archives", () => {
-  expect(daemonAssetName("0.1.0-alpha.3", "linux-arm64-musl")).toBe(
-    "polaris-daemon-0.1.0-alpha.3-linux-arm64-musl.tar.gz"
-  );
-});
 
 test.each([
   ["0.1.0-alpha.3", "linux-x64"],

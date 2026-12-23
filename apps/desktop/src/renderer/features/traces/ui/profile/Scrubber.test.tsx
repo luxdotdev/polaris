@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { profileSelection, selectProfile, setFlameWindow } from "../../model/profile/store.ts";
 import { selectTrace } from "../../model/store.ts";
 import { LEDGER_PROFILE } from "../../preview/profiles.ts";
-import { AT, mountProfiles } from "./profiles.testing.tsx";
+import { AT, mountProfiles, resetProfilesTest } from "./profiles.testing.tsx";
 
-afterEach(cleanup);
+afterEach(resetProfilesTest);
 
 const LEDGER_MS = 12_400;
 

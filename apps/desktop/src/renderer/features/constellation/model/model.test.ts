@@ -12,6 +12,8 @@ import {
   HostStreamItem,
   Sequence,
   NotificationItem,
+  ConstellationQuestion,
+  OpenQuestion,
   ConstellationNotification,
   SessionId,
   Task,
@@ -504,6 +506,7 @@ describe("rail", () => {
       rail.rows.filter((r) => r.kind === "group").map((r) => (r.kind === "group" ? r.label : ""))
     ).toEqual(["A · Events and decider", "B · Spec and tools"]);
     expect(kinds).toContain("proposal");
+    expect(rowFor(rail.rows, "C1")?.look.word).toBe("waiting");
     expect(rail.large).toBe(false);
   });
 
@@ -541,7 +544,14 @@ describe("rail", () => {
     expect(rowFor(rows, "G2")?.look.word).toBe("after B1–B5");
     expect(rowFor(rows, "G2")?.look.glyph).toBe("gate");
     expect(rowFor(rows, "G1")?.look.glyph).toBe("gate-accepted");
-    expect(rowFor(rows, "G1")?.line?.kind).toBe("accepted");
+
+    const line = rowFor(rows, "G1")?.line;
+
+    expect(line?.kind === "accepted" ? line.receipts.map((r) => r.label) : null).toEqual([
+      "test",
+      "spec",
+      "smoke on Pi",
+    ]);
   });
 
   test("a Gate's working inputs take their worker's Harness hue", () => {
@@ -723,6 +733,19 @@ describe("rail", () => {
     const b2 = rowFor(buildRail(c1Record(), quiet).rows, "B2");
 
     expect(b2?.line).toMatchObject({ kind: "liveness", quiet: "quiet 4m", queued: 2 });
+
+    const running = plainFacts({
+      now,
+      worker: (a) => ({
+        ...quiet.worker(a),
+        activity: { kind: "command", text: "bun test", since: "2026-10-01T12:06:00Z" },
+      }),
+    });
+
+    expect(rowFor(buildRail(c1Record(), running).rows, "B2")?.line).toMatchObject({
+      kind: "liveness",
+      quiet: null,
+    });
   });
 
   test("a worker queued for a slot reads waiting, not working", () => {
@@ -759,7 +782,24 @@ describe("rail", () => {
 
 describe("attention", () => {
   test("ranks approvals before questions before stopped workers", () => {
-    const record = c1Record();
+    const c1 = c1Record();
+    const b3 = c1.constellation.attempts.find((a) => a.taskId === "B3")!;
+
+    const question = new OpenQuestion({
+      attemptId: b3.id,
+      askedAt: "2026-10-01T12:00:00Z",
+      question: new ConstellationQuestion({
+        id: "q",
+        to: "user",
+        text: "Which base?",
+        blocking: true,
+      }),
+    });
+
+    const record = {
+      ...c1,
+      constellation: merged(c1.constellation, { openQuestions: [question] }),
+    };
 
     const facts = plainFacts({
       worker: (a) => ({
@@ -773,9 +813,11 @@ describe("attention", () => {
 
     expect(items.map((i) => i.text)).toEqual([
       "B2 waiting on your approval",
+      "B3 asks you",
       "B5 stopped without reporting back",
     ]);
-    expect(nextNeedingYou(items, "B2")).toBe("B5");
+    expect(nextNeedingYou(items, "B2")).toBe("B3");
+    expect(nextNeedingYou(items, "B3")).toBe("B5");
     expect(nextNeedingYou(items, "B5")).toBe("B2");
   });
 
@@ -818,32 +860,6 @@ describe("attention", () => {
   });
 });
 
-describe("keys", () => {
-  const rows = buildRail(c1Record(), plainFacts()).rows;
-
-  test("arrows move, enter focuses, tab looks for the next that needs you", () => {
-    expect(railKey("ArrowDown", rows, null)).toEqual({ kind: "select", key: rows[0]!.key });
-    expect(railKey("Enter", rows, "task:B1")).toMatchObject({ kind: "focus" });
-    expect(railKey("Tab", rows, null)).toEqual({ kind: "next-needs-you" });
-  });
-
-  test("a and s act only on a Claim in review", () => {
-    expect(railKey("a", rows, "task:B1")).toMatchObject({ kind: "review", mode: "accept" });
-    expect(railKey("s", rows, "task:B2")).toBeNull();
-  });
-
-  test("← from a nested Task selects its group, then folds it", () => {
-    expect(railKey("ArrowLeft", rows, "task:B2")).toEqual({
-      kind: "select",
-      key: "group:B · Spec and tools",
-    });
-    expect(railKey("ArrowLeft", rows, "group:B · Spec and tools")).toMatchObject({
-      kind: "toggle",
-      open: false,
-    });
-  });
-});
-
 describe("claims and areas", () => {
   test("the merged head must match the claimed head", () => {
     expect(headMatches("3f9c2e1a77", "3f9c2e1")).toBe(true);
@@ -855,6 +871,7 @@ describe("claims and areas", () => {
     const claim = c1Record().constellation.attempts.find((a) => a.taskId === "B1")!.claim!;
 
     expect(claimGlance(merged(claim, { receipts: [] }), plainFacts()).asserted).toBe(true);
+    expect(claimGlance(claim, plainFacts()).asserted).toBe(false);
   });
 
   test("globs overlap by their literal prefix", () => {

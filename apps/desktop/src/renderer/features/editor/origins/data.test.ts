@@ -49,7 +49,10 @@ const bridgeWith = (reply: (hostKey: string) => Promise<Answer>): PolarisApi => 
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  bindOriginsApp(null);
+  standInBridge(null);
+});
 
 describe("asking every Host", () => {
   test("a Host that fails counts as offline and the others still show; a slow one doesn't hold them", async () => {

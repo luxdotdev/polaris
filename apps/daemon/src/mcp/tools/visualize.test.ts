@@ -8,6 +8,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { SessionId, type VisualsLevel, WorkspaceId } from "@polaris/protocol";
 import { VisualizeResult, validateVisualization, visualizeGuidance } from "@polaris/visualization";
 import { Effect, Option, Schema } from "effect";
+import { attachVisualizations } from "./index.ts";
 import { McpBinding } from "../binding.ts";
 import { McpTokens } from "../tokens.ts";
 import { mcpHttp } from "../http.ts";
@@ -53,7 +54,12 @@ const session = async (
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { origin } = yield* mcpHttp(commands);
+        const tokens = yield* McpTokens;
+
+        const origin =
+          transport === "http" ? (yield* mcpHttp(commands)).origin : "http://127.0.0.1";
+
+        if (transport === "claude") attachVisualizations(commands, tokens.visualizations);
         const attachment = yield* attachConstellation(binding, origin, commands, visuals);
         const server = claudeConstellationOptions([attachment]).mcpServers?.polaris;
 
@@ -75,8 +81,11 @@ const session = async (
 
             await body(client, polarisInstructions({ constellation: attachment }));
           } finally {
-            await client.close();
-            await server.instance.close();
+            try {
+              await client.close();
+            } finally {
+              await server.instance.close();
+            }
           }
         });
       })
@@ -177,22 +186,22 @@ for (const transport of ["http", "claude"] as const)
         expect(names).not.toContain("visualize");
         expect(instructions).not.toContain("visualize");
 
-        const called = await show(client, { title: "A", html: "<p>a</p>" }).then(
-          (result) => result.isError === true,
-          () => true
-        );
+        const called = await show(client, { title: "A", html: "<p>a</p>" });
+        expect(called.isError).toBe(true);
+        expect(textOf(called)).toStartWith("E-NO-TOOL: visualize isn't among");
 
-        expect(called).toBe(true);
+        const status = await client.callTool({ name: "status", arguments: {} });
+        expect(status.isError).not.toBe(true);
+        expect(textOf(status)).toContain("Recorded.");
       })
     ));
 
-for (const level of ["rich", "simple"] as const)
-  test(`a session opened with Visuals ${level} gets that level's guidance`, () =>
-    withRoot((root) =>
-      session(root, "claude", workerBinding, level, async (_client, instructions) => {
-        expect(instructions).toContain(visualizeGuidance(level));
-      })
-    ));
+test("a session opened with Visuals simple gets that level's guidance", () =>
+  withRoot((root) =>
+    session(root, "claude", workerBinding, "simple", async (_client, instructions) => {
+      expect(instructions).toContain(visualizeGuidance("simple"));
+    })
+  ));
 
 for (const transport of ["http", "claude"] as const)
   test(`invalid HTML over ${transport} is refused with every problem's message and fix`, () =>

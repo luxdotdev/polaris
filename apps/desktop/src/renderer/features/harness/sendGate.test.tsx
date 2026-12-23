@@ -21,6 +21,7 @@ import { standInBridge } from "../bridge.ts";
 import { openAsSession } from "../editor-inline/data/openAsSession.ts";
 import { dispatch } from "../session/dispatch.ts";
 import { forkCommand } from "../session/model/intent.ts";
+import { drained } from "../session/drain.testing.ts";
 import { startAgent } from "../traces/ui/setup/actions.ts";
 import { fetchModels } from "./listings.ts";
 import { useHarnessModels, resetLive } from "./live.ts";
@@ -32,8 +33,8 @@ afterEach(() => {
   standInBridge(null);
   connectModelGate(null);
 
-  // Traces setup and Open as session toast their refusals; Sonner keeps them, numbered from 1.
-  for (let id = 1; id <= 200; id++) dismissToast(id);
+  // Traces setup and Open as session toast their refusals; Sonner keeps them across files.
+  dismissToast();
 });
 
 /** The send boundary without the toast `send` shows: whether the command went out. */
@@ -118,11 +119,6 @@ const dispatched = (bridge: FakeBridge): ReadonlyArray<ReadonlyArray<string | nu
   bridge
     .sent("dispatch")
     .map(({ command }) => [command._tag, "model" in command ? command.model : null]);
-
-const settle = () =>
-  act(async () => {
-    await Bun.sleep(5);
-  });
 
 test.each([
   ["notGranted", []],
@@ -256,11 +252,11 @@ test.each([
     const composer = renderHook(() => useHarnessModels(hostKey, "codex"));
     const forkPicker = renderHook(() => useHarnessModels(hostKey, "codex"));
 
-    await settle();
+    await act(drained);
     bridge.answerOk("harness.models", listing("codex", after, "unknown"));
     await act(async () => {
       forkPicker.result.current.refresh();
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect(composer.result.current.access.daybreak).toBe(after);
@@ -269,7 +265,10 @@ test.each([
   }
 );
 
-test("a send waiting on a listing that a refresh supersedes decides on the refresh's answer", async () => {
+test.each([
+  ["before", [1, 0]],
+  ["after", [0, 1]],
+] as const)("a waiting send decides on a refresh answered %s its listing", async (_, order) => {
   const { hostKey, bridge } = host("granted", SOL.id);
   const answers: Array<(daybreak: DaybreakAccess) => void> = [];
 
@@ -283,15 +282,17 @@ test("a send waiting on a listing that a refresh supersedes decides on the refre
       )
   );
 
-  // The send waits on the first listing; a refresh starts before it answers and answers first.
+  // The send waits on the first listing; a refresh starts before it answers and finds no access.
   const sending = switchToDaybreak(hostKey);
 
-  await Bun.sleep(1);
+  await drained();
   void fetchModels(hostKey, "codex", true);
-  await Bun.sleep(1);
-  answers[1]?.("notGranted");
-  await Bun.sleep(1);
-  answers[0]?.("granted");
+  await drained();
+
+  for (const at of order) {
+    answers[at]?.(at === 0 ? "granted" : "notGranted");
+    await drained();
+  }
 
   expect(await sending).toBe(false);
   expect(dispatched(bridge)).toEqual([]);

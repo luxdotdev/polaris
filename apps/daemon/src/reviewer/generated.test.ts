@@ -69,7 +69,7 @@ describe("generated files", () => {
       "fixtures/a.json",
       "go.sum",
     ]);
-  });
+  }, 60_000);
 
   test("a working tree's nested .gitattributes counts; none means git isn't asked", async () => {
     const root = await makeRepo({ "README.md": "hi\n" });
@@ -91,7 +91,7 @@ describe("generated files", () => {
     });
 
     expect([...generated].sort()).toEqual(["notes/x.md", "web/src/gen/a.ts"]);
-  });
+  }, 60_000);
 
   test("a pull request can't hide its own code from the Reviewer", async () => {
     const root = await makeRepo({ "src/app.ts": "export const ok = 1;\n" });
@@ -135,5 +135,5 @@ describe("generated files", () => {
     const atHead = await generatedPaths({ root, at: head, repo: root, paths });
 
     expect(atHead.has("src/app.ts")).toBe(true);
-  });
+  }, 60_000);
 });

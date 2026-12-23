@@ -35,6 +35,7 @@ interface Built {
   readonly outline: string;
   /** Each record's newest list: the completion list is newest, then later blocks. */
   readonly age: ReadonlyMap<string, number>;
+  readonly labels: ReadonlyMap<string, string>;
 }
 
 const rows = (ids: ReadonlyArray<number>, note: number, indent: string) =>
@@ -61,6 +62,7 @@ const build = (input: {
   }>;
 }): Built => {
   const age = new Map<string, number>();
+  const labels = new Map<string, string>();
   const lines = [`"${"N".repeat(input.name)}" · running · revision 9`, "Lead: lead"];
 
   input.blocks.forEach((b, i) => {
@@ -74,19 +76,25 @@ const build = (input: {
       lines.push(...rows(b.ids, b.note, "    "));
     }
 
-    for (const n of b.ids) age.set(`V-${n}`, i);
+    for (const n of b.ids) {
+      age.set(`V-${n}`, i);
+      labels.set(`V-${n}`, b.since ? `L${i}: round ${i + 1} checked` : `L${i} round ${i + 1}`);
+    }
 
     for (const n of b.filler) lines.push(`  T${i} · "${"w".repeat(n)}" · task · ready`);
   });
 
   lines.splice(2, 0, ...rows(input.completion, 10, ""));
 
-  for (const n of input.completion) age.set(`V-${n}`, Number.MAX_SAFE_INTEGER);
+  for (const n of input.completion) {
+    age.set(`V-${n}`, Number.MAX_SAFE_INTEGER);
+    labels.set(`V-${n}`, "completion");
+  }
 
-  return { outline: lines.join("\n"), age };
+  return { outline: lines.join("\n"), age, labels };
 };
 
-const SHOWN = /^ {2}\S.* · (V-\d+) \((Critical|High|Medium|Low)[,)]/;
+const SHOWN = /^ {2}(\S.*) · (V-\d+) \((Critical|High|Medium|Low)[,)]/gm;
 
 const rank = (id: string) => SEVERITY_RANK[severityOf(Number(id.slice(2)))];
 
@@ -103,20 +111,30 @@ propTest(
   "V-416: the clipped outline stays under its budget and keeps dismissals Severity-first, newest first, with a per-Severity cut line",
   { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 50), ...pbtSeed() },
   property(outlineGen, (input) => {
-    const { outline, age } = build(input);
+    const { outline, age, labels } = build(input);
     const text = clipOutline(outline, input.budget);
 
     expect(text.length).toBeLessThanOrEqual(input.budget);
 
     if (age.size === 0) return;
 
-    const shown = text.split("\n").flatMap((line) => SHOWN.exec(line)?.[1] ?? []);
+    const rows = [...text.matchAll(SHOWN)];
+    const shown = rows.map((match) => match[2]!);
     const cut = [...age.keys()].filter((id) => !shown.includes(id));
 
     expect(text).toContain(`Dismissed by the lead, not the user (${age.size}):\n`);
     expect(new Set(shown).size).toBe(shown.length);
 
-    for (const id of shown) expect(age.has(id)).toBe(true);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(rows.map((match) => match[1])).toEqual(shown.map((id) => labels.get(id)));
+
+    for (const [i, next] of shown.slice(1).entries()) {
+      const previous = shown[i]!;
+      expect(rank(previous)).toBeLessThanOrEqual(rank(next));
+
+      if (rank(previous) === rank(next))
+        expect(age.get(previous)!).toBeGreaterThanOrEqual(age.get(next)!);
+    }
 
     for (const c of cut)
       for (const s of shown) {

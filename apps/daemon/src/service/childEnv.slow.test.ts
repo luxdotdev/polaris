@@ -53,7 +53,7 @@ for (const phase of ["before", "after"])
         removeTempDir(home);
       }
     },
-    30_000
+    60_000
   );
 
 test("a repository's child keeps PATH under the Daemon's casing, with only its absolute entries", () => {

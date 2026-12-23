@@ -20,6 +20,9 @@ test.each([
 
 test("the line counts tasks, with the lead", () => {
   expect(progressLine({ done: 3, working: 1, total: 7 })).toBe("3 of 7 tasks · lead");
+  expect(progressLine({ done: 1, working: 1, total: 3 }, "needs-you")).toBe(
+    "lead needs you · 1 of 3 tasks"
+  );
   expect(progressLine(null)).toBe("lead");
 });
 

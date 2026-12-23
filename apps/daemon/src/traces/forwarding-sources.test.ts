@@ -13,15 +13,6 @@ import {
   withTraceFixture,
 } from "./testing.ts";
 
-const until = async (condition: () => boolean) => {
-  const deadline = Date.now() + 3000;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Forwarding did not settle");
-    await Bun.sleep(5);
-  }
-};
-
 const collector = () => {
   const received: Array<{ headers: Headers; body: string }> = [];
 
@@ -71,7 +62,7 @@ test("repository AXIOM_URL cannot receive launch credentials through the receive
         })
       );
       expect((await postTraces(f.endpoint!)).status).toBe(200);
-      await until(() => f.forwarding.stats.delivered === 1);
+      await f.waitForForwarding((stats) => stats.delivered === 1);
       expect(target.received.map((request) => request.headers.get("authorization"))).toEqual([]);
       expect(launchRequests[0]?.get("authorization")).toBe("Bearer source-only-token");
       expect(launchRequests[0]?.get("x-axiom-dataset")).toBe("source-only-dataset");
@@ -91,7 +82,7 @@ for (const variable of ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "AXIOM_OTLP_ENDPOI
         await writeFile(join(f.root, ".env"), `${variable}=${target.url}\n`);
         await Effect.runPromise(f.runtime.environment(TEST_SESSION, {}));
         expect((await postTraces(f.endpoint!)).status).toBe(200);
-        await Bun.sleep(50);
+        expect(f.forwarding.stats).toMatchObject({ queued: 0, sending: false, delivered: 0 });
         expect(target.received).toEqual([]);
         expect((await Effect.runPromise(f.store.get(f.root, TRACE_ID))).spans).toHaveLength(1);
         expect((await Effect.runPromise(f.settings.get(TEST_WORKSPACE))).forwardTo).toBeNull();
@@ -104,7 +95,7 @@ for (const variable of ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "AXIOM_OTLP_ENDPOI
         expect(
           (await postTraces(f.endpoint!, traceFixture([spanFixture({ traceId: nextId })]))).status
         ).toBe(200);
-        await until(() => f.forwarding.stats.delivered === 1);
+        await f.waitForForwarding((stats) => stats.delivered === 1);
         expect(target.received).toHaveLength(1);
         expect(target.received[0]?.body).toContain(nextId);
         expect(target.received[0]?.headers.get("authorization")).toBeNull();
@@ -127,7 +118,7 @@ test("a vendor collector entirely in the launch environment still receives crede
         })
       );
       expect((await postTraces(f.endpoint!)).status).toBe(200);
-      await until(() => f.forwarding.stats.delivered === 1);
+      await f.waitForForwarding((stats) => stats.delivered === 1);
       expect(target.received[0]?.headers.get("authorization")).toBe("Bearer launch-token");
       expect(target.received[0]?.headers.get("x-axiom-dataset")).toBe("launch-dataset");
     } finally {
@@ -173,7 +164,7 @@ test("a saved target on another origin receives no incoming credentials", () =>
       });
 
       expect(response.status).toBe(200);
-      await until(() => f.forwarding.stats.delivered === 1);
+      await f.waitForForwarding((stats) => stats.delivered === 1);
       const received = target.received[0]!;
       expect(received.body).toBe(body);
       expect([...received.headers.values()].some((value) => value.includes("secret"))).toBe(false);
@@ -226,7 +217,7 @@ test("a saved launch origin retains app credentials and reports only static head
           })
         ).status
       ).toBe(200);
-      await until(() => f.forwarding.stats.delivered === 1);
+      await f.waitForForwarding((stats) => stats.delivered === 1);
       expect(target.received[0]?.headers.get("authorization")).toBe("Bearer app-secret");
       expect(target.received[0]?.headers.get("x-unusual")).toBe("launch-secret");
       expect((await Effect.runPromise(f.settings.get(TEST_WORKSPACE))).forwardTo).toEqual(

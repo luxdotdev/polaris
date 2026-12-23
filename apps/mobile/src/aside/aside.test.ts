@@ -1,12 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { AsideAnswerer, AsideEntryId } from "@polaris/protocol";
 import { Effect } from "effect";
-import {
-  ASIDE_BUSY,
-  openThread,
-  type ThreadController,
-  type ThreadState,
-} from "../thread/controller.ts";
+import { ASIDE_BUSY, openThread, type ThreadController } from "../thread/controller.ts";
 import {
   type FakeHost,
   makeFakeHost,
@@ -24,18 +19,11 @@ import {
   failureLine,
 } from "./model.ts";
 import { asideSheetOf, SheetBody } from "./sheetView.ts";
+import { until, WAITING_TEST_MS } from "../thread/until.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const WITH_ASIDES = new Set(["session.steer", "session.asides"]);
-
-const until = (thread: ThreadController, ok: (state: ThreadState) => boolean) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if (ok(thread.get())) return thread.get();
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    }
-
-    return yield* Effect.die(new Error(`never reached; held ${JSON.stringify(thread.get())}`));
-  });
 
 const withThread = (
   run: (host: FakeHost, thread: ThreadController) => Effect.Effect<void>,

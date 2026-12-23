@@ -10,7 +10,17 @@ import {
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate } from "effect";
-import { A, B, C, CID, ctx, draft, report, task } from "../../engine/constellation.testing.ts";
+import {
+  A,
+  B,
+  C,
+  CID,
+  ctx,
+  draft,
+  LEAD,
+  report,
+  task,
+} from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { withSessionInput } from "../../engine/sessionBoundary.ts";
 import { recordSendbackTrace } from "../../mcp/sendback.trace.testing.ts";
@@ -37,7 +47,26 @@ const resourceCounts = (store: EventStore["Service"]) =>
 
 const id = () => CommandId.make(crypto.randomUUID());
 
-const runtime = (starts: string[]) =>
+const isTasksChanged = Predicate.isTagged("SessionBackgroundTasksChanged");
+
+/** Commits an event no worker is concerned by and waits until the working Attempts observed it. */
+const observedSoFar = Effect.fnUntraced(function* (observed: ReadonlyArray<DomainEvent>) {
+  const store = yield* EventStore;
+  const mine = (event: DomainEvent) => isTasksChanged(event) && event.sessionId === LEAD;
+  const before = observed.filter(mine).length;
+
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionBackgroundTasksChanged.make({ sessionId: LEAD, tasks: [] }),
+      ]),
+  });
+  yield* wait(() => Effect.sync(() => observed.filter(mine).length > before));
+});
+
+/** `observed` collects each event as the working Attempts take it up, in commit order. */
+const runtime = (starts: string[], observed: Array<DomainEvent> = []) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const store = yield* EventStore;
@@ -56,6 +85,7 @@ const runtime = (starts: string[]) =>
           resumeWorking: () => Effect.void,
           afterCommit: () => Effect.void,
         },
+        eventCommitted: (event) => Effect.sync(() => void observed.push(event)),
         acquireWorker: resources.acquireWorker,
         startWorker: (attempt) =>
           send(attempt.sessionId).pipe(
@@ -121,9 +151,10 @@ for (const cause of ["Lead", "Accepted"] as const)
   test(`capacity one: blocked A admits B, ${cause} resumes A once behind admission`, () =>
     fixture(async () => {
       const starts: string[] = [];
+      const observed: Array<DomainEvent> = [];
 
       const w = world(":memory:", {
-        runtime: runtime(starts),
+        runtime: runtime(starts, observed),
         onRun: () =>
           Effect.gen(function* () {
             const store = yield* EventStore;
@@ -162,7 +193,9 @@ for (const cause of ["Lead", "Accepted"] as const)
               ]),
           });
           yield* finish(WORKER);
-          yield* Effect.promise(() => Bun.sleep(20));
+          yield* observedSoFar(observed);
+          // B still waits: a slot A had let go would be B's by now.
+          expect((yield* resources.get).workerCap).toEqual({ working: 1, waiting: 1 });
           expect(starts).toEqual([A]);
           // An earlier report must retain the next live child's reporting reservation.
           yield* signal(WORKER, {
@@ -185,7 +218,8 @@ for (const cause of ["Lead", "Accepted"] as const)
                 }),
               ]),
           });
-          yield* Effect.promise(() => Bun.sleep(20));
+          yield* observedSoFar(observed);
+          expect((yield* resources.get).workerCap).toEqual({ working: 1, waiting: 1 });
           expect(starts).toEqual([A]);
           yield* signal(WORKER, {
             type: "harness.turnStarted",

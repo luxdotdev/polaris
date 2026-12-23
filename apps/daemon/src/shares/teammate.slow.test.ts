@@ -52,6 +52,7 @@ import {
   sendTurn,
   outcome,
   cutOff,
+  served,
   scoped,
 } from "./teammate.testing.ts";
 
@@ -149,7 +150,7 @@ test("a Teammate reaches its Share's target as that person, and nothing of the o
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a Teammate that presents the owner's user key still holds no user access", async () => {
   await scoped((scope) =>
@@ -194,7 +195,7 @@ test("a Teammate that presents the owner's user key still holds no user access",
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a Constellation's Share covers its Lead and Workers, later ones too, by its role", async () => {
   await scoped((scope) =>
@@ -249,7 +250,7 @@ test("a Constellation's Share covers its Lead and Workers, later ones too, by it
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a Constellation's Contributor acts through its Lead and registers for its Needs You; the owner's calls stay refused", async () => {
   await scoped((scope) =>
@@ -343,7 +344,7 @@ test("a Constellation's Contributor acts through its Lead and registers for its 
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("revoking a Share cuts its Teammate off at once and refuses the device from then on", async () => {
   await scoped((scope) =>
@@ -363,11 +364,11 @@ test("revoking a Share cuts its Teammate off at once and refuses the device from
       );
 
       // While the Share stands the connection answers: `cutOff` is no false alarm.
-      expect(yield* cutOff(client, "1 seconds")).toBe(false);
+      expect(yield* served(client)).toBe(true);
       const revokedAt = Date.now();
       yield* host.desktop["shares.revoke"]({ id: share.id });
 
-      expect(yield* cutOff(client, "2 seconds")).toBe(true);
+      yield* cutOff(client);
       expect(Date.now() - revokedAt).toBeLessThan(1_500);
       yield* Fiber.interrupt(feed);
       expect(yield* open(host, laptop, 1)).toBeNull();
@@ -375,7 +376,7 @@ test("revoking a Share cuts its Teammate off at once and refuses the device from
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("an expired Share drops its Teammate and refuses the device", async () => {
   await scoped((scope) =>
@@ -388,12 +389,12 @@ test("an expired Share drops its Teammate and refuses the device", async () => {
       yield* client.hello(hello);
 
       expect(yield* outcome(client, resolve(S1))).toHaveProperty("grant");
-      expect(yield* cutOff(client, "5 seconds")).toBe(true);
+      yield* cutOff(client);
       expect(yield* open(host, laptop, 1)).toBeNull();
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a statement that lapses drops the connection; a newer one presented in time keeps it", async () => {
   await scoped((scope) =>
@@ -419,7 +420,7 @@ test("a statement that lapses drops the connection; a newer one presented in tim
       });
 
       expect(Date.parse(renewed.expiresAt)).toBeGreaterThan(Date.now() + 60_000);
-      expect(yield* cutOff(left.client, "6 seconds")).toBe(true);
+      yield* cutOff(left.client);
       expect(yield* open(host, lapsing, 1)).toBeNull();
       // Past the first statement's lapse, the renewed connection still answers.
       expect(yield* outcome(kept.client, resolve(S1))).toHaveProperty("grant");
@@ -427,7 +428,7 @@ test("a statement that lapses drops the connection; a newer one presented in tim
       kept.socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 const unvouched: ReadonlyArray<
   readonly [string, { readonly statement?: StatementOptions; readonly listedAs?: string }]
@@ -461,7 +462,7 @@ test.each(unvouched)(
       })
     );
   },
-  30_000
+  60_000
 );
 
 test("a hello that presents another device's statement is refused and the connection closed", async () => {
@@ -484,11 +485,11 @@ test("a hello that presents another device's statement is refused and the connec
 
       expect(refused).toBeInstanceOf(StatementRejected);
       expect(refused).toMatchObject({ reason: "device" });
-      expect(yield* cutOff(client, "3 seconds")).toBe(true);
+      yield* cutOff(client);
       socket.close();
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a Teammate's diff names real Turns of the shared session, and reads the working tree only for one still working", async () => {
   await scoped((scope) =>

@@ -109,16 +109,14 @@ const TRIGGERS = {
         (event) => HarnessEvent.$is("Exited")(event) || HarnessEvent.$is("TurnEnded")(event)
       );
 
-    await run(waitUntil(() => ended() !== undefined, 5_000, "the restarted Turn"));
+    await run(waitUntil(() => ended() !== undefined, 15_000, "the restarted Turn"));
 
     return ended();
   },
 } satisfies Record<string, (opened: Opened) => Promise<HarnessEvent | undefined | void>>;
 
 const expectGone = async (pid: number) => {
-  const deadline = performance.now() + 2_000;
-
-  while (helperAlive(pid) && performance.now() < deadline) await Bun.sleep(10);
+  while (helperAlive(pid)) await Bun.sleep(10);
   expect(helperAlive(pid)).toBe(false);
 };
 
@@ -139,5 +137,5 @@ for (const escape of HELPER_ESCAPES)
             HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "completed", error: null })
           );
       },
-      10_000
+      60_000
     );

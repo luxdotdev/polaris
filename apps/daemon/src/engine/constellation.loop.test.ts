@@ -12,6 +12,9 @@ import {
   SessionId,
   TaskDefinition,
   TaskId,
+  ToolCallReference,
+  TurnId,
+  TurnItem,
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -27,6 +30,7 @@ import {
   B,
   C,
   CID,
+  HOST,
   LEAD,
   apply,
   ctx,
@@ -379,57 +383,50 @@ test("a Round whose Claims report no check never exits a checks Loop", () => {
 });
 
 test("outside a checks Loop a failed verified receipt still refuses the Accept", () => {
-  const start = looped(lint);
-  const attempt = draft(C1, "v1", SessionId.make("v"));
-
-  const started = apply(
-    start,
-    C.Dispatch.make({
-      constellationId: CID,
-      tasks: [
-        {
-          taskId: C1,
-          worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
-        },
-      ],
-    }),
-    ctx({ attempts: [attempt] })
-  );
-
-  const claim = new Claim({
-    branch: attempt.branch,
-    head: "h",
-    commits: ["h"],
-    receipts: [reported("lint", 1)],
-    notDone: [],
-    followups: [],
-    questions: [],
-    outsideArea: [],
-    decisions: [],
-    summary: "",
+  const r = looped(lint);
+  const reportedFailure = run(r, C1, [reported("lint", 1)]);
+  expect(reportedFailure.graph.attempts.at(-1)).toMatchObject({
+    state: "accepted",
+    failedChecks: [],
   });
 
-  const inReview = apply(
-    started,
-    C.WorkerClaim.make({ constellationId: CID, attemptId: attempt.id, claim }),
-    ctx({
-      binding: { kind: "session", sessionId: attempt.sessionId },
-      claimProbe: { dirtyPaths: [], branch: attempt.branch, head: "h" },
-    })
-  );
+  const { inReview, attempt, head } = claimedOn(r, C1);
 
-  const accepted = apply(
+  const reference = new ToolCallReference({
+    hostId: HOST,
+    sessionId: LEAD,
+    turnId: TurnId.make("lead-check"),
+    itemId: "lint",
+  });
+
+  const accepted = C.Review.make({
+    constellationId: CID,
+    attemptId: attempt.id,
+    revision: inReview.graph.attempts.at(-1)!.revision,
+    action: ReviewAction.cases.Accept.make({
+      mergedHead: head,
+      receipts: [CheckReceipt.cases.Verified.make({ label: "lint", item: reference })],
+    }),
+  });
+
+  const item = TurnItem.cases.CommandExecution.make({
+    id: "lint",
+    command: "bun run lint",
+    cwd: "/repo",
+    output: "one error",
+    exitCode: 1,
+    status: "completed",
+  });
+
+  const decision = decideConstellation(
     inReview,
-    C.Review.make({
-      constellationId: CID,
-      attemptId: attempt.id,
-      revision: inReview.graph.attempts.at(-1)!.revision,
-      action: ReviewAction.cases.Accept.make({ mergedHead: "h", receipts: [] }),
-    })
+    accepted,
+    ctx({ recordedChecks: [{ reference, item }] })
   );
 
-  // A command Loop does not read Claims: nothing is recorded as a failed check.
-  expect(accepted.graph.attempts.at(-1)!.failedChecks).toEqual([]);
+  expect(decision.rejection?.findings.map((f) => f.code)).toEqual(["E-RECEIPT-FAILED"]);
+  expect(decision.events).toEqual([]);
+  expect(foldDecision(inReview, decision.events).graph.attempts.at(-1)?.state).toBe("review");
 });
 
 test("at its cap the Loop stops for the Lead, never the user, and a raised cap runs another Round", () => {

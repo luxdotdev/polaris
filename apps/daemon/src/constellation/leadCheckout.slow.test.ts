@@ -4,13 +4,11 @@ import { join } from "node:path";
 import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { gitText } from "../git/git.ts";
-import { commitAll, makeRepo, removeTempDir, write } from "../git/testing.ts";
+import { commitAll, HEAVY_GIT_MS, makeRepo, removeTempDirSettled, write } from "../git/testing.ts";
 import { AT, CID, HOST, LEAD, WS, draft, report } from "../engine/constellation.testing.ts";
 import { leadWorktreePath } from "./leadCheckout.ts";
 import { TransferStorage } from "./transfers/storage.ts";
 import { ConstellationWorktrees } from "./worktrees.ts";
-
-const GIT_WORK_MS = 15_000;
 
 /** A Lead repository with lead branch `integration` and a worker branch `polaris/A` off it. */
 const setup = async () => {
@@ -61,8 +59,8 @@ const withRepo = (body: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>)
   try {
     await body(s);
   } finally {
-    removeTempDir(s.root);
-    removeTempDir(`${s.root}.worktrees`);
+    await removeTempDirSettled(s.root);
+    await removeTempDirSettled(`${s.root}.worktrees`);
   }
 };
 
@@ -103,7 +101,7 @@ test(
 
     expect(gate).toMatchObject({ ok: { worktree: lead, branch: "integration", base: s.head } });
   }),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 /** Polaris's lead worktree replaced by a symlink to another clone that has the claimed commit. */
@@ -132,7 +130,7 @@ const swappedLeadWorktree = (detached: boolean) =>
       await gitText(clone, ["fetch", "-q", "origin", "polaris/A", "integration:integration"]);
       const before = await gitText(clone, ["rev-parse", "HEAD"]);
       renameSync(lead, moved);
-      symlinkSync(clone, lead);
+      symlinkSync(clone, lead, "junction");
 
       const accept = await worktrees((w) => w.mergeClaim(s.graph, s.attempt, s.root, s.head));
 
@@ -145,21 +143,21 @@ const swappedLeadWorktree = (detached: boolean) =>
       expect(existsSync(join(clone, "work.txt"))).toBe(false);
       expect(await gitText(s.root, ["rev-parse", "refs/heads/integration"])).not.toBe(s.head);
     } finally {
-      removeTempDir(clone);
-      removeTempDir(moved);
+      await removeTempDirSettled(clone);
+      await removeTempDirSettled(moved);
     }
   });
 
 test(
   "a lead worktree swapped for a symlink to another clone refuses Accept and a Gate; the clone is untouched",
   swappedLeadWorktree(false),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
   "a swapped lead worktree that is off the lead branch is not switched back inside the other clone",
   swappedLeadWorktree(true),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
@@ -182,13 +180,14 @@ test(
     expect(readFileSync(join(s.root, "work.txt"), "utf8")).toBe("worker\n");
     expect(existsSync(leadWorktreePath(s.root, CID))).toBe(false);
   }),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
   "a deleted lead branch refuses the merge and touches nothing",
   withRepo(async (s) => {
     await gitText(s.root, ["branch", "-D", "integration"]);
+    const before = await gitText(s.root, ["rev-parse", "HEAD"]);
 
     const result = await run(
       Effect.gen(function* () {
@@ -202,10 +201,10 @@ test(
     );
 
     expect(result).toMatchObject({ error: { code: "E-LEAD-BRANCH" } });
-    expect(await gitText(s.root, ["rev-parse", "HEAD"])).not.toBe(s.head);
+    expect(await gitText(s.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(existsSync(leadWorktreePath(s.root, CID))).toBe(false);
   }),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
@@ -230,5 +229,5 @@ test(
     expect(await gitText(other, ["rev-parse", "HEAD"])).toBe(before);
     expect(existsSync(join(other, "work.txt"))).toBe(false);
   }),
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );

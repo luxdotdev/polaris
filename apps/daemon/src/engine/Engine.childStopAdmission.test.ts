@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Command, CommandRejected, DomainEvent, SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Latch, Result } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Latch, Layer, Result } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { patchSession } from "../store/patch.ts";
@@ -16,6 +16,44 @@ import {
   worker,
 } from "./subagentBackground.testing.ts";
 import { cid, waitFor, waitUntil } from "./testing.ts";
+
+/** Hold the fixture's confirmation grace until the test supplies evidence or expires it. */
+const confirmationClock = () => {
+  const live = Effect.runSync(Clock.Clock);
+  const waiting = Latch.makeUnsafe(false);
+  const expire = Latch.makeUnsafe(false);
+
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) =>
+      Duration.toMillis(duration) === 200
+        ? waiting.open.pipe(Effect.andThen(expire.await))
+        : live.sleep(duration),
+  };
+
+  return { clock, waiting, expire };
+};
+
+const stopFixture = (options?: Parameters<typeof setup>[0]) => {
+  const timer = confirmationClock();
+  const fixture = setup(options);
+
+  return {
+    ...fixture,
+    timer,
+    layer: fixture.layer.pipe(Layer.provide(Layer.succeed(Clock.Clock)(timer.clock))),
+  };
+};
+
+const useClock =
+  (timer: ReturnType<typeof confirmationClock>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, Clock.Clock, timer.clock);
 
 const archiveChild = Command.cases.ArchiveSession.make({
   sessionId: child,
@@ -38,7 +76,14 @@ const refusal = (result: Result.Result<unknown, unknown>) => {
 
 for (const target of ["parent archive", "child archive", "workspace removal"] as const) {
   test(`${target} issues Stops once for a concurrent duplicate and replays its rejection`, async () => {
-    const { layer, start, requests } = setup();
+    const workerEntered = Latch.makeUnsafe(false);
+    const resumeWorker = Latch.makeUnsafe(false);
+    const duplicateEntered = Latch.makeUnsafe(false);
+
+    const { layer, start, requests, timer } = stopFixture({
+      holdWorkerStop: workerEntered.open.pipe(Effect.andThen(resumeWorker.await)),
+    });
+
     await Effect.runPromise(
       Effect.gen(function* () {
         yield* start;
@@ -51,10 +96,21 @@ for (const target of ["parent archive", "child archive", "workspace removal"] as
         }
 
         const attempt = dispatch(command, cid()).pipe(Effect.result);
-        const [first, concurrent] = yield* Effect.all([attempt, attempt], { concurrency: 2 });
-        const reason = refusal(first);
+        const first = yield* Effect.forkChild(attempt);
+        yield* workerEntered.await;
+
+        const concurrent = yield* Effect.forkChild(
+          duplicateEntered.open.pipe(Effect.andThen(attempt))
+        );
+
+        yield* duplicateEntered.await;
+        yield* waitUntil(() => requests.commands.includes(commandTask.id));
+        yield* timer.waiting.await;
+        yield* resumeWorker.open;
+        yield* timer.expire.open;
+        const reason = refusal(yield* Fiber.join(first));
         expect(reason).toContain("not confirm");
-        expect(refusal(concurrent)).toBe(reason);
+        expect(refusal(yield* Fiber.join(concurrent))).toBe(reason);
         expect(refusal(yield* attempt)).toBe(reason);
         expect(requests).toEqual({ commands: [commandTask.id], workers: [worker] });
         const model = yield* store.model;
@@ -63,13 +119,13 @@ for (const target of ["parent archive", "child archive", "workspace removal"] as
 
         if (target === "parent archive")
           expect(model.sessions.get(parent)?.session.state).not.toBe("archived");
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.provide(layer), useClock(timer))
     );
   });
 }
 
 test("parent archive refuses an unanswered Turn interrupt even with no native roster", async () => {
-  const { fake, layer, start } = setup({ endChildTurn: false });
+  const { fake, layer, start, timer } = stopFixture({ endChildTurn: false });
   await Effect.runPromise(
     Effect.gen(function* () {
       const harness = yield* start;
@@ -85,22 +141,31 @@ test("parent archive refuses an unanswered Turn interrupt even with no native ro
           model.sessions.get(child)?.subagents.size === 0 &&
           model.sessions.get(child)?.session.backgroundTasks.length === 0
       );
-      expect(refusal(yield* Effect.result(dispatch(archive)))).toContain("not confirm");
+      const pending = yield* dispatch(archive).pipe(Effect.result, Effect.forkChild);
+      yield* waitUntil(() => harness.interrupts === 1, undefined, "child Harness was interrupted");
+      yield* timer.waiting.await;
+      yield* timer.expire.open;
+      expect(refusal(yield* Fiber.join(pending))).toContain("not confirm");
       expect(harness.interrupts).toBe(1);
       const store = yield* EventStore;
       expect((yield* store.model).sessions.get(parent)?.session.state).not.toBe("archived");
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(layer), useClock(timer))
   );
 });
 
 test("a successful archive receipt never stops a later Turn's background work", async () => {
-  const { fake, layer, requests, start } = setup();
+  const workerEntered = Latch.makeUnsafe(false);
+
+  const { fake, layer, requests, start, timer } = stopFixture({
+    holdWorkerStop: workerEntered.open,
+  });
+
   await Effect.runPromise(
     Effect.gen(function* () {
       const harness = yield* start;
       const attempt = dispatch(archiveChild, cid());
       const first = yield* Effect.forkChild(attempt);
-      yield* waitUntil(() => requests.workers.length === 1);
+      yield* workerEntered.await;
       harness.emit(
         HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
         HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
@@ -121,13 +186,19 @@ test("a successful archive receipt never stops a later Turn's background work", 
       expect(yield* attempt).toEqual(ack);
       expect(requests.commands).toEqual([commandTask.id]);
       expect(next.closed).toBe(false);
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(layer), useClock(timer))
   );
 });
 
 for (const target of ["parent archive", "workspace removal"] as const) {
   test(`${target} rechecks a second child's new work at commit`, async () => {
-    const { layer, requests, start } = setup();
+    const workerEntered = Latch.makeUnsafe(false);
+    const resumeWorker = Latch.makeUnsafe(false);
+
+    const { layer, start, timer } = stopFixture({
+      holdWorkerStop: workerEntered.open.pipe(Effect.andThen(resumeWorker.await)),
+    });
+
     await Effect.runPromise(
       Effect.gen(function* () {
         const harness = yield* start;
@@ -147,7 +218,7 @@ for (const target of ["parent archive", "workspace removal"] as const) {
         if (target === "workspace removal") yield* legacyArchive;
         const command = target === "workspace removal" ? yield* removal : archive;
         const pending = yield* dispatch(command).pipe(Effect.result, Effect.forkChild);
-        yield* waitUntil(() => requests.workers.length === 1);
+        yield* workerEntered.await;
         yield* store.commit({
           commandId: null,
           decide: () =>
@@ -163,26 +234,35 @@ for (const target of ["parent archive", "workspace removal"] as const) {
           HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
           HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
         );
+        yield* waitFor((m) => m.sessions.get(child)?.session.subagent?.stopPending === false);
+        yield* resumeWorker.open;
         expect(refusal(yield* Fiber.join(pending))).toContain("not confirm");
         const model = yield* store.model;
+        expect(model.sessions.get(child)?.session.backgroundTasks).toEqual([]);
+        expect(model.sessions.get(child)?.subagents.size).toBe(0);
         expect(model.sessions.get(other.id)?.session.backgroundTasks).toEqual([commandTask]);
+        expect(model.workspaces.has(first.workspaceId)).toBe(true);
 
         if (target === "parent archive")
           expect(model.sessions.get(parent)?.session.state).not.toBe("archived");
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.provide(layer), useClock(timer))
     );
   });
 }
 
 test("removal fences a child before its busy lane; a fresh dispatch after restart still refuses", async () => {
   const release = Latch.makeUnsafe(false);
-  const { layer, start, requests } = setup({ holdWorkerStop: release.await });
+  const entered = Latch.makeUnsafe(false);
+
+  const { layer, start, timer } = stopFixture({
+    holdWorkerStop: entered.open.pipe(Effect.andThen(release.await)),
+  });
 
   const command = await Effect.runPromise(
     Effect.gen(function* () {
       const harness = yield* start;
       yield* dispatch(Command.cases.StopSubagent.make({ sessionId: child, subagentId: worker }));
-      yield* waitUntil(() => requests.workers.length === 1);
+      yield* entered.await;
       yield* legacyArchive;
       const remove = yield* removal;
       const pending = yield* dispatch(remove).pipe(Effect.result, Effect.forkChild);
@@ -193,7 +273,7 @@ test("removal fences a child before its busy lane; a fresh dispatch after restar
       expect(refusal(yield* Fiber.join(pending))).toContain("not confirm");
 
       return remove;
-    }).pipe(Effect.ensuring(release.open), Effect.provide(layer))
+    }).pipe(Effect.ensuring(release.open), Effect.provide(layer), useClock(timer))
   );
 
   await Effect.runPromise(
@@ -201,7 +281,7 @@ test("removal fences a child before its busy lane; a fresh dispatch after restar
       expect(refusal(yield* Effect.result(dispatch(command)))).toContain("not confirm");
       const store = yield* EventStore;
       expect((yield* store.model).workspaces.has(command.workspaceId)).toBe(true);
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(layer), useClock(timer))
   );
 });
 
@@ -226,12 +306,20 @@ test("disconnect before any Stop fences Archive until that attachment's owner ex
 });
 
 test("an invalid removal does not send Stops", async () => {
-  const { layer, start, requests } = setup();
+  const observed = Deferred.makeUnsafe<void>();
+
+  const { layer, start, requests } = setup({
+    holdWorkerStop: Deferred.succeed(observed, undefined),
+  });
+
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* start;
       expect(refusal(yield* Effect.result(dispatch(yield* removal)))).toContain("archive");
       expect(requests).toEqual({ commands: [], workers: [] });
+      yield* dispatch(Command.cases.StopSubagent.make({ sessionId: child, subagentId: worker }));
+      yield* Deferred.await(observed);
+      expect(requests).toEqual({ commands: [], workers: [worker] });
     }).pipe(Effect.provide(layer))
   );
 });

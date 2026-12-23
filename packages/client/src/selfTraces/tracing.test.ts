@@ -6,7 +6,16 @@ import {
   makeWire,
   type TransportError,
 } from "@polaris/protocol";
-import { Effect, type Cause, Predicate, Queue, Schema, Stream, type Tracer } from "effect";
+import {
+  Deferred,
+  Effect,
+  type Cause,
+  Predicate,
+  Queue,
+  Schema,
+  Stream,
+  type Tracer,
+} from "effect";
 import { RpcClient } from "effect/rpc";
 import { connectRpc } from "../rpc.ts";
 import { selfSpanOf } from "./span.ts";
@@ -108,10 +117,15 @@ const sentRequest = (on: boolean | undefined, headers: Record<string, string> = 
         close: Effect.sync(() => Queue.endUnsafe(outbox)),
       });
 
-      const received: Array<typeof Sent.Type> = [];
+      const request = yield* Deferred.make<typeof Sent.Type>();
 
       yield* makeWire(side(toPeer, toClient), (text) =>
-        Effect.sync(() => void received.push(decodeSent(text)))
+        Effect.sync(() => {
+          const message = decodeSent(text);
+
+          if (Predicate.isTagged(message, "Request"))
+            Deferred.doneUnsafe(request, Effect.succeed(message));
+        })
       );
       const transport = { ...side(toClient, toPeer), diagnose: Effect.die("unused") };
 
@@ -128,15 +142,7 @@ const sentRequest = (on: boolean | undefined, headers: Record<string, string> = 
         yield* connection.client["developerMode.get"]({}).pipe(RpcClient.withHeaders(headers));
       }).pipe(Effect.withSpan("composer.send"), Effect.withTracer(tracer), Effect.forkScoped);
 
-      const sent = () =>
-        received.find((message): boolean => Predicate.isTagged(message, "Request"));
-
-      // Wait for the Request itself: a fixed sleep raced slow CI runners.
-      for (let waited = 0; sent() === undefined && waited < 5000; waited += 10) {
-        yield* Effect.sleep(10);
-      }
-
-      return { request: sent(), caller };
+      return { request: yield* Deferred.await(request), caller };
     })
   );
 

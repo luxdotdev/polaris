@@ -112,8 +112,9 @@ describe("relay", () => {
 
     await device.close();
     await host.close();
-    await relay.stop();
-    const log = JSON.stringify(relay.events);
+    const { exitCode, stderr } = await relay.stop();
+    expect(exitCode).toBe(0);
+    const log = `${JSON.stringify(relay.events)}${stderr}`;
     expect(log).not.toContain(marker);
 
     for (const secret of [...p.host.secrets, ...p.device.secrets, "127.0.0.1"])

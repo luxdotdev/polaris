@@ -17,20 +17,27 @@ const stack = (i: number) =>
 test("fatal errors retain only the four newest fingerprints outside Diagnostics", async () => {
   const root = tempDir();
   const target = new EventEmitter();
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* watchDaemonCrashes(root, target);
 
-        for (let i = 0; i < 6; i++) {
-          const error = new Error("private");
-          error.stack = stack(i);
-          target.emit("uncaughtExceptionMonitor", error, "uncaughtException");
-        }
-      })
-    )
-  );
-  expect(target.listenerCount("uncaughtExceptionMonitor")).toBe(0);
+  for (const batch of [
+    [0, 1, 2],
+    [3, 4, 5],
+  ]) {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* watchDaemonCrashes(root, target);
+
+          for (const i of batch) {
+            const error = new Error("private");
+            error.stack = stack(i);
+            target.emit("uncaughtExceptionMonitor", error, "uncaughtException");
+          }
+        })
+      )
+    );
+    expect(target.listenerCount("uncaughtExceptionMonitor")).toBe(0);
+  }
+
   const recent = await Effect.runPromise(Effect.scoped(watchDaemonCrashes(root, target)));
   expect(recent.map((c) => c.signature)).toEqual(
     [2, 3, 4, 5].map((i) => crashSignatureFromStack(stack(i))!)
@@ -52,8 +59,7 @@ test("a fatal exit with telemetry off reaches the next Daemon's hello without a 
             "-e",
             `
       import { Effect } from "effect";
-      import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
-import { startServer } from "./src/transport/server.ts";
+      import { startServer } from "./src/transport/server.ts";
       import { localEndpoint } from "@polaris/protocol/endpoint";
       import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS, PRODUCT_TELEMETRY_SETTING_KEY } from "@polaris/protocol";
       import { hostSettings } from "./src/settings/index.ts";
@@ -70,12 +76,14 @@ import { startServer } from "./src/transport/server.ts";
       await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
         yield* DaemonDiagnostics;
         yield* startServer({ root, socketPath: localEndpoint(root), lockPath: root + '/daemon.lock' });
-        setImmediate(() => {
-          const error = new Error("private");
-          error.stack = ${JSON.stringify(stack(1))};
-          throw error;
-        });
-        yield* Effect.sleep("100 millis");
+        yield* Effect.promise(() => new Promise((resolve) => {
+          setImmediate(() => {
+            setImmediate(resolve);
+            const error = new Error("private");
+            error.stack = ${JSON.stringify(stack(1))};
+            throw error;
+          });
+        }));
       }).pipe(Effect.provide(diagnostics))));
     `,
           ],
@@ -86,7 +94,7 @@ import { startServer } from "./src/transport/server.ts";
         );
 
         expect(child.exitCode).toBe(1);
-        expect(child.stderr.toString()).toContain("private");
+        expect(child.stderr.toString()).toContain("error: private");
         expect(existsSync(join(root, "telemetry", "crashes.json"))).toBe(false);
 
         const server = yield* startServer({

@@ -14,6 +14,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { scheduleTimer, type Schedule } from "./clock.ts";
 
 /** A server silent for this long is a dropped connection. */
 export const STALL_MS = 60_000;
@@ -31,7 +32,7 @@ export interface DownloadInput {
   readonly expectedBytes: number | null;
   readonly signal: AbortSignal;
   readonly onProgress: (receivedBytes: number, totalBytes: number | null) => void;
-  readonly stallMs?: number | undefined;
+  readonly schedule?: Schedule | undefined;
   /** Replaces `MAX_UPDATE_BYTES`; tests only. */
   readonly maxBytes?: number | undefined;
 }
@@ -192,11 +193,11 @@ const receive = async (body: Body, file: FileHandle) => {
 const attempt = async (input: DownloadInput, part: string): Promise<Attempt> => {
   const from = await resumePoint(part);
   const stall = new AbortController();
-  const stallMs = input.stallMs ?? STALL_MS;
+  const schedule = input.schedule ?? scheduleTimer;
   const cap = input.maxBytes ?? MAX_UPDATE_BYTES;
   const signal = AbortSignal.any([input.signal, stall.signal]);
   const aborted = abortion(signal);
-  let timer = setTimeout(() => stall.abort(), stallMs);
+  let cancelStall = schedule(() => stall.abort(), STALL_MS);
   let total = input.expectedBytes;
 
   const body: Body = {
@@ -251,8 +252,8 @@ const attempt = async (input: DownloadInput, part: string): Promise<Attempt> => 
     body.next = async () => {
       const next = await Promise.race([reader.read(), aborted]);
 
-      clearTimeout(timer);
-      timer = setTimeout(() => stall.abort(), stallMs);
+      cancelStall();
+      cancelStall = schedule(() => stall.abort(), STALL_MS);
 
       return next.done ? { done: true } : { done: false, value: next.value };
     };
@@ -278,7 +279,7 @@ const attempt = async (input: DownloadInput, part: string): Promise<Attempt> => 
   } catch {
     return { received: body.received, total, complete: false, restart: false };
   } finally {
-    clearTimeout(timer);
+    cancelStall();
   }
 };
 

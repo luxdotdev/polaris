@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { locateBuilds } from "./builds.ts";
 import { writeDist } from "./fakeHost.testing.ts";
+
+// The first test runs a real build script in a child Bun.
+setDefaultTimeout(60_000);
 
 let root: string;
 

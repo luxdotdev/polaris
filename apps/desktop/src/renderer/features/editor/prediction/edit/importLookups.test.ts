@@ -4,6 +4,7 @@ import { ChangeSet, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { type ImportBurst, type ImportCandidate, importSource } from "../imports/index.ts";
 import {
+  age,
   cleanup,
   editor,
   editPort,
@@ -93,7 +94,8 @@ test("Tab applies the server's insertion as one undo step and logs it as an impo
   const { view, port, fake } = await settled();
   port.calls[0]?.resolve(final([]));
   fake.lookups[0]?.resolve(fake.candidate(view));
-  await flush(110);
+  await flush();
+  age(view);
   tab(view);
   expect(view.state.doc.toString()).toBe(`${IMPORT}${DOC}(`);
   expect(view.state.selection.main.head).toBe(IMPORT.length + DOC.length + 1);
@@ -115,7 +117,8 @@ test("a fix whose language server fence no longer holds is never applied", async
   const { view, port, fake } = await settled();
   port.calls[0]?.resolve(final([]));
   fake.lookups[0]?.resolve(fake.candidate(view));
-  await flush(110);
+  await flush();
+  age(view);
   fake.stale();
   tab(view);
   expect(view.state.doc.toString()).not.toContain("hostCanServe }");
@@ -147,6 +150,8 @@ test("the import obeys the guards: Tab inside 100 ms types, and Esc keeps the li
   quick.port.calls[0]?.resolve(final([]));
   quick.fake.lookups[0]?.resolve(quick.fake.candidate(quick.view));
   await flush();
+  expect(label(quick.view)).toBe(TITLE);
+  age(quick.view, -60_000);
   tab(quick.view);
   expect(quick.view.state.doc.toString()).not.toContain(IMPORT);
 

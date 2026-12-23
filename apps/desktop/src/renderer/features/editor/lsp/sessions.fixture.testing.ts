@@ -53,6 +53,7 @@ export const sessionFixture = (root = "/fixture", generation = 1, initiallyStopp
   let releases = 0;
   let acquisitions = 0;
   let hold: Promise<void> | null = null;
+  let reached = Promise.withResolvers<void>();
   let foreign = false;
   let foreignAck = false;
   let staleWatches = 0;
@@ -83,7 +84,11 @@ export const sessionFixture = (root = "/fixture", generation = 1, initiallyStopp
       } else if (method === "languages.document.sync") {
         const sync = Schema.decodeUnknownSync(P.LanguageSyncInput)(input);
 
-        if (hold !== null) await hold;
+        if (hold !== null) {
+          reached.resolve();
+          await hold;
+        }
+
         notifications.push(sync.notification);
         const document = sync.notification;
         ack = P.LanguageSyncAck.make({
@@ -200,8 +205,12 @@ export const sessionFixture = (root = "/fixture", generation = 1, initiallyStopp
       return context;
     },
     stats: () => ({ releases, acquisitions }),
+    /** Holds each sync on `value`; resolves once one is waiting there. */
     hold: (value: Promise<void> | null) => {
       hold = value;
+      reached = Promise.withResolvers<void>();
+
+      return reached.promise;
     },
     staleWatches: (count: number, reason: P.LanguageError["reason"] = "stale-generation") => {
       staleWatches = count;

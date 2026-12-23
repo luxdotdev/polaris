@@ -6,6 +6,7 @@ import { Predicate } from "effect";
 import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import type { SourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
@@ -152,18 +153,6 @@ test("a request whose target is approved while it waits settles itself, once (F3
   expect(decisions()).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
 });
 
-test("a refused answer opens the card again, and an automatic one isn't retried", async () => {
-  bridge.refuse("dispatch", { code: "CommandRejected", message: "no such request" });
-  const request = fresh();
-  const view = render(card(request));
-
-  view.rerender(card(request, APPROVED));
-
-  await waitFor(() => expect(screen.queryByTestId("data-approval-approve")).not.toBeNull());
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  expect(decisions()).toHaveLength(1);
-});
-
 test.each([
   ["read before the card showed the request", APPROVED],
   ["kept through a failed feed", FAILED_APPROVED],
@@ -171,7 +160,7 @@ test.each([
   "a list that says approved %s never answers for the user (V-387)",
   async (_case, sources) => {
     render(card(fresh(), sources));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await act(drained);
 
     expect(decisions()).toEqual([]);
     expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();

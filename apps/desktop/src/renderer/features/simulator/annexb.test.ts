@@ -28,6 +28,7 @@ describe("readAccessUnit", () => {
     expect(unit?.keyframe).toBe(true);
     expect(unit?.timestampUs).toBe(1_234_567);
     expect([...(unit?.data ?? [])]).toEqual([...keyframe]);
+    expect(readAccessUnit(message(0, keyframe))?.keyframe).toBe(false);
   });
 
   test("a message without the SEMU magic is not a frame", () => {

@@ -10,13 +10,14 @@ const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "u
 const assets = readFileSync(new URL("../styles/assets.css", import.meta.url), "utf8");
 
 describe("harnessHue", () => {
-  test("takes name, handle and hue from the catalogue", () => {
+  test("takes name, handle and setup from the catalogue, and its hue by kind", () => {
     expect(harnessHue("claude")).toMatchObject({
       name: "Claude Code",
       handle: "@claude",
       hue: "claude-code",
     });
     expect(harnessHue("codex").hue).toBe("codex");
+    expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
   });
 
   test("every hued kind has its hue, wash and halo in both themes, and in the Mobile tokens", () => {
@@ -32,35 +33,20 @@ describe("harnessHue", () => {
     }
   });
 
-  test("Antigravity CLI, Cursor CLI and fx are hued by kind, before the catalogue lists them", () => {
-    expect(harnessHue("antigravity").hue).toBe("antigravity");
-    expect(resolveTint("cursor")).toBe("cursor");
-    expect(hueVar("cursor")).toBe("var(--color-harness-cursor)");
-    expect(washVar("antigravity")).toBe("var(--wash-antigravity, none)");
-    expect(harnessHueToken("claude")).toBe("harnessClaudeCode");
-    expect(hueVar("fx")).toBe("var(--color-harness-fx)");
-    expect(harnessHueToken("fx")).toBe("harnessFx");
-  });
-
-  test("GitHub Copilot CLI takes its chartreuse, named from the catalogue", () => {
-    expect(midnight.harnessCopilot).toBe("#b8d94c");
-    expect(moonlit.harnessCopilot).toBe("#b8d94c");
-    expect(harnessHue("copilot")).toMatchObject({
-      name: "GitHub Copilot CLI",
-      handle: "@copilot",
-      hue: "copilot",
-    });
-    expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
-    expect(resolveTint("copilot")).toBe("copilot");
-    expect(washVar("copilot")).toBe("var(--wash-copilot, none)");
-  });
-
-  test("Muse Code has a blue identity hue", () => {
-    expect(midnight.harnessMuse).toBe("#4c8dff");
-    expect(moonlit.harnessMuse).toBe("#4c8dff");
-    expect(harnessHue("muse").hue).toBe("muse");
-    expect(harnessHueToken("muse")).toBe("harnessMuse");
-    expect(hueVar("muse")).toBe("var(--color-harness-muse)");
+  // Written out by hand: a kind dropped from the source's own list must fail here.
+  test.each([
+    ["claude", "claude-code", "harnessClaudeCode"],
+    ["antigravity", "antigravity", "harnessAntigravity"],
+    ["cursor", "cursor", "harnessCursor"],
+    ["fx", "fx", "harnessFx"],
+    ["copilot", "copilot", "harnessCopilot"],
+    ["muse", "muse", "harnessMuse"],
+  ] as const)("%s is hued by its kind", (kind, slug, token) => {
+    expect(harnessHue(kind).hue).toBe(slug);
+    expect(harnessHueToken(kind)).toBe(token);
+    expect(resolveTint(kind)).toBe(kind);
+    expect(hueVar(kind)).toBe(`var(--color-harness-${slug})`);
+    expect(washVar(kind)).toBe(`var(--wash-${slug}, none)`);
   });
 
   test("an unknown kind is neutral, named by its kind", () => {

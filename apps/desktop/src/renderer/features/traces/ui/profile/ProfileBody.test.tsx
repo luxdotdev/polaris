@@ -82,5 +82,7 @@ test("a read in flight when the Host drops says the Host is away instead of read
     "Mac Studio is offlinePolaris keeps trying; the profile is read once its daemon answers."
   );
   act(() => store.setState({ hosts: [hostIn("needs-attention", 1)] }));
-  expect(within(shown).getByTestId("profile-away").textContent).not.toContain("reconnects");
+  expect(within(shown).getByTestId("profile-away").textContent).toBe(
+    "Mac Studio needs attentionSettings → Hosts says what happened; the profile is read once it’s connected."
+  );
 });

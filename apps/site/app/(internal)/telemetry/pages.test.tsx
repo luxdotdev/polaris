@@ -170,6 +170,7 @@ describe("pages on the seeded fixtures", () => {
 
     const [live, seed, both] = await Promise.all([turns("live"), turns("seed"), turns("both")]);
 
+    for (const shown of [live, seed, both]) expect(shown).toMatch(/^\d/);
     expect(new Set([live, seed, both]).size).toBe(3);
   });
 
@@ -273,16 +274,24 @@ test.each([
   ["regressions", RegressionsPage, "No metric regressed on Nightly."],
 ] as const)(
   "an empty Axiom dataset renders the %s dashboard without data",
-  async (_, page, text) => {
+  async (slug, page, text) => {
+    let queries = 0;
+
     sessionCookie = sessionFor("p_admin");
-    process.env.TELEMETRY_AXIOM_QUERY_TOKEN = "test-empty-token";
+    // Its own token, so no other page's cached aggregates answer for this one.
+    process.env.TELEMETRY_AXIOM_QUERY_TOKEN = `test-empty-token-${slug}`;
     process.env.TELEMETRY_AXIOM_DATASET = "empty-reports";
     globalThis.fetch = Object.assign(
-      async () => Response.json({ status: { isPartial: false }, tables: [] }),
+      async () => {
+        queries += 1;
+
+        return Response.json({ status: { isPartial: false }, tables: [] });
+      },
       { preconnect: realFetch.preconnect }
     );
 
     expect(await render(page)).toContain(text);
+    expect(queries).toBeGreaterThan(0);
   }
 );
 

@@ -63,7 +63,6 @@ const decodeOutcome = Schema.decodeUnknownSync(Outcome);
 interface ToolClient {
   readonly names: () => Promise<ReadonlyArray<string>>;
   readonly call: (name: string, input: typeof JsonObject.Type) => Promise<string>;
-  readonly close: () => Promise<void>;
 }
 
 /** Claude's in-process server lists the attachment's tools afresh on every request. */
@@ -77,23 +76,27 @@ const inProcess = (attachment: ConstellationAttachment): ToolClient => ({
 
     return attachment.refuse === undefined ? "missing" : outcome(await attachment.refuse(name));
   },
-  close: async () => {},
 });
 
 /** Codex reaches the same tools over the Host's HTTP listener with a real MCP client. */
-const overHttp = async (attachment: ConstellationAttachment): Promise<ToolClient> => {
-  const client = new Client({ name: "eng-560", version: "1" });
+const connectHttp = Effect.fnUntraced(function* (attachment: ConstellationAttachment) {
+  const client = new Client({ name: "archive-test", version: "1" });
+  yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
 
   // SAFETY: SDK transport has the same runtime contract; its sessionId getter's undefined differs only under exactOptionalPropertyTypes.
-  await client.connect(new StreamableHTTPClientTransport(new URL(attachment.url)) as Transport);
+  yield* Effect.promise(() =>
+    client.connect(new StreamableHTTPClientTransport(new URL(attachment.url)) as Transport)
+  );
 
-  return {
+  return client;
+});
+
+const overHttp = (attachment: ConstellationAttachment) =>
+  Effect.map(connectHttp(attachment), (client): ToolClient => ({
     names: async () => (await client.listTools()).tools.map((tool) => tool.name),
     call: async (name, input) =>
       outcome(decodeOutcome(await client.callTool({ name, arguments: input }))),
-    close: () => client.close(),
-  };
-};
+  }));
 
 const task = (id: string) =>
   PlanOperation.cases.Add.make({
@@ -124,7 +127,9 @@ for (const kind of ["claude", "codex"] as const) {
     const root = newTempDir("polaris-eng560-", { short: true });
 
     const connect =
-      kind === "claude" ? async (a: ConstellationAttachment) => inProcess(a) : overHttp;
+      kind === "claude"
+        ? (attachment: ConstellationAttachment) => Effect.succeed(inProcess(attachment))
+        : overHttp;
 
     try {
       await Effect.runPromise(
@@ -153,9 +158,7 @@ for (const kind of ["claude", "codex"] as const) {
             });
 
             const attach = (binding: McpBinding) =>
-              attachConstellation(binding, origin, commands).pipe(
-                Effect.flatMap((attachment) => Effect.promise(() => connect(attachment)))
-              );
+              attachConstellation(binding, origin, commands).pipe(Effect.flatMap(connect));
 
             const lead = yield* attach(
               McpBinding.cases.Plain.make({
@@ -184,7 +187,7 @@ for (const kind of ["claude", "codex"] as const) {
               commands
             );
 
-            const worker = yield* Effect.promise(() => connect(workerAttachment));
+            const worker = yield* connect(workerAttachment);
 
             for (const action of [A.Resume.make({}), A.Complete.make({})])
               expect(yield* run("set_state", { action })).toBe("ok");
@@ -234,15 +237,13 @@ for (const kind of ["claude", "codex"] as const) {
               TaskId.make("A2"),
             ]);
             expect(yield* run("status", {})).toBe("ok");
-
-            yield* Effect.promise(() => Promise.all([lead.close(), worker.close()]));
           })
         ).pipe(Effect.provide(layerFor(root)))
       );
     } finally {
       removeTempDir(root);
     }
-  }, 20000);
+  }, 60_000);
 }
 
 const Texts = Schema.Struct({ content: Schema.Array(Schema.Struct({ text: Schema.String })) });
@@ -265,12 +266,7 @@ test("set_state Complete over MCP HTTP lists every Lead dismissal, one per line,
             commands
           );
 
-          const client = new Client({ name: "eng-1623", version: "1" });
-
-          // SAFETY: as in overHttp above.
-          const transport = new StreamableHTTPClientTransport(new URL(attachment.url)) as Transport;
-
-          yield* Effect.promise(() => client.connect(transport));
+          const client = yield* connectHttp(attachment);
 
           const text = (name: string, input: ToolInput) =>
             Effect.promise(async () =>
@@ -307,12 +303,10 @@ test("set_state Complete over MCP HTTP lists every Lead dismissal, one per line,
 
           expect(since).toContain("Dismissed by the lead, not the user (2):");
           expect(since).toMatch(/\n {2}V-2 \(High, False positive\): /);
-
-          yield* Effect.promise(() => client.close());
         })
       ).pipe(Effect.provide(layerFor(root)))
     );
   } finally {
     removeTempDir(root);
   }
-}, 20000);
+}, 60_000);

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { copyFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -13,9 +13,7 @@ export async function replayDataWrite(input: typeof DataWriteTrace.Type) {
   const directory = await mkdtemp(join(tmpdir(), "data-write-replay-"));
 
   try {
-    for (const file of await readdir(root)) {
-      if (file.endsWith(".qnt")) await copyFile(join(root, file), join(directory, file));
-    }
+    await copyFile(join(root, "data-writes.qnt"), join(directory, "data-writes.qnt"));
 
     const steps = trace.steps
       .map(
@@ -27,11 +25,18 @@ export async function replayDataWrite(input: typeof DataWriteTrace.Type) {
     const path = join(directory, "replay.qnt");
     await writeFile(
       path,
-      `module write_replay {\nimport data_writes.* from "./polaris"\nrun actualWriteTest = init\n${steps}\n}\n`
+      `module write_replay {\nimport data_writes.* from "./data-writes"\nrun actualWriteTest = init\n${steps}\n}\n`
     );
 
     const child = Bun.spawn(
-      [join(root, "node_modules/.bin/quint"), "test", path, "--main=write_replay"],
+      [
+        join(root, "node_modules/.bin/quint"),
+        "test",
+        path,
+        "--main=write_replay",
+        // The module's own scenarios run in `bun run spec`.
+        "--match=^actualWriteTest$",
+      ],
       { stdout: "pipe", stderr: "pipe" }
     );
 

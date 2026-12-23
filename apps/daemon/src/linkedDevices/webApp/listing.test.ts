@@ -1,8 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { Effect, Fiber, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { listingFixture, settle } from "./listing.testing.ts";
 import { webAppStore } from "./store.ts";
+
+afterEach(() => {
+  setSystemTime();
+});
 
 const run = <E>(effect: Effect.Effect<void, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
@@ -50,7 +54,8 @@ test("a relay change retries a 503 with a fresh signature; replacing and disabli
       expect(puts).toHaveLength(2);
       expect(listings.get("one")?.relay).toBe("wss://first.test");
       state.put = 204;
-      yield* Effect.promise(() => Bun.sleep(2));
+      // The registration is signed with the wall clock's time.
+      setSystemTime(new Date(Date.now() + 1000));
       yield* TestClock.adjust(1000);
       yield* settle;
       expect(listings.get("one")?.relay).toBe(state.relay);

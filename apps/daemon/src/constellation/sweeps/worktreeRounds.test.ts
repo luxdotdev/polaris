@@ -37,6 +37,7 @@ import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { acceptOf, claimOf } from "../loop/loop.testing.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { ONE, SR1, SR2, TWO, sweepingEvents } from "./testing.ts";
+import { confirmInGroupCommit } from "./worktreeGroupCommit.testing.ts";
 
 const one = draft(SR1, "w1", ONE);
 
@@ -344,7 +345,12 @@ const sha = "abcdef12";
 
 const commitLink = update(null, null, [sha]);
 
-type Field = boolean | string | Vulnerability["locations"] | Vulnerability["evidence"] | null;
+type Field =
+  | boolean
+  | string
+  | Vulnerability["evidence"]
+  | { readonly locations: Vulnerability["locations"]; readonly hasFingerprint: boolean }
+  | null;
 
 const contributions: Array<{
   name: string;
@@ -361,18 +367,20 @@ const contributions: Array<{
     after: changed,
   },
   {
-    name: "re-find location",
+    name: "re-find location and fingerprint",
     command: refind,
-    read: (r) => r?.locations,
-    before: finding("Earlier finding").locations,
-    after: [...finding("Earlier finding").locations, ...locationDraft.locations],
-  },
-  {
-    name: "re-find fingerprint",
-    command: refind,
-    read: (r) => r?.fingerprints.includes(refind.fingerprints[0] ?? ""),
-    before: false,
-    after: true,
+    read: (r) =>
+      r === undefined
+        ? undefined
+        : {
+            locations: r.locations,
+            hasFingerprint: r.fingerprints.includes(refind.fingerprints[0] ?? ""),
+          },
+    before: { locations: finding("Earlier finding").locations, hasFingerprint: false },
+    after: {
+      locations: [...finding("Earlier finding").locations, ...locationDraft.locations],
+      hasFingerprint: true,
+    },
   },
   {
     name: "updated proof attachment",
@@ -788,21 +796,7 @@ test("a held confirmation blocks the fix but not the other details of a mixed up
 });
 
 test("a mutation sees a confirmation from the same group commit", () =>
-  run(
-    Effect.gen(function* () {
-      yield* openRound(2);
-
-      const [, refusal] = yield* Effect.all(
-        [finish(TWO, [v(1)]), fix(TWO, v(1)).pipe(Effect.flip)],
-        { concurrency: "unbounded" }
-      );
-
-      expect(refusal).toMatchObject({
-        code: "E-NOT-OPEN",
-        message: "V-1 is Fixed; recording a fix needs an Open Vulnerability",
-      });
-    })
-  ));
+  confirmInGroupCommit(openRound(2)));
 
 test("a Sweep keeps its observation without confirming a sibling's held fix", () =>
   run(

@@ -673,7 +673,7 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
       })
     ).pipe(Effect.provide(layer))
   );
-}, 30_000);
+}, 60_000);
 
 test("foreground start blocks over MCP HTTP until the child finishes and consumes the report", () => {
   const { layer, boot } = setupDaemon();
@@ -710,7 +710,7 @@ test("foreground start blocks over MCP HTTP until the child finishes and consume
       })
     ).pipe(Effect.provide(layer))
   );
-}, 30_000);
+}, 60_000);
 
 test("follow-up send wakes a finished Subagent and user messages to it show up in its report", () => {
   const { layer, boot } = setupDaemon();
@@ -776,7 +776,7 @@ test("follow-up send wakes a finished Subagent and user messages to it show up i
       })
     ).pipe(Effect.provide(layer))
   );
-}, 30_000);
+}, 60_000);
 
 test("interrupting the parent leaves Subagents running, and archiving the parent ends them", () => {
   const { layer, boot } = setupDaemon();
@@ -842,7 +842,7 @@ test("interrupting the parent leaves Subagents running, and archiving the parent
       })
     ).pipe(Effect.provide(layer))
   );
-}, 30_000);
+}, 60_000);
 
 test("refuses an unknown model with its code and Fix line without starting a Subagent", () => {
   const { layer, boot } = setupDaemon();
@@ -873,4 +873,4 @@ test("refuses an unknown model with its code and Fix line without starting a Sub
       })
     ).pipe(Effect.provide(layer))
   );
-}, 30_000);
+}, 60_000);

@@ -2,16 +2,17 @@
 import {
   NotGranted,
   ScheduleRpcs,
-  type ScheduleTimeReaderUnavailable,
+  ScheduleTimeReaderUnavailable,
   type ScheduleTooOften,
 } from "@polaris/protocol";
-import { DateTime, Effect, Layer } from "effect";
+import { Context, DateTime, Effect, Layer } from "effect";
 import type { Rpc } from "effect/rpc";
 import { type Actor, actorOf } from "../transport/actor.ts";
+import { cacheScopedBuild } from "../transport/lazyBuild.ts";
 import { ConnectionBlobs } from "../transport/rpcs.ts";
 import { Schedules } from "./service.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
-import { scheduleTimeReaderLive } from "./timeReader/index.ts";
+import type { scheduleTimeReaderLive } from "./timeReader/service.ts";
 
 /** Reads the caller when the call runs, so it is the one the connection's middleware has set. */
 const by = <A, E>(client: Rpc.ServerClient, run: (actor: Actor) => Effect.Effect<A, E>) =>
@@ -62,7 +63,41 @@ export const scheduleDefaults = Layer.fresh(ScheduleRpcHandlers).pipe(
   Layer.provide(Layer.merge(Schedules.layerUnavailable, ScheduleTimeReader.layerUnavailable))
 );
 
-/** The Daemon's handlers: N1's live time reader, over the `Schedules` that `transport/serve.ts` gives. */
+const lazyTimeReader = Layer.fromBuild((memoMap, scope) =>
+  Effect.gen(function* () {
+    const context =
+      yield* Effect.context<Layer.Services<ReturnType<typeof scheduleTimeReaderLive>>>();
+
+    const unavailable = () =>
+      new ScheduleTimeReaderUnavailable({ message: "Could not load the Schedule time reader." });
+
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
+      Effect.gen(function* () {
+        const { scheduleTimeReaderLive } = yield* Effect.tryPromise({
+          try: () => import("./timeReader/service.ts"),
+          catch: (cause) => cause,
+        });
+
+        const built = yield* Layer.buildWithMemoMap(
+          scheduleTimeReaderLive(),
+          memoMap,
+          attempt
+        ).pipe(Effect.provide(context));
+
+        return Context.get(built, ScheduleTimeReader);
+      }).pipe(
+        Effect.tapCause((cause) => Effect.logWarning("loading the Schedule time reader", cause)),
+        Effect.catchCause(() => Effect.fail(unavailable()))
+      )
+    );
+
+    return Context.make(ScheduleTimeReader, {
+      read: (input) => Effect.flatMap(load, (reader) => reader.read(input)),
+    });
+  })
+);
+
+/** Only reading words needs the time reader; the scheduler starts with the Daemon. */
 export const scheduleHandlersLive = Layer.fresh(ScheduleRpcHandlers).pipe(
-  Layer.provide(scheduleTimeReaderLive())
+  Layer.provide(lazyTimeReader)
 );

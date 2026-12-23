@@ -50,9 +50,7 @@ const fakeBlobs: BlobChannel["Service"] = {
 
 const eventually = (probe: () => boolean) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 200 && !probe(); i++) yield* Effect.sleep("10 millis");
-
-    return probe();
+    while (!probe()) yield* Effect.sleep("10 millis");
   });
 
 describe("Browser hosting against the real Engine", () => {
@@ -108,7 +106,7 @@ describe("Browser hosting against the real Engine", () => {
 
         // The connection has not registered yet, so the claim parks on the registration wait.
         const claiming = yield* Effect.forkChild(hosting.claim(1, sessionId).pipe(Effect.flip));
-        expect(yield* eventually(() => hosting.awaitingClaims(1) === 1)).toBe(true);
+        yield* eventually(() => hosting.awaitingClaims(1) === 1);
 
         // Archive the session mid-wait, then let the connection register: the post-wait recheck
         // must see the archived state and refuse, rather than record a claim for a dead session.
@@ -126,5 +124,5 @@ describe("Browser hosting against the real Engine", () => {
 
     expect(outcome.tag).toBe("NotFound");
     expect(outcome.hostable).toBe(false);
-  }, 15_000);
+  });
 });

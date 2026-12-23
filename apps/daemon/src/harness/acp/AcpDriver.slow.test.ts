@@ -61,6 +61,7 @@ const start = async (scenario: Scenario): Promise<FakeAgent> => {
 
   const open = async (options: OpenOptions = {}): Promise<OpenSession> => {
     const sessionScope = Effect.runSync(Scope.make());
+    cleanups.push(() => Effect.runPromise(Scope.close(sessionScope, Exit.void)));
 
     const session = await Effect.runPromise(
       Scope.provide(

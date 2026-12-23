@@ -39,12 +39,16 @@ describe("pv.state on this device", () => {
   test("past the total cap, the least recently saved go first", () => {
     const store = stateStore(memory());
     const big = JSON.stringify("x".repeat(STATE_MAX_BYTES - 100));
-    const count = Math.ceil(STATES_MAX_BYTES / STATE_MAX_BYTES) + 2;
+    const full = Math.floor(STATES_MAX_BYTES / STATE_MAX_BYTES);
+    const kept = () => [0, 1, 2, full].map((n) => store.load(`viz_${n}`) === big);
 
-    for (let n = 0; n < count; n++) store.save(`viz_${n}`, big);
+    for (let n = 0; n < full; n++) store.save(`viz_${n}`, big);
 
-    expect(store.load("viz_0")).toBeUndefined();
-    expect(store.load(`viz_${count - 1}`)).toBe(big);
+    expect(kept()).toEqual([true, true, true, false]);
+    // Saved again, the first is no longer the oldest: one more pushes out only the second.
+    store.save("viz_0", big);
+    store.save(`viz_${full}`, big);
+    expect(kept()).toEqual([true, false, true, true]);
   });
 
   test("storage that throws or holds garbage costs only the state", () => {

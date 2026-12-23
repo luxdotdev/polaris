@@ -52,6 +52,8 @@ test("a route seen on clears a turn-on failure, so it can't come back when the r
   for (const snapshot of walk.states) {
     if (snapshot.context.view?.state === "on") expect(snapshot.context.failure).toBeNull();
   }
+
+  expect(walk.states.some((s) => s.context.failure !== null)).toBe(true);
 });
 
 test("a change starts only from a view a read of this visit answered (V-341)", () => {

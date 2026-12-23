@@ -73,10 +73,16 @@ test("every route the host answers re-seeds the choice: the field is the host's 
 
 test("a refused change puts the choice back as it was before it", () => {
   for (const { state, event, nextState } of walk.edges) {
+    // What a refusal restores is noted as the change starts, whichever way it starts.
+    if (state.value !== "changing" && nextState.value === "changing")
+      expect(nextState.context.ownBefore).toBe(state.context.own);
+
     if (event.type !== "refused" || nextState === state) continue;
 
-    expect(nextState.context.own).toBe(nextState.context.ownBefore);
+    expect(nextState.context.own).toBe(state.context.ownBefore);
   }
+
+  expect(walk.edges.some((e) => e.event.type === "refused" && e.nextState !== e.state)).toBe(true);
 });
 
 test("the row is busy exactly while a change is in flight, and failed only after a failed first read", () => {

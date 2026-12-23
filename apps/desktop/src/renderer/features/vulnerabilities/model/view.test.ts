@@ -117,10 +117,9 @@ const checkConnected = (
     expect(view._tag).toBe(empty);
     expect(sidebarOf(view)).toEqual({ book: EMPTY_BOOK, recorded: false, canAct: true });
 
-    if (VulnerabilitiesWorkbenchView.$is("Empty")(view)) {
+    if (VulnerabilitiesWorkbenchView.$is(empty)(view)) {
       expect(Option.isNone(view.away)).toBe(true);
       expect(Option.isSome(view.error)).toBe(input.end === "error");
-      expect(view.canAct).toBe(true);
     }
 
     return;

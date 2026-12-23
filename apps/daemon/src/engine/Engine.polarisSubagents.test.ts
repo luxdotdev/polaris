@@ -23,7 +23,7 @@ import {
   TurnTrigger,
   sessionNeedsYou,
 } from "@polaris/protocol";
-import { Effect, Exit, Predicate, Stream } from "effect";
+import { Effect, Exit, Predicate, Schema, Stream } from "effect";
 import { Rpc } from "effect/rpc";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -178,7 +178,7 @@ test("an explicit Queue retries a refused steer behind a Harness-started Subagen
       );
       yield* waitFor(
         (m) => m.sessions.get(child)?.session.state === "idle",
-        2000,
+        undefined,
         "Subagent waiting on background work"
       );
 
@@ -209,7 +209,7 @@ test("an explicit Queue retries a refused steer behind a Harness-started Subagen
       );
       yield* waitFor(
         (m) => m.sessions.get(child)?.turns.at(-1)?.id === autoId,
-        2000,
+        undefined,
         "Harness-started Turn"
       );
 
@@ -421,6 +421,13 @@ test("a child owns its Approval while the parent shows and can answer the same r
       expect(legacyChild.pendingApprovals).toMatchObject([opened]);
       const legacy = yield* snapshot(legacyParentFeed);
       expect(legacy.pendingApprovals).toEqual([]);
+      const title = "Check parser fixtures";
+      yield* dispatch(Command.cases.RenameSession.make({ sessionId: parent, title }));
+      yield* waitUntil(() =>
+        events(legacyConversation).some(
+          (event) => DomainEvent.guards.SessionRenamed(event) && event.title === title
+        )
+      );
       expect(events(legacyConversation).filter(DomainEvent.guards.ApprovalRequested)).toEqual([]);
 
       yield* waitUntil(() => events(legacyHost).some(DomainEvent.guards.ApprovalRequested));
@@ -548,7 +555,18 @@ test("the committed Approval guard refuses the parent agent even after upstream 
         })
       ).pipe(Effect.provide(McpTokens.layer(join(tempDir(), "tokens.sqlite"))));
 
-      expect(mcp.isError).toBe(true);
+      const result = Schema.decodeUnknownSync(
+        Schema.Struct({
+          isError: Schema.Literal(true),
+          content: Schema.Tuple([
+            Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+          ]),
+        })
+      )(mcp);
+
+      expect(result.content[0].text).toMatch(
+        /^E-INPUT: Invalid input for session_control:.*\bverb\b/
+      );
 
       const agent = new Rpc.ServerClient(1).annotate(ConnectionActor, {
         kind: "agentSession",

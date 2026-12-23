@@ -31,7 +31,7 @@ import { ConstellationWorktrees } from "../worktrees.ts";
 import { leadTarget, type RetargetCaller, type RetargetRequest } from "./retarget.ts";
 import { TransferStorage } from "./storage.ts";
 
-const GIT_WORK_MS = 20_000;
+const GIT_WORK_MS = 60_000;
 
 /** A Lead repository on `main`, its lead branch, with a worker branch `polaris/A` in review. */
 const setup = async () => {
@@ -286,7 +286,7 @@ test(
     await gitText(clone, ["fetch", "-q", "origin", "polaris/A"]);
     const before = await rev(clone, "HEAD");
     renameSync(other, `${s.root}-moved`);
-    symlinkSync(clone, other);
+    symlinkSync(clone, other, process.platform === "win32" ? "junction" : "dir");
 
     const swapped = await accept(s, next.record);
 

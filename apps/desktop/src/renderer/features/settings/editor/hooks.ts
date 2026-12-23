@@ -49,6 +49,18 @@ export const useRecord = (
   return { view: recordViewOf(api !== undefined && key !== null, snapshot), update, retry };
 };
 
+type LanguageRecords = Partial<Record<P.LanguageSyntaxId, SettingsRecord>>;
+
+const NO_RECORDS: LanguageRecords = {};
+
+/** `read` over what is held, except where a write that answered first left a newer revision. */
+const withRead = (held: LanguageRecords, read: ReadonlyArray<SettingsRecord>): LanguageRecords => {
+  const revisions = new Map(Object.entries(held).map(([language, r]) => [language, r.revision]));
+  const newest = read.filter((r) => r.revision >= (revisions.get(scopeLanguage(r)) ?? 0));
+
+  return { ...held, ...Object.fromEntries(newest.map((r) => [scopeLanguage(r), r])) };
+};
+
 /** Language-scope records for every row's languages (a stable array), so switches show what's stored. */
 export const useLanguageRecords = (
   api: LanguageApi | undefined,
@@ -56,7 +68,9 @@ export const useLanguageRecords = (
   languages: ReadonlyArray<P.LanguageSyntaxId>,
   committed: Committed
 ) => {
-  const [records, setRecords] = useState<Partial<Record<P.LanguageSyntaxId, SettingsRecord>>>({});
+  // By Host, so a late reply never lands on another Host's rows.
+  const [held, setHeld] = useState<Readonly<Record<string, LanguageRecords>>>({});
+  const records = held[hostKey ?? ""] ?? NO_RECORDS;
 
   useEffect(() => {
     if (!api || hostKey === null) return;
@@ -67,7 +81,8 @@ export const useLanguageRecords = (
         readRecord(api, hostKey, P.LanguageSettingsScope.cases.Language.make({ language }))
       )
     ).then(
-      (values) => live && setRecords(Object.fromEntries(values.map((v) => [scopeLanguage(v), v]))),
+      (values) =>
+        live && setHeld((h) => ({ ...h, [hostKey]: withRead(h[hostKey] ?? NO_RECORDS, values) })),
       () => undefined
     );
 
@@ -95,10 +110,7 @@ export const useLanguageRecords = (
         })
       );
 
-      setRecords((previous) => ({
-        ...previous,
-        ...Object.fromEntries(written.map((v) => [scopeLanguage(v), v])),
-      }));
+      setHeld((h) => ({ ...h, [hostKey]: withRead(h[hostKey] ?? NO_RECORDS, written) }));
       written.forEach((v) => committed(v.scope));
     },
     [api, hostKey, records, committed]

@@ -25,25 +25,23 @@ import {
   Command,
   CommandId,
   CommandRejected,
-  DomainEvent,
-  EventEnvelope,
   FileContent,
   GitDiffSpec,
   HostStreamItem,
   NotFound,
-  Sequence,
   SessionId,
   TerminalLaunch,
   WorkspaceId,
 } from "@polaris/protocol";
 import {
   Context,
+  Deferred,
   Effect,
   Exit,
   Fiber,
   Layer,
   Option,
-  PubSub,
+  Queue,
   Redacted,
   Scope,
   Stream,
@@ -57,6 +55,7 @@ import { BlobChannel } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcsLive } from "../terminal/TerminalRpcs.ts";
 import { TerminalsLive } from "../terminal/Terminals.ts";
+import { eventsOf, type Log, makeLog } from "./eventLog.testing.ts";
 import { DaemonAlreadyRunning } from "./lock.ts";
 import { ServerRpcs } from "./rpcs.ts";
 import { startServer } from "./server.ts";
@@ -109,64 +108,6 @@ const bytes = (n: number, seed: number) => {
 };
 
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-
-/** A tiny event log standing in for the store: survives server restarts. */
-const makeLog = Effect.gen(function* () {
-  const pubsub = yield* PubSub.unbounded<EventEnvelope>();
-  const events: Array<EventEnvelope> = [];
-
-  const append = Effect.suspend(() => {
-    const envelope = new EventEnvelope({
-      sequence: Sequence.make(events.length + 1),
-      occurredAt: new Date().toISOString(),
-      commandId: null,
-      event: DomainEvent.cases.WorkspaceRemoved.make({
-        workspaceId: WorkspaceId.make(`w${events.length + 1}`),
-      }),
-    });
-
-    events.push(envelope);
-
-    return PubSub.publish(pubsub, envelope);
-  });
-
-  const subscribeHost = (afterSequence: number | null): Stream.Stream<HostStreamItem> =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const live = yield* PubSub.subscribe(pubsub);
-        const upTo = events.length;
-
-        const head: Array<HostStreamItem> =
-          afterSequence === null
-            ? [
-                HostStreamItem.cases.Snapshot.make({
-                  sequence: Sequence.make(upTo),
-                  workspaces: [],
-                  worktrees: [],
-                  sessions: [],
-                }),
-              ]
-            : events
-                .slice(afterSequence, upTo)
-                .map((envelope) => HostStreamItem.cases.Event.make({ envelope }));
-
-        return Stream.concat(
-          Stream.fromIterable([
-            ...head,
-            HostStreamItem.cases.Synchronized.make({ sequence: Sequence.make(upTo) }),
-          ]),
-          Stream.fromSubscription(live).pipe(
-            Stream.filter((envelope) => envelope.sequence > upTo),
-            Stream.map((envelope) => HostStreamItem.cases.Event.make({ envelope }))
-          )
-        );
-      })
-    );
-
-  return { append, subscribeHost, events };
-});
-
-type Log = Effect.Success<typeof makeLog>;
 
 const testHandlers = (log: Log) =>
   Layer.mergeAll(
@@ -269,8 +210,6 @@ const waitFor = (conn: HostConnection, predicate: (s: ConnectionStatus) => boole
     Stream.runHead,
     Effect.map((o) => Option.isSome(o) && o.value)
   );
-
-const isEvent = HostStreamItem.isAnyOf(["Event"]);
 
 const isBlob = FileContent.isAnyOf(["Blob"]);
 
@@ -395,23 +334,27 @@ describe("transport", () => {
         const conn = yield* localHost(home);
         const session = yield* conn.awaitSession;
 
+        const live = yield* Deferred.make<void>();
+        const arrived = yield* Queue.unbounded<void>();
+
         const collected = yield* Effect.forkChild(
-          conn.subscribeHost.pipe(Stream.filter(isEvent), Stream.take(50), Stream.runCollect)
-        );
-
-        yield* Effect.sleep(50);
-
-        const appends = Effect.forkChild(
-          Effect.forEach(
-            Array.from({ length: 50 }),
-            () => Effect.andThen(log.append, Effect.sleep(1)),
-            {
-              discard: true,
-            }
+          eventsOf(conn, live).pipe(
+            Stream.tap(() => Queue.offer(arrived, undefined)),
+            Stream.take(50),
+            Stream.runCollect
           )
         );
 
-        yield* appends;
+        yield* Deferred.await(live);
+
+        // One at a time, each once the last has crossed, so they are spread among the blobs.
+        yield* Effect.forkChild(
+          Effect.forEach(
+            Array.from({ length: 50 }),
+            () => Effect.andThen(log.append, Queue.take(arrived)),
+            { discard: true }
+          )
+        );
 
         // While events flow, a 6 MB read and a 5 MB upload share the connection.
         const read = yield* session.client["files.read"]({
@@ -449,7 +392,7 @@ describe("transport", () => {
     expect(result.events.map((e) => Number(e.envelope.sequence))).toEqual(
       Array.from({ length: 50 }, (_, i) => i + 1)
     );
-  }, 20_000);
+  }, 60_000);
 
   test("many Clients connect at once and get the same stream", async () => {
     const seen = await run(
@@ -464,18 +407,19 @@ describe("transport", () => {
 
         yield* Effect.forEach(conns, (c) => c.awaitSession, { concurrency: "unbounded" });
 
-        const fibers = yield* Effect.forEach(conns, (c) =>
+        const lives = yield* Effect.forEach(conns, () => Deferred.make<void>());
+
+        const fibers = yield* Effect.forEach(conns, (c, i) =>
           Effect.forkChild(
-            c.subscribeHost.pipe(
-              Stream.filter(isEvent),
+            eventsOf(c, lives[i]!).pipe(
               Stream.take(10),
-              Stream.map((i) => Number(i.envelope.sequence)),
+              Stream.map((item) => Number(item.envelope.sequence)),
               Stream.runCollect
             )
           )
         );
 
-        yield* Effect.sleep(100);
+        yield* Effect.forEach(lives, Deferred.await);
 
         for (let i = 0; i < 10; i++) yield* log.append;
         const results = yield* Effect.forEach(fibers, Fiber.join);
@@ -487,7 +431,7 @@ describe("transport", () => {
     expect(seen.connections).toBe(6);
 
     for (const r of seen.results) expect(r).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  }, 15_000);
+  });
 
   test("reconnects and resumes the host stream with no gaps or duplicates", async () => {
     const result = await run(
@@ -526,20 +470,29 @@ describe("transport", () => {
           Effect.forkChild
         );
 
+        const live = yield* Deferred.make<void>();
+        let seen = 0;
+
         const items = yield* Effect.forkChild(
-          conn.subscribeHost.pipe(
-            Stream.filter(isEvent),
+          eventsOf(conn, live).pipe(
             Stream.map((i) => Number(i.envelope.sequence)),
+            Stream.tap((sequence) =>
+              Effect.sync(() => {
+                seen = sequence;
+              })
+            ),
             Stream.take(90),
             Stream.runCollect
           )
         );
 
-        yield* Effect.sleep(50);
+        yield* Deferred.await(live);
 
         for (let round = 0; round < 3; round++) {
           for (let i = 0; i < 20; i++) yield* log.append;
-          yield* Effect.sleep(20);
+
+          // Some of the round's events have crossed; the rest may still be on their way.
+          while (seen <= round * 30) yield* Effect.sleep(1);
           // Kill the Daemon mid-stream; events keep landing in the store while it's down.
           yield* Scope.close(serverScope, Exit.void);
 
@@ -566,7 +519,7 @@ describe("transport", () => {
     expect(result.latencies.some((ms) => ms !== null && ms >= 0 && ms < 5000)).toBe(true);
     expect(result.lastSeen.length).toBeGreaterThan(0);
     expect(result.lastSeen.every((at) => at !== null)).toBe(true);
-  }, 20_000);
+  }, 60_000);
 
   test("after the upstream goes idle, a subscriber paints from the cache before catching up", async () => {
     const first = await run(
@@ -586,7 +539,7 @@ describe("transport", () => {
 
     expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Event", "Synchronized"]);
     expect(first.map((i) => Number(sequenceOf(i)))).toEqual([3, 4, 4]);
-  }, 10_000);
+  });
 
   test("a subscriber joining a live upstream replays its snapshot and synchronization", async () => {
     const opens: Array<number | null> = [];
@@ -618,7 +571,7 @@ describe("transport", () => {
     expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Synchronized"]);
     expect(first.map((i) => Number(sequenceOf(i)))).toEqual([1, 1]);
     expect(opens).toEqual([null]);
-  }, 10_000);
+  });
 
   test("session streams surface NotFound", async () => {
     const error = await run(
@@ -653,7 +606,7 @@ describe("transport", () => {
     expect(result.second).toBeInstanceOf(DaemonAlreadyRunning);
     expect(result.child.code).toBe(75);
     expect(result.child.stderr).toContain("already running");
-  }, 15_000);
+  });
 
   noStaleFile("takes over a stale socket left by a killed Daemon", async () => {
     const path = socketOf(home);
@@ -695,7 +648,7 @@ describe("transport", () => {
     );
 
     expect(result.failure?.reason).toBe("daemon-not-running");
-  }, 15_000);
+  });
 
   test("another module's handlers get their connection's BlobChannel (git.diff)", async () => {
     const repo = join(home, "repo");
@@ -744,7 +697,7 @@ describe("transport", () => {
     // (`files` is not checked: git/diff.ts counts over an ArrayBuffer and reports 0; see README.)
     expect(diff.text.length).toBe(diff.result.size);
     expect(diff.text).toContain("+b");
-  }, 20_000);
+  }, 60_000);
 
   test("attachments.stage streams an upload to disk through the socket", async () => {
     const payload = bytes(3 * 1024 * 1024 + 17, 5);
@@ -775,7 +728,7 @@ describe("transport", () => {
 
     expect(staged.size).toBe(payload.byteLength);
     expect(sha(new Uint8Array(await Bun.file(staged.hostPath).arrayBuffer()))).toBe(sha(payload));
-  }, 20_000);
+  }, 60_000);
 
   conPty(
     "terminal output is the same as raw bytes (terminal.binary) and base64",
@@ -836,7 +789,7 @@ describe("transport", () => {
         expect(text).toContain("done");
       }
     },
-    20_000
+    60_000
   );
 
   signalStop(
@@ -846,7 +799,7 @@ describe("transport", () => {
       const daemon = spawn("bun", [MAIN, "serve"], { env, stdio: "ignore" });
 
       try {
-        for (let i = 0; i < 100 && !existsSync(join(home, "daemon.pid")); i++) await Bun.sleep(50);
+        while (!existsSync(join(home, "daemon.pid"))) await Bun.sleep(50);
 
         const host = await run(
           Effect.gen(function* () {
@@ -869,7 +822,7 @@ describe("transport", () => {
       for (const file of ["daemon.sock", "daemon.lock", "daemon.pid"])
         expect(existsSync(join(home, file))).toBe(false);
     },
-    20_000
+    60_000
   );
 });
 

@@ -750,6 +750,9 @@ test("too many commands awaiting answers close the facade and tell the stream", 
   const debuggee = world.debuggee(a.tabId);
   const { facade, sent, overflows, call } = facadeOn(world);
 
+  facade.receive({ id: 998, method: "Browser.close" });
+  expect(sent.some((m) => m.id === 998)).toBe(true);
+
   const session = sessionOf(
     await call(1, "Target.attachToTarget", { targetId: a.tabId, flatten: true })
   );
@@ -766,7 +769,8 @@ test("too many commands awaiting answers close the facade and tell the stream", 
   expect(overflows).toEqual([`${MAX_COMMANDS_IN_FLIGHT} commands awaiting answers`]);
   expect(debuggee.attached).toBe(false);
   expect(world.driving.get(a.tabId)).toBe(false);
-  facade.receive({ id: 999, method: "Browser.getVersion" });
+  // An open facade refuses this one at once, as the answer to the first shows.
+  facade.receive({ id: 999, method: "Browser.close" });
   expect(sent.some((m) => m.id === 999)).toBe(false);
 });
 

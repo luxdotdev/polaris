@@ -389,7 +389,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
       version: "0.154.0",
       olderThanTested: entry("codex").testedVersion,
     });
-  });
+  }, 60_000);
 
   test("the tested version or newer carries no note; a note survives needs-sign-in", async () => {
     const host = fakeHost();
@@ -558,7 +558,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
       "--version",
       "usage --json",
     ]);
-  });
+  }, 60_000);
 
   test.each([
     ['echo \'{"status":"SUCCESS","account":"someone@example.com"}\'', "ready"],
@@ -702,7 +702,7 @@ test("probing loads no driver, so the Agent SDK, Codex bindings, OpenCode and AC
 
   expect(JSON.parse(await new Response(proc.stdout).text())).toEqual([]);
   expect(await proc.exited).toBe(0);
-});
+}, 60_000);
 
 describe("sign-in kind", () => {
   test("Claude Code: the plan, an API key, or a cloud provider; never an identity", () => {

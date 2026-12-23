@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { makeFakeDriver } from "../engine/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { clipTitle, draftAccept, draftPrompt, parseDraft, templateDraft } from "./draft.ts";
@@ -61,8 +62,25 @@ describe("drafting the commit message", () => {
   });
 
   test("a Harness that never answers, or answers nothing, falls back to the template", async () => {
-    const silent = makeFakeDriver("claude").driver;
-    const late = await Effect.runPromise(draftAccept(silent, "/tmp", input, "20 millis"));
+    const late = await Effect.runPromise(
+      Effect.gen(function* () {
+        const request = yield* Deferred.make<void>();
+
+        const silent = makeFakeDriver("claude", {
+          onTurn: () => {
+            Deferred.doneUnsafe(request, Effect.void);
+
+            return [];
+          },
+        }).driver;
+
+        const draft = yield* draftAccept(silent, "/tmp", input, "20 millis").pipe(Effect.forkChild);
+        yield* Deferred.await(request);
+        yield* TestClock.adjust("20 millis");
+
+        return yield* Fiber.join(draft);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
 
     expect(late).toMatchObject({ source: "template", note: "the agent took too long to answer" });
 

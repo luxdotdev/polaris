@@ -89,20 +89,18 @@ const rejoin = (drive: (send: Send, h: Harness) => Effect.Effect<void, unknown>)
   });
 };
 
-const pause = Effect.sleep("10 millis");
-
 const userMessages = (events: ReadonlyArray<HarnessEvent>) =>
   ofTag(events, "ItemCompleted").flatMap((e) => (TurnItem.guards.UserMessage(e.item) ? [e] : []));
 
 test("a long command completed last still reads where it started", async () => {
-  const { stamped } = await rejoin((send) =>
+  const { stamped } = await rejoin((send, h) =>
     Effect.gen(function* () {
       started(send, commandItem("quick", "inProgress"));
       completed(send, commandItem("quick", "completed"));
-      yield* pause;
+      yield* h.waitFor("ItemCompleted", (e) => e.item.id === "quick");
       completed(send, commandItem("sleep", "completed"));
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
+      yield* h.waitFor("TurnEnded");
     })
   );
 
@@ -114,17 +112,19 @@ test("a long command completed last still reads where it started", async () => {
 test("a steer stays pending while a command blocks the model, and lands before its reply", async () => {
   const seen = { whileBlocked: -1 };
 
-  const { events } = await rejoin((send, { session, events }) =>
+  const { events } = await rejoin((send, h) =>
     Effect.gen(function* () {
-      yield* session.steer("also say banana");
+      yield* h.session.steer("also say banana");
       started(send, userMessage("u2", "also say banana"));
-      yield* pause;
-      seen.whileBlocked = userMessages(events).length;
+      // A subsequent ordered notification proves u2 was processed before sampling whileBlocked.
+      send("item/commandExecution/outputDelta", { itemId: "sleep", delta: "tick" });
+      yield* h.waitFor("ItemDelta", (e) => e.itemId === "sleep");
+      seen.whileBlocked = userMessages(h.events).length;
       completed(send, commandItem("sleep", "completed"));
       started(send, messageItem("m1"));
       completed(send, messageItem("m1"));
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
+      yield* h.waitFor("TurnEnded");
     })
   );
 
@@ -137,12 +137,11 @@ test("a steer stays pending while a command blocks the model, and lands before i
 });
 
 test("a steer the model never got to before the Turn ended lands with the end", async () => {
-  const { events } = await rejoin((send, { session }) =>
+  const { events } = await rejoin((send, h) =>
     Effect.gen(function* () {
-      yield* session.steer("also say banana");
-      yield* pause;
+      yield* h.session.steer("also say banana");
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
+      yield* h.waitFor("TurnEnded");
     })
   );
 
@@ -155,14 +154,14 @@ test("a steer the model never got to before the Turn ended lands with the end", 
 test("a command the model moved on from is a background task until Codex completes it", async () => {
   const sleepTask = new BackgroundTask({ id: "sleep", kind: "command", description: "sleep" });
 
-  const { events } = await rejoin((send) =>
+  const { events } = await rejoin((send, h) =>
     Effect.gen(function* () {
       started(send, messageItem("m1"));
       completed(send, messageItem("m1"));
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
+      yield* h.waitFor("TurnEnded");
       completed(send, commandItem("sleep", "completed"));
-      yield* pause;
+      yield* h.waitFor("BackgroundTasksChanged", (e) => e.tasks.length === 0);
     })
   );
 
@@ -178,13 +177,13 @@ test("a command the model moved on from is a background task until Codex complet
 });
 
 test("a command that finishes before the model moves on is never a background task", async () => {
-  const { events } = await rejoin((send) =>
+  const { events } = await rejoin((send, h) =>
     Effect.gen(function* () {
       completed(send, commandItem("sleep", "completed"));
       started(send, messageItem("m1"));
       completed(send, messageItem("m1"));
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
+      yield* h.waitFor("TurnEnded");
     })
   );
 
@@ -192,11 +191,11 @@ test("a command that finishes before the model moves on is never a background ta
 });
 
 test("stopping a background command terminates its process over an experimental connection", async () => {
-  const { server } = await rejoin((send, { session }) =>
+  const { server } = await rejoin((send, h) =>
     Effect.gen(function* () {
       send("turn/completed", { turn: turn(T, "completed") });
-      yield* pause;
-      yield* session.stopBackground!(["sleep", "unknown"]);
+      yield* h.waitFor("TurnEnded");
+      yield* h.session.stopBackground!(["sleep", "unknown"]);
     })
   );
 

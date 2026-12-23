@@ -28,6 +28,7 @@ export const startFakeIssuer = async () => {
 
   const http = Bun.serve({
     port: 0,
+    hostname: "127.0.0.1",
     fetch: (request) => {
       if (new URL(request.url).pathname !== "/api/auth/jwks")
         return new Response("not found", { status: 404 });

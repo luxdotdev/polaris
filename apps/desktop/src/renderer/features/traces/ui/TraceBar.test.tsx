@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { RequestsApi } from "../../requests/data/api.ts";
 import { RequestsLayer } from "../../requests/data/hooks.tsx";
 import { clearRequestsView, requestsView } from "../../requests/model/store.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { publishOpenTrace } from "../model/openTrace.ts";
 import { FIXTURE_DETAILS, FIXTURE_SESSION } from "../preview/fixtures.ts";
@@ -97,7 +98,7 @@ const mount = (detail: TraceDetail, sends: ReadonlyArray<Send>, capable = true, 
   return { navigation, lookups, commands };
 };
 
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
+const settle = () => act(drained);
 
 test("a Send's trace says so and offers Resend before Add to agent session", async () => {
   const detail = traceOf("polaris");

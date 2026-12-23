@@ -9,7 +9,8 @@ import {
   TurnItem,
   type Turn,
 } from "@polaris/protocol";
-import { type Duration, Effect, Layer, Stream } from "effect";
+import { Clock, Deferred, type Duration, Effect, Layer, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import type { StructuredJob } from "../inline/structured.ts";
@@ -20,6 +21,7 @@ import { UsageIndex } from "../usage/service.ts";
 import type { ReplyBackend } from "./backend.ts";
 import { SUGGEST_TIMEOUT, SuggestedReplies } from "./service.ts";
 import { agentSession, at, report, sessionId, turn, workspace } from "./testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 interface Call {
   readonly harness: string;
@@ -59,35 +61,38 @@ const limitOf = (harness: "claude" | "codex", status: "warning" | "reached") =>
     plan: null,
   });
 
-/** How often each check the service makes was read: the last one it reached shows it decided. */
-const reads = { settings: 0, availability: 0, limits: 0 };
+interface Reads {
+  settings: number;
+  availability: number;
+  limits: number;
+}
 
-const counted = <A>(key: keyof typeof reads, value: A) =>
+const counted = <A>(reads: Reads, key: keyof Reads, value: A) =>
   Effect.sync(() => {
     reads[key]++;
 
     return value;
   });
 
-const usageWith = (limits: ReadonlyArray<PlanLimit>) =>
+const usageWith = (reads: Reads, limits: ReadonlyArray<PlanLimit>) =>
   Layer.succeed(UsageIndex)(
     UsageIndex.of({
       refresh: () => Effect.void,
       query: () => Effect.die("unused"),
       responses: () => Effect.die("unused"),
       changes: () => Stream.empty,
-      planLimits: counted("limits", limits),
+      planLimits: counted(reads, "limits", limits),
     })
   );
 
 type Ready = ReadonlyArray<"claude" | "codex">;
 
 /** `cached` is the report from before a sign-in; asking for a current one gets `ready`. */
-const availabilityOf = (ready: Ready, cached: Ready = ready) =>
+const availabilityOf = (reads: Reads, ready: Ready, cached: Ready = ready) =>
   Layer.succeed(Availability)(
     Availability.of({
       get: (refresh) =>
-        counted("availability", refresh === false ? report(...cached) : report(...ready)),
+        counted(reads, "availability", refresh === false ? report(...cached) : report(...ready)),
       changes: Stream.empty,
     })
   );
@@ -124,16 +129,26 @@ const suggestion = Effect.map(EventStore, (store) =>
   Effect.map(store.model, (model) => model.sessions.get(sessionId)?.session.suggestedReply)
 ).pipe(Effect.flatten);
 
-const eventually = <A>(read: Effect.Effect<A, never, EventStore>, ok: (a: A) => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 200; tries++) {
-      const value = yield* read;
+/** Real time, also in a test that provides a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
 
-      if (ok(value)) return value;
-      yield* Effect.sleep("10 millis");
+const eventually = <A>(
+  read: Effect.Effect<A, never, EventStore>,
+  ok: (a: A) => boolean,
+  what = "condition"
+) =>
+  Effect.gen(function* () {
+    const arrived = stillWaiting(() => what);
+    let value = yield* read;
+
+    while (!ok(value)) {
+      yield* Effect.sleep("10 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
+      value = yield* read;
     }
 
-    return yield* read;
+    arrived();
+
+    return value;
   });
 
 const run = <A, E>(
@@ -144,18 +159,18 @@ const run = <A, E>(
     cached?: Ready;
     limits?: ReadonlyArray<PlanLimit>;
     timeout?: Duration.Input;
+    testClock?: boolean;
   },
-  program: Effect.Effect<A, E, EventStore | SuggestedReplies>
+  program: (reads: Reads) => Effect.Effect<A, E, EventStore | SuggestedReplies>
 ) => {
   const store = EventStore.layerSqlite(join(tempDir("polaris-suggested-"), "state.sqlite"));
-
-  reads.settings = reads.availability = reads.limits = 0;
+  const reads: Reads = { settings: 0, availability: 0, limits: 0 };
 
   // The Engine's own decision commits the offer, as `Engine.offerSuggestedReply` does.
   const fallback = Layer.unwrap(
     Effect.map(EventStore, (events) =>
       SuggestedReplies.layerWith({
-        settings: counted("settings", options.settings ?? enabled),
+        settings: counted(reads, "settings", options.settings ?? enabled),
         offer: (session, turnId, text, source) =>
           events
             .commit({
@@ -177,20 +192,25 @@ const run = <A, E>(
 
   const layer = fallback.pipe(
     Layer.provideMerge(store),
-    Layer.provide(availabilityOf(options.ready ?? ["codex"], options.cached)),
-    Layer.provide(usageWith(options.limits ?? []))
+    Layer.provide(availabilityOf(reads, options.ready ?? ["codex"], options.cached)),
+    Layer.provide(usageWith(reads, options.limits ?? []))
   );
 
-  return Effect.runPromise(Effect.andThen(seed, program).pipe(Effect.provide(layer)));
+  const effect = Effect.andThen(seed, program(reads)).pipe(Effect.provide(layer));
+
+  return Effect.runPromise(
+    options.testClock ? effect.pipe(Effect.provide(TestClock.layer())) : effect
+  );
 };
 
-const settled = Effect.flatMap(SuggestedReplies, (s) => eventually(s.inFlight, (n) => n === 0));
+const settled = Effect.flatMap(SuggestedReplies, (s) =>
+  eventually(s.inFlight, (n) => n === 0, "inFlight === 0")
+);
 
 test("a completed Turn gets the fallback's reply as a Polaris suggestion", async () => {
   const { calls, backend } = scripted(Effect.succeed({ reply: " Yes, add one. " }));
 
-  const reply = await run(
-    { backend },
+  const reply = await run({ backend }, () =>
     Effect.andThen(
       commitAll([ended(turn(1))]),
       eventually(suggestion, (s) => s != null)
@@ -211,8 +231,7 @@ test("the Settings fallback's Model and effort are the ones asked", async () => 
     fallback: SuggestedReplyFallback.make({ harness: "claude", model: "m-1", effort: "low" }),
   });
 
-  await run(
-    { backend, settings, ready: ["claude", "codex"] },
+  await run({ backend, settings, ready: ["claude", "codex"] }, () =>
     Effect.andThen(
       commitAll([ended(turn(1))]),
       eventually(suggestion, (s) => s != null)
@@ -227,8 +246,7 @@ test("the Settings fallback's Model and effort are the ones asked", async () => 
 test("a Harness signed in after the Daemon's cached report still writes the suggestion", async () => {
   const { calls, backend } = scripted(Effect.succeed({ reply: "Keep the repo style." }));
 
-  const reply = await run(
-    { backend, cached: [], ready: ["codex"] },
+  const reply = await run({ backend, cached: [], ready: ["codex"] }, () =>
     Effect.andThen(
       commitAll([ended(turn(1))]),
       eventually(suggestion, (s) => s != null)
@@ -244,10 +262,11 @@ test("a Plan Limit warning, as Claude sends for a fast pace at low use, still ge
 
   const reply = await run(
     { backend, limits: [limitOf("codex", "warning"), limitOf("claude", "warning")] },
-    Effect.andThen(
-      commitAll([ended(turn(1))]),
-      eventually(suggestion, (s) => s != null)
-    )
+    () =>
+      Effect.andThen(
+        commitAll([ended(turn(1))]),
+        eventually(suggestion, (s) => s != null)
+      )
   );
 
   expect(reply?.text).toBe("Commit it.");
@@ -257,8 +276,7 @@ test("a Plan Limit warning, as Claude sends for a fast pace at low use, still ge
 test("a 'nothing' answer commits nothing", async () => {
   const { calls, backend } = scripted(Effect.succeed({ reply: null }));
 
-  const reply = await run(
-    { backend },
+  const reply = await run({ backend }, () =>
     Effect.gen(function* () {
       yield* commitAll([ended(turn(1))]);
       yield* eventually(
@@ -278,8 +296,7 @@ test("a new Turn cancels the suggestion being written", async () => {
   const { calls, backend } = scripted(Effect.never);
 
   // Read before the Layer closes, which would interrupt it anyway.
-  const [interrupted, reply] = await run(
-    { backend },
+  const [interrupted, reply] = await run({ backend }, () =>
     Effect.gen(function* () {
       yield* commitAll([ended(turn(1))]);
       yield* eventually(
@@ -303,18 +320,26 @@ test("a new Turn cancels the suggestion being written", async () => {
 });
 
 test("a fallback past the timeout is dropped, silently, and the next Turn still gets one", async () => {
-  let answer: Effect.Effect<{ reply: string | null }, HarnessError> = Effect.never;
+  const startedFirst = Deferred.makeUnsafe<void>();
+
+  let answer: Effect.Effect<{ reply: string | null }, HarnessError> = Deferred.succeed(
+    startedFirst,
+    undefined
+  ).pipe(Effect.andThen(Effect.never));
+
   const { calls, backend } = scripted(Effect.suspend(() => answer));
 
-  const reply = await run(
-    { backend, timeout: "50 millis" },
+  const reply = await run({ backend, timeout: "50 millis", testClock: true }, () =>
     Effect.gen(function* () {
       yield* commitAll([ended(turn(1))]);
+      yield* Deferred.await(startedFirst);
+      yield* TestClock.adjust("50 millis");
 
       // The timeout, not the next Turn, cuts it off.
       const cut = yield* eventually(
         Effect.sync(() => calls[0]?.interrupted === true),
-        Boolean
+        Boolean,
+        "timeout interrupt"
       );
 
       expect(cut).toBe(true);
@@ -324,7 +349,7 @@ test("a fallback past the timeout is dropped, silently, and the next Turn still 
       answer = Effect.succeed({ reply: "Next." });
       yield* commitAll([started(turn(2, "working")), ended(turn(2))]);
 
-      return yield* eventually(suggestion, (s) => s != null);
+      return yield* eventually(suggestion, (s) => s != null, "second suggestion");
     })
   );
 
@@ -338,8 +363,7 @@ test("a failing Harness commits nothing and the service keeps following", async 
 
   const { calls, backend } = scripted(Effect.suspend(() => answer));
 
-  const reply = await run(
-    { backend },
+  const reply = await run({ backend }, () =>
     Effect.gen(function* () {
       yield* commitAll([ended(turn(1))]);
       yield* eventually(
@@ -359,25 +383,21 @@ test("a failing Harness commits nothing and the service keeps following", async 
   expect(reply?.text).toBe("Again.");
 });
 
-/** Codex signed out: it fails, and Claude Code answers. */
-const signedOutCodex = scripted(Effect.succeed({ reply: "unused" }));
-
-const byHarness: ReplyBackend = (harness, job, dir) =>
-  harness === "codex"
-    ? Effect.andThen(
-        signedOutCodex.backend(harness, job, dir),
-        Effect.fail(new HarnessError({ harness, message: "signed out" }))
-      )
-    : Effect.as(signedOutCodex.backend(harness, job, dir), { reply: "Merge it." });
-
 test.each([
   ["a fallback that fails, as a signed-out Codex does", []],
   ["a fallback whose Harness has reached a Plan Limit", [limitOf("codex", "reached")]],
 ] as const)("%s hands over to the next ready one", async (_, limits) => {
-  signedOutCodex.calls.length = 0;
+  const signedOutCodex = scripted(Effect.succeed({ reply: "unused" }));
 
-  const reply = await run(
-    { backend: byHarness, ready: ["codex", "claude"], limits },
+  const byHarness: ReplyBackend = (harness, job, dir) =>
+    harness === "codex"
+      ? Effect.andThen(
+          signedOutCodex.backend(harness, job, dir),
+          Effect.fail(new HarnessError({ harness, message: "signed out" }))
+        )
+      : Effect.as(signedOutCodex.backend(harness, job, dir), { reply: "Merge it." });
+
+  const reply = await run({ backend: byHarness, ready: ["codex", "claude"], limits }, () =>
     Effect.andThen(
       commitAll([ended(turn(1))]),
       eventually(suggestion, (s) => s != null)
@@ -392,8 +412,7 @@ test("the prompt quotes what the user wrote in their other sessions", async () =
   const { calls, backend } = scripted(Effect.succeed({ reply: "ok" }));
   const elsewhere = SessionId.make("s-2");
 
-  await run(
-    { backend },
+  await run({ backend }, () =>
     Effect.andThen(
       commitAll([
         DomainEvent.cases.SessionCreated.make({ session: agentSession({ id: elsewhere }) }),
@@ -423,8 +442,7 @@ test.each([
 ] as const)("nothing runs when %s", async (_, decided, options) => {
   const { calls, backend } = scripted(Effect.succeed({ reply: "never" }));
 
-  const reply = await run(
-    { backend, ...options },
+  const reply = await run({ backend, ...options }, (reads) =>
     Effect.gen(function* () {
       yield* commitAll([ended(turn(1))]);
       yield* eventually(

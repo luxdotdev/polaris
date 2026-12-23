@@ -263,7 +263,8 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
         const keys = Object.keys(require.cache);
         return {
           noble: keys.filter((k) => k.includes("@noble")).length,
-          inspector: keys.some((k) => k.includes("inspector")),
+          // bun lists no builtins here; this is the one module that imports node:inspector.
+          profiler: keys.some((k) => k.endsWith("/telemetry/diagnostics/profile.ts")),
           runtime: keys.some((k) => k.endsWith("/telemetry/diagnostics/index.ts")),
         };
       };
@@ -326,7 +327,11 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
       const afterDev = await run("dev", true, true);
       const afterIdleEnabled = await run("idle", true, false);
 
-      console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterIdleEnabled }));
+      await import("./src/main/telemetry/diagnostics/profile.ts");
+      await import("@polaris/telemetry/identity");
+      const loadedNow = loaded();
+
+      console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterIdleEnabled, loadedNow }));
     `;
 
     const proc = Bun.spawnSync(["bun", "-e", script], {
@@ -341,7 +346,7 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
 
     const Snapshot = Schema.Struct({
       noble: Schema.Number,
-      inspector: Schema.Boolean,
+      profiler: Schema.Boolean,
       runtime: Schema.Boolean,
     });
 
@@ -351,17 +356,21 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
         afterOff: Snapshot,
         afterDev: Snapshot,
         afterIdleEnabled: Snapshot,
+        loadedNow: Snapshot,
       })
     );
 
     const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
-    const clean = { noble: 0, inspector: false, runtime: false };
+    const clean = { noble: 0, profiler: false, runtime: false };
 
     expect(out.afterImports).toEqual(clean);
     expect(out.afterOff).toEqual(clean);
     expect(out.afterDev).toEqual(clean);
     expect(out.afterIdleEnabled).toEqual(clean);
+    // The probe does see both once something loads them.
+    expect(out.loadedNow.profiler).toBe(true);
+    expect(out.loadedNow.noble).toBeGreaterThan(0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 60_000);

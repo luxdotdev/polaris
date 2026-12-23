@@ -13,6 +13,7 @@ import {
   CommandId,
   CommandRejected,
   Dispatch,
+  DomainEvent,
   InviteId,
   NotFound,
   NotGranted,
@@ -35,7 +36,6 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir as engineDir,
-  waitFor,
 } from "../engine/testing.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { makeRepo, removeTempDir, write } from "../git/testing.ts";
@@ -47,6 +47,7 @@ import { type TeammateDevice, TeammateConnections } from "./connection.ts";
 import { shareGateFor } from "./gate.ts";
 import { CommitIdentitiesLive } from "./identities.ts";
 import { type FakeIssuer, startFakeIssuer } from "./issuer.testing.ts";
+import { committed, waitForListing } from "./observers.testing.ts";
 import { Shares } from "./service.ts";
 import { sharesLayer } from "./live.ts";
 import { ShareStore } from "./store.ts";
@@ -71,11 +72,8 @@ const Gated = RpcGroup.make(
   Dispatch.setError(Schema.Union([CommandRejected, NotFound, NotGranted]))
 ).middleware(ShareGate);
 
-/** The connection's person: the owner's own Client, or Ana's device once she joins. */
-let caller: TeammateDevice | null = null;
-
 /** The Daemon's own wiring: the Engine on a real repository, the Share service, the gate. */
-const host = (server: FakeIssuer, repo: string) => {
+const host = (server: FakeIssuer, repo: string, teammateOf: () => TeammateDevice | null) => {
   const claude = makeFakeDriver("claude", {
     onTurn: (input) => {
       write(repo, `${input.prompt}.txt`, `${input.prompt}\n`);
@@ -111,9 +109,7 @@ const host = (server: FakeIssuer, repo: string) => {
 
   const gate = Layer.effect(
     ShareGate,
-    Effect.map(Shares, (live) =>
-      shareGateFor({ shares: live, teammateOf: () => caller, hostId: "host-1" })
-    )
+    Effect.map(Shares, (live) => shareGateFor({ shares: live, teammateOf, hostId: "host-1" }))
   );
 
   return Layer.mergeAll(gate, EngineRpcHandlers).pipe(Layer.provideMerge(services));
@@ -127,35 +123,41 @@ const runTurns = (repo: string, prompts: ReadonlyArray<string>) =>
     const dispatch = (command: Command) =>
       engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" });
 
-    yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => m.workspaces.size > 0);
+    const { workspace } = yield* committed(
+      dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null })),
+      DomainEvent.guards.WorkspaceRegistered,
+      "Workspace registration"
+    );
 
-    for (const [i, prompt] of prompts.entries()) {
-      yield* dispatch(
-        i === 0
-          ? Command.cases.StartSession.make({
-              sessionId,
-              workspaceId: [...model.workspaces.keys()][0]!,
-              harness: "claude",
-              placement: SessionPlacement.cases.InPlace.make({}),
-              permissionMode: "supervised",
-              model: null,
-              effort: null,
-              prompt,
-              attachments: [],
-            })
-          : Command.cases.SendTurn.make({ sessionId, prompt, attachments: [] })
+    const turns: Array<TurnId> = [];
+
+    for (const [index, prompt] of prompts.entries()) {
+      const { turn } = yield* committed(
+        dispatch(
+          index === 0
+            ? Command.cases.StartSession.make({
+                sessionId,
+                workspaceId: workspace.id,
+                harness: "claude",
+                placement: SessionPlacement.cases.InPlace.make({}),
+                permissionMode: "supervised",
+                model: null,
+                effort: null,
+                prompt,
+                attachments: [],
+              })
+            : Command.cases.SendTurn.make({ sessionId, prompt, attachments: [] })
+        ),
+        DomainEvent.guards.TurnEnded,
+        `Turn ${index} and its checkpoint`
       );
-      yield* waitFor((m) => {
-        const turn = m.sessions.get(sessionId)?.turns[i];
 
-        return turn?.status === "completed" && turn.checkpointAfter !== null;
-      }, 5000);
+      expect(turn).toMatchObject({ sessionId, index, status: "completed" });
+      expect(turn.checkpointAfter).not.toBeNull();
+      turns.push(turn.id);
     }
 
-    const done = yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
-
-    return done.sessions.get(sessionId)!.turns.map((t) => t.id);
+    return turns;
   });
 
 /** Ana's Contributor Share of the session, accepted on her device. */
@@ -190,8 +192,7 @@ const shareWithAna = (server: FakeIssuer) =>
       relayAddress: RelayAddress.make(relayAddress),
     };
 
-    for (let i = 0; i < 400 && shares.sharesOf(device).length === 0; i++)
-      yield* Effect.sleep("5 millis");
+    yield* waitForListing(share.id, device);
 
     expect(shares.sharesOf(device).map((s) => s.id)).toEqual([share.id]);
 
@@ -208,11 +209,9 @@ test("a Contributor accepts Turns but can't revert later ones; the owner still r
   const repo = await makeRepo();
   cleanup.push(
     () => server.stop(),
-    () => removeTempDir(repo),
-    () => {
-      caller = null;
-    }
+    () => removeTempDir(repo)
   );
+  let caller: TeammateDevice | null = null;
   const exists = (name: string) => existsSync(join(repo, `${name}.txt`));
 
   await Effect.runPromise(
@@ -245,11 +244,20 @@ test("a Contributor accepts Turns but can't revert later ones; the owner still r
 
       // The owner's own Client reverts what came after.
       caller = null;
-      yield* accept(turns[1]!, true);
-      expect(yield* acceptedThrough).toBe(1);
 
-      for (let i = 0; i < 100 && exists("drop"); i++) yield* Effect.sleep("20 millis");
+      const reverted = yield* committed(
+        accept(turns[1]!, true),
+        DomainEvent.guards.TurnsReverted,
+        "the owner's revert"
+      );
+
+      expect(yield* acceptedThrough).toBe(1);
+      expect(reverted).toMatchObject({
+        sessionId,
+        toTurnId: turns[1],
+        revertedTurnIds: [turns[2]],
+      });
       expect([exists("keep"), exists("mid"), exists("drop")]).toEqual([true, true, false]);
-    }).pipe(Effect.provide(host(server, repo)), Effect.scoped)
+    }).pipe(Effect.provide(host(server, repo, () => caller)), Effect.scoped)
   );
-}, 30_000);
+}, 60_000);

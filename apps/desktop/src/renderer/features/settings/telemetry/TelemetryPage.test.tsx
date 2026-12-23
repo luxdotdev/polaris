@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { HostView } from "../../../../shared/api.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
@@ -16,6 +16,7 @@ import {
   mountWith,
   report,
   status,
+  resetChoice,
   useChoice,
 } from "./fixtures.testing.tsx";
 import { TelemetryPage } from "./TelemetryPage.tsx";
@@ -23,8 +24,15 @@ import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 let fake: FakeBridge;
 
+const timeZone = process.env.TZ;
+
 beforeAll(() => {
   process.env.TZ = "UTC";
+});
+
+afterAll(() => {
+  if (timeZone === undefined) delete process.env.TZ;
+  else process.env.TZ = timeZone;
 });
 
 beforeEach(() => {
@@ -35,6 +43,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   resetTelemetry();
+  resetChoice();
 });
 
 const STUDIO = host("studio", "Mac Studio");
@@ -75,15 +84,15 @@ const toneOf = (hostKey: string) =>
 test("sending hosts show their last report hour, and a DO_NOT_TRACK host is dashed with its reason", async () => {
   useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
   await mount([STUDIO, VM, PI], {
-    vm: { status: status({ lastReportHour: "2026-12-09T13:00:00.000Z" }) },
+    vm: { status: status({ lastReportHour: "2026-12-09T15:00:00.000Z" }) },
     pi: { status: DNT },
   });
 
   expect(nodeFact("studio")).toBe("Mac Studio14:00");
-  expect(nodeFact("vm")).toBe("Linux VM13:00");
+  expect(nodeFact("vm")).toBe("Linux VM15:00");
   expect(toneOf("pi")).toBe("off");
   const where = card("Where it goes").textContent;
-  expect(where).toContain("Sending from 3 of 4 · last report 14:00");
+  expect(where).toContain("Sending from 3 of 4 · last report 15:00");
   expect(where).toContain("Raspberry Pi 4 sends nothing: DO_NOT_TRACK is set there.");
   expect(card("Installation IDs").textContent).toContain("Not sent · DO_NOT_TRACK");
 });
@@ -169,7 +178,7 @@ test("no report on any host shows the empty Last report, without Copy", async ()
 test("the newest report is shown as JSON with its host and hour, and Copy copies it", async () => {
   useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
   fake.answerOk("clipboard.write", null);
-  await mount([STUDIO, VM], {
+  await mount([VM, STUDIO], {
     studio: { lastReport: report("2026-12-09T13:00:00.000Z") },
     vm: { lastReport: report("2026-12-09T14:00:00.000Z") },
   });

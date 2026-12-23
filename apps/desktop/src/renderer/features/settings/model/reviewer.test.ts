@@ -132,6 +132,16 @@ describe("the Reviewer every host runs", () => {
       askAboveLines: null,
       default: SOL,
     });
+    const quiet = { onPullRequests: false, onSessions: false, askAboveLines: null };
+    const set = loaded();
+
+    expect(
+      sharedPolicy(
+        set.kind === "loaded"
+          ? [{ kind: "loading" }, { ...set, settings: withPolicy(set.settings, quiet) }]
+          : []
+      )
+    ).toEqual(quiet);
     expect(sharedPolicy([{ kind: "loading" }])).toEqual(DEFAULT_POLICY);
     expect(thresholdLabel(2000)).toBe("Over 2,000 lines");
     expect(thresholdLabel(null)).toBe("Never");
@@ -173,6 +183,9 @@ describe("the walkthrough's settings", () => {
       model: null,
       effort: null,
     });
-    expect(withWalkthrough(sol, { enabled: false }).walkthrough?.harness).toBe("codex");
+    expect(withWalkthrough(sol, { enabled: false }).walkthrough).toMatchObject({
+      enabled: false,
+      harness: "codex",
+    });
   });
 });

@@ -37,6 +37,8 @@ module polaris {
   const RECORDS_LATE_REQUESTS: bool
   /** Finding 4: Continue reopened an Interrupted Turn the user had already accepted. */
   const CONTINUES_ACCEPTED: bool
+  /** ENG-1266 mutant: folding a late item reopens the last ended Turn. */
+  const LATE_ITEM_REOPENS_TURN: bool
   /** Clients also accept Turns and record Verdicts (the `review` and `finding4` instances). */
   const REVIEW_COMMANDS: bool
   /** Harnesses also stop Turns at usage limits (the `current` instance; the mutants predate it). */
@@ -64,6 +66,8 @@ module polaris {
    * is a mutant whose MarkSessionSeen commits even for a session already seen.
    */
   const UNSEEN: str
+  /** One fault in the core model, or "none" for production behavior. */
+  const CORE_MUTANT: str
   /** Client devices, each with a feed per stream. */
   const CLIENTS: Set[str]
   /** Agent Sessions; recovery visits them in this order (any order gives the same result). */
@@ -94,7 +98,7 @@ module polaris {
     | TurnEnded(str) // "completed" | "interrupted" | "failed"
     | InterruptRequested // Stop asked for the Turn in flight
     | InterruptUnconfirmed // the grace ran out and closing the Harness wouldn't stop the Turn
-    | ItemCompleted // session-only: the host stream leaves it out
+    | ItemCompleted(int) // reported Turn number; session-only, omitted from the host stream
     | StateChanged(str) // "working" | "needs-you" | "idle" | "dormant" | "failed" | "limited" | "archived"
     | ApprovalRequested(str)
     | ApprovalResolved({ req: str, by: str })
@@ -262,7 +266,10 @@ module polaris {
       | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false, unseen: true }
       | InterruptRequested => { ...v, stopAsked: true }
       | InterruptUnconfirmed => { ...v, stuck: true }
-      | ItemCompleted => v
+      | ItemCompleted(turn) =>
+        if (LATE_ITEM_REOPENS_TURN and turn == v.turns and v.turn != "working")
+          { ...v, turn: "working", state: "working" }
+        else v
       | StateChanged(state) =>
         { ...v, state: state, archivedSinceTurn: v.archivedSinceTurn or state == "archived" }
       | ApprovalRequested(r) =>
@@ -281,7 +288,12 @@ module polaris {
       if (e.session == s or e.kind == WorkspaceRemoved) applyEvent(v, e) else v)
 
   pure def inStream(e: Event, st: str): bool =
-    if (st == HOST) e.kind != ItemCompleted and e.kind != ReviewRecorded else e.session == st
+    if (st != HOST) e.session == st
+    else match e.kind {
+      | ItemCompleted(_) => false
+      | ReviewRecorded => false
+      | _ => true
+    }
 
   pure def streamSeqs(events: List[Event], st: str): List[int] =
     events.foldl([], (acc, e) => if (inStream(e, st)) acc.append(e.seq) else acc)
@@ -338,7 +350,7 @@ module polaris {
         else Refuse
       | Respond(x) =>
         // First answer wins: a request no longer pending is rejected.
-        if (v.pending.contains(x.req)
+        if ((CORE_MUTANT == "answerWithoutPending" or v.pending.contains(x.req))
           and (x.req != "memory" or (client == "mac" and v.turn == "working" and not(v.stopAsked))))
           Accept([ApprovalResolved({ req: x.req, by: client })].concat(backToWork(v, x.req)))
         else Refuse
@@ -421,8 +433,8 @@ module polaris {
         if (acceptsTurn(v) and turn == v.turns + 1)
           [UserTurnStarted, StateChanged("working")]
         else []
-      | HItem => [ItemCompleted]
-      | HInputRefused => [ItemCompleted]
+      | HItem => [ItemCompleted(turn)]
+      | HInputRefused => [ItemCompleted(turn)]
       | HTurnEnded =>
         if (inFlight(v, turn))
           withdrawAll(v, "harness").concat([TurnEnded("completed")]).concat(
@@ -466,7 +478,7 @@ module polaris {
         // The server was restarted under it: now the work is over, and the Turn ends.
         if (inFlight(v, turn) and v.stuck) endStoppedTurn(v) else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
-      | HServerLost => recovery(v)
+      | HServerLost => recovery(v, true)
     }
 
   pure def sessionOfCmd(cmd: Command): str =
@@ -514,13 +526,14 @@ module polaris {
    * Turn in flight, but modelled as the code does it).
    */
   pure def recoverSession(events: List[Event], s: str): List[Event] =
-    appendEvents(events, s, "", recovery(viewOf(events, s)))
+    appendEvents(events, s, "", recovery(viewOf(events, s), CORE_MUTANT != "noRestartWithdrawal"))
 
   /** What the recovery rule records for a session seen as `v`. */
-  pure def recovery(v: SessionView): List[EventKind] =
+  pure def recovery(v: SessionView, withdraw: bool): List[EventKind] = {
+    val withdrawals = if (withdraw) withdrawAll(v, "daemon") else []
     if (v.state == "dormant" or v.removed) []
     else if (v.state == "archived")
-      (if (v.turn == "working") [TurnEnded("interrupted")] else []).concat(withdrawAll(v, "daemon"))
+      (if (v.turn == "working") [TurnEnded("interrupted")] else []).concat(withdrawals)
     else {
       val interrupted = if (v.turn == "working") [TurnEnded("interrupted")] else []
       val closing =
@@ -528,8 +541,9 @@ module polaris {
         else if (v.state == "failed" or v.state == "limited"
           or (v.state == "needs-you" and v.turn == "interrupted")) []
         else [StateChanged("dormant")]
-      interrupted.concat(withdrawAll(v, "daemon")).concat(closing)
+      interrupted.concat(withdrawals).concat(closing)
     }
+  }
 
   // ── One group commit (EventStore.ts `runBatch`) ───────────────────────────
 
@@ -540,10 +554,11 @@ module polaris {
     react: Set[str],
   }
 
-  pure def decideOne(acc: BatchAcc, w: Work): BatchAcc =
+  pure def decideOne(acc: BatchAcc, w: Work, durableReceipts: str -> Receipt): BatchAcc =
     match w {
       | ClientCmd(c) =>
-        match acc.receipts.get(c.id) {
+        val knownReceipts = if (CORE_MUTANT == "noBatchReceipts") durableReceipts else acc.receipts
+        match knownReceipts.get(c.id) {
           | Applied(n) => { ...acc, settle: acc.settle.append({ id: c.id, outcome: Dup(n) }) }
           | Refused => { ...acc, settle: acc.settle.append({ id: c.id, outcome: Rejected }) }
           | NoReceipt =>
@@ -591,7 +606,7 @@ module polaris {
         { feed: { ...f, last: cut, seen: seen, synchronized: false, base: true, fresh: false }, reopen: false }
       | Sync(_) => { feed: { ...f, synchronized: true }, reopen: false }
       | Ev(seq) =>
-        if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
+        if (CORE_MUTANT != "noFeedDedupe" and f.last != NONE and seq <= f.last) { feed: f, reopen: false }
         else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: { ...f, synchronized: false }, reopen: true }
         else { feed: { ...f, last: seq, seen: f.seen.append(seq) }, reopen: false }
     }
@@ -672,14 +687,12 @@ module polaris {
       | _ => false
     })
 
-  /**
-   * The Harness of a live session reports something about its latest Turn; the
-   * engine records it with `recordFor`. Items also model durable deferred-input
-   * refusals after a Turn ends or its Harness stops. An approval may come late,
-   * after the Turn ended (a stale or misbehaving Harness), and any report may
-   * be decided after a later decision ended its Turn or started another.
-   */
-  action harnessReports(s: str, ev: HarnessEvent): bool = all {
+  /** The random walk uses the latest Turn; trace replay passes an item's actual Turn. */
+  action harnessReports(s: str, ev: HarnessEvent): bool =
+    harnessReportsFor(s, ev, viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0))
+
+  /** A live Harness can finish an item for an already-ended Turn; the item keeps that Turn's number. */
+  action harnessReportsFor(s: str, ev: HarnessEvent, turn: int): bool = all {
     up,
     harness.contains(s) or ev == HInputRefused or ev == HStopUnattended,
     queue.length() < MAX_QUEUE,
@@ -696,8 +709,8 @@ module polaris {
       | HExpire(r) => v.pending.contains(r)
       | HTurnStarted => acceptsNativeTurn(v)
       | HUserTurnStarted => acceptsTurn(v)
-      | HItem => v.turn == "working"
-      | HInputRefused => v.turns > 0
+      | HItem => 0 < turn and turn <= v.turns
+      | HInputRefused => 0 < turn and turn <= v.turns
       | HTurnEnded => v.turn == "working"
       | HTurnFailed => v.turn == "working"
       | HTurnLimited => v.turn == "working"
@@ -710,7 +723,7 @@ module polaris {
       | HStopForced => v.turn == "working" and v.stuck
       | HServerLost => true
     },
-    queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0) })),
+    queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: turn })),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
     // A cancelled new open or reconnect can leave no Harness attached when its Turn ends.
@@ -731,7 +744,7 @@ module polaris {
     toSettle.length() == 0,
     val result = queue.foldl(
       { events: log, receipts: receipts, settle: [], react: Set() },
-      (acc, w) => decideOne(acc, w)
+      (acc, w) => decideOne(acc, w, receipts)
     )
     val committed = result.events.slice(log.length(), result.events.length())
     all {
@@ -753,6 +766,7 @@ module polaris {
     events.foldl(sub, (acc, e) =>
       if (acc.phase == "closed" or acc.dropped or not(inStream(e, st))) acc
       else if (acc.buf.length() < CAPACITY) { ...acc, buf: acc.buf.append(e.seq) }
+      else if (CORE_MUTANT == "subscriberSkips") acc
       else { ...acc, dropped: true })
 
   /** After the transaction: publish to the live hub, settle every caller (the ack), fork reactors. */
@@ -861,7 +875,7 @@ module polaris {
         }
       } else {
         val seq = sub.buf.head()
-        if (seq > sub.cut) {
+        if (CORE_MUTANT == "noFeedDedupe" or seq > sub.cut) {
           val h = handle(feeds.get(k), Ev(seq), st, log)
           all {
             feeds' = feeds.set(k, h.feed),
@@ -1293,6 +1307,16 @@ module polaris {
           not(before.stuck and before.turn == "working")
         })
 
+  /** An item belongs to an existing Turn and does not change the session's lifecycle view. */
+  val itemsPreserveSession: bool =
+    log.indices().forall(i => match log[i].kind {
+      | ItemCompleted(turn) => {
+        val before = viewOf(log.slice(0, i), log[i].session)
+        0 < turn and turn <= before.turns and before == viewOf(log.slice(0, i + 1), log[i].session)
+      }
+      | _ => true
+    })
+
   /** An approval is pending only while a Turn is in flight to answer it for (finding 3). */
   val approvalsNeedATurn: bool =
     SESSIONS.forall(s => {
@@ -1424,6 +1448,7 @@ module polaris {
     stuckBlocksTurns,
     approvalsNeedATurn,
     workingHasATurn,
+    itemsPreserveSession,
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
@@ -1592,10 +1617,12 @@ module polaris {
 /** The code as it is: two devices, two sessions, two requests in one session. */
 module current {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1616,10 +1643,12 @@ module current {
 /** Finding 1: the host feed with the gap check (`gapless: true`). Violates `hostFeedCanProgress`. */
 module finding1 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = true,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1637,13 +1666,142 @@ module finding1 {
   ).*
 }
 
+// Small instances of the core model, each with a single fault.
+module subscriber_skips_mutant {
+  import polaris(
+    CORE_MUTANT = "subscriberSkips",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+/** MarkSeen on an already-seen session is an accepted no-op: only its receipt can deduplicate it. */
+module no_batch_receipts_mutant {
+  import polaris(
+    CORE_MUTANT = "noBatchReceipts",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "on",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module no_restart_withdrawal_mutant {
+  import polaris(
+    CORE_MUTANT = "noRestartWithdrawal",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module answer_without_pending_mutant {
+  import polaris(
+    CORE_MUTANT = "answerWithoutPending",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+module no_feed_dedupe_mutant {
+  import polaris(
+    CORE_MUTANT = "noFeedDedupe",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 1,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
 /** Finding 2: Archive accepted with a Turn in flight. Violates `archivedIsClosed`. */
 module finding2 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = true,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1664,10 +1822,12 @@ module finding2 {
 /** Finding 3: late approval requests recorded. Violates `approvalsNeedATurn` (then `workingHasATurn`). */
 module finding3 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = true,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1691,10 +1851,12 @@ module finding3 {
  */
 module feed_fresh_once_mutant {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1715,10 +1877,12 @@ module feed_fresh_once_mutant {
 /** Finding 5 (ENG-492): an upstream defect leaves the feed open and silent. Violates `feedsFailVisibly`. */
 module finding5 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1736,16 +1900,44 @@ module finding5 {
   ).*
 }
 
+/** ENG-1266 mutant: a late item reopens its ended Turn. Violates `itemsPreserveSession`. */
+module late_item_reopens_turn_mutant {
+  import polaris(
+    CORE_MUTANT = "none",
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = true,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = true,
+    FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
 /**
  * Finding 4: Continue of an accepted Interrupted Turn. Violates
  * `acceptedNeverInFlight`. One session, so the simulator reaches it.
  */
 module finding4 {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = true,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1769,10 +1961,12 @@ module finding4 {
  */
 module review {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1793,10 +1987,12 @@ module review {
 /** A smaller instance for Apalache (`quint verify`), which unrolls every step symbolically. */
 module small {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1820,10 +2016,12 @@ module small {
  */
 module removal {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = true,
@@ -1844,10 +2042,12 @@ module removal {
 /** The code as it is, with Clients also stopping Turns (ENG-1131). */
 module stop {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1868,10 +2068,12 @@ module stop {
 /** The code as it is, with Clients also marking sessions seen (ADR 0140, ENG-1356). */
 module unseen {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1892,10 +2094,12 @@ module unseen {
 /** A mutant: seeing a seen session commits again. Violates `seenOnlyClearsUnseen`. */
 module unseen_recommits_mutant {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1967,7 +2171,8 @@ module computer_use {
     .then(use(1,"figma",true)).expect(cu.cards == Set((1,"figma","headed-input")) and cu.acts == 0 and safety)
     .then(answer(1,"figma","headed-input","always"))
     .expect(cu.cards == Set((1,"figma","headed-input")) and cu.headed.size() == 0 and safety)
-    .then(answer(1,"figma","headed-input","session")).then(use(1,"figma",true)).then(endTurn(1))
+    .then(answer(1,"figma","headed-input","session")).then(use(1,"figma",true))
+    .expect(witnessHeadedActed and safety).then(endTurn(1))
     .then(use(2,"figma",true))
     .expect(cu.cards == Set((2,"figma","headed-input")) and cu.acts == 1 and safety)
   run deniedAsksAgainTest = init.then(use(1,"notes",false)).then(answer(1,"notes","app","deny"))
@@ -2025,98 +2230,6 @@ module computer_use_request_reopen_mutant {
 module computer_use_request_allow_mutant {
   import computer_use_request_model(BUG_NO_REOPEN=false,BUG_ALLOW_CLEARS=true).* from "./computer-use-request"
   run exposesAllowClearsTest = init.then(ask(1)).then(answer(1,"allow")).expect(not(safety))
-}
-
-/** Writes bind safe previews to identity; COMMIT confirmation can be unknown. */
-module data_writes {
-  type WriteState = { turn: bool, phase: str, dryRuns: int, approval: str,
-    claims: int, runs: int, affected: int, expected: int, value: int,
-    safe: bool, triggers: bool, ddl: bool, previewed: bool, identity: str, expectedIdentity: str,
-    external: int, writes: bool, local: bool, readApproved: bool, sent: bool }
-  var write: WriteState
-  action init = write' = { turn: true, phase: "new", dryRuns: 0, approval: "none",
-    claims: 0, runs: 0, affected: 0, expected: 0, value: 0,
-    safe: true, triggers: false, ddl: false, previewed: false, identity: "same", expectedIdentity: "same",
-    external: 0, writes: true, local: true, readApproved: false, sent: false }
-  val admitted = write.writes and (write.local or write.readApproved)
-  action inspect(safe: bool, triggers: bool): bool = all { write.phase == "new",
-    write' = { ...write, safe: safe, triggers: triggers } }
-  action schemaChange = all { write.phase == "new", write' = { ...write, ddl: true } }
-  action policy(local: bool, writes: bool, approved: bool): bool = all { write.phase == "new",
-    write' = { ...write, local: local, writes: writes, readApproved: approved } }
-  action rows(identity: str): bool = write' = { ...write, identity: identity }
-  action dryRun(n: int): bool = all { write.turn, write.phase == "new", admitted, write.safe, not(write.triggers), not(write.ddl),
-    write' = { ...write, phase: "previewed", previewed: true, dryRuns: 1, expected: n, expectedIdentity: write.identity, external: if (write.safe and not(write.triggers)) 0 else 1 } }
-  action notPreviewed = all { write.turn, write.phase == "new", admitted, write.safe, (write.triggers or write.ddl),
-    write' = { ...write, phase: "previewed", previewed: false } }
-  action request = all { write.turn, write.phase == "previewed",
-    write' = { ...write, phase: "pending", approval: "pending" } }
-  action waitExpired = write' = write
-  action allow = all { write.turn, write.phase == "pending",
-    write' = { ...write, phase: "approved", approval: "approved" } }
-  action deny = all { write.turn, write.phase == "pending",
-    write' = { ...write, phase: "denied", approval: "denied" } }
-  action claim = all { write.turn, write.phase == "approved", write.claims == 0, admitted,
-    write' = { ...write, phase: "started", claims: 1 } }
-  def matches(n: int): bool = not(write.previewed) or (n == write.expected and write.identity == write.expectedIdentity)
-  action execute(n: int): bool = all { write.turn, write.phase == "started", write.runs == 0,
-    write' = { ...write, phase: if (matches(n)) "completed" else "failed",
-      runs: 1, affected: n, value: if (matches(n)) n else 0 } }
-  action sendCommit = all { write.phase == "started", write.turn, write' = { ...write, sent: true } }
-  action confirm(n: int): bool = all { write.phase == "started", write.sent, matches(n),
-    write' = { ...write, phase: "completed", runs: 1, affected: n, value: n } }
-  action unknown(n: int): bool = all { write.phase == "started", write.sent,
-    write' = { ...write, phase: "unknown", runs: 1, affected: n, value: n } }
-  action endTurn = write' = { ...write, turn: false,
-    phase: if (write.phase == "pending") "expired" else write.phase,
-    approval: if (write.approval == "pending") "expired" else write.approval }
-  action restart = write' = { ...write, turn: false,
-    phase: if (write.phase == "started") "unknown" else if (write.phase == "pending") "expired" else write.phase,
-    approval: if (write.approval == "pending") "expired" else write.approval }
-  action retry = write' = write
-  action step = {
-    nondet n = Set(0,1,2).oneOf()
-    nondet b = Set(true,false).oneOf()
-    any { schemaChange,inspect(b,b),policy(b,b,b),rows(if (b) "same" else "different"),dryRun(n),notPreviewed,
-      request,waitExpired,allow,deny,claim,execute(n),sendCommit,confirm(n),unknown(n),endTurn,restart,retry }
-  }
-  val safety = all {
-    write.claims <= 1, write.runs <= write.claims,
-    write.claims > 0 implies write.approval == "approved",
-    Set("denied","expired").contains(write.approval) implies write.runs == 0,
-    write.approval != "none" implies (write.previewed or write.triggers or write.ddl),
-    write.dryRuns > 0 implies write.safe and not(write.triggers) and not(write.ddl) and write.external == 0,
-    write.value != 0 implies Set("completed","unknown").contains(write.phase),
-    write.phase == "completed" implies (not(write.previewed) or write.affected == write.expected),
-    not(write.turn) implies write.phase != "pending"
-  }
-  run rollbackPreviewTest = init.then(dryRun(2)).expect(write.value == 0 and safety)
-  run approvedOnceTest = init.then(dryRun(2)).then(request).then(allow).then(claim).then(execute(2))
-    .then(retry).expect(write.value == 2 and write.runs == 1 and safety)
-  run completedRetryAfterEndTest = init.then(dryRun(1)).then(request).then(allow).then(claim).then(execute(1))
-    .then(endTurn).then(restart).then(retry).expect(write.phase == "completed" and write.runs == 1 and write.value == 1 and safety)
-  run deniedNeverRunsTest = init.then(dryRun(2)).then(request).then(deny).then(retry)
-    .expect(write.value == 0 and write.claims == 0 and write.runs == 0 and safety)
-  run turnEndExpiresTest = init.then(dryRun(2)).then(request).then(endTurn).expect(write.approval == "expired" and safety)
-  run restartExpiresTest = init.then(dryRun(2)).then(request).then(restart).expect(write.approval == "expired" and safety)
-  run countDriftRollsBackTest = init.then(dryRun(1)).then(request).then(allow).then(claim).then(execute(2))
-    .expect(write.phase == "failed" and write.value == 0 and safety)
-  run identityDriftRollsBackTest = init.then(dryRun(2)).then(request).then(allow).then(rows("different")).then(claim).then(execute(2))
-    .expect(write.phase == "failed" and write.value == 0 and safety)
-  run triggerNotPreviewedTest = init.then(inspect(true,true)).then(notPreviewed).then(request).then(allow).then(claim).then(execute(2))
-    .expect(write.dryRuns == 0 and write.value == 2 and safety)
-  run ddlNotPreviewedTest = init.then(schemaChange).then(notPreviewed).then(request).then(allow).then(claim).then(execute(0))
-    .expect(write.dryRuns == 0 and write.phase == "completed" and safety)
-  run commitUnknownTest = init.then(dryRun(1)).then(request).then(allow).then(claim).then(sendCommit).then(unknown(1))
-    .then(retry).expect(write.phase == "unknown" and write.value == 1 and safety)
-  run endDuringCommitTest = init.then(dryRun(1)).then(request).then(allow).then(claim).then(sendCommit).then(endTurn).then(confirm(1))
-    .expect(write.phase == "completed" and write.value == 1 and safety)
-  run restartStartedTest = init.then(dryRun(1)).then(request).then(allow).then(claim).then(restart)
-    .expect(write.phase == "unknown" and safety)
-  run unsafePreviewRefusedTest = init.then(inspect(false,false)).then(retry).expect(write.dryRuns == 0 and write.external == 0 and safety)
-  run localWritesOffTest = init.then(policy(true,false,false)).then(retry).expect(not(admitted) and write.dryRuns == 0 and safety)
-  run remoteDefaultsOffTest = init.then(policy(false,false,true)).then(retry).expect(not(admitted) and safety)
-  run timeoutDoesNotRunTest = init.then(dryRun(1)).then(request).then(waitExpired).expect(write.phase == "pending" and write.runs == 0 and safety)
 }
 
 /** Schema Diff is a sidecar projection: target attribution never changes Session receipts. */

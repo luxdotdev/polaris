@@ -18,7 +18,7 @@ import type {
   DaemonDiagnosticsOptions,
   ProfileBreachResult,
 } from "./index.ts";
-import { observeProfileBudget } from "./measure.ts";
+import { observeProfileBudget, type BudgetObservation } from "./measure.ts";
 
 const ignoreDiagnosticsError = () => {};
 
@@ -40,6 +40,7 @@ export interface DaemonDiagnosticsLayerOptions extends Omit<
   readonly env: TelemetryEnv;
   readonly build: TelemetryBuildContext;
   readonly processTarget?: ProcessErrorTarget;
+  readonly budgetObservation?: BudgetObservation;
 }
 
 const makeLazyController = (
@@ -298,7 +299,9 @@ export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =
       );
 
       const observe = yield* consentActivity(
-        store === undefined ? Effect.void : observeProfileBudget(store, controller, options.budgets)
+        store === undefined
+          ? Effect.void
+          : observeProfileBudget(store, controller, options.budgets, options.budgetObservation)
       );
 
       const change = (next: ResolvedConsent) => {

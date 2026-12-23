@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { type CommandId, DomainEvent, ScheduleTarget, SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Latch } from "effect";
 import { fakeEngineParts } from "../engine/testing.ts";
 import type { HarnessDriver } from "../harness/HarnessDriver.ts";
+import { observeSends } from "./driver.testing.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import {
   cron,
@@ -22,9 +23,15 @@ export const NEXT = "2026-12-10T17:00:00.000Z";
 
 export const AGENT = SessionId.make("s-agent");
 
+const parts = (harness: Parameters<typeof fakeEngineParts>[0]) => {
+  const { driver, fakes } = fakeEngineParts(harness);
+
+  return { driver: observeSends(driver), fakes };
+};
+
 export const fixture = (harness: Parameters<typeof fakeEngineParts>[0] = "claude") => ({
+  ...parts(harness),
   filename: stateFile(),
-  ...fakeEngineParts(harness),
   clock: testClock(),
 });
 
@@ -61,6 +68,7 @@ export const crashAfter = (
 ) => {
   const filename = stateFile();
   let saved = false;
+  const copied = Latch.makeUnsafe(false);
 
   const wrapStore = (store: EventStore["Service"]): EventStore["Service"] => ({
     ...store,
@@ -80,6 +88,7 @@ export const crashAfter = (
             using db = new Database(f.filename, { readonly: true });
             db.query("VACUUM INTO ?").run(filename);
             saved = true;
+            copied.openUnsafe();
           })
         )
       ),
@@ -87,10 +96,15 @@ export const crashAfter = (
 
   return {
     wrapStore,
+    copied: copied.await,
     restart: () => {
       if (!saved) throw new Error("the crash boundary was not reached");
 
-      return { ...f, filename, ...fakeEngineParts(f.driver.driver.kind) };
+      return {
+        ...f,
+        filename,
+        ...parts(f.driver.driver.kind),
+      };
     },
   };
 };

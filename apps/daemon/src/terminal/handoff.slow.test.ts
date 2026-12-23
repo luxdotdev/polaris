@@ -120,13 +120,8 @@ const call = <A>(request: FixtureRequest, reply: Schema.ConstraintDecoder<A>): P
     socket.once("close", () => reject(new Error(`${request.op}: closed before answering`)));
   });
 
-const waitFor = async (condition: () => boolean | Promise<boolean>, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(30);
-  }
+const waitFor = async (condition: () => boolean | Promise<boolean>) => {
+  while (!(await condition())) await Bun.sleep(30);
 };
 
 const readUntil = async (id: string, needle: string | RegExp, from = 0) => {
@@ -224,8 +219,15 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
 
       checkpoint("post-upgrade input replayed");
       await call({ op: "resize", id, cols: 100, rows: 40 }, Ok);
-      await Bun.sleep(200); // the adopted PTY resizes through stty
-      await call({ op: "input", id, text: "stty size\n" }, Ok);
+      // The adopted PTY resizes through stty, so the shell waits for the new size to land.
+      await call(
+        {
+          op: "input",
+          id,
+          text: "until stty size | grep -q '^40 1'; do sleep 0.05; done; stty size\n",
+        },
+        Ok
+      );
       await readUntil(id, "40 100");
 
       checkpoint("resize verified");
@@ -238,7 +240,7 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
       const list = await call({ op: "list" }, Listed);
       expect(list.find((t) => t.id === id)).toMatchObject({ exit: { code: 3 }, endedBy: "exit" });
     },
-    30_000
+    60_000
   );
 
   posixTest("the fixture Daemon serves a Unix socket path and a POSIX shell (ENG-318)")(
@@ -260,6 +262,6 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
         endedBy: "daemon-restart",
       });
     },
-    30_000
+    60_000
   );
 });

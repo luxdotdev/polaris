@@ -73,11 +73,25 @@ export type WatchStep = (
   next: (feed: FeedState<Followed, string>) => FeedState<Followed, string>
 ) => void;
 
-export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchStep) => {
+/** Runs `run` after `ms`; returns its cancel. */
+export type Schedule = (run: () => void, ms: number) => () => void;
+
+const onTimer: Schedule = (run, ms) => {
+  const timer = setTimeout(run, ms);
+
+  return () => clearTimeout(timer);
+};
+
+export const follow = (
+  client: DaemonClient,
+  ask: Ask<FeedInput>,
+  step: WatchStep,
+  later: Schedule = onTimer
+) => {
   const id = ConstellationId.make(ask.input.constellationId);
   let state = initialFeed;
   let open = true;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelTimer: (() => void) | null = null;
   let retryMs = RETRY_MS;
 
   const set = (next: (feed: FeedState<Followed, string>) => FeedState<Followed, string>) => {
@@ -100,8 +114,8 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
   };
 
   const schedule = (delay: number) => {
-    timer = setTimeout(() => {
-      timer = null;
+    cancelTimer = later(() => {
+      cancelTimer = null;
       void refresh();
     }, delay);
   };
@@ -140,7 +154,7 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
     Effect.sync(() => {
       dispatch({ kind: "item", item });
 
-      if (state.dirty && state.read === null && timer === null) {
+      if (state.dirty && state.read === null && cancelTimer === null) {
         schedule(REFRESH_MS);
       }
     });
@@ -155,7 +169,7 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
           );
           open = false;
 
-          if (timer !== null) clearTimeout(timer);
+          cancelTimer?.();
         })
       ),
       // A lost connection ends the stream; the next one resubscribes.
@@ -166,7 +180,7 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
   return () => {
     open = false;
 
-    if (timer !== null) clearTimeout(timer);
+    cancelTimer?.();
     void Effect.runPromise(Fiber.interrupt(fiber));
   };
 };

@@ -74,11 +74,15 @@ const firstList = (h: ReturnType<typeof harness>) =>
     yield* signIn(h, "mona");
     yield* gh.watch(WORKSPACES);
 
-    return yield* until(
+    const list = yield* until(
       gh.pulls,
       (v) =>
         v.repos.length === 3 && v.repos.every((r) => r.state !== "checking") && v.updatedAt !== null
     );
+
+    yield* h.quiet;
+
+    return list;
   });
 
 describe("the pull request list", () => {
@@ -127,6 +131,7 @@ describe("the pull request list", () => {
         yield* until(gh.pulls, (v) => (v.updatedAt ?? 0) > (first.updatedAt ?? 0));
         expect(searches(h)).toBe(before);
         expect(h.fake.requests.filter((r) => r.kind === "rest" && r.status === 304).length).toBe(2);
+        yield* h.quiet;
 
         h.fake.requestReview("acme/widgets", 44, "mona");
         yield* h.advance(60_000);
@@ -221,13 +226,15 @@ describe("the pull request list", () => {
         yield* firstList(h);
         yield* gh.setFocused(false);
 
-        const count = h.fake.requests.length;
-
+        // The minute already being waited for isn't cut short; the waits after it are longer.
         yield* h.advance(60_000);
-        yield* Effect.yieldNow;
-        expect(h.fake.requests.length).toBe(count);
-        yield* h.advance(240_000);
-        yield* until(gh.pulls, (v) => v.polling === "background");
+        const first = yield* until(gh.pulls, (v) => v.polling === "background");
+
+        expect(yield* h.asleep((ms) => ms !== 60_000)).toBe(300_000);
+        yield* h.advance(300_000);
+        const second = yield* until(gh.pulls, (v) => v.updatedAt !== first.updatedAt);
+
+        expect((second.updatedAt ?? 0) - (first.updatedAt ?? 0)).toBe(300_000);
       })
     );
   });

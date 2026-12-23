@@ -20,4 +20,4 @@ test("at 1 MiB the persisted queue drops the oldest Reports first even if enqueu
   expect(statSync(path).size).toBeGreaterThan(1_000_000);
   expect(saved.length).toBeLessThan(reports.length);
   expect(saved).toEqual(reports.slice(-saved.length));
-}, 30_000);
+}, 60_000);

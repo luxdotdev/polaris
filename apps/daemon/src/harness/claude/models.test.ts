@@ -84,30 +84,33 @@ describe("Claude Models", () => {
         .pipe(Scope.provide(scope))
     );
 
-    expect(fake.options).toMatchObject({ model: "opus", effort: "high" });
+    try {
+      expect(fake.options).toMatchObject({ model: "opus", effort: "high" });
 
-    const send = (n: number, model: string | null, effort: string | null) =>
-      Effect.runPromiseExit(
-        session.sendTurn({
-          turnId: TurnId.make(`t${n}`),
-          prompt: "hi",
-          attachments: [],
-          model,
-          effort,
-        })
-      );
+      const send = (n: number, model: string | null, effort: string | null) =>
+        Effect.runPromiseExit(
+          session.sendTurn({
+            turnId: TurnId.make(`t${n}`),
+            prompt: "hi",
+            attachments: [],
+            model,
+            effort,
+          })
+        );
 
-    expect(Exit.isSuccess(await send(1, "opus", "high"))).toBe(true);
-    expect([fake.models, fake.flagSettings]).toEqual([[], []]);
-    // Claude answers the first Turn, so the session takes the next one.
-    fake.emit(result([(await fake.nextInput(0)).uuid!]));
-    await Bun.sleep(5);
+      expect(Exit.isSuccess(await send(1, "opus", "high"))).toBe(true);
+      expect([fake.models, fake.flagSettings]).toEqual([[], []]);
+      // Claude answers the first Turn, so the session takes the next one.
+      fake.emit(result([(await fake.nextInput(0)).uuid!]));
+      await fake.waitProcessed();
 
-    expect(Exit.isSuccess(await send(2, "sonnet", null))).toBe(true);
-    expect(fake.models).toEqual(["sonnet"]);
-    // Null goes back to the Model's default effort.
-    expect(fake.flagSettings).toEqual([{ effortLevel: null }]);
-    await Effect.runPromise(Scope.close(scope, Exit.void));
+      expect(Exit.isSuccess(await send(2, "sonnet", null))).toBe(true);
+      expect(fake.models).toEqual(["sonnet"]);
+      // Null goes back to the Model's default effort.
+      expect(fake.flagSettings).toEqual([{ effortLevel: null }]);
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
   });
 
   test("an effort Claude Code doesn't have fails the Turn before anything is sent", async () => {

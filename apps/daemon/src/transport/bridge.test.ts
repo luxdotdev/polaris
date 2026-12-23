@@ -25,13 +25,28 @@ const ECHO = join(import.meta.dir, "fixtures", "echo-daemon.ts");
 
 const homes: Array<string> = [];
 
-afterEach(async () => {
-  for (const home of homes.splice(0)) {
-    const pidFile = join(home, "echo.pid");
+const echoChildren: Array<Pick<Bun.Subprocess, "kill" | "exited">> = [];
 
-    if (existsSync(pidFile)) {
+const readFixturePid = (path: string): number | null => {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf8");
+  const pid = Number(text);
+
+  return /^[1-9]\d*\n$/.test(text) && Number.isSafeInteger(pid) ? pid : null;
+};
+
+afterEach(async () => {
+  for (const child of echoChildren.splice(0)) {
+    child.kill();
+    await child.exited;
+  }
+
+  for (const home of homes.splice(0)) {
+    const pid = readFixturePid(join(home, "echo.pid"));
+
+    if (pid !== null) {
       try {
-        process.kill(Number(readFileSync(pidFile, "utf8").trim()));
+        process.kill(pid);
       } catch {}
     }
 
@@ -86,12 +101,30 @@ const bridge = async (home: string, input: string, waitMs: number, systemdUnit?:
   return { code, stdout, stderr };
 };
 
+test("only a complete positive fixture PID can be used for teardown", () => {
+  const file = join(makeHome(null), "fixture.pid");
+  expect(readFixturePid(file)).toBeNull();
+
+  for (const partial of ["", "0\n", "-1\n", "123", "1 23\n", "9007199254740992\n"]) {
+    writeFileSync(file, partial);
+    expect(readFixturePid(file)).toBeNull();
+  }
+
+  writeFileSync(file, "123\n");
+  expect(readFixturePid(file)).toBe(123);
+});
+
 describe("polaris bridge without a Daemon", () => {
   supervisorTest("starts the fallback supervisor, waits for the socket and connects", async () => {
-    const home = makeHome(
-      (dir) =>
-        `POLARIS_HOME=${q(dir)} nohup ${q(process.execPath)} ${q(ECHO)} >/dev/null 2>&1 &\necho $! > ${q(join(dir, "echo.pid"))}`
-    );
+    const home = makeHome((dir) => {
+      const pidFile = q(join(dir, "echo.pid"));
+      const tempFile = q(join(dir, "echo.pid.tmp"));
+
+      return [
+        `POLARIS_HOME=${q(dir)} nohup ${q(process.execPath)} ${q(ECHO)} >/dev/null 2>&1 &`,
+        `printf '%s\\n' "$!" > ${tempFile} && mv ${tempFile} ${pidFile}`,
+      ].join("\n");
+    });
 
     const result = await bridge(home, "hello\n", 5000);
     expect(result.stderr).toBe("");
@@ -130,7 +163,7 @@ describe("polaris bridge without a Daemon", () => {
         stdio: ["ignore", "ignore", "ignore"],
       });
 
-      writeFileSync(join(home, "echo.pid"), String(daemon.pid));
+      echoChildren.push(daemon);
     }, 300);
 
     const result = await bridge(home, "hello\n", 5000, unit).finally(() => clearTimeout(late));

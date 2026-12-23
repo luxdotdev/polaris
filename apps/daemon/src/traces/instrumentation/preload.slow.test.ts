@@ -6,7 +6,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Schema } from "effect";
 import { bundledRegisterPath } from "./assets.ts";
 import { prepareAutoInstrumentation } from "./index.ts";
-import { until } from "../testing.ts";
 
 // Real Node children with the real bundled preload; the "Polaris" and "vendor" ends are counters.
 const daemonPackage = join(import.meta.dir, "../../../package.json");
@@ -23,6 +22,7 @@ type Counter = {
   spans: Array<typeof ExportedSpan.Type>;
   logs: string[];
   names: string[];
+  spansAfter: (index: number) => Promise<void>;
   stop: () => Promise<void>;
   url: string;
 };
@@ -31,6 +31,7 @@ const counter = (): Counter => {
   const names: string[] = [];
   const logs: string[] = [];
   const spans: Array<typeof ExportedSpan.Type> = [];
+  let changed = Promise.withResolvers<void>();
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -57,6 +58,9 @@ const counter = (): Counter => {
               names.push(span.name);
               spans.push(span);
             }
+
+        changed.resolve();
+        changed = Promise.withResolvers<void>();
       }
 
       if (new URL(request.url).pathname.endsWith("/v1/logs")) {
@@ -93,6 +97,9 @@ const counter = (): Counter => {
     spans,
     logs,
     names,
+    spansAfter: async (index) => {
+      while (spans.length <= index) await changed.promise;
+    },
     stop: () => server.stop(true),
     url: `http://127.0.0.1:${server.port}`,
   };
@@ -122,8 +129,9 @@ const node = async (args: string[], cwd: string, env: Record<string, string | un
   const child = Bun.spawn(["node", ...args], {
     cwd,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
+    timeout: 15_000,
   });
 
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
@@ -191,7 +199,7 @@ for (const scenario of missed)
     await writeFile(join(cwd, "sdk.cjs"), appSdk(vendor.url));
     await writeFile(
       join(cwd, "app.cjs"),
-      `${scenario.viaNodeOptions ? "" : 'require("./sdk.cjs");\n'}globalThis.appSpan();\n`
+      `${scenario.viaNodeOptions ? "" : 'require("./sdk.cjs");\n'}globalThis.appSpan().catch((error) => { console.error(error); process.exitCode = 1; });\n`
     );
 
     const userOptions = scenario.viaNodeOptions
@@ -213,9 +221,6 @@ for (const scenario of missed)
 
     const before = vendor.names.length;
     const run = await node(["app.cjs"], cwd, { ...source, ...result.environment });
-    // The app has exited: an export sent twice is already in the socket and arrives within a tick.
-    await until(() => vendor.names.length > before);
-    await Bun.sleep(50);
 
     expect({ code: run.code, vendor: vendor.names.slice(before) }).toEqual({
       code: 0,
@@ -278,9 +283,6 @@ test("finding P3-3: an inherited preload from another Daemon build exports each 
 
   const before = polaris.names.length;
   const run = await node(["fetch.mjs"], checkout, { ...source, ...result.environment });
-  // The app has exited: an export sent twice is already in the socket and arrives within a tick.
-  await until(() => polaris.names.length > before);
-  await Bun.sleep(50);
 
   expect({
     code: run.code,
@@ -439,7 +441,6 @@ test("a configured batch delay exports while the Node application stays running"
     join(checkout, "app.mjs"),
     `
     await (await fetch(${JSON.stringify(vendor.url)})).text();
-    console.log('ready');
     setInterval(() => {}, 10000);`
   );
   const before = polaris.names.length;
@@ -447,21 +448,23 @@ test("a configured batch delay exports while the Node application stays running"
   const child = Bun.spawn(["node", "app.mjs"], {
     cwd: checkout,
     env: { PATH: process.env.PATH, ...result.environment, OTEL_BSP_SCHEDULE_DELAY: "25" },
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
+    timeout: 15_000,
   });
 
-  const reader = child.stdout.getReader();
+  const stderr = new Response(child.stderr).text();
 
   try {
-    const ready = await reader.read();
-    expect(new TextDecoder().decode(ready.value)).toContain("ready");
-
-    for (let attempt = 0; attempt < 100 && polaris.names.length === before; attempt++)
-      await Bun.sleep(20);
+    await Promise.race([
+      polaris.spansAfter(before),
+      child.exited.then(async (code) => {
+        throw new Error(`Node exited (${code}) before exporting a Span: ${await stderr}`);
+      }),
+    ]);
+    expect(child.exitCode).toBeNull();
     expect(polaris.names.slice(before)).toHaveLength(1);
   } finally {
-    reader.releaseLock();
     child.kill();
     await child.exited;
   }

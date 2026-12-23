@@ -10,7 +10,7 @@ import {
   Timestamp,
   WorkspaceId,
 } from "@polaris/protocol";
-import { DEATH_STAR_ODDS, pickCelestial } from "./celestial.ts";
+import { pickCelestial } from "./celestial.ts";
 import { emptyModel, project, type ReadModel } from "./model.ts";
 
 const AT = Timestamp.make("2026-10-28T00:00:00.000Z");
@@ -96,22 +96,30 @@ describe("pickCelestial", () => {
 
 describe("the Death Star", () => {
   const [deathStar] = CELESTIAL_RARE;
-  const ids = Array.from({ length: 20_000 }, (_, i) => `session-${i}`);
-  const lucky = ids.filter((id) => pickCelestial([], session(id)) === deathStar);
-
   test("about one new session in a hundred gets it in place of a planet", () => {
-    const expected = ids.length / DEATH_STAR_ODDS;
+    const size = 20_000;
+    let lucky = 0;
 
-    expect(lucky.length).toBeGreaterThan(expected * 0.7);
-    expect(lucky.length).toBeLessThan(expected * 1.3);
+    for (let i = 0; i < size; i++) {
+      if (
+        pickCelestial([], {
+          id: SessionId.make(`session-${i}`),
+          workspaceId: WorkspaceId.make("w"),
+        }) === deathStar
+      )
+        lucky++;
+    }
+
+    expect(lucky / size).toBeGreaterThan(0.007);
+    expect(lucky / size).toBeLessThan(0.013);
   });
 
   test("a lucky session gets a planet while another active one in its Workspace shows it", () => {
-    const [id = "none"] = lucky;
+    const lucky = session("session-258");
     const shown = [{ session: session("other", { celestial: deathStar }) }];
 
-    const picked = pickCelestial(shown, session(id));
-
+    expect(pickCelestial([], lucky)).toBe(deathStar);
+    const picked = pickCelestial(shown, lucky);
     expect(CELESTIAL_PLANETS.some((planet) => planet === picked)).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { ClientSettlement } from "./clientSettlement.ts";
-import { fixture } from "./fixtures.testing.ts";
+import { providerReady, runtimeTest, settlementFixture as fixture } from "./cleanup.testing.ts";
 
 function held() {
   let release = () => {};
@@ -17,22 +18,20 @@ test("Client drain waits its late owned teardown and never another Client", asyn
   const before = held();
   const own = held();
   const other = held();
-  let settled = false;
-
   owner.track("other", other.promise);
 
-  const waiting = owner.wait("one", [before.promise]).then(() => {
-    settled = true;
-  });
-
-  owner.track("one", own.promise);
-  before.release();
-  await Promise.resolve();
-  expect(settled).toBe(false);
-  own.release();
-  await waiting;
-  expect(settled).toBe(true);
-  other.release();
+  try {
+    const waiting = owner.wait("one", [before.promise], 10);
+    owner.track("one", own.promise);
+    before.release();
+    await assert.rejects(waiting, { reason: "timeout" });
+    own.release();
+    await owner.wait("one", []);
+  } finally {
+    before.release();
+    own.release();
+    other.release();
+  }
 });
 
 test("owned stop rejection and elapsed deadline are never successful settlement", async () => {
@@ -49,77 +48,78 @@ test("owned stop rejection and elapsed deadline are never successful settlement"
 
   owner.track("pending", pending.promise);
 
-  const timeout = await owner.wait("pending", [], 10).then(
-    () => false,
-    () => true
-  );
+  try {
+    await assert.rejects(owner.wait("pending", [], 10), { reason: "timeout" });
+  } finally {
+    pending.release();
+  }
 
-  expect(timeout).toBe(true);
-  pending.release();
   await owner.wait("pending", []);
 });
 
-test("scoped disconnect retires immediately but waits owned process stop, keeping other context", async () => {
-  const stopped = held();
+runtimeTest(
+  "scoped disconnect retires immediately but waits owned process stop, keeping other context",
+  async () => {
+    const stopped = held();
+    const childStopped = Promise.withResolvers<"child-stopped">();
 
-  const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
-    ...port,
-    stop: (graceful) => port.stop(graceful).then(() => stopped.promise),
-  }));
+    const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+      ...port,
+      stop: async (graceful) => {
+        await port.stop(graceful);
+        childStopped.resolve("child-stopped");
+        await stopped.promise;
+      },
+    }));
 
-  try {
-    const first = await f.acquire();
-    const other = await f.acquire("other");
+    try {
+      const first = await f.acquire();
+      const other = await f.acquire("other");
 
-    await f.open("one", first.context);
-    await f.ready("one", first.context);
+      await f.open("one", first.context);
+      await providerReady(f, "one", first.context);
 
-    let settled = false;
+      const waiting = f.broker.disconnectAndWait("one");
 
-    const waiting = f.broker.disconnectAndWait("one").then(() => {
-      settled = true;
-    });
-
-    expect(() => f.broker.snapshot("one", first.context)).toThrow();
-    expect(f.broker.snapshot("other", other.context).context).toEqual(other.context);
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    stopped.release();
-    await waiting;
-    expect(settled).toBe(true);
-    expect(f.broker.stats().contexts).toBe(1);
-    expect(f.broker.stats().processSlots).toBe(0);
-  } finally {
-    stopped.release();
-    await f.dispose();
+      expect(() => f.broker.snapshot("one", first.context)).toThrow();
+      expect(f.broker.snapshot("other", other.context).context).toEqual(other.context);
+      expect(await Promise.race([waiting, childStopped.promise])).toBe("child-stopped");
+      expect(f.broker.stats().processSlots).toBe(1);
+      stopped.release();
+      await waiting;
+      expect(f.broker.stats().contexts).toBe(1);
+      expect(f.broker.stats().processSlots).toBe(0);
+    } finally {
+      stopped.release();
+      await f.dispose();
+    }
   }
-});
+);
 
-test("scoped disconnect awaits canceled discovery without allowing a late context", async () => {
-  const discovery = held();
-  const f = await fixture("ordinary", 10, undefined, discovery.promise);
+runtimeTest(
+  "scoped disconnect awaits canceled discovery without allowing a late context",
+  async () => {
+    const discovery = held();
+    const f = await fixture("ordinary", 10, undefined, discovery.promise);
 
-  try {
-    const acquisition = f.acquire().then(
-      () => false,
-      () => true
-    );
+    try {
+      const acquisition = f.acquire().then(
+        () => false,
+        () => true
+      );
 
-    let settled = false;
-
-    const waiting = f.broker.disconnectAndWait("one").then(() => {
-      settled = true;
-    });
-
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    discovery.release();
-    expect(await acquisition).toBe(true);
-    await waiting;
-    expect(f.broker.stats().contexts).toBe(0);
-    expect(f.broker.stats().acquiring).toBe(0);
-  } finally {
-    discovery.release();
-    await f.dispose();
+      expect(f.broker.stats().acquiring).toBe(1);
+      const waiting = f.broker.disconnectAndWait("one");
+      const unrelated = f.broker.disconnectAndWait("unrelated").then(() => "unrelated");
+      expect(await Promise.race([waiting, unrelated])).toBe("unrelated");
+      discovery.release();
+      await waiting;
+      expect(await acquisition).toBe(true);
+      expect(f.broker.stats().contexts).toBe(0);
+      expect(f.broker.stats().acquiring).toBe(0);
+    } finally {
+      discovery.release();
+      await f.dispose();
+    }
   }
-});
+);

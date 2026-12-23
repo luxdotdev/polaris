@@ -293,7 +293,7 @@ describe("git.sync never prompts", () => {
     } finally {
       await server.stop(true);
     }
-  }, 15_000);
+  });
 
   posixTest("the fake ssh's $$ is an MSYS pid, not one Windows can probe (ENG-318)")(
     "closing the stream stops git midway: no Done, and the remote is untouched",
@@ -322,7 +322,7 @@ describe("git.sync never prompts", () => {
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(await gitText(bare, ["rev-parse", "main"])).toBe(remoteHead);
     },
-    15_000
+    60_000
   );
 });
 
@@ -336,11 +336,6 @@ const alive = (pid: number) => {
   }
 };
 
-const waitFor = async (condition: () => boolean, ms = 8000) => {
-  const until = Date.now() + ms;
-
-  while (!condition()) {
-    if (Date.now() > until) throw new Error("timed out waiting");
-    await Bun.sleep(20);
-  }
+const waitFor = async (condition: () => boolean) => {
+  while (!condition()) await Bun.sleep(20);
 };

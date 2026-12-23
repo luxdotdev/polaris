@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,26 +16,31 @@ const posix = process.platform === "win32" ? test.skip : test;
 /** Runs the probe in a local `sh` whose `uname`, `id`, `launchctl` and `systemctl` are stand-ins. */
 const probeWith = (tools: Record<string, string>, supervisor = false) => {
   const root = mkdtempSync(join(tmpdir(), "restart-probe-"));
-  const bin = join(root, "bin");
-  mkdirSync(bin);
 
-  for (const [name, body] of Object.entries({ id: "echo 501", ...tools })) {
-    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(bin, name), 0o755);
+  try {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+
+    for (const [name, body] of Object.entries({ id: "echo 501", ...tools })) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+
+    if (supervisor) {
+      mkdirSync(join(root, ".polaris", "bin"), { recursive: true });
+      writeFileSync(join(root, ".polaris", "bin", "polaris-supervise"), "#!/bin/sh\n");
+      chmodSync(join(root, ".polaris", "bin", "polaris-supervise"), 0o755);
+    }
+
+    const ran = spawnSync("/bin/sh", ["-c", SERVICE_PROBE], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
+      encoding: "utf8",
+    });
+
+    return parseServiceProbe(ran.stdout);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
-
-  if (supervisor) {
-    mkdirSync(join(root, ".polaris", "bin"), { recursive: true });
-    writeFileSync(join(root, ".polaris", "bin", "polaris-supervise"), "#!/bin/sh\n");
-    chmodSync(join(root, ".polaris", "bin", "polaris-supervise"), 0o755);
-  }
-
-  const ran = spawnSync("/bin/sh", ["-c", SERVICE_PROBE], {
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
-    encoding: "utf8",
-  });
-
-  return parseServiceProbe(ran.stdout);
 };
 
 describe("the service probe", () => {
@@ -93,30 +98,37 @@ describe("restartCommandFor", () => {
 
   posix("the supervisor's restart kills the recorded Daemon and starts the supervisor", () => {
     const root = mkdtempSync(join(tmpdir(), "restart-supervisor-"));
-    mkdirSync(join(root, ".polaris", "bin"), { recursive: true });
+    let pid = "";
 
-    const sleeper = spawnSync("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], {
-      encoding: "utf8",
-    });
+    try {
+      mkdirSync(join(root, ".polaris", "bin"), { recursive: true });
 
-    const pid = sleeper.stdout.trim();
-    writeFileSync(join(root, ".polaris", "daemon.pid"), pid);
-    const started = join(root, "started");
-    writeFileSync(
-      join(root, ".polaris", "bin", "polaris-supervise"),
-      `#!/bin/sh\ntouch ${started}\n`
-    );
-    chmodSync(join(root, ".polaris", "bin", "polaris-supervise"), 0o755);
+      const sleeper = spawnSync("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], {
+        encoding: "utf8",
+      });
 
-    const ran = spawnSync(
-      "/bin/sh",
-      ["-c", restartCommandFor(DaemonService.Supervisor()).display],
-      { env: { PATH: "/usr/bin:/bin", HOME: root }, encoding: "utf8" }
-    );
+      pid = sleeper.stdout.trim();
+      writeFileSync(join(root, ".polaris", "daemon.pid"), pid);
+      const started = join(root, "started");
+      writeFileSync(
+        join(root, ".polaris", "bin", "polaris-supervise"),
+        `#!/bin/sh\ntouch '${started}'\n`
+      );
+      chmodSync(join(root, ".polaris", "bin", "polaris-supervise"), 0o755);
 
-    expect(ran.status).toBe(0);
-    expect(spawnSync("kill", ["-0", pid]).status).not.toBe(0);
-    expect(spawnSync("test", ["-e", started]).status).toBe(0);
+      const ran = spawnSync(
+        "/bin/sh",
+        ["-c", restartCommandFor(DaemonService.Supervisor()).display],
+        { env: { PATH: "/usr/bin:/bin", HOME: root }, encoding: "utf8" }
+      );
+
+      expect(ran.status).toBe(0);
+      expect(spawnSync("kill", ["-0", pid]).status).not.toBe(0);
+      expect(spawnSync("test", ["-e", started]).status).toBe(0);
+    } finally {
+      if (pid !== "") spawnSync("kill", ["-9", pid]);
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

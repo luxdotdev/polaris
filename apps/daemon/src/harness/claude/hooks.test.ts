@@ -1,5 +1,5 @@
 import { tempDir } from "../../platform/tempDir.testing.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +8,8 @@ import { Effect, Exit, Option, Schema, Scope, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init } from "./fakeClaude.ts";
-import { ClaudeHookReceiver, FOLLOWED_HOOK_EVENTS, HookTranslator, hookSettings } from "./hooks.ts";
+import { ClaudeHookReceiver } from "./hookReceiver.ts";
+import { FOLLOWED_HOOK_EVENTS, HookTranslator, hookSettings, makeHookReceiver } from "./hooks.ts";
 import { decodeHookBody, HookBody } from "./payloads.ts";
 
 const base = { session_id: "cs-1", transcript_path: "/t.jsonl", cwd: "/work/repo" };
@@ -238,13 +239,16 @@ describe("HookTranslator", () => {
 
 describe("ClaudeHookReceiver", () => {
   const withReceiver = async (
-    body: (receiver: ClaudeHookReceiver["Service"], settingsDir: string) => Promise<void>
+    body: (
+      receiver: Effect.Success<ReturnType<typeof makeHookReceiver>>,
+      settingsDir: string
+    ) => Promise<void>
   ) => {
     const settingsDir = join(tempDir("polaris-hooks-"), "hooks");
     const scope = Effect.runSync(Scope.make());
 
     const receiver = await Effect.runPromise(
-      ClaudeHookReceiver.make({ settingsDir }).pipe(Scope.provide(scope))
+      makeHookReceiver({ settingsDir }).pipe(Scope.provide(scope))
     );
 
     try {
@@ -316,6 +320,66 @@ describe("ClaudeHookReceiver", () => {
     });
   });
 
+  test("concurrent first handoffs share a receiver, and its scope removes both files", async () => {
+    const settingsDir = join(tempDir("polaris-hook-layer-"), "hooks");
+
+    const files = await Effect.runPromise(
+      Effect.gen(function* () {
+        const receiver = yield* ClaudeHookReceiver;
+        const sessions = [SessionId.make("one"), SessionId.make("two")];
+
+        const prepared = yield* Effect.forEach(
+          sessions,
+          (sessionId) => receiver.prepare({ sessionId, cursor: null }),
+          { concurrency: "unbounded" }
+        );
+
+        const files = prepared.map(({ settingsPath }) => settingsPath);
+
+        const settings = yield* Effect.promise(() =>
+          Promise.all(files.map((file) => readFile(file, "utf8")))
+        );
+
+        const urls = settings.map((text) => {
+          const parsed = Schema.decodeUnknownSync(SettingsFile)(text);
+
+          return new URL(parsed.hooks.Stop[0].hooks[0].url);
+        });
+
+        expect(urls.map((url) => url.pathname)).toEqual(["/hooks/one", "/hooks/two"]);
+        expect(new Set(urls.map((url) => url.origin)).size).toBe(1);
+
+        return files;
+      }).pipe(Effect.provide(ClaudeHookReceiver.layerAt(settingsDir)))
+    );
+
+    expect(files.filter(existsSync)).toEqual([]);
+  });
+
+  test("a listener that could not open once is opened by the next hand-off", async () => {
+    const settingsDir = join(tempDir("polaris-hook-retry-"), "hooks");
+
+    const serve = spyOn(Bun, "serve").mockImplementationOnce(() => {
+      throw new Error("EMFILE: too many open files");
+    });
+
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const receiver = yield* ClaudeHookReceiver;
+          const prepare = receiver.prepare({ sessionId: SessionId.make("one"), cursor: null });
+          const refused = yield* Effect.flip(prepare);
+
+          expect(refused.message).toBe("Could not start the terminal hooks");
+          expect(String(refused.cause)).toContain("EMFILE");
+          expect(existsSync((yield* prepare).settingsPath)).toBe(true);
+        }).pipe(Effect.provide(ClaudeHookReceiver.layerAt(settingsDir)))
+      );
+    } finally {
+      serve.mockRestore();
+    }
+  });
+
   test("the driver's terminal command carries the settings file", async () => {
     await withReceiver(async (receiver) => {
       const fake = new FakeClaude();
@@ -328,32 +392,29 @@ describe("ClaudeHookReceiver", () => {
 
       const scope = Effect.runSync(Scope.make());
 
-      const session = await Effect.runPromise(
-        driver
-          .open({
-            sessionId: SessionId.make("session-2"),
-            cwd: "/work/repo",
-            permissionMode: "supervised",
-            model: null,
-            effort: null,
-            resumeCursor: null,
-          })
-          .pipe(Scope.provide(scope))
-      );
+      try {
+        const session = await Effect.runPromise(
+          driver
+            .open({
+              sessionId: SessionId.make("session-2"),
+              cwd: "/work/repo",
+              permissionMode: "supervised",
+              model: null,
+              effort: null,
+              resumeCursor: null,
+            })
+            .pipe(Scope.provide(scope))
+        );
 
-      fake.emit(init("cs-2"));
-      let argv: ReadonlyArray<string> = [];
+        fake.emit(init("cs-2"));
+        await fake.waitProcessed();
+        const argv = await Effect.runPromise(session.terminalCommand);
 
-      for (let i = 0; i < 100 && argv.length === 0; i++) {
-        await Bun.sleep(2);
-        const exit = await Effect.runPromiseExit(session.terminalCommand);
-
-        if (Exit.isSuccess(exit)) argv = exit.value;
+        expect(argv.slice(0, 4)).toEqual(["claude", "--resume", "cs-2", "--settings"]);
+        expect(argv[4]).toEndWith(join("hooks", "session-2.json"));
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
       }
-
-      expect(argv.slice(0, 4)).toEqual(["claude", "--resume", "cs-2", "--settings"]);
-      expect(argv[4]).toEndWith(join("hooks", "session-2.json"));
-      await Effect.runPromise(Scope.close(scope, Exit.void));
     });
   });
 });

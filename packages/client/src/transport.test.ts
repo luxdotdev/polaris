@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type SpawnOptions as NodeSpawnOptions, spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
+import {
+  ChildProcess,
+  type SpawnOptions as NodeSpawnOptions,
+  type spawn,
+} from "node:child_process";
 import { Effect, Stream } from "effect";
 import { connectorFor, HostTarget } from "./HostConnection.ts";
 import { nodeChildProcess } from "./process/index.ts";
@@ -102,20 +107,44 @@ describe("spawnTransport", () => {
   test("hides the child's console window on Windows", async () => {
     const seen: Array<NodeSpawnOptions> = [];
 
-    // SAFETY: records the options and delegates; the overload set is wider than this call.
+    // SAFETY: records the options and returns an in-memory ChildProcess without spawning.
     const recording = ((
-      command: string,
-      args: ReadonlyArray<string>,
+      _command: string,
+      _args: ReadonlyArray<string>,
       options: NodeSpawnOptions
-    ) => {
+    ): ChildProcess => {
       seen.push(options);
+      const child = new ChildProcess();
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
 
-      return spawn(command, args, options);
+      const close = () => {
+        stdout.end();
+        stderr.end();
+        child.emit("exit", 0, null);
+      };
+
+      stdin.on("finish", close);
+
+      return Object.defineProperties(child, {
+        stdin: { value: stdin },
+        stdout: { value: stdout },
+        stderr: { value: stderr },
+        pid: { value: 12345 },
+        kill: {
+          value: () => {
+            close();
+
+            return true;
+          },
+        },
+      });
     }) as typeof spawn;
 
     await Effect.runPromise(
       Effect.scoped(
-        spawnTransport(["true"], { processes: nodeChildProcess(recording), killAfterMs: 10 })
+        spawnTransport(["polaris", "bridge"], { processes: nodeChildProcess(recording) })
       )
     );
     expect(seen.map((options) => options.windowsHide)).toEqual([true]);

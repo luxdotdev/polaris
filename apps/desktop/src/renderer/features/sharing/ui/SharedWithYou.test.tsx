@@ -27,14 +27,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // First: left on, fake timers stop every later file in the run.
+  jest.useRealTimers();
   cleanup();
   forgetSharedView();
   standInBridge(null);
   clearInvites();
-  jest.useRealTimers();
 
   // Sonner keeps toasts across files: none of ours may greet the next file.
-  for (let id = 1; id <= 50; id++) dismissToast(id);
+  dismissToast();
 });
 
 const page = () => within(document.body);

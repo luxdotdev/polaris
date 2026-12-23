@@ -38,9 +38,19 @@ const manualTimers = () => {
 // SAFETY: the fake main below answers any method and never reads the input.
 const send = (api: PolarisApi, method: string) => api.request(method as RequestMethod, {});
 
+/** Self-Traces wrap the console they are given while on; the process's own stays untouched. */
+const quietConsole = () => ({ warn: () => undefined, error: () => undefined });
+
 const setup = (enabled = true) => {
   const mode = testDeveloperModeSource({ hostKey: "local", enabled });
-  const main = createDesktopSelfTraces({ version: "1.0.0", source: mode.source, flushDelayMs: 0 });
+
+  const main = createDesktopSelfTraces({
+    version: "1.0.0",
+    source: mode.source,
+    flushDelayMs: 0,
+    console: quietConsole(),
+  });
+
   const mainBatches: Array<SelfTraceBatch> = [];
 
   main.bind(async (_hostKey, batch) => {
@@ -56,6 +66,7 @@ const setup = (enabled = true) => {
   const renderer = createRendererSelfTraces({
     bridge: () => ({ selfSpans: (spans) => void rendererSpans.push(...spans) }),
     setTimeout: timers.setTimeout,
+    console: quietConsole(),
   });
 
   renderer.setEnabled(enabled);

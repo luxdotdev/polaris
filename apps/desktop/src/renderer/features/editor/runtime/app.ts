@@ -79,7 +79,7 @@ const splitKey = (key: string) => {
   return { hostKey: key.slice(0, at), path: key.slice(at + 1) };
 };
 
-/** Tells main which files have unsaved edits, so quitting asks only when one does. */
+/** Tells main which files have unsaved edits, so quitting asks only when one does; returns its undo. */
 const publishDirty = () => {
   let last = "";
 
@@ -96,13 +96,19 @@ const publishDirty = () => {
     });
   };
 
-  editorStore.subscribe((state, previous) => {
+  const stopStore = editorStore.subscribe((state, previous) => {
     if (state.buffers !== previous.buffers) publish();
   });
-  polaris().onAppEvent((event) => {
+
+  const stopEvents = polaris().onAppEvent((event) => {
     if (event.kind !== "editor-save-all") return;
     void saveAll("quit").then((ok) => polaris().request("editor.savedAll", { ok }));
   });
+
+  return () => {
+    stopStore();
+    stopEvents();
+  };
 };
 
 /** Starts the Editor once per window; later calls do nothing. */
@@ -136,7 +142,7 @@ export const ensureEditor = ({
   }
 
   editPlaces.current = editorPlaces;
-  trackPlaces();
+  globalThis.addEventListener("pagehide", trackPlaces(), { once: true });
 
   editorLanguages = new EditorLanguageCoordinator(app, undefined, languageIdentity);
   editorLanguageQueries = new LanguageQueries(editorLanguages);
@@ -194,7 +200,7 @@ export const ensureEditor = ({
     },
   });
 
-  publishDirty();
+  globalThis.addEventListener("pagehide", publishDirty(), { once: true });
   const removePredictions = installPredictions(app, subscribeApp);
   globalThis.addEventListener("pagehide", removePredictions, { once: true });
 
@@ -202,11 +208,14 @@ export const ensureEditor = ({
   setInlineDiagnostics(settingsStore.getState().sessions.editorInlineDiagnostics);
   setInlineBlame(settingsStore.getState().sessions.editorInlineBlame);
   setWordWrap(settingsStore.getState().appearance.wordWrap);
-  settingsStore.subscribe((state, previous) => {
+
+  const stopSettings = settingsStore.subscribe((state, previous) => {
     if (state.sessions.editorVim !== previous.sessions.editorVim)
       void setVim(state.sessions.editorVim);
     setInlineDiagnostics(state.sessions.editorInlineDiagnostics);
     setInlineBlame(state.sessions.editorInlineBlame);
     setWordWrap(state.appearance.wordWrap);
   });
+
+  globalThis.addEventListener("pagehide", stopSettings, { once: true });
 };

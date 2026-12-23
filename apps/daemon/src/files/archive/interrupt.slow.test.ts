@@ -17,9 +17,7 @@ test("a blocked directory read leaves files.stat responsive and files.archive in
   const scan = Effect.runFork(Stream.runDrain(handleArchive({ path })));
 
   try {
-    const deadline = performance.now() + 2000;
-
-    while (!existsSync(join(path, "entered")) && performance.now() < deadline) await Bun.sleep(5);
+    while (!existsSync(join(path, "entered"))) await Bun.sleep(5);
     expect(existsSync(join(path, "entered"))).toBe(true);
     const stat = await Effect.runPromise(handleStat({ path }));
     expect(stat.kind).toBe("directory");

@@ -3,6 +3,7 @@ import {
   Actor,
   Command,
   CommandId,
+  DomainEvent,
   type PermissionMode,
   type Schedule,
   ScheduleAuthority,
@@ -15,10 +16,14 @@ import {
   SessionId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Duration, Effect, Exit, Layer, Predicate } from "effect";
-import { makeFakeDriver, makeFakes, waitFor, waitUntil } from "../engine/testing.ts";
+import { Effect, Exit, Layer, Predicate } from "effect";
+import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
+import { observeSends } from "./driver.testing.ts";
+import { waitForEvent, waitForModel } from "./events.testing.ts";
+import { history } from "./handoff.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import {
+  advanceToFiring,
   cancel,
   create,
   cron,
@@ -51,13 +56,10 @@ const model = Effect.flatMap(EventStore, (store) => store.model);
 
 const fixture = () => ({
   filename: stateFile(),
-  driver: makeFakeDriver("claude"),
+  driver: observeSends(makeFakeDriver("claude")),
   fakes: makeFakes(),
   clock: testClock(),
 });
-
-/** Gives the timer a moment on the live clock: room for a firing it should not make. */
-const settle = Effect.sleep(Duration.millis(50));
 
 const outcomeOf = (schedule: Schedule) => schedule.lastFiring?.outcome;
 
@@ -97,21 +99,17 @@ describe("firing on time", () => {
         expect(schedule.nextFiringAt).toBe("2026-03-08T13:00:00.000Z");
 
         yield* f.clock.setTime(at("2026-03-08T12:59:00Z"));
-        yield* settle;
-        expect((yield* model).schedules?.schedules.get(input.scheduleId)?.lastFiring).toBeNull();
-
-        yield* f.clock.setTime(at("2026-03-08T13:00:00Z"));
-        const fired = yield* firedAt(input.scheduleId, "2026-03-08T13:00:00.000Z");
-        expect(fired.lastFiring?.outcome._tag).toBe("Fired");
+        const fired = yield* advanceToFiring(f.clock, input.scheduleId, "2026-03-08T13:00:00.000Z");
+        expect(fired.lastFiring?.at).toBe("2026-03-08T13:00:00.000Z");
+        expect(outcomeOf(fired)?._tag).toBe("Fired");
         expect(fired.nextFiringAt).toBe("2026-03-09T13:00:00.000Z");
-        const sessions = yield* startedBy(input.scheduleId);
-        expect(sessions).toHaveLength(1);
-        const harness = () => f.driver.latest(sessions[0]!.session.id);
-        yield* waitUntil(() => harness()?.turns.length === 1);
-        expect(harness()?.turns[0]?.prompt).toBe(input.message);
-        expect((yield* model).sessions.get(sessions[0]!.session.id)?.turns[0]?.actor).toEqual(
-          firedBy(input.scheduleId, "2026-03-08T13:00:00.000Z")
+        const [started, ...more] = yield* startedBy(input.scheduleId);
+        const turn = started!.turns[0]!;
+        expect(more).toEqual([]);
+        expect((yield* f.driver.submitted(started!.session.id, turn.id)).prompt).toBe(
+          input.message
         );
+        expect(turn.actor).toEqual(firedBy(input.scheduleId, "2026-03-08T13:00:00.000Z"));
       })
     );
   });
@@ -129,12 +127,17 @@ describe("firing on time", () => {
         });
 
         yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T17:00:00Z"));
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T17:00:00.000Z");
+        const fired = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T17:00:00.000Z");
         expect(fired.state).toBe("done");
         expect(fired.nextFiringAt).toBeNull();
-        yield* f.clock.setTime(at("2026-12-11T17:00:00Z"));
-        yield* settle;
+
+        const later = scheduleInput(workspaceId, {
+          rule: ScheduleRule.cases.Once.make({ at: "2026-12-11T17:00:00.000Z" }),
+        });
+
+        yield* create(later);
+        yield* advanceToFiring(f.clock, later.scheduleId, "2026-12-11T17:00:00.000Z");
+        expect((yield* history).filter((e) => e.scheduleId === input.scheduleId)).toHaveLength(1);
         expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
       })
     );
@@ -171,10 +174,13 @@ describe("the 5-minute floor in elapsed time", () => {
         expect(late.nextFiringAt).toBe("2026-03-08T07:59:00.000Z");
 
         yield* f.clock.setTime(at("2026-03-08T07:00:00Z"));
-        yield* settle;
-        expect(yield* startedBy(input.scheduleId)).toHaveLength(2);
         yield* fire("2026-03-08T07:59:00Z");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(3);
+        expect((yield* history).map((event) => event.scheduledFor)).toEqual([
+          "2026-03-08T06:00:00.000Z",
+          "2026-03-08T06:59:00.000Z",
+          "2026-03-08T07:59:00.000Z",
+        ]);
       })
     );
   });
@@ -218,7 +224,9 @@ describe("times missed while the Daemon was down", () => {
         expect(fired.lastFiring).toMatchObject({ missed: 2, manual: false });
         expect(fired.lastFiring?.outcome._tag).toBe("Fired");
         expect(fired.nextFiringAt).toBe("2026-12-10T19:00:00.000Z");
-        yield* settle;
+        expect((yield* history).map((event) => event.scheduledFor)).toEqual([
+          "2026-12-10T18:00:00.000Z",
+        ]);
         expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
       })
     );
@@ -259,8 +267,7 @@ describe("times missed while the Daemon was down", () => {
       Effect.gen(function* () {
         const loaded = (yield* model).schedules?.schedules.get(input.scheduleId);
         expect(loaded?.nextFiringAt).toBe("2026-12-10T16:00:00.000Z");
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const fired = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
         expect(fired.lastFiring?.missed).toBe(0);
         expect(outcomeOf(fired)?._tag).toBe("Fired");
       })
@@ -277,12 +284,11 @@ describe("firings that can't run", () => {
       Effect.gen(function* () {
         const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") });
         yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const first = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const first = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
 
         const sessionId = sessionOf(first);
 
-        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+        yield* waitForModel((m) => m.sessions.get(sessionId)?.session.state === "working");
 
         // Two skips in a row: the second still sees the first session Working.
         for (const hour of ["17", "18"]) {
@@ -295,8 +301,7 @@ describe("firings that can't run", () => {
         }
 
         yield* endTurn(f.driver, sessionId);
-        yield* f.clock.setTime(at("2026-12-10T19:00:00Z"));
-        const again = yield* firedAt(input.scheduleId, "2026-12-10T19:00:00.000Z");
+        const again = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T19:00:00.000Z");
         expect(again.lastFiring?.outcome._tag).toBe("Fired");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(2);
       })
@@ -319,19 +324,23 @@ describe("firings that can't run", () => {
           expect(failed.state).toBe("active");
         }
 
-        yield* f.clock.setTime(at("2026-12-10T18:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T18:00:00.000Z");
+        yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T18:00:00.000Z");
 
-        const paused = yield* waitFor(
-          (m) => m.schedules?.schedules.get(input.scheduleId)?.state === "paused"
-        ).pipe(Effect.map((m) => m.schedules!.schedules.get(input.scheduleId)!));
+        yield* waitForEvent(
+          DomainEvent.guards.SchedulePaused,
+          (e) => e.scheduleId === input.scheduleId,
+          {
+            types: ["SchedulePaused"],
+          }
+        );
+        const paused = (yield* model).schedules?.schedules.get(input.scheduleId);
 
         expect(paused).toMatchObject({
           pauseReason: "failures",
           consecutiveFailures: 3,
           nextFiringAt: null,
         });
-        expect(failureOf(paused)).toBe("revoked");
+        expect(failureOf(paused!)).toBe("revoked");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(0);
       })
     );
@@ -356,8 +365,7 @@ describe("a done Schedule", () => {
         });
 
         yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
         refusing = true;
 
         for (const _ of [1, 2, 3]) yield* runNow(input.scheduleId, command());
@@ -388,8 +396,7 @@ test("an edit that reopens a done Schedule starts its failures over, as a resume
       });
 
       yield* create(input);
-      yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-      yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+      yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
       refusing = true;
 
       for (const _ of [1, 2, 3]) yield* runNow(input.scheduleId, command());
@@ -438,10 +445,9 @@ describe("a Turn into the agent's own session", () => {
         ]);
 
         // Its Turn ends and the queued message starts as the next one, still the Schedule's.
-        yield* nextTurn(f.driver, AGENT);
-        expect(f.driver.latest(AGENT)?.turns.at(-1)?.prompt).toBe(input.message);
-        const started = yield* waitFor((m) => (m.sessions.get(AGENT)?.turns.length ?? 0) === 2);
-        expect(started.sessions.get(AGENT)?.turns.at(-1)?.actor).toEqual(origin);
+        expect((yield* nextTurn(f.driver, AGENT, turnId)).prompt).toBe(input.message);
+        const started = (yield* model).sessions.get(AGENT)?.turns.find((t) => t.id === turnId);
+        expect(started?.actor).toEqual(origin);
         const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
         expect(outcomeOf(fired)).toEqual(
           ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId })
@@ -451,10 +457,9 @@ describe("a Turn into the agent's own session", () => {
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId: AGENT, deleteMergedBranch: false })
         );
-        yield* waitFor((m) => m.sessions.get(AGENT)?.session.state === "archived");
+        yield* waitForModel((m) => m.sessions.get(AGENT)?.session.state === "archived");
 
-        yield* f.clock.setTime(at("2026-12-10T17:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T17:00:00.000Z");
+        yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T17:00:00.000Z");
         const paused = (yield* model).schedules!.schedules.get(input.scheduleId)!;
         expect(paused).toMatchObject({ state: "paused", pauseReason: "target" });
         expect(failureOf(paused)).toBe("target");
@@ -480,7 +485,14 @@ describe("an own-session Schedule after its session's permission mode is widened
   const setMode = (permissionMode: PermissionMode) =>
     Effect.gen(function* () {
       yield* dispatch(Command.cases.SetPermissionMode.make({ sessionId: AGENT, permissionMode }));
-      yield* waitFor((m) => m.sessions.get(AGENT)?.session.permissionMode === permissionMode);
+      yield* waitForEvent(
+        DomainEvent.guards.SessionPermissionModeChanged,
+        (event) => event.permissionMode === permissionMode,
+        {
+          sessionId: AGENT,
+          types: ["SessionPermissionModeChanged"],
+        }
+      );
     });
 
   const ownSchedule = (workspaceId: WorkspaceId) =>
@@ -502,8 +514,12 @@ describe("an own-session Schedule after its session's permission mode is widened
         yield* endTurn(f.driver, AGENT);
         yield* setMode("full-access");
 
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const refused = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const refused = yield* advanceToFiring(
+          f.clock,
+          input.scheduleId,
+          "2026-12-10T16:00:00.000Z"
+        );
+
         expect(outcomeOf(refused)).toEqual(
           ScheduleFiringOutcome.cases.Failed.make({
             reason: "revoked",
@@ -514,10 +530,9 @@ describe("an own-session Schedule after its session's permission mode is widened
         expect((yield* model).sessions.get(AGENT)?.turns).toHaveLength(1);
 
         yield* setMode("plan");
-        yield* f.clock.setTime(at("2026-12-10T17:00:00Z"));
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T17:00:00.000Z");
+        const fired = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T17:00:00.000Z");
         expect(outcomeOf(fired)?._tag).toBe("Fired");
-        yield* waitFor((m) => m.sessions.get(AGENT)?.turns.length === 2);
+        expect((yield* model).sessions.get(AGENT)?.turns).toHaveLength(2);
       })
     );
   });
@@ -534,12 +549,17 @@ describe("an own-session Schedule after its session's permission mode is widened
         yield* create(input, { kind: "agentSession", sessionId: AGENT });
 
         yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        expect((yield* model).sessions.get(AGENT)?.queue).toHaveLength(1);
+        const handed = yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const turnId = handed.pending[0]!.turnId;
+        expect((yield* model).sessions.get(AGENT)?.queue?.map((turn) => turn.id)).toEqual([turnId]);
 
         yield* setMode("full-access");
         yield* endTurn(f.driver, AGENT);
-        const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);
+        yield* waitForEvent(DomainEvent.guards.QueuedTurnCancelled, (e) => e.turnId === turnId, {
+          sessionId: AGENT,
+          types: ["QueuedTurnCancelled"],
+        });
+        const after = yield* model;
         expect(after.sessions.get(AGENT)?.turns).toHaveLength(1);
         expect(f.driver.latest(AGENT)?.turns).toHaveLength(1);
         const refused = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
@@ -560,10 +580,15 @@ describe("an own-session Schedule after its session's permission mode is widened
         yield* create(input, { kind: "agentSession", sessionId: AGENT });
 
         yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const handed = yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const turnId = handed.pending[0]!.turnId;
         yield* cancel(input.scheduleId, command());
         yield* endTurn(f.driver, AGENT);
-        const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);
+        yield* waitForEvent(DomainEvent.guards.QueuedTurnCancelled, (e) => e.turnId === turnId, {
+          sessionId: AGENT,
+          types: ["QueuedTurnCancelled"],
+        });
+        const after = yield* model;
         expect(after.sessions.get(AGENT)?.turns).toHaveLength(1);
         expect(f.driver.latest(AGENT)?.turns).toHaveLength(1);
       })
@@ -612,8 +637,7 @@ describe("a caller's command id", () => {
         ).pipe(Effect.exit);
 
         expect(Exit.isFailure(squat)).toBe(true);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const fired = yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
         expect(outcomeOf(fired)?._tag).toBe("Fired");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
       })
@@ -641,8 +665,11 @@ describe("a caller's command id", () => {
         const second = yield* runNow(input.scheduleId, command());
         expect([outcomeOf(first)?._tag, outcomeOf(second)?._tag]).toEqual(["Fired", "Fired"]);
         const sessions = yield* startedBy(input.scheduleId);
-        const branches = new Set(sessions.map(({ session }) => session.cwd));
-        expect(branches.size).toBe(2);
+        const worktrees = [...f.fakes.worktrees.values()].flat();
+        expect(sessions.map(({ session }) => session.cwd).sort()).toEqual(
+          worktrees.map(({ path }) => path).sort()
+        );
+        expect(new Set(worktrees.map(({ branch }) => branch)).size).toBe(2);
       })
     );
   });
@@ -719,11 +746,16 @@ describe("Schedules with nothing left to fire", () => {
         yield* create(stays);
 
         yield* dispatch(Command.cases.RemoveWorkspace.make({ workspaceId: removed }));
-        const after = yield* waitFor((m) => !m.schedules!.schedules.has(gone.scheduleId));
-        expect([...after.schedules!.schedules.keys()]).toEqual([stays.scheduleId]);
+        yield* waitForEvent(
+          DomainEvent.guards.ScheduleCancelled,
+          (e) => e.scheduleId === gone.scheduleId,
+          {
+            types: ["ScheduleCancelled"],
+          }
+        );
+        expect([...(yield* model).schedules!.schedules.keys()]).toEqual([stays.scheduleId]);
 
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(stays.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* advanceToFiring(f.clock, stays.scheduleId, "2026-12-10T16:00:00.000Z");
         expect(yield* startedBy(gone.scheduleId)).toEqual([]);
       })
     );
@@ -769,8 +801,7 @@ describe("an edit keeps an active Schedule's invariants", () => {
         const schedules = yield* Schedules;
         const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") });
         yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
         yield* f.clock.setTime(at("2026-12-10T16:01:00Z"));
 
         // 16:02 is still to come, but inside the 5 minutes after the 16:00 firing.
@@ -816,8 +847,7 @@ describe("an edit keeps an active Schedule's invariants", () => {
         });
 
         yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* advanceToFiring(f.clock, input.scheduleId, "2026-12-10T16:00:00.000Z");
 
         const refused = yield* Effect.flip(
           schedules.change(

@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Effect, Predicate } from "effect";
-import { lostAnswer, type ThreadController, type ThreadState, openThread } from "./controller.ts";
+import { lostAnswer, type ThreadController, openThread } from "./controller.ts";
 import {
   ended,
   type FakeHost,
@@ -12,19 +12,9 @@ import {
   turn,
 } from "./daemon.testing.ts";
 import { daemonThreadSource } from "./source.ts";
+import { until, WAITING_TEST_MS } from "./until.testing.ts";
 
-/** Waits for the controller's state to satisfy `ok`, or fails naming what it last held. */
-const until = (thread: ThreadController, ok: (state: ThreadState) => boolean) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      if (ok(thread.get())) return thread.get();
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    }
-
-    return yield* Effect.die(new Error(`never reached; held ${JSON.stringify(thread.get())}`));
-  });
-
-const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 40)));
+setDefaultTimeout(WAITING_TEST_MS);
 
 const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Effect<void>) =>
   Effect.runPromise(
@@ -41,6 +31,9 @@ const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Ef
       })
     )
   );
+
+const prompts = (host: FakeHost) =>
+  host.commands.map((c) => (Predicate.isTagged(c, "SendTurn") ? c.prompt : c._tag));
 
 describe("a send the Host applied before its answer was lost (20-6)", () => {
   /** Sends "run the tests" and loses its answer after the Host applied it. */
@@ -60,11 +53,8 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
     Effect.gen(function* () {
       thread.type("then lint");
       yield* Effect.promise(() => thread.submit());
-      yield* settle;
       expect(thread.get().queued).toEqual([]);
-      expect(host.commands.map((c) => Predicate.isTagged(c, "SendTurn") && c.prompt)).toContain(
-        "then lint"
-      );
+      yield* until(thread, () => prompts(host).includes("then lint"));
     });
 
   test("its bubble goes once the reconnect shows its Turn, and the next message is sent", () =>
@@ -79,10 +69,10 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         yield* until(thread, (s) => s.fold?.session.turnCount === 2);
         expect(thread.get().sends).toEqual([]);
         thread.sendAgain(lost.id);
-        yield* settle;
         expect(thread.get().sends).toEqual([]);
-        expect(host.commands.length).toBe(1);
+        // Sends go in order, so a second "run the tests" would be there before this one.
         yield* nextIsSent(host, thread);
+        expect(prompts(host)).toEqual(["run the tests", "then lint"]);
       })
     ));
 
@@ -96,8 +86,7 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         yield* until(thread, (s) => s.fold?.session.turnCount === 2);
         expect(thread.get().sends.map((entry) => entry.status)).toEqual(["failed"]);
         thread.sendAgain(lost.id);
-        yield* settle;
-        expect(thread.get().sends).toEqual([]);
+        yield* until(thread, (s) => host.commandIds.length === 2 && s.sends.length === 0);
         expect(host.commandIds[1]).toBe(host.commandIds[0]);
         yield* nextIsSent(host, thread);
       })
@@ -117,7 +106,7 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         yield* host.push(started(2, turn(1, { status: "working", endedAt: null, prompt: "lint" })));
         yield* until(thread, (s) => s.fold?.session.turnCount === 2);
         thread.sendAgain(lost.id);
-        yield* settle;
+        yield* until(thread, () => host.commandIds.length === 2);
 
         expect(host.commandIds).toEqual([host.commandIds[0]!, host.commandIds[0]!]);
       })
@@ -180,8 +169,7 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         expect(thread.get().queued.map((entry) => entry.text)).toEqual(["then lint"]);
 
         yield* host.releaseDispatches();
-        yield* until(thread, (s) => s.queued.length === 0);
-        yield* settle;
+        yield* until(thread, (s) => s.queued.length === 0 && !thread.busy());
         expect(
           host.commands.filter((c) => Predicate.isTagged(c, "SendTurn")).map((c) => c.prompt)
         ).toEqual(["run the tests", "then lint"]);
@@ -214,6 +202,81 @@ describe("a follow-up whose answer was lost (20-6)", () => {
         yield* until(thread, (s) => s.queued.length === 0 && host.commandIds.length === 2);
 
         expect(host.commandIds[1]).toBe(host.commandIds[0]);
+      })
+    ));
+});
+
+describe("a follow-up and a send on their way together (ENG-1740)", () => {
+  /** The Turn in flight ends with `queued` waiting; the first is on its way, its answer held. */
+  const followUpOnItsWay = (host: FakeHost, thread: ThreadController, queued: string[]) =>
+    Effect.gen(function* () {
+      yield* host.push(
+        snapshot([{ turn: turn(0, { status: "working", endedAt: null }) }], { state: "working" })
+      );
+      yield* until(thread, (s) => s.fold !== null);
+
+      for (const text of queued) {
+        thread.type(text);
+        thread.queue();
+      }
+
+      host.holdDispatches();
+      yield* host.push(ended(2, turn(0)));
+      yield* host.push(stateChanged(3, "idle"));
+      yield* until(thread, (s) => s.queued.length === queued.length - 1);
+    });
+
+  /** The session's feed says something while idle: a follow-up free to go would go now. */
+  const idleEvent = (host: FakeHost, thread: ThreadController, sequence: number) =>
+    Effect.andThen(
+      host.push(stateChanged(sequence, "idle")),
+      until(thread, (s) => (s.fold?.sequence ?? 0) >= sequence)
+    );
+
+  const turnRuns = (host: FakeHost, prompt: string) =>
+    Effect.andThen(
+      host.push(started(5, turn(1, { prompt, status: "working", endedAt: null }))),
+      host.push(ended(6, turn(1, { prompt })))
+    );
+
+  test("a follow-up whose answer is lost waits for the sent message's Turn to go again", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        host.dropNextAnswer();
+        yield* followUpOnItsWay(host, thread, ["then lint"]);
+        thread.type("run the tests");
+        yield* Effect.promise(() => thread.submit());
+        yield* host.releaseDispatches();
+        yield* until(thread, (s) => s.queued.length === 1 && s.sends[0]?.status === "sent");
+        yield* idleEvent(host, thread, 4);
+
+        expect(thread.get().queued.map((held) => held.text)).toEqual(["then lint"]);
+
+        yield* turnRuns(host, "run the tests");
+        yield* until(thread, (s) => s.queued.length === 0 && host.commands.length === 3);
+        expect(prompts(host)).toEqual(["then lint", "run the tests", "then lint"]);
+        expect(host.commandIds[2]).toBe(host.commandIds[0]);
+      })
+    ));
+
+  test("a refused send leaves the next follow-up waiting for the Turn of the one before it", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* followUpOnItsWay(host, thread, ["then lint", "then push"]);
+        host.refuseNext("busy");
+        thread.type("run the tests");
+        yield* Effect.promise(() => thread.submit());
+        yield* until(thread, (s) => s.sends[0]?.status === "failed");
+        yield* host.releaseDispatches();
+        // Answered after the follow-up, so the follow-up's own answer has landed too.
+        yield* Effect.promise(() => thread.interrupt());
+        yield* idleEvent(host, thread, 4);
+
+        expect(thread.get().queued.map((held) => held.text)).toEqual(["then push"]);
+
+        yield* turnRuns(host, "then lint");
+        yield* until(thread, (s) => s.queued.length === 0 && host.commands.length === 3);
+        expect(prompts(host)).toEqual(["then lint", "Interrupt", "then push"]);
       })
     ));
 });

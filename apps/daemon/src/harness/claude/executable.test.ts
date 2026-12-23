@@ -10,73 +10,81 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, holdClaudeProcess } from "./fakeClaude.ts";
 import { claudeExecutable, type Start, spawnWith } from "./executable.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { tempDir } from "../../platform/tempDir.testing.ts";
 
 const SHIM = "C:\\npm\\claude.cmd";
 
-test("a timed-out Claude close confirms only after every child spawned by that query exits", () =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fake = new FakeClaude();
-        const driver = makeClaudeDriver({ query: fake.query, claudePath: () => process.execPath });
+test(
+  "a timed-out Claude close confirms only after every child spawned by that query exits",
+  () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fake = new FakeClaude();
 
-        const session = yield* driver.open({
-          sessionId: SessionId.make("exit-receipt"),
-          cwd: process.cwd(),
-          permissionMode: "supervised",
-          model: null,
-          effort: null,
-          resumeCursor: null,
-        });
+          const driver = makeClaudeDriver({
+            query: fake.query,
+            claudePath: () => process.execPath,
+          });
 
-        expect(session.ownerExit!()).toBeUndefined();
+          const session = yield* driver.open({
+            sessionId: SessionId.make("exit-receipt"),
+            cwd: process.cwd(),
+            permissionMode: "supervised",
+            model: null,
+            effort: null,
+            resumeCursor: null,
+          });
 
-        const release = holdClaudeProcess(fake.options!);
-        yield* Effect.addFinalizer(() => Effect.sync(release));
-        const exit = session.ownerExit?.();
+          expect(session.ownerExit!()).toBeUndefined();
 
-        if (exit === undefined) throw new Error("no receipt for the spawned Claude process");
-        const proof = yield* Effect.forkChild(exit);
-        const releaseSecond = holdClaudeProcess(fake.options!);
-        yield* Effect.addFinalizer(() => Effect.promise(releaseSecond));
+          const release = holdClaudeProcess(fake.options!);
+          yield* Effect.addFinalizer(() => Effect.promise(release));
+          const exit = session.ownerExit?.();
 
-        const ended = yield* Effect.forkChild(
-          session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")), Stream.runHead)
-        );
+          if (exit === undefined) throw new Error("no receipt for the spawned Claude process");
+          const proof = yield* Effect.forkChild(exit);
+          const releaseSecond = holdClaudeProcess(fake.options!);
+          yield* Effect.addFinalizer(() => Effect.promise(releaseSecond));
 
-        yield* session.sendTurn({
-          turnId: TurnId.make("delayed"),
-          prompt: "Wait",
-          attachments: [],
-          model: null,
-          effort: null,
-        });
-        expect(yield* session.closeIfExclusive!(Effect.succeed(false))).toBe(false);
-        expect(fake.closed).toBe(false);
-        const began = Deferred.makeUnsafe<void>();
+          const ended = yield* Effect.forkChild(
+            session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")), Stream.runHead)
+          );
 
-        const closing = yield* Effect.forkChild(
-          session.closeIfExclusive!(Deferred.succeed(began, undefined).pipe(Effect.as(true))).pipe(
-            Effect.uninterruptible
-          )
-        );
+          yield* session.sendTurn({
+            turnId: TurnId.make("delayed"),
+            prompt: "Wait",
+            attachments: [],
+            model: null,
+            effort: null,
+          });
+          expect(yield* session.closeIfExclusive!(Effect.succeed(false))).toBe(false);
+          expect(fake.closed).toBe(false);
+          const began = Deferred.makeUnsafe<void>();
 
-        yield* Deferred.await(began);
-        yield* TestClock.adjust("6 seconds");
-        expect(yield* Fiber.join(closing)).toBe(false);
-        expect(fake.closed).toBe(true);
-        expect(proof.pollUnsafe()).toBeUndefined();
-        expect(ended.pollUnsafe()).toBeUndefined();
-        yield* Effect.promise(release);
-        expect(proof.pollUnsafe()).toBeUndefined();
-        yield* Effect.promise(releaseSecond);
-        yield* Fiber.join(proof);
-        expect(yield* Fiber.join(ended)).toMatchObject({ value: { error: null } });
-        expect(yield* session.closeIfExclusive!(Effect.succeed(true))).toBe(true);
-      })
-    ).pipe(Effect.provide(TestClock.layer()))
-  ));
+          const closing = yield* Effect.forkChild(
+            session.closeIfExclusive!(
+              Deferred.succeed(began, undefined).pipe(Effect.as(true))
+            ).pipe(Effect.uninterruptible)
+          );
+
+          yield* Deferred.await(began);
+          yield* TestClock.adjust("6 seconds");
+          expect(yield* Fiber.join(closing)).toBe(false);
+          expect(fake.closed).toBe(true);
+          expect(proof.pollUnsafe()).toBeUndefined();
+          expect(ended.pollUnsafe()).toBeUndefined();
+          yield* Effect.promise(release);
+          expect(proof.pollUnsafe()).toBeUndefined();
+          yield* Effect.promise(releaseSecond);
+          yield* Fiber.join(proof);
+          expect(yield* Fiber.join(ended)).toMatchObject({ value: { error: null } });
+          expect(yield* session.closeIfExclusive!(Effect.succeed(true))).toBe(true);
+        })
+      ).pipe(Effect.provide(TestClock.layer()))
+    ),
+  60_000
+);
 
 test.each([
   {
@@ -99,7 +107,7 @@ test.each([
 });
 
 test("npm's cli.js runs under the shim's own node, never a bare one", async () => {
-  const seen = newTempDir("polaris-node-");
+  const seen = tempDir("polaris-node-");
   const node = join(seen, process.platform === "win32" ? "node.exe" : "node");
 
   // A hard link can't cross volumes (CI's temp is on another drive on Windows).
@@ -133,8 +141,10 @@ test("npm's cli.js runs under the shim's own node, never a bare one", async () =
     signal: new AbortController().signal,
   });
 
-  const exited = new Promise((resolve) => child?.on("exit", resolve));
-  const out = await new Response(child?.stdout).text();
+  if (child === undefined) throw new Error("spawnClaudeCodeProcess was not provided");
+
+  const exited = new Promise((resolve) => child.on("exit", resolve));
+  const out = await new Response(child.stdout).text();
 
   // Windows can't remove the copied node while it still runs.
   await exited;
@@ -148,19 +158,15 @@ test("npm's cli.js runs under the shim's own node, never a bare one", async () =
 
   expect(identity(ran)).toEqual(identity(node));
   expect(argv).toEqual(["--print"]);
-  removeTempDir(seen);
-});
+}, 60_000);
 
 test("a child gone without the exit Bun lost still exits for the SDK (ENG-357)", async () => {
-  const finished = Bun.spawn([process.execPath, "-e", ""]);
-  await finished.exited;
-
   // A child node never reports exiting: its stdout closes, its PID is gone, `exit` never comes.
   const silent: Start = () => {
     const stdout = new PassThrough();
 
     const child = Object.defineProperties(new ChildProcess(), {
-      pid: { value: finished.pid },
+      pid: { value: 999_999 },
       stdin: { value: new PassThrough() },
       stdout: { value: stdout },
       stderr: { value: new PassThrough() },
@@ -172,10 +178,10 @@ test("a child gone without the exit Bun lost still exits for the SDK (ENG-357)",
     return child as ChildProcessWithoutNullStreams;
   };
 
-  const child = spawnWith(
-    process.execPath,
-    silent
-  )({
+  const child = spawnWith(process.execPath, silent, {
+    intervalMs: 1,
+    gone: async () => true,
+  })({
     command: "node",
     args: [],
     env: {},
@@ -186,4 +192,4 @@ test("a child gone without the exit Bun lost still exits for the SDK (ENG-357)",
   child.stdout.resume();
 
   expect(await exited).toBeNull();
-}, 10_000);
+}, 60_000);

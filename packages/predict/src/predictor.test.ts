@@ -125,7 +125,7 @@ test("consumer interruption aborts a pending HTTP request", async () => {
 });
 
 test("ending consumption cancels the response body and suppresses Final", async () => {
-  let canceled = false;
+  const canceled = Promise.withResolvers<void>();
 
   const fetcher: PredictionFetch = async () =>
     new Response(
@@ -134,19 +134,21 @@ test("ending consumption cancels the response body and suppresses Final", async 
           controller.enqueue(new TextEncoder().encode(sse("partial", false)));
         },
         cancel() {
-          canceled = true;
+          canceled.resolve();
         },
       })
     );
 
+  const predictor = createPredictor(fetcher);
+
   const items = await Effect.runPromise(
-    createPredictor(fetcher).complete(request).pipe(Stream.take(1), Stream.runCollect)
+    predictor.complete(request).pipe(Stream.take(1), Stream.runCollect)
   );
 
   expect(items).toHaveLength(1);
-  // Allow the aborted read's cleanup to settle after the consumer scope closes.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(canceled).toBe(true);
+  expect(Schema.is(PredictionStreamItem.cases.Delta)(items[0])).toBe(true);
+  await canceled.promise;
+  expect(predictor.p50(request.endpoint)).toBeNull();
 });
 
 test("recorded Mellum2 SSE replays through the complete predictor", async () => {

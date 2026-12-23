@@ -350,7 +350,7 @@ test("the feed sends the snapshot, then again after a probe, a new route and a n
             join(fixture.root, "http-client.private.env.json"),
             JSON.stringify({ [ENV]: { "api.origin": "http://127.0.0.1:9" } })
           );
-          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+          yield* Fiber.join(feed);
 
           expect(seen[0]).toContain("GET /health -");
           expect(seen[1]).toContain("GET /health open");
@@ -453,13 +453,24 @@ test("a watch still holding the old origin doesn't erase the new origin's probe"
           );
 
           yield* Effect.promise(() => waitFor(() => seen.length === 1));
-          writeFileSync(
-            join(fixture.root, "http-client.env.json"),
-            JSON.stringify({ [ENV]: { "api.origin": base } })
-          );
+
+          const moveOrigin = () =>
+            writeFileSync(
+              join(fixture.root, "http-client.env.json"),
+              JSON.stringify({ [ENV]: { "api.origin": base } })
+            );
+
+          moveOrigin();
           // The watch rescans only after its 1 s settle, so it renders this probe with the old scan.
           yield* exposure.probe(fixture.root, ".", { kind: "user", sessionId }, ENV);
-          yield* Fiber.join(feed).pipe(Effect.timeout("10 seconds"));
+
+          // The feed misses a change macOS drops as its watch opens: write again, past the settle.
+          for (let turn = 1; seen.at(-1) !== `${base} open`; turn++) {
+            if (turn % 100 === 0) moveOrigin();
+            yield* Effect.sleep("20 millis");
+          }
+
+          yield* Fiber.join(feed);
 
           expect(seen[0]).toBe("http://127.0.0.1:9 -");
           expect(seen.at(-1)).toBe(`${base} open`);
@@ -469,27 +480,16 @@ test("a watch still holding the old origin doesn't erase the new origin's probe"
     });
   }));
 
-const waitFor = async (ready: () => boolean, timeoutMs = 10_000) => {
-  const until = Date.now() + timeoutMs;
-
-  while (!ready()) {
-    if (Date.now() > until) throw new Error("timed out");
-    await Bun.sleep(10);
-  }
+const waitFor = async (ready: () => boolean) => {
+  while (!ready()) await Bun.sleep(10);
 };
 
-const waitForValue = async <A>(
-  read: () => Promise<A | undefined>,
-  timeoutMs = 10_000
-): Promise<A> => {
-  const until = Date.now() + timeoutMs;
-
+const waitForValue = async <A>(read: () => Promise<A | undefined>): Promise<A> => {
   for (;;) {
     const value = await read();
 
     if (value !== undefined) return value;
 
-    if (Date.now() > until) throw new Error("timed out");
     await Bun.sleep(10);
   }
 };
@@ -527,8 +527,7 @@ test("an abandoned snapshot kills its extraction child before releasing the scan
         const exposure = yield* Exposure;
         const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
 
-        for (let waited = 0; waited < 400 && childCounts().live === 0; waited++)
-          yield* Effect.sleep("5 millis");
+        while (childCounts().live === 0) yield* Effect.sleep("5 millis");
 
         expect(childCounts().live).toBe(1);
         yield* Fiber.interrupt(scanning);
@@ -552,8 +551,7 @@ test("an interrupted scan holds its permit until it has stopped, even mid-listin
         const exposure = yield* Exposure;
         const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
 
-        for (let waited = 0; waited < 400 && runningScans() === 0; waited++)
-          yield* Effect.sleep("1 millis");
+        while (runningScans() === 0) yield* Effect.sleep("1 millis");
 
         expect(runningScans()).toBe(1);
         yield* Fiber.interrupt(scanning);

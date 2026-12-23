@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import fc from "fast-check";
 import { postTraces, spanFixture, traceFixture, withTraceFixture } from "./testing.ts";
+import { pbtAssert, pbtSeed } from "../verification/pbt.ts";
 
 const patterns = [
   (secret: string) => `ALTER USER app WITH PASSWORD '${secret}'`,
@@ -20,7 +21,8 @@ test(
   "random credentials in attributes, events, status and log bodies never reach SQLite bytes",
   () =>
     withTraceFixture(async (f) => {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(
           fc.uuid(),
           fc.integer({ min: 0, max: patterns.length - 1 }),
@@ -92,8 +94,8 @@ test(
             ).toBe(false);
           }
         ),
-        { numRuns: 60 }
+        { numRuns: 60, ...pbtSeed() }
       );
     }),
-  30_000
+  60_000
 );

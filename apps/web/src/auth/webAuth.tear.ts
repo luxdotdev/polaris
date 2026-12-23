@@ -176,8 +176,8 @@ const make = () => {
         listeners.set(listener, (failure) => {
           transient = failure;
 
-          if (failure === "offline-focus") refresh();
-          else listener(String(generation));
+          if (failure === "offline-focus") void refresh();
+          else void listener(String(generation));
         });
 
         return () => listeners.delete(listener);

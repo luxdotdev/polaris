@@ -8,9 +8,12 @@ const reply = (answer: string | null) =>
 
 describe("the Reviewer's answer", () => {
   test("is the last reply document's answer", () => {
-    expect(answerIn(reply("Yes: line 41 still multiplies."))).toBe(
-      "Yes: line 41 still multiplies."
-    );
+    const twice = `${reply("Let me check.")}\n\n${reply("Yes: line 41 still multiplies.")}`;
+
+    expect(answerIn(twice)).toBe("Yes: line 41 still multiplies.");
+    expect(
+      answerOf({ status: "completed", messages: [reply("Let me check."), reply("Yes.")] })
+    ).toEqual({ kind: "answered", text: "Yes." });
     expect(answerIn("no document here")).toBeNull();
     expect(answerIn("```json\nnot json\n```")).toBeNull();
   });

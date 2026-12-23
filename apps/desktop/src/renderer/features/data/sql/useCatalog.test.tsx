@@ -23,7 +23,7 @@ const tree = (loadedAt: string, schemas: Record<string, ReadonlyArray<string>>) 
     loadedAt,
     schemas: Object.entries(schemas).map(([name, columns]) => ({
       name,
-      tables: [summary("invoices", columns)],
+      tables: [summary("invoices", columns), summary("customers", columns)],
       views: [],
       functions: [],
     })),
@@ -114,11 +114,10 @@ test("one table name in two schemas is described once per tree, not on every pau
 
   await waitFor(() => expect(calls).toEqual(["(tree)", "invoices"]));
 
-  for (const more of [" where", " where id", " where id = 1", " where id = 12"]) {
-    text.value = `select * from invoices${more}`;
-    hook.rerender();
-    await new Promise((resolve) => setTimeout(resolve, 380));
-  }
+  // The next pause names a new table too: both would be asked for in one pass.
+  text.value = "select * from invoices join customers on true";
+  hook.rerender();
 
-  expect(calls).toEqual(["(tree)", "invoices"]);
+  await waitFor(() => expect(calls).toContain("customers"));
+  expect(calls).toEqual(["(tree)", "invoices", "customers"]);
 });

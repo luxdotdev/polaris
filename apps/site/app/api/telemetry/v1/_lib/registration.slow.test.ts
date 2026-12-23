@@ -13,6 +13,8 @@ import { fakeAxiom, registration, report, request } from "./test-fixtures";
 
 const url = process.env.POLARIS_TEST_TELEMETRY_REDIS_URL ?? "";
 
+const database = 2;
+
 const redisTest = test.skipIf(!url);
 
 const dayMs = 86_400_000;
@@ -44,7 +46,7 @@ async function confirmLiveReport(
 }
 
 redisTest("a pin renewed every 25 days is evicted before a new Host is refused", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const start = midday();
   let time = start;
   const now = () => time;
@@ -72,7 +74,7 @@ redisTest("a pin renewed every 25 days is evicted before a new Host is refused",
 });
 
 redisTest("a Host reporting daily keeps its pin after three quiet days", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const start = midday();
   let time = start;
   const now = () => time;
@@ -107,7 +109,7 @@ redisTest("a Host reporting daily keeps its pin after three quiet days", async (
 redisTest(
   "a newer renewal loses protection at UTC midnight when its third day ages out",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const start = midday();
     let time = start;
     const store = f.adapter({ now: () => time, limits: { registrations: 2 } });
@@ -143,7 +145,7 @@ redisTest(
 redisTest(
   "a full registry evicts never-confirmed, then unprotected, then protected pins",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const start = midday();
     let time = start;
     const now = () => time;
@@ -214,7 +216,7 @@ redisTest(
 redisTest(
   "lowering the cap admits new pins without growing the registry or bulk eviction",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const now = midday;
     const previous = f.adapter({ now, limits: { registrations: 2 } });
     const store = f.adapter({ now, limits: { registrations: 1 } });
@@ -238,7 +240,7 @@ redisTest(
 redisTest(
   "stale pins are evicted by renewal time across different protection deadlines",
   async () => {
-    const f = redisFixture(url);
+    const f = redisFixture(url, database);
     const start = midday();
     let time = start;
     const store = f.adapter({ now: () => time, limits: { registrations: 3 } });
@@ -281,7 +283,7 @@ redisTest(
 );
 
 redisTest("an evicted sender registers again once and delivers its queued Reports", async () => {
-  const f = redisFixture(url);
+  const f = redisFixture(url, database);
   const root = mkdtempSync(join(tmpdir(), "polaris-telemetry-evicted-"));
   const queuePath = join(root, "reports.json");
   const start = midday();
@@ -378,7 +380,7 @@ redisTest(
   "runtime applies a valid registration cap and falls back for malformed values",
   async () => {
     for (const limit of ["1", "1.0", "1000001"]) {
-      const f = redisFixture(url);
+      const f = redisFixture(url, database);
       const now = midday;
       const store = f.adapter({ now });
       const incumbent = id(1);

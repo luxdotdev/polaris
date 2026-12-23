@@ -49,7 +49,7 @@ export function bindLifecycle(ports: {
   function onCrash(entry: Entry, identity: LanguageContextIdentity) {
     if (!active(entry, identity) || !entry.lifecycle.can({ type: "crash", retry: false })) return;
     const lastLogLine = lastServerLine(entry);
-    const now = Date.now();
+    const now = (options.crashNow ?? Date.now)();
     const recent = entry.crashes.filter((time) => now - time < (options.crashWindowMs ?? 120_000));
 
     if (recent.length < entry.crashes.length)

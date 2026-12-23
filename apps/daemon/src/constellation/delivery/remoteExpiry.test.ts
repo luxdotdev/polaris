@@ -17,12 +17,12 @@ import { Constellations } from "../service.ts";
 import { RemoteDeliveries } from "../transfers/delivery.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { setup, WORKER, world } from "./testing.ts";
+import { awaitDelivery, setup, WORKER, world } from "./testing.ts";
 
 const attempt = new Attempt(Struct.assign(draft(), { hostId: HostId.make("remote-worker") }));
 
 const snapshot = <A, E>(stream: Stream.Stream<A, E>) =>
-  stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow), Effect.timeout("2 seconds"));
+  stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
 const outbox = (path: string) =>
   RemoteDeliveries.layer.pipe(
@@ -81,7 +81,8 @@ test("a remote message expires from the relay outbox on settlement and stays exp
 
               expect(record.graph.attempts[0]?.state).toBe("review");
               expect(record.messages.size).toBe(1);
-              yield* graphs.command(
+
+              const settledResult = yield* graphs.command(
                 { kind: "user" },
                 CommandId.make("settle-remote"),
                 C.Review.make({
@@ -91,9 +92,9 @@ test("a remote message expires from the relay outbox on settlement and stays exp
                   action: ReviewAction.cases.Stop.make({ reason: "Do not restart this worker" }),
                 })
               );
-              expect(
-                yield* snapshot(relay.watch.pipe(Stream.filter((batch) => batch.length === 0)))
-              ).toEqual([]);
+
+              yield* awaitDelivery(settledResult.sequence);
+              expect(yield* snapshot(relay.watch)).toEqual([]);
               yield* delivery.acknowledge(queued!.id, WORKER);
 
               const settled = (yield* store.model).constellations.get(CID)!;

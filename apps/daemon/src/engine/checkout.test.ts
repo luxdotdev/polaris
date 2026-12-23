@@ -209,14 +209,40 @@ describe("the Review Checkout machine", () => {
   });
 
   test("the reviewed head is recorded in any state", () => {
-    const { checkout } = drive([
-      { type: "checkout.open", checkout: opened },
-      fetched("h1"),
-      { type: "checkout.reviewed", head: "h1", mergeBase: "m1", at },
-    ]);
+    const open: CheckoutInput = { type: "checkout.open", checkout: opened };
+    const ready = [open, fetched("h1")];
+    const remove: CheckoutInput = { type: "checkout.remove", at };
 
-    expect(checkout?.reviewedHead).toBe("h1");
-    expect(checkout?.state).toBe("ready");
+    const reviewed: CheckoutInput = {
+      type: "checkout.reviewed",
+      head: "reviewed",
+      mergeBase: "base",
+      at,
+    };
+
+    const cases = [
+      ["fetching", [open]],
+      ["ready", ready],
+      ["stale", [...ready, { type: "checkout.reportHead", head: "h2", base: "b1", at }]],
+      ["removing", [...ready, remove]],
+      ["blocked", [...ready, remove, { type: "checkout.blocked", block: dirty, at }]],
+    ] satisfies Array<[ReviewCheckout["state"], CheckoutInput[]]>;
+
+    for (const [state, steps] of cases) {
+      const before = drive(steps).checkout!;
+      expect(before.state).toBe(state);
+      expect(drive([...steps, reviewed]).checkout).toMatchObject({
+        state,
+        head: before.head,
+        mergeBase: before.mergeBase,
+        blocked: before.blocked,
+        latestHead: before.latestHead,
+        reviewedHead: "reviewed",
+        reviewedMergeBase: "base",
+      });
+    }
+
+    expect(drive([reviewed]).events).toEqual([]);
   });
 
   test("its states are the Review Checkout States, and absent", () => {

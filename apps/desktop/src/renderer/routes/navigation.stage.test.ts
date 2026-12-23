@@ -4,25 +4,12 @@ import { createStore } from "zustand/vanilla";
 import { VIEW_IDS } from "../../shared/views.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
-import { createNavigation as makeNavigation } from "./navigation.ts";
+import { createNavigation, disposeNavigations, settle } from "./navigation.testing.ts";
 import { Stage, startsNewSession, stageOf } from "./stage.ts";
 
 globalThis.requestAnimationFrame ??= () => 0;
 
-// Each navigation listens to the module-level Review route: let go after every test.
-const made: Array<ReturnType<typeof makeNavigation>> = [];
-
-const createNavigation = (input: Parameters<typeof makeNavigation>[0]) => {
-  const nav = makeNavigation(input);
-
-  made.push(nav);
-
-  return nav;
-};
-
-afterEach(() => {
-  for (const nav of made.splice(0)) nav.dispose();
-});
+afterEach(disposeNavigations);
 
 const withData = (counts: Readonly<Record<string, number>>) => {
   const app = createStore<AppState>(() => initialState);
@@ -35,10 +22,6 @@ const withData = (counts: Readonly<Record<string, number>>) => {
   });
 
   return app;
-};
-
-const settle = async () => {
-  for (let i = 0; i < 4; i++) await Promise.resolve();
 };
 
 /** A ⌘N on a Host with no Workspace, its ask still out. */

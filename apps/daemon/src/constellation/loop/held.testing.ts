@@ -6,7 +6,21 @@ import { startLoopCommand } from "./process.ts";
 
 const [command = "", cwd = "."] = process.argv.slice(2);
 
-const run = startLoopCommand({ command, cwd, timeoutMs: 60_000 });
+const run = startLoopCommand(
+  { command, cwd, timeoutMs: 60_000 },
+  {
+    spawn: (argv, options) => {
+      // The test observes EOF on the gate's inherited pipe, even after this Daemon is gone.
+      const { pid, exited, stdin, stdout } = Bun.spawn(argv, { ...options, stderr: "inherit" });
+
+      const stderr = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start: (controller) => controller.close(),
+      });
+
+      return { pid, exited, stdin, stdout, stderr };
+    },
+  }
+);
 
 if ("failed" in run) process.exit(2);
 

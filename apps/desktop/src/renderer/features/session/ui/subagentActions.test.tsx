@@ -31,6 +31,7 @@ import { uiKey } from "../state.ts";
 import { EntryView } from "./entries.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { drained } from "../drain.testing.ts";
 
 const sessionId = SessionId.make("s1");
 
@@ -211,7 +212,7 @@ const mount = async ({
 
   // Let the Models listing answer.
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   return { bridge, screen, hostKey, card: within(screen.getByTestId("transcript")) };
@@ -245,7 +246,7 @@ test("Stop on a working subagent, from its card or its tab, sends StopSubagent",
   const pane = within(screen.getByTestId("subagent-pane"));
   fireEvent.click(pane.getByRole("button", { name: "Stop Explore" }));
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   const stop = Commands.StopSubagent({ sessionId, subagentId: SubagentId.make("sub1") });

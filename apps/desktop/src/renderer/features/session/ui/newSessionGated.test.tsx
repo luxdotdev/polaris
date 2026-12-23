@@ -17,6 +17,7 @@ import { polaris } from "../../bridge.ts";
 import { connectSettings, settingsStore } from "../../settings/index.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
 import { NewSessionPage } from "./NewSessionPage.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -41,12 +42,12 @@ interface Case {
   readonly daybreak: DaybreakAccess;
   /** codex/models.ts leaves Daybreak Blue out of a catalog that hasn't granted it. */
   readonly listed?: boolean;
-  /** The Models listing never answers. */
-  readonly pending?: boolean;
+  /** The Models listing answers once this resolves. */
+  readonly after?: Promise<void>;
 }
 
 /** The new-session page on a Host whose Codex is ready, with Daybreak Blue saved as its default. */
-const mount = async ({ daybreak, listed = true, pending = false }: Case) => {
+const mount = async ({ daybreak, listed = true, after = Promise.resolve() }: Case) => {
   hosts += 1;
   const hostKey = `gated-${hosts}`;
   const bridge = installFakeBridge();
@@ -85,9 +86,11 @@ const mount = async ({ daybreak, listed = true, pending = false }: Case) => {
     fetchedAt: "2026-12-04T00:00:00.000Z",
   };
 
-  bridge.answer("harness.models", () =>
-    pending ? new Promise(() => undefined) : { ok: true, value: listing }
-  );
+  bridge.answer("harness.models", async () => {
+    await after;
+
+    return { ok: true, value: listing };
+  });
   bridge.answerOk("dispatch", { sequence: null });
   patchSessionUi(uiKey(hostKey, "new:app"), () => ({ draft: "Audit the auth flow" }));
 
@@ -136,7 +139,7 @@ const mount = async ({ daybreak, listed = true, pending = false }: Case) => {
 
   // Availability, then the Models listing.
   await act(async () => {
-    await Bun.sleep(20);
+    await drained();
   });
 
   return { screen, bridge };
@@ -146,7 +149,7 @@ const mount = async ({ daybreak, listed = true, pending = false }: Case) => {
 const submit = async ({ screen, bridge }: Awaited<ReturnType<typeof mount>>) => {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await Bun.sleep(10);
+    await drained();
   });
 
   return bridge
@@ -178,8 +181,17 @@ test("a saved Daybreak Blue the account has starts on it, without a note", async
 });
 
 test("a saved Daybreak Blue waits to start until the Models listing says whether it can run", async () => {
-  const page = await mount({ daybreak: "unknown", pending: true });
+  const listing = Promise.withResolvers<void>();
+  const page = await mount({ daybreak: "granted", after: listing.promise });
+  const waits = () => page.screen.getByRole("button", { name: "Send" }).hasAttribute("disabled");
 
-  expect(page.screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
+  expect(waits()).toBe(true);
   expect(await submit(page)).toEqual([]);
+
+  await act(async () => {
+    listing.resolve();
+    await drained();
+  });
+  expect(waits()).toBe(false);
+  expect(await submit(page)).toEqual(["gpt-daybreak-blue-latest"]);
 });

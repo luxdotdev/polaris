@@ -3,17 +3,9 @@
  * directory, including when the path is swapped between the check and the read.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { readPreviousFile } from "./readPrevious.ts";
 
 let dir = "";
@@ -21,7 +13,7 @@ let dir = "";
 let repo = "";
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "polaris-previous-"));
+  dir = newTempDir("polaris-previous-");
   repo = join(dir, "repo");
   mkdirSync(join(repo, "src"), { recursive: true });
   mkdirSync(join(dir, "outside", "src"), { recursive: true });
@@ -29,7 +21,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "outside", "src", "a.txt"), "token\n");
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => removeTempDirSettled(dir));
 
 const mkfifo = (path: string) => {
   expect(Bun.spawnSync(["mkfifo", path]).exitCode).toBe(0);

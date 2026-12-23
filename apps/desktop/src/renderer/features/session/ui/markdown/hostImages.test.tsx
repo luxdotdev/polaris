@@ -9,6 +9,7 @@ import { standInBridge } from "../../../bridge.ts";
 import { EditorPlaceProvider } from "../../../editor-links/index.ts";
 import { HostImage } from "./HostImage.tsx";
 import Streamed from "./Streamed.tsx";
+import { drained } from "../../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -32,7 +33,7 @@ const message = (text: string, hostKey: string, root = "/work/repo", windows = f
 
 const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 const hostWith = (bytes: Uint8Array, size = bytes.length) => {
@@ -42,6 +43,12 @@ const hostWith = (bytes: Uint8Array, size = bytes.length) => {
 
   return bridge;
 };
+
+/** An image that is read, beside one that must not be: its read shows the others were passed over. */
+const CONTROL = "![control](/tmp/control.png)";
+
+const reads = (bridge: ReturnType<typeof hostWith>) =>
+  bridge.sent("files.read").map((input) => input.path);
 
 test("a local path loads from the session's Host and shows from a blob URL", async () => {
   const hostKey = freshHost();
@@ -136,23 +143,23 @@ test("on a POSIX Host a path under a drive-letter folder is read as written", as
 });
 
 test("on a POSIX Host a drive path is a URL, never read from under home", async () => {
-  const bridge = installFakeBridge();
+  const bridge = hostWith(png(8, 8));
 
-  render(message("![strip](C:/Users/Developer/strip.png)", freshHost()));
+  render(message(`![strip](C:/Users/Developer/strip.png) ${CONTROL}`, freshHost()));
   await settle();
 
-  expect(bridge.sent("files.read")).toEqual([]);
+  expect(reads(bridge)).toEqual(["/tmp/control.png"]);
 });
 
 test.each(["file://server/share/strip.png", "javascript:alert(1)"])(
   "image source %s is never read from the Host",
   async (source) => {
-    const bridge = installFakeBridge();
+    const bridge = hostWith(png(8, 8));
 
-    render(message(`![strip](${source})`, freshHost()));
+    render(message(`![strip](${source}) ${CONTROL}`, freshHost()));
     await settle();
 
-    expect(bridge.sent("files.read")).toEqual([]);
+    expect(reads(bridge)).toEqual(["/tmp/control.png"]);
   }
 );
 
@@ -188,12 +195,13 @@ test.each([
 });
 
 test("an https image is an ordinary image, never read from the Host", async () => {
-  const bridge = installFakeBridge();
-  const view = render(message("![badge](https://example.com/badge.png)", freshHost()));
+  const bridge = hostWith(png(8, 8));
+
+  const view = render(message(`![badge](https://example.com/badge.png) ${CONTROL}`, freshHost()));
 
   await settle();
 
-  expect(bridge.sent("files.read")).toEqual([]);
+  expect(reads(bridge)).toEqual(["/tmp/control.png"]);
   expect(view.getByRole("img", { name: "badge" }).getAttribute("src")).toBe(
     "https://example.com/badge.png"
   );

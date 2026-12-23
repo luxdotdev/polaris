@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { PassThrough } from "node:stream";
+import { Deferred, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import {
   discoverDistros,
   discoveryOf,
@@ -11,7 +14,12 @@ import {
   WslDistro,
 } from "./distros.ts";
 import { FAKE_WSL_MESSAGES, writeFakeWsl } from "./fakeWsl.testing.ts";
-import { scriptedChildProcess, type SpawnRequest } from "../process/index.ts";
+import {
+  type ChildProcessApi,
+  type Spawned,
+  scriptedChildProcess,
+  type SpawnRequest,
+} from "../process/index.ts";
 
 const LIST = [
   "  NAME                   STATE           VERSION",
@@ -195,10 +203,74 @@ describe("discoverDistros", () => {
   });
 
   test("Windows' wsl.exe waiting on its install prompt is NotInstalled once it times out", async () => {
-    const fake = writeFakeWsl(dir, { distros: [], installed: false, prompts: true });
-
     const found = await Effect.runPromise(
-      discoverDistros({ ...fake, platform: "win32", timeoutMs: 1_000 })
+      Effect.gen(function* () {
+        const promptWritten = yield* Deferred.make<void>();
+
+        const processes: ChildProcessApi = {
+          spawn: () => {
+            const child = new EventEmitter();
+            const stdout = new PassThrough();
+            const stderr = new PassThrough();
+            let ended = false;
+
+            const close = () => {
+              if (ended) return;
+              ended = true;
+              stdout.end();
+              stderr.end();
+              child.emit("close", null, "SIGTERM");
+            };
+
+            setImmediate(() => {
+              stdout.write(
+                Buffer.from(
+                  "Windows Subsystem for Linux is not installed.\r\nPress any key to install Windows Subsystem for Linux.\r\n",
+                  "utf16le"
+                )
+              );
+              Deferred.doneUnsafe(promptWritten, Exit.void);
+            });
+
+            const spawned: Spawned = {
+              pid: 4242,
+              exitCode: null,
+              signalCode: null,
+              stdin: null,
+              stdout,
+              stderr,
+              kill: () => {
+                setImmediate(close);
+
+                return true;
+              },
+              unref: () => {},
+              on: (event, listener) => {
+                child.on(event, listener);
+              },
+              once: (event, listener) => {
+                child.once(event, listener);
+              },
+            };
+
+            return spawned;
+          },
+        };
+
+        const running = yield* Effect.forkChild(
+          discoverDistros({
+            platform: "win32",
+            checkService: false,
+            processes,
+            timeoutMs: 1_000,
+          })
+        );
+
+        yield* Deferred.await(promptWritten);
+        yield* TestClock.adjust("1 second");
+
+        return yield* Fiber.join(running);
+      }).pipe(Effect.provide(TestClock.layer()))
     );
 
     expect(found._tag).toBe("NotInstalled");

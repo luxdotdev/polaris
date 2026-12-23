@@ -3,6 +3,7 @@
  * identities (ADR 0129) is read in the live Worktree's book, as the listing files it.
  */
 import { expect, test } from "bun:test";
+import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DomainEvent, SessionId, Sweep, SweepId, Workspace, Worktree } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -85,9 +86,6 @@ const legacySweep = (cwd: string, id: string, at: string, endedAt: string | null
     pairing: null,
   });
 
-/** Before the Worktree's marker existed: its book is the identity-less one, not the live one. */
-const BEFORE_MARKER = "2000-01-01T00:00:00.000Z";
-
 test(
   "legacy Sweeps from before and after a Worktree's marker, beside a stamped one, read in the books the listing files them in",
   async () => {
@@ -98,6 +96,11 @@ test(
     try {
       await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
       const head = await gitText(cwd, ["rev-parse", "HEAD"]);
+      const { birthtimeMs } = await lstat(join(cwd, ".git"));
+
+      if (birthtimeMs <= 0) throw new Error("The Worktree marker has no filesystem birth time");
+      const beforeMarker = new Date(birthtimeMs - 60_000).toISOString();
+      const afterMarker = new Date(birthtimeMs + 60_000).toISOString();
 
       const answers = await Effect.runPromise(
         Effect.gen(function* () {
@@ -106,12 +109,12 @@ test(
           // S-1 ran in the checkout before this one: its book is not the live Worktree's.
           yield* commit(
             DomainEvent.cases.SweepStarted.make({
-              sweep: legacySweep(cwd, "S-1", BEFORE_MARKER, BEFORE_MARKER),
+              sweep: legacySweep(cwd, "S-1", beforeMarker, beforeMarker),
             })
           );
           yield* commit(
             DomainEvent.cases.SweepStarted.make({
-              sweep: legacySweep(cwd, "S-2", new Date().toISOString()),
+              sweep: legacySweep(cwd, "S-2", afterMarker),
             })
           );
           yield* record(WORKER, "Legacy flaw", "src/legacy.txt");

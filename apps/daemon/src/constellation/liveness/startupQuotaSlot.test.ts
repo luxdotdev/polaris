@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { AgentSession, CommandId, DomainEvent, SessionId, TurnId } from "@polaris/protocol";
-import { Context, Effect, Exit, Latch, Layer, Result, Scope, Stream, Struct } from "effect";
+import {
+  Context,
+  Effect,
+  Exit,
+  Latch,
+  Layer,
+  Predicate,
+  Result,
+  Scope,
+  Stream,
+  Struct,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { CID, draft, planned } from "../../engine/constellation.testing.ts";
-import { HostResources } from "../../resources/index.ts";
+import { HostLoad, HostResources } from "../../resources/index.ts";
 import { PlanLimitSink } from "../../services.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndexLive } from "../../usage/UsageIndex.ts";
@@ -13,7 +24,7 @@ import { UsageSessions } from "../../usage/sessions.ts";
 import { fixtureHost } from "../../usage/testing.ts";
 import { startAttempt } from "../composition/workers.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
-import { session, wait, world } from "../delivery/testing.ts";
+import { session, world } from "../delivery/testing.ts";
 import { ConstellationRuntime } from "../runtime.ts";
 import { workingAttemptsLayer } from "../working.ts";
 import { checkPairQuotas } from "./quota.ts";
@@ -37,7 +48,8 @@ const checkSlotYield = async (boundary: "readiness" | "commit") => {
     let weeklyReads = 0;
     let injected = false;
     const sawQuotaBlock = Latch.makeUnsafe(false);
-    const w = world(join(host.root, "events.sqlite"));
+    const briefSent = Latch.makeUnsafe(false);
+    const w = world(join(host.root, "events.sqlite"), { onRun: () => briefSent.open });
 
     const usage = UsageIndexLive({ dbPath: join(host.root, "usage.sqlite"), env: host.env }).pipe(
       Layer.provide(
@@ -59,7 +71,10 @@ const checkSlotYield = async (boundary: "readiness" | "commit") => {
         const sink = yield* PlanLimitSink;
 
         const resourceContext = yield* Layer.build(
-          HostResources.layer.pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+          HostResources.layer.pipe(
+            Layer.provide(Layer.succeed(EventStore)(store)),
+            Layer.provide(Layer.succeed(HostLoad)({ sample: () => ({ load: 0, cores: 1 }) }))
+          )
         );
 
         const resources = Context.get(resourceContext, HostResources);
@@ -152,25 +167,26 @@ const checkSlotYield = async (boundary: "readiness" | "commit") => {
 
         const sibling = yield* Scope.fork(yield* Effect.scope);
         const siblingId = SessionId.make("sibling");
-        yield* resources.acquireWorker(siblingId).pipe(Scope.provide(sibling), Effect.forkChild);
-        yield* wait(() =>
-          Effect.map(store.model, (m) =>
-            [...(m.hostResources?.leases.values() ?? [])].some(
-              (lease) => lease.sessionId === siblingId
-            )
-          )
-        );
+        const siblingAcquired = Latch.makeUnsafe(false);
+        yield* resources
+          .acquireWorker(siblingId)
+          .pipe(Effect.andThen(siblingAcquired.open), Scope.provide(sibling), Effect.forkChild);
+        yield* siblingAcquired.await;
         expect(acquisitions).toBe(1);
+
+        const queued = yield* store.subscribe({
+          filter: (item) =>
+            Predicate.isTagged(item, "Event") &&
+            Predicate.isTagged(item.envelope.event, "ResourceLeaseQueued") &&
+            item.envelope.event.sessionId === id,
+        });
+
         yield* sink.report(ultraWeekly);
-        yield* wait(() =>
-          Effect.map(store.model, (m) =>
-            [...(m.hostResources?.waiting.values() ?? [])].some((waiter) => waiter.sessionId === id)
-          )
-        );
+        yield* Stream.runHead(queued);
         expect(yield* store.hasCommandReceipt(command)).toBe(false);
         expect(w.turns).toHaveLength(0);
         yield* Scope.close(sibling, Exit.void);
-        yield* wait(() => Effect.succeed(w.turns.length === 1));
+        yield* briefSent.await;
         expect(acquisitions).toBe(2);
         expect(yield* store.hasCommandReceipt(command)).toBe(true);
         expect(w.turns.map(({ id }) => id)).toEqual([TurnId.make(command)]);

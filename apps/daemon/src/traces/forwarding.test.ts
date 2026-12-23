@@ -18,15 +18,6 @@ import {
   postTraces,
 } from "./testing.ts";
 
-const until = async (condition: () => boolean) => {
-  const deadline = Date.now() + 3000;
-
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Forwarded request did not arrive");
-    await Bun.sleep(5);
-  }
-};
-
 const collector = () => {
   const received: Array<{ body: Uint8Array; headers: Headers; path: string }> = [];
   let status = 200;
@@ -94,7 +85,7 @@ for (const [signal, contentType, body] of [
         });
 
         expect(response.status).toBe(200);
-        await until(() => f.forwarding.stats.delivered === 1);
+        await f.waitForForwarding((stats) => stats.delivered === 1);
         expect(target.received[0]!.body).toEqual(new Uint8Array(body));
         expect(target.received[0]!.headers.get("content-type")).toBe(contentType);
         expect(target.received[0]!.headers.get("authorization")).toBe("Bearer private-constructor");
@@ -135,11 +126,11 @@ test("collector outage keeps Polaris copy and live off switch cancels queued ret
         );
         expect((await postTraces(f.endpoint!)).status).toBe(200);
         expect((await Effect.runPromise(f.store.get(f.root, TRACE_ID))).spans).toHaveLength(1);
-        await until(() => f.forwarding.stats.failed > 0);
+        await f.waitForForwarding((stats) => stats.failed > 0);
         await Effect.runPromise(f.settings.patch(TEST_WORKSPACE, { forwarding: false }));
         // A send already on the wire is aborted, but the collector may still receive it.
         expect(f.forwarding.stats.queued).toBe(0);
-        await until(() => !f.forwarding.stats.sending);
+        await f.waitForForwarding((stats) => !stats.sending);
         const attempts = f.forwarding.stats.failed;
         expect(
           (await postTraces(f.endpoint!, traceFixture([spanFixture({ traceId: "b".repeat(32) })])))
@@ -167,7 +158,7 @@ test("local collection can be off while forwarding stays on", () =>
         })
       );
       expect((await postTraces(f.endpoint!)).status).toBe(200);
-      await until(() => f.forwarding.stats.delivered === 1);
+      await f.waitForForwarding((stats) => stats.delivered === 1);
       expect((await Effect.runPromise(f.store.list(f.root))).total).toBe(0);
     } finally {
       await target.server.stop(true);
@@ -231,7 +222,7 @@ test(
         expect((await Effect.runPromise(f.store.get(f.root, result.traceId))).spans[0]?.name).toBe(
           "vendor-once"
         );
-        await until(() => f.forwarding.stats.queued === 0);
+        expect(f.forwarding.stats).toMatchObject({ queued: 0, sending: false });
         expect(target.received).toHaveLength(1);
 
         const vendorCopy = decodeBatch(
@@ -247,7 +238,7 @@ test(
         await target.server.stop(true);
       }
     }),
-  30_000
+  60_000
 );
 
 test("settings RPC patches resolve through the shared service", () =>
@@ -297,7 +288,7 @@ test("a pending local store never delays delivery to the collector", async () =>
 
           return value;
         });
-        await until(() => f.forwarding.stats.delivered === 1);
+        await f.waitForForwarding((stats) => stats.delivered === 1);
         expect(completed).toBe(false);
         release();
         expect((await response).status).toBe(200);
@@ -361,7 +352,7 @@ for (const kind of ["session", "terminal"] as const)
         });
 
         expect(response.status).toBe(200);
-        await until(() => f.forwarding.stats.delivered === 1);
+        await f.waitForForwarding((stats) => stats.delivered === 1);
         expect(target.received[0]!.body).toEqual(new TextEncoder().encode(body));
         expect(target.received[0]!.headers.get("x-collector")).toBe("private-child-header");
         const detail = await Effect.runPromise(f.store.get(f.root, TRACE_ID));

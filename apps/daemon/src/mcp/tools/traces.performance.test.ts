@@ -1,9 +1,11 @@
 // RT2 repros (ENG-656) for `trace`, `traces` and SLOW history cost. Regressions from d0c65821e.
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { Effect, Option, Schema } from "effect";
 import { loadavg } from "node:os";
 import { TRACE_ID } from "../../traces/testing.ts";
-import { makeSpan, withStoredTools } from "./traces.testing.ts";
+import { listToolTraces } from "../../traces/queries.ts";
+import { context, makeSpan, withStoredTools } from "./traces.testing.ts";
 
 const perf = test.skipIf(process.env.POLARIS_TRACE_PERF !== "1");
 
@@ -52,12 +54,16 @@ const mainThreadStall = async <A>(run: () => Promise<A>) => {
   }, 5);
 
   const started = performance.now();
-  const value = await run();
-  const elapsed = performance.now() - started;
-  worst = Math.max(worst, performance.now() - last);
-  clearInterval(timer);
 
-  return { value, elapsed, worst };
+  try {
+    const value = await run();
+    const elapsed = performance.now() - started;
+    worst = Math.max(worst, performance.now() - last);
+
+    return { value, elapsed, worst };
+  } finally {
+    clearInterval(timer);
+  }
 };
 
 perf(
@@ -84,32 +90,89 @@ perf(
   300_000
 );
 
-perf(
-  "F7: `traces` loads every error trace in full to print one message",
-  () =>
-    withStoredTools(async (f) => {
-      for (let t = 0; t < 20; t++) {
-        const spans = requestTrace(traceId(t), 50, 99, 40, t * 1_000);
-        spans[1]!.status = { code: 2 };
-        await ingestAll(f.ingest, spans);
+const decodeSpanRow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    value: Schema.fromJsonString(
+      Schema.Struct({ traceId: Schema.String, parentId: Schema.NullOr(Schema.String) })
+    ),
+  })
+);
+
+class ReadCounter extends Database {
+  detailRows = 0;
+
+  private readonly counted = new WeakSet<object>();
+
+  override query<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(sql: string) {
+    const stmt = super.query<Row, Params>(sql);
+
+    if (this.counted.has(stmt)) return stmt;
+    this.counted.add(stmt);
+    const all = stmt.all.bind(stmt);
+    const get = stmt.get.bind(stmt);
+
+    Object.defineProperties(stmt, {
+      all: {
+        value: (...parameters: Parameters<typeof all>) => {
+          const rows = all(...parameters);
+          this.detailRows += rows.filter((row) => Option.isSome(decodeSpanRow(row))).length;
+
+          return rows;
+        },
+      },
+      get: {
+        value: (...parameters: Parameters<typeof get>) => {
+          const row = get(...parameters);
+
+          if (Option.isSome(decodeSpanRow(row))) this.detailRows++;
+
+          return row;
+        },
+      },
+    });
+
+    return stmt;
+  }
+}
+
+test("F7: trace listing reads at most one detail span per error summary", () =>
+  withStoredTools(async (f) => {
+    for (let t = 1; t <= 3; t++) {
+      const spans = requestTrace(traceId(t), 10, 9, 4, t * 1_000);
+
+      for (const [id, message] of [
+        [1, `checkout operation ${t} failed`],
+        [2, `later operation ${t} failed`],
+      ] as const) {
+        const span = spans[id]!;
+        span.status = { code: 2 };
+        span.events = [
+          {
+            name: "exception",
+            timeUnixNano: span.startTimeUnixNano,
+            attributes: [{ key: "exception.message", value: { stringValue: message } }],
+          },
+        ];
       }
 
-      const { value, elapsed, worst } = await mainThreadStall(() =>
-        f.tool("traces").call({ turn: "all" })
-      );
+      await f.ingest(spans);
+    }
 
-      console.log(
-        `load average ${loadavg()
-          .map((value) => value.toFixed(2))
-          .join("/")}`,
-        `traces over 20 error traces of 5k spans: ${elapsed.toFixed(0)} ms, stall ${worst.toFixed(0)} ms`
-      );
+    await Effect.runPromise(f.store.flush);
 
-      expect(value.isError).not.toBe(true);
-      expect(elapsed).toBeLessThan(1_000);
-    }),
-  300_000
-);
+    using db = new ReadCounter(f.databasePath, { readonly: true });
+    const page = listToolTraces(db, context.checkout, { limit: 2 });
+
+    expect(page.traces.map(({ id, spans }) => ({ id, spans }))).toEqual([
+      { id: traceId(3), spans: 101 },
+      { id: traceId(2), spans: 101 },
+    ]);
+    expect(page.errors).toEqual({
+      [traceId(3)]: "checkout operation 3 failed",
+      [traceId(2)]: "checkout operation 2 failed",
+    });
+    expect(db.detailRows).toBe(2);
+  }));
 
 perf(
   "F8: `span` loads the whole trace only to read its start time",
@@ -156,7 +219,10 @@ perf(
 
       const started = performance.now();
       const call = f.tool("trace").call({ id: TRACE_ID });
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      // The call has begun its reads by the next turn.
+      await new Promise<void>(function onTurn(resolve) {
+        setImmediate(resolve);
+      });
       const listStarted = performance.now();
 
       const listing = Effect.runPromise(

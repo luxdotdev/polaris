@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { Command, type CommandId, TurnId, TurnTrigger } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Command, type CommandId, type SessionId, TurnId, TurnTrigger } from "@polaris/protocol";
+import { Deferred, Effect } from "effect";
 import { CID, LEAD } from "../../engine/constellation.testing.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
-import { waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -23,25 +22,26 @@ import {
 } from "./resume.testing.ts";
 
 // Let the real Existing dispatch win after admission preflight but before the real quota commit.
-const commitRace = () => {
+const commitRace = (sessionId: SessionId) => {
   let pending: { commandId: CommandId | null; ahead: Effect.Effect<void> } | undefined;
-  let finished = false;
+  const finished = Deferred.makeUnsafe<void>();
 
   const wrap: WrapStore = (store) => ({
     ...store,
     commit: (input) => {
       const next = pending;
 
-      if (next === undefined || next.commandId !== input.commandId) return store.commit(input);
+      if (
+        next === undefined ||
+        next.commandId !== input.commandId ||
+        input.readTurnAssignment !== sessionId
+      )
+        return store.commit(input);
       pending = undefined;
 
       return next.ahead.pipe(
         Effect.andThen(store.commit(input)),
-        Effect.ensuring(
-          Effect.sync(() => {
-            finished = true;
-          })
-        )
+        Effect.ensuring(Deferred.succeed(finished, undefined))
       );
     },
   });
@@ -51,14 +51,14 @@ const commitRace = () => {
     before: (commandId: CommandId | null, ahead: Effect.Effect<void>) => {
       pending = { commandId, ahead };
     },
-    finished: () => finished,
+    finished: Deferred.await(finished),
   };
 };
 
 test.each(["native report", "reset timer"] as const)(
   "a standalone %s stays Limited when an unadmitted Existing assignment wins before commit",
   (path) => {
-    const race = commitRace();
+    const race = commitRace(worker.sessionId);
 
     return run(
       (f) =>
@@ -80,8 +80,7 @@ test.each(["native report", "reset timer"] as const)(
           expect(held.sessions.get(id)?.turns.at(-1)?.workerAttemptId).toBeNull();
           expect(held.constellations.get(CID)?.graph.attempts).toEqual([]);
 
-          if (path === "reset timer")
-            yield* waitUntil(f.armed, 500, "the standalone reset is armed");
+          if (path === "reset timer") yield* f.awaitSleep(RESET_MS);
 
           const reset = resetReceipt(id, turnId, 0);
           race.before(
@@ -101,11 +100,7 @@ test.each(["native report", "reset timer"] as const)(
                 }),
               })
             );
-          yield* waitUntil(
-            race.finished,
-            500,
-            "the quota commit returned after the competing assignment"
-          );
+          yield* race.finished;
           const model = yield* store.model;
           const record = model.sessions.get(id)!;
           expect(model.constellations.get(CID)?.graph.attempts[0]).toMatchObject({
@@ -121,21 +116,13 @@ test.each(["native report", "reset timer"] as const)(
           expect(sends()).toHaveLength(1);
 
           if (path === "native report") {
-            yield* waitUntil(
-              () => live.interrupts === 1,
-              500,
-              "the unadmitted report was interrupted"
-            );
+            yield* f.awaitInterrupt(id);
 
             return;
           }
 
           yield* settle(worker);
-          yield* waitUntil(
-            () => sends().length === 2,
-            2_000,
-            "the same reset retries after settlement"
-          );
+          yield* f.awaitSend(id, 2);
           expect(sends()[1]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
           expect(yield* store.hasCommandReceipt(reset)).toBe(true);
         }),

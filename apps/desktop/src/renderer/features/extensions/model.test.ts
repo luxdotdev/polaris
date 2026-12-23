@@ -42,7 +42,8 @@ test("Settings lists live Pairings newest first and drops revoked ones", () => {
     pairing("old", "2026-10-01T00:00:00Z"),
     pairing("gone", "2026-10-20T00:00:00Z", { revokedAt: "2026-10-21T00:00:00Z" }),
     pairing("new", "2026-10-22T00:00:00Z"),
+    pairing("middle", "2026-10-10T00:00:00Z"),
   ]);
 
-  expect(listed.map((p) => p.name)).toEqual(["new", "old"]);
+  expect(listed.map((p) => p.name)).toEqual(["new", "middle", "old"]);
 });

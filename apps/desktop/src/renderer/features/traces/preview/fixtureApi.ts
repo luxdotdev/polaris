@@ -95,7 +95,7 @@ export const findTrace = (scene: TracesScene, prefix: string): Result<TraceDetai
 };
 
 /** Nearest-rank percentile `p` (0–100) of `values`; null with no values. */
-export const nearestRank = (values: ReadonlyArray<number>, p: number): number | null => {
+const nearestRank = (values: ReadonlyArray<number>, p: number): number | null => {
   const sorted = values.toSorted((a, b) => a - b);
 
   return sorted.length === 0

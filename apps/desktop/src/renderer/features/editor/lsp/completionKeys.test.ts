@@ -1,4 +1,5 @@
 import "../../../test/dom.testing.ts";
+import { Vim, getCM } from "@replit/codemirror-vim";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { autocompletion, currentCompletions } from "@codemirror/autocomplete";
 import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
@@ -21,6 +22,7 @@ let unforward: (() => void) | null = null;
 afterEach(() => {
   unforward?.();
   view?.destroy();
+  view?.dom.parentElement?.remove();
   view = null;
   unforward = null;
 });
@@ -55,9 +57,9 @@ const ctrlSpace = (target: EditorView) =>
     })
   );
 
+/** The open list's options, once CodeMirror has asked the source and shown its answer. */
 const listed = async (target: EditorView) => {
-  for (let wait = 0; wait < 40 && currentCompletions(target.state).length === 0; wait++)
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  while (currentCompletions(target.state).length === 0) await Bun.sleep(5);
 
   return currentCompletions(target.state);
 };
@@ -74,7 +76,6 @@ test("⌃Space opens completion with the file's words when no server answers", a
 
 test("⌃Space opens completion in vim's insert mode", async () => {
   const shown = editor("alpha beta\nal", await vimExtension());
-  const { Vim, getCM } = await import("@replit/codemirror-vim");
   const cm = getCM(shown);
 
   if (cm === null) throw new Error("vim did not attach");

@@ -4,6 +4,7 @@ import {
   AttemptCause,
   Command,
   CommandId,
+  DomainEvent,
   MessageTarget,
   ReviewAction,
   TurnId,
@@ -23,7 +24,8 @@ import { ConstellationSessionEffects, DeliveryInput } from "../delivery/inputs.t
 import { finish, send, setup, wait, world } from "../delivery/testing.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
 import { Constellations } from "../service.ts";
-import { inputQueueWorld } from "./inputQueue.testing.ts";
+import { InputWaits, inputQueueWorld, inputWaitsLayer } from "./inputQueue.testing.ts";
+import { awaitSessionWait } from "./sessionWait.testing.ts";
 import { sendBack } from "./sendback.testing.ts";
 import { startAttempt } from "./workers.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -59,13 +61,14 @@ for (const route of ["local", "remote-steer", "remote-message"] as const)
           })
           .pipe(Effect.forkChild);
 
-        yield* Effect.yieldNow;
+        const waits = yield* InputWaits;
+        yield* awaitSessionWait(waits(), prompt);
+        expect(yield* store.hasCommandReceipt(CommandId.make("queued-user"))).toBe(false);
         const startup = yield* startAttempt(graph, attempt).pipe(Effect.forkChild);
         yield* finish(sid);
         yield* Fiber.join(startup);
-        yield* wait(() =>
-          Effect.map(store.model, (m) => m.sessions.get(sid)?.session.state === "working")
-        );
+        const briefId = TurnId.make(`${attempt.id}:start`);
+        yield* wait(() => Effect.succeed(driver.latest(sid)?.turns[0]?.turnId === briefId));
         const briefHarness = driver.latest(sid)!;
         expect(briefHarness.turns).toHaveLength(1);
         expect((yield* store.model).sessions.get(sid)!.turns.at(-1)!.id).toBe(
@@ -103,9 +106,8 @@ for (const route of ["local", "remote-steer", "remote-message"] as const)
                 () => Effect.void
               );
 
-        const delivered = yield* delivery.pipe(Effect.forkChild);
-        yield* wait(() => Effect.succeed(briefHarness.steers.length === 1));
-        yield* Fiber.join(delivered);
+        yield* delivery;
+        expect(yield* store.hasCommandReceipt(CommandId.make("queued-user"))).toBe(false);
         expect(briefHarness.steers).toEqual([input.text]);
         expect(briefHarness.turns).toHaveLength(1);
         expect((yield* store.model).sessions.get(sid)!.turns.at(-1)!.id).toBe(
@@ -117,9 +119,12 @@ for (const route of ["local", "remote-steer", "remote-message"] as const)
         expect(briefHarness.turns[1]!.prompt).toBe("User prompt");
         expect(briefHarness.steers).toEqual([input.text]);
         yield* recordSendbackTrace(`lead-steer-${route}`);
-      }).pipe(Effect.provide(layer), Effect.provideService(ConstellationOwner, HOST))
+      }).pipe(
+        Effect.provide(layer.pipe(Layer.provideMerge(inputWaitsLayer(draft().sessionId)))),
+        Effect.provideService(ConstellationOwner, HOST)
+      )
     );
-  }, 10000);
+  }, 60_000);
 
 test("startup guard rejection clears the fence while the Attempt stays working", async () => {
   const { driver, layer } = inputQueueWorld(makeFakes(), makeFakeDriver("codex", { steer: true }));
@@ -136,12 +141,14 @@ test("startup guard rejection clears the fence while the Attempt stays working",
       const attempt = yield* sendBack();
       const graph = (yield* store.model).constellations.get(CID)!.graph;
       let eligible = true;
+      const rejectStartup = yield* Deferred.make<void>();
 
       const startup = yield* startAttempt(graph, attempt, () => Effect.succeed(eligible)).pipe(
         Effect.provideService(ConstellationSessionEffects, {
           ...effects,
           retire: (id) =>
             effects.retire(id).pipe(
+              Effect.andThen(Deferred.await(rejectStartup)),
               Effect.andThen(
                 Effect.sync(() => {
                   eligible = false;
@@ -166,8 +173,20 @@ test("startup guard rejection clears the fence while the Attempt stays working",
         })
         .pipe(Effect.forkChild);
 
-      yield* Effect.yieldNow;
+      const waits = yield* InputWaits;
+      yield* awaitSessionWait(waits(), prompt);
+      const before = (yield* store.model).sequence;
       yield* finish(sid);
+
+      const ended = (yield* store.readEvents({
+        after: before,
+        upTo: (yield* store.model).sequence,
+        sessionId: sid,
+      })).find(({ event }) => DomainEvent.guards.TurnEnded(event) && event.turn.id === old.id);
+
+      if (ended === undefined) throw new Error("Old Turn did not end");
+      yield* awaitSessionWait(waits(ended.sequence), prompt);
+      yield* Deferred.succeed(rejectStartup, undefined);
       expect(yield* Fiber.join(startup)).toEqual(Exit.succeed(attempt.id));
       expect((yield* store.model).constellations.get(CID)!.graph.attempts.at(-1)!.state).toBe(
         "working"
@@ -192,9 +211,12 @@ test("startup guard rejection clears the fence while the Attempt stays working",
       expect(markerEvents.some((e) => e.commandId === `${attempt.id}:startup-failed`)).toBe(false);
       expect((yield* store.model).sessions.get(sid)!.session.lastError).toBeNull();
       yield* recordSendbackTrace("guard-rejected-input");
-    }).pipe(Effect.provide(layer), Effect.provideService(ConstellationOwner, HOST))
+    }).pipe(
+      Effect.provide(layer.pipe(Layer.provideMerge(inputWaitsLayer(draft().sessionId)))),
+      Effect.provideService(ConstellationOwner, HOST)
+    )
   );
-}, 10000);
+}, 60_000);
 
 test("stopping setup preserves an Existing Session for queued input and a new Attempt", async () => {
   const first = Attempt.make(
@@ -244,7 +266,7 @@ test("stopping setup preserves an Existing Session for queued input and a new At
               Effect.as(null)
             ),
         }),
-        Effect.exit,
+        Effect.catchTag("StartupAbandoned", (error) => Effect.succeed(error.attemptId)),
         Effect.forkChild
       );
 
@@ -263,7 +285,9 @@ test("stopping setup preserves an Existing Session for queued input and a new At
         })
         .pipe(Effect.forkChild);
 
-      yield* Effect.yieldNow;
+      const waits = yield* InputWaits;
+      yield* awaitSessionWait(waits(), prompt);
+      expect(yield* store.hasCommandReceipt(CommandId.make("stopped-setup-user"))).toBe(false);
       yield* graphs.command(
         { kind: "user" },
         CommandId.make("stop-during-setup"),
@@ -275,7 +299,7 @@ test("stopping setup preserves an Existing Session for queued input and a new At
         })
       );
       yield* Deferred.succeed(release, undefined);
-      expect(Exit.isFailure(yield* Fiber.join(startup))).toBe(true);
+      expect(yield* Fiber.join(startup)).toBe(first.id);
       expect(yield* store.hasCommandReceipt(CommandId.make(`${first.id}:startup-failed`))).toBe(
         true
       );
@@ -306,6 +330,10 @@ test("stopping setup preserves an Existing Session for queued input and a new At
       const current = (yield* store.model).constellations.get(CID)!.graph;
       expect(current.attempts.at(-1)!.id).toBe(next.id);
       yield* startAttempt(current, next);
+      const nextBrief = TurnId.make(`${next.id}:start`);
+      yield* wait(() =>
+        Effect.succeed(driver.latest(first.sessionId)?.turns[0]?.turnId === nextBrief)
+      );
       expect(yield* store.hasCommandReceipt(CommandId.make(`${next.id}:start`))).toBe(true);
       expect((yield* store.model).sessions.get(first.sessionId)!.session.state).toBe("working");
       expect((yield* store.model).sessions.get(first.sessionId)!.session.lastError).toBeNull();
@@ -313,6 +341,9 @@ test("stopping setup preserves an Existing Session for queued input and a new At
         "stopped-setup-new-attempt",
         new Map([["stop-during-setup", { offlineSessionIds: [], commanded: true }]])
       );
-    }).pipe(Effect.provide(layer), Effect.provideService(ConstellationOwner, HOST))
+    }).pipe(
+      Effect.provide(layer.pipe(Layer.provideMerge(inputWaitsLayer(first.sessionId)))),
+      Effect.provideService(ConstellationOwner, HOST)
+    )
   );
-}, 10000);
+}, 60_000);

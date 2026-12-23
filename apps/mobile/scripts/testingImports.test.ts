@@ -189,17 +189,30 @@ describe("*.testing.ts modules in a release bundle", () => {
     expect(resolve(false, "../stats/fixtures.testing")).toEqual({ type: "empty" });
   });
 
+  test("a read when the module loads is found, through a function too; one behind __DEV__ isn't", () => {
+    const reads = (code: string) =>
+      loadTimeReads("a.ts", `import { demo } from "./demo.testing.ts";\n${code}`);
+
+    expect(reads("export const shown = demo();")).toEqual(["a.ts:2 demo"]);
+    expect(reads("const f = () => demo();\nf();")).toEqual(["a.ts:3 f"]);
+    expect(reads("export const shown = __DEV__ ? demo() : null;")).toEqual([]);
+  });
+
   test("no app module reads one when it loads, so the empty module can't crash a release", async () => {
     const reads: Array<string> = [];
+    let importers = 0;
 
     for await (const file of new Bun.Glob("src/**/*.{ts,tsx}").scan(appDir)) {
       if (/\.(test|testing)\.tsx?$/.test(file)) continue;
 
       const code = await Bun.file(join(appDir, file)).text();
 
-      if (/\.testing(\.tsx?)?["']/.test(code)) reads.push(...loadTimeReads(file, code));
+      if (!/\.testing(\.tsx?)?["']/.test(code)) continue;
+      importers += 1;
+      reads.push(...loadTimeReads(file, code));
     }
 
+    expect(importers).toBeGreaterThan(0);
     expect(reads).toEqual([]);
   });
 });

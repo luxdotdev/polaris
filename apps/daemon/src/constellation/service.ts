@@ -69,6 +69,7 @@ import { recordedChecks } from "./recordedChecks.ts";
 import { CleanupReports, cleanupText } from "./cleanup/reports.ts";
 import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
+import { ConstellationTimestamp } from "./delivery/time.ts";
 import {
   admitNavigatorStart,
   decideNavigatorStart,
@@ -463,6 +464,7 @@ const make = Effect.gen(function* () {
     given: ConstellationCommand
   ) {
     const before = yield* store.model;
+    const timestamp = yield* ConstellationTimestamp;
 
     const storeRefused = (error: { readonly message: string }) =>
       refusal(before.constellations.get(given.constellationId), [
@@ -509,7 +511,7 @@ const make = Effect.gen(function* () {
         ...prepared,
         binding,
         hostId,
-        now: new Date().toISOString(),
+        now: timestamp(),
         recordedChecks: recorded,
         resourceHolders,
         defaults,

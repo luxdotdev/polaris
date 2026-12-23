@@ -8,6 +8,8 @@ import { HostPlatform } from "../platform/index.ts";
 import { newTempDir } from "../platform/tempDir.testing.ts";
 import { SimulatorHub, SimulatorHubLive } from "./hub.ts";
 import { SimulatorDetection } from "./index.ts";
+import { publishFile } from "../../../../tooling/test/publishFile.ts";
+import { wholeLines } from "../../../../tooling/test/wholeLines.ts";
 
 export const OURS = "AAAAAAAA-0000-0000-0000-000000000001";
 
@@ -85,7 +87,7 @@ export const fakeHost = (idleMs = 300, { android = false } = {}): FakeHost => {
 
   return {
     dir,
-    log: () => readFileSync(logPath, "utf8").split("\n").filter(Boolean),
+    log: () => wholeLines(logPath),
     wedge: (on) => (on ? writeFileSync(wedgePath, "") : rmSync(wedgePath, { force: true })),
     booted: (id) => {
       const { simulators, emulators } = read();
@@ -95,7 +97,7 @@ export const fakeHost = (idleMs = 300, { android = false } = {}): FakeHost => {
     bootOutside: (id) => {
       const current = read();
 
-      writeFileSync(
+      publishFile(
         devices,
         JSON.stringify({
           ...current,
@@ -135,14 +137,9 @@ export const fakeHost = (idleMs = 300, { android = false } = {}): FakeHost => {
   };
 };
 
-/** Polls `check` every 10 ms until it holds, failing after `timeoutMs`: generous, for a loaded test run. */
-export const until = async (check: () => boolean, timeoutMs = 10_000) => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await Bun.sleep(10);
-  }
+/** Polls `check` every 10 ms until it holds; the test's own timeout is the only limit. */
+export const until = async (check: () => boolean) => {
+  while (!check()) await Bun.sleep(10);
 };
 
 export const alive = (pid: number | null) => {

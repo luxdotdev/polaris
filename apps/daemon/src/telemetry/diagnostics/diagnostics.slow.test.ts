@@ -37,6 +37,7 @@ import {
   verifyIdentity,
   verifySignatures,
 } from "@polaris/telemetry/identity";
+import type { TelemetryFetch } from "@polaris/telemetry/send";
 import { Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { EventStore } from "../../store/EventStore.ts";
@@ -54,6 +55,7 @@ import {
   installProcessCrashHooks,
   scrubCpuProfile,
   type RawCpuProfile,
+  type ProfileBreachResult,
 } from "./index.ts";
 
 const START = Date.parse("2026-12-09T14:15:00Z");
@@ -158,6 +160,8 @@ const fakeServer = (options?: {
   const crashes: Array<typeof SignedCrashReport.Type> = [];
   const profileReqs: Array<typeof ProfileUpload.Type> = [];
   const uploadedBlobs: Array<UploadedBlob> = [];
+  const validPuts: Array<string> = [];
+  const attempts: Array<string> = [];
   const profileDays = new Map<string, string>();
 
   const expectedPuts = new Map<
@@ -186,6 +190,7 @@ const fakeServer = (options?: {
       return new Response(null, { status: 400 });
     }
 
+    validPuts.push(new URL(request.url).pathname);
     const putStatus = options?.putStatus ?? 200;
 
     if (putStatus >= 200 && putStatus < 300) {
@@ -309,12 +314,24 @@ const fakeServer = (options?: {
     },
   });
 
+  const request: TelemetryFetch = async (url, init) => {
+    const target = new URL(url);
+    attempts.push(`${init.method} ${target.pathname}`);
+
+    if (target.origin !== server.url.origin) throw new Error(`Unexpected telemetry URL: ${url}`);
+
+    return fetch(url, init);
+  };
+
   return {
     registered,
     crashes,
     profileReqs,
     uploadedBlobs,
     reports,
+    validPuts,
+    attempts,
+    request,
     reportUrl: new URL(reportPath, server.url).href,
     registrationUrl: new URL(registerPath, server.url).href,
     crashUrl: new URL(crashPath, server.url).href,
@@ -335,6 +352,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
       channel: STABLE_BUILD.channel,
       performanceClass: "low",
       now: () => now,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
@@ -359,8 +377,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
 
     // Held: zero network calls.
     expect(await diag.flushCrashes()).toBe(0);
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(server.attempts).toEqual([]);
 
     // Release hold: registers and uploads both signed CrashReports.
     diag.updateConsent(resolveConsent(DISMISSED, {}, STABLE_BUILD));
@@ -399,12 +416,14 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
     expect(diag.pendingCrashCount()).toBe(0);
     expect(existsSync(join(telemetryDir, "crashes.json"))).toBe(false);
     expect(diag.recordCrash("uncaughtException", "at apps/daemon/src/main.ts:6:1")).toBe(false);
+    expect(await diag.flushCrashes()).toBe(0);
+    expect(server.attempts).toHaveLength(3);
   } finally {
     detach();
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and uploaded to presigned R2 once per UTC day", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -524,7 +543,7 @@ test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and up
     stableDiag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -536,6 +555,7 @@ test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
       version: "0.15.0-nightly.20261209",
       channel: NIGHTLY_BUILD.channel,
       now: () => START,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
@@ -549,12 +569,13 @@ test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
       status: "skipped",
       reason: "upload-failed",
     });
-    expect(diag.takeUploadedProfileId()).toBeNull();
+    expect(server.validPuts).toHaveLength(1);
+    expect(diag.takeUploadedProfileId(toUtcHour(START))).toBeNull();
   } finally {
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("live node:inspector capture scrubs home and repo paths and parses with Traces parser", async () => {
   const controller = new AbortController();
@@ -571,7 +592,7 @@ test("live node:inspector capture scrubs home and repo paths and parses with Tra
   expect(json).not.toContain(homedir());
   expect(json).not.toContain(process.cwd());
   expect(parseProfile(json, "/unused").durationMs).toBeGreaterThanOrEqual(0);
-}, 15_000);
+}, 60_000);
 
 test("Daemon re-registers on 401 not_registered and aborts in-flight CPU Profile capture on tier opt-out", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -644,7 +665,7 @@ test("Daemon re-registers on 401 not_registered and aborts in-flight CPU Profile
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 function raisePolarisCrash(): Error {
   return new Error(`secret user path ${homedir()}/private-repo/.env token=sk_secret`);
@@ -676,37 +697,36 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
       env: scenario.env,
       build: STABLE_BUILD,
       version: VERSION,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
       processTarget: emitter,
     });
 
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+
+        return yield* Effect.gen(function* () {
           const diagnostics = yield* DaemonDiagnostics;
 
           emitter.emit("uncaughtExceptionMonitor", raisePolarisCrash(), "uncaughtException");
-          yield* Effect.promise(() => diagnostics.flushCrashes());
-        }).pipe(Effect.provide(layer))
-      )
+
+          return yield* Effect.promise(() => diagnostics.flushCrashes());
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(TestClock.layer()))
     );
   };
 
   try {
-    // 1. crashReports off: nothing sent.
-    await runScenario({ crashReports: false, env: {} });
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(await runScenario({ crashReports: false, env: {} })).toBe(0);
+    expect(server.attempts).toEqual([]);
 
-    // 2. POLARIS_TELEMETRY=no (C4 override): nothing sent even when crashReports is on.
-    await runScenario({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } });
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(await runScenario({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } })).toBe(0);
+    expect(server.attempts).toEqual([]);
 
-    // 3. Enabled & dismissed: real Polaris crash reaches /crashes verified and scrubbed.
-    await runScenario({ crashReports: true, env: {} });
+    expect(await runScenario({ crashReports: true, env: {} })).toBe(1);
     expect(server.crashes).toHaveLength(1);
     const received = server.crashes[0]!;
     const wire = JSON.stringify(received);
@@ -721,16 +741,7 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
   } finally {
     await server.close();
   }
-}, 20_000);
-
-const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 500; i++) {
-    if (ready()) return;
-    await Bun.sleep(10);
-  }
-
-  throw new Error("Timed out waiting for Diagnostics");
-};
+}, 60_000);
 
 const measuredReply = (store: EventStore["Service"], key: string, latencyMs: number) => {
   const sessionId = SessionId.make(`diagnostic-${key}`);
@@ -762,11 +773,18 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
   const root = tempDir();
   const profilePath = join(root, "profile-day");
   const settingsPath = join(root, "settings.json");
+
   hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
     ...DISABLED_CRASHES,
     usageMetrics: false,
     cpuProfiles: true,
   });
+
+  const subscribed = Promise.withResolvers<void>();
+  const observed = Promise.withResolvers<{ observedMs: number; result: ProfileBreachResult }>();
+  const firstTick = Promise.withResolvers<void>();
+  const secondTick = Promise.withResolvers<void>();
+  let ticks = 0;
 
   const layer = daemonTelemetryWithDiagnostics(
     {
@@ -776,12 +794,23 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
       build: STABLE_BUILD,
       version: VERSION,
       jitterMs: 0,
+      onTickComplete: () => {
+        ticks++;
+
+        if (ticks === 1) firstTick.resolve();
+
+        if (ticks === 2) secondTick.resolve();
+      },
       reportUrl: fake.reportUrl,
       registrationUrl: fake.registrationUrl,
     },
     {
       profileUrl: fake.profileUrl,
       captureProfile: async () => sampleRawProfile("profile-must-not-leak"),
+      budgetObservation: {
+        subscribed: subscribed.resolve,
+        completed: (observedMs, result) => observed.resolve({ observedMs, result }),
+      },
     }
   ).pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
 
@@ -791,24 +820,31 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
         yield* TestClock.setTime(now);
         yield* Effect.gen(function* () {
           const store = yield* EventStore;
+
+          yield* Effect.promise(() => subscribed.promise);
           yield* measuredReply(store, "fast", 100);
-          yield* Effect.yieldNow;
-          expect(existsSync(profilePath)).toBe(false);
           yield* measuredReply(store, "slow", 8_000);
-          yield* Effect.promise(() =>
-            until(
-              () =>
-                fake.uploadedBlobs.length === 1 &&
-                readFileSync(profilePath, "utf8").includes(fake.profileReqs[0]!.profileId)
-            )
-          );
+
+          const observation = yield* Effect.promise(() => observed.promise);
+
+          expect(fake.uploadedBlobs).toHaveLength(1);
+
+          const profileId = fake.profileReqs[0]?.profileId;
+
+          if (profileId === undefined) throw new Error("Missing profile upload request");
+          expect(observation).toEqual({
+            observedMs: 8000,
+            result: { status: "uploaded", profileId },
+          });
+          expect(readFileSync(profilePath, "utf8")).toContain(profileId);
           expect(fake.uploadedBlobs[0]?.gunzippedText).not.toContain("profile-must-not-leak");
           expect(fake.uploadedBlobs[0]?.gunzippedText).toContain("(external)");
           expect(fake.reports).toHaveLength(0);
 
           now += 60 * 60_000;
           yield* TestClock.setTime(now);
-          yield* Effect.promise(() => until(() => fake.reports.length === 1));
+          yield* Effect.promise(() => firstTick.promise);
+          expect(fake.reports).toHaveLength(1);
           expect(readFileSync(profilePath, "utf8")).not.toContain(fake.profileReqs[0]!.profileId);
           expect(fake.reports[0]?.report).toMatchObject({
             kind: "hourly",
@@ -819,8 +855,10 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
           });
           now += 60 * 60_000;
           yield* TestClock.setTime(now);
-          yield* Effect.yieldNow;
+          yield* Effect.promise(() => secondTick.promise);
+
           const telemetry = yield* DaemonTelemetry;
+
           expect((yield* telemetry.status).queuedReports).toBe(0);
           expect(fake.reports).toHaveLength(1);
         }).pipe(Effect.provide(layer));
@@ -829,4 +867,4 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
   } finally {
     await fake.close();
   }
-}, 20_000);
+}, 60_000);

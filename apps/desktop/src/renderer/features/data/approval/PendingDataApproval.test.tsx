@@ -18,6 +18,7 @@ import { dataTabsStore } from "../model/store.ts";
 import type { DataTab } from "../model/tabs.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import {
   FIXTURE_DATA_APPROVAL,
@@ -247,7 +248,7 @@ const answers = (bridge: ReturnType<typeof installFakeBridge>) =>
       Predicate.isTagged(command, "RespondToApproval") ? [command.decision] : []
     );
 
-const pause = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+const pause = () => act(drained);
 
 test("a request whose source is approved while it waits settles itself, once, leaving no rule (F3)", async () => {
   const bridge = installFakeBridge();
@@ -282,6 +283,10 @@ describe("a list that says approved from before the request never answers it (V-
 
     expect(answers(bridge)).toEqual([]);
     expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
+
+    await sources.next(analytics({ access: "approved" }));
+    await pause();
+    expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
   });
 
   test("with the sources feed failed, no request or retry is answered from the kept list", async () => {
@@ -298,6 +303,7 @@ describe("a list that says approved from before the request never answers it (V-
     raise("r-failed-feed-retry");
     await pause();
 
+    expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
     expect(answers(bridge)).toEqual([]);
   });
 });

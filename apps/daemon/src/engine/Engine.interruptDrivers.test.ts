@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command, CommandRejected, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Duration, Effect, type Scope } from "effect";
+import { Clock, Duration, Effect, Latch, Layer, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { makeClaudeDriver } from "../harness/claude/ClaudeDriver.ts";
 import { FakeClaude, holdClaudeProcess } from "../harness/claude/fakeClaude.ts";
 import { makeCodexDriver } from "../harness/codex/CodexDriver.ts";
@@ -32,8 +33,8 @@ afterEach(() => {
 /** A driver on its fake Harness, and what the fake saw of the Stop. */
 interface Case {
   readonly driver: Effect.Effect<HarnessDriver, never, Scope.Scope>;
-  /** Called once the Turn is with the Harness, for fakes that must say it started. */
-  readonly begin: () => void;
+  /** Completes the protocol setup after sendTurn returns. */
+  readonly begin: Effect.Effect<unknown>;
   /** The Harness was asked to interrupt. */
   readonly asked: () => boolean;
   /** Polaris let go of the Harness's session. */
@@ -58,7 +59,7 @@ const claude = (onQuery?: (fake: FakeClaude) => void): Case => {
         stagingDir: "/tmp/polaris-staging",
       })
     ),
-    begin: () => {},
+    begin: Effect.promise(() => fake.nextInput(0)),
     asked: () => fake.interrupts === 1,
     closed: () => fake.closed,
     restarts: () => 0,
@@ -88,7 +89,7 @@ const codex = (): Case => {
       spawnAppServer: false,
       codexPath: "/opt/codex/bin/codex",
     }),
-    begin: () => {},
+    begin: Effect.void,
     asked: () => server.requests("turn/interrupt").length === 1,
     closed: () => server.requests("thread/unsubscribe").length === 1,
     restarts: () => 0,
@@ -109,7 +110,9 @@ const opencode = (shared: boolean) => (): Case => {
   return {
     driver: shared ? Effect.andThen(Effect.orDie(fake.asServer().lease), driver) : driver,
     // OpenCode has no Turn id: the Turn is the run the server says it started.
-    begin: () => fake.emit(openCodeEvents(FAKE_SESSION_ID).started()),
+    begin: waitUntil(() => fake.openStreams() > 0).pipe(
+      Effect.andThen(Effect.sync(() => fake.emit(openCodeEvents(FAKE_SESSION_ID).started())))
+    ),
     asked: () => fake.sent(`POST /api/session/${FAKE_SESSION_ID}/interrupt`).length === 1,
     closed: () => fake.openStreams() === 0,
     restarts: fake.restarts,
@@ -130,12 +133,51 @@ const GRACE = Duration.millis(120);
 /** Runs `body` on an Engine with the case's driver, once its Turn was stopped and never ended. */
 const stopped = <A, E>(
   make: () => Case,
-  body: (fake: Case) => Effect.Effect<A, E, Engine | EventStore>
+  body: (
+    fake: Case,
+    expire: Effect.Effect<void>,
+    childExitWait: Effect.Effect<void>
+  ) => Effect.Effect<A, E, Engine | EventStore>,
+  releaseChild = Effect.void
 ) => {
   const fake = make();
 
   const program = Effect.gen(function* () {
-    const driver = yield* fake.driver;
+    const clock = yield* TestClock.make({ warningDelay: "1 minute" });
+    const graceArmed = Latch.makeUnsafe();
+    const childExitWait = Latch.makeUnsafe();
+    const handed = Latch.makeUnsafe();
+
+    const observed: Clock.Clock = {
+      ...clock,
+      sleep: (duration) => {
+        const millis = Duration.toMillis(duration);
+
+        const entered =
+          millis === Duration.toMillis(GRACE)
+            ? graceArmed.open
+            : millis === 5000
+              ? childExitWait.open
+              : Effect.void;
+
+        return entered.pipe(Effect.andThen(clock.sleep(duration)));
+      },
+    };
+
+    const real = yield* fake.driver;
+
+    const driver: HarnessDriver = {
+      ...real,
+      open: (options) =>
+        real.open(options).pipe(
+          Effect.map((session) => ({
+            ...session,
+            sendTurn: (input) => session.sendTurn(input).pipe(Effect.tap(() => handed.open)),
+          }))
+        ),
+    };
+
+    const expire = graceArmed.await.pipe(Effect.andThen(clock.adjust(GRACE)));
 
     return yield* Effect.gen(function* () {
       yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
@@ -154,17 +196,17 @@ const stopped = <A, E>(
           attachments: [],
         })
       );
-      yield* waitFor((m) => m.sessions.get(S)?.session.state === "working", 5000);
-      fake.begin();
-      // The Harness has the Turn before it is stopped.
-      yield* Effect.sleep(Duration.millis(20));
+      yield* handed.await;
+      yield* fake.begin;
+      yield* waitFor((m) => m.sessions.get(S)?.session.state === "working");
 
       yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
-      yield* waitUntil(fake.asked, 2000, "the Harness is asked to interrupt");
+      yield* waitUntil(fake.asked, undefined, "the Harness is asked to interrupt");
       expect(fake.closed()).toBe(false);
 
-      return yield* body(fake);
+      return yield* body(fake, expire, childExitWait.await);
     }).pipe(
+      Effect.ensuring(releaseChild),
       Effect.provide(
         engineLayer({
           filename: join(tempDir(), "state.sqlite"),
@@ -173,8 +215,9 @@ const stopped = <A, E>(
             { driver, sessions: [], latest: () => undefined, server: NO_SERVER, follow: NO_FOLLOW },
           ],
           interruptGrace: GRACE,
-        })
-      )
+        }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(observed)))
+      ),
+      Effect.provideService(Clock.Clock, observed)
     );
   });
 
@@ -194,40 +237,37 @@ describe("Stop, with a Harness that never ends the Turn", () => {
         release = holdClaudeProcess(fake.options!);
       });
 
-    try {
-      await stopped(make, (fake) =>
+    await stopped(
+      make,
+      (fake, expire, childExitWait) =>
         Effect.gen(function* () {
-          yield* waitUntil(
-            fake.closed,
-            1000,
-            "query.close returned while the child is still running"
-          );
-          yield* Effect.sleep("20 millis");
+          yield* expire;
+          yield* childExitWait;
+          expect(fake.closed()).toBe(true);
           expect((yield* (yield* EventStore).model).sessions.get(S)?.turns[0]).toMatchObject({
             status: "working",
             endedAt: null,
           });
-          yield* Effect.promise(release!);
+          yield* Effect.promise(() => release!());
           const settled = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
           expect(settled.sessions.get(S)?.turns[0]?.status).toBe("interrupted");
-        })
-      );
-    } finally {
-      await release?.();
-    }
+        }),
+      Effect.promise(async () => await release?.())
+    );
   });
 
   test("opencode, the only session on its server, is closed after the grace and its Turn ends Interrupted", () =>
-    stopped(opencode(false), (fake) =>
+    stopped(opencode(false), (fake, expire) =>
       Effect.gen(function* () {
-        const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant", 3000);
+        yield* expire;
+        const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
         const last = model.sessions.get(S)!.turns[0]!;
 
         expect(last.status).toBe("interrupted");
         expect(last.interruptRequestedAt).not.toBeNull();
         expect(last.interruptUnconfirmedAt ?? null).toBeNull();
         expect(last.endedAt).not.toBeNull();
-        yield* waitUntil(fake.closed, 3000, "the Harness's session is closed");
+        yield* waitUntil(fake.closed, undefined, "the Harness's session is closed");
         expect(fake.restarts()).toBe(0);
       })
     ));
@@ -238,11 +278,13 @@ describe("Stop, with a Harness that never ends the Turn", () => {
     ["codex", codex],
     ["opencode, beside another session on its server", opencode(true)],
   ] as const)("%s keeps its Turn in flight after the grace, and takes no new Turn", (_, make) =>
-    stopped(make, (fake) =>
+    stopped(make, (fake, expire) =>
       Effect.gen(function* () {
+        yield* expire;
+
         const model = yield* waitFor(
           (m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null,
-          3000,
+          undefined,
           "the Stop is recorded unconfirmed"
         );
 
@@ -250,30 +292,29 @@ describe("Stop, with a Harness that never ends the Turn", () => {
         expect(model.sessions.get(S)!.session.state).toBe("working");
         expect(yield* Effect.flip(send)).toBeInstanceOf(CommandRejected);
 
-        // Still attached well past the grace: Polaris hasn't let go of work it can't stop.
-        yield* Effect.sleep(Duration.times(GRACE, 2));
         expect(fake.closed()).toBe(false);
-        expect((yield* waitFor(() => true)).sessions.get(S)!.turns).toHaveLength(1);
+        expect((yield* (yield* EventStore).model).sessions.get(S)!.turns).toHaveLength(1);
       })
     )
   );
 
   test("opencode beside another session: a forced Stop restarts the server and ends the Turn", () =>
-    stopped(opencode(true), (fake) =>
+    stopped(opencode(true), (fake, expire) =>
       Effect.gen(function* () {
         const force = dispatch(Command.cases.Interrupt.make({ sessionId: S, force: true }));
 
         // Inside the grace the Harness may still stop it: the server isn't restarted for that.
         expect(yield* Effect.flip(force)).toBeInstanceOf(CommandRejected);
-        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null, 3000);
+        yield* expire;
+        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
         expect(fake.restarts()).toBe(0);
 
         yield* force;
-        const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant", 3000);
+        const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
 
         expect(model.sessions.get(S)!.turns[0]).toMatchObject({ status: "interrupted" });
         expect(fake.restarts()).toBe(1);
-        yield* waitUntil(fake.closed, 3000, "the Harness's session is closed");
+        yield* waitUntil(fake.closed, undefined, "the Harness's session is closed");
       })
     ));
 });

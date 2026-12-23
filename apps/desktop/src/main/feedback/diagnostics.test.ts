@@ -202,7 +202,6 @@ test("the uploaded bundle holds only Polaris's lines, scrubbed, and recent signa
 
   const preload = crashSignatureFromStack(PRELOAD_STACK);
 
-  expect(bundle.recentCrashSignatures).toEqual(
-    preload === null ? [DAEMON, RENDERER] : [DAEMON, preload, RENDERER]
-  );
+  if (preload === null) throw new Error("the preload stack has no Crash Signature");
+  expect(bundle.recentCrashSignatures).toEqual([DAEMON, preload, RENDERER]);
 });

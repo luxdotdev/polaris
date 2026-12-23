@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defaultKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, undoDepth } from "@codemirror/commands";
 import { EditorState } from "@codemirror/state";
 import { cmChord, cmShortcut, shellChords, shellSafe } from "./keys.ts";
 import { LANGUAGE_NAVIGATION } from "../navigation/commands.ts";
@@ -92,7 +92,12 @@ describe("reloading in place", () => {
   });
 
   test("the cursor maps through the reload and it isn't undoable", () => {
-    const state = EditorState.create({ doc: "one\ntwo\nthree", selection: { anchor: 9 } });
+    const state = EditorState.create({
+      doc: "one\ntwo\nthree",
+      selection: { anchor: 9 },
+      extensions: history(),
+    });
+
     const plan = reloadPlan(state, "zero\none\ntwo\nthree");
 
     expect(plan).not.toBeNull();
@@ -100,6 +105,7 @@ describe("reloading in place", () => {
 
     expect(next.doc.toString()).toBe("zero\none\ntwo\nthree");
     expect(next.sliceDoc(next.selection.main.head, next.selection.main.head + 4)).toBe("hree");
+    expect(undoDepth(next)).toBe(0);
   });
 });
 
@@ -118,13 +124,16 @@ describe("reloading keeps the cursor (QCHECK)", () => {
   });
 
   test("a whole-file rewrite puts the cursor back on its line and column", () => {
-    const head = EditorState.create({ doc }).doc.line(20).from + 6;
-    const state = EditorState.create({ doc, selection: { anchor: head } });
-    const plan = reloadPlan(state, doc.replaceAll("const", "let  "));
+    // Long enough that the diff gives up on its scan limit, whatever its 50 ms deadline does.
+    const long = Array.from({ length: 1000 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const head = EditorState.create({ doc: long }).doc.line(500).from + 6;
+    const state = EditorState.create({ doc: long, selection: { anchor: head } });
+    const plan = reloadPlan(state, long.replaceAll("const", "let"));
     const next = state.update(plan?.spec ?? {}).state;
     const line = next.doc.lineAt(next.selection.main.head);
 
-    expect(line.number).toBe(20);
+    expect(plan?.rewrote).toBe(true);
+    expect(line.number).toBe(500);
     expect(next.selection.main.head - line.from).toBe(6);
   });
 

@@ -45,11 +45,17 @@ beforeEach(() => {
   } satisfies PolarisApi);
 });
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  drawers.setState({}, true);
+  standInBridge(null);
+});
 
 describe("one drawer for Orchestrate and Edit", () => {
-  test("hiding it in either mode hides it in both", () => {
-    toggleTerminal(place, shell.cwd, shell.title, shownInEdit());
+  test.each([
+    ["Edit", () => toggleTerminal(place, shell.cwd, shell.title, shownInEdit())],
+    ["Orchestrate", () => toggleTerminal(place, shell.cwd, shell.title)],
+  ])("hiding it in %s hides it in both modes", (_mode, hide) => {
+    hide();
 
     expect(shownInEdit()).toBe(false);
     expect(shownInOrchestrate()).toBe(false);

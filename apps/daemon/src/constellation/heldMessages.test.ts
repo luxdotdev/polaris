@@ -177,6 +177,9 @@ test("a held message is routed in the decision that starts the next Attempt, the
   expect(pendingInputs(w.current())).toEqual([]);
   expect(statusOutline(w.current())).toContain("held for A's next Attempt");
   expect(ack(w.current(), FIRST).rejection?.findings[0]?.code).toBe("E-MESSAGE-TARGET");
+  const replayed = () => foldDecision(undefined, w.log);
+  expect(statusOutline(replayed())).toContain("held for A's next Attempt");
+  expect(pendingInputs(replayed())).toEqual([]);
 
   const before = w.log.length;
   retry(w, "a2", NEXT, "a1");
@@ -186,23 +189,12 @@ test("a held message is routed in the decision that starts the next Attempt, the
   expect(rest).toEqual([]);
   expect(input?.sessionId).toBe(NEXT);
   expect(input?.text).toContain("Use the v2 feed");
+  expect(pendingInputs(replayed())).toEqual(pendingInputs(w.current()));
 
   const resolved = ack(w.current(), NEXT);
   expect(tags(resolved.events)).toEqual(["WorkerInputDelivered", "OperatorMessageResolved"]);
   w.commit(resolved.events);
   expect(pendingInputs(w.current())).toEqual([]);
-});
-
-test("a held message survives a restart: the log folded again still holds it, then its route", () => {
-  const w = workerless();
-  w.step(message(w.current(), "a1"));
-  const replayed = () => foldDecision(undefined, w.log);
-
-  expect(statusOutline(replayed())).toContain("held for A's next Attempt");
-  expect(pendingInputs(replayed())).toEqual([]);
-
-  retry(w, "a2", NEXT, "a1");
-  expect(pendingInputs(replayed()).map((i) => i.sessionId)).toEqual([NEXT]);
 });
 
 test("a routed message whose Attempt settles expires; a late ack cannot revive it", () => {

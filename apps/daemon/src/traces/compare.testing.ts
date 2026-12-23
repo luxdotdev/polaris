@@ -42,11 +42,13 @@ interface IngestOptions {
 export const withComparisons = async (
   run: (fixture: {
     store: TraceStore["Service"];
+    file: string;
     ingest: (turn: number, durations: number[], options?: IngestOptions) => Promise<string[]>;
   }) => Promise<void>,
   options: TraceWorkerOptions = {}
 ) => {
   const root = newTempDir("p8-compare-", { short: true });
+  const file = join(root, "traces.sqlite");
   const now = BigInt(Date.now()) * 1_000_000n;
   compareContext = contextAt(now);
 
@@ -121,8 +123,8 @@ export const withComparisons = async (
             return ids;
           };
 
-          yield* Effect.promise(() => run({ store, ingest }));
-        }).pipe(Effect.provide(TraceStore.layerAt(join(root, "traces.sqlite"), options)))
+          yield* Effect.promise(() => run({ store, file, ingest }));
+        }).pipe(Effect.provide(TraceStore.layerAt(file, options)))
       )
     );
   } finally {

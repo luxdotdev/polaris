@@ -24,7 +24,7 @@ import {
 import { Effect, Match } from "effect";
 import fc from "fast-check";
 import { Pairings, type TokenCheck } from "../extensions/pairings.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
 
 const RUNS = pbtRuns(40);
@@ -222,7 +222,8 @@ describe("Pairings and Grants (model-based)", () => {
   test(
     "tokens, revocation and the Grant gate agree with the reference model",
     async () => {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(fc.array(Op, { minLength: 1, maxLength: 40 }), async (ops) => {
           const dir = newTempDir("pl-ext-model-");
 

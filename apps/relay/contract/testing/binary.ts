@@ -52,7 +52,7 @@ const build = (): string => {
   const target = process.env.CARGO_TARGET_DIR ?? join(workspace, "target");
 
   // One build at a time across processes: the first may install the toolchain (ENG-995).
-  const built = withBuildLock(join(target, "contract", "build.lock"), () =>
+  const built = withBuildLock(join(target, "contract", "build.sqlite"), () =>
     Bun.spawnSync([cargo, "build", "--release", "--locked", "-p", "polaris-relay"], {
       cwd: workspace,
       stdout: "ignore",

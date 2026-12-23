@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Command, CommandRejected } from "@polaris/protocol";
-import { Effect, Latch, Result } from "effect";
+import { Effect, Latch } from "effect";
 import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { patchSession } from "../store/patch.ts";
 import { decideSession } from "./session.ts";
@@ -73,7 +73,7 @@ for (const scenario of scenarios) {
 
         if (scenario === "successor Turn") {
           harness.emit(end(first));
-          yield* waitFor((m) => m.sessions.get(child)?.session.state === "idle");
+          yield* waitFor((m) => m.sessions.get(child)?.turns[0]?.status === "completed");
           yield* dispatch(
             Command.cases.SendTurn.make({ sessionId: child, prompt: "successor", attachments: [] })
           );
@@ -86,19 +86,22 @@ for (const scenario of scenarios) {
         yield* release.open;
         // This child-lane command runs after the failed delivery has settled.
 
-        const barrier = yield* dispatch(
-          Command.cases.StopSubagent.make({ sessionId: child, subagentId: worker })
-        ).pipe(Effect.result);
-
-        if (Result.isSuccess(barrier))
-          yield* waitUntil(() => fake.sessions.some((h) => h.stoppedSubagents.includes(worker)));
+        yield* dispatch(Command.cases.StopSubagent.make({ sessionId: child, subagentId: worker }));
+        yield* waitUntil(
+          () => fake.sessions.some((h) => h.stoppedSubagents.includes(worker)),
+          undefined,
+          "native Stop passed the child delivery lane"
+        );
         const record = (yield* store.model).sessions.get(child)!;
         expect(record.session.backgroundTasks).toEqual([commandTask]);
         expect(record.subagents.has(worker)).toBe(true);
         expect(record.session.subagent?.stopPending === true).toBe(scenario === "ambiguous");
         expect(record.turns.at(-1)?.status).toBe(scenario === "rejected" ? "failed" : "working");
 
-        if (scenario === "successor Turn") expect(record.turns.at(-1)?.prompt).toBe("successor");
+        if (scenario === "successor Turn") {
+          yield* waitUntil(() => fake.latest(child)?.turns.at(-1)?.prompt === "successor");
+          expect(record.turns.at(-1)?.prompt).toBe("successor");
+        }
 
         if (scenario === "rejected") {
           fake

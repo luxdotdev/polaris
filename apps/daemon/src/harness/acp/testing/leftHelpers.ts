@@ -2,10 +2,11 @@
  * Test helpers: shell scripts a fake tool runs to leave a long-running helper behind on macOS,
  * the helpers' pids, and the cleanup that kills survivors. Not used at runtime.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { processStatus } from "../../../platform/processTable.ts";
+import { newTempDir, removeTempDir } from "../../../platform/tempDir.testing.ts";
+import { wholeLines } from "../../../../../../tooling/test/wholeLines.ts";
 
 /** B: a setsid'd sleep; B3: a shell in its own session backgrounds sleep and exits; B4: a daemonized loop. */
 export const HELPER_ESCAPES = ["B", "B3", "B4"] as const;
@@ -36,29 +37,23 @@ export const helperScript = (escape: HelperEscape, pidFile: string): string => {
   return [
     `before=${lines}`,
     escape === "B" ? `${perl} &` : perl,
-    `i=0; while [ ${lines} -le "$before" ] && [ $i -lt 300 ]; do /bin/sleep 0.01; i=$((i + 1)); done`,
+    `i=0; while [ ${lines} -le "$before" ] && [ $i -lt 1500 ]; do /bin/sleep 0.01; i=$((i + 1)); done`,
   ].join("\n");
 };
 
 /** The helper pids appended to `pidFile`, in order. */
 export const helperPids = (pidFile: string): ReadonlyArray<number> =>
   existsSync(pidFile)
-    ? readFileSync(pidFile, "utf8")
-        .split("\n")
+    ? wholeLines(pidFile)
         .filter((line) => /^\d+$/.test(line))
         .map(Number)
     : [];
 
 /** Waits for the first `count` helpers to record their pids. */
 export const awaitHelpers = async (pidFile: string, count = 1): Promise<ReadonlyArray<number>> => {
-  const deadline = performance.now() + 3_000;
+  while (helperPids(pidFile).length < count) await Bun.sleep(10);
 
-  while (helperPids(pidFile).length < count && performance.now() < deadline) await Bun.sleep(10);
-  const pids = helperPids(pidFile);
-
-  if (pids.length < count) throw new Error(`only ${pids.length} of ${count} helpers started`);
-
-  return pids;
+  return helperPids(pidFile);
 };
 
 /** A killed helper can briefly be a zombie under launchd; it can no longer do work. */
@@ -68,10 +63,18 @@ const pidDirs: Array<string> = [];
 
 /** A file helpers append their pids to; it outlives shared temp dirs until `killHelpers`. */
 export const helperPidFile = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "polaris-helpers-"));
+  const dir = newTempDir("polaris-helpers-");
   pidDirs.push(dir);
 
   return join(dir, "pids");
+};
+
+const killTarget = (target: number): void => {
+  try {
+    process.kill(target, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
 };
 
 /** Kills every recorded helper and its own process group (never this test's group). */
@@ -80,16 +83,12 @@ export const killHelpers = (): void => {
   const dirs = pidDirs.splice(0);
 
   for (const pid of dirs.flatMap((dir) => helperPids(join(dir, "pids")))) {
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    killTarget(pid);
     const group = processStatus(pid)?.group;
 
-    for (const target of [pid, group !== undefined && group > 1 && group !== own ? -group : 0])
-      if (target !== 0)
-        try {
-          process.kill(target, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
+    if (group !== undefined && group > 1 && group !== own) killTarget(-group);
   }
 
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs) removeTempDir(dir);
 };

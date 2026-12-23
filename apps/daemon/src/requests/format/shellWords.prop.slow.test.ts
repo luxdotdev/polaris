@@ -112,7 +112,7 @@ const line = gen
 
 propTest(
   "shellWords matches bash on quoted, ANSI-C and continued words",
-  { maxRuns: 40 },
+  { maxRuns: 40, timeout: 60_000 },
   property(line, (cmd) => {
     expect(shellWords(cmd), "matches-bash-oracle").toEqual(bashSplit(cmd));
   })

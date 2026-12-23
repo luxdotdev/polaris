@@ -32,27 +32,10 @@ const ask = (id: string, text: string) =>
     )
   );
 
-test("a typed Lead question keeps its middle when the full text fits the Watch", async () => {
-  const w = world();
-  const decision = "Should we enable the irreversible migration?";
-  const question = `Here is the rollout context: ${"a".repeat(2100)} ${decision} ${"b".repeat(2100)} Keep the answer scoped to today.`;
-
-  await w.run(
-    Effect.gen(function* () {
-      yield* kickoff;
-      yield* ask("long-question", question);
-      yield* (yield* ConstellationDelivery).start();
-      yield* advance(0);
-      expect(watches(w)).toHaveLength(1);
-      expect(watches(w)[0]?.prompt).toContain(decision);
-      expect(watches(w)[0]?.prompt).toContain(question);
-    })
-  );
-});
-
 test("a typed question that does not fit stays pending until a Watch renders it whole", async () => {
   const w = world(":memory:", { canSteer: false });
-  const first = `${"a".repeat(70_000)} Is the first migration ready?`;
+  const decision = "Should we enable the irreversible migration?";
+  const first = `${"a".repeat(35_000)} ${decision} ${"b".repeat(35_000)} Keep the answer scoped to today.`;
   const second = `${"b".repeat(70_000)} Is the second migration ready?`;
 
   await w.run(
@@ -163,7 +146,7 @@ test("an oversized open context question does not hide a later escalation", asyn
 
 test("a Watch receipts only the bounded page of signals it renders", async () => {
   const w = world(":memory:", { canSteer: false });
-  const labels = Array.from({ length: 1_500 }, (_, index) => `Budget item ${index}:`);
+  const labels = Array.from({ length: 24 }, (_, index) => `Budget item ${index}:`);
 
   await w.run(
     Effect.gen(function* () {
@@ -171,7 +154,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
       const store = yield* EventStore;
       const target = MessageTarget.cases.Navigator.make({});
 
-      for (const label of labels) yield* message(lead, target, `${label}${'\n茶"'.repeat(72)}`);
+      for (const label of labels) yield* message(lead, target, `${label}${'\n茶"'.repeat(1_300)}`);
 
       const question = "Which delivery option should we use?";
       yield* (yield* Constellations).command(
@@ -233,6 +216,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
         yield* advance(2000);
       }
 
+      expect(watches(w).length).toBeGreaterThan(1);
       expect(received).toEqual(labels);
     })
   );

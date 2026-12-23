@@ -232,7 +232,8 @@ try {
             ]),
         });
 
-        for (let retry = 0; retry < 100; retry++) {
+        // The Engine's reactor records the outside command after the commit above.
+        for (;;) {
           const log = yield* queries.pageLog({ sessionId: started.session.id });
           const query = log.entries.find((entry) => entry.id === queryId);
           assert.equal(query?.author.kind, "agent");
@@ -241,8 +242,6 @@ try {
           if (log.entries.some((entry) => entry.author.kind === "outside")) return;
           yield* Effect.sleep(10);
         }
-
-        throw new Error("Production Engine reactor did not record the outside command");
       })
     ).pipe(
       Effect.provide(

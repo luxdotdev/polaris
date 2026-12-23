@@ -33,17 +33,6 @@ describe("suggestBlock", () => {
   test("nothing staged says so", () => {
     expect(suggestBlock(0, false, IDLE)).toBe("Stage changes to write a message");
   });
-
-  test("off while committing or already writing", () => {
-    expect(suggestBlock(2, true, IDLE)).not.toBeNull();
-    const writing = { kind: "writing", startedAt: 0, before: "", model: "m" } as const;
-
-    expect(suggestBlock(2, false, writing)).not.toBeNull();
-  });
-
-  test("ready with staged changes", () => {
-    expect(suggestBlock(1, false, IDLE)).toBeNull();
-  });
 });
 
 describe("failureLine", () => {

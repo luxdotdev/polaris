@@ -3,7 +3,7 @@ import { TraceRuntime } from "./runtimeService.ts";
 export { TraceRuntime } from "./runtimeService.ts";
 
 import { dirname } from "node:path";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Predicate } from "effect";
 import { TraceAvailability, TraceError, type SessionId, type TurnId } from "@polaris/protocol";
 import { InspectorTargets } from "./attach/registry.ts";
 import { ApprovalPolicy } from "../services.ts";
@@ -30,7 +30,10 @@ const tokenError = () =>
     fix: "Check permissions in the Daemon's home, then retry.",
   });
 
-export const traceRuntimeLayerAt = (filename: string | null, port = TRACE_PORT) =>
+export const traceRuntimeLayerAt = (
+  filename: string | null,
+  port: number | (() => number) = TRACE_PORT
+) =>
   Layer.effect(
     TraceRuntime,
     Effect.gen(function* () {
@@ -70,7 +73,7 @@ export const traceRuntimeLayerAt = (filename: string | null, port = TRACE_PORT) 
 
           const token = launchTurn === undefined ? parent : vault.issueLaunch(parent, launchTurn);
 
-          return `http://127.0.0.1:${port}/otlp/${token}`;
+          return `http://127.0.0.1:${Predicate.isNumber(port) ? port : port()}/otlp/${token}`;
         });
 
       const revokeSession = (id: SessionId) =>

@@ -1,10 +1,17 @@
 // oxlint JS plugin: Polaris's own rules, shared by every workspace.
 // See packages/lint-config/README.md.
 
+import { noCappedPoll } from "./cappedPoll.mjs";
 import { noFixedSleep } from "./fixedSleep.mjs";
 import { childEnvRule } from "./childEnv.mjs";
 import { noPtrArgument } from "./ptrArgument.mjs";
 import { namedAsyncCallback } from "./namedAsyncCallback.mjs";
+
+import { noStopwatchAssertion } from "./testTime.mjs";
+import { noTestMathRandom, seedFastCheck } from "./testRandomness.mjs";
+import { noFixedTestPort, noExternalTestFetch } from "./testNetwork.mjs";
+import { noUnpairedTestEnvMutation, noUnpairedTestGlobalMutation } from "./testSharedState.mjs";
+import { noTautologicalAssertion, noEmptyTest } from "./testAssertions.mjs";
 
 const MAX_PROSE_LINES = 2;
 
@@ -168,6 +175,16 @@ export default {
   meta: { name: "polaris" },
   rules: {
     "no-fixed-sleep": noFixedSleep,
+    "no-capped-poll": noCappedPoll,
+    "no-stopwatch-assertion": noStopwatchAssertion,
+    "no-test-math-random": noTestMathRandom,
+    "seed-fast-check": seedFastCheck,
+    "no-fixed-test-port": noFixedTestPort,
+    "no-external-test-fetch": noExternalTestFetch,
+    "no-unpaired-test-env-mutation": noUnpairedTestEnvMutation,
+    "no-unpaired-test-global-mutation": noUnpairedTestGlobalMutation,
+    "no-tautological-assertion": noTautologicalAssertion,
+    "no-empty-test": noEmptyTest,
     "no-ptr-argument": noPtrArgument,
     "child-env": childEnvRule,
     "named-async-callback": namedAsyncCallback,

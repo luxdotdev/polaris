@@ -24,6 +24,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey, useSessionUi } from "../state.ts";
 import { NewSessionPage } from "./NewSessionPage.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -132,7 +133,7 @@ const mount = async ({ sourceReady = true, refuseTurn = false }: Case = {}) => {
   );
 
   await act(async () => {
-    await Bun.sleep(20);
+    await drained();
   });
 
   return { screen, bridge, hostKey, started, store };
@@ -143,7 +144,7 @@ type Page = Awaited<ReturnType<typeof mount>>;
 const chooseFork = async ({ screen }: Page) => {
   await act(async () => {
     fireEvent.click(screen.getByTestId("harness-fork"));
-    await Bun.sleep(10);
+    await drained();
   });
 };
 
@@ -155,7 +156,7 @@ const chooseSource = async ({ screen }: Page) => {
   });
   await act(async () => {
     fireEvent.keyDown(screen.getByRole("option", { name: "source" }), { key: "Enter" });
-    await Bun.sleep(10);
+    await drained();
   });
 };
 
@@ -191,7 +192,7 @@ test("a source that leaves the list can't be forked: Send waits for another", as
     page.store.setState({
       hostModels: { [page.hostKey]: hostModel([{ id: "app", sessions: [] }]) },
     });
-    await Bun.sleep(10);
+    await drained();
   });
 
   expect(send(page).hasAttribute("disabled")).toBe(true);
@@ -206,6 +207,7 @@ test("a Turn picked on the page is forgotten when the page closes", async () => 
     sessionId: SessionId.make("source"),
     turnId: TurnId.make("t1"),
   });
+  expect(forkPicks.get(key).value).toBe("picked");
   page.screen.unmount();
 
   expect(forkPicks.get(key).value).toBe("latest");
@@ -223,7 +225,7 @@ test("a fork whose prompt is refused opens with the prompt still in its composer
   await chooseSource(page);
   await act(async () => {
     fireEvent.click(send(page));
-    await Bun.sleep(10);
+    await drained();
   });
 
   const forked = page.bridge
@@ -247,7 +249,7 @@ test("a fork whose prompt lands clears the page's draft and opens the fork", asy
   await chooseSource(page);
   await act(async () => {
     fireEvent.click(send(page));
-    await Bun.sleep(10);
+    await drained();
   });
 
   const sent = page.bridge.sent("dispatch").map(({ command }) => command._tag);

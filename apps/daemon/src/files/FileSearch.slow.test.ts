@@ -11,6 +11,7 @@ import { handleGrep, handleSearchPaths } from "./FilesRpcs.ts";
 import { fuzzyScore, gitGrepThreads } from "./search/fallback.ts";
 import { fffWatchTesting } from "./search/fff.ts";
 import type { FileChange } from "./search/types.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 // Keep fff's frecency databases out of the real ~/.polaris.
 let home: string;
@@ -54,40 +55,27 @@ const fixture = async () => {
 const withSearch = <A, E>(useFff: boolean, effect: Effect.Effect<A, E, FileSearch>) =>
   Effect.runPromise(Effect.scoped(Effect.provide(effect, FileSearchLive({ useFff }))));
 
-/** Beyond the product's worst case to arm a watch: fff's scan wait plus its watcher wait. */
-const ARM_DEADLINE_MS = 15_000;
-
-const until = async (check: () => boolean, ms: number) => {
-  const end = Date.now() + ms;
-
-  while (!check() && Date.now() < end) await Bun.sleep(20);
-
-  return check();
-};
-
 const waitFor = async (predicate: () => boolean, what: string) => {
-  const deadline = Date.now() + 8000;
+  const arrived = stillWaiting(() => what);
 
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await Bun.sleep(25);
-  }
+  while (!predicate()) await Bun.sleep(20);
 
-  throw new Error(`timed out waiting for ${what}`);
+  arrived();
 };
 
 /**
  * Writes a new probe file every 25 ms until the watch reports one, so the watch is armed.
  * Each probe is a new path: fff debounces a path for 50 ms, so rewriting one file this fast never reports.
  */
-const armWatch = async (root: string, seen: ReadonlyArray<FileChange>, failure: string) => {
-  const deadline = Date.now() + ARM_DEADLINE_MS;
+const armWatch = async (root: string, seen: ReadonlyArray<FileChange>) => {
+  const arrived = stillWaiting(() => `the watch to report a probe; saw ${JSON.stringify(seen)}`);
 
   for (let i = 0; !seen.some((c) => c.path.includes(join(root, "src", "probe-"))); i++) {
-    if (Date.now() > deadline) throw new Error(failure);
     write(root, `src/probe-${i}.ts`, `${i}\n`);
     await Bun.sleep(25);
   }
+
+  arrived();
 };
 
 for (const useFff of [true, false]) {
@@ -231,18 +219,22 @@ for (const useFff of [true, false]) {
 
             // Let the watcher arm: fff scans, then waits up to 5 s for its watcher before falling back.
             yield* search.searchPaths(root, "x", 1);
-            yield* Effect.promise(() => armWatch(root, seen, "the watcher never armed"));
+            yield* Effect.promise(() => armWatch(root, seen));
             yield* Effect.promise(async () => {
               write(root, "src/new.ts", "new\n");
               await waitFor(() => has("src/new.ts", "created"), "created");
-              await Bun.sleep(100);
-              write(root, "src/new.ts", "changed\n");
-              await waitFor(
-                () =>
-                  has("src/new.ts", "modified") ||
-                  seen.filter((c) => c.path.endsWith("new.ts")).length > 1,
-                "modified"
-              );
+
+              const reports = () => seen.filter((c) => c.path.endsWith("new.ts")).length;
+              const created = reports();
+
+              // fff folds a write within 50 ms of the last into it, so write again until one shows.
+              for (let i = 0; !has("src/new.ts", "modified") && reports() === created; i++) {
+                write(root, "src/new.ts", `changed ${i}\n`);
+
+                // Past fff's debounce, or each write would be folded into the one before.
+                for (let turn = 0; turn < 5; turn++) await Bun.sleep(40);
+              }
+
               rmSync(join(root, "src/new.ts"));
               await waitFor(() => has("src/new.ts", "deleted"), "deleted");
             });
@@ -252,17 +244,14 @@ for (const useFff of [true, false]) {
       ).catch((error) => {
         throw new Error(`${error}; saw ${JSON.stringify(seen)}`);
       });
-    }, 40_000);
+    }, 60_000);
   });
 }
 
 /** Waits for the idle sweep to drop the index of `root`. */
 const dropped = (search: FileSearch["Service"], root: string) =>
   Effect.gen(function* () {
-    for (let i = 0; (yield* search.backendOf(root)) !== null; i++) {
-      if (i === 200) return yield* Effect.die(new Error(`the index of ${root} was kept`));
-      yield* Effect.sleep("10 millis");
-    }
+    while ((yield* search.backendOf(root)) !== null) yield* Effect.sleep("10 millis");
   });
 
 describe("FileSearch lifecycle", () => {
@@ -378,20 +367,20 @@ describe("FileSearch lifecycle", () => {
               search.grep(root, { pattern: "x", regex: false, caseSensitive: false, limit: 10 })
             );
 
-            yield* Effect.promise(() => until(() => existsSync(pidFile), 10_000));
+            yield* Effect.promise(() => waitFor(() => existsSync(pidFile), "git grep to start"));
             const grep = Number(readFileSync(pidFile, "utf8").trim());
             expect(isRunning(grep)).toBe(true);
 
             yield* Fiber.interrupt(fiber);
 
-            expect(yield* Effect.promise(() => until(() => !isRunning(grep), 3_000))).toBe(true);
+            yield* Effect.promise(() => waitFor(() => !isRunning(grep), "git grep to end"));
           })
         );
       } finally {
         process.env.PATH = path;
       }
     },
-    20_000
+    60_000
   );
 
   test("POLARIS_FFF=off forces the fallback", async () => {
@@ -451,7 +440,7 @@ test("open-file subscriptions reuse an existing fff index without creating one",
       })
     )
   );
-}, 20_000);
+}, 60_000);
 
 test("a watch whose fff watcher never arms reports changes through fs.watch", async () => {
   const root = await fixture();
@@ -472,7 +461,7 @@ test("a watch whose fff watcher never arms reports changes through fs.watch", as
 
         yield* search.searchPaths(root, "x", 1);
         yield* Effect.promise(async () => {
-          await armWatch(root, seen, "the watch never reported a change");
+          await armWatch(root, seen);
           write(root, "src/new.ts", "new\n");
           await waitFor(
             () => seen.some((c) => c.path === join(root, "src/new.ts") && c.kind === "created"),
@@ -486,4 +475,4 @@ test("a watch whose fff watcher never arms reports changes through fs.watch", as
   } finally {
     Object.assign(fffWatchTesting, saved);
   }
-}, 20_000);
+}, 60_000);

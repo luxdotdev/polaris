@@ -60,16 +60,16 @@ import { traceTools } from "../../mcp/tools/traces.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { fileSecrets } from "../../secrets/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { TraceSessions, TraceStore } from "../../traces/index.ts";
-import { SELF_CHECKOUT } from "../../traces/self/scope.ts";
+import { TraceSessions } from "../../traces/index.ts";
 import { developerMode, makeTestDeveloperMode } from "../../traces/self/testing.ts";
-import { spanFixture, traceFixture } from "../../traces/testing.ts";
-import { finish, send } from "../delivery/testing.ts";
+import { finish, send, signal } from "../delivery/testing.ts";
+import { newTurn } from "../delivery/turns.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
 import { Constellations } from "../service.ts";
 import { crossBookAccess, visibilitySession } from "./crossBook.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { NEW, ONE, SR, SR1, SR2, TWO, review } from "./testing.ts";
+import { traceStoreWithSelfSpan } from "./traceConfinement.testing.ts";
 import { hostRecordsHeld, pairingVisibility } from "./visibility.ts";
 
 const ROOT = "/code";
@@ -107,6 +107,8 @@ const LEAD_TURN_SECRET = "LEAD_STATUS_QUOTING_TWO";
 const SIBLING_DB_SECRET = "SIBLING_DAEMON_DB_SECRET";
 
 const SIBLING_LOG_SECRET = "SIBLING_DAEMON_LOG_SECRET";
+
+const DESKTOP_MARKER = "WORKER_DESKTOP_FIXTURE";
 
 const SIBLING_SPAN_NAME = "sibling.pair.secret.span";
 
@@ -328,8 +330,10 @@ const recordReply = Effect.fnUntraced(function* (
 ) {
   const store = yield* EventStore;
 
-  yield* send(sessionId, prompt);
-  const turn = (yield* store.model).sessions.get(sessionId)!.turns.at(-1)!;
+  const { session } = (yield* store.model).sessions.get(sessionId)!;
+  const turn = newTurn(session, prompt, AT, `history-${sessionId}`);
+
+  yield* signal(sessionId, { type: "turn.send", turn });
 
   yield* store.commit({
     commandId: null,
@@ -348,7 +352,7 @@ const recordReply = Effect.fnUntraced(function* (
       ]),
   });
 
-  yield* finish(sessionId);
+  yield* finish(sessionId, "completed", "2026-10-01T00:00:01.000Z");
 });
 
 const modelAt = (events: ReadonlyArray<DomainEvent>) =>
@@ -491,30 +495,34 @@ describe("Surface family 1: history and sessions", () => {
 
         const sessions = { ...unavailableSessions, ...history(store) };
 
-        for (const [, caller] of CONFINED_CALLERS) {
+        const probes = [
+          [TWO, SIBLING_TURN_SECRET],
+          [LEAD, LEAD_TURN_SECRET],
+        ] as const;
+
+        const as = (caller: SessionId) => {
           const tools = historyTools(caller, sessions, idempotency());
 
-          const listed = yield* Effect.promise(() => callTool(tools, "sessions", {}));
-          expect(replyText(listed)).not.toContain(TWO);
-          expect(replyText(listed)).not.toContain(LEAD);
+          return (name: string, input: Schema.Json) =>
+            Effect.promise(() => callTool(tools, name, input));
+        };
 
-          const searched = yield* Effect.promise(() =>
-            callTool(tools, "search_history", {
-              scope: "workspace",
-              query: SIBLING_TURN_SECRET,
-            })
-          );
+        for (const [, caller] of CONFINED_CALLERS) {
+          const call = as(caller);
+          const listed = yield* call("sessions", {});
 
-          expect(replyText(searched)).toStartWith(`No matches for "${SIBLING_TURN_SECRET}"`);
-          expect(replyText(searched)).not.toContain(TWO);
+          expect(listed.isError).not.toBe(true);
 
-          for (const [target, secret] of [
-            [TWO, SIBLING_TURN_SECRET],
-            [LEAD, LEAD_TURN_SECRET],
-          ] as const) {
-            const read = yield* Effect.promise(() =>
-              callTool(tools, "read_history", { session: target })
-            );
+          for (const [target, secret] of probes) {
+            expect(replyText(listed)).not.toContain(target);
+
+            const searched = yield* call("search_history", { scope: "workspace", query: secret });
+
+            expect(searched.isError).not.toBe(true);
+            expect(replyText(searched)).toStartWith(`No matches for "${secret}"`);
+            expect(replyText(searched)).not.toContain(target);
+
+            const read = yield* call("read_history", { session: target });
 
             expect(read.isError).toBe(true);
             expect(replyText(read)).toContain("E-SWEEP-INDEPENDENT");
@@ -523,14 +531,24 @@ describe("Surface family 1: history and sessions", () => {
         }
 
         for (const [, caller] of OPEN_CALLERS) {
-          const tools = historyTools(caller, sessions, idempotency());
+          const call = as(caller);
+          const listed = yield* call("sessions", {});
 
-          const read = yield* Effect.promise(() =>
-            callTool(tools, "read_history", { session: TWO })
-          );
+          expect(listed.isError).not.toBe(true);
 
-          expect(read.isError).not.toBe(true);
-          expect(replyText(read)).toContain(SIBLING_TURN_SECRET);
+          for (const [target, secret] of probes) {
+            expect(replyText(listed)).toContain(`- ${target} `);
+
+            const searched = yield* call("search_history", { scope: "workspace", query: secret });
+
+            expect(searched.isError).not.toBe(true);
+            expect(replyText(searched)).toContain(`- ${target} `);
+
+            const read = yield* call("read_history", { session: target });
+
+            expect(read.isError).not.toBe(true);
+            expect(replyText(read)).toContain(secret);
+          }
         }
       }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
@@ -566,6 +584,7 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
 
                 return yield* makeDataSources({
                   path: join(root, "user-data.sqlite"),
+                  discovery: async () => [],
                   secrets: fileSecrets(join(root, "secrets")),
                   access,
                   checkout: () => Effect.succeed(checkout),
@@ -640,8 +659,14 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
                   })
                 );
 
+                const described = yield* Effect.promise(() =>
+                  callTool(tools, "describe", { source: "Daemon · state", table: "findings" })
+                );
+
                 expect(queried.isError).not.toBe(true);
                 expect(replyText(queried)).toContain(SIBLING_DB_SECRET);
+                expect(described.isError).not.toBe(true);
+                expect(replyText(described)).toContain("body");
               }
             }).pipe(Effect.provide(services));
           }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
@@ -650,121 +675,110 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
     } finally {
       removeTempDir(root);
     }
-  });
+  }, 60_000);
 });
 
 describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {
   test("confined Subagents and unfollowable chains are refused Self-Traces, daemon_logs, and desktop_view; Lead and Lead Subagent still read", async () => {
-    const root = newTempDir("v368-obs-", { short: true });
+    const layer = TraceSessions.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
+    const traceStore = traceStoreWithSelfSpan(SIBLING_SPAN_NAME);
 
-    try {
-      const layer = TraceStore.layerAt(join(root, "traces.sqlite")).pipe(
-        Layer.provideMerge(TraceSessions.layer),
-        Layer.provideMerge(EventStore.layerSqlite(":memory:"))
-      );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const traceSessions = yield* TraceSessions;
 
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const store = yield* EventStore;
-            const traceStore = yield* TraceStore;
-            const traceSessions = yield* TraceSessions;
+        const checkout = yield* Effect.acquireRelease(
+          Effect.sync(() => newTempDir("v368-obs-")),
+          (dir) => Effect.sync(() => removeTempDir(dir))
+        );
 
-            yield* store.commit({
-              commandId: null,
-              decide: () =>
-                Effect.succeed([
-                  workspaceEvent(root),
-                  ...allSessionEvents(root),
-                  ...runningReviewEvents(),
-                ]),
-            });
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              workspaceEvent(checkout),
+              ...allSessionEvents(checkout),
+              ...runningReviewEvents(),
+            ]),
+        });
 
-            yield* traceStore.ingest({
-              bytes: new TextEncoder().encode(
-                JSON.stringify(
-                  traceFixture([
-                    { ...spanFixture({ id: "abcdef1234567890" }), name: SIBLING_SPAN_NAME },
-                  ])
-                )
-              ),
-              signal: "traces",
-              contentType: "application/json",
-              context: {
-                checkout: SELF_CHECKOUT,
-                workspaceId: WS,
-                sessionId: null,
-                turns: [],
-              },
-            });
+        const mode = Effect.succeed(developerMode({ stored: true, polarisWorkspaceId: WS }));
+        const held = heldFromPairs(store);
 
-            const mode = Effect.succeed(developerMode({ stored: true, polarisWorkspaceId: WS }));
-            const held = heldFromPairs(store);
+        const traceService = sessionTraceTools(
+          traceStore,
+          { setup: () => Effect.die("unused") },
+          traceSessions,
+          undefined,
+          mode,
+          undefined,
+          (id) => held(id, "Polaris's own traces")
+        );
 
-            const traceService = sessionTraceTools(
-              traceStore,
-              { setup: () => Effect.die("unused") },
-              traceSessions,
-              undefined,
-              mode,
-              undefined,
-              (id) => held(id, "Polaris's own traces")
-            );
+        const { commands } = fakeCommands();
+        attachInspectionTools(commands, {
+          enabled: Effect.succeed(true),
+          logs: () => Effect.succeed(SIBLING_LOG_SECRET),
+          snapshot: () =>
+            Effect.succeed({
+              capturedAt: 1,
+              windows: [
+                {
+                  id: 1,
+                  title: "Polaris",
+                  focused: true,
+                  bounds: { x: 0, y: 0, width: 300, height: 200 },
+                  view: DESKTOP_MARKER,
+                },
+              ],
+            }),
+          held,
+        });
 
-            const { commands } = fakeCommands();
-            attachInspectionTools(commands, {
-              enabled: Effect.succeed(true),
-              logs: () => Effect.succeed(SIBLING_LOG_SECRET),
-              snapshot: () => Effect.succeed({ capturedAt: 1, windows: [] }),
-              held,
-            });
+        for (const [, caller] of CONFINED_CALLERS) {
+          const tTools = traceTools(caller, { ...unavailableSessions, traces: traceService });
+          const iTools = yield* Effect.promise(() => inspectionTools(commands, caller));
 
-            for (const [, caller] of CONFINED_CALLERS) {
-              const tTools = traceTools(caller, { ...unavailableSessions, traces: traceService });
-              const iTools = yield* Effect.promise(() => inspectionTools(commands, caller));
+          const traces = yield* Effect.promise(() => callTool(tTools, "traces", { scope: "self" }));
 
-              const traces = yield* Effect.promise(() =>
-                callTool(tTools, "traces", { scope: "self" })
-              );
+          const logs = yield* Effect.promise(() => callTool(iTools, "daemon_logs", {}));
+          const desktop = yield* Effect.promise(() => callTool(iTools, "desktop_view", {}));
 
-              const logs = yield* Effect.promise(() => callTool(iTools, "daemon_logs", {}));
-              const desktop = yield* Effect.promise(() => callTool(iTools, "desktop_view", {}));
+          expect(traces.isError).toBe(true);
+          expect(replyText(traces)).toContain("E-TRACE-UNAVAILABLE");
+          expect(replyText(traces)).toContain("SR's paired Sweeps");
+          expect(replyText(traces)).not.toContain(SIBLING_SPAN_NAME);
 
-              expect(traces.isError).toBe(true);
-              expect(replyText(traces)).toContain("E-TRACE-UNAVAILABLE");
-              expect(replyText(traces)).toContain("SR's paired Sweeps");
-              expect(replyText(traces)).not.toContain(SIBLING_SPAN_NAME);
+          expect(logs.isError).toBe(true);
+          expect(replyText(logs)).toContain("E-SWEEP-INDEPENDENT");
+          expect(replyText(logs)).toContain("SR's paired Sweeps");
+          expect(replyText(logs)).not.toContain(SIBLING_LOG_SECRET);
 
-              expect(logs.isError).toBe(true);
-              expect(replyText(logs)).toContain("E-SWEEP-INDEPENDENT");
-              expect(replyText(logs)).toContain("SR's paired Sweeps");
-              expect(replyText(logs)).not.toContain(SIBLING_LOG_SECRET);
+          expect(desktop.isError).toBe(true);
+          expect(replyText(desktop)).toContain("E-SWEEP-INDEPENDENT");
+          expect(replyText(desktop)).not.toContain(DESKTOP_MARKER);
+        }
 
-              expect(desktop.isError).toBe(true);
-              expect(replyText(desktop)).toContain("E-SWEEP-INDEPENDENT");
-            }
+        for (const [, caller] of OPEN_CALLERS) {
+          const tTools = traceTools(caller, { ...unavailableSessions, traces: traceService });
+          const iTools = yield* Effect.promise(() => inspectionTools(commands, caller));
 
-            for (const [, caller] of OPEN_CALLERS) {
-              const tTools = traceTools(caller, { ...unavailableSessions, traces: traceService });
-              const iTools = yield* Effect.promise(() => inspectionTools(commands, caller));
+          const traces = yield* Effect.promise(() => callTool(tTools, "traces", { scope: "self" }));
 
-              const traces = yield* Effect.promise(() =>
-                callTool(tTools, "traces", { scope: "self" })
-              );
+          const logs = yield* Effect.promise(() => callTool(iTools, "daemon_logs", {}));
 
-              const logs = yield* Effect.promise(() => callTool(iTools, "daemon_logs", {}));
+          const desktop = yield* Effect.promise(() => callTool(iTools, "desktop_view", {}));
 
-              expect(traces.isError).not.toBe(true);
-              expect(replyText(traces)).toContain(SIBLING_SPAN_NAME);
-              expect(logs.isError).not.toBe(true);
-              expect(replyText(logs)).toContain(SIBLING_LOG_SECRET);
-            }
-          }).pipe(Effect.provide(layer))
-        )
-      );
-    } finally {
-      removeTempDir(root);
-    }
+          expect(desktop.isError).not.toBe(true);
+          expect(replyText(desktop)).toContain(DESKTOP_MARKER);
+          expect(traces.isError).not.toBe(true);
+          expect(replyText(traces)).toContain(SIBLING_SPAN_NAME);
+          expect(logs.isError).not.toBe(true);
+          expect(replyText(logs)).toContain(SIBLING_LOG_SECRET);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layer))
+    );
   });
 });
 

@@ -1,9 +1,15 @@
 /** Handlers for the Terminal RPCs. */
-import { NotFound, TerminalAttachBinary, type TerminalId, TerminalRpcs } from "@polaris/protocol";
+import {
+  NotFound,
+  TerminalAttachBinary,
+  TerminalCompletionError,
+  type TerminalId,
+  TerminalRpcs,
+} from "@polaris/protocol";
 import { Deferred, Effect, Exit, Stream } from "effect";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { terminalCompletion } from "./completion/index.ts";
+import { cacheDaemonBuild } from "../transport/lazyBuild.ts";
 import { terminalEnvironmentForCwd } from "./environment.ts";
 import { TerminalItem, type TerminalOutput, Terminals } from "./Terminals.ts";
 
@@ -94,7 +100,22 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
-    const completion = terminalCompletion(terminals, store.model);
+
+    const completion = yield* cacheDaemonBuild(
+      Effect.tryPromise({
+        try: async () => {
+          const { terminalCompletion } = await import("./completion/index.ts");
+
+          return terminalCompletion(terminals, store.model);
+        },
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.tapCause((cause) => Effect.logWarning("loading terminal completion", cause)),
+        Effect.mapError(
+          () => new TerminalCompletionError({ message: "Could not load terminal completion" })
+        )
+      )
+    );
 
     return TerminalRpcs.of({
       "terminal.open": (payload) =>
@@ -117,7 +138,8 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),
-      "terminal.completionGenerate": completion.generate,
+      "terminal.completionGenerate": (request) =>
+        Effect.flatMap(completion, (loaded) => loaded.generate(request)),
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
       "terminal.close": ({ terminalId }) => terminals.close(terminalId),
     });

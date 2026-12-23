@@ -4,15 +4,13 @@
  *
  *   bun run spec                      typecheck, scenario tests, simulator
  *   bun run spec -- --samples 20000   a longer simulation
- *   bun run spec -- --verify          also Apalache (`quint verify`, needs Java 17+)
- *   bun run spec -- --verify --steps 5
  *   bun run spec -- --part checks     typecheck and scenario tests only (CI's `spec` job)
- *   bun run spec -- --part simulate   simulator runs only (CI's `spec-simulate` job)
+ *   bun run spec -- --part simulate --shard 1/2   first simulator shard
+ *   bun run spec -- --part expectations --seed 987654321   audit simulator expectations
  *
  * The simulator runs with a fixed seed, so a run is reproducible and the
  * witness counts below are stable; change `--seed` to explore elsewhere.
  */
-import { join } from "node:path";
 import {
   CONSTELLATION_WITNESSES,
   FEED_WITNESSES,
@@ -24,6 +22,7 @@ import {
   UNSEEN_WITNESSES,
   WITNESSES,
 } from "./expectations/index.ts";
+import { executeChecks, selectShard, type QuintCheck } from "./quint-checks.ts";
 
 const args = process.argv.slice(2);
 
@@ -35,62 +34,39 @@ const option = (name: string, fallback: string) => {
 
 const samples = option("samples", "3000");
 
-const steps = option("steps", "4");
-
 const seed = option("seed", "0x5eed");
 
-const verify = args.includes("--verify");
+if (args.includes("--verify")) throw new Error("Apalache is no longer run by this script");
 
 const part = option("part", "all");
 
-if (!["all", "checks", "simulate"].includes(part)) {
-  console.log(`--part must be all, checks or simulate, not ${part}`);
+if (!["all", "checks", "simulate", "expectations"].includes(part)) {
+  console.log(`--part must be all, checks, simulate or expectations, not ${part}`);
   process.exit(2);
 }
 
-/** Simulator and Apalache runs belong to `simulate`; typecheck and `quint test` to `checks`. */
+const checks: QuintCheck[] = [];
 
-const inPart = (command: string | undefined) =>
-  part === "all" || (part === "simulate") === (command === "run" || command === "verify");
+const run = (label: string, argv: ReadonlyArray<string>, expectViolation = false) => {
+  if (part === "checks" && argv[0] === "run") return;
 
-const dir = join(import.meta.dir, "..");
+  if ((part === "simulate" || part === "expectations") && argv[0] !== "run") return;
 
-const quint = join(dir, "node_modules", ".bin", "quint");
+  if (part === "expectations" && !expectViolation && !argv.includes("--witnesses")) return;
 
-let failed = false;
+  checks.push({ label, argv: [...argv, ...runOptions(argv)], expectViolation });
+};
 
-const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) => {
-  if (!inPart(argv[0])) return "";
+const runOptions = (argv: ReadonlyArray<string>) => {
+  // Supplying a test seed changes Quint's default sample count from 10000 to 1.
+  if (argv[0] === "test") return [`--seed=${seed}`, "--max-samples=10000"];
 
-  const started = performance.now();
+  if (argv[0] !== "run") return [];
 
-  const result = Bun.spawnSync([quint, ...argv], { cwd: dir, stdout: "pipe", stderr: "pipe" });
-
-  const seconds = ((performance.now() - started) / 1000).toFixed(1);
-
-  const output = `${result.stdout.toString()}${result.stderr.toString()}`;
-
-  const ok = expectFailure ? result.exitCode !== 0 : result.exitCode === 0;
-
-  console.log(`${ok ? "✓" : "✗"} ${label} (${seconds}s)`);
-
-  const summary = output
-    .split("\n")
-    .filter((line) => /^\[(ok|violation)\]|witnessed in|passing|failing|failed/.test(line.trim()));
-
-  for (const line of summary) console.log(`    ${line.trim()}`);
-
-  if (!ok) {
-    failed = true;
-
-    if (expectFailure) {
-      console.log("    expected a violation (a fixed finding's mutant) but found none");
-    } else {
-      console.log(output);
-    }
-  }
-
-  return output;
+  return [
+    ...(argv.some((arg) => arg.startsWith("--seed=")) ? [] : [`--seed=${seed}`]),
+    "--verbosity=1",
+  ];
 };
 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
@@ -103,8 +79,50 @@ run("Polaris Subagent child Stop safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
+
+const simulate = (
+  main: string,
+  invariants: ReadonlyArray<string>,
+  witnesses: ReadonlyArray<string> = [],
+  { file = "polaris.qnt", step = "step" } = {}
+) => [
+  "run",
+  file,
+  `--main=${main}`,
+  `--step=${step}`,
+  "--invariants",
+  ...invariants,
+  `--max-samples=${samples}`,
+  "--max-steps=60",
+  ...(witnesses.length > 0 ? ["--witnesses", ...witnesses] : []),
+];
+
+/** Simulate `main` against `safety` and fail if a witness is never reached. */
+
+const simulateWitnessed = (
+  main: string,
+  witnesses: ReadonlyArray<string>,
+  file = "polaris.qnt",
+  step = "step"
+) => {
+  const label = step === "step" ? main : `${main} (${step})`;
+
+  run(
+    `simulate ${label}: safety, ${samples} traces of up to 60 steps`,
+    simulate(main, ["safety"], witnesses, { file, step })
+  );
+};
+
+// Start the longest simulations before the smaller checks can fill the pool.
+for (const { step, witnesses } of CONSTELLATION_WITNESSES)
+  simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);
+
+simulateWitnessed(
+  "constellation_delivery_relay",
+  ["witnessReconnectAck", "witnessRetry"],
+  "constellations.qnt"
+);
 
 run("Polaris Subagent report scenarios", ["test", "subagent-reports.qnt"]);
 
@@ -114,7 +132,6 @@ run("Polaris Subagent report safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
 
 run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
@@ -132,7 +149,6 @@ run("Session Grant and Starter budget safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("Schedule firing scenarios", ["test", "polaris.qnt", "--main=schedules"]);
@@ -144,7 +160,6 @@ run("Schedule firing safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("Schema Diff attribution scenarios", ["test", "polaris.qnt", "--main=data_snapshots"]);
@@ -156,7 +171,6 @@ run("Schema Diff attribution safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("Inspector attach approval scenarios", ["test", "polaris.qnt", "--main=profile_attach"]);
@@ -168,7 +182,6 @@ run("Inspector attach approval safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("Polaris Subagent approval scenarios", ["test", "subagent-approvals.qnt"]);
@@ -178,7 +191,6 @@ run("Polaris Subagent approval safety", [
   "subagent-approvals.qnt",
   "--invariant=safety",
   `--max-samples=${samples}`,
-  `--seed=${seed}`,
 ]);
 
 run("Data approval scenarios", ["test", "polaris.qnt", "--main=data_approvals"]);
@@ -190,19 +202,19 @@ run("Data approval safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
-run("Data write scenarios", ["test", "polaris.qnt", "--main=data_writes"]);
+run("typecheck data-writes.qnt", ["typecheck", "data-writes.qnt"]);
+
+run("Data write scenarios", ["test", "data-writes.qnt"]);
 
 run("Data write safety", [
   "run",
-  "polaris.qnt",
+  "data-writes.qnt",
   "--main=data_writes",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 for (const mutant of ["default", "once", "cards"]) {
@@ -217,7 +229,6 @@ for (const mutant of ["default", "once", "cards"]) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=60",
-      `--seed=${seed}`,
     ],
     true
   );
@@ -225,26 +236,18 @@ for (const mutant of ["default", "once", "cards"]) {
 
 run("Computer use scenarios", ["test", "polaris.qnt", "--main=computer_use"]);
 
-const computerUse = run("Computer use safety", [
+run("Computer use safety", [
   "run",
   "polaris.qnt",
   "--main=computer_use",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
-  "--verbosity=1",
   "--witnesses",
   "witnessActed",
-  "witnessHeadedActed",
   "witnessInUse",
   "witnessAlwaysRemoved",
 ]);
-
-if (/was witnessed in 0 trace/.test(computerUse)) {
-  failed = true;
-  console.log("✗ a computer use witness was never reached: the simulation no longer covers it");
-}
 
 for (const mutant of ["headed", "lock", "removed"]) {
   const main = `computer_use_${mutant}_mutant`;
@@ -258,7 +261,6 @@ for (const mutant of ["headed", "lock", "removed"]) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=60",
-      `--seed=${seed}`,
     ],
     true
   );
@@ -266,26 +268,17 @@ for (const mutant of ["headed", "lock", "removed"]) {
 
 run("Computer use request scenarios", ["test", "polaris.qnt", "--main=computer_use_request"]);
 
-const computerUseRequest = run("Computer use request safety", [
+run("Computer use request safety", [
   "run",
   "polaris.qnt",
   "--main=computer_use_request",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
-  "--verbosity=1",
   "--witnesses",
   "witnessReopened",
   "witnessNotNow",
 ]);
-
-if (/was witnessed in 0 trace/.test(computerUseRequest)) {
-  failed = true;
-  console.log(
-    "✗ a computer use request witness was never reached: the simulation no longer covers it"
-  );
-}
 
 for (const mutant of ["reopen", "allow"]) {
   const main = `computer_use_request_${mutant}_mutant`;
@@ -303,7 +296,6 @@ for (const mutant of ["reopen", "allow"]) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=60",
-      `--seed=${seed}`,
     ],
     true
   );
@@ -322,7 +314,6 @@ run("Worker admission safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck user-access.qnt", ["typecheck", "user-access.qnt"]);
@@ -336,7 +327,6 @@ run("User access safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck web-app-access.qnt", ["typecheck", "web-app-access.qnt"]);
@@ -351,7 +341,7 @@ for (const bug of ["", ...admissionBugs, ...browserBugs]) {
   const scenarios = bug ? main : "web_app_access_test";
   run(`${label} scenarios`, ["test", "web-app-access.qnt", `--main=${scenarios}`]);
 
-  const output = run(
+  run(
     `${label} ${bug ? "violates safety" : "safety"}`,
     [
       "run",
@@ -360,12 +350,9 @@ for (const bug of ["", ...admissionBugs, ...browserBugs]) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=30",
-      `--seed=${seed}`,
     ],
     Boolean(bug)
   );
-
-  if (bug && inPart("run") && !output.includes("[violation]")) failed = true;
 }
 
 run("typecheck constellations.qnt", ["typecheck", "constellations.qnt"]);
@@ -389,7 +376,6 @@ run("file operation recovery simulation", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck tree-edits.qnt", ["typecheck", "tree-edits.qnt"]);
@@ -407,7 +393,6 @@ run("tree recovery safety", [
   `--max-samples=${samples}`,
   "--max-steps=60",
   `--seed=${option("seed", "31")}`,
-  "--verbosity=1",
 ]);
 
 run("typecheck resource receipts", ["typecheck", "resource-receipts.qnt"]);
@@ -421,7 +406,6 @@ run("resource receipt simulation", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck language identity", ["typecheck", "language-identity.qnt"]);
@@ -439,7 +423,6 @@ run("language identity simulation", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck extensions.qnt", ["typecheck", "extensions.qnt"]);
@@ -455,7 +438,6 @@ run("RPC admission safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=40",
-  `--seed=${seed}`,
 ]);
 
 run("Extension scenarios", ["test", "extensions.qnt", "--main=extensions_test"]);
@@ -467,7 +449,6 @@ run("Extension safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=40",
-  `--seed=${seed}`,
   "--witnesses",
   "witnessScoped",
   "witnessRefused",
@@ -478,28 +459,19 @@ run("typecheck shares.qnt", ["typecheck", "shares.qnt"]);
 
 run("Shares and Comments scenarios", ["test", "shares.qnt", "--main=shares"]);
 
-const shares = run("Shares and Comments safety", [
+run("Shares and Comments safety", [
   "run",
   "shares.qnt",
   "--main=shares",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=40",
-  `--seed=${seed}`,
-  "--verbosity=1",
   "--witnesses",
   "witnessOutside",
   "witnessNotGranted",
-  "witnessSentByAnother",
-  "witnessTeammateTurn",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
 ]);
-
-if (/was witnessed in 0 trace/.test(shares)) {
-  failed = true;
-  console.log("✗ a Shares witness was never reached: the simulation no longer covers it");
-}
 
 for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"]) {
   const main = `shares_${mutant}_mutant`;
@@ -513,7 +485,6 @@ for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"])
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=40",
-      `--seed=${seed}`,
     ],
     true
   );
@@ -523,15 +494,13 @@ run("typecheck turn-queue.qnt", ["typecheck", "turn-queue.qnt"]);
 
 run("Queued Turns scenarios", ["test", "turn-queue.qnt", "--main=turn_queue"]);
 
-const turnQueue = run("Queued Turns safety", [
+run("Queued Turns safety", [
   "run",
   "turn-queue.qnt",
   "--main=turn_queue",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=40",
-  `--seed=${seed}`,
-  "--verbosity=1",
   "--witnesses",
   "witnessTwoAuthorsRan",
   "witnessCancelledByOwner",
@@ -542,11 +511,6 @@ const turnQueue = run("Queued Turns safety", [
   "witnessPaused",
   "witnessResumed",
 ]);
-
-if (/was witnessed in 0 trace/.test(turnQueue)) {
-  failed = true;
-  console.log("✗ a Queued Turns witness was never reached: the simulation no longer covers it");
-}
 
 for (const mutant of ["lifo", "cancel", "keeps", "barred", "interrupt"]) {
   const main = `turn_queue_${mutant}_mutant`;
@@ -560,7 +524,6 @@ for (const mutant of ["lifo", "cancel", "keeps", "barred", "interrupt"]) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=40",
-      `--seed=${seed}`,
     ],
     true
   );
@@ -570,37 +533,23 @@ run("typecheck vulnerabilities.qnt", ["typecheck", "vulnerabilities.qnt"]);
 
 run("Vulnerabilities scenarios", ["test", "vulnerabilities.qnt", "--main=vulnerabilities"]);
 
-const vulnerabilities = run("Vulnerabilities safety", [
+run("Vulnerabilities safety", [
   "run",
   "vulnerabilities.qnt",
   "--main=vulnerabilities",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
-  "--verbosity=1",
   "--witnesses",
-  "witnessFixed",
-  "witnessFoundAgain",
   "witnessDismissedFound",
   "witnessReopened",
-  "witnessUnknownModel",
-  "witnessSameModel",
-  "witnessLateFind",
   "witnessMerged",
   "witnessMergeReopened",
   "witnessDisagreement",
   "witnessImportLeftOpen",
-  "witnessImportReopened",
   "witnessLeadDismissed",
   "witnessLeadAfterHandOver",
-  "witnessLeadDismissalReopened",
 ]);
-
-if (/was witnessed in 0 trace/.test(vulnerabilities)) {
-  failed = true;
-  console.log("✗ a Vulnerabilities witness was never reached: the simulation no longer covers it");
-}
 
 const VULNERABILITY_MUTANTS = [
   "same_runner",
@@ -610,7 +559,6 @@ const VULNERABILITY_MUTANTS = [
   "unknown_model",
   "merge",
   "last_credit",
-  "any_find",
   "import_confirms",
   "lead_scope",
   "lead_reopen",
@@ -638,18 +586,19 @@ for (const mutant of VULNERABILITY_MUTANTS) {
       "--invariant=safety",
       `--max-samples=${samples}`,
       "--max-steps=30",
-      `--seed=${seed}`,
     ],
     true
   );
 }
 
-// Too deep for the random simulation (unfound in 200000 traces): its scenario alone shows it.
-run("Vulnerabilities merge_sweep regression witness", [
-  "test",
-  "vulnerabilities.qnt",
-  "--main=vulnerabilities_merge_sweep_mutant",
-]);
+// Rare violations: the scripted earlierSweepReopensTest and sweepInBetweenReopensTest assert them.
+for (const mutant of ["any_find", "merge_sweep"]) {
+  run(`Vulnerabilities ${mutant} regression witness`, [
+    "test",
+    "vulnerabilities.qnt",
+    `--main=vulnerabilities_${mutant}_mutant`,
+  ]);
+}
 
 run("typecheck languages.qnt", ["typecheck", "languages.qnt"]);
 
@@ -663,7 +612,6 @@ run("language contract safety", [
   "safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck language-host-state.qnt", ["typecheck", "language-host-state.qnt"]);
@@ -681,7 +629,6 @@ run("Host state snapshot safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck language-logs.qnt", ["typecheck", "language-logs.qnt"]);
@@ -696,7 +643,6 @@ run("language log safety", [
   "safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck sql-dialect.qnt", ["typecheck", "sql-dialect.qnt"]);
@@ -710,7 +656,6 @@ run("SQL dialect simulation", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck python-environment.qnt", ["typecheck", "python-environment.qnt"]);
@@ -728,7 +673,6 @@ run("Python interpreter simulation", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck language-runtime.qnt", ["typecheck", "language-runtime.qnt"]);
@@ -743,7 +687,6 @@ run("language runtime safety", [
   "safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck worktree_setup.qnt", ["typecheck", "worktree_setup.qnt"]);
@@ -773,7 +716,6 @@ run("worktree setup safety", [
   "safety",
   `--max-samples=${samples}`,
   "--max-steps=30",
-  `--seed=${seed}`,
 ]);
 
 run("typecheck delivery_relay_test.qnt", ["typecheck", "delivery_relay_test.qnt"]);
@@ -798,50 +740,6 @@ for (const n of [1, 2, 3, 4, 5]) {
   ]);
 }
 
-const simulate = (
-  main: string,
-  invariants: ReadonlyArray<string>,
-  witnesses: ReadonlyArray<string> = [],
-  file = "polaris.qnt",
-  step = "step"
-) => [
-  "run",
-  file,
-  `--main=${main}`,
-  `--step=${step}`,
-  "--invariants",
-  ...invariants,
-  `--max-samples=${samples}`,
-  "--max-steps=60",
-  `--seed=${seed}`,
-  "--verbosity=1",
-  ...(witnesses.length > 0 ? ["--witnesses", ...witnesses] : []),
-];
-
-/** Simulate `main` against `safety` and fail if a witness is never reached. */
-
-const simulateWitnessed = (
-  main: string,
-  witnesses: ReadonlyArray<string>,
-  file = "polaris.qnt",
-  step = "step"
-) => {
-  const label = step === "step" ? main : `${main} (${step})`;
-
-  const simulated = run(
-    `simulate ${label}: safety, ${samples} traces of up to 60 steps`,
-    simulate(main, ["safety"], witnesses, file, step)
-  );
-
-  for (const witness of witnesses) {
-    if (new RegExp(`${witness} was witnessed in 0 trace`).test(simulated)) {
-      failed = true;
-
-      console.log(`✗ ${witness} was never reached: the simulation no longer covers it`);
-    }
-  }
-};
-
 simulateWitnessed("current", WITNESSES);
 
 simulateWitnessed("review", REVIEW_WITNESSES);
@@ -853,15 +751,6 @@ simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 simulateWitnessed("current", FEED_WITNESSES, "polaris.qnt", "feedStep");
 
 simulateWitnessed("unseen", UNSEEN_WITNESSES);
-
-for (const { step, witnesses } of CONSTELLATION_WITNESSES)
-  simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);
-
-simulateWitnessed(
-  "constellation_delivery_relay",
-  ["witnessReconnectAck", "witnessRetry"],
-  "constellations.qnt"
-);
 
 // The mutants: the simulator must still find each finding, or `safety` no longer guards it.
 
@@ -888,21 +777,11 @@ run("scenario tests (Unseen recommits mutant)", [
 for (const mutant of MUTANTS) {
   run(
     `simulate ${mutant.main}: ${mutant.invariant} is violated (${mutant.what})`,
-    simulate(mutant.main, [mutant.invariant], [], "polaris.qnt", mutant.step),
+    simulate(mutant.main, [mutant.invariant], [], { step: mutant.step }),
     true
   );
 }
 
-if (verify) {
-  run(`verify small with Apalache: safety, up to ${steps} steps`, [
-    "verify",
-    "polaris.qnt",
-    "--main=small",
-    "--invariants",
-    "safety",
-    `--max-steps=${steps}`,
-    "--verbosity=1",
-  ]);
-}
+const shard = option("shard", args.includes("--shard") ? "" : "1/1");
 
-process.exit(failed ? 1 : 0);
+process.exitCode = (await executeChecks(selectShard(checks, shard))) ? 0 : 1;

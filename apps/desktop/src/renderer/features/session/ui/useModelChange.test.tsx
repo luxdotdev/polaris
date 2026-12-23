@@ -1,7 +1,8 @@
 import "../../../test/dom.testing.ts";
 import type { DaybreakAccess } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { dismissToast, Toaster } from "@polaris/ui";
+import { act, cleanup, renderHook, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
@@ -14,9 +15,11 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { useModelChange } from "./useModelChange.ts";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
+  dismissToast();
   standInBridge(null);
 });
 
@@ -109,6 +112,7 @@ const mount = async (
         commands: createCommandRegistry({ platform: "mac" }),
       }}
     >
+      <Toaster />
       {children}
     </AppProvider>
   );
@@ -125,7 +129,7 @@ const mount = async (
 
   // Let the Models listing answer.
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   return { hook, bridge };
@@ -156,9 +160,8 @@ test.each([
         serviceTier: "priority",
       })
     );
-    await act(async () => {
-      await Bun.sleep(5);
-    });
+    // The refusal says so once it has read the listing; only then is "nothing sent" an answer.
+    await within(document.body).findByText("Couldn't switch", {}, { timeout: 10_000 });
     expect(setModels(bridge)).toEqual([]);
   }
 );
@@ -168,7 +171,7 @@ test("with Daybreak granted, /fast switches the tier on the same Model", async (
 
   act(() => hook.result.current.fast(true)?.());
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
   expect(setModels(bridge)).toEqual([{ model: "gpt-daybreak-blue-latest", tier: "priority" }]);
 });
@@ -178,14 +181,19 @@ test("a session on a refused Model can still switch to one the account can run",
 
   act(() => hook.result.current.onModel({ model: "gpt-6.1-sol", effort: "medium" }));
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
   expect(setModels(bridge)).toEqual([{ model: "gpt-6.1-sol", tier: undefined }]);
 });
 
-test("/fast isn't offered on a session whose Daybreak the account lost", async () => {
-  const { hook, bridge } = await mount("gpt-6-sol", "notGranted", false, true);
+test.each([
+  ["has", true, "granted"],
+  ["lost", false, "notGranted"],
+] as const)(
+  "on a session whose Daybreak the account %s, /fast is offered: %p",
+  async (_, offered, daybreak) => {
+    const { hook } = await mount("gpt-6-sol", daybreak, false, true);
 
-  expect(hook.result.current.fast(true)).toBeUndefined();
-  expect(setModels(bridge)).toEqual([]);
-});
+    expect(hook.result.current.fast(true) !== undefined).toBe(offered);
+  }
+);

@@ -27,11 +27,9 @@ const tracePath = join(traceDir, "lifecycle.trace.json");
 // A Quint replay takes seconds on a loaded runner and some tests run three.
 const REPLAY_TEST_MS = 120_000;
 
-/** Waits for what a real process does next; the assertion after it reports a miss. */
+/** Waits for what a real process does next. */
 const until = async (done: () => boolean | Promise<boolean>) => {
-  const deadline = Date.now() + 30_000;
-
-  while (!(await done()) && Date.now() < deadline) await Bun.sleep(5);
+  while (!(await done())) await Bun.sleep(5);
 };
 
 test(
@@ -164,7 +162,17 @@ test(
 test(
   "actual ordered acknowledgments/results/restart snapshots map to P1 language trace",
   async () => {
-    const f = await fixture();
+    const heldSent = Promise.withResolvers<void>();
+
+    const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+      ...port,
+      write: async (bytes) => {
+        await port.write(bytes);
+
+        if (new TextDecoder().decode(bytes).includes('"held":true')) heldSent.resolve();
+      },
+    }));
+
     const events: (typeof LanguageTrace.Type)["events"][number][] = [];
 
     try {
@@ -231,7 +239,7 @@ test(
           LanguageFeatureRequest.make({
             ...request,
             requestId: "trace-cancel",
-            params: { ...request.params, slow: true },
+            params: { ...request.params, held: true },
           })
         )
         .then(
@@ -239,7 +247,8 @@ test(
           (error: LanguageError) => Schema.is(LanguageError)(error) && error.reason === "cancelled"
         );
 
-      await Bun.sleep(10);
+      // The server has the request, so the cancel below is of one in flight.
+      await heldSent.promise;
       events.push({
         event: LanguageTraceEvent.cases.Request.make({
           context: 0,

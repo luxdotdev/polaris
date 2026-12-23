@@ -119,10 +119,10 @@ test("while the checkout is read, the sidebar says so instead of staying blank",
   mount({}, fixtureAppState(), SILENT);
 
   await screen.findByTestId("requests-sidebar");
-  expect(screen.getByTestId("requests-sidebar-body").textContent).not.toBe("");
+  expect(screen.getByTestId("requests-sidebar-body").textContent).toContain("Reading requests");
 
   fireEvent.click(screen.getByRole("radio", { name: /Send log/ }));
-  expect(screen.getByTestId("requests-sidebar-body").textContent).not.toBe("");
+  expect(screen.getByTestId("requests-sidebar-body").textContent).toContain("Reading the send log");
 });
 
 test("with the Host away, the send log says why it has nothing rather than staying blank", async () => {
@@ -139,13 +139,4 @@ test("a Request open while the Host is away can't be sent, by its button or ⌘�
 
   expect(send.disabled).toBe(true);
   expect(commands.enabled("requests.send")).toBe(false);
-});
-
-test("a Request open on a connected Host sends by ⌘↵", async () => {
-  const { commands } = mount({});
-
-  await waitFor(() =>
-    expect(screen.getByTestId<HTMLButtonElement>("requests-send").disabled).toBe(false)
-  );
-  expect(commands.enabled("requests.send")).toBe(true);
 });

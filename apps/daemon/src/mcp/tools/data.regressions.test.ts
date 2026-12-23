@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { expect, test } from "bun:test";
 import { DataError, DataSource, DataValueTags, QueryResult, RequestId } from "@polaris/protocol";
 import { Effect, Redacted } from "effect";
+import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "../../data/approvalRequired.ts";
 import { knownFromConnection } from "../../data/knownCredentials.ts";
 import { callClaudeTool } from "../../harness/claude/constellation.ts";
@@ -69,9 +70,18 @@ for (const [password, written, variants] of [
   });
 
 test("RM F3: hostile scheme candidates are clipped before bounded scanning", () => {
-  const start = performance.now();
-  expect(safeDataText("a.".repeat(200_000)).length).toBeLessThanOrEqual(32_000);
-  expect(performance.now() - start).toBeLessThan(250);
+  const prefix = "a.".repeat(16_000);
+  let scanned = 0;
+
+  const text = safeDataText(prefix.repeat(12) + " tail", [], (value) => {
+    scanned += value.length;
+    expect(value).toBe(prefix);
+
+    return value;
+  });
+
+  expect(scanned).toBe(prefix.length);
+  expect(text).toBe(prefix);
 });
 
 for (const input of [
@@ -260,39 +270,62 @@ test("RM F7: abort interrupts the approval wait and never reruns the Query", asy
 
 for (const operation of ["query", "execute"] as const)
   test(`RM F8: a late ${operation} approval returns success without executing again`, async () => {
-    let calls = 0;
+    const attempts: (RequestId | undefined)[] = [];
 
-    const run = Effect.suspend(() => {
-      calls++;
+    const run = (approvalId?: RequestId) =>
+      Effect.suspend(() => {
+        attempts.push(approvalId);
 
-      return Effect.fail(required);
-    });
+        return approvalId === required.approvalId ? Effect.succeed(result) : Effect.fail(required);
+      });
+
+    const budgets: Array<number> = [];
 
     const data = {
       sources: () => Effect.succeed({ checkout: "/tmp", sources: [] }),
       credentials: () => Effect.succeed([]),
-      describe: () => Effect.succeed(result),
-      query: () => Effect.succeed(result),
+      describe: () => Effect.fail(required),
+      query: () => run(),
       execute: () => Effect.fail(required),
-      awaitApproval: () => Effect.succeed({ status: "approved" as const }),
+      awaitApproval: (_id: RequestId, timeoutMs: number) =>
+        Effect.sync(() => {
+          budgets.push(timeoutMs);
+
+          return { status: "approved" as const };
+        }),
     };
 
-    const response = await Effect.runPromise(
-      withDataApproval(
-        run,
-        { ...data, describe: () => Effect.fail(required) },
-        () => ({ content: [] }),
-        sourceSession(),
-        Date.now() - 26000,
-        [],
-        operation
-      )
+    const call = withDataApproval(
+      run,
+      data,
+      (query) => ({ content: [], structuredContent: { queryId: query.queryId } }),
+      sourceSession(),
+      0,
+      [],
+      operation
     );
 
-    expect(response.isError).not.toBe(true);
-    expect(response.structuredContent?.approved).toBe(true);
-    expect(response.content[0]!.text).toContain(`call ${operation} again`);
-    expect(calls).toBe(1);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const immediate = yield* call;
+        expect(immediate.structuredContent).toEqual({ queryId: result.queryId });
+        expect(attempts).toEqual([undefined, required.approvalId]);
+        attempts.length = 0;
+
+        yield* TestClock.setTime(25_000);
+        const onTime = yield* call;
+        expect(onTime.structuredContent).toEqual({ queryId: result.queryId });
+        expect(attempts).toEqual([undefined, required.approvalId]);
+
+        yield* TestClock.adjust(1);
+        const late = yield* call;
+        expect(late.isError).not.toBe(true);
+        expect(late.structuredContent).toEqual({ approved: true });
+        expect(late.content[0]!.text).toContain(`call ${operation} again`);
+        expect(attempts).toEqual([undefined, required.approvalId, undefined]);
+        expect(budgets).toEqual([55_000, 30_000, 29_999]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
   });
 
 import { plainBinding } from "./data.testing.ts";
@@ -307,8 +340,9 @@ test("unprobed sources omit reachable without reporting down", async () => {
   })("data_sources").call({});
 
   expect(response.structuredContent?.sources).toEqual([
-    expect.not.objectContaining({ reachable: false }),
+    expect.objectContaining({ name: "app", foundIn: sourceFields.foundIn }),
   ]);
+  expect(response.structuredContent?.sources).not.toHaveProperty("0.reachable");
   expect(JSON.stringify(response)).not.toContain("down");
 });
 
@@ -329,16 +363,16 @@ test("RM F2/F3: a secret crossing the bounded input window cannot leak its prefi
   expect(view.text).not.toContain("ssss");
 });
 
-test.each([`${homedir()}/code/ledger`, join(homedir(), "code", "ledger")])(
-  "RM F11: source checkout copy abbreviates the user home: %s",
-  async (checkout) => {
-    const response = await toolsWithData({
-      sources: () => Effect.succeed({ checkout, sources: [source] }),
-    })("data_sources").call({});
+test.each([
+  ["forward slashes", `${homedir()}/code/ledger`],
+  ["native separators", join(homedir(), "code", "ledger")],
+])("RM F11: source checkout copy abbreviates the user home: %s", async (_label, checkout) => {
+  const response = await toolsWithData({
+    sources: () => Effect.succeed({ checkout, sources: [source] }),
+  })("data_sources").call({});
 
-    expect(response.content[0]!.text).toContain("1 data source in ~/code/ledger");
-  }
-);
+  expect(response.content[0]!.text).toContain("1 data source in ~/code/ledger");
+});
 
 test("an approved retry forwards only the internal approval id", async () => {
   let attempts = 0;

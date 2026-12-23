@@ -113,6 +113,11 @@ test("a Teammate session feed sends only its own ordered attention changes and r
         "quietLead"
       );
 
+      const marker = DomainEvent.cases.SessionRenamed.make({
+        sessionId: LEAD,
+        title: "Shared lead after the batch",
+      });
+
       const events = yield* withAttention(null).pipe(
         Stream.tap((item) =>
           Predicate.isTagged(item, "Synchronized")
@@ -127,12 +132,18 @@ test("a Teammate session feed sends only its own ordered attention changes and r
                 DomainEvent.cases.SessionRenamed.make({ sessionId: OTHER, title: "Private" }),
                 DomainEvent.cases.SessionRenamed.make({ sessionId: LEAD, title: "Shared lead" }),
                 attach(CID, 4),
+                marker,
               ])
             : Effect.void
         ),
-        Stream.take(5),
-        Stream.runCollect,
-        Effect.timeout("2 seconds")
+        Stream.takeUntil(
+          (item) =>
+            Predicate.isTagged(item, "Event") &&
+            Predicate.isTagged(item.envelope.event, "SessionRenamed") &&
+            item.envelope.event.sessionId === marker.sessionId &&
+            item.envelope.event.title === marker.title
+        ),
+        Stream.runCollect
       );
 
       expect(
@@ -153,6 +164,7 @@ test("a Teammate session feed sends only its own ordered attention changes and r
         ["attention", LEAD, false],
         ["event", DomainEvent.cases.SessionRenamed.make({ sessionId: LEAD, title: "Shared lead" })],
         ["attention", LEAD, true],
+        ["event", marker],
       ]);
       expect(JSON.stringify(events)).not.toContain(NAV);
       expect(JSON.stringify(events)).not.toContain(SIDE);
@@ -166,9 +178,15 @@ test("a Teammate session feed sends only its own ordered attention changes and r
 
       expect([resumed.session.id, resumed.session.title, resumed.quietLead]).toEqual([
         LEAD,
-        "Shared lead",
+        marker.title,
         true,
       ]);
-    }).pipe(Effect.provide(layer))
+    }).pipe(
+      Effect.provide(layer),
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.die(new Error("the Agent Session feed did not finish")),
+      })
+    )
   );
-});
+}, 60_000);

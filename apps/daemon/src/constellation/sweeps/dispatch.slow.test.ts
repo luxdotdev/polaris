@@ -19,13 +19,14 @@ import {
   TaskDefinition,
   TaskId,
   TaskSweep,
+  type TurnId,
   type VulnerabilityDraft,
   VulnerabilityEvidence,
   VulnerabilityLocation,
   Workspace,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Effect, Layer, type Schema } from "effect";
+import { Deferred, Effect, Layer, Predicate, type Schema, Stream } from "effect";
 import { Engine, EngineConfig } from "../../engine/Engine.ts";
 import { C, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { decideSession } from "../../engine/session.ts";
@@ -35,7 +36,6 @@ import {
   makeFakeDriver,
   type FakeDriver,
   pendingReviewCheckoutGit,
-  waitUntil,
 } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { makeRepo, removeTempDir } from "../../git/testing.ts";
@@ -118,10 +118,19 @@ const resources = Layer.succeed(HostResources)({
   acquireWorker: () => Effect.void,
 });
 
-const startsTurns = (kind: string) =>
-  makeFakeDriver(kind, {
-    onTurn: (input) => [HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt })],
+const startsTurns = (kind: string) => {
+  const sent = Deferred.makeUnsafe<TurnId>();
+
+  const driver = makeFakeDriver(kind, {
+    onTurn: (input) => {
+      Deferred.doneUnsafe(sent, Effect.succeed(input.turnId));
+
+      return [HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt })];
+    },
   });
+
+  return { driver, sent: Deferred.await(sent) };
+};
 
 /** The worker's own Polaris tool, as its Harness calls it. */
 const call = (driver: FakeDriver, name: string, input: typeof Schema.Json.Type) =>
@@ -225,8 +234,8 @@ const layerAt = (root: string, drivers: ReadonlyArray<FakeDriver>) => {
 
 test("one review Task dispatches a worker per pair, each sweeps without seeing the other's work, and status and the feed say what they agree on", async () => {
   const root = await makeRepo({ "README.md": "hello\n", ".gitignore": "*.sqlite*\n" });
-  const codex = startsTurns("codex");
-  const claude = startsTurns("claude");
+  const { driver: codex, sent: codexSent } = startsTurns("codex");
+  const { driver: claude, sent: claudeSent } = startsTurns("claude");
 
   try {
     await Effect.runPromise(
@@ -306,6 +315,12 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(away.findings.map((f) => f.code)).toEqual(["E-SWEEP-HOST"]);
           expect((yield* store.model).constellations.get(CID)!.graph.attempts).toEqual([]);
 
+          const starts = yield* store.subscribe({
+            filter: (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "TurnStarted"),
+          });
+
           // The Lead names the one Task; what it chose for the worker does not move a pair.
           yield* graphs.command(
             { kind: "user" },
@@ -324,17 +339,36 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             })
           );
 
-          yield* waitUntil(
-            () =>
-              [codex, claude].every(
-                (driver) => driver.sessions.length === 1 && driver.sessions[0]!.turns.length === 1
-              ),
-            5000,
-            "both workers' first Turns"
-          );
-
           const model = yield* store.model;
           const attempts = model.constellations.get(CID)!.graph.attempts;
+
+          const workerIds = new Set(attempts.map((attempt) => attempt.sessionId));
+          expect(workerIds.size).toBe(2);
+
+          const committed = yield* starts.pipe(
+            Stream.filter((item) => Predicate.isTagged(item, "Event")),
+            Stream.map((item) => item.envelope.event),
+            Stream.filter(
+              (event) =>
+                Predicate.isTagged(event, "TurnStarted") && workerIds.has(event.turn.sessionId)
+            ),
+            Stream.take(2),
+            Stream.runCollect
+          );
+
+          const turns = new Map(
+            committed.flatMap((event) =>
+              Predicate.isTagged(event, "TurnStarted")
+                ? [[event.turn.sessionId, event.turn.id] as const]
+                : []
+            )
+          );
+
+          expect(turns.get(attempts[0]!.sessionId)).toBe(yield* codexSent);
+          expect(turns.get(attempts[1]!.sessionId)).toBe(yield* claudeSent);
+          expect(
+            [codex, claude].map((driver) => driver.sessions.map((session) => session.turns.length))
+          ).toEqual([[1], [1]]);
 
           const ran = attempts.map((attempt) => {
             const worker = model.sessions.get(attempt.sessionId)!.session;
@@ -511,4 +545,4 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
   } finally {
     removeTempDir(root);
   }
-});
+}, 60_000);

@@ -8,7 +8,7 @@ import {
   TurnItem,
   type Turn,
 } from "@polaris/protocol";
-import { Deferred, type Duration, Effect, Layer, Stream } from "effect";
+import { Clock, Deferred, type Duration, Effect, Layer, Stream } from "effect";
 import { Engine } from "../engine/Engine.ts";
 import { engineLayer, type FakeDriver, fakeEngineParts } from "../engine/testing.ts";
 import { Availability } from "../harness/availability/Availability.ts";
@@ -19,6 +19,7 @@ import { agentSession, report, sessionId, turn, workspace } from "../suggestedRe
 import { AsideAnswering } from "./answering.ts";
 import type { AsideJob, AsideRunner } from "./runner.ts";
 import { ASIDE_SILENCE, ASIDE_TIMEOUT, Asides } from "./service.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 export interface Call {
   readonly harness: string;
@@ -93,17 +94,27 @@ export const asides: Effect.Effect<ReadonlyArray<Aside>, never, EventStore> = Ef
     })
 );
 
-/** Polls until `ok`, for what a forked answer commits after the RPC returned. */
-export const eventually = <A, R>(read: Effect.Effect<A, never, R>, ok: (a: A) => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 400; tries++) {
-      const value = yield* read;
+/** Real time, also in a test that provides a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
 
-      if (ok(value)) return value;
-      yield* Effect.sleep("5 millis");
+/** Polls until `ok`, for what a forked answer commits after the RPC returned. */
+export const eventually = <A, R>(
+  read: Effect.Effect<A, never, R>,
+  ok: (a: A) => boolean,
+  what = "condition"
+) =>
+  Effect.gen(function* () {
+    const arrived = stillWaiting(() => what);
+    let value = yield* read;
+
+    while (!ok(value)) {
+      yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
+      value = yield* read;
     }
 
-    return yield* read;
+    arrived();
+
+    return value;
   });
 
 export const statuses = Effect.map(asides, (all) =>

@@ -3,16 +3,18 @@ import "../test/dom.testing.ts";
 import "../app/slots.tsx";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { VIEW_IDS } from "../../shared/views.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { approval } from "../store/fixtures.testing.ts";
 import type { HostModel } from "../store/hostModel.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { shellCommands, shellContext } from "./commands.ts";
+
+afterEach(disposeNavigations);
 
 globalThis.requestAnimationFrame ??= () => 0;
 

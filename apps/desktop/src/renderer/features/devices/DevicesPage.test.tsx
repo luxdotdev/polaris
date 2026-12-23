@@ -8,6 +8,7 @@ import type {
   LinkResultView,
 } from "../../../shared/linkedDevicesContract.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
 import { Devices } from "./DevicesPage.tsx";
 import { host, noiseKey, phone, route } from "./fixture.testing.ts";
 
@@ -17,7 +18,10 @@ beforeEach(() => {
   fake = installFakeBridge();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 const LINK = "polaris-link:v2:secret-part";
 
@@ -77,7 +81,7 @@ test("linking shows the link as a QR code, copies it through the clearing clipbo
   expect(view.queryByRole("img", { name: "Link QR code" })).toBeNull();
 });
 
-test("after Cancel, a phone that links late doesn't reopen the panel", async () => {
+test("after Cancel, the link's late end neither reopens the panel nor reloads the devices", async () => {
   const finish = await relayOn();
   const view = page();
 
@@ -88,9 +92,12 @@ test("after Cancel, a phone that links late doesn't reopen the panel", async () 
   // RX1-2: Cancel ends the link on its Host, not just the panel.
   expect(fake.sent("devices.cancelLink")).toEqual([{ hostKey: "studio", linkId: "link-1" }]);
 
+  await view.findByRole("button", { name: "Link a device" });
+
   const before = lists();
-  finish.resolve({ ok: false, error: { code: "Expired", message: "The link expired." } });
-  await new Promise((settle) => setTimeout(settle, 20));
+  await act(async () =>
+    finish.resolve({ ok: false, error: { code: "Expired", message: "The link expired." } })
+  );
 
   expect(view.getByRole("button", { name: "Link a device" })).toBeTruthy();
   expect(view.queryByText(/The link ended/)).toBeNull();

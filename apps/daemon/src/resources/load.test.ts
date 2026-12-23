@@ -65,13 +65,30 @@ const clockWith = (sleep: Clock.Clock["sleep"]) =>
     })
   );
 
-const eventually = async (predicate: () => boolean) => {
-  for (let n = 0; n < 200; n++) {
-    if (predicate()) return;
-    await Bun.sleep(5);
-  }
+const eventually = async (predicate: () => boolean | Promise<boolean>) => {
+  while (!(await predicate())) await Bun.sleep(5);
+};
 
-  throw new Error("condition did not become true");
+const nextTurn = () =>
+  new Promise<void>(function onTurn(resolve) {
+    setImmediate(resolve);
+  });
+
+/** A clock whose every sleep is over on the next turn; `sleeps` counts them. */
+const quickClock = async () => {
+  let sleeps = 0;
+
+  const clock = await Effect.runPromise(
+    clockWith(() =>
+      Effect.promise(() => {
+        sleeps++;
+
+        return nextTurn();
+      })
+    )
+  );
+
+  return { clock, sleeps: () => sleeps };
 };
 
 /** Host resources on `cores` at the load `load()` reads, with worker cap `cap`. */
@@ -110,15 +127,30 @@ const loaded = async (
   return { runtime, resources, started, worker };
 };
 
+/** Waits until `waiting` workers are queued and the load was then checked again and left them so. */
+const rechecked = async (
+  runtime: Awaited<ReturnType<typeof loaded>>["runtime"],
+  resources: HostResources["Service"],
+  quick: Awaited<ReturnType<typeof quickClock>>,
+  waiting: number
+) => {
+  await eventually(
+    async () => (await runtime.runPromise(resources.get)).workerCap.waiting === waiting
+  );
+  // Each sleep follows a whole recheck, so the second from now follows one that saw them all.
+  const before = quick.sleeps();
+  await eventually(() => quick.sleeps() >= before + 2);
+};
+
 test("worker slots wait while the Host is loaded and start once the load falls", async () => {
   let load = 16;
-  const quick = await Effect.runPromise(clockWith(() => Effect.promise(() => Bun.sleep(5))));
-  const { runtime, resources, started, worker } = await loaded(() => load, quick);
+  const quick = await quickClock();
+  const { runtime, resources, started, worker } = await loaded(() => load, quick.clock);
 
   try {
     const fibers = ["one", "two", "three"].map(worker);
     await eventually(() => started.length === 1);
-    await Bun.sleep(30);
+    await rechecked(runtime, resources, quick, 2);
     // Load at 4× the cores leaves one slot of three; the rest wait rather than start.
     expect(started).toEqual(["one"]);
     expect((await runtime.runPromise(resources.get)).workerCap.waiting).toBe(2);
@@ -169,9 +201,9 @@ test("once no worker waits on the load, its pending recheck is canceled", async 
 });
 
 test("on a loaded 12-core Host the floor's slots start and the snapshot names the held-back cap", async () => {
-  const quick = await Effect.runPromise(clockWith(() => Effect.promise(() => Bun.sleep(5))));
+  const quick = await quickClock();
 
-  const { runtime, resources, started, worker } = await loaded(() => 87.04, quick, {
+  const { runtime, resources, started, worker } = await loaded(() => 87.04, quick.clock, {
     cores: 12,
     cap: 12,
   });
@@ -179,7 +211,7 @@ test("on a loaded 12-core Host the floor's slots start and the snapshot names th
   try {
     const fibers = ["one", "two", "three", "four"].map(worker);
     await eventually(() => started.length === 3);
-    await Bun.sleep(30);
+    await rechecked(runtime, resources, quick, 1);
     expect(started).toEqual(["one", "two", "three"]);
     const { workerCap } = await runtime.runPromise(resources.get);
     expect({ ...workerCap, default: 0 }).toEqual({

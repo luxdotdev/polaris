@@ -29,12 +29,17 @@ export interface DownloadOptions {
 
 export const partPath = (dir: string, file: PinnedFile) => join(dir, `${file.name}.part`);
 
-/** Free bytes on the folder's filesystem; null when it can't be read. */
 /** Free space where `dir` is or would be made: the nearest existing ancestor's filesystem. */
-export const freeBytes = async (dir: string): Promise<number | null> => {
+export const freeBytes = async (
+  dir: string,
+  readFs: (path: string) => Promise<{
+    readonly bavail: number | bigint;
+    readonly bsize: number | bigint;
+  }> = statfs
+): Promise<number | null> => {
   for (let path = dir; ; path = dirname(path)) {
     try {
-      const fs = await statfs(path);
+      const fs = await readFs(path);
 
       return Number(fs.bavail) * Number(fs.bsize);
     } catch {

@@ -120,24 +120,30 @@ describe("the Simulator's MCP server", () => {
   });
 
   test("a slow first open answers that the runner is building, and the next call joins it", async () => {
-    let finish: (result: RunResult) => void = () => {};
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<RunResult>();
+    const waitGate = Promise.withResolvers<void>();
+    let softWaitCalls = 0;
 
     const { open } = setup({
-      softWaitMs: 50,
-      answer: (args) =>
-        args[0] === "open"
-          ? new Promise((resolve) => {
-              finish = resolve;
-            })
-          : defaultAnswer(args),
+      softWait: () => (++softWaitCalls === 1 ? waitGate.promise : new Promise<void>(() => {})),
+      answer: (args) => {
+        if (args[0] !== "open") return defaultAnswer(args);
+        started.resolve();
+
+        return finish.promise;
+      },
     });
 
     const { server } = await open();
-    const first = await callTool(server!.url, "simulator_open", { id: UDID });
+    const firstCall = callTool(server!.url, "simulator_open", { id: UDID });
+    await started.promise;
+    waitGate.resolve();
+    const first = await firstCall;
 
     expect(first.isError).toBeUndefined();
     expect(textOf(first)).toContain("builds agent-device's iOS runner");
-    finish(ok({ device: "iPhone 17" }));
+    finish.resolve(ok({ device: "iPhone 17" }));
     const joined = await callTool(server!.url, "simulator_open", { id: UDID });
 
     expect(textOf(joined)).toContain("Opened iPhone 17");

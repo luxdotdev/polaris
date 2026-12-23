@@ -37,6 +37,7 @@ afterEach(() => {
     setUserAccess("pi", null);
   });
   cleanup();
+  resetWebAppAccess();
   standInBridge(null);
 });
 

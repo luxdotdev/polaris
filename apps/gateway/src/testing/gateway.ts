@@ -46,6 +46,7 @@ export const reserveGateway = () => {
 
   const http = Bun.serve({
     port: 0,
+    hostname: "127.0.0.1",
     idleTimeout: 70,
     maxRequestBodySize: MAX_BODY_BYTES,
     fetch: (request) => handle(request),

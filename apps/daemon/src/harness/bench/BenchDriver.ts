@@ -28,6 +28,7 @@ import {
 } from "@polaris/protocol";
 import {
   type Cause,
+  Context,
   Deferred,
   Duration,
   Effect,
@@ -156,7 +157,11 @@ export const parseScript = (prompt: string): BenchTurnScript => {
 const nowMs = () => performance.timeOrigin + performance.now();
 
 /** A Turn's end: completed, or failed at a usage limit as a real driver reports one. */
-export const benchTurnEnd = (turnId: TurnId, script: BenchTurnScript) =>
+export const benchTurnEnd = (
+  turnId: TurnId,
+  script: BenchTurnScript,
+  now: () => number = Date.now
+) =>
   script.usageLimit
     ? HarnessEvent.TurnEnded({
         turnId,
@@ -165,7 +170,7 @@ export const benchTurnEnd = (turnId: TurnId, script: BenchTurnScript) =>
         limit: {
           resetsAt:
             script.usageLimitResetsInMs > 0
-              ? new Date(Date.now() + script.usageLimitResetsInMs).toISOString()
+              ? new Date(now() + script.usageLimitResetsInMs).toISOString()
               : null,
         },
       })
@@ -302,7 +307,14 @@ const shellCommand = async (
   });
 };
 
+/** Optional observer at the scripted Harness send boundary. */
+export class BenchTurnSent extends Context.Reference<((turnId: TurnId) => void) | undefined>(
+  "polaris/daemon/harness/bench/BenchTurnSent",
+  { defaultValue: () => undefined }
+) {}
+
 const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenOptions) {
+  const sent = yield* BenchTurnSent;
   const memory = startupMemory(options);
   const scope = yield* Effect.scope;
   const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
@@ -510,6 +522,7 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
     events: Stream.fromQueue(events),
     sendTurn: (input) =>
       Effect.gen(function* () {
+        sent?.(input.turnId);
         const fiber = yield* Effect.forkIn(runTurn(input), scope);
         current = { turnId: input.turnId, fiber };
       }),

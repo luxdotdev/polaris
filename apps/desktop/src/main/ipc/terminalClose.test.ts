@@ -7,8 +7,14 @@ import { type RequestContext, requestHandlers, requestRunner } from "./requests.
 
 const closed: Array<string> = [];
 
+const firstClose = Promise.withResolvers<void>();
+
 const client: Pick<LiveSession["client"], "terminal.close"> = {
-  "terminal.close": ({ terminalId }) => Effect.sync(() => void closed.push(terminalId)),
+  "terminal.close": ({ terminalId }) =>
+    Effect.sync(() => {
+      closed.push(terminalId);
+      firstClose.resolve();
+    }),
 };
 
 const fixture = Effect.gen(function* () {
@@ -52,7 +58,6 @@ const fixture = Effect.gen(function* () {
 const handlers = requestHandlers({} as RequestContext);
 
 test("V-343: a terminal closed while its Host is away is closed on the Host when it reconnects", async () => {
-  closed.length = 0;
   const { directory, reconnect } = await Effect.runPromise(fixture);
   const runtime = ManagedRuntime.make(directory);
   const close = requestRunner(handlers, "terminal.close");
@@ -70,8 +75,7 @@ test("V-343: a terminal closed while its Host is away is closed on the Host when
   expect(closed).toEqual([]);
 
   await Effect.runPromise(reconnect);
-
-  for (let waited = 0; closed.length === 0 && waited < 2000; waited += 5) await Bun.sleep(5);
+  await firstClose.promise;
 
   expect(closed).toEqual(["t1"]);
   await runtime.dispose();

@@ -6,7 +6,8 @@ import {
   DEFAULT_PRODUCT_TELEMETRY_SETTINGS as settings,
   PRODUCT_TELEMETRY_SETTING_KEY as key,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { CrashReport } from "@polaris/telemetry/crash";
+import { Effect, Schema } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { hostSettings } from "../../settings/index.ts";
 import { DaemonDiagnostics, daemonDiagnosticsLayer } from "./lazy.ts";
@@ -55,11 +56,14 @@ const fatalProbe = (kind: "throw" | "reject", telemetryDir: string) => `
   });
   await Effect.runPromise(Effect.provide(Effect.gen(function* () {
     yield* DaemonDiagnostics;
-    setImmediate(() => {
-      const error = new Error('fatal-probe-secret');
-      ${kind === "throw" ? "throw error;" : "void Promise.reject(error);"}
-    });
-    yield* Effect.promise(() => Bun.sleep(100));
+    if (process.listenerCount('uncaughtExceptionMonitor') !== 1) throw new Error('missing Diagnostics monitor');
+    yield* Effect.promise(() => new Promise((resolve) => {
+      setImmediate(() => {
+        setImmediate(resolve);
+        const error = new Error('fatal-probe-secret');
+        ${kind === "throw" ? "throw error;" : "void Promise.reject(error);"}
+      });
+    }));
   }), daemonDiagnosticsLayer({ telemetryDir, settingsPath, env: {}, build: { channel: 'stable', isDevelopment: false }, version: '0.14.0' })));
 `;
 
@@ -71,15 +75,21 @@ for (const kind of ["throw", "reject"] as const) {
       cwd: join(import.meta.dir, "../../.."),
     });
 
+    const stderr = child.stderr.toString();
     expect(child.exitCode).toBe(1);
-    expect(child.stderr.toString()).toContain("fatal-probe-secret");
+    expect(stderr).toContain("error: fatal-probe-secret");
 
-    const queued = join(root, "crashes.json");
-
+    // Bun's monitor does not observe the default fatal rejection path.
     if (kind === "throw") {
-      const report = readFileSync(queued, "utf8");
-      expect(report).toContain('"tag":"crash-uncaught"');
-      expect(report).not.toContain("fatal-probe-secret");
+      const queued = readFileSync(join(root, "crashes.json"), "utf8");
+
+      const decodeQueue = Schema.decodeUnknownSync(
+        Schema.fromJsonString(Schema.Struct({ crashes: Schema.Array(CrashReport) })),
+        { onExcessProperty: "error" }
+      );
+
+      expect(decodeQueue(queued).crashes.map((report) => report.tag)).toEqual(["crash-uncaught"]);
+      expect(queued).not.toContain("fatal-probe-secret");
     }
   });
 }

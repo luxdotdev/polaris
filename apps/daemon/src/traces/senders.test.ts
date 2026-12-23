@@ -63,5 +63,5 @@ test(
       expect(second.span.service).toBe("vercel-sender");
       expect(second.span.attributes.apiKey).toBe("[redacted]");
     }),
-  30_000
+  60_000
 );

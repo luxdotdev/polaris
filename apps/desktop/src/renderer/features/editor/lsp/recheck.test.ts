@@ -23,11 +23,7 @@ for (const reason of ["conflict", "timeout"] as const)
     const file = f.open("upgrade.ts");
 
     try {
-      for (
-        let count = 0;
-        count < 100 && statusStore.getState().files[file.key]?.phase !== "failed";
-        count++
-      )
+      while (statusStore.getState().files[file.key]?.phase !== "failed")
         await new Promise((resolve) => setTimeout(resolve, 1));
       expect(statusStore.getState().files[file.key]?.failure).toEqual({
         reason: error.reason,

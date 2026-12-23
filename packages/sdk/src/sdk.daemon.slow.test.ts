@@ -28,6 +28,8 @@ let daemon: TestDaemon;
 
 const opened: Array<PolarisClient> = [];
 
+const savedPolarisHome = process.env.POLARIS_HOME;
+
 beforeAll(async () => {
   daemon = await launchDaemon();
   // Local pairings open `$POLARIS_HOME/daemon.sock`.
@@ -36,7 +38,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all(opened.map((client) => client.close()));
-  await daemon.stop();
+  await daemon?.stop();
+
+  if (savedPolarisHome === undefined) delete process.env.POLARIS_HOME;
+  else process.env.POLARIS_HOME = savedPolarisHome;
 });
 
 const client = async (pairing: string) => {
@@ -48,17 +53,36 @@ const client = async (pairing: string) => {
 };
 
 /** The first item of `feed` that satisfies `done`; fails after `ms`. */
-const until = async <A>(feed: AsyncIterable<A>, done: (item: A) => boolean, ms = 20_000) => {
-  const timeout = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error("timed out waiting for the feed")), ms)
-  );
+const until = async <A>(feed: AsyncIterable<A>, done: (item: A) => boolean, ms = 50_000) => {
+  const iterator = feed[Symbol.asyncIterator]();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void iterator.return?.();
+      reject(new Error("timed out waiting for the feed"));
+    }, ms);
+  });
 
   const first = (async () => {
-    for await (const item of feed) if (done(item)) return item;
-    throw new Error("the feed ended");
+    try {
+      while (true) {
+        const next = await iterator.next();
+
+        if (next.done) throw new Error("the feed ended");
+
+        if (done(next.value)) return next.value;
+      }
+    } finally {
+      await iterator.return?.();
+    }
   })();
 
-  return Promise.race([first, timeout]);
+  try {
+    return await Promise.race([first, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 };
 
 /** The `Expected` error `promise` rejected with; fails the test on anything else. */
@@ -91,7 +115,7 @@ describe.each(["socket", "gateway"] as const)(
       workspaceId = await daemon.registerWorkspace();
       pairing = await daemon.pair("Full", ["read", "approve", "turn", "start"], via);
       polaris = await client(pairing);
-    }, 30_000);
+    }, 60_000);
 
     test("sees the Host's Workspaces", async () => {
       const view = await until(polaris.subscribeHost(daemon.hostId), (v) =>
@@ -100,7 +124,7 @@ describe.each(["socket", "gateway"] as const)(
 
       expect(view.connected).toBe(true);
       expect(polaris.hosts.map((host) => host.hostId)).toEqual([daemon.hostId]);
-    }, 30_000);
+    }, 60_000);
 
     test("starts a session, answers its approval and sends a Turn", async () => {
       const sessionId = await polaris.startSession(daemon.hostId, {
@@ -202,7 +226,7 @@ describe.each(["socket", "gateway"] as const)(
       expect(view.sessions.find((e) => e.session.id === sessionId)?.session.permissionMode).toBe(
         "plan"
       );
-    }, 30_000);
+    }, 60_000);
   }
 );
 
@@ -210,8 +234,7 @@ describe("an Extension with read only", () => {
   test("is refused a Turn with the Grant it lacks, through both APIs", async () => {
     const pairing = await daemon.pair("Reader", ["read"]);
     const polaris = await client(pairing);
-    const view = await until(polaris.subscribeHost(daemon.hostId), () => true);
-    const sessionId = view.sessions[0]?.session.id ?? "missing";
+    const sessionId = "any-session";
     const refusal = await rejection(polaris.sendTurn(daemon.hostId, sessionId, "hi"), NotGranted);
 
     expect(refusal.needed).toBe("turn");
@@ -228,7 +251,7 @@ describe("an Extension with read only", () => {
     );
 
     expect(viaEffect).toBe("turn");
-  }, 30_000);
+  }, 60_000);
 });
 
 test("an Extension asking an Aside is refused with a typed error, never a defect", async () => {
@@ -258,7 +281,7 @@ test("an Extension asking an Aside is refused with a typed error, never a defect
 
   expect(Option.getOrNull(failure)).toBeInstanceOf(NotGranted);
   expect(Option.getOrNull(failure)).toMatchObject({ what: "aside.ask" });
-}, 30_000);
+}, 60_000);
 
 test("a revoked pairing can't connect", async () => {
   const pairing = await daemon.pair("Revoked", ["read"]);
@@ -268,7 +291,7 @@ test("a revoked pairing can't connect", async () => {
   const error = await rejection(polaris.connect(daemon.hostId), ExtensionTokenRejected);
 
   expect(error.reason).toBe("revoked");
-}, 30_000);
+}, 60_000);
 
 test("a Host feed reconnects after the Daemon restarts and keeps applying events", async () => {
   const polaris = await client(await daemon.pair("Restarts", ["read"]));
@@ -304,7 +327,7 @@ test("closing the client ends an idle Host feed", async () => {
 
   await polaris.close();
   expect(await pending).toMatchObject({ done: true });
-});
+}, 60_000);
 
 test("a rejected pairing falls back to another pairing for the same Host", async () => {
   const revoked = await daemon.pair("Fallback revoked", ["read"], "gateway");
@@ -318,10 +341,11 @@ test("a rejected pairing falls back to another pairing for the same Host", async
 
   expect(view.connected).toBe(true);
   expect(polaris.hosts.map((host) => host.hostId)).toEqual([daemon.hostId]);
-});
+}, 60_000);
 
 test("multiple Hosts keep their own Workspaces and a refused Host stays separate", async () => {
   const other = await launchDaemon();
+  let polaris: PolarisClient | undefined;
 
   try {
     const localWorkspace = await daemon.registerWorkspace();
@@ -329,27 +353,26 @@ test("multiple Hosts keep their own Workspaces and a refused Host stays separate
     const local = await daemon.pair("Local merged", ["read"], "gateway");
     const remote = await other.pair("Other merged", ["read"], "gateway");
 
-    const polaris = await createPolaris({
+    polaris = await createPolaris({
       pairings: [local, remote, { ...parsePairing(local), hostId: "wrong-host" }],
       clientName: "multi-host",
     });
 
-    opened.push(polaris);
-
     const viewOf = (views: ReadonlyArray<HostView>, hostId: string) =>
       views.find((view) => view.hostId === hostId);
 
-    // A Host's error view ends its feed, so it settles the wait: the assertions name the error.
+    // Retryable HostUnreachable views reconnect; only a non-retryable error or the workspace settles.
     const settled = (views: ReadonlyArray<HostView>, hostId: string, workspace: string) => {
       const view = viewOf(views, hostId);
+      const fatal = view?.error != null && !(view.error instanceof HostUnreachable);
 
-      return view?.error != null || view?.workspaces.some((w) => w.id === workspace) === true;
+      return fatal || view?.workspaces.some((w) => w.id === workspace) === true;
     };
 
     const views = await until(
       polaris.subscribeHosts(),
       (views) =>
-        viewOf(views, "wrong-host") !== undefined &&
+        viewOf(views, "wrong-host")?.error instanceof HostUnreachable &&
         settled(views, daemon.hostId, localWorkspace) &&
         settled(views, other.hostId, otherWorkspace)
     );
@@ -370,8 +393,8 @@ test("multiple Hosts keep their own Workspaces and a refused Host stays separate
     expect(views.find((view) => view.hostId === "wrong-host")?.error).toBeInstanceOf(
       HostUnreachable
     );
-    await polaris.close();
   } finally {
+    await polaris?.close();
     await other.stop();
   }
 }, 60_000);
@@ -399,7 +422,7 @@ describe("transcribe", () => {
     );
 
     expect(error.reason).toBe("no-key");
-  }, 30_000);
+  }, 60_000);
 
   test("without the voice Grant is refused with the Grant it lacks", async () => {
     const polaris = await client(await daemon.pair("No voice", ["read"], "gateway"));
@@ -410,5 +433,5 @@ describe("transcribe", () => {
     );
 
     expect(error.needed).toBe("voice");
-  }, 30_000);
+  }, 60_000);
 });

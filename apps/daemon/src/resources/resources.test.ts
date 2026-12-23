@@ -34,12 +34,7 @@ const LayerProvide = (home: string) =>
 const id = (value: string) => CommandId.make(value);
 
 const eventually = async (predicate: () => Promise<boolean>) => {
-  for (let n = 0; n < 200; n++) {
-    if (await predicate()) return;
-    await Bun.sleep(10);
-  }
-
-  throw new Error("resource condition did not become true");
+  while (!(await predicate())) await Bun.sleep(10);
 };
 
 describe("Host resource leases", () => {
@@ -48,7 +43,8 @@ describe("Host resource leases", () => {
     homes.push(home);
     process.env.POLARIS_HOME = home;
     const clock = await Effect.runPromise(Clock.Clock);
-    let sleeps = 0;
+    let holding = "workers";
+    const sleptWith: Array<string> = [];
 
     const clockLayer = Layer.succeed(Clock.Clock)({
       currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
@@ -60,7 +56,7 @@ describe("Host resource leases", () => {
       sleep: () =>
         Effect.andThen(
           Effect.sync(() => {
-            sleeps++;
+            sleptWith.push(holding);
           }),
           Effect.never
         ),
@@ -95,14 +91,13 @@ describe("Host resource leases", () => {
       await eventually(
         async () => (await runtime.runPromise(resources.get)).workerCap.waiting === 1
       );
-      await Bun.sleep(20);
-      expect(sleeps).toBe(0);
       await runtime.runPromise(Fiber.interrupt(waiter));
       await runtime.runPromise(Fiber.interrupt(holder));
-      expect(sleeps).toBe(0);
       const identity = await processIdentity(process.pid);
       expect(identity).not.toBeNull();
       await runtime.runPromise(resources.declare(id("idle-process-resource"), "bench", 1));
+      expect(sleptWith).toEqual([]);
+      holding = "process";
       await runtime.runPromise(
         resources.acquire({
           requestId: "process",
@@ -113,8 +108,9 @@ describe("Host resource leases", () => {
           command: [],
         })
       );
-      await eventually(async () => sleeps > 0);
-      expect(sleeps).toBe(1);
+      await eventually(async () => sleptWith.length > 0);
+      // The monitor parks in its first sleep, so one the workers caused would stand here instead.
+      expect(sleptWith).toEqual(["process"]);
       await runtime.runPromise(resources.release(null, "process"));
     } finally {
       await runtime.dispose();
@@ -239,8 +235,9 @@ describe("Host resource leases", () => {
           runtime.runPromise(resources.declare(id("reserved"), "__workers", 1))
         ).rejects.toThrow()
       );
-      await Bun.sleep(5);
-      expect((await runtime.runPromise(resources.get)).overdueLeaseIds).toContain(first.id);
+      await eventually(async () =>
+        (await runtime.runPromise(resources.get)).overdueLeaseIds.includes(first.id)
+      );
       await runtime.runPromise(resources.release(id("release-first"), first.id));
       expect((await runtime.runPromise(Fiber.join(second))).id).toBe("second");
       expect((await runtime.runPromise(resources.get)).resourceLeases).toHaveLength(1);

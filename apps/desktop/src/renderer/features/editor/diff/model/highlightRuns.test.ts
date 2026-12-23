@@ -17,7 +17,8 @@ beforeAll(async () => {
     langs: ["python", "go", "rust", "css", "markdown"],
     preferredHighlighter: DIFF_HIGHLIGHTER,
   });
-});
+  // Five grammars load cold here: the deadline would only measure the machine.
+}, 60_000);
 
 /** The tokens the diff tab gets for `text`: Pierre's highlight, as the pool's workers run it. */
 const tokens = (path: string, text: string) => {
@@ -132,9 +133,5 @@ describe("tokens from the highlighter", () => {
         "Keep retrying quietly until the host answers.\n"
       )
     ).toEqual(["new:quietly"]);
-  });
-
-  test("runs that don't spell the file give no tokens, so the line diff stands", () => {
-    expect(tokensFromRuns("a\n", [[{ text: "b", kind: "other" }]])).toBeNull();
   });
 });

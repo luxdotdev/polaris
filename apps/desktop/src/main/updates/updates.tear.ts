@@ -3,11 +3,14 @@ import { join } from "node:path";
 import type { FeedURLOptions } from "electron";
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { AppUpdateChannel, AppUpdateView } from "../../shared/appUpdates.ts";
-import { createAppUpdates, UPDATE_BASE_URL, type AppUpdates } from "./index.ts";
-import { bytesOf, FakeSquirrel, serveAsset } from "./updates.testing.ts";
+import {
+  createAppUpdates,
+  HANDOVER_TIMEOUT_MS,
+  UPDATE_BASE_URL,
+  type AppUpdates,
+} from "./index.ts";
+import { bytesOf, FakeSquirrel, serveAsset, turn } from "./updates.testing.ts";
 import { isNewer, versionFromAsset } from "./version.ts";
-
-const HANDOVER_SENTINEL_MS = 77_777;
 
 const VERSIONS = ["0.5.0", "0.6.0", "0.7.0"] as const;
 
@@ -74,7 +77,6 @@ interface SquirrelOp {
   version: string;
   assetUrl: string;
   readonly readDone: Promise<void>;
-  readonly gate: Deferred<void>;
   settled: boolean;
   /** The handover timeout armed for this operation; firing it while open makes it stale. */
   readonly abandonTimer: number | null;
@@ -89,6 +91,8 @@ class ControlledSquirrel extends FakeSquirrel {
   overlapViolation = false;
   throwNextCheck = false;
   checkCalls = 0;
+  /** The model sends every report itself. */
+  override holds = true;
   readonly onCheck: () => void;
   readonly lastTimer: () => number | null;
 
@@ -116,7 +120,6 @@ class ControlledSquirrel extends FakeSquirrel {
     this.activeHandover = true;
     const url = this.feed?.url ?? "";
     const root = url.replace(/\/feed$/, "");
-    const gate = deferred<void>();
     const readSignal = deferred<void>();
     const origAsked = this.asked.length;
 
@@ -126,35 +129,19 @@ class ControlledSquirrel extends FakeSquirrel {
       version: "",
       assetUrl: "",
       readDone: readSignal.promise,
-      gate,
       settled: false,
       abandonTimer: this.lastTimer(),
       stale: false,
     };
 
-    // FakeSquirrel reads `this.hold` right after fetching the loopback manifest and zip.
-    let readRecorded = false;
-
-    Object.defineProperty(this, "hold", {
-      configurable: true,
-      get: () => {
-        if (!readRecorded) {
-          readRecorded = true;
-          const assetAsked = this.asked[origAsked + 1] ?? "";
-          op.assetUrl = assetAsked;
-          op.version = versionFromAsset(assetAsked) ?? "";
-          readSignal.resolve();
-        }
-
-        return gate.promise;
-      },
-      set: () => undefined,
-    });
-
     this.ops.push(op);
     this.onCheck();
     super.checkForUpdates();
-    void this.done.finally(() => readSignal.resolve());
+    void this.done.then(() => {
+      op.assetUrl = this.asked[origAsked + 1] ?? "";
+      op.version = versionFromAsset(op.assetUrl) ?? "";
+      readSignal.resolve();
+    });
   }
 }
 
@@ -180,14 +167,13 @@ interface App {
   readonly changed: Signal;
   publishCount: number;
   downloadQueuedCount: number;
-  verifyCount: number;
+  stagedCount: number;
   verifyPasses: boolean;
   stagedWaitingForHold: boolean;
   stagedThrowCheck: boolean;
   stagedVersion: Version | null;
   redownloadedRefusedWhileReady: string | null;
   disposed: boolean;
-  readonly restoreTimers: () => void;
 }
 
 type Act =
@@ -245,57 +231,15 @@ interface Snap {
   readonly redownloadedRefusedWhileReady: string | null;
 }
 
-type TimerHandle = ReturnType<typeof setTimeout> | string | number | undefined;
+/** Records the updater's timers; `fire-timeout` runs one. Squirrel's time limit is the only kind. */
+const recordTimers = (timers: Array<PendingTimer>) => (run: () => void, delay: number) => {
+  if (delay !== HANDOVER_TIMEOUT_MS) return () => undefined;
+  const entry: PendingTimer = { id: timers.length + 1, fn: run, cancelled: false };
 
-const installTimerIntercept = (timers: Array<PendingTimer>) => {
-  let nextId = 1;
-  const origSetTimeout = globalThis.setTimeout;
-  const origClearTimeout = globalThis.clearTimeout;
-  const intercepted = new Map<TimerHandle, PendingTimer>();
-
-  const wrappedSetTimeout = <A extends ReadonlyArray<unknown>>(
-    fn: (...a: A) => void,
-    delay?: number,
-    ...args: A
-  ) => {
-    if (delay !== HANDOVER_SENTINEL_MS) return origSetTimeout(fn, delay, ...args);
-    const entry: PendingTimer = { id: nextId++, fn: () => fn(...args), cancelled: false };
-    const handle = origSetTimeout(() => undefined, 2_147_483_647);
-
-    handle.unref();
-    timers.push(entry);
-    intercepted.set(handle, entry);
-
-    return handle;
-  };
-
-  // SAFETY: `Object.assign` preserves `__promisify__` and forwards all non-sentinel delays.
-  globalThis.setTimeout = Object.assign(wrappedSetTimeout, {
-    __promisify__: origSetTimeout.__promisify__,
-  }) as typeof setTimeout;
-
-  // SAFETY: `TimerHandle` is the union of both Bun `Timer` and Node `Timeout` overloads.
-  globalThis.clearTimeout = ((handle?: TimerHandle) => {
-    const entry = intercepted.get(handle);
-
-    if (entry !== undefined) {
-      entry.cancelled = true;
-      intercepted.delete(handle);
-    }
-
-    // SAFETY: `origClearTimeout` accepts every handle returned by `origSetTimeout` at runtime.
-    origClearTimeout(handle);
-  }) as typeof clearTimeout;
+  timers.push(entry);
 
   return () => {
-    for (const handle of intercepted.keys()) {
-      // SAFETY: every key in `intercepted` was returned by `origSetTimeout`.
-      origClearTimeout(handle);
-    }
-
-    intercepted.clear();
-    globalThis.setTimeout = origSetTimeout;
-    globalThis.clearTimeout = origClearTimeout;
+    entry.cancelled = true;
   };
 };
 
@@ -429,7 +373,7 @@ const handleFeed = async (app: App, outcome: Version | "current" | "error") => {
 
   next.gate.resolve(outcome);
   await flushMicrotasks(12);
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await turn();
 
   const nowView = app.updates.get();
 
@@ -459,7 +403,7 @@ const handleDownload = async (app: App, outcome: "ok" | "drop" | "bad-verify" | 
 
   if (dl === undefined) return;
   const checksBefore = app.squirrel.checkCalls;
-  const verifyBefore = app.verifyCount;
+  const stagedBefore = app.stagedCount;
   const dlQueuedBefore = app.downloadQueuedCount;
 
   app.verifyPasses = outcome !== "bad-verify";
@@ -484,15 +428,15 @@ const handleDownload = async (app: App, outcome: "ok" | "drop" | "bad-verify" | 
     await waitFor(
       app.changed,
       () =>
-        app.verifyCount > verifyBefore ||
+        app.stagedCount > stagedBefore ||
         app.downloadQueuedCount > dlQueuedBefore ||
         app.updates.get().phase !== "downloading" ||
         app.disposed
     );
 
-    if (app.verifyCount > verifyBefore) {
-      // Yield past `stillNames` + `serveLocalFeed` so a missing `nativeIdle` surfaces now.
-      await new Promise<void>((resolve) => setTimeout(resolve, 4));
+    if (app.stagedCount > stagedBefore) {
+      // It is served already: without `nativeIdle`, this turn would hand it over.
+      await turn();
       app.stagedWaitingForHold = app.squirrel.checkCalls === checksBefore;
       app.stagedThrowCheck = outcome === "throw-check";
       app.stagedVersion = dl.version;
@@ -550,7 +494,6 @@ const updatesHost = host<App, Act, Reply, Snap>({
   open(ctx) {
     const pendingDir = join(ctx.dataDir, "pending-update");
     const timers: Array<PendingTimer> = [];
-    const restoreTimers = installTimerIntercept(timers);
     const changed = new Signal();
 
     const squirrel = new ControlledSquirrel(
@@ -634,14 +577,8 @@ const updatesHost = host<App, Act, Reply, Snap>({
       lastCheckedAt: null,
       pendingDir,
       bundle: "/Applications/Polaris.app",
-      handoverTimeoutMs: HANDOVER_SENTINEL_MS,
       progressIntervalMs: 0,
-      verify: () => {
-        if (box.current !== null) box.current.verifyCount++;
-        changed.notify();
-
-        return Promise.resolve(box.current?.verifyPasses ?? true);
-      },
+      verify: () => Promise.resolve(box.current?.verifyPasses ?? true),
       fetch: (url, init) =>
         url === feedUrl("stable") || url === feedUrl("nightly")
           ? fetchFeed()
@@ -652,7 +589,11 @@ const updatesHost = host<App, Act, Reply, Snap>({
         changed.notify();
       },
       now: () => 1234,
-      schedule: () => () => undefined,
+      schedule: recordTimers(timers),
+      onStaged: () => {
+        if (box.current !== null) box.current.stagedCount++;
+        changed.notify();
+      },
     });
 
     const app: App = {
@@ -666,14 +607,13 @@ const updatesHost = host<App, Act, Reply, Snap>({
       changed,
       publishCount: 0,
       downloadQueuedCount: 0,
-      verifyCount: 0,
+      stagedCount: 0,
       verifyPasses: true,
       stagedWaitingForHold: false,
       stagedThrowCheck: false,
       stagedVersion: null,
       redownloadedRefusedWhileReady: null,
       disposed: false,
-      restoreTimers,
     };
 
     box.current = app;
@@ -755,13 +695,10 @@ const updatesHost = host<App, Act, Reply, Snap>({
     app.updates.dispose();
     app.changed.notify();
 
-    for (const op of app.squirrel.ops) op.gate.resolve();
-
     for (const f of app.pendingFeeds) f.gate.resolve("current");
 
     for (const d of app.pendingDownloads) d.gate.resolve("drop");
     await flushMicrotasks();
-    app.restoreTimers();
     rmSync(app.pendingDir, { recursive: true, force: true });
   },
 });

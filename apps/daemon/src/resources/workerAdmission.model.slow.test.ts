@@ -2,25 +2,22 @@ import { expect, test } from "bun:test";
 import { CommandId, SessionId } from "@polaris/protocol";
 import { Effect, Exit, Fiber, Layer, ManagedRuntime, Scope } from "effect";
 import fc from "fast-check";
+import { pbtAssert } from "../verification/pbt.ts";
+import { settlesInProperty } from "../verification/propertyWait.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { HostResources } from "./index.ts";
 import { registerWorkerAdmission } from "./workerAdmission.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 
-const eventually = async (ready: () => Promise<boolean>) => {
-  for (let i = 0; i < 200; i++) {
-    if (await ready()) return;
-    await Bun.sleep(2);
-  }
-
-  throw new Error("admission did not match the model");
-};
+const eventually = (ready: () => Promise<boolean>) =>
+  settlesInProperty(ready, () => "admission to match the model", 2);
 
 test("blocked admission matches an independent FIFO through randomized waits, wakes and stops", async () => {
   const previous = process.env.POLARIS_HOME;
 
   try {
-    await fc.assert(
+    await pbtAssert(
+      import.meta.path,
       fc.asyncProperty(
         fc.array(
           fc.record({

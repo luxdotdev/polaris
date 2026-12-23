@@ -540,7 +540,7 @@ describe("the user taking over during headed input", () => {
 describe("the display stays awake", () => {
   test("from a Turn's first call until the Turn ends, and not before any call", async () => {
     const { runner } = fakeRunner({});
-    const { awake, state } = countingAwake();
+    const { awake, state, waitReleased } = countingAwake();
     const ends = Effect.runSync(Queue.unbounded<unknown>());
 
     const deps = fakeDeps(runner, {
@@ -557,7 +557,7 @@ describe("the display stays awake", () => {
       await call(server, "list_windows", {});
       expect(state).toEqual({ held: 1, released: 0 });
       Effect.runSync(Queue.offer(ends, "TurnEnded"));
-      await Bun.sleep(10);
+      await waitReleased(1);
       expect(state).toEqual({ held: 1, released: 1 });
       await call(server, "list_apps", {});
       expect(state.held).toBe(2);

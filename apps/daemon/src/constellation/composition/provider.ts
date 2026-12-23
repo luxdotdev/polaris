@@ -15,9 +15,12 @@ import { VisualsSettingsStore } from "../../visuals/index.ts";
 import { ConstellationHarness, type ConstellationHarnessDelegate } from "./attachments.ts";
 
 /** Any HTTP answer proves the listener; an unknown token is refused with 401, as expected. */
-export const probeEndpoint = (origin: string) =>
+export const probeEndpoint = (
+  origin: string,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch
+) =>
   Effect.tryPromise(() =>
-    fetch(`${origin}/mcp/${"0".repeat(64)}`, {
+    request(`${origin}/mcp/${"0".repeat(64)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",

@@ -51,6 +51,10 @@ export interface BrokerOptions {
   observeLifecycle?:
     | ((record: { event: LifecycleEvent; phase: string; contextId: string }) => void)
     | undefined;
+  observeConfiguration?:
+    | ((event: "ready" | "refreshed", paths: readonly string[]) => void)
+    | undefined;
+  crashNow?: (() => number) | undefined;
   graceMs?: number;
   retryMs?: number;
   crashWindowMs?: number | undefined;

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
@@ -12,6 +12,37 @@ import { EventStore } from "../../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "../TerminalRpcs.ts";
 import { TerminalsLive } from "../Terminals.ts";
 import type { Request } from "./command.ts";
+
+setDefaultTimeout(60_000);
+
+/** The time limit each request here asks for, in ms: no other timer asks for this many. */
+const DEADLINE_MS = 4_321;
+
+/** The deadlines set so far. They fire only when a test runs them, however slow a process is to start. */
+const deadlines: Array<() => void> = [];
+
+const realSetTimeout = globalThis.setTimeout;
+
+let timers: { mockRestore: () => void } | undefined;
+
+beforeEach(() => {
+  deadlines.length = 0;
+  timers = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign(
+      (...args: Parameters<typeof realSetTimeout>) => {
+        const [run, ms] = args;
+
+        if (ms !== DEADLINE_MS) return realSetTimeout(...args);
+        deadlines.push(() => run());
+
+        return realSetTimeout(() => {}, 0);
+      },
+      { __promisify__: realSetTimeout.__promisify__ }
+    )
+  );
+});
+
+afterEach(() => timers?.mockRestore());
 
 const terminalLayer = TerminalRpcsLive.pipe(
   Layer.provide(
@@ -37,7 +68,13 @@ const harness = Effect.gen(function* () {
   const { terminalId } = yield* open();
 
   const generate = (script: Request["script"], options?: Omit<Partial<Request>, "script">) =>
-    client["terminal.completionGenerate"]({ cwd, terminalId, script, ...options });
+    client["terminal.completionGenerate"]({
+      cwd,
+      terminalId,
+      script,
+      timeoutMs: DEADLINE_MS,
+      ...options,
+    });
 
   return { cwd, generate, open, terminalId, client };
 });
@@ -106,19 +143,18 @@ test("a timeout kills a running generator's grandchild before returning", async 
       const { cwd, generate } = yield* harness;
       const file = join(cwd, "child.pid");
 
-      const request = yield* generate(treeScript(file), { timeoutMs: 1_200 }).pipe(
-        Effect.flip,
-        Effect.forkScoped
-      );
+      const request = yield* generate(treeScript(file)).pipe(Effect.flip, Effect.forkScoped);
 
       const pid = yield* awaitPid(file);
 
       expect(isRunning(pid)).toBe(true);
+      expect(deadlines).toHaveLength(1);
+      deadlines[0]?.();
       expect(yield* Fiber.join(request)).toEqual(timedOut);
       expect(isRunning(pid)).toBe(false);
     })
   );
-}, 6_000);
+});
 
 test("a generator retains the first 256 KiB and marks excess stdout as truncated", async () => {
   const result = await check(
@@ -179,12 +215,10 @@ test("a full Terminal rejects another key but a replacement cancels the old proc
 
       const first = yield* generate(treeScript(firstFile), {
         cacheKey: "first",
-        timeoutMs: 5_000,
       }).pipe(Effect.flip, Effect.forkScoped);
 
       const second = yield* generate(treeScript(secondFile), {
         cacheKey: "second",
-        timeoutMs: 5_000,
       }).pipe(Effect.forkScoped);
 
       const firstPid = yield* awaitPid(firstFile);
@@ -204,11 +238,11 @@ test("a full Terminal rejects another key but a replacement cancels the old proc
       yield* Fiber.interrupt(second);
       yield* Effect.promise(async (signal) => {
         while (!signal.aborted && isRunning(secondPid)) await Bun.sleep(10);
-      }).pipe(Effect.timeout("2 seconds"));
+      });
       expect(isRunning(secondPid)).toBe(false);
     })
   );
-}, 8_000);
+});
 
 test("completion reports a missing cwd instead of starting the generator elsewhere", async () => {
   await check(
@@ -266,7 +300,7 @@ test("natural Terminal exit cancels and retires a running generator", async () =
         bun("while (!(await Bun.file(process.argv[1]).exists())) await Bun.sleep(10)", stop)
       );
 
-      const active = yield* generate(treeScript(pidFile), { terminalId, timeoutMs: 5_000 }).pipe(
+      const active = yield* generate(treeScript(pidFile), { terminalId }).pipe(
         Effect.flip,
         Effect.forkScoped
       );
@@ -281,4 +315,4 @@ test("natural Terminal exit cancels and retires a running generator", async () =
       ).toBeInstanceOf(NotFound);
     })
   );
-}, 8_000);
+});

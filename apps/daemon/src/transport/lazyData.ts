@@ -9,7 +9,7 @@ import { SchemaSnapshots } from "../data/schemaSnapshotService.ts";
 import { migrationCheckout } from "../data/schemaMigrations.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { polarisHome } from "../paths.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 /** One scoped Data graph shared by Client, MCP and event-driven snapshot requests. */
 export const lazyData = Layer.fromBuild((memoMap, scope) =>
@@ -20,12 +20,12 @@ export const lazyData = Layer.fromBuild((memoMap, scope) =>
     let loaded = false;
     let started = false;
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         started = true;
         const { dataServices } = yield* Effect.promise(() => import("../data/composition.ts"));
 
-        const built = yield* Layer.buildWithMemoMap(dataServices, memoMap, scope).pipe(
+        const built = yield* Layer.buildWithMemoMap(dataServices, memoMap, attempt).pipe(
           Effect.provideService(EventStore, store),
           Option.isSome(developerMode)
             ? Effect.provideService(DeveloperModeState, developerMode.value)
@@ -160,11 +160,11 @@ export const lazyDataHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<DataSources | DataQueries | SchemaSnapshots>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { DataRpcsLive } = yield* Effect.promise(() => import("../data/index.ts"));
 
-        return yield* Layer.buildWithMemoMap(DataRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(DataRpcsLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
       })

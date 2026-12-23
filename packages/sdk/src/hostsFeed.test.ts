@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect, Fiber, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { openPolaris } from "./client.ts";
 import type { OpenTransport } from "./connection.ts";
 import { HostUnreachable } from "./errors.ts";
 import type { ParsedPairing } from "./pairing.ts";
@@ -14,14 +16,18 @@ const pairing: ParsedPairing = {
 };
 
 /** A Host that refuses every connection, counting the attempts. */
-const refusing = () => {
+const refusing = (onAttempt?: () => Effect.Effect<void>) => {
   const attempts = { count: 0 };
 
   const openTransport: OpenTransport = () =>
     Effect.suspend(() => {
       attempts.count++;
 
-      return Effect.fail(new HostUnreachable({ hostId: pairing.hostId, detail: "refused" }));
+      return (onAttempt ? onAttempt() : Effect.void).pipe(
+        Effect.andThen(
+          Effect.fail(new HostUnreachable({ hostId: pairing.hostId, detail: "refused" }))
+        )
+      );
     });
 
   return { attempts, openTransport };
@@ -30,19 +36,38 @@ const refusing = () => {
 const options = { pairings: [pairing], clientName: "test", maxReconnectDelay: 5 };
 
 test("subscribeHosts keeps retrying a Host it hasn't reached yet, showing it disconnected", async () => {
-  const { attempts, openTransport } = refusing();
-  const client = await createPolarisWith(options, openTransport);
-  const seen: Array<boolean> = [];
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tried = yield* Queue.unbounded<void>();
 
-  for await (const views of client.subscribeHosts()) {
-    seen.push(views[0]?.connected ?? true);
+        const { attempts, openTransport } = refusing(() =>
+          Queue.offer(tried, undefined).pipe(Effect.asVoid)
+        );
 
-    if (attempts.count >= 3) break;
-  }
+        const polaris = yield* openPolaris(options, openTransport);
 
-  await client.close();
-  expect(attempts.count).toBeGreaterThanOrEqual(3);
-  expect(seen.every((connected) => !connected)).toBe(true);
+        const fiber = yield* polaris
+          .subscribeHosts()
+          .pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped);
+
+        yield* Queue.take(tried);
+        yield* TestClock.adjust(Duration.millis(5));
+        yield* Queue.take(tried);
+        yield* TestClock.adjust(Duration.millis(5));
+        yield* Queue.take(tried);
+        const views = yield* Fiber.join(fiber);
+
+        return {
+          attempts: attempts.count,
+          seen: views.map((list) => list[0]?.connected ?? true),
+        };
+      })
+    ).pipe(Effect.provide(TestClock.layer()))
+  );
+
+  expect(result.attempts).toBe(3);
+  expect(result.seen).toEqual([false, false, false]);
 });
 
 test("subscribeHost fails at once on a Host it never reached", async () => {

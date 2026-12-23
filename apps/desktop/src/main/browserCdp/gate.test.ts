@@ -137,7 +137,13 @@ const world = () => {
     for (let i = 0; i < 4; i++) await Bun.sleep(0);
   };
 
-  const debuggee = (tabId: string) => debuggees.get(tabId) ?? new Debuggee();
+  const debuggee = (tabId: string) => {
+    const found = debuggees.get(tabId);
+
+    if (found === undefined) throw new Error(`no tab ${tabId}`);
+
+    return found;
+  };
 
   return { tabs, add, publish, routing, call, hello, sent, debuggee, closed, state };
 };
@@ -188,7 +194,7 @@ describe("CDP and a tab's routing", () => {
       flatten: true,
     });
 
-    expect((await created)?.error).toBeTruthy();
+    expect((await created)?.error?.message).toContain("setProxy failed");
     expect(attach?.error?.message).toContain("No target");
     expect([debuggee(failed.tabId).sent, debuggee(opened).sent]).toEqual([[], []]);
   });
@@ -259,7 +265,7 @@ describe("CDP and a tab's routing", () => {
     const again = await call(3, "Target.attachToTarget", { targetId: tab.tabId, flatten: true });
 
     expect(sent.some((m) => m.method === "Target.detachedFromTarget")).toBe(true);
-    expect(after?.error).toBeTruthy();
+    expect(after?.error?.code).toBe(-32001);
     expect(again?.error?.message).toContain("No target");
     expect(debuggee(tab.tabId).attached).toBe(false);
     expect(debuggee(tab.tabId).sent.filter((line) => line.startsWith("Page."))).toEqual([]);

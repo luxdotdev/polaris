@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
 import { Effect, Struct } from "effect";
@@ -7,7 +7,7 @@ import { gitText } from "../git/git.ts";
 import { commitAll, makeRepo, write } from "../git/testing.ts";
 import { AT, CID, HOST, LEAD, WS, draft, report } from "../engine/constellation.testing.ts";
 import { mergeClaim } from "./merge.ts";
-import { staleNotices } from "./regenerate.ts";
+import { ResolveLockfileInstaller } from "./regenerate.ts";
 
 const WORK_MS = 60_000;
 
@@ -25,7 +25,10 @@ const manifest = (name: string) =>
 const setup = async (
   theirs: Record<string, string>,
   ours: Record<string, string>,
-  worker: (root: string) => void = () => {}
+  options: {
+    readonly install?: NonNullable<ReturnType<typeof ResolveLockfileInstaller.Service>>;
+    readonly stage?: (root: string) => Promise<void>;
+  } = {}
 ) => {
   const root = await makeRepo({
     "package.json": manifest("base"),
@@ -37,8 +40,10 @@ const setup = async (
   await gitText(root, ["checkout", "-q", "-b", "polaris/A"]);
 
   for (const [path, content] of Object.entries(theirs)) write(root, path, content);
-  worker(root);
-  const head = await commitAll(root, "worker");
+  await gitText(root, ["add", "-A"]);
+  await options.stage?.(root);
+  await gitText(root, ["commit", "-q", "-m", "worker"]);
+  const head = await gitText(root, ["rev-parse", "HEAD"]);
   await gitText(root, ["checkout", "-q", "main"]);
 
   for (const [path, content] of Object.entries(ours)) write(root, path, content);
@@ -64,10 +69,13 @@ const setup = async (
     updatedAt: AT,
   });
 
+  const merge = mergeClaim(graph, attempt, root, head);
+
   const result = await Effect.runPromise(
-    mergeClaim(graph, attempt, root, head).pipe(
-      Effect.match({ onFailure: (e) => ({ error: e }), onSuccess: (ok) => ({ ok }) })
-    )
+    (options.install === undefined
+      ? merge
+      : merge.pipe(Effect.provideService(ResolveLockfileInstaller, () => options.install ?? null))
+    ).pipe(Effect.match({ onFailure: (e) => ({ error: e }), onSuccess: (ok) => ({ ok }) }))
   );
 
   return { root, head, before, result };
@@ -82,7 +90,7 @@ test(
   async () => {
     const s = await setup({ ...conflicting, "work.txt": "worker\n" }, leadSide);
 
-    expect(s.result).toMatchObject({ ok: { merged: true, findings: [staleNotices] } });
+    expect(s.result).toMatchObject({ ok: { merged: true, findings: [{ code: "NOTICES-STALE" }] } });
     expect(await gitText(s.root, ["rev-parse", "HEAD^1", "HEAD^2"])).toBe(`${s.before}\n${s.head}`);
     expect(readFileSync(join(s.root, "bun.lock"), "utf8")).toContain('"fixture-pkg"');
     expect(readFileSync(join(s.root, "THIRD_PARTY_NOTICES.md"), "utf8")).toBe("lead\n");
@@ -92,6 +100,37 @@ test(
   },
   WORK_MS
 );
+
+test(
+  "a safe lockfile conflict reaches the installer and commits what it writes",
+  async () => {
+    const s = await setup({ ...conflicting, "work.txt": "worker\n" }, leadSide, {
+      install: async (root) => {
+        writeFileSync(join(root, "bun.lock"), "fixture lockfile\n");
+
+        return null;
+      },
+    });
+
+    expect(s.result).toMatchObject({ ok: { merged: true } });
+    expect(await gitText(s.root, ["show", "HEAD:bun.lock"])).toBe("fixture lockfile");
+  },
+  WORK_MS
+);
+
+const mustNotInstall = async () => {
+  throw new Error("The lockfile installer must not be entered for a refused merge");
+};
+
+const expectRefusal = async (s: Awaited<ReturnType<typeof setup>>, reason: string) => {
+  if ("ok" in s.result) throw new Error("The unsafe merge was accepted");
+
+  expect(s.result.error.message).toContain(reason);
+  expect(s.result.error.code).toBe("E-MERGE-CONFLICT");
+  expect(existsSync(join(s.root, "node_modules"))).toBe(false);
+  expect(await gitText(s.root, ["rev-parse", "HEAD"])).toBe(s.before);
+  expect(await gitText(s.root, ["status", "--porcelain", "--untracked-files=no"])).toBe("");
+};
 
 test.each([
   ["bunfig.toml"],
@@ -107,15 +146,11 @@ test.each([
 ])(
   "Accept's merge installs nothing from a branch that changes %s and refuses the conflict",
   async (config) => {
-    const s = await setup({ ...conflicting, [config]: "changed\n" }, leadSide);
+    const s = await setup({ ...conflicting, [config]: "changed\n" }, leadSide, {
+      install: mustNotInstall,
+    });
 
-    expect(s.result).toMatchObject({ error: { code: "E-MERGE-CONFLICT" } });
-    expect("error" in s.result && s.result.error.message).toContain(
-      `the merged branch changes ${config}`
-    );
-    expect(existsSync(join(s.root, "node_modules"))).toBe(false);
-    expect(await gitText(s.root, ["rev-parse", "HEAD"])).toBe(s.before);
-    expect(await gitText(s.root, ["status", "--porcelain", "--untracked-files=no"])).toBe("");
+    await expectRefusal(s, `the merged branch changes ${config}`);
   },
   WORK_MS
 );
@@ -125,7 +160,7 @@ test.each([
     "both sides change a manifest",
     { "package.json": manifest("worker") },
     { "pkg/package.json": "{}" },
-    [staleNotices],
+    ["NOTICES-STALE"],
   ],
   [
     "only the worker changes one",
@@ -140,7 +175,9 @@ test.each([
     const s = await setup(theirs, ours);
 
     expect(s.result).toMatchObject({ ok: { merged: true } });
-    expect("ok" in s.result && s.result.ok.findings).toEqual(findings);
+    expect("ok" in s.result && s.result.ok.findings.map((finding) => finding.code)).toEqual(
+      findings
+    );
   },
   WORK_MS
 );
@@ -148,14 +185,23 @@ test.each([
 test(
   "Accept's merge installs nothing from a branch that adds a symlink",
   async () => {
-    const s = await setup({ ...conflicting }, leadSide, (root) =>
-      symlinkSync("/tmp", join(root, "pkg/escape"))
-    );
+    const s = await setup(conflicting, leadSide, {
+      install: mustNotInstall,
+      stage: async (root) => {
+        const target = await gitText(root, ["hash-object", "-w", "--stdin"], {
+          stdin: "fixture-target",
+        });
 
-    expect("error" in s.result && s.result.error.message).toContain(
-      "the merged branch changes pkg/escape"
-    );
-    expect(existsSync(join(s.root, "node_modules"))).toBe(false);
+        await gitText(root, [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          `120000,${target},pkg/escape`,
+        ]);
+      },
+    });
+
+    await expectRefusal(s, "the merged branch changes pkg/escape");
   },
   WORK_MS
 );
@@ -173,13 +219,11 @@ test.each([
         ...conflicting,
         "pkg/package.json": JSON.stringify({ name: "fixture-pkg", dependencies: { x: spec } }),
       },
-      leadSide
+      leadSide,
+      { install: mustNotInstall }
     );
 
-    expect("error" in s.result && s.result.error.message).toContain(
-      `pkg/package.json: dependencies.x@${spec}`
-    );
-    expect(existsSync(join(s.root, "node_modules"))).toBe(false);
+    await expectRefusal(s, `pkg/package.json: dependencies.x@${spec}`);
   },
   WORK_MS
 );
@@ -218,10 +262,11 @@ test.each([
 ])(
   "Accept's merge installs nothing from a branch whose manifest has %s",
   async (_, manifest, reason) => {
-    const s = await setup({ ...conflicting, "pkg/package.json": manifest }, leadSide);
+    const s = await setup({ ...conflicting, "pkg/package.json": manifest }, leadSide, {
+      install: mustNotInstall,
+    });
 
-    expect("error" in s.result && s.result.error.message).toContain(reason);
-    expect(existsSync(join(s.root, "node_modules"))).toBe(false);
+    await expectRefusal(s, reason);
   },
   WORK_MS
 );

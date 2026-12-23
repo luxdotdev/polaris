@@ -46,9 +46,12 @@ describe("the celestial art", () => {
   test("steps a whole frame each eighth of the clock, never between frames", () => {
     const { inputRange, outputRange } = celestialSteps(24);
 
-    for (let i = 0; i < inputRange.length; i += 2) {
-      expect(outputRange[i]).toBe(outputRange[i + 1]);
-      expect(outputRange[i]).toBe(0 - (i / 2) * 24);
-    }
+    expect(inputRange).toEqual([
+      0, 0.125, 0.125, 0.25, 0.25, 0.375, 0.375, 0.5, 0.5, 0.625, 0.625, 0.75, 0.75, 0.875, 0.875,
+      1,
+    ]);
+    expect(outputRange).toEqual([
+      0, 0, -24, -24, -48, -48, -72, -72, -96, -96, -120, -120, -144, -144, -168, -168,
+    ]);
   });
 });

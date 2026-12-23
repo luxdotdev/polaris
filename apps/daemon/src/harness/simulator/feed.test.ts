@@ -3,6 +3,7 @@ import { SessionId, SimulatorSessionItem, SimulatorSupport } from "@polaris/prot
 import { Effect, Fiber, Layer, ManagedRuntime, Stream } from "effect";
 import { SimulatorTools, ownBun } from "../../install/simulator/index.ts";
 import { HostPlatform } from "../../platform/index.ts";
+import { removeTempDir } from "../../platform/tempDir.testing.ts";
 import { SimulatorHub } from "../../simulator/hub.ts";
 import { fakeHost, OURS, until } from "../../simulator/hub.testing.ts";
 import { SimulatorDetection } from "../../simulator/index.ts";
@@ -10,7 +11,7 @@ import { SimulatorMcp, SimulatorMcpLive } from "./index.ts";
 import { callTool } from "./mcp.testing.ts";
 
 // The fake hub's waits (`until`) allow 10 s on a loaded run.
-setDefaultTimeout(20_000);
+setDefaultTimeout(60_000);
 
 const SESSION = SessionId.make("feed-session");
 
@@ -25,13 +26,19 @@ const report = {
 
 const runtimes: Array<ManagedRuntime.ManagedRuntime<SimulatorMcp | SimulatorHub, never>> = [];
 
+const dirs: Array<string> = [];
+
 afterEach(async () => {
   for (const runtime of runtimes.splice(0)) await runtime.dispose();
+
+  for (const dir of dirs.splice(0)) removeTempDir(dir);
 });
 
 describe("the Simulator tools on the Daemon's hub", () => {
   test("an agent's open and its driving reach the session's feed", async () => {
-    const hub = fakeHost().layer();
+    const host = fakeHost();
+    dirs.push(host.dir);
+    const hub = host.layer();
 
     const mcp = SimulatorMcpLive.layerWith(
       Effect.gen(function* () {

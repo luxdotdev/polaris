@@ -57,7 +57,11 @@ describe("the main window's placement across restarts", () => {
   });
 
   test.each([
-    ["the display it was on is gone", saved(), [laptop]],
+    [
+      "the display it was on is gone, though its bounds would fit another",
+      saved({ bounds: { x: 100, y: 100, width: 800, height: 600 } }),
+      [laptop],
+    ],
     [
       "it lies off every display",
       saved({ bounds: { x: 9000, y: 9000, width: 1200, height: 800 } }),

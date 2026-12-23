@@ -7,7 +7,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SessionId } from "@polaris/protocol";
 import { captureCheckpoint } from "../git/Checkpoints.ts";
-import { makeRepo, removeTempDir, tempDir, write } from "../git/testing.ts";
+import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir, write } from "../git/testing.ts";
 import { conflictReason, contains, type OtherSession, revertConflicts } from "./shared.ts";
 
 const cleanup: Array<string> = [];
@@ -51,70 +51,88 @@ const check = (root: string, paths: ReadonlyArray<string>, sessions: Array<Other
   revertConflicts({ root, sessionId: ME, after: ACCEPTED_AT, paths: new Set(paths), sessions });
 
 describe("revertConflicts", () => {
-  test("another session in the same directory that changed a restored file refuses", async () => {
-    const root = await repo();
-    const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
+  test(
+    "another session in the same directory that changed a restored file refuses",
+    async () => {
+      const root = await repo();
+      const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
 
-    const conflicts = await check(root, ["a.txt"], [other(root, [turn])]);
+      const conflicts = await check(root, ["a.txt"], [other(root, [turn])]);
 
-    expect(conflicts).toEqual([{ sessionId: OTHER, title: "Fix the login", paths: ["a.txt"] }]);
-  });
+      expect(conflicts).toEqual([{ sessionId: OTHER, title: "Fix the login", paths: ["a.txt"] }]);
+    },
+    HEAVY_GIT_MS
+  );
 
-  test("disjoint files are allowed", async () => {
-    const root = await repo();
-    const turn = await otherTurn(root, "o1", () => write(root, "b.txt", "theirs\n"), LATER);
+  test(
+    "disjoint files are allowed",
+    async () => {
+      const root = await repo();
+      const turn = await otherTurn(root, "o1", () => write(root, "b.txt", "theirs\n"), LATER);
 
-    expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([]);
-  });
+      expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([]);
+    },
+    HEAVY_GIT_MS
+  );
 
-  test("a session alone in its directory is unchanged", async () => {
-    const root = await repo();
-    const mine = { session: { id: ME, title: "Mine", cwd: root }, turns: [] };
+  test(
+    "Turns that ended before the accepted one are left out",
+    async () => {
+      const root = await repo();
+      const earlier = "2026-10-11T09:00:00.000Z";
+      const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), earlier);
 
-    expect(await check(root, ["a.txt"], [mine])).toEqual([]);
-  });
+      expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([]);
+    },
+    HEAVY_GIT_MS
+  );
 
-  test("Turns that ended before the accepted one are left out", async () => {
-    const root = await repo();
-    const earlier = "2026-10-11T09:00:00.000Z";
-    const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), earlier);
+  test(
+    "a running Turn counts its edits so far, untracked files included",
+    async () => {
+      const root = await repo();
+      const turn = await otherTurn(root, "o1", () => write(root, "new.txt", "theirs\n"), null);
 
-    expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([]);
-  });
+      const conflicts = await check(root, ["new.txt"], [other(root, [turn])]);
 
-  test("a running Turn counts its edits so far, untracked files included", async () => {
-    const root = await repo();
-    const turn = await otherTurn(root, "o1", () => write(root, "new.txt", "theirs\n"), null);
+      expect(conflicts.map((c) => c.paths)).toEqual([["new.txt"]]);
+    },
+    HEAVY_GIT_MS
+  );
 
-    const conflicts = await check(root, ["new.txt"], [other(root, [turn])]);
+  test(
+    "a nested or enclosing directory is shared; a sibling isn't",
+    async () => {
+      const root = await repo();
+      const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
+      const sibling = tempDir();
+      cleanup.push(sibling);
+      mkdirSync(join(root, "pkg"));
 
-    expect(conflicts.map((c) => c.paths)).toEqual([["new.txt"]]);
-  });
+      expect(await check(root, ["a.txt"], [other(join(root, "pkg"), [turn])])).toHaveLength(1);
+      expect(await check(join(root, "pkg"), ["a.txt"], [other(root, [turn])])).toHaveLength(1);
+      expect(await check(root, ["a.txt"], [other(sibling, [turn])])).toEqual([]);
+    },
+    HEAVY_GIT_MS
+  );
 
-  test("a nested or enclosing directory is shared; a sibling isn't", async () => {
-    const root = await repo();
-    const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
-    const sibling = tempDir();
-    cleanup.push(sibling);
-    mkdirSync(join(root, "pkg"));
+  test(
+    "a symlink to the same directory is shared",
+    async () => {
+      const root = await repo();
+      const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
+      const link = join(tempDir(), "alias");
+      cleanup.push(join(link, ".."));
+      symlinkSync(root, link, "junction");
 
-    expect(await check(root, ["a.txt"], [other(join(root, "pkg"), [turn])])).toHaveLength(1);
-    expect(await check(join(root, "pkg"), ["a.txt"], [other(root, [turn])])).toHaveLength(1);
-    expect(await check(root, ["a.txt"], [other(sibling, [turn])])).toEqual([]);
-  });
-
-  test("a symlink to the same directory is shared", async () => {
-    const root = await repo();
-    const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
-    const link = join(tempDir(), "alias");
-    cleanup.push(join(link, ".."));
-    symlinkSync(root, link);
-
-    expect(await check(root, ["a.txt"], [other(link, [turn])])).toHaveLength(1);
-  });
+      expect(await check(root, ["a.txt"], [other(link, [turn])])).toHaveLength(1);
+    },
+    HEAVY_GIT_MS
+  );
 
   test("a Turn without a checkpoint refuses, since its files can't be read", async () => {
-    const root = await repo();
+    const root = tempDir();
+    cleanup.push(root);
     const turn = { checkpointBefore: null, checkpointAfter: null, endedAt: LATER };
 
     expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([

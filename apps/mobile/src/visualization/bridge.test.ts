@@ -61,6 +61,8 @@ const state = (value: Readonly<Record<string, number>> | string) =>
 
 const height = (value: number) => JSON.stringify({ type: "pv:height", height: value });
 
+const link = (url: string, padding = "") => JSON.stringify({ type: "pv:open-link", url, padding });
+
 describe("the Mobile frame bridge", () => {
   test("a counter clicked through a flood keeps its last value, and heights land once a frame", () => {
     const { id, saved, heights, open, advance } = harness();
@@ -96,12 +98,16 @@ describe("the Mobile frame bridge", () => {
   });
 
   test("a message over the size limit is dropped before it is parsed", () => {
-    const { id, saved, open } = harness();
+    const { links, open, advance } = harness();
     const bridge = open();
 
-    bridge.receive(state("x".repeat(FRAME_MESSAGE_MAX_BYTES)));
+    // Past the size limit only the padding tells them apart; a link has no limit of its own.
+    bridge.receive(link("https://example.com/big", "x".repeat(FRAME_MESSAGE_MAX_BYTES)));
+    advance(1000);
+    bridge.receive(link("https://example.com/small"));
+    advance(1000);
     bridge.close();
-    expect(saved.has(id)).toBe(false);
+    expect(links).toEqual(["https://example.com/small"]);
   });
 
   test("closing the sheet writes the state the inline frame then reads back, and frees the writer", () => {
@@ -121,11 +127,14 @@ describe("the Mobile frame bridge", () => {
     const { heights, links, open, advance } = harness();
     const bridge = open();
 
+    bridge.receive(height(200));
+    bridge.receive(link("https://example.com/open"));
+    advance(1000);
     bridge.close();
     bridge.receive(height(300));
-    bridge.receive(JSON.stringify({ type: "pv:open-link", url: "https://example.com" }));
+    bridge.receive(link("https://example.com/closed"));
     advance(1000);
-    expect(heights).toEqual([]);
-    expect(links).toEqual([]);
+    expect(heights).toEqual([200]);
+    expect(links).toEqual(["https://example.com/open"]);
   });
 });

@@ -35,7 +35,7 @@ test("a save from Requests reaches an open watch before the tree watcher has arm
           )
         );
 
-        const take = Queue.take(snapshots).pipe(Effect.timeout("3 seconds"));
+        const take = Queue.take(snapshots).pipe(Effect.timeout("15 seconds"));
         expect(yield* take).toEqual(["api.http"]);
 
         // No directory watch covers deep/er: only the save itself can tell the watch.
@@ -48,4 +48,4 @@ test("a save from Requests reaches an open watch before the tree watcher has arm
   );
 
   expect(files).toEqual(["api.http", "deep/er/new.http"]);
-});
+}, 60_000);

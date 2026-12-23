@@ -20,12 +20,8 @@ const isRunning = (pid: number) => {
   }
 };
 
-const waitUntil = async (done: () => boolean, ms = 5000) => {
-  const deadline = Date.now() + ms;
-
-  while (!done() && Date.now() < deadline) await Bun.sleep(20);
-
-  return done();
+const waitUntil = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(20);
 };
 
 describe("the Windows environment", () => {
@@ -113,7 +109,7 @@ describe("killTree", () => {
     expect([isRunning(proc.pid), isRunning(grandchild)]).toEqual([true, true]);
     await killTree(proc.pid, "SIGKILL");
     await proc.exited;
-    expect(await waitUntil(() => !isRunning(grandchild))).toBe(true);
+    await waitUntil(() => !isRunning(grandchild));
   });
 });
 
@@ -135,15 +131,10 @@ const firstLinePid = async (stdout: ReadableStream<Uint8Array>) => {
 
 /** The pid of `parent`'s `PING.EXE`, from a kernel process snapshot (a CIM query stalls on CI). */
 const windowsChild = async (parent: number): Promise<number> => {
-  let ping: number | undefined;
+  for (;;) {
+    const ping = childProcesses(parent).find((p) => p.exe.toUpperCase() === "PING.EXE")?.pid;
 
-  const appeared = await waitUntil(() => {
-    ping = childProcesses(parent).find((p) => p.exe.toUpperCase() === "PING.EXE")?.pid;
-
-    return ping !== undefined;
-  });
-
-  if (!appeared || ping === undefined) throw new Error(`no child of ${parent} appeared`);
-
-  return ping;
+    if (ping !== undefined) return ping;
+    await Bun.sleep(20);
+  }
 };

@@ -16,13 +16,16 @@ import { SCHEDULES } from "../features/schedule/data/feed.ts";
 import { ScheduleButton } from "../features/schedule/ui/ScheduleButton.tsx";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { AppProvider } from "../shell/hooks.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { shownSessionKey, useEditToastInset, useInEdit } from "./Shell.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  disposeNavigations();
+});
 
 const base = hostModel([{ id: "w", sessions: [{ id: "a", state: "idle" }] }]);
 

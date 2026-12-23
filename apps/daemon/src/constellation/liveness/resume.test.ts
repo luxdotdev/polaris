@@ -15,7 +15,6 @@ import { C, CID, G, LEAD, ctx, draft, task } from "../../engine/constellation.te
 import { decideConstellation } from "../../engine/constellation.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
 import { Engine } from "../../engine/Engine.ts";
-import { waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { resetReceipt } from "../../store/resetReceipt.ts";
@@ -27,12 +26,14 @@ import { loadLegacyHold, paired, retiredMirror } from "./quota.testing.ts";
 import {
   RESET_MS,
   assign,
+  awaitModel,
   type Fixture,
   fixture,
   openTurn,
   ownerCommand,
   plan,
   run,
+  runScheduled,
   seed,
   settle,
   worker,
@@ -52,6 +53,7 @@ const mountAdmission = Effect.fnUntraced(function* (f: Fixture) {
       startWorker: () => Effect.void,
       resumeWorker: () => Effect.void,
       failed: () => Effect.void,
+      eventCommitted: f.observeWorker,
     }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
   );
 
@@ -66,11 +68,11 @@ const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair 
   yield* plan(seat.task);
   yield* assign(seat.attempt);
   yield* mountAttempt(f);
-  yield* waitUntil(() => f.held() === 1);
+  yield* f.awaitSlot(({ held }) => held === 1);
 });
 
 const assertResumed = Effect.fnUntraced(function* (f: Fixture, id: SessionId, turnId: TurnId) {
-  yield* waitUntil(() => f.driver.latest(id)?.turns.length === 2);
+  yield* f.awaitSend(id, 2);
   expect(f.driver.latest(id)!.turns[1]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
 });
 
@@ -112,12 +114,12 @@ test.each(["lead", "late lead", "mirrored worker"] as const)(
         expect(limited.sessions.get(id)?.session.resumeAtReset).toBe(false);
 
         if (seat === "late lead") {
-          yield* Effect.sleep(10);
+          yield* reconcile;
           expect(f.armed()).toBe(false);
           yield* plan(paired);
         }
 
-        yield* waitUntil(f.armed, 500, "the reset is scheduled");
+        yield* f.awaitSleep(RESET_MS);
         yield* f.clock.adjust(RESET_MS - 1);
         expect(f.driver.latest(id)?.turns).toHaveLength(1);
         yield* f.clock.adjust(1);
@@ -127,6 +129,8 @@ test.each(["lead", "late lead", "mirrored worker"] as const)(
       })
     )
 );
+
+const reconcile = Effect.flatMap(Engine, (engine) => engine.refreshLimitResumes ?? Effect.void);
 
 const setState = Effect.fnUntraced(function* (action: SetConstellationStateAction) {
   const store = yield* EventStore;
@@ -179,10 +183,10 @@ test.each([LEAD, navigator, worker.sessionId])("Pause withholds a Limited %s unt
 
       const turnId = yield* openTurn(f, id, id === worker.sessionId ? worker : undefined);
       yield* f.holdLimit(id, turnId);
-      yield* waitUntil(f.armed);
+      yield* f.awaitSleep(RESET_MS);
       yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+      yield* f.waitForTimerCancel;
       yield* f.clock.adjust(RESET_MS);
-      yield* Effect.sleep(25);
       yield* assertNotResumed(f, id, turnId);
       yield* setState(SetConstellationStateAction.cases.Resume.make({}));
       yield* assertResumed(f, id, turnId);
@@ -197,13 +201,14 @@ test("Pause also withholds the worker Continue that already joined the Host FIFO
       const id = worker.sessionId;
       const turnId = yield* openTurn(f, id, worker);
       yield* f.holdLimit(id, turnId);
-      yield* waitUntil(() => f.armed() && f.held() === 0);
+      yield* f.awaitSleep(RESET_MS);
+      yield* f.awaitSlot(({ held }) => held === 0);
       const returnSlot = yield* f.borrow;
       yield* f.clock.adjust(RESET_MS);
-      yield* waitUntil(() => f.requests() === 2);
+      yield* f.awaitSlot(({ requests }) => requests === 2);
       yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+      yield* f.awaitSlot(({ canceled }) => canceled === 1);
       yield* returnSlot;
-      yield* Effect.sleep(25);
       yield* assertNotResumed(f, id, turnId);
       yield* setState(SetConstellationStateAction.cases.Resume.make({}));
       yield* assertResumed(f, id, turnId);
@@ -236,9 +241,9 @@ const holdTwoWorkers = Effect.fnUntraced(function* (f: Fixture) {
     yield* plan(paired, LEAD, constellationId);
     yield* assign(attempt, constellationId);
     yield* admission.resumeWorking();
-    yield* waitUntil(() => f.held() === 1);
+    yield* f.awaitSlot(({ held }) => held === 1);
     yield* f.holdLimit(id, yield* openTurn(f, id, attempt));
-    yield* waitUntil(() => f.held() === 0);
+    yield* f.awaitSlot(({ held }) => held === 0);
   }
 });
 
@@ -248,9 +253,9 @@ test("a Lead reset can hand off while both worker resets wait for the occupied H
       yield* holdTwoWorkers(f);
       const lead = yield* holdLead(f, "later-lead", resetAfterWorkers);
       const returnSlot = yield* f.borrow;
-      yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+      yield* reconcile;
       yield* f.clock.adjust(RESET_MS);
-      yield* waitUntil(() => f.requests() === 4, 500, "both workers joined the Host FIFO");
+      yield* f.awaitSlot(({ requests }) => requests === 4);
       yield* f.clock.adjust(1_000);
       yield* assertResumed(f, lead.id, lead.turnId);
       const store = yield* EventStore;
@@ -264,16 +269,21 @@ test("a Lead reset can hand off while both worker resets wait for the occupied H
 const blockHandoffs = () => {
   const release = Deferred.makeUnsafe<void>();
   let count = 0;
+  const bothEntered = Deferred.makeUnsafe<void>();
 
   return {
     count: () => count,
+    bothEntered: Deferred.await(bothEntered),
     release: Deferred.succeed(release, undefined),
     beforeSend: ({ prompt }: { prompt: string }) =>
       prompt !== CONTINUE_PROMPT
         ? Effect.void
-        : Effect.sync(() => {
-            count++;
-          }).pipe(Effect.andThen(Deferred.await(release))),
+        : Effect.sync(() => ++count).pipe(
+            Effect.tap((entered) =>
+              entered === 2 ? Deferred.succeed(bothEntered, undefined) : Effect.void
+            ),
+            Effect.andThen(Deferred.await(release))
+          ),
   };
 };
 
@@ -288,26 +298,17 @@ test("a worker yields its newly granted slot when the handoff limit fills while 
         const id = worker.sessionId;
         const turnId = yield* openTurn(f, id, worker);
         yield* f.holdLimit(id, turnId);
-        yield* waitUntil(() => f.held() === 0);
+        yield* f.awaitSlot(({ held }) => held === 0);
         const returnSlot = yield* f.borrow;
-        yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+        yield* reconcile;
         yield* f.clock.adjust(RESET_MS);
-        yield* waitUntil(() => f.requests() === 2);
+        yield* f.awaitSlot(({ requests }) => requests === 2);
         yield* f.clock.adjust(1_000);
-        yield* waitUntil(() => handoffs.count() === 2);
+        yield* handoffs.bothEntered;
 
         yield* returnSlot;
-        yield* waitUntil(
-          () => f.grants() === 2 && f.held() === 0,
-          500,
-          "the queued worker received and yielded the slot"
-        );
-        yield* Effect.scoped(
-          f.acquire().pipe(
-            Effect.timeout("500 millis"),
-            Effect.tap(() => assertNotResumed(f, id, turnId))
-          )
-        );
+        yield* f.awaitSlot(({ grants, held }) => grants === 2 && held === 0);
+        yield* Effect.scoped(f.acquire().pipe(Effect.tap(() => assertNotResumed(f, id, turnId))));
         expect(handoffs.count()).toBe(2);
         yield* handoffs.release;
         yield* assertResumed(f, id, turnId);
@@ -321,38 +322,36 @@ test("a Limited worker waiting for reset handoff does not reserve a Host FIFO sl
   const handoffs = blockHandoffs();
   const laterReset = RESET_MS + 1_000;
 
-  return run(
-    (f) =>
+  return runScheduled(handoffs.beforeSend, async (f, step, advance) => {
+    const id = worker.sessionId;
+
+    const turnId = await step(
       Effect.gen(function* () {
         for (const name of ["first-lead", "second-lead"]) yield* holdLead(f, name);
 
         yield* startAttempt(f);
-        const id = worker.sessionId;
         const turnId = yield* openTurn(f, id, worker);
         yield* f.holdLimit(id, turnId, new Date(laterReset).toISOString());
-        yield* waitUntil(() => f.held() === 0);
-        yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
-        yield* f.clock.adjust(RESET_MS);
-        yield* waitUntil(() => handoffs.count() === 2);
+        yield* f.awaitSlot(({ held }) => held === 0);
+        yield* reconcile;
 
-        yield* f.clock.adjust(laterReset - RESET_MS);
-        yield* setState(SetConstellationStateAction.cases.Pause.make({}));
-        yield* Effect.scoped(
-          f.acquire().pipe(
-            Effect.timeout("500 millis"),
-            Effect.tap(() => assertNotResumed(f, id, turnId))
-          )
-        );
-        expect(f.requests()).toBe(2);
-        expect(handoffs.count()).toBe(2);
+        return turnId;
+      })
+    );
 
-        yield* handoffs.release;
-        yield* setState(SetConstellationStateAction.cases.Resume.make({}));
-        yield* assertResumed(f, id, turnId);
-      }),
-    undefined,
-    handoffs.beforeSend
-  );
+    await advance(0);
+    await advance(RESET_MS);
+    expect(handoffs.count()).toBe(2);
+    await advance(laterReset - RESET_MS);
+    expect(f.requests()).toBe(1);
+    await step(Effect.scoped(f.acquire().pipe(Effect.tap(() => assertNotResumed(f, id, turnId)))));
+    await step(setState(SetConstellationStateAction.cases.Pause.make({})));
+    await advance(0);
+    expect(handoffs.count()).toBe(2);
+    await step(handoffs.release);
+    await step(setState(SetConstellationStateAction.cases.Resume.make({})));
+    await step(assertResumed(f, id, turnId));
+  });
 });
 
 test("a quota report confirms an already requested Lead Stop instead of resuming it", () =>
@@ -362,10 +361,12 @@ test("a quota report confirms an already requested Lead Stop instead of resuming
       yield* plan(paired);
       const turnId = yield* openTurn(f, LEAD);
       yield* ownerCommand(Command.cases.Interrupt.make({ sessionId: LEAD }));
-      yield* waitUntil(() => f.driver.latest(LEAD)?.interrupts === 1);
+      yield* f.awaitInterrupt(LEAD);
       const stopped = yield* f.holdLimit(LEAD, turnId);
       expect(stopped.sessions.get(LEAD)?.session.state).toBe("idle");
       expect(stopped.sessions.get(LEAD)?.session.limitResetsAt).toBeNull();
+      yield* reconcile;
+      expect(f.resetSchedules()).toBe(0);
       yield* f.clock.adjust(RESET_MS);
       expect(f.driver.latest(LEAD)?.turns).toHaveLength(1);
     })
@@ -384,20 +385,19 @@ test.each([false, true])(
           id: worker.id,
           state: "working",
         });
-        yield* waitUntil(() => f.armed() && f.held() === 0);
+        yield* f.awaitSleep(RESET_MS);
+        yield* f.awaitSlot(({ held }) => held === 0);
         const returnSlot = yield* f.borrow;
         yield* f.clock.adjust(RESET_MS);
-        yield* waitUntil(() => f.requests() === 2);
+        yield* f.awaitSlot(({ requests }) => requests === 2);
         expect(f.driver.latest(id)?.turns).toHaveLength(1);
 
         if (stopped) {
           const store = yield* EventStore;
           yield* settle(worker);
-          yield* waitUntil(
-            () => !hasWorkerAdmission(store, id),
-            500,
-            "the queued admission is retired"
-          );
+          yield* f.drainWorkerEvents;
+          expect(hasWorkerAdmission(store, id)).toBe(false);
+          yield* f.awaitSlot(({ canceled }) => canceled === 1);
           yield* returnSlot;
           yield* assertNotResumed(f, id, turnId);
 
@@ -425,11 +425,13 @@ test.each([pair, gate])("a retired $attempt.id cannot use the Session's reset po
         );
       const turnId = yield* openTurn(f, id, attempt);
       yield* f.holdLimit(id, turnId);
-      yield* waitUntil(() => f.armed() && f.held() === 0);
+      yield* f.awaitSleep(RESET_MS);
+      yield* f.awaitSlot(({ held }) => held === 0);
       yield* settle(attempt);
-      yield* waitUntil(() => !hasWorkerAdmission(store, id));
+      yield* f.drainWorkerEvents;
+      expect(hasWorkerAdmission(store, id)).toBe(false);
+      yield* f.waitForTimerCancel;
       yield* f.clock.adjust(RESET_MS);
-      yield* Effect.sleep(25);
       yield* assertNotResumed(f, id, turnId);
     })
   )
@@ -479,11 +481,12 @@ test.each([
         );
       const turnId = yield* openTurn(f, id, attempt);
       yield* stop(attempt);
-      yield* waitUntil(() => !hasWorkerAdmission(store, id));
+      yield* f.drainWorkerEvents;
+      expect(hasWorkerAdmission(store, id)).toBe(false);
       yield* f.holdLimit(id, turnId);
-      yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+      yield* reconcile;
+      expect(f.resetSchedules()).toBe(0);
       yield* f.clock.adjust(RESET_MS);
-      yield* Effect.sleep(25);
       yield* assertNotResumed(f, id, turnId);
     })
   )
@@ -505,8 +508,10 @@ test("a retired opted-in worker stays held after a Daemon restart", () =>
           );
           const turnId = yield* openTurn(f, id, worker);
           yield* f.holdLimit(id, turnId);
-          yield* waitUntil(f.armed);
+          yield* f.awaitSleep(RESET_MS);
           yield* settle(worker);
+          yield* f.drainWorkerEvents;
+          yield* f.waitForTimerCancel;
 
           return turnId;
         }).pipe(Scope.provide(first), Effect.provide(oldEngine));
@@ -514,9 +519,9 @@ test("a retired opted-in worker stays held after a Daemon restart", () =>
         yield* Scope.close(first, Exit.void);
         const engine = yield* f.build;
         yield* Effect.gen(function* () {
-          yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+          yield* reconcile;
+          expect(f.resetSchedules()).toBe(1);
           yield* f.clock.adjust(RESET_MS);
-          yield* Effect.sleep(25);
           yield* assertNotResumed(f, id, turnId);
         }).pipe(Effect.provide(engine));
       })
@@ -541,15 +546,12 @@ test.each([false, true])(
               (yield* store.model).sessions.get(id)?.turns.at(-1)?.workerAttemptId
             ).toBeUndefined();
             yield* mountAttempt(f);
-            yield* waitUntil(() => hasWorkerAdmission(store, id), 500, "legacy admission mounted");
+            expect(hasWorkerAdmission(store, id)).toBe(true);
             yield* ownerCommand(
               Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
             );
-            const previous = f.driver.latest(id);
             yield* ownerCommand(Command.cases.Continue.make({ sessionId: id }));
-            yield* waitUntil(
-              () => f.driver.latest(id) !== previous && f.driver.latest(id)?.turns.length === 1
-            );
+            yield* f.awaitSend(id, 1);
             expect(f.driver.latest(id)?.turns[0]).toMatchObject({
               turnId,
               prompt: CONTINUE_PROMPT,
@@ -557,14 +559,15 @@ test.each([false, true])(
 
             if (stop) {
               yield* reviewStop(worker);
-              yield* waitUntil(() => !hasWorkerAdmission(store, id));
+              yield* f.drainWorkerEvents;
+              expect(hasWorkerAdmission(store, id)).toBe(false);
             }
 
             const held = yield* f.holdLimit(id, turnId);
             expect(held.sessions.get(id)?.turns.at(-1)?.workerAttemptId).toBeUndefined();
-            yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+            yield* reconcile;
+            expect(f.resetSchedules()).toBe(0);
             yield* f.clock.adjust(RESET_MS);
-            yield* Effect.sleep(25);
             expect((yield* store.model).sessions.get(id)?.session.state).toBe("limited");
             expect(f.driver.sessions.flatMap((s) => s.turns)).toHaveLength(1);
             expect(yield* store.hasCommandReceipt(resetReceipt(id, turnId, 0))).toBe(false);
@@ -581,18 +584,19 @@ test("a native Turn starting without admission is interrupted and does not consu
       const id = worker.sessionId;
       const turnId = yield* openTurn(f, id, worker);
       yield* f.holdLimit(id, turnId);
-      yield* waitUntil(() => f.held() === 0);
+      yield* f.awaitSlot(({ held }) => held === 0);
       const returnSlot = yield* f.borrow;
       const live = f.driver.latest(id)!;
       live.emit(HarnessEvent.TurnStarted({ turnId: TurnId.make("native"), prompt: null }));
-      yield* waitFor(
-        (model) => live.interrupts === 1 || model.sessions.get(id)?.session.state === "working"
+      yield* Effect.raceFirst(
+        f.awaitInterrupt(id),
+        awaitModel((model) => model.sessions.get(id)?.session.state === "working")
       );
       expect(live.interrupts).toBe(1);
       yield* assertNotResumed(f, id, turnId);
       expect(f.requests()).toBe(1);
       yield* returnSlot;
-      yield* waitUntil(f.armed);
+      yield* f.awaitSleep(RESET_MS);
       yield* f.clock.adjust(RESET_MS);
       yield* assertResumed(f, id, turnId);
     })
@@ -606,9 +610,11 @@ test("a pending native background report keeps admission and may start through t
       const turnId = yield* openTurn(f, id, worker);
       const live = f.driver.latest(id)!;
       live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: true }));
-      yield* waitFor((model) => model.sessions.get(id)?.session.backgroundReportsPending === true);
+      yield* awaitModel(
+        (model) => model.sessions.get(id)?.session.backgroundReportsPending === true
+      );
       yield* f.holdLimit(id, turnId);
-      yield* Effect.sleep(25);
+      yield* f.drainWorkerEvents;
       expect(f.held()).toBe(1);
       const native = TurnId.make("report");
 
@@ -617,7 +623,11 @@ test("a pending native background report keeps admission and may start through t
       });
 
       live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null, trigger }));
-      const model = yield* waitFor((model) => model.sessions.get(id)?.turns.at(-1)?.id === native);
+
+      const model = yield* awaitModel(
+        (model) => model.sessions.get(id)?.turns.at(-1)?.id === native
+      );
+
       expect(model.sessions.get(id)?.session.state).toBe("working");
       expect(model.sessions.get(id)?.turns.at(-1)).toMatchObject({ id: native, trigger });
       live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null, trigger }));
@@ -627,7 +637,7 @@ test("a pending native background report keeps admission and may start through t
 
       live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: false }));
 
-      const settled = yield* waitFor(
+      const settled = yield* awaitModel(
         (model) => model.sessions.get(id)?.session.backgroundReportsPending === false
       );
 
@@ -646,11 +656,15 @@ test("a Claude report arriving after Review Stop cannot start without a slot", (
       const live = f.driver.latest(id)!;
       const store = yield* EventStore;
       live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: true }));
-      yield* waitFor((model) => model.sessions.get(id)?.session.backgroundReportsPending === true);
+      yield* awaitModel(
+        (model) => model.sessions.get(id)?.session.backgroundReportsPending === true
+      );
       yield* f.holdLimit(id, turnId);
       expect(f.held()).toBe(1);
       yield* reviewStop(worker);
-      yield* waitUntil(() => !hasWorkerAdmission(store, id) && f.held() === 0);
+      yield* f.drainWorkerEvents;
+      expect(hasWorkerAdmission(store, id)).toBe(false);
+      expect(f.held()).toBe(0);
 
       const trigger = TurnTrigger.cases.BackgroundTasksReported.make({
         tasks: [{ id: "completed-command", kind: "command" }],
@@ -664,9 +678,11 @@ test("a Claude report arriving after Review Stop cannot start without a slot", (
         })
       );
 
-      const model = yield* waitFor(
-        (model) => live.interrupts > 0 || model.sessions.get(id)?.session.state === "working"
+      yield* Effect.raceFirst(
+        f.awaitInterrupt(id),
+        awaitModel((model) => model.sessions.get(id)?.session.state === "working")
       );
+      const model = yield* store.model;
 
       const record = model.sessions.get(id)!;
       expect(record.session.state).toBe("limited");
@@ -703,10 +719,10 @@ test("a fresh standalone Turn still resumes after a retired remote Existing assi
               attachments: [],
             })
           );
-          yield* waitUntil(() => f.driver.latest(id)?.turns.length === 1);
+          yield* f.awaitSend(id, 1);
           const turnId = f.driver.latest(id)!.turns[0]!.turnId;
           yield* f.holdLimit(id, turnId);
-          yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+          yield* reconcile;
           yield* f.clock.adjust(RESET_MS);
           yield* assertResumed(f, id, turnId);
           expect((yield* store.model).sessions.get(id)?.session.state).toBe("working");

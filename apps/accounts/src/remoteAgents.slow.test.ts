@@ -141,19 +141,28 @@ const connectClaude = async (browser: ReturnType<typeof personBrowser>, resource
   return { ...(await readJson(tokens, TokenResponse)), consentPage: back.consentPage };
 };
 
-const whoami = async (accessToken: string) => {
-  const client = new Client({ name: "test", version: "0.0.0" });
+/** The status the gateway answers an MCP call bearing `accessToken` with. */
+const gatewayStatus = async (accessToken: string) => {
+  const response = await fetch(gateway.resource, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0.0.0" },
+      },
+    }),
+  });
 
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(gateway.resource), {
-      requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
-    })
-  );
-
-  const result = await client.callTool({ name: "whoami", arguments: {} });
-  await client.close();
-
-  return JSON.stringify(result.content);
+  return response.status;
 };
 
 const signedInToken = async (user: FakeGitHubUser) => (await accounts.signIn(user)).token;
@@ -262,6 +271,7 @@ test("the consent page names the client's real host, the signed-in person and th
 test("revoking a Remote Agent stops its refresh, and the list shows it by client name until then", async () => {
   const user: FakeGitHubUser = { ...ada, id: 503, login: "revoker" };
   const tokens = await connectClaude(browserFor(user));
+  expect(await gatewayStatus(tokens.access_token)).toBe(200);
   const session = await signedInToken(user);
 
   const listed = await readJson(
@@ -380,7 +390,8 @@ test("a registration token is for one configured gateway, and no gateway admits 
     scope: GATEWAY_REGISTRATION_SCOPE,
   });
   expect(claims.exp - (claims.iat ?? 0)).toBe(GATEWAY_REGISTRATION_LIFETIME_S);
-  expect(await whoami(jwt).catch(() => "refused")).toBe("refused");
+  // A genuine token for this gateway, short of the agent scope.
+  expect(await gatewayStatus(jwt)).toBe(403);
 
   const unknown = await accounts.call("POST", "/v1/remote-agents/registration", {
     token: session,
@@ -402,5 +413,5 @@ test("a statement is never accepted as a gateway token", async () => {
     Schema.Struct({ jwt: Schema.String })
   );
 
-  expect(await whoami(jwt).catch(() => "refused")).toBe("refused");
+  expect(await gatewayStatus(jwt)).toBe(401);
 });

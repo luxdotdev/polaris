@@ -5,6 +5,7 @@ import type { HostModel } from "../../../store/hostModel.ts";
 import { asPlain } from "../../../store/plain.ts";
 import { C1, C2, HOSTS, MODELS, withSetupFailure } from "../../sessions/preview/fixtures.ts";
 import { buildConstellationInbox, withConstellations } from "./constellation.ts";
+import { request } from "./inbox.testing.ts";
 import { buildInbox, inboxKey } from "./inbox.ts";
 
 const views = { local: [C1, C2] };
@@ -17,7 +18,7 @@ const kinds = (key: string) =>
     ?.items.map((i) => [`${i.taskId}`, i.kind]);
 
 describe("buildConstellationInbox", () => {
-  test("the spec's order: a worker's approval, a question, the lead, a silent end, context", () => {
+  test("the spec's order: a worker's approval, a question, a silent end, context", () => {
     expect(kinds("c2")).toEqual([
       ["L2", "worker-approval"],
       ["L1", "worker-context"],
@@ -26,6 +27,28 @@ describe("buildConstellationInbox", () => {
       ["B1", "question"],
       ["B5", "unclaimed"],
     ]);
+  });
+
+  test("the Lead's own approval comes after a question and before a silent end", () => {
+    const local = MODELS.local;
+    const lead = local?.sessions.get("lead-c1");
+
+    if (local === undefined || lead === undefined) throw new Error("the fixture lists lead-c1");
+
+    const asking = {
+      ...lead,
+      pendingApprovals: [request("r1", "lead-c1", "2026-10-01T12:00:00Z")],
+    };
+
+    const models = {
+      local: { ...local, sessions: new Map([...local.sessions, ["lead-c1", asking]]) },
+    };
+
+    const c1 = buildConstellationInbox({ hosts: HOSTS, models, views }).groups.find(
+      (g) => g.view.constellation.id === "c1"
+    );
+
+    expect(c1?.items.map((i) => i.kind)).toEqual(["question", "lead", "unclaimed"]);
   });
 
   test.each([

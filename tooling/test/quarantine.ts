@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { Schema } from "effect";
+import { NIGHTLY_FILE, parseTier } from "./tier.ts";
 
 export const ROOT = join(import.meta.dir, "../..");
 
@@ -84,7 +85,7 @@ export interface QuarantinePlan {
   readonly empty: boolean;
 }
 
-/** The tier filter (`tier.ts`) applies to explicit paths too, so `--quarantined` runs every tier. */
+// Quarantine spans fast and slow; nightly still requires opting in.
 const TIER = /^--tier(?:=|$)/;
 
 export const quarantinePlan = (
@@ -95,10 +96,18 @@ export const quarantinePlan = (
   root = quarantineSource().root
 ): QuarantinePlan => {
   const only = given.includes("--quarantined");
+  const nightly = parseTier(given).tier === "nightly";
   const rest = given.filter((arg) => arg !== "--quarantined" && !(only && TIER.test(arg)));
   const prefix = repoPath(cwd, root);
   const under = prefix === "" ? "" : `${prefix}/`;
-  const here = entries.filter((entry) => appliesOn(entry, os) && entry.file.startsWith(under));
+
+  const here = entries.filter(
+    (entry) =>
+      appliesOn(entry, os) &&
+      entry.file.startsWith(under) &&
+      NIGHTLY_FILE.test(entry.file) === nightly
+  );
+
   const lines = here.map((entry) => `  ${describeEntry(entry)}`);
 
   if (only) {
@@ -107,7 +116,12 @@ export const quarantinePlan = (
     const notice =
       here.length > 0 ? [`Running only the quarantined tests on ${os}:`, ...lines] : [];
 
-    return { args: [...rest, ...files], mode: "only", notice, empty: here.length === 0 };
+    return {
+      args: [...rest, ...(nightly ? ["--tier=nightly"] : []), ...files],
+      mode: "only",
+      notice,
+      empty: here.length === 0,
+    };
   }
 
   if (here.length === 0) return { args: rest, mode: undefined, notice: [], empty: false };

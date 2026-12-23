@@ -149,7 +149,14 @@ test("a long Logbook read stays under the cap, ends on a whole sequence and says
   const resume = /pass since: (\d+) to read on/.exec(text)?.[1];
 
   expect(text.length).toBeLessThanOrEqual(CAP);
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.length).toBeLessThan(entries.length);
   expect(shown.length % 3).toBe(0);
-  expect(resume).toBe(String(shown.length / 3));
+
+  const prefix = entries.slice(0, shown.length);
+  expect(shown).toEqual(
+    prefix.map(({ sequence, text }) => `#${sequence} · Attempt 1 · lead · note: ${text}`)
+  );
+  expect(resume).toBe(String(prefix.at(-1)?.sequence));
   expect(text).toContain(`${entries.length - shown.length} entries left out`);
 });

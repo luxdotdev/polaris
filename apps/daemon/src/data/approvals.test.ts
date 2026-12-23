@@ -8,10 +8,17 @@ import {
   TurnId,
   Turn,
 } from "@polaris/protocol";
-import { Effect, Fiber, Predicate, Schema } from "effect";
+import { Effect, Fiber, Layer, Predicate, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
+import {
+  approvalLayer,
+  letExpire,
+  seedDataSession,
+  started,
+  startWaiting,
+} from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { SessionInput } from "../engine/session.inputs.ts";
 import { decideSession } from "../engine/session.ts";
@@ -32,9 +39,13 @@ export const remote = new DataSource({
   reachable: true,
 });
 
+/** On a test clock: an approval wait runs out only when a test says so. */
 const run = <A, E>(
   program: Effect.Effect<A, E, DataApprovals | EventStore | import("effect").Scope.Scope>
-) => Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(approvalLayer())));
+) =>
+  Effect.runPromise(
+    Effect.scoped(program).pipe(Effect.provide(Layer.merge(approvalLayer(), TestClock.layer())))
+  );
 
 const request = Effect.gen(function* () {
   const approvals = yield* DataApprovals;
@@ -52,7 +63,7 @@ test("concurrent requests share one needs-you card; a bounded wait leaves it pen
       const ids = yield* Effect.all([request, request], { concurrency: "unbounded" });
       expect(ids[0]).toBe(ids[1]);
       const approvals = yield* DataApprovals;
-      expect(yield* approvals.awaitApproval(ids[0], 5)).toEqual({ status: "pending" });
+      expect(yield* letExpire(approvals.awaitApproval(ids[0], 5))).toEqual({ status: "pending" });
       const record = (yield* (yield* EventStore).model).sessions.get(started.session.id)!;
       expect(record.session.state).toBe("needs-you");
       expect(record.pending.size).toBe(1);
@@ -66,7 +77,7 @@ for (const scope of ["target", "server"] as const)
         yield* seedDataSession;
         const id = yield* request;
         const approvals = yield* DataApprovals;
-        const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
         const store = yield* EventStore;
         yield* store.commit({
           commandId: null,
@@ -157,7 +168,7 @@ for (const input of endingInputs)
         yield* seedDataSession;
         const id = yield* request;
         const approvals = yield* DataApprovals;
-        const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
         const store = yield* EventStore;
         yield* store.commit({
           commandId: null,
@@ -278,8 +289,8 @@ test("one-request approval is joined across sessions and consumed once by each w
       ).toBe(1);
 
       const waits = yield* Effect.all(
-        [approvals.awaitApproval(id, 1000), approvals.awaitApproval(id, 1000)].map((effect) =>
-          Effect.forkScoped(effect)
+        [approvals.awaitApproval(id, 1000), approvals.awaitApproval(id, 1000)].map((wait) =>
+          startWaiting(wait)
         )
       );
 

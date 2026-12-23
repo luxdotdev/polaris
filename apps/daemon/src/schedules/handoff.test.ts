@@ -31,20 +31,24 @@ import {
 } from "./handoff.testing.ts";
 import { Schedules } from "./service.ts";
 import { command } from "./testing.ts";
-import { makeFakeDriver, waitFor } from "../engine/testing.ts";
+import { makeFakeDriver } from "../engine/testing.ts";
+import { observeSends } from "./driver.testing.ts";
+import { waitForEvent } from "./events.testing.ts";
 
 test("resuming a queue paused before restart drops its interrupted Schedule firing", async () => {
   const f = {
     ...fixture(),
-    driver: makeFakeDriver("claude", {
-      onInterrupt: (session) => [
-        HarnessEvent.TurnEnded({
-          turnId: session.turns.at(-1)!.turnId,
-          status: "interrupted",
-          error: null,
-        }),
-      ],
-    }),
+    driver: observeSends(
+      makeFakeDriver("claude", {
+        onInterrupt: (session) => [
+          HarnessEvent.TurnEnded({
+            turnId: session.turns.at(-1)!.turnId,
+            status: "interrupted",
+            error: null,
+          }),
+        ],
+      })
+    ),
   };
 
   const { id, turnId } = await run(
@@ -54,8 +58,14 @@ test("resuming a queue paused before restart drops its interrupted Schedule firi
       const { scheduleId: id } = yield* ownSchedule();
       yield* setTime(f, DUE);
       const turnId = (yield* handedOffAt(id, DUE)).pending[0]!.turnId;
+      const original = (yield* model).sessions.get(AGENT)!.turns.at(-1)!;
+      yield* f.driver.submitted(AGENT, original.id);
       yield* dispatch(Command.cases.Interrupt.make({ sessionId: AGENT }));
-      yield* waitFor((m) => m.sessions.get(AGENT)?.session.state === "idle");
+      yield* waitForEvent(
+        DomainEvent.guards.TurnEnded,
+        (e) => e.turn.id === original.id && e.turn.status === "interrupted",
+        { sessionId: AGENT, types: ["TurnEnded"] }
+      );
 
       return { id, turnId };
     })
@@ -119,6 +129,8 @@ for (const change of ["cancel Turn", "edit message"] as const) {
           );
         }
 
+        yield* crash.copied;
+
         return input;
       })
     );
@@ -163,11 +175,7 @@ test("an admission right before Worktree creation never opens the Harness in its
 
       yield* create(input);
       yield* setTime(f, DUE);
-      yield* waitFor((m) =>
-        [...m.sessions.values()].some(({ session }) =>
-          Predicate.isTagged(session.starter, "Schedule")
-        )
-      );
+      yield* crash.copied;
 
       return input;
     })

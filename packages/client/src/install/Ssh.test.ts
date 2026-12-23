@@ -18,7 +18,7 @@ test.skipIf(process.platform === "win32")(
       console.log(result.stdout);
     `;
 
-      const child = Bun.spawn(["bun", "--eval", code], {
+      const child = Bun.spawn([process.execPath, "--eval", code], {
         env: { ...process.env, HOME: home, POLARIS_HOME: join(home, "other-daemon") },
         stdout: "pipe",
         stderr: "pipe",

@@ -19,7 +19,8 @@ import type { RpcGroup } from "effect/rpc";
 import { startServer } from "../transport/server.ts";
 import { HostSecrets, memorySecrets } from "../secrets/index.ts";
 import { VoiceProvider } from "./provider.ts";
-import { makeVoiceRpcs } from "./VoiceRpcs.ts";
+import { makeVoiceRpcs, type VoiceRpcHooks } from "./VoiceRpcs.ts";
+import { transcriptionDeadline, VOICE_LIMITS } from "./limits.ts";
 import { NO_KEY_MESSAGE } from "./keys.ts";
 import { deepgramProvider } from "./deepgram.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
@@ -58,12 +59,15 @@ const identity = { clientName: "test", clientVersion: "0", deviceLabel: "Test", 
 
 const pcm = (bytes: number) => new Uint8Array(bytes).fill(1);
 
+const SLOW_TEST_MS = 60_000;
+
 const run = <A>(
   body: (helpers: Helpers) => Effect.Effect<A, unknown, Scope.Scope>,
   limit?: number,
   provider = countingProvider,
   limits?: { readonly maxAudioBytes: number; readonly maxDurationMs: number },
-  secrets = memorySecrets()
+  secrets = memorySecrets(),
+  hooks?: VoiceRpcHooks
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -74,7 +78,7 @@ const run = <A>(
           root,
           socketPath: join(root, "d.sock"),
           lockPath: join(root, "d.lock"),
-          handlers: makeVoiceRpcs(limit, limits).pipe(
+          handlers: makeVoiceRpcs(limit, limits, hooks).pipe(
             Layer.provide(
               Layer.merge(
                 Layer.succeed(VoiceProvider)(provider),
@@ -125,288 +129,371 @@ const transcribe = (
     return yield* Stream.runCollect(connection.client["voice.transcribe"]({ audio }));
   });
 
-test("an Extension with the voice Grant streams audio and gets snapshots, ending finished", async () => {
-  const snapshots = await run(({ desktop, extension }) =>
-    Effect.gen(function* () {
-      const settings = yield* desktop.client["voice.setKey"]({
-        provider: "deepgram",
-        key: Redacted.make(` ${KEY}\n`),
-      });
-
-      expect(settings).toEqual(
-        new VoiceSettings({ provider: "deepgram", keySet: true, store: "file" })
-      );
-      const glasses = yield* extension(["voice"]);
-
-      return yield* transcribe(glasses, [pcm(3200), pcm(3200), pcm(1600)]);
-    })
-  );
-
-  expect(snapshots.map((s) => [s.finalText, s.interimText, s.finished])).toEqual([
-    ["", "3200 bytes", false],
-    ["", "6400 bytes", false],
-    ["", "8000 bytes", false],
-    ["8000 bytes for 0123", "", false],
-    ["8000 bytes for 0123", "", true],
-  ]);
-});
-
-test("oversized audio fails before the provider receives the excess and releases its slot", async () => {
-  const result = await run(
-    ({ desktop, extension }) =>
+test(
+  "an Extension with the voice Grant streams audio and gets snapshots, ending finished",
+  async () => {
+    const snapshots = await run(({ desktop, extension }) =>
       Effect.gen(function* () {
-        yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
-        const glasses = yield* extension(["voice"]);
-        const oversized = yield* Effect.exit(transcribe(glasses, [pcm(6), pcm(4)]));
-        const next = yield* transcribe(glasses, [pcm(8)]);
+        const settings = yield* desktop.client["voice.setKey"]({
+          provider: "deepgram",
+          key: Redacted.make(` ${KEY}\n`),
+        });
 
-        return { oversized, next: next.at(-1) };
-      }),
-    1,
-    countingProvider,
-    { maxAudioBytes: 8, maxDurationMs: 1000 }
-  );
-
-  expect(result.oversized).toEqual(
-    Exit.fail(new VoiceError({ reason: "audio-failed", message: "Voice audio exceeds 8 bytes" }))
-  );
-  expect(result.next?.finalText).toBe("8 bytes for 0123");
-  expect(result.next?.finished).toBe(true);
-});
-
-test("a stalled transcription reaches its deadline and releases its slot", async () => {
-  const result = await run(
-    ({ desktop, extension }) =>
-      Effect.gen(function* () {
-        yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
-        const glasses = yield* extension(["voice"]);
-        const audio = yield* glasses.blobs.offer(Stream.never);
-
-        const expired = yield* Effect.exit(
-          Stream.runCollect(glasses.client["voice.transcribe"]({ audio }))
+        expect(settings).toEqual(
+          new VoiceSettings({ provider: "deepgram", keySet: true, store: "file" })
         );
+        const glasses = yield* extension(["voice"]);
 
-        const next = yield* transcribe(glasses, [pcm(2)]);
-
-        return { expired, next: next.at(-1) };
-      }),
-    1,
-    countingProvider,
-    { maxAudioBytes: 8, maxDurationMs: 50 }
-  );
-
-  expect(result.expired).toEqual(
-    Exit.fail(
-      new VoiceError({
-        reason: "audio-failed",
-        message: "Voice transcription exceeded its time limit",
+        return yield* transcribe(glasses, [pcm(3200), pcm(3200), pcm(1600)]);
       })
-    )
-  );
-  expect(result.next?.finished).toBe(true);
-});
+    );
 
-test("disconnecting an Extension closes its Deepgram socket and releases the Host's slot", async () => {
-  const opened = Promise.withResolvers<void>();
-  const closed = Promise.withResolvers<void>();
+    expect(snapshots.map((s) => [s.finalText, s.interimText, s.finished])).toEqual([
+      ["", "3200 bytes", false],
+      ["", "6400 bytes", false],
+      ["", "8000 bytes", false],
+      ["8000 bytes for 0123", "", false],
+      ["8000 bytes for 0123", "", true],
+    ]);
+  },
+  SLOW_TEST_MS
+);
 
-  const providerServer = Bun.serve({
-    port: 0,
-    fetch: (request, server) =>
-      server.upgrade(request) ? undefined : new Response("upgrade", { status: 400 }),
-    websocket: {
-      open: () => opened.resolve(),
-      message: () => {},
-      close: () => closed.resolve(),
-    },
-  });
-
-  try {
-    const outcome = await run(
+test(
+  "oversized audio fails before the provider receives the excess and releases its slot",
+  async () => {
+    const result = await run(
       ({ desktop, extension }) =>
         Effect.gen(function* () {
           yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
-          const scope = yield* Scope.make();
-          const glasses = yield* extension(["voice"]).pipe(Scope.provide(scope));
-          const audio = yield* glasses.blobs.offer(Stream.never);
-          yield* Stream.runDrain(glasses.client["voice.transcribe"]({ audio })).pipe(
-            Effect.forkScoped
-          );
-          yield* Effect.promise(() => opened.promise);
-          yield* Scope.close(scope, Exit.void);
-          yield* Effect.promise(() => closed.promise);
-          // The slot and provider release in the same handler scope.
-          yield* Effect.sleep("20 millis");
-          const reader = yield* extension(["voice"]);
-          const nextAudio = yield* reader.blobs.offer(Stream.fail("aborted"));
+          const glasses = yield* extension(["voice"]);
+          const oversized = yield* Effect.exit(transcribe(glasses, [pcm(6), pcm(4)]));
+          const next = yield* transcribe(glasses, [pcm(8)]);
 
-          return yield* Effect.exit(
-            Stream.runCollect(reader.client["voice.transcribe"]({ audio: nextAudio }))
-          );
+          return { oversized, next: next.at(-1) };
         }),
       1,
-      deepgramProvider({ url: `ws://localhost:${providerServer.port}` })
+      countingProvider,
+      { maxAudioBytes: 8, maxDurationMs: VOICE_LIMITS.maxDurationMs }
     );
 
-    expect(Exit.isFailure(outcome) && JSON.stringify(outcome)).toContain('"reason":"audio-failed"');
-  } finally {
-    await providerServer.stop(true);
-  }
-});
+    expect(result.oversized).toEqual(
+      Exit.fail(new VoiceError({ reason: "audio-failed", message: "Voice audio exceeds 8 bytes" }))
+    );
+    expect(result.next?.finalText).toBe("8 bytes for 0123");
+    expect(result.next?.finished).toBe(true);
+  },
+  SLOW_TEST_MS
+);
 
-test("without the voice Grant transcribing is refused, and Extensions never touch the key", async () => {
-  const outcomes = await run(({ desktop, extension }) =>
-    Effect.gen(function* () {
-      yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
-      const reader = yield* extension(["read", "turn"]);
-      const glasses = yield* extension(["voice"]);
+test(
+  "a stalled transcription reaches its deadline and releases its slot",
+  async () => {
+    let calls = 0;
 
-      return {
-        transcribe: yield* Effect.exit(transcribe(reader, [pcm(10)])),
-        setKey: yield* Effect.exit(
-          glasses.client["voice.setKey"]({ provider: "deepgram", key: null })
-        ),
-        settings: yield* Effect.exit(glasses.client["voice.settings"]()),
-      };
-    })
-  );
+    const result = await run(
+      ({ desktop, extension }) =>
+        Effect.gen(function* () {
+          yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
+          const glasses = yield* extension(["voice"]);
+          const audio = yield* glasses.blobs.offer(Stream.never);
 
-  expect(outcomes.transcribe).toEqual(
-    Exit.fail(new NotGranted({ what: "voice.transcribe", needed: "voice" }))
-  );
-  expect(outcomes.setKey).toEqual(
-    Exit.fail(new NotGranted({ what: "voice.setKey", needed: null }))
-  );
-  expect(outcomes.settings).toEqual(
-    Exit.fail(new NotGranted({ what: "voice.settings", needed: null }))
-  );
-});
+          const expired = yield* Effect.exit(
+            Stream.runCollect(glasses.client["voice.transcribe"]({ audio }))
+          );
 
-test("with no key set, transcribing fails saying how to set one", async () => {
-  const outcome = await run(({ extension }) =>
-    Effect.gen(function* () {
-      const glasses = yield* extension(["voice"]);
+          const next = yield* transcribe(glasses, [pcm(2)]);
 
-      return yield* Effect.exit(transcribe(glasses, [pcm(10)]));
-    })
-  );
+          return { expired, next: next.at(-1) };
+        }),
+      1,
+      countingProvider,
+      { maxAudioBytes: 8, maxDurationMs: VOICE_LIMITS.maxDurationMs },
+      undefined,
+      {
+        // Only the stalled call gets the short deadline; the follow-up uses the normal budget.
+        deadline: () =>
+          transcriptionDeadline({
+            maxAudioBytes: 8,
+            maxDurationMs: ++calls === 1 ? 50 : VOICE_LIMITS.maxDurationMs,
+          }),
+      }
+    );
 
-  expect(outcome).toEqual(Exit.fail(new VoiceError({ reason: "no-key", message: NO_KEY_MESSAGE })));
-});
+    expect(result.expired).toEqual(
+      Exit.fail(
+        new VoiceError({
+          reason: "audio-failed",
+          message: "Voice transcription exceeded its time limit",
+        })
+      )
+    );
+    expect(result.next?.finished).toBe(true);
+  },
+  SLOW_TEST_MS
+);
 
-test("settings say whether a key is set, never the key; a malformed key is refused unrepeated", async () => {
-  const result = await run(({ desktop }) =>
-    Effect.gen(function* () {
-      const before = yield* desktop.client["voice.settings"]();
+test(
+  "disconnecting an Extension closes its Deepgram socket and releases the Host's slot",
+  async () => {
+    const opened = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const slotReleased = Deferred.makeUnsafe<void>();
 
-      const bad = yield* Effect.exit(
-        desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make("Token sk-x y") })
+    const providerServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request, server) =>
+        server.upgrade(request) ? undefined : new Response("upgrade", { status: 400 }),
+      websocket: {
+        open: () => opened.resolve(),
+        message: () => {},
+        close: () => closed.resolve(),
+      },
+    });
+
+    try {
+      const outcome = await run(
+        ({ desktop, extension }) =>
+          Effect.gen(function* () {
+            yield* desktop.client["voice.setKey"]({
+              provider: "deepgram",
+              key: Redacted.make(KEY),
+            });
+            const scope = yield* Scope.make();
+            const glasses = yield* extension(["voice"]).pipe(Scope.provide(scope));
+            const audio = yield* glasses.blobs.offer(Stream.never);
+            yield* Stream.runDrain(glasses.client["voice.transcribe"]({ audio })).pipe(
+              Effect.forkScoped
+            );
+            yield* Effect.promise(() => opened.promise);
+            yield* Scope.close(scope, Exit.void);
+            yield* Effect.promise(() => closed.promise);
+            yield* Deferred.await(slotReleased);
+            const reader = yield* extension(["voice"]);
+            const nextAudio = yield* reader.blobs.offer(Stream.fail("aborted"));
+
+            return yield* Effect.exit(
+              Stream.runCollect(reader.client["voice.transcribe"]({ audio: nextAudio }))
+            );
+          }),
+        1,
+        deepgramProvider({ url: `ws://127.0.0.1:${providerServer.port}` }),
+        undefined,
+        undefined,
+        { onSlotRelease: () => void Deferred.doneUnsafe(slotReleased, Effect.void) }
       );
 
-      yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
-      const set = yield* desktop.client["voice.settings"]();
-      const cleared = yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: null });
+      expect(Exit.isFailure(outcome) && JSON.stringify(outcome)).toContain(
+        '"reason":"audio-failed"'
+      );
+    } finally {
+      await providerServer.stop(true);
+    }
+  },
+  SLOW_TEST_MS
+);
 
-      return { before, bad, set, cleared };
-    })
-  );
-
-  expect([result.before.keySet, result.set.keySet, result.cleared.keySet]).toEqual([
-    false,
-    true,
-    false,
-  ]);
-  expect(JSON.stringify(result.set)).not.toContain(KEY);
-  expect(Exit.isFailure(result.bad)).toBe(true);
-  expect(JSON.stringify(result.bad)).toContain("invalid-key");
-  expect(JSON.stringify(result.bad)).not.toContain("sk-x");
-});
-
-test("the Host runs a bounded number of transcriptions at once and frees a slot when one ends", async () => {
-  const outcomes = await run(
-    ({ desktop, extension }) =>
+test(
+  "without the voice Grant transcribing is refused, and Extensions never touch the key",
+  async () => {
+    const outcomes = await run(({ desktop, extension }) =>
       Effect.gen(function* () {
         yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
+        const reader = yield* extension(["read", "turn"]);
         const glasses = yield* extension(["voice"]);
-        const endless = yield* glasses.blobs.offer(Stream.never);
 
-        const first = yield* glasses.client["voice.transcribe"]({ audio: endless }).pipe(
-          Stream.runDrain,
-          Effect.forkScoped
-        );
-
-        yield* Effect.sleep("100 millis");
-        const second = yield* Effect.exit(transcribe(glasses, [pcm(10)]));
-        yield* Fiber.interrupt(first);
-        yield* Effect.sleep("100 millis");
-        const third = yield* transcribe(glasses, [pcm(10)]);
-
-        return { second, third: third.at(-1) };
-      }),
-    1
-  );
-
-  expect(outcomes.second).toEqual(
-    Exit.fail(
-      new VoiceError({
-        reason: "busy",
-        message: "This Host runs at most 1 transcription at once; end one first.",
+        return {
+          transcribe: yield* Effect.exit(transcribe(reader, [pcm(10)])),
+          setKey: yield* Effect.exit(
+            glasses.client["voice.setKey"]({ provider: "deepgram", key: null })
+          ),
+          settings: yield* Effect.exit(glasses.client["voice.settings"]()),
+        };
       })
-    )
-  );
-  expect(outcomes.third?.finished).toBe(true);
-});
+    );
 
-test("a busy Host refuses a transcription before reading secure storage", async () => {
-  const reading = Deferred.makeUnsafe<void>();
-  const release = Deferred.makeUnsafe<void>();
-  const memory = memorySecrets();
+    expect(outcomes.transcribe).toEqual(
+      Exit.fail(new NotGranted({ what: "voice.transcribe", needed: "voice" }))
+    );
+    expect(outcomes.setKey).toEqual(
+      Exit.fail(new NotGranted({ what: "voice.setKey", needed: null }))
+    );
+    expect(outcomes.settings).toEqual(
+      Exit.fail(new NotGranted({ what: "voice.settings", needed: null }))
+    );
+  },
+  SLOW_TEST_MS
+);
 
-  await Effect.runPromise(memory.set("voice/deepgram", Redacted.make(KEY)));
-
-  const secrets = HostSecrets.of({
-    ...memory,
-    get: (key) =>
-      Effect.gen(function* () {
-        yield* Deferred.succeed(reading, undefined);
-        yield* Deferred.await(release);
-
-        return yield* memory.get(key);
-      }),
-  });
-
-  const outcome = await run(
-    ({ extension }) =>
+test(
+  "with no key set, transcribing fails saying how to set one",
+  async () => {
+    const outcome = await run(({ extension }) =>
       Effect.gen(function* () {
         const glasses = yield* extension(["voice"]);
-        const first = yield* transcribe(glasses, [pcm(2)]).pipe(Effect.forkScoped);
-        yield* Deferred.await(reading);
 
-        const second = yield* transcribe(glasses, [pcm(2)]).pipe(
-          Effect.timeoutOrElse({
-            duration: "100 millis",
-            orElse: () => Effect.fail("read storage before admission"),
-          }),
-          Effect.exit
+        return yield* Effect.exit(transcribe(glasses, [pcm(10)]));
+      })
+    );
+
+    expect(outcome).toEqual(
+      Exit.fail(new VoiceError({ reason: "no-key", message: NO_KEY_MESSAGE }))
+    );
+  },
+  SLOW_TEST_MS
+);
+
+test(
+  "settings say whether a key is set, never the key; a malformed key is refused unrepeated",
+  async () => {
+    const result = await run(({ desktop }) =>
+      Effect.gen(function* () {
+        const before = yield* desktop.client["voice.settings"]();
+
+        const bad = yield* Effect.exit(
+          desktop.client["voice.setKey"]({
+            provider: "deepgram",
+            key: Redacted.make("Token sk-x y"),
+          })
         );
 
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(first);
+        yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
+        const set = yield* desktop.client["voice.settings"]();
+        const cleared = yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: null });
 
-        return second;
-      }),
-    1,
-    countingProvider,
-    undefined,
-    secrets
-  );
-
-  expect(outcome).toEqual(
-    Exit.fail(
-      new VoiceError({
-        reason: "busy",
-        message: "This Host runs at most 1 transcription at once; end one first.",
+        return { before, bad, set, cleared };
       })
-    )
-  );
-});
+    );
+
+    expect([result.before.keySet, result.set.keySet, result.cleared.keySet]).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(JSON.stringify(result.set)).not.toContain(KEY);
+    expect(Exit.isFailure(result.bad)).toBe(true);
+    expect(JSON.stringify(result.bad)).toContain("invalid-key");
+    expect(JSON.stringify(result.bad)).not.toContain("sk-x");
+  },
+  SLOW_TEST_MS
+);
+
+test(
+  "the Host runs a bounded number of transcriptions at once and frees a slot when one ends",
+  async () => {
+    const started = Deferred.makeUnsafe<void>();
+    const released = Deferred.makeUnsafe<void>();
+
+    const provider = VoiceProvider.of({
+      kind: countingProvider.kind,
+      transcribe: (key, audio) =>
+        Stream.unwrap(
+          Effect.sync(() => {
+            Deferred.doneUnsafe(started, Effect.void);
+
+            return countingProvider.transcribe(key, audio);
+          })
+        ),
+    });
+
+    const outcomes = await run(
+      ({ desktop, extension }) =>
+        Effect.gen(function* () {
+          yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
+          const glasses = yield* extension(["voice"]);
+          const endless = yield* glasses.blobs.offer(Stream.never);
+
+          const first = yield* glasses.client["voice.transcribe"]({ audio: endless }).pipe(
+            Stream.runDrain,
+            Effect.forkScoped
+          );
+
+          yield* Deferred.await(started);
+          const second = yield* Effect.exit(transcribe(glasses, [pcm(10)]));
+          yield* Fiber.interrupt(first);
+          yield* Deferred.await(released);
+          const third = yield* transcribe(glasses, [pcm(10)]);
+
+          return { second, third: third.at(-1) };
+        }),
+      1,
+      provider,
+      undefined,
+      undefined,
+      { onSlotRelease: () => void Deferred.doneUnsafe(released, Effect.void) }
+    );
+
+    expect(outcomes.second).toEqual(
+      Exit.fail(
+        new VoiceError({
+          reason: "busy",
+          message: "This Host runs at most 1 transcription at once; end one first.",
+        })
+      )
+    );
+    expect(outcomes.third?.finished).toBe(true);
+  },
+  SLOW_TEST_MS
+);
+
+test(
+  "a busy Host refuses a transcription before reading secure storage",
+  async () => {
+    const reading = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const memory = memorySecrets();
+    let reads = 0;
+
+    await Effect.runPromise(memory.set("voice/deepgram", Redacted.make(KEY)));
+
+    const secrets = HostSecrets.of({
+      ...memory,
+      get: (key) =>
+        Effect.gen(function* () {
+          reads += 1;
+          yield* Deferred.succeed(reading, undefined);
+          yield* Deferred.await(release);
+
+          return yield* memory.get(key);
+        }),
+    });
+
+    const outcome = await run(
+      ({ extension }) =>
+        Effect.gen(function* () {
+          const glasses = yield* extension(["voice"]);
+          const first = yield* transcribe(glasses, [pcm(2)]).pipe(Effect.forkScoped);
+          yield* Deferred.await(reading);
+
+          const second = yield* transcribe(glasses, [pcm(2)]).pipe(
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () => Effect.fail("read storage before admission"),
+            }),
+            Effect.exit
+          );
+
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(first);
+
+          return second;
+        }),
+      1,
+      countingProvider,
+      undefined,
+      secrets
+    );
+
+    expect(reads).toBe(1);
+    expect(outcome).toEqual(
+      Exit.fail(
+        new VoiceError({
+          reason: "busy",
+          message: "This Host runs at most 1 transcription at once; end one first.",
+        })
+      )
+    );
+  },
+  SLOW_TEST_MS
+);

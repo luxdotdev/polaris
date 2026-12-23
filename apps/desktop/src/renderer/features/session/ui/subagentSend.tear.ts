@@ -291,7 +291,7 @@ export default test<Act, null, { steers: typeof steers }>({
         Match.orElse(() => null)
       );
 
-      expect(sent === null || sent === expected, "retry-does-what-its-button-says").toEqual(true);
+      expect(sent === expected, "retry-does-what-its-button-says").toEqual(true);
     }
   },
 });

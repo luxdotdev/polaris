@@ -1,7 +1,7 @@
 /**
  * A stand-in Desktop App for the CDP smoke (ENG-616): real `WebContentsView`s behind the
  * `CdpTabs` port, hosted over the Daemon's real byte streams by `serveBrowserHost`, as the
- * Desktop App does. Bundled and launched by `apps/daemon/src/browser/smoke.e2e.test.ts`.
+ * Desktop App does. Bundled and launched by `apps/daemon/src/browser/smoke.slow.test.ts`.
  */
 import { createInterface } from "node:readline";
 import { HostTarget, makeHostConnection } from "@polaris/client";

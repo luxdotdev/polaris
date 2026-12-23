@@ -22,6 +22,8 @@ const app = (timing: Timing) => {
   const registry: SheetRegistry = sheetRegistry();
   const mounted = new Map<string, { id: string; generation: number; left: boolean }>();
   const closed: Array<string> = [];
+  /** Syncs for a frame later, run by `settle`. */
+  const frames: Array<() => void> = [];
   let syncing = false;
   let again = false;
 
@@ -70,7 +72,7 @@ const app = (timing: Timing) => {
   };
 
   router.subscribe(sync);
-  registry.subscribe(() => (timing === "at once" ? sync() : setTimeout(sync, 0)));
+  registry.subscribe(() => (timing === "at once" ? sync() : void frames.push(sync)));
 
   const open = (id: string) => {
     const onClose = () => closed.push(id);
@@ -79,11 +81,18 @@ const app = (timing: Timing) => {
     presentSheet(registry, id, generation, router.push);
   };
 
-  return { router, registry, open, close: registry.close, closed };
-};
+  /** Runs the deferred presents, then each frame's late syncs, until nothing is left. */
+  const settle = async () => {
+    await Promise.resolve();
 
-/** Until the deferred presents and the screens' late effects have run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+    while (frames.length > 0) {
+      for (const frame of frames.splice(0)) frame();
+      await Promise.resolve();
+    }
+  };
+
+  return { router, registry, open, close: registry.close, closed, settle };
+};
 
 const sheetsIn = (names: ReadonlyArray<string>) =>
   names.filter((name) => name.startsWith(SHEET_ROUTE)).length;
@@ -101,7 +110,7 @@ describe("one sheet taking another's place (F5b)", () => {
   test.each(CASES)(
     "Tasks → Task ($order, the old screen hears $timing): never two sheets presented",
     async ({ timing, order }) => {
-      const { router, open, close, closed } = app(timing);
+      const { router, open, close, closed, settle } = app(timing);
 
       router.push(CONSTELLATION);
       open("tasks");
@@ -129,7 +138,7 @@ describe("one sheet taking another's place (F5b)", () => {
   );
 
   test("Tasks → Task → Review claim: each replacement waits for the one before to go", async () => {
-    const { router, open, close } = app("a frame later");
+    const { router, open, close, settle } = app("a frame later");
 
     router.push(CONSTELLATION);
     open("tasks");
@@ -146,7 +155,7 @@ describe("one sheet taking another's place (F5b)", () => {
   });
 
   test("a sheet closed again before its turn is never presented", async () => {
-    const { router, open, close } = app("a frame later");
+    const { router, open, close, settle } = app("a frame later");
 
     open("tasks");
     await settle();
@@ -156,10 +165,11 @@ describe("one sheet taking another's place (F5b)", () => {
     await settle();
 
     expect(router.names()).toEqual(["(tabs)"]);
+    expect(router.commits().flat()).not.toContain(`${SHEET_ROUTE} task`);
   });
 
   test("a sheet opened over one that stays open is presented over it", async () => {
-    const { router, open } = app("at once");
+    const { router, open, settle } = app("at once");
 
     open("review");
     await settle();

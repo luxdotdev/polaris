@@ -28,5 +28,8 @@ test("a Constellation notification opens the Lead with its Constellation view in
 });
 
 test("a session notification opens the session and leaves the Lead's tab as it was", () => {
-  expect(opened("open").tab).toBe("changes");
+  expect(opened("open")).toEqual({
+    selected: [{ hostKey: "mac", sessionId: LEAD }],
+    tab: "changes",
+  });
 });

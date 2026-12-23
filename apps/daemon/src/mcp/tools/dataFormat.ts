@@ -69,12 +69,13 @@ const scrubAssignedCredentials = (text: string) =>
     );
 
 /** Bound work before generic scanning; the rendering window is smaller than this guard. */
-export const safeDataText = (value: string, known: Known = []): string => {
+export const safeDataText = (
+  value: string,
+  known: Known = [],
+  stripVT = stripVTControlCharacters
+): string => {
   // Strip first, so control and VT sequences can't split a secret or keyword past the scrub.
-  const stripped = stripVTControlCharacters(boundedText(value, known)).replace(
-    /(?![\r\n\t])\p{Cc}/gu,
-    ""
-  );
+  const stripped = stripVT(boundedText(value, known)).replace(/(?![\r\n\t])\p{Cc}/gu, "");
 
   // The shared shapes: `DB_PASSWORD=`, `"apiKey":`, Bearer tokens, PEM keys, `ALTER USER … PASSWORD`.
   const escaped = redactText(scrubCredentials(scrubAssignedCredentials(stripped), known))

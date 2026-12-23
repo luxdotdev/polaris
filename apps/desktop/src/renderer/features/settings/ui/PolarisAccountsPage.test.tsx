@@ -135,7 +135,7 @@ test("Add account signs in to Polaris Cloud unless you give your own server", ()
   expect(fake.sent("accounts.signIn.device")).toEqual([{ server: "https://auth.acme.dev" }]);
 });
 
-test("a device code shows large with its sign-in page; a failed sign-in says why", () => {
+test("a device code shows large with its sign-in page", () => {
   mount(
     view({
       signIn: {
@@ -256,6 +256,7 @@ test("13-4: once a sign-in runs, its server can't be changed under it", () => {
 test("13-4: a code that failed can be tried again without cancelling the card", () => {
   mount(view({ signIn: device("The code expired") }));
 
+  expect(screen.getByText("The code expired")).not.toBeNull();
   expect(screen.getByRole("button", { name: "Use a code instead" }).hasAttribute("disabled")).toBe(
     false
   );

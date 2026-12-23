@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { setClientPlatform } from "../../../../../shared/platform.ts";
 import { ghost, predictionExtension, type PredictionPort } from "../index.ts";
 import {
+  age,
   cleanup,
   editor,
   editPort,
@@ -79,7 +80,8 @@ test("acceptance requests again at once from Final.cursor, with the accepted edi
   type(view, ")");
   await settle();
   port.calls[0]?.resolve(final([{ from: 13, to: 19, text: "ramTier" }], { cursor: 20 }));
-  await flush(110);
+  await flush();
+  age(view);
   tab(view);
   expect(view.state.doc.line(1).text).toBe("const tier = ramTier(x);");
   expect(port.calls).toHaveLength(2);
@@ -163,7 +165,8 @@ test("each prediction is finalized once, and an accepted one waits to see whethe
   expect(records.find((r) => "keystrokes" in r)).toEqual({ keystrokes: 1 });
   await settle();
   port.calls[1]?.resolve(final([{ from: 6, to: 6, text: "();" }]));
-  await flush(110);
+  await flush();
+  age(view);
   const before = records.length;
   tab(view);
   expect(view.state.doc.toString()).toBe("x = fo();");

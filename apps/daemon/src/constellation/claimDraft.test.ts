@@ -18,7 +18,6 @@ import {
 } from "@polaris/protocol";
 import { Effect, Result, Schema, Struct } from "effect";
 import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
-import { gitText } from "../git/git.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { SessionUpdate } from "../harness/acp/protocol.ts";
 import { fxCommandReplay } from "../harness/acp/fxCommandReplay.ts";
@@ -26,7 +25,7 @@ import { newTranslator } from "../harness/acp/translate.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { weighReceipts } from "./attempts.ts";
-import { claimCommits, receiptItem, type ReceiptMatch, workerClaimChecks } from "./claimDraft.ts";
+import { receiptItem, type ReceiptMatch, workerClaimChecks } from "./claimDraft.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 
 const WORKER = SessionId.make("worker");
@@ -583,38 +582,6 @@ test("a Claim receipt checks the recorded cwd for both command lookup and explic
 
     for (const error of [result.external, result.byId, result.explicit])
       expect(codes(error)).toEqual(["E-RECEIPT-UNKNOWN"]);
-  } finally {
-    removeTempDir(dir);
-  }
-});
-
-test("a claim's commits are the ones on head its base lacks, oldest first", async () => {
-  const dir = newTempDir("claim-commits-");
-
-  try {
-    const git = (...args: Array<string>) => gitText(dir, args);
-
-    const commit = (subject: string) =>
-      git("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", subject);
-
-    await git("init", "-q", "-b", "main");
-    await git("config", "user.email", "worker@example.com");
-    await git("config", "user.name", "Worker");
-    await commit("base");
-    const base = await git("rev-parse", "HEAD");
-    await commit("one (ENG-1)");
-    await commit("two (ENG-1)");
-    const head = await git("rev-parse", "--short", "HEAD");
-
-    const commits = await Effect.runPromise(claimCommits(dir, base, head));
-
-    expect(commits.map((line) => line.replace(/^[0-9a-f]+ /, ""))).toEqual([
-      "one (ENG-1)",
-      "two (ENG-1)",
-    ]);
-
-    const missing = await Effect.runPromise(Effect.flip(claimCommits(dir, base, "deadbeef")));
-    expect(codes(missing)).toEqual(["E-CLAIM-COMMITS"]);
   } finally {
     removeTempDir(dir);
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Layer } from "effect";
+import { Effect, Exit, Fiber, Layer } from "effect";
 import { HostPlatform } from "../../platform/index.ts";
 import type { InstalledSimulatorTools } from "./install.ts";
 import { ownBun, SimulatorTools, type SimulatorToolsInstaller } from "./index.ts";
@@ -11,20 +11,22 @@ const INSTALLED: InstalledSimulatorTools = {
   bun: ownBun(),
 };
 
+/** An installer whose installs finish when the test calls `finish`. */
 const counting = () => {
   let installs = 0;
+  const finished = Promise.withResolvers<void>();
 
   const installer: SimulatorToolsInstaller = {
     onDisk: async () => null,
     install: async () => {
       installs += 1;
-      await Bun.sleep(5);
+      await finished.promise;
 
       return INSTALLED;
     },
   };
 
-  return { installer, installs: () => installs };
+  return { installer, installs: () => installs, finish: finished.resolve };
 };
 
 const run = <A, E>(
@@ -56,7 +58,15 @@ describe("SimulatorTools", () => {
     const t = counting();
 
     const exit = await run({ os: "darwin", arch: "arm64", libc: "none" }, t.installer, (tools) =>
-      Effect.all([tools.ensure, tools.ensure, tools.ensure], { concurrency: "unbounded" })
+      Effect.gen(function* () {
+        const callers = yield* Effect.forEach([1, 2, 3], () =>
+          Effect.forkChild(tools.ensure, { startImmediately: true })
+        );
+
+        t.finish();
+
+        return yield* Effect.forEach(callers, Fiber.join);
+      })
     );
 
     expect(exit).toEqual(Exit.succeed([INSTALLED, INSTALLED, INSTALLED]));
@@ -69,7 +79,8 @@ describe("SimulatorTools", () => {
     const exit = await run({ os: "darwin", arch: "arm64", libc: "none" }, t.installer, (tools) =>
       Effect.gen(function* () {
         const first = yield* Effect.exit(tools.current);
-        yield* Effect.promise(() => Bun.sleep(20));
+        t.finish();
+        yield* tools.ensure;
 
         return { first, later: yield* tools.current };
       })

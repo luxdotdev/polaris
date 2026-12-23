@@ -240,21 +240,30 @@ export interface CacheWrites {
   readonly flush: () => Promise<void>;
 }
 
+const realTimer = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
+
+  return () => clearTimeout(timer);
+};
+
 /** At most one put per Host per delay, each with that Host's model at the time it is sent. */
 export const cacheWrites = ({
   model,
   put,
   delayMs = CACHE_WRITE_DELAY_MS,
+  setTimer = realTimer,
 }: {
   readonly model: (hostKey: string) => HostModel;
   readonly put: (host: CachedHost) => Promise<void>;
   readonly delayMs?: number;
+  /** Runs `run` after `ms` and returns its cancel; tests pass a virtual one. */
+  readonly setTimer?: (run: () => void, ms: number) => () => void;
 }): CacheWrites => {
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const timers = new Map<string, () => void>();
   const sending = new Set<Promise<void>>();
 
   const write = (hostKey: string) => {
-    clearTimeout(timers.get(hostKey));
+    timers.get(hostKey)?.();
     timers.delete(hostKey);
     const host = toCached(hostKey, model(hostKey));
 
@@ -269,7 +278,7 @@ export const cacheWrites = ({
       if (!timers.has(hostKey))
         timers.set(
           hostKey,
-          setTimeout(() => write(hostKey), delayMs)
+          setTimer(() => write(hostKey), delayMs)
         );
     },
     flush: async () => {

@@ -35,27 +35,18 @@ for (const rejects of [false, true]) {
       () => {}
     );
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const closing = connection.close();
 
     try {
-      const settled = await Promise.race([
-        closing.then(() => true),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), 300);
-        }),
-      ]);
-
-      expect(settled).toBe(true);
+      // Rejects at the connection's own close deadline if the finalizer holds it.
+      await closing;
       expect(connection.close()).toBe(closing);
       expect(cancelled).toBe(true);
       expect(stopped).toBe(1);
       expect(stdout.locked).toBe(false);
       expect(connection.stats()).toEqual({ queued: 0, queuedBytes: 0, pending: 0 });
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
       release();
-      await closing;
     }
   });
 }
@@ -88,6 +79,7 @@ test("close waits for owned stop settlement before reporting completion", async 
   let release = () => {};
 
   let settled = false;
+  const stopping = Promise.withResolvers<void>();
 
   const stopped = new Promise<void>((resolve) => {
     release = resolve;
@@ -100,7 +92,11 @@ test("close waits for owned stop settlement before reporting completion", async 
       pid: 0,
       exited: Promise.resolve(0),
       write: async () => {},
-      stop: () => stopped,
+      stop: () => {
+        stopping.resolve();
+
+        return stopped;
+      },
     },
     () => {},
     () => {}
@@ -111,7 +107,9 @@ test("close waits for owned stop settlement before reporting completion", async 
   });
 
   try {
-    await Bun.sleep(10);
+    await stopping.promise;
+    // The streams settle within a turn of the event loop; only the stop is still pending.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
     release();
     await closing;

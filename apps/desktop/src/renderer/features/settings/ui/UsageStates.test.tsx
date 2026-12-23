@@ -11,6 +11,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { resetLive } from "../../harness/live.ts";
 import { codexBarStore } from "../codexBar.ts";
 import { UsagePage } from "./UsagePage.tsx";
 
@@ -48,21 +49,17 @@ let bridge: FakeBridge;
 /** Each `usage.query`, held until the test answers it. */
 let asked: Array<{
   readonly hostKey: string;
-  readonly days: number;
   readonly answer: (r: Reply) => void;
 }>;
 
 beforeEach(() => {
-  codexBarStore.setState({}, true);
   bridge = installFakeBridge();
   asked = [];
   bridge.answer(
     "usage.query",
-    ({ hostKey, from, to }) =>
+    ({ hostKey }) =>
       new Promise<Reply>((answer) => {
-        const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
-
-        asked.push({ hostKey, days, answer });
+        asked.push({ hostKey, answer });
       })
   );
 });
@@ -70,6 +67,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  codexBarStore.setState({}, true);
+  resetLive();
 });
 
 const mount = async (hosts: ReadonlyArray<HostView>) => {
@@ -112,10 +111,8 @@ const hostRow = (label: string) => {
   return row;
 };
 
-const reply = async (hostKey: string, r: Reply, days?: number) => {
-  const i = asked.findIndex(
-    (a) => a.hostKey === hostKey && (days === undefined || a.days === days)
-  );
+const reply = async (hostKey: string, r: Reply) => {
+  const i = asked.findIndex((a) => a.hostKey === hostKey);
 
   await act(async () => asked.splice(i, 1)[0]?.answer(r));
 };

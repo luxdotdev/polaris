@@ -6,6 +6,7 @@ import { acquireServer, type OpenCodeServer } from "./Server.ts";
 import { bunFake } from "../testing/shellFake.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const decodeState = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, url: Schema.String }))
@@ -32,10 +33,10 @@ const server = Bun.serve({
 console.log("opencode server listening on http://127.0.0.1:" + server.port);
 `;
 
-const cleanup: Array<() => void> = [];
+const cleanup: Array<() => Promise<void> | void> = [];
 
-afterEach(() => {
-  for (const fn of cleanup.splice(0)) fn();
+afterEach(async () => {
+  for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
 const setup = () => {
@@ -63,7 +64,7 @@ const serverIn = async (
   env: Readonly<Record<string, string | undefined>> = process.env
 ) => {
   const scope = await Effect.runPromise(Scope.make());
-  cleanup.push(() => void Effect.runPromise(Scope.close(scope, Exit.void)));
+  cleanup.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
 
   const server = await Effect.runPromise(
     acquireServer({
@@ -71,11 +72,19 @@ const serverIn = async (
       env,
       stateDir: join(dir, "state"),
       logFile: join(dir, "logs", "opencode.log"),
-      startTimeout: "10 seconds",
+      startTimeout: "15 seconds",
     }).pipe(Scope.provide(scope))
   );
 
   return { server, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+};
+
+const waitUntil = async (ready: () => Promise<boolean> | boolean, label: string) => {
+  const arrived = stillWaiting(() => label);
+
+  while (!(await ready())) await Bun.sleep(20);
+
+  arrived();
 };
 
 const lease = async (server: OpenCodeServer) => {
@@ -118,7 +127,7 @@ describe("the OpenCode server", () => {
     const third = await lease(server);
     expect(third.handle.password).not.toBe(first.handle.password);
     await third.release();
-  });
+  }, 60_000);
 
   test("an acquire racing an exclusive close gets a new process, never a share in the retiring one", async () => {
     const { dir, bin, stateFile } = setup();
@@ -217,8 +226,7 @@ describe("the OpenCode server", () => {
     const { server } = await serverIn(dir, bin);
     const fresh = await lease(server);
 
-    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(20);
-    expect(alive(pid)).toBe(false);
+    await waitUntil(() => !alive(pid), `stale OpenCode pid ${pid} to exit`);
     expect(decodeState(readFileSync(stateFile, "utf8")).pid).not.toBe(pid);
     await fresh.release();
   });
@@ -228,10 +236,13 @@ describe("the OpenCode server", () => {
     const { server } = await serverIn(dir, bin);
     const first = await lease(server);
     const { pid } = decodeState(readFileSync(stateFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
     process.kill(pid, "SIGKILL");
 
-    for (let i = 0; i < 100 && (await Effect.runPromise(server.running)); i++) await Bun.sleep(20);
-    expect(await Effect.runPromise(server.running)).toBe(false);
+    await waitUntil(
+      async () => !(await Effect.runPromise(server.running)),
+      `server pid ${pid} death to be observed`
+    );
     const second = await lease(server);
     expect(second.handle.url).not.toBe(first.handle.url);
     expect(await Effect.runPromise(first.handle.restartServer.stop)).toBe(false);
@@ -241,7 +252,7 @@ describe("the OpenCode server", () => {
     await first.release();
     expect(await Effect.runPromise(server.running)).toBe(true);
     await second.release();
-  });
+  }, 60_000);
 
   test("fails without a binary, or when serve exits before listening", async () => {
     const { dir, bin, stateFile } = setup();

@@ -1,7 +1,7 @@
 import "../../test/dom.testing.ts";
 import { afterEach, expect, test } from "bun:test";
 import { CrashSignature } from "@polaris/feedback/crashSignature";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import type { AppEvent, PolarisApi } from "../../../shared/api.ts";
 import type { CrashPrompt } from "../../../shared/crashPrompt.ts";
@@ -9,6 +9,7 @@ import { clearFeedback, feedbackStore } from "../store.ts";
 import { connectCrashPrompts } from "./index.tsx";
 
 afterEach(() => {
+  dismissToast();
   cleanup();
   clearFeedback();
 });
@@ -44,7 +45,7 @@ const harness = () => {
   const disconnect = connectCrashPrompts(api);
   const view = render(<Toaster />);
 
-  /** The toast titled `title`; toasts from earlier tests can still be on screen. */
+  /** The toast titled `title`. */
   const toastTitled = async (title: string) => {
     const heading = await view.findByText(title);
     const toast = heading.closest<HTMLElement>('[data-slot="toast"]');

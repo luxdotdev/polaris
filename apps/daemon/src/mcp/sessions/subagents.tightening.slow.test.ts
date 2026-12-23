@@ -3,14 +3,16 @@ import {
   BackgroundTask,
   Command,
   DomainEvent,
-  type HostStreamItem,
+  HostStreamItem,
+  type Subagent,
+  type SessionId,
   SessionStreamItem,
 } from "@polaris/protocol";
-import { Effect, Fiber, Option, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, Option, Predicate, Stream } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
-import { call, dispatch, parent, setup, task, text } from "./subagents.testing.ts";
+import { call, dispatch, parent, setup, started, task, text } from "./subagents.testing.ts";
 
 const parentRow = Effect.gen(function* () {
   const engine = yield* Engine;
@@ -41,9 +43,16 @@ for (const surface of ["control", "projection", "foreground"] as const) {
           const { client, antigravity, fx } = yield* start;
           const args = { start: [task], background: surface !== "foreground", requestId: "spawn" };
           const result = yield* call(client, args).pipe(Effect.forkScoped);
-          yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+          yield* antigravity.awaitTurn(() => antigravity.sessions[0]?.turns.length === 1);
           const harness = antigravity.sessions[0]!;
           const { sessionId } = harness.options;
+
+          if (surface !== "foreground") {
+            const reply = yield* Fiber.join(result);
+            expect(reply.isError).toBe(false);
+            expect(started(reply.structuredContent).started).toEqual([{ name: "neon", sessionId }]);
+          }
+
           harness.emit(
             HarnessEvent.BackgroundTasksChanged({
               tasks: [
@@ -70,7 +79,14 @@ for (const surface of ["control", "projection", "foreground"] as const) {
               permissionMode: "supervised",
             })
           );
-          yield* waitFor((m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "interrupted");
+          yield* waitFor((m) => {
+            const record = m.sessions.get(sessionId);
+
+            return (
+              record?.turns.at(-1)?.status === "interrupted" &&
+              record.session.subagent?.stopPending === true
+            );
+          });
 
           yield* waitUntil(() => harness.modes.includes("supervised"));
           const stop = { stop: { to: "neon" } };
@@ -105,7 +121,7 @@ for (const surface of ["control", "projection", "foreground"] as const) {
                 error: null,
               })
             );
-            yield* waitUntil(() => lead.turns.length === 2);
+            yield* fx.awaitTurn(() => lead.turns.length === 2);
             expect(lead.turns[1]!.prompt).toMatch(/not confirmed.*prior work stopped/i);
             expect(lead.turns[1]!.prompt).not.toContain("neon stopped:");
           }
@@ -122,6 +138,39 @@ for (const surface of ["control", "projection", "foreground"] as const) {
   });
 }
 
+const watchStop = Effect.fnUntraced(function* <E>(
+  stream: Stream.Stream<HostStreamItem | SessionStreamItem, E>,
+  childId: SessionId
+) {
+  const ready = yield* Deferred.make<void>();
+  const stopped = yield* Deferred.make<Subagent>();
+  yield* stream.pipe(
+    Stream.runForEach((item) => {
+      if (Predicate.isTagged(item, "Synchronized")) return Deferred.succeed(ready, undefined);
+
+      if (
+        !Predicate.isTagged(item, "Event") ||
+        !DomainEvent.guards.SubagentStarted(item.envelope.event)
+      )
+        return Effect.void;
+      const { subagent } = item.envelope.event;
+      const source = subagent.source;
+
+      return subagent.sessionId === parent &&
+        source !== undefined &&
+        Predicate.isTagged(source, "Polaris") &&
+        source.sessionId === childId &&
+        source.stopPending === true
+        ? Deferred.succeed(stopped, subagent)
+        : Effect.void;
+    }),
+    Effect.forkScoped
+  );
+  yield* Deferred.await(ready);
+
+  return Deferred.await(stopped);
+});
+
 // Older nested-roster Clients know SubagentStarted/Ended but not the raw child-stop event.
 test("a tightening after Turn end reaches both live parent rosters as an unconfirmed stop", () => {
   const { composition, start } = setup({ mode: "full-access", sharedAntigravity: true });
@@ -131,7 +180,7 @@ test("a tightening after Turn end reaches both live parent rosters as an unconfi
       Effect.gen(function* () {
         const { client, antigravity } = yield* start;
         yield* call(client, { start: [task] });
-        yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.sessions[0]?.turns.length === 1);
         const harness = antigravity.sessions[0]!;
         const { sessionId } = harness.options;
         harness.emit(
@@ -147,40 +196,32 @@ test("a tightening after Turn end reaches both live parent rosters as an unconfi
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
         const capabilities = ["session.subagents", "session.polaris-subagents"] as const;
         const engine = yield* Engine;
-        const host: HostStreamItem[] = [];
-        const session: SessionStreamItem[] = [];
-        yield* engine.subscribeHost(null, { capabilities, subagents: true }).pipe(
-          Stream.runForEach((i) => Effect.sync(() => void host.push(i))),
-          Effect.forkScoped
+
+        const host = yield* watchStop(
+          engine.subscribeHost(null, { capabilities, subagents: true }),
+          sessionId
         );
-        yield* engine
-          .subscribeSession({
+
+        const session = yield* watchStop(
+          engine.subscribeSession({
             sessionId: parent,
             afterSequence: null,
             turnLimit: 1,
             capabilities,
             subagents: true,
-          })
-          .pipe(
-            Stream.runForEach((i) => Effect.sync(() => void session.push(i))),
-            Effect.forkScoped
-          );
-        yield* waitUntil(() =>
-          [host, session].every((items) => items.some(Predicate.isTagged("Synchronized")))
+          }),
+          sessionId
         );
+
         yield* dispatch(
           Command.cases.SetPermissionMode.make({ sessionId: parent, permissionMode: "supervised" })
         );
-        yield* waitUntil(() => harness.modes.includes("supervised"));
 
-        for (const items of [host, session]) {
-          const row = items.find(
-            (i) =>
-              Predicate.isTagged(i, "Event") && DomainEvent.guards.SubagentStarted(i.envelope.event)
-          );
-
+        for (const row of [yield* host, yield* session]) {
           expect(row).toMatchObject({
-            envelope: { event: { subagent: { status: "working", source: { stopPending: true } } } },
+            status: "working",
+            endedAt: null,
+            source: { sessionId, stopPending: true },
           });
         }
       })

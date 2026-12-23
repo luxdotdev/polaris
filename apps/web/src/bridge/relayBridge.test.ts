@@ -25,6 +25,7 @@ import {
   encodeRefusal,
   FakeRelayHost,
   type HostRequest,
+  waitFor,
 } from "./fakeHost.testing.ts";
 
 const decodeStagePayload = Schema.decodeUnknownSync(Schema.Struct({ blobId: BlobId }));
@@ -43,15 +44,6 @@ const decodeSubscribeHostPayload = Schema.decodeUnknownSync(
 const encodeHostItem = Schema.encodeSync(Schema.toCodecJson(HostStreamItem));
 
 const encodeSessionItem = Schema.encodeSync(Schema.toCodecJson(SessionStreamItem));
-
-const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-};
 
 const setupBridge = async (options: {
   readonly directoryId?: string;
@@ -527,7 +519,7 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
   test("each Host's Developer Mode is watched, listed and sent as an AppEvent", async () => {
     const encodeMode = Schema.encodeSync(Schema.toCodecJson(DeveloperMode));
 
-    const { descriptor, bridge } = await setupBridge({
+    const { fakeHost, descriptor, bridge } = await setupBridge({
       onRequest: async ({ id, tag, wire }) => {
         if (tag !== "developerMode.watch") return;
         await Effect.runPromise(
@@ -564,6 +556,7 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
     } finally {
       stop();
       await bridge.close();
+      await fakeHost.close();
     }
   });
 
@@ -611,7 +604,14 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
   });
 
   test("local-only RPCs and their IPC aliases stay off the wire even on a capable Host", async () => {
-    const { fakeHost, descriptor, bridge } = await setupBridge({});
+    const { fakeHost, descriptor, bridge } = await setupBridge({
+      onRequest: async ({ id, tag, wire }) => {
+        if (tag === "dispatch")
+          await Effect.runPromise(wire.sendJson(encodeOk(id, { sequence: 42 })));
+      },
+    });
+
+    const sent = () => fakeHost.recordedRequests.map(({ tag }) => tag);
 
     try {
       await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
@@ -657,10 +657,21 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
 
       await waitFor(() => ended.length === 3);
       expect(ended).toEqual(["Unsupported", "Unsupported", "Unsupported"]);
-      expect(fakeHost.recordedRequests.map((request) => request.tag)).toEqual([
-        "hello",
-        "developerMode.watch",
-      ]);
+      // The bridge watches Developer Mode from its own fiber, some time after it connects.
+      await waitFor(() => sent().includes("developerMode.watch"));
+
+      // The Host reads in order: anything the calls above had sent arrives before this answer.
+      const ack = await bridge.request("dispatch", {
+        hostKey,
+        commandId: CommandId.make("cmd-fence"),
+        command: Command.cases.ArchiveSession.make({
+          sessionId: SessionId.make("s"),
+          deleteMergedBranch: false,
+        }),
+      });
+
+      expect(ack.ok).toBe(true);
+      expect(sent()).toEqual(["hello", "developerMode.watch", "dispatch"]);
     } finally {
       await bridge.close();
       await fakeHost.close();

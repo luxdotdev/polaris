@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ApprovalDecision,
   ApprovalRequest,
+  Command,
   DomainEvent,
   RequestId,
   SessionId,
   type SessionState,
   type TurnStatus,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
 import {
   type ComposerMode,
   composerMode,
@@ -40,19 +41,6 @@ describe("composer mode", () => {
     expect(composerMode({ state, lastTurn, pendingApprovals: [], canSteer }).kind).toBe(kind);
   });
 
-  test("an open question is answered from the composer", () => {
-    const mode = composerMode({
-      state: "needs-you",
-      lastTurn: "working",
-      pendingApprovals: [question],
-      canSteer: true,
-    });
-
-    const command = submitCommand(mode, sessionId, " main ");
-
-    expect(command?._tag).toBe("RespondToApproval");
-  });
-
   test("a text answer waits for staged files to be removed", () => {
     const input = {
       mode: { kind: "answer" as const, request: question },
@@ -75,16 +63,24 @@ describe("composer mode", () => {
   test("a Polaris Subagent's question shown in its parent's thread is answered to the Subagent", () => {
     const child = SessionId.make("s-child");
 
+    const asked = request({ kind: "question", title: "Which base?", sessionId: child });
+
     const mode = composerMode({
       state: "needs-you",
       lastTurn: "working",
-      pendingApprovals: [request({ kind: "question", title: "Which base?", sessionId: child })],
+      pendingApprovals: [asked],
       canSteer: true,
     });
 
-    const command = submitCommand(mode, sessionId, "main");
+    const command = submitCommand(mode, sessionId, " main ");
 
-    expect(Predicate.isTagged(command, "RespondToApproval") && command.sessionId).toBe(child);
+    expect(command).toEqual(
+      Command.cases.RespondToApproval.make({
+        sessionId: child,
+        requestId: asked.id,
+        decision: ApprovalDecision.cases.Answer.make({ text: "main" }),
+      })
+    );
   });
 
   test("typed text never answers an open secret: the composer waits for its card", () => {

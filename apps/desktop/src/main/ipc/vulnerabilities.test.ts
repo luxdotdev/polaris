@@ -77,7 +77,7 @@ const hostWith = (capabilities: ReadonlyArray<Capability>) => {
     client: {
       "vulnerabilities.dismiss": answer("dismiss"),
       "vulnerabilities.reopen": answer("reopen"),
-      "vulnerabilities.watch": answer("watch"),
+      "vulnerabilities.watch": () => Stream.fromEffect(answer("watch")()),
     } as unknown as LiveSession["client"],
   };
 
@@ -161,4 +161,7 @@ test("a watch with a selector needs books, on the same gate", async () => {
 
   expect(await watch(VulnerabilityCheckout.cases.All.make({}))).toBe("Unsupported");
   expect(host.sent).toEqual([]);
+
+  expect(await watch()).toBe("ok");
+  expect(host.sent).toEqual(["watch"]);
 });

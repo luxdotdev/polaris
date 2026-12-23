@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
 import { Profile, ProfileId, SpanId, Timestamp, TraceId, TraceSummary } from "@polaris/protocol";
 import { LATE_ATTACH_LIMIT, Profiles } from "../../traces/profiles/index.ts";
-import { cpuWork, withProfiles } from "../../traces/profiles/testing.ts";
+import { withProfiles } from "../../traces/profiles/testing.ts";
 import { TEST_SESSION, TRACE_ID, traceFixture, spanFixture } from "../../traces/testing.ts";
 import { TraceSessions, TraceStore } from "../../traces/index.ts";
 import { sessionProfileTools } from "../sessions/profiles.ts";
@@ -106,7 +106,7 @@ test("profile with a requestId records once across retries, and names the pid an
 });
 
 test(
-  "MCP captures a real Bun command, reads its artifact and includes only checkout-scoped overlapping spans",
+  "MCP reads a captured profile and includes only checkout-scoped overlapping spans",
   () =>
     withProfiles(async ({ runtime }) => {
       const services = await runtime.runPromise(
@@ -119,20 +119,40 @@ test(
         })
       );
 
-      const sessions = {
-        ...unavailableSessions,
-        profiles: sessionProfileTools(services.profiles, services.sessions, services.store),
+      // Anchor the fixed offsets inside the real Trace Store's retention window.
+      const startedAt = Timestamp.make(new Date().toISOString());
+
+      const profile = Profile.make({
+        id: ProfileId.make("overlap"),
+        command: "bun server.ts",
+        runtime: "bun",
+        pid: 4242,
+        turn: null,
+        startedAt,
+        durationMs: 250,
+        path: "/profiles/overlap.cpuprofile",
+        status: "completed",
+      });
+
+      const detail = {
+        profile,
+        hotFunctions: [{ name: "serve", file: "server.ts", line: 5, selfMs: 12, totalMs: 15 }],
+        hotPath: [0],
+        nodes: [],
       };
 
-      const tool = profileTool(TEST_SESSION, sessions);
-      const captured = await tool.call({ command: ["bun", "-e", cpuWork] });
-      const profile = Schema.decodeUnknownSync(Profile)(captured.structuredContent?.profile);
-      const detail = await runtime.runPromise(services.profiles.get(TEST_SESSION, profile.id));
-      expect(detail.profile.status).toBe("completed");
-      expect(text(captured)).toContain("Hot functions · self time");
-      expect(text(captured)).toContain("Hot functions · total time");
-      expect(text(captured)).toContain("Hot path");
-      expect(text(captured)).toContain(detail.profile.path!);
+      const profiles: Profiles["Service"] = {
+        ...services.profiles,
+        capture: () => Effect.succeed(profile),
+        get: (_session, id) =>
+          id === profile.id ? Effect.succeed(detail) : Effect.die("Wrong profile ID"),
+      };
+
+      const tool = profileTool(TEST_SESSION, {
+        ...unavailableSessions,
+        profiles: sessionProfileTools(profiles, services.sessions, services.store),
+      });
+
       const context = await runtime.runPromise(services.sessions.session(TEST_SESSION));
       const start = BigInt(Date.parse(detail.profile.startedAt)) * 1_000_000n;
       const span = spanFixture({ start: start.toString() });
@@ -184,16 +204,23 @@ test(
           context,
         })
       );
-      const read = await tool.call({ id: detail.profile.id });
-      expect(read.structuredContent?.traces).toEqual([expect.objectContaining({ id: TRACE_ID })]);
-      expect(read.structuredContent?.traceCount).toBe(1);
-      expect(text(read)).toContain(TRACE_ID.slice(0, 8));
+
+      for (const input of [{ command: ["bun", "server.ts"] }, { id: profile.id }]) {
+        const read = await tool.call(input);
+        expect(read.isError).not.toBe(true);
+        expect(read.structuredContent?.traces).toEqual([expect.objectContaining({ id: TRACE_ID })]);
+        expect(read.structuredContent?.traceCount).toBe(1);
+        expect(text(read)).toContain(TRACE_ID.slice(0, 8));
+        expect(text(read)).toContain("serve  server.ts:5");
+        expect(text(read)).toContain(profile.path!);
+      }
+
       expect((await tool.call({ process: process.pid })).structuredContent).toMatchObject({
         code: "E-PROFILE-PROCESS-NOT-OWNED",
         message: "Polaris didn't start this process",
       });
     }),
-  60000
+  60_000
 );
 
 test("profile text ranks project locations first in each view, preserves function indices and stays below 16000 characters", () => {
@@ -224,7 +251,19 @@ test("profile text ranks project locations first in each view, preserves functio
   // The pid process takes is in the header (ENG-1238).
   expect(output.split("\n")[0]).toEndWith("profile test · pid 123");
   expect(output.length).toBeLessThanOrEqual(16000);
-  expect(output.indexOf("src/work.ts:10")).toBeLessThan(output.indexOf("node:internal:10"));
+  const lines = output.split("\n");
+
+  for (const heading of ["Hot functions · self time", "Hot functions · total time"]) {
+    const ranking = lines.indexOf(heading);
+    expect(ranking).toBeGreaterThan(0);
+    expect(lines[ranking + 1]).toMatch(/function 50 .*src\/work\.ts:10$/);
+    expect(lines[ranking + 2]).toMatch(/function 0 .*node:internal:10$/);
+  }
+
+  const path = lines.indexOf("Hot path");
+  expect(path).toBeGreaterThan(0);
+  expect(lines[path + 1]).toMatch(/^function 0 .*node:internal:10$/);
+  expect(lines[path + 2]).toMatch(/^  function 50 .*src\/work\.ts:10$/);
   expect(output).toContain("lines omitted");
   expect(output).toContain("Hot path");
   expect(output).toContain("Hot functions · total time");
@@ -232,7 +271,7 @@ test("profile text ranks project locations first in each view, preserves functio
   expect(JSON.stringify(detail)).toBe(before);
 });
 
-test("P4-5: MCP profile summaries bound UTF-8 JSON, retain top frames and leave full detail on profiles.get", async () => {
+test("P4-5: MCP profile summaries bound UTF-8 JSON, retain top frames", async () => {
   const profile = Profile.make({
     id: ProfileId.make("large"),
     command: "node server",

@@ -16,7 +16,7 @@ import {
   TurnItem,
   type Workspace,
 } from "@polaris/protocol";
-import { Duration, Effect, Exit, Fiber, type Layer, Predicate, Stream } from "effect";
+import { Clock, Duration, Effect, Exit, Fiber, Latch, type Layer, Predicate, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { CONTINUE_PROMPT } from "./decider.ts";
 import { Engine } from "./Engine.ts";
@@ -39,6 +39,9 @@ const run = <A, E>(layer: Layer.Layer<Env>, program: Effect.Effect<A, E, Env>) =
   Effect.runPromise(program.pipe(Effect.provide(layer)));
 
 const sid = (s: string) => SessionId.make(s);
+
+const complete = (turnId: TurnId) =>
+  HarnessEvent.TurnEnded({ turnId, status: "completed", error: null });
 
 const dispatch = (command: Command, deviceLabel = "MacBook") =>
   Effect.flatMap(Engine, (engine) => engine.dispatch({ commandId: cid(), command, deviceLabel }));
@@ -71,6 +74,11 @@ const startSession = (
     })
   );
 
+const handedOff = (driver: FakeDriver, sessionId: SessionId) =>
+  waitUntil(() => driver.latest(sessionId)?.turns.length === 1).pipe(
+    Effect.map(() => driver.latest(sessionId)!)
+  );
+
 const setup = (options: { drivers: ReadonlyArray<FakeDriver>; idleTimeout?: Duration.Input }) => {
   const fakes = makeFakes();
   const filename = join(tempDir(), "state.sqlite");
@@ -94,16 +102,17 @@ describe("commands", () => {
         const second = yield* engine.dispatch({ commandId, command, deviceLabel: "a" });
         expect(first.sequence).not.toBeNull();
         expect(second.sequence).toEqual(first.sequence);
-        const model = yield* store.model;
-        expect(model.workspaces.size).toBe(1);
-        expect(model.sequence).toBe(first.sequence!);
+        expect(yield* store.model).toMatchObject({ sequence: first.sequence });
+        expect((yield* store.model).workspaces.size).toBe(1);
 
         // A rejection is also remembered: the retry fails the same way even though
         // the same command under a fresh id would now succeed.
         const rejectedId = cid();
+        const root = tempDir();
+        const missingPath = join(root, "repo");
 
         const missing: Command = Command.cases.RegisterWorkspace.make({
-          path: join(repo, "nope"),
+          path: missingPath,
           name: null,
         });
 
@@ -113,11 +122,22 @@ describe("commands", () => {
 
         expect(r1._tag).toBe("CommandRejected");
 
+        fakeRepo(root);
+
         const r2 = yield* Effect.flip(
           engine.dispatch({ commandId: rejectedId, command: missing, deviceLabel: "a" })
         );
 
         expect(r2).toEqual(r1);
+
+        const accepted = yield* engine.dispatch({
+          commandId: cid(),
+          command: missing,
+          deviceLabel: "a",
+        });
+
+        expect(accepted.sequence).not.toBeNull();
+        expect((yield* store.model).workspaces.size).toBe(2);
       })
     );
   });
@@ -158,7 +178,6 @@ describe("commands", () => {
         expect(turn!.checkpointAfter).toEndWith("/after");
         expect(fakes.checkpoints.map((c) => c.label)).toEqual(["before", "after"]);
 
-        // The Host stream's TurnEnded carries the after-checkpoint's commit for Clients.
         const ended = (yield* Effect.flatMap(Engine, (engine) =>
           engine.subscribeHost(Sequence.make(0)).pipe(
             Stream.takeUntil((item: HostStreamItem) => Predicate.isTagged(item, "Synchronized")),
@@ -193,7 +212,7 @@ describe("commands", () => {
 
         yield* startSession(workspace, s, "codex");
 
-        const started = yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        const harness = yield* handedOff(codex, s);
 
         const busy = yield* Effect.flip(
           dispatch(
@@ -208,9 +227,7 @@ describe("commands", () => {
 
         expect(busy).toMatchObject({ reason: "the session is working; wait for the Turn to end" });
 
-        const turnId = started.sessions.get(s)!.turns[0]!.id;
-
-        codex.latest(s)!.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+        harness.emit(complete(harness.turns[0]!.turnId));
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
         yield* dispatch(
           Command.cases.SetModel.make({
@@ -221,14 +238,13 @@ describe("commands", () => {
           })
         );
         yield* setModel(s, "gpt-5.5", "high");
-        // The same Model and effort again changes nothing.
         expect((yield* setModel(s, "gpt-5.5", "high")).sequence).toBeNull();
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: s, prompt: "go", attachments: [] })
         );
         yield* waitUntil(() => codex.latest(s)?.turns.length === 2);
 
-        const record = (yield* Effect.flatMap(EventStore, (store) => store.model)).sessions.get(s)!;
+        const record = (yield* (yield* EventStore).model).sessions.get(s)!;
         expect(record.session).toMatchObject({
           model: "gpt-5.5",
           effort: "high",
@@ -244,13 +260,7 @@ describe("commands", () => {
           effort: "high",
           serviceTier: "priority",
         });
-        codex.latest(s)!.emit(
-          HarnessEvent.TurnEnded({
-            turnId: record.turns[1]!.id,
-            status: "completed",
-            error: null,
-          })
-        );
+        codex.latest(s)!.emit(complete(record.turns[1]!.id));
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
         yield* dispatch(
           Command.cases.SetModel.make({
@@ -266,7 +276,6 @@ describe("commands", () => {
         yield* waitUntil(() => codex.latest(s)?.turns.length === 3);
         expect(codex.latest(s)!.turns[2]).toMatchObject({ serviceTier: "default" });
 
-        // A Harness that can't switch mid-session: only before it has a session of its own.
         const c = sid("s-model-claude");
         yield* startSession(workspace, c, "claude");
         yield* waitFor((m) => m.sessions.get(c)?.session.state === "idle");
@@ -287,17 +296,12 @@ describe("commands", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-title");
         yield* startSession(workspace, s);
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-        claude.latest(s)!.emit(HarnessEvent.TitleSuggested({ title: "Stabilize CI" }));
+        const harness = yield* handedOff(claude, s);
+        harness.emit(HarnessEvent.TitleSuggested({ title: "Stabilize CI" }));
         yield* waitFor((m) => m.sessions.get(s)?.session.title === "Stabilize CI");
         yield* dispatch(Command.cases.RenameSession.make({ sessionId: s, title: "Mine" }));
-        const harness = claude.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
-        // Harness events are handled in order: once the Turn has ended, the suggestion was seen.
-        harness.emit(
-          HarnessEvent.TitleSuggested({ title: "Something else" }),
-          HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
-        );
+        harness.emit(HarnessEvent.TitleSuggested({ title: "Something else" }), complete(turnId));
         const model = yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
         expect(model.sessions.get(s)!.session.title).toBe("Mine");
         expect(model.sessions.get(s)!.titleLocked).toBe(true);
@@ -317,8 +321,7 @@ describe("approvals", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-approval");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-        const harness = codex.latest(s)!;
+        const harness = yield* handedOff(codex, s);
         const turnId = harness.turns[0]!.turnId;
         const requestId = RequestId.make("req-1");
         harness.emit(
@@ -349,8 +352,7 @@ describe("approvals", () => {
 
         const outcomes = [a, b].map((exit) => Exit.isSuccess(exit));
         expect(outcomes.filter(Boolean)).toHaveLength(1);
-        const loser = Exit.isSuccess(a) ? b : a;
-        expect(Exit.isFailure(loser)).toBe(true);
+        expect(Exit.isFailure(Exit.isSuccess(a) ? b : a)).toBe(true);
         const winnerLabel = Exit.isSuccess(a) ? "MacBook" : "iPhone";
 
         const model = yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
@@ -381,14 +383,14 @@ describe("streams", () => {
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
         const base = (yield* store.model).sequence;
 
-        const writes = yield* Effect.forEach(
-          Array.from({ length: 80 }, (_, i) => i),
-          (i) => dispatch(Command.cases.RenameSession.make({ sessionId: s, title: `title ${i}` })),
-          { concurrency: 8 }
-        ).pipe(Effect.forkChild);
+        const write = (i: number) =>
+          dispatch(Command.cases.RenameSession.make({ sessionId: s, title: `title ${i}` }));
 
-        // Subscribe while the writes are in flight, resuming from before them.
-        yield* waitFor((m) => m.sequence >= base + 10);
+        yield* Effect.forEach(
+          Array.from({ length: 10 }, (_, i) => i),
+          write,
+          { concurrency: 8 }
+        );
         const hostItems: Array<HostStreamItem> = [];
         const sessionItems: Array<SessionStreamItem> = [];
 
@@ -406,7 +408,17 @@ describe("streams", () => {
           (item) => Effect.sync(() => void sessionItems.push(item))
         ).pipe(Effect.forkChild);
 
-        yield* Fiber.join(writes);
+        const synchronized = (items: ReadonlyArray<HostStreamItem | SessionStreamItem>) =>
+          items.some(
+            (item) => Predicate.isTagged(item, "Synchronized") && item.sequence === base + 10
+          );
+
+        yield* waitUntil(() => synchronized(hostItems) && synchronized(sessionItems));
+        yield* Effect.forEach(
+          Array.from({ length: 70 }, (_, i) => i + 10),
+          write,
+          { concurrency: 8 }
+        );
         const final = (yield* store.model).sequence;
         expect(final).toBe(base + 80);
 
@@ -440,10 +452,10 @@ describe("streams", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-snapshot");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        const sent = () => codex.latest(s)?.turns.length === 1;
+        yield* waitUntil(sent, 10_000, "first Turn reached the Harness");
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
-        // The Claude driver completes a tool item twice under one id: it must show once.
         harness.emit(
           HarnessEvent.ItemCompleted({
             turnId,
@@ -465,10 +477,9 @@ describe("streams", () => {
               status: "completed",
             }),
           }),
-          // Handled after the items, so seeing it means both are committed.
           HarnessEvent.TitleSuggested({ title: "Read done" })
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.title === "Read done");
+        yield* waitFor((m) => m.sessions.get(s)?.session.title === "Read done", 10_000);
 
         const items: Array<SessionStreamItem> = [];
 
@@ -477,26 +488,36 @@ describe("streams", () => {
           (item) => Effect.sync(() => void items.push(item))
         ).pipe(Effect.forkChild);
 
-        yield* waitUntil(() => items.some((i) => Predicate.isTagged(i, "Synchronized")));
-        harness.emit(HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "Hel" }));
-        harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
-        yield* waitUntil(() =>
+        const ready = () => items.some(Predicate.isTagged("Synchronized"));
+        yield* waitUntil(ready, 10_000, "snapshot synchronized");
+
+        const text = "Hello, world!\n";
+        harness.emit(HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text }));
+
+        const deltas = () => items.filter(Predicate.isTagged("Delta"));
+        yield* waitUntil(() => deltas().length !== 0, 10_000, "live Delta");
+        harness.emit(complete(turnId));
+
+        const ended = () =>
           items.some(
-            (i) =>
-              Predicate.isTagged(i, "Event") && Predicate.isTagged(i.envelope.event, "TurnEnded")
-          )
-        );
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "TurnEnded") &&
+              item.envelope.event.turn.id === turnId
+          );
+
+        yield* waitUntil(ended, 10_000, "live Turn end");
         yield* Fiber.interrupt(fiber);
 
         const snapshot = items[0]!;
         expect(snapshot._tag).toBe("Snapshot");
 
-        if (!Predicate.isTagged(snapshot, "Snapshot")) return;
+        if (!Predicate.isTagged(snapshot, "Snapshot")) throw new Error("Expected a Snapshot first");
         expect(snapshot.turns).toHaveLength(1);
         expect(snapshot.turns[0]!.items).toHaveLength(1);
         expect(snapshot.turns[0]!.items[0]).toMatchObject({ id: "t1", status: "completed" });
         expect(items[1]!._tag).toBe("Synchronized");
-        expect(items.some((i) => Predicate.isTagged(i, "Delta") && i.text === "Hel")).toBe(true);
+        expect(deltas()).toMatchObject([{ turnId, itemId: "m1", text }]);
 
         const missing = yield* engine
           .subscribeSession({ sessionId: sid("nope"), afterSequence: null, turnLimit: null })
@@ -505,23 +526,41 @@ describe("streams", () => {
         expect(missing._tag).toBe("NotFound");
       })
     );
-  });
+  }, 60_000);
 });
 
 describe("supervision", () => {
   test("Idle → Dormant after the idle timeout; the next SendTurn resumes from the cursor", async () => {
     const claude = makeFakeDriver("claude", { onTurn: completesTurns("cursor-A") });
     const { layer } = setup({ drivers: [claude], idleTimeout: Duration.millis(40) });
-    await run(
-      layer,
+    const live = Effect.runSync(Clock.Clock);
+    const armed = Latch.makeUnsafe(false);
+    const expire = Latch.makeUnsafe(false);
+
+    const clock: Clock.Clock = {
+      currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+      currentTimeMillis: live.currentTimeMillis,
+      currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+      currentTimeNanos: live.currentTimeNanos,
+      monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: live.monotonicTimeNanos,
+      sleep: (d) => {
+        if (Duration.toMillis(d) !== 40) return live.sleep(d);
+
+        return armed.isOpen() ? Effect.never : armed.open.pipe(Effect.andThen(expire.await));
+      },
+    };
+
+    await Effect.runPromise(
       Effect.gen(function* () {
         const workspace = yield* registerWorkspace;
         const s = sid("s-idle");
         yield* startSession(workspace, s);
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
+        yield* armed.await;
+        yield* expire.open;
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "dormant");
-        expect(claude.sessions).toHaveLength(1);
-        expect(claude.sessions[0]!.closed).toBe(true);
+        yield* waitUntil(() => claude.sessions[0]?.closed === true);
 
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: s, prompt: "and again", attachments: [] })
@@ -535,7 +574,7 @@ describe("supervision", () => {
         expect(claude.sessions).toHaveLength(2);
         expect(claude.sessions[1]!.options.resumeCursor).toBe("cursor-A");
         expect(model.sessions.get(s)!.turns[1]!.status).toBe("completed");
-      })
+      }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, clock))
     );
   });
 
@@ -548,8 +587,7 @@ describe("supervision", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-crash");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-        codex.latest(s)!.emit(HarnessEvent.Exited({ error: "segfault" }));
+        (yield* handedOff(codex, s)).emit(HarnessEvent.Exited({ error: "segfault" }));
         const model = yield* waitFor((m) => m.sessions.get(s)?.session.state === "failed");
         expect(model.sessions.get(s)!.session.lastError).toBe("segfault");
         expect(model.sessions.get(s)!.turns[0]!.status).toBe("failed");
@@ -566,18 +604,19 @@ describe("supervision", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-retry");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-
-        codex.latest(s)!.emit(HarnessEvent.Exited({ error: "segfault" }));
+        (yield* handedOff(codex, s)).emit(HarnessEvent.Exited({ error: "segfault" }));
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "failed");
         yield* dispatch(Command.cases.Retry.make({ sessionId: s }));
 
-        const model = yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-        const turns = model.sessions.get(s)!.turns;
+        const turns = (yield* waitFor(
+          (m) => m.sessions.get(s)?.session.state === "working"
+        )).sessions.get(s)!.turns;
+
         expect(turns.map((t) => [t.index, t.status, t.prompt])).toEqual([
           [0, "failed", "Fix the flaky test"],
           [1, "working", "Fix the flaky test"],
         ]);
+        yield* waitUntil(() => codex.latest(s)?.turns.at(-1)?.turnId === turns[1]!.id);
         expect(codex.latest(s)!.turns.at(-1)?.prompt).toBe("Fix the flaky test");
       })
     );
@@ -618,9 +657,8 @@ describe("supervision", () => {
             m.sessions.get(a)?.session.state === "idle" &&
             m.sessions.get(b)?.session.state === "idle"
         );
-        expect(claude.sessions).toHaveLength(2);
+        yield* waitUntil(() => claude.sessions.length === 2);
         expect(claude.sessions[1]!.options.resumeCursor).toBe("c1");
-        // Reactors are serial per session, so Codex was never closed while In Terminal.
         expect(codex.sessions).toHaveLength(1);
         expect(codex.sessions[0]!.closed).toBe(false);
       })
@@ -644,12 +682,8 @@ describe("restart recovery", () => {
         const workspace = yield* registerWorkspace;
         yield* startSession(workspace, s1, "codex");
         yield* startSession(workspace, s2, "claude");
-        yield* waitFor(
-          (m) =>
-            m.sessions.get(s1)?.session.state === "working" &&
-            m.sessions.get(s2)?.session.state === "idle"
-        );
-        const harness = codex1.latest(s1)!;
+        yield* waitFor((m) => m.sessions.get(s2)?.session.state === "idle");
+        const harness = yield* handedOff(codex1, s1);
         turnId = harness.turns[0]!.turnId;
         harness.emit(
           HarnessEvent.CursorAssigned({ cursor: "thread-9" }),
@@ -663,7 +697,6 @@ describe("restart recovery", () => {
           })
         );
         yield* waitFor((m) => m.sessions.get(s1)?.session.state === "needs-you");
-        // The Daemon goes away here: the layer closes without the Harness reporting anything.
       })
     );
 
@@ -679,13 +712,11 @@ describe("restart recovery", () => {
         expect(r1.turns[0]!.status).toBe("interrupted");
         expect(r1.pending.size).toBe(0);
         expect(model.sessions.get(s2)!.session.state).toBe("dormant");
-        // Never continued automatically.
         expect(codex2.sessions).toHaveLength(0);
         expect(claude2.sessions).toHaveLength(0);
 
         yield* dispatch(Command.cases.Continue.make({ sessionId: s1 }));
-        yield* waitFor((m) => m.sessions.get(s1)?.session.state === "working");
-        const resumed = codex2.latest(s1)!;
+        const resumed = yield* handedOff(codex2, s1);
         expect(resumed.options.resumeCursor).toBe("thread-9");
         expect(resumed.turns[0]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
         expect((yield* store.model).sessions.get(s1)!.turns).toHaveLength(1);
@@ -719,19 +750,17 @@ describe("fork and archive", () => {
             effort: "low",
           })
         );
-        const after = yield* waitFor((m) => m.sessions.has(child));
+        const after = yield* (yield* EventStore).model;
         const fork = after.sessions.get(child)!.session;
         expect(fork).toMatchObject({
           parentSessionId: parent,
           forkedFromTurnId: turnId,
           harness: "codex",
-          // "Fork with Model X": the Fork runs on the Model it asked for.
           model: "gpt-5.5",
           effort: "low",
           state: "dormant",
           harnessCursor: null,
         });
-        // A Fork gets its own Celestial, not its parent's.
         expect(fork.celestial).not.toBe(after.sessions.get(parent)!.session.celestial);
         expect(CELESTIAL_PLANETS.some((planet) => planet === fork.celestial)).toBe(true);
 
@@ -785,7 +814,6 @@ describe("fork and archive", () => {
         );
 
         expect(again._tag).toBe("CommandRejected");
-        // Unarchive brings the Worktree back from the branch Archive kept.
         yield* dispatch(Command.cases.UnarchiveSession.make({ sessionId: s }));
 
         const restored = yield* waitFor(

@@ -5,7 +5,7 @@
  * answers through the relay; nothing the relay logs holds the content or the token.
  */
 import { ownError } from "../transport/userAccess.testing.ts";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { createServer, type IncomingHttpHeaders, type ServerHttp2Stream } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import {
 } from "@polaris/protocol";
 import { decodePushMessage, fromBase64Url, toBase64Url } from "@polaris/protocol/relay";
 import { signPushTicket } from "@polaris/protocol/relay/party";
-import { Effect, Layer, Option, PubSub, Schema, Scope, Stream } from "effect";
+import { Deferred, Effect, Layer, Option, PubSub, Schema, Scope, Stream } from "effect";
 import { actorOf } from "../extensions/connection.ts";
 import {
   DeviceSocket,
@@ -51,6 +51,7 @@ import {
 import { openPush, pushSuite } from "./seal.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const decodeApnsBody = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ aps: Schema.Unknown, p: Schema.String }))
@@ -85,7 +86,7 @@ apns.on("stream", (stream: ServerHttp2Stream, headers: IncomingHttpHeaders) => {
 
 let relay: Awaited<ReturnType<typeof startRelay>>;
 
-let pushService: { readonly stop: () => void; readonly log: () => string };
+let pushService: { readonly stop: () => Promise<void>; readonly log: () => string };
 
 const startPushService = async (apnsOrigin: string) => {
   const child = Bun.spawn(["bun", "scripts/pushDev.ts"], {
@@ -121,8 +122,29 @@ const startPushService = async (apnsOrigin: string) => {
 
   const port = Number(/"port":(\d+)/.exec(text)?.[1]);
 
-  return { port, stop: () => child.kill("SIGTERM"), log: () => text };
+  const stop = async () => {
+    child.kill("SIGTERM");
+
+    const exited = await Promise.race([
+      child.exited.then(() => true),
+      Bun.sleep(5_000).then(() => false),
+    ]);
+
+    if (!exited) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
+
+    await reader.cancel().catch(() => {});
+  };
+
+  return { port, stop, log: () => text };
 };
+
+afterEach(() => {
+  apnsStatus = 200;
+  apnsHits.length = 0;
+});
 
 beforeAll(async () => {
   const origin = await new Promise<string>((resolve) =>
@@ -142,19 +164,25 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await relay.stop();
-  pushService.stop();
-  apns.close();
+  await pushService.stop();
+  await new Promise<void>((resolve) => apns.close(() => resolve()));
 });
 
-const waitFor = async <A>(probe: () => A | undefined, what: string, ms = 10_000): Promise<A> => {
-  const deadline = Date.now() + ms;
+const waitFor = async <A>(
+  probe: () => A | undefined | Promise<A | undefined>,
+  what: string
+): Promise<A> => {
+  const arrived = stillWaiting(() => what);
 
   for (;;) {
-    const found = probe();
+    const found = await probe();
 
-    if (found !== undefined) return found;
+    if (found !== undefined) {
+      arrived();
 
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      return found;
+    }
+
     await Bun.sleep(25);
   }
 };
@@ -173,6 +201,35 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
   const feed = (item: HostStreamItem) => Effect.runSync(PubSub.publish(events, item));
   // The notifier's subscriptions to the Host stream, opened and closed.
   const follows = { opened: 0, closed: 0 };
+  let seen = 0;
+
+  const itemWaiters: Array<{ readonly target: number; readonly done: Deferred.Deferred<void> }> =
+    [];
+
+  const notifySeen = () => {
+    seen += 1;
+
+    for (let i = itemWaiters.length - 1; i >= 0; i--) {
+      if (seen >= itemWaiters[i]!.target) {
+        Deferred.doneUnsafe(itemWaiters[i]!.done, Effect.void);
+        itemWaiters.splice(i, 1);
+      }
+    }
+  };
+
+  const drainStream = () =>
+    Effect.gen(function* () {
+      const done = yield* Deferred.make<void>();
+      itemWaiters.push({ target: seen + 2, done });
+
+      const noop = event(
+        DomainEvent.cases.SessionPinned.make({ sessionId: SESSION_ID, pinnedAt: null })
+      );
+
+      feed(noop);
+      feed(noop);
+      yield* Deferred.await(done);
+    });
 
   const following = Effect.gen(function* () {
     const subscription = yield* PubSub.subscribe(events);
@@ -182,7 +239,7 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
     return Stream.concat(
       Stream.make(snapshot(), synchronized()),
       Stream.fromSubscription(subscription)
-    );
+    ).pipe(Stream.tap(() => Effect.sync(notifySeen)));
   });
 
   const followed = (opened: number, closed: number) =>
@@ -236,12 +293,14 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
 
         yield* desktop.hello({ ...hello, ...TEST_USER_KEY });
         yield* desktop["relayRoute.enable"]({ url: relay.url });
-        let status: RelayRouteStatus = yield* desktop["relayRoute.status"]();
 
-        for (let i = 0; i < 400 && !status.connected; i++) {
-          yield* Effect.sleep("25 millis");
-          status = yield* desktop["relayRoute.status"]();
-        }
+        const status: RelayRouteStatus = yield* Effect.promise(() =>
+          waitFor(async () => {
+            const current = await Effect.runPromise(desktop["relayRoute.status"]());
+
+            return current.connected ? current : undefined;
+          }, "the relay route to connect")
+        );
 
         const phone: TestDevice = yield* Effect.promise(makeDevice);
         const offer = yield* desktop["devices.link"]();
@@ -379,6 +438,7 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
             })
           )
         );
+        yield* drainStream();
         yield* desktop["presence.report"]({ presence: "away" });
 
         const releasedHit = yield* Effect.promise(() =>

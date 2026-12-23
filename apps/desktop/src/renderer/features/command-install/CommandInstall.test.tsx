@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetCommandInstall();
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -39,6 +40,7 @@ const mount = (refuseChange = false) => {
 
   const installer = createCommandInstaller({
     userHome: home,
+    systemBin: join(home, "usr/local/bin"),
     platform: "darwin",
     path: () => "/usr/bin",
     dismissed: () => dismissed,

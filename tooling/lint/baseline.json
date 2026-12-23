@@ -25,6 +25,9 @@
     "apps/daemon/src/cli/mcpGateway/tools.ts": {
       "polaris/named-async-callback": 2
     },
+    "apps/daemon/src/commitMessage/suggest.slow.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
     "apps/daemon/src/computerUse/probe.ts": {
       "polaris/named-async-callback": 9
     },
@@ -44,7 +47,7 @@
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/constellation/loop/process.ts": {
-      "polaris/named-async-callback": 6
+      "polaris/named-async-callback": 5
     },
     "apps/daemon/src/constellation/regenerate.ts": {
       "polaris/child-env": 1
@@ -66,6 +69,9 @@
     },
     "apps/daemon/src/data/discoveryCache.ts": {
       "polaris/named-async-callback": 1
+    },
+    "apps/daemon/src/data/execution.safety.real.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
     },
     "apps/daemon/src/data/execution.ts": {
       "polaris/named-async-callback": 6
@@ -100,15 +106,6 @@
     "apps/daemon/src/diagnostics/index.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/engine/Engine.autoArchive.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/daemon/src/engine/Engine.shellCommand.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/daemon/src/engine/Engine.subagents.test.ts": {
-      "polaris/no-fixed-sleep": 4
-    },
     "apps/daemon/src/engine/shellRun.ts": {
       "polaris/child-env": 1,
       "polaris/named-async-callback": 6
@@ -116,8 +113,32 @@
     "apps/daemon/src/exposure/layer.ts": {
       "polaris/named-async-callback": 2
     },
+    "apps/daemon/src/exposure/routes/chain.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
+    "apps/daemon/src/exposure/routes/effect.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
+    "apps/daemon/src/exposure/routes/matcher.test.ts": {
+      "polaris/no-stopwatch-assertion": 2
+    },
+    "apps/daemon/src/exposure/routes/middleware.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
+    "apps/daemon/src/exposure/routes/source.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
+    "apps/daemon/src/exposure/scan/extractor.test.ts": {
+      "polaris/no-stopwatch-assertion": 4
+    },
     "apps/daemon/src/exposure/scan/extractor.ts": {
       "polaris/named-async-callback": 11
+    },
+    "apps/daemon/src/exposure/scan/origin.test.ts": {
+      "polaris/no-stopwatch-assertion": 2
+    },
+    "apps/daemon/src/exposure/scan/scan.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
     },
     "apps/daemon/src/exposure/scan/walk.ts": {
       "polaris/named-async-callback": 1
@@ -133,9 +154,6 @@
     },
     "apps/daemon/src/files/edits/trees/snapshot.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/files/FileSearch.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/files/FileSearch.ts": {
       "polaris/named-async-callback": 3
@@ -160,9 +178,6 @@
     },
     "apps/daemon/src/files/watch.ts": {
       "polaris/named-async-callback": 5
-    },
-    "apps/daemon/src/files/write.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/files/write.ts": {
       "polaris/named-async-callback": 5
@@ -200,14 +215,14 @@
     "apps/daemon/src/git/snapshot.ts": {
       "polaris/named-async-callback": 11
     },
+    "apps/daemon/src/git/sync.slow.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
+    },
     "apps/daemon/src/git/sync.ts": {
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/git/treeChanges.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/git/watch.slow.test.ts": {
-      "polaris/no-fixed-sleep": 2
     },
     "apps/daemon/src/git/watch.ts": {
       "polaris/named-async-callback": 1
@@ -219,7 +234,7 @@
       "polaris/named-async-callback": 3
     },
     "apps/daemon/src/harness/acp/agentInput.ts": {
-      "polaris/named-async-callback": 3
+      "polaris/named-async-callback": 2
     },
     "apps/daemon/src/harness/acp/bridgeFiles.ts": {
       "polaris/named-async-callback": 1
@@ -230,32 +245,20 @@
     "apps/daemon/src/harness/claude/autoMode.ts": {
       "polaris/child-env": 1
     },
-    "apps/daemon/src/harness/claude/ClaudeDriver.e2e.test.ts": {
-      "polaris/no-fixed-sleep": 4
-    },
     "apps/daemon/src/harness/claude/ClaudeDriver.ts": {
       "polaris/named-async-callback": 4
     },
     "apps/daemon/src/harness/claude/commandChanges.ts": {
       "polaris/named-async-callback": 4
     },
-    "apps/daemon/src/harness/claude/fakeClaude.ts": {
-      "polaris/named-async-callback": 2
-    },
     "apps/daemon/src/harness/claude/inbox.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/harness/claude/plan.e2e.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/harness/claude/planLimits.ts": {
       "polaris/named-async-callback": 2
     },
     "apps/daemon/src/harness/claude/processIdentity.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/harness/claude/readOnly.e2e.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/harness/claude/readOnly.ts": {
       "polaris/named-async-callback": 1
@@ -266,9 +269,6 @@
     "apps/daemon/src/harness/claude/spinnerVerbs.ts": {
       "polaris/named-async-callback": 2
     },
-    "apps/daemon/src/harness/claude/tracePermissions.e2e.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/harness/claude/traces.ts": {
       "polaris/named-async-callback": 2
     },
@@ -277,9 +277,6 @@
     },
     "apps/daemon/src/harness/codex/AppServer.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/harness/codex/windowsServer.test.ts": {
-      "polaris/no-fixed-sleep": 2
     },
     "apps/daemon/src/harness/confinedGit.ts": {
       "polaris/named-async-callback": 5
@@ -304,12 +301,6 @@
     },
     "apps/daemon/src/harness/simulator/index.ts": {
       "polaris/named-async-callback": 3
-    },
-    "apps/daemon/src/harness/simulator/session.ts": {
-      "polaris/named-async-callback": 2
-    },
-    "apps/daemon/src/hostStats/transport.test.ts": {
-      "polaris/no-fixed-sleep": 3
     },
     "apps/daemon/src/install/agentBrowser/install.ts": {
       "polaris/named-async-callback": 2
@@ -338,9 +329,6 @@
     "apps/daemon/src/languages/catalog/shellcheck-probe.ts": {
       "polaris/named-async-callback": 2
     },
-    "apps/daemon/src/languages/go/goPhp.live.testing.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/languages/install/download.ts": {
       "polaris/named-async-callback": 1
     },
@@ -362,9 +350,6 @@
     "apps/daemon/src/languages/install/ownership.ts": {
       "polaris/named-async-callback": 4
     },
-    "apps/daemon/src/languages/install/performance.testing.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
     "apps/daemon/src/languages/install/storage.ts": {
       "polaris/named-async-callback": 4
     },
@@ -384,9 +369,6 @@
     "apps/daemon/src/languages/python/environment.ts": {
       "polaris/named-async-callback": 4
     },
-    "apps/daemon/src/languages/runtime/bench.testing.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
     "apps/daemon/src/languages/runtime/clientSettlement.ts": {
       "polaris/named-async-callback": 4
     },
@@ -396,9 +378,6 @@
     "apps/daemon/src/languages/runtime/events.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/languages/runtime/fake-server.testing.ts": {
-      "polaris/no-fixed-sleep": 3
-    },
     "apps/daemon/src/languages/runtime/index.ts": {
       "polaris/named-async-callback": 4
     },
@@ -407,9 +386,6 @@
     },
     "apps/daemon/src/languages/runtime/lifecycleControl.ts": {
       "polaris/named-async-callback": 3
-    },
-    "apps/daemon/src/languages/runtime/lifecycleDemand.slow.test.ts": {
-      "polaris/no-fixed-sleep": 4
     },
     "apps/daemon/src/languages/runtime/logs.ts": {
       "polaris/named-async-callback": 1
@@ -463,17 +439,14 @@
     "apps/daemon/src/linkedDevices/route.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/linkedDevices/wake.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/mcp/http.ts": {
       "polaris/named-async-callback": 2
     },
     "apps/daemon/src/mcp/inspection/logs.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/mcp/tools/traceCapture.test.ts": {
-      "polaris/no-fixed-sleep": 2
+    "apps/daemon/src/mcp/tools/traces.performance.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
     },
     "apps/daemon/src/platform/processes.ts": {
       "polaris/child-env": 2
@@ -503,15 +476,6 @@
     "apps/daemon/src/presence/index.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/presence/presence.test.ts": {
-      "polaris/no-fixed-sleep": 3
-    },
-    "apps/daemon/src/push/hold.test.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
-    "apps/daemon/src/push/liveNotifier.ts": {
-      "polaris/named-async-callback": 1
-    },
     "apps/daemon/src/remoteAccess/tailscale.ts": {
       "polaris/child-env": 1,
       "polaris/named-async-callback": 3
@@ -528,9 +492,6 @@
     "apps/daemon/src/resources/cli.ts": {
       "polaris/named-async-callback": 3
     },
-    "apps/daemon/src/resources/lostExit.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/resources/lostExit.ts": {
       "polaris/named-async-callback": 5
     },
@@ -546,9 +507,6 @@
     "apps/daemon/src/secrets/index.ts": {
       "polaris/named-async-callback": 2
     },
-    "apps/daemon/src/secrets/sessionFiles.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/secrets/sessionFiles.ts": {
       "polaris/named-async-callback": 5
     },
@@ -558,20 +516,14 @@
     "apps/daemon/src/service/computerUse/launch.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/service/handoff-start.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/daemon/src/service/launchd.e2e.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/service/sealedRuntime.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/service/supervisor.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/service/upgrade.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
+      "polaris/no-stopwatch-assertion": 1
+    },
+    "apps/daemon/src/service/userPath.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
     },
     "apps/daemon/src/service/windowsControl.ts": {
       "polaris/named-async-callback": 3
@@ -587,6 +539,9 @@
     },
     "apps/daemon/src/shares/statement.ts": {
       "polaris/named-async-callback": 1
+    },
+    "apps/daemon/src/shares/teammate.slow.test.ts": {
+      "polaris/no-stopwatch-assertion": 1
     },
     "apps/daemon/src/simulator/hub.ts": {
       "polaris/named-async-callback": 1
@@ -609,17 +564,8 @@
     "apps/daemon/src/store/EventStore.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/terminal/handoff.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/terminal/Terminals.ts": {
       "polaris/named-async-callback": 5
-    },
-    "apps/daemon/src/traces/admission.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/daemon/src/traces/attach/lifecycle.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/traces/attach/registry.ts": {
       "polaris/named-async-callback": 12
@@ -629,9 +575,6 @@
     },
     "apps/daemon/src/traces/compareYield.ts": {
       "polaris/named-async-callback": 2
-    },
-    "apps/daemon/src/traces/forwardQueue.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/traces/forwardQueue.ts": {
       "polaris/named-async-callback": 2
@@ -659,7 +602,7 @@
       "polaris/named-async-callback": 2
     },
     "apps/daemon/src/traces/receiverHandler.ts": {
-      "polaris/named-async-callback": 7
+      "polaris/named-async-callback": 5
     },
     "apps/daemon/src/traces/settings.ts": {
       "polaris/named-async-callback": 1
@@ -671,7 +614,10 @@
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/traces/workerClient.ts": {
-      "polaris/named-async-callback": 7
+      "polaris/named-async-callback": 6
+    },
+    "apps/daemon/src/transport/bridge.test.ts": {
+      "polaris/no-stopwatch-assertion": 2
     },
     "apps/daemon/src/transport/bridge.ts": {
       "polaris/named-async-callback": 11
@@ -679,29 +625,14 @@
     "apps/daemon/src/transport/bunSocket.ts": {
       "polaris/named-async-callback": 5
     },
-    "apps/daemon/src/transport/byteStreams.test.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
     "apps/daemon/src/transport/byteStreamsHarness.ts": {
       "polaris/named-async-callback": 4
-    },
-    "apps/daemon/src/transport/byteStreamsReset.test.ts": {
-      "polaris/no-fixed-sleep": 3
-    },
-    "apps/daemon/src/transport/deadline.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/transport/deadline.ts": {
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/transport/socket.ts": {
       "polaris/named-async-callback": 3
-    },
-    "apps/daemon/src/transport/transport.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/daemon/src/transport/windowsPipe/client.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/transport/windowsPipe/client.ts": {
       "polaris/named-async-callback": 1
@@ -718,23 +649,14 @@
     "apps/daemon/src/usage/sources/command.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/daemon/src/usage/UsageIndex.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/daemon/src/usage/UsageIndex.ts": {
       "polaris/named-async-callback": 3
-    },
-    "apps/daemon/src/verification/findings.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/daemon/src/verification/pbt.ts": {
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/voice/cli.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/daemon/src/voice/voice.socket.slow.test.ts": {
-      "polaris/no-fixed-sleep": 2
     },
     "apps/daemon/src/vulnerabilities/import/read.ts": {
       "polaris/named-async-callback": 5
@@ -744,9 +666,6 @@
     },
     "apps/daemon/src/workspaces/startTrust.ts": {
       "polaris/named-async-callback": 1
-    },
-    "apps/desktop/src/main/hostAddress/server.test.ts": {
-      "polaris/no-fixed-sleep": 2
     },
     "apps/desktop/src/renderer/features/accept/ui/AcceptPanel.tsx": {
       "jsx-a11y/label-has-associated-control": 1,
@@ -831,9 +750,6 @@
       "react-hooks/exhaustive-deps": 1,
       "react/incompatible-library": 1
     },
-    "apps/desktop/src/renderer/features/data/sql/useCatalog.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/data/ui/connection/ConnectionCard.tsx": {
       "react/set-state-in-effect": 1
     },
@@ -913,12 +829,6 @@
       "jsx-a11y/interactive-supports-focus": 1,
       "react/incompatible-library": 1
     },
-    "apps/desktop/src/renderer/features/editor/lsp/adapters.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/desktop/src/renderer/features/editor/lsp/completionResolve.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/editor/markdown/Image.tsx": {
       "react/set-state-in-effect": 1
     },
@@ -934,9 +844,6 @@
     },
     "apps/desktop/src/renderer/features/editor/prediction/card/hooks.ts": {
       "react-hooks/exhaustive-deps": 1
-    },
-    "apps/desktop/src/renderer/features/editor/refactors/evidence.testing.tsx": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/desktop/src/renderer/features/editor/status/hooks.ts": {
       "react/purity": 1
@@ -1065,9 +972,6 @@
     "apps/desktop/src/renderer/features/session/hooks.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/session/ui/commandCard.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/session/ui/ComposerMenu.tsx": {
       "react/refs": 1
     },
@@ -1113,6 +1017,9 @@
     "apps/desktop/src/renderer/features/sessions/ui/SessionSort.tsx": {
       "react/refs": 1
     },
+    "apps/desktop/src/renderer/features/settings/clientSettings.test.tsx": {
+      "polaris/no-unpaired-test-global-mutation": 1
+    },
     "apps/desktop/src/renderer/features/settings/editor/hooks.ts": {
       "react/set-state-in-effect": 1
     },
@@ -1142,9 +1049,6 @@
     "apps/desktop/src/renderer/features/simulator/ui/LiveSimulator.tsx": {
       "react/refs": 1,
       "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/terminal/runtime.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/desktop/src/renderer/features/terminal/toggleKey.ts": {
       "react/refs": 1
@@ -1199,8 +1103,17 @@
     "apps/desktop/src/renderer/features/traces/ui/WorkingStrip.test.tsx": {
       "react-hooks/rules-of-hooks": 1
     },
+    "apps/desktop/src/renderer/routes/history.test.ts": {
+      "polaris/no-unpaired-test-global-mutation": 1
+    },
+    "apps/desktop/src/renderer/routes/navigation.stage.test.ts": {
+      "polaris/no-unpaired-test-global-mutation": 1
+    },
     "apps/desktop/src/renderer/routes/navigation.test.ts": {
-      "polaris/no-fixed-sleep": 3
+      "polaris/no-unpaired-test-global-mutation": 1
+    },
+    "apps/desktop/src/renderer/shell/commands.stage.test.ts": {
+      "polaris/no-unpaired-test-global-mutation": 1
     },
     "apps/desktop/src/renderer/shell/HostState.tsx": {
       "react/set-state-in-effect": 1
@@ -1208,11 +1121,8 @@
     "apps/desktop/src/renderer/shell/OutputLane.tsx": {
       "react/refs": 6
     },
-    "apps/mobile/scripts/composer.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/mobile/scripts/relay.e2e.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
+    "apps/desktop/src/renderer/shell/visibility.test.ts": {
+      "polaris/no-unpaired-test-global-mutation": 1
     },
     "apps/mobile/src/composer/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1290,9 +1200,6 @@
       "react/refs": 1,
       "react/set-state-in-effect": 1
     },
-    "apps/mobile/src/newSession/draftWriter.test.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
     "apps/mobile/src/newSession/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
@@ -1363,42 +1270,8 @@
       "react-hooks/exhaustive-deps": 1,
       "react/refs": 2
     },
-    "packages/bench/src/proc.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/bench/src/sampler.test.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
-    "packages/client/src/client.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/client/src/defect.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/client/src/presence.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/client/src/rpc.test.ts": {
-      "polaris/no-fixed-sleep": 3
-    },
     "packages/lint-config/plugins/polaris/fixedSleep.mjs": {
-      "anti-slop/no-runtime-typeof": 3,
-      "anti-slop/require-readable-spacing": 1
-    },
-    "packages/protocol/src/wire.test.ts": {
-      "polaris/no-fixed-sleep": 5
-    },
-    "packages/protocol/src/wireLimits.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/sdk/src/daemon.testing.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/ui/src/components/polaris/state-icon.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/visualization/src/frame/document.test.ts": {
-      "polaris/no-fixed-sleep": 1
+      "anti-slop/no-runtime-typeof": 3
     }
   }
 }

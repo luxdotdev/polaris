@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Schema } from "effect";
 
-const OXLINT = join(import.meta.dir, "../../../node_modules/.bin/oxlint");
+const BIN = join(import.meta.dir, "../../../node_modules/.bin");
+
+/** A tool's launcher; on Windows Bun writes it as `<name>.exe`. */
+const bin = (name: string) => join(BIN, process.platform === "win32" ? `${name}.exe` : name);
+
+const OXLINT = bin("oxlint");
+
+/** Outside the repo oxlint finds its type-aware `tsgolint` only on PATH, which plain `bun test` leaves out. */
+const env = { ...process.env, OXLINT_TSGOLINT_PATH: bin("tsgolint") };
 
 const Report = Schema.Struct({
   diagnostics: Schema.Array(
@@ -19,10 +27,10 @@ const Report = Schema.Struct({
 });
 
 /** Spawning oxlint with its JS plugins takes several seconds on a cold CI runner. */
-const SPAWN_TIMEOUT_MS = 30_000;
+const SPAWN_TIMEOUT_MS = 60_000;
 
 /** Runs oxlint on one plugin's fixtures with that plugin's fixture config. */
-function lintFixtures(plugin: string) {
+function runFixtures(plugin: string) {
   const dir = join(import.meta.dir, plugin, "test");
 
   const run = Bun.spawnSync(
@@ -33,6 +41,17 @@ function lintFixtures(plugin: string) {
   const report = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(run.stdout.toString());
 
   return report.diagnostics;
+}
+
+const reports = new Map<string, ReturnType<typeof runFixtures>>();
+
+/** One plugin's fixture report: the fixtures never change during a run, so oxlint runs once. */
+function lintFixtures(plugin: string) {
+  const report = reports.get(plugin) ?? runFixtures(plugin);
+
+  reports.set(plugin, report);
+
+  return report;
 }
 
 /** Each security rule's reports as `file:line`, sorted. */
@@ -77,6 +96,37 @@ describe("security plugin: each guard reports what was planted, and nothing allo
   );
 });
 
+test(
+  "Polaris determinism rules report planted cases and leave valid neighbours and production code alone",
+  () => {
+    const actual = lintFixtures("polaris")
+      .filter((diagnostic) => diagnostic.filename.includes("fixtures/determinism"))
+      .map((d) => `${d.code}:${d.filename}:${d.labels?.[0]?.span.line ?? 0}`)
+      .sort();
+
+    const planted = [
+      ["no-stopwatch-assertion", [8, 9]],
+      ["no-test-math-random", [13]],
+      ["seed-fast-check", [17, 18, 20]],
+      ["no-external-test-fetch", [25]],
+      ["no-fixed-test-port", [33]],
+      ["no-unpaired-test-env-mutation", [36, 37]],
+      ["no-unpaired-test-global-mutation", [38, 39]],
+      ["no-tautological-assertion", [55, 56]],
+      ["no-empty-test", [60]],
+    ] as const;
+
+    expect(actual).toEqual(
+      planted
+        .flatMap(([rule, hits]) =>
+          hits.map((line) => `polaris(${rule}):fixtures/determinism.testing.ts:${line}`)
+        )
+        .sort()
+    );
+  },
+  SPAWN_TIMEOUT_MS
+);
+
 describe("custom oxlint plugins", () => {
   test(
     "polaris/no-long-comment reports each over-long group once",
@@ -85,14 +135,15 @@ describe("custom oxlint plugins", () => {
         (d) => d.code === "polaris(no-long-comment)"
       );
 
-      expect(diagnostics.filter((d) => !d.filename.endsWith("long-comment.ts"))).toEqual([]);
-      expect(diagnostics).toHaveLength(4);
+      expect(
+        diagnostics.map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`).toSorted()
+      ).toEqual(lines("fixtures/long-comment.ts", [1, 6, 11, 17]).toSorted());
     },
     SPAWN_TIMEOUT_MS
   );
 
   test(
-    "polaris/no-fixed-sleep reports fixed sleeps over 50 ms, outside races and TestClock",
+    "polaris/no-fixed-sleep reports fixed sleeps outside polls, races and TestClock",
     () => {
       const lines = lintFixtures("polaris")
         .filter((d) => d.code === "polaris(no-fixed-sleep)")
@@ -100,12 +151,14 @@ describe("custom oxlint plugins", () => {
         .sort();
 
       // A multi-line sleep reports on its first line; the silent function's lines never report.
-      const reported = [12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28];
+      const over50 = [12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28];
+      // Any length counts unless a loop polls with it; a `for…of` and a callback in a loop don't.
+      const short = [65, 66, 67, 71, 74, 76];
 
       expect(lines).toEqual(
         [
           "fixtures/fixed-sleep-testclock.testing.ts:10",
-          ...reported.map((line) => `fixtures/fixed-sleep.testing.ts:${line}`),
+          ...[...over50, ...short].map((line) => `fixtures/fixed-sleep.testing.ts:${line}`),
         ].sort()
       );
     },
@@ -113,7 +166,61 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
-    "polaris/no-fixed-sleep applies to test files and test helpers only",
+    "polaris/no-capped-poll reports polls that give up on a count or the clock, and only those",
+    () => {
+      const reported = lintFixtures("polaris")
+        .filter((d) => d.code === "polaris(no-capped-poll)" && d.filename.includes("capped-poll"))
+        .map((d) => d.labels?.[0]?.span.line ?? 0)
+        .sort((a, b) => a - b);
+
+      expect(reported).toEqual([7, 9, 16, 18, 25, 30, 35, 41]);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
+    "polaris/no-capped-poll leaves out the nightly tier and files CI never runs",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "no-capped-poll-"));
+      const config = join(import.meta.dir, "polaris/test/fixtures.oxlintrc.json");
+
+      const files = [
+        "a.test.ts",
+        "b.slow.test.ts",
+        "c.testing.ts",
+        "d.e2e.slow.test.ts",
+        "alive.testing.ts",
+        "src/daemon.ts",
+        "e.e2e.test.ts",
+        "f.nightly.test.ts",
+        "g.live.testing.ts",
+        "live.testing.ts",
+      ];
+
+      for (const file of files) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(
+          join(root, file),
+          "export const wait = async (ready: () => boolean) => {\n  for (let i = 0; i < 9 && !ready(); i++) await Bun.sleep(5);\n};\n"
+        );
+      }
+
+      const run = Bun.spawnSync([OXLINT, "-c", config, "--format", "json", "."], { cwd: root });
+      const report = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(run.stdout.toString());
+
+      expect(report.diagnostics.map((d) => relative(".", d.filename)).sort()).toEqual([
+        "a.test.ts",
+        "alive.testing.ts",
+        "b.slow.test.ts",
+        "c.testing.ts",
+        "d.e2e.slow.test.ts",
+      ]);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
+    "polaris/no-fixed-sleep applies to tests and test helpers but not the nightly tier",
     () => {
       const root = mkdtempSync(join(tmpdir(), "no-fixed-sleep-"));
       const config = join(import.meta.dir, "polaris/test/fixtures.oxlintrc.json");
@@ -123,11 +230,15 @@ describe("custom oxlint plugins", () => {
         "b.slow.test.ts",
         "c.test.tsx",
         "d.testing.ts",
+        "e.tear.ts",
         "testing.ts",
         "testing/fake.ts",
         "src/daemon.ts",
         "src/fixture.tsx",
         "src/contest.ts",
+        "src/real-time.nightly.test.ts",
+        "ui/real-time.nightly.test.tsx",
+        "src/nightly.test-helper.test.ts",
       ];
 
       for (const file of files) {
@@ -143,6 +254,8 @@ describe("custom oxlint plugins", () => {
         "b.slow.test.ts",
         "c.test.tsx",
         "d.testing.ts",
+        "e.tear.ts",
+        "src/nightly.test-helper.test.ts",
         "testing.ts",
         "testing/fake.ts",
       ]);
@@ -157,11 +270,9 @@ describe("custom oxlint plugins", () => {
         (d) => d.code === "polaris(await-expect-promise)"
       );
 
-      expect(diagnostics.map((d) => d.filename)).toEqual([
-        "fixtures/unawaited-expect.ts",
-        "fixtures/unawaited-expect.ts",
-        "fixtures/unawaited-expect.ts",
-      ]);
+      expect(diagnostics.map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`)).toEqual(
+        lines("fixtures/unawaited-expect.ts", [7, 8, 9])
+      );
     },
     SPAWN_TIMEOUT_MS
   );
@@ -254,6 +365,7 @@ describe("custom oxlint plugins", () => {
 
       const daemonRun = Bun.spawnSync([OXLINT, "-c", daemonConfig, "--format", "json", "."], {
         cwd: root,
+        env,
       });
 
       const daemonReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(
@@ -268,7 +380,7 @@ describe("custom oxlint plugins", () => {
 
       const sharedRun = Bun.spawnSync(
         [OXLINT, "-c", sharedConfig, "--format", "json", "src/hot.ts"],
-        { cwd: root }
+        { cwd: root, env }
       );
 
       const sharedReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(

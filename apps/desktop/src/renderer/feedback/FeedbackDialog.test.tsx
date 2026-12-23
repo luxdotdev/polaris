@@ -1,6 +1,7 @@
 import "../test/dom.testing.ts";
 import { CrashSignature } from "@polaris/feedback/crashSignature";
 import { AppVersion } from "@polaris/feedback/schema";
+import { dismissToast } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Predicate } from "effect";
@@ -24,6 +25,7 @@ import {
 } from "./store.ts";
 
 afterEach(() => {
+  dismissToast();
   cleanup();
   standInBridge(null);
   clearFeedback();
@@ -269,6 +271,10 @@ describe("until the context loads", () => {
 
     await act(async () => context.resolve({ ok: true, value: signedIn }));
     expect(sendButton().hasAttribute("disabled")).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText("Feedback"), { key: "Enter", metaKey: true });
+    });
+    expect(sent).toMatchObject([{ text: "Diffs jump." }]);
   });
 
   test("a failed context keeps Send off and says why", async () => {

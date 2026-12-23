@@ -10,7 +10,7 @@ import {
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
-import { Context, Effect, Fiber, Layer, Stream } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import {
   C,
   CID,
@@ -281,15 +281,26 @@ test("a pair's worker is sent its own liveness and never its sibling pair's, on 
         yield* feed.queued(ONE, 3);
         yield* feed.queued(TWO, 1);
 
+        const seeded = yield* Deferred.make<void>();
+
         const sent = yield* subscribeConstellation(
           store,
           { kind: "session", sessionId: TWO },
           CID,
           null,
           feed
-        ).pipe(Stream.take(4), Stream.runCollect, Effect.forkScoped);
+        ).pipe(
+          Stream.tap((item) =>
+            ConstellationStreamItem.guards.LivenessChanged(item)
+              ? Deferred.succeed(seeded, undefined)
+              : Effect.void
+          ),
+          Stream.take(4),
+          Stream.runCollect,
+          Effect.forkScoped
+        );
 
-        yield* Effect.yieldNow;
+        yield* Deferred.await(seeded);
         yield* feed.queued(ONE, 5);
         yield* feed.queued(TWO, 2);
 

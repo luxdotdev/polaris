@@ -4,6 +4,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, render, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
+import { drained } from "../../session/drain.testing.ts";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -192,7 +193,7 @@ test("a queued re-run waits while the list is read, then runs on its source (03-
 
   queueRun(DATA_AT, queued.id);
   mountWith(api, <SqlTabBody at={DATA_AT} tab={queued} />);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(() => drained());
   expect(sent).toEqual([]);
   sources.next(FIXTURE_SOURCES);
 
@@ -261,7 +262,8 @@ test("a Table tab never reads its table in a guessed engine while the list could
 
   mountWith(api, <TableTabBody at={DATA_AT} tab={tab} />);
   sources.end(FAILURE);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await waitFor(() => expect(page().queryByTestId("data-table-failed")).not.toBeNull());
+  await act(() => drained());
 
   expect(described).toEqual([]);
 });

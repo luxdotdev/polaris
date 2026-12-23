@@ -19,7 +19,17 @@ import {
   type WorkspaceId,
   TurnItem,
 } from "@polaris/protocol";
-import { type Cause, Duration, Effect, Layer, Queue, Stream } from "effect";
+import {
+  type Cause,
+  Clock,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Queue,
+  Stream,
+} from "effect";
 import type { CheckpointPolicy } from "../git/prune.ts";
 import {
   type HarnessDriver,
@@ -325,6 +335,7 @@ export interface Fakes {
   readonly worktrees: Map<string, Array<WorktreeInfo>>;
   readonly worktreeCalls: Array<{ op: "create" | "remove"; path: string; detail: unknown }>;
   readonly archived: Array<SessionId>;
+  readonly onArchived?: (sessionId: SessionId) => Effect.Effect<void>;
   /** Workspaces whose staged attachments the engine asked to delete. */
   readonly removedWorkspaces: Array<WorkspaceId>;
   readonly attachments: Map<AttachmentId, Attachment>;
@@ -401,7 +412,10 @@ export const fakeServices = (
           return attachment;
         }),
       get: (ids) => Effect.sync(() => ids.flatMap((id) => fakes.attachments.get(id) ?? [])),
-      onSessionArchived: (sessionId) => Effect.sync(() => void fakes.archived.push(sessionId)),
+      onSessionArchived: (sessionId) =>
+        Effect.sync(() => void fakes.archived.push(sessionId)).pipe(
+          Effect.andThen(() => fakes.onArchived?.(sessionId) ?? Effect.void)
+        ),
       onWorkspaceRemoved: (workspaceId) =>
         Effect.sync(() => void fakes.removedWorkspaces.push(workspaceId)),
     }),
@@ -544,35 +558,55 @@ let commandCounter = 0;
 
 export const cid = (label = "cmd"): CommandId => CommandId.make(`${label}-${++commandCounter}`);
 
-/** Poll the read model until `predicate` holds (reactors run after the ack); `what` names it on timeout. */
-export const waitFor = (predicate: (model: ReadModel) => boolean, timeout = 2000, what = "") =>
-  Effect.gen(function* () {
-    const store = yield* EventStore;
-    const deadline = Date.now() + timeout;
+const DEFAULT_WAIT_MS = 10_000;
 
-    while (true) {
-      const model = yield* store.model;
+const liveClock = Clock.Clock.defaultValue();
 
-      if (predicate(model)) return model;
+const hangGuard = (helper: string, timeout: number, describe: () => string) =>
+  liveClock
+    .sleep(Duration.millis(timeout))
+    .pipe(
+      Effect.andThen(() =>
+        Effect.die(new Error(`${helper} timed out after ${timeout} ms: ${describe()}`))
+      )
+    );
 
-      if (Date.now() > deadline)
-        return yield* Effect.die(
-          new Error(`waitFor timed out after ${timeout} ms${what && `: ${what}`}`)
-        );
-      yield* Effect.sleep(Duration.millis(5));
-    }
-  });
+/** Subscribe before reading the model so a commit between those steps is not missed. */
+export const waitForModel = (matches: (model: ReadModel) => boolean, what = "") =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const commits = yield* store.subscribe({ filter: Predicate.isTagged("Event") });
+      const current = yield* store.model;
+
+      if (matches(current)) return current;
+
+      const next = yield* commits.pipe(
+        Stream.mapEffect(() => store.model),
+        Stream.filter(matches),
+        Stream.runHead
+      );
+
+      return Option.getOrThrowWith(
+        next,
+        () => new Error(`Commit feed ended while waiting for: ${what || matches.toString()}`)
+      );
+    })
+  );
+
+/** Follow committed model changes until `predicate` holds; `what` names it on timeout. */
+export const waitFor = (
+  predicate: (model: ReadModel) => boolean,
+  timeout = DEFAULT_WAIT_MS,
+  what = ""
+) =>
+  Effect.raceFirst(
+    waitForModel(predicate, what),
+    hangGuard("waitFor", timeout, () => what || predicate.toString())
+  );
 
 /** Wait for a plain condition outside the read model (e.g. a fake's call log). */
-export const waitUntil = (condition: () => boolean, timeout = 2000, what = "") =>
+export const waitUntil = (condition: () => boolean, timeout = DEFAULT_WAIT_MS, what = "") =>
   Effect.gen(function* () {
-    const deadline = Date.now() + timeout;
-
-    while (!condition()) {
-      if (Date.now() > deadline)
-        return yield* Effect.die(
-          new Error(`waitUntil timed out after ${timeout} ms${what && `: ${what}`}`)
-        );
-      yield* Effect.sleep(Duration.millis(5));
-    }
-  });
+    while (!condition()) yield* liveClock.sleep(Duration.millis(5));
+  }).pipe(Effect.raceFirst(hangGuard("waitUntil", timeout, () => what || condition.toString())));

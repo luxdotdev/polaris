@@ -394,143 +394,164 @@ describe("telemetry rollup fold", () => {
     const env = makeEnvBuilder();
     const sid = "s-ignore";
 
-    const housekeepingReports = foldEvents(
+    const housekeepingEvents = [
+      env(
+        "2026-12-09T10:00:00.000Z",
+        DomainEvent.cases.WorktreeDetected.make({
+          worktree: new Worktree({
+            id: WorktreeId.make("wt-1"),
+            workspaceId: WS,
+            path: "/tmp/repo",
+            branch: "main",
+            head: "abc1234",
+            createdBySessionId: null,
+            isMain: true,
+          }),
+        })
+      ),
+      env(
+        "2026-12-09T10:01:00.000Z",
+        DomainEvent.cases.SessionCreated.make({ session: makeSession(sid) })
+      ),
+      env(
+        "2026-12-09T10:02:00.000Z",
+        DomainEvent.cases.SessionRenamed.make({ sessionId: SessionId.make(sid), title: "New" })
+      ),
+      env(
+        "2026-12-09T10:03:00.000Z",
+        DomainEvent.cases.CheckpointRecorded.make({
+          sessionId: SessionId.make(sid),
+          turnId: TurnId.make("t-open"),
+          ref: "refs/polaris/checkpoints/s/t",
+          commit: "deadbeef",
+        })
+      ),
+      env(
+        "2026-12-09T10:04:00.000Z",
+        DomainEvent.cases.TurnStarted.make({ turn: makeTurn(sid, "t-open") })
+      ),
+      env(
+        "2026-12-09T10:05:00.000Z",
+        DomainEvent.cases.TurnEnded.make({
+          turn: makeTurn(sid, "t-interrupted", {
+            status: "interrupted",
+            endedAt: "2026-12-09T10:05:00.000Z",
+          }),
+        })
+      ),
+      env(
+        "2026-12-09T10:06:00.000Z",
+        DomainEvent.cases.TurnEnded.make({
+          turn: makeTurn(sid, "t-failed", {
+            status: "failed",
+            endedAt: "2026-12-09T10:06:00.000Z",
+          }),
+        })
+      ),
+      env(
+        "2026-12-09T10:07:00.000Z",
+        DomainEvent.cases.TurnEnded.make({
+          turn: makeTurn(sid, "t-compact", {
+            status: "completed",
+            idleCompaction: true,
+            endedAt: "2026-12-09T10:07:00.000Z",
+          }),
+        })
+      ),
+      env(
+        "2026-12-09T10:08:00.000Z",
+        DomainEvent.cases.SubagentStarted.make({
+          subagent: new Subagent({
+            id: SubagentId.make("sub-1"),
+            sessionId: SessionId.make(sid),
+            turnId: TurnId.make("t-open"),
+            parentItemId: null,
+            title: "helper",
+            agent: "Explore",
+            model: "claude-haiku-4-5",
+            status: "working",
+            startedAt: "2026-12-09T10:08:00.000Z",
+            endedAt: null,
+          }),
+        })
+      ),
+      env(
+        "2026-12-09T10:09:00.000Z",
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: SessionId.make(sid),
+          turnId: TurnId.make("t-open"),
+          subagentId: SubagentId.make("sub-1"),
+          item: TurnItem.cases.AssistantMessage.make({
+            id: "sub-msg-1",
+            text: "subagent output",
+            stats: new ReplyStats({ outputTokens: 999, latencyMs: 50, durationMs: 500 }),
+          }),
+        })
+      ),
+    ];
+
+    const housekeepingReports = foldEvents(housekeepingEvents, META, {
+      fromBeginning: false,
+      usageBuckets: [
+        new UsageBucket({
+          hour: "2026-12-09T10:00:00.000Z",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          sessionId: null,
+          tokens: new TokenCounts({
+            input: 50_000,
+            cacheRead: 100_000,
+            cacheWrite: 10_000,
+            output: 8_000,
+            reasoning: 0,
+            cacheWrite1h: 0,
+          }),
+          reportedCost: null,
+          longContext: [],
+        }),
+        new UsageBucket({
+          hour: "2026-12-09T10:00:00.000Z",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          sessionId: SessionId.make(sid),
+          tokens: new TokenCounts({
+            input: 1_000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            output: 500,
+            reasoning: 0,
+            cacheWrite1h: 0,
+          }),
+          reportedCost: null,
+          longContext: [],
+        }),
+      ],
+    });
+
+    expect(housekeepingReports).toEqual([]);
+
+    const withCompletedTurn = foldEvents(
       [
+        ...housekeepingEvents,
         env(
-          "2026-12-09T10:00:00.000Z",
-          DomainEvent.cases.WorktreeDetected.make({
-            worktree: new Worktree({
-              id: WorktreeId.make("wt-1"),
-              workspaceId: WS,
-              path: "/tmp/repo",
-              branch: "main",
-              head: "abc1234",
-              createdBySessionId: null,
-              isMain: true,
-            }),
-          })
-        ),
-        env(
-          "2026-12-09T10:01:00.000Z",
-          DomainEvent.cases.SessionCreated.make({ session: makeSession(sid) })
-        ),
-        env(
-          "2026-12-09T10:02:00.000Z",
-          DomainEvent.cases.SessionRenamed.make({ sessionId: SessionId.make(sid), title: "New" })
-        ),
-        env(
-          "2026-12-09T10:03:00.000Z",
-          DomainEvent.cases.CheckpointRecorded.make({
-            sessionId: SessionId.make(sid),
-            turnId: TurnId.make("t-open"),
-            ref: "refs/polaris/checkpoints/s/t",
-            commit: "deadbeef",
-          })
-        ),
-        env(
-          "2026-12-09T10:04:00.000Z",
-          DomainEvent.cases.TurnStarted.make({ turn: makeTurn(sid, "t-open") })
-        ),
-        env(
-          "2026-12-09T10:05:00.000Z",
+          "2026-12-09T10:10:00.000Z",
           DomainEvent.cases.TurnEnded.make({
-            turn: makeTurn(sid, "t-interrupted", {
-              status: "interrupted",
-              endedAt: "2026-12-09T10:05:00.000Z",
-            }),
-          })
-        ),
-        env(
-          "2026-12-09T10:06:00.000Z",
-          DomainEvent.cases.TurnEnded.make({
-            turn: makeTurn(sid, "t-failed", {
-              status: "failed",
-              endedAt: "2026-12-09T10:06:00.000Z",
-            }),
-          })
-        ),
-        env(
-          "2026-12-09T10:07:00.000Z",
-          DomainEvent.cases.TurnEnded.make({
-            turn: makeTurn(sid, "t-compact", {
+            turn: makeTurn(sid, "t-open", {
               status: "completed",
-              idleCompaction: true,
-              endedAt: "2026-12-09T10:07:00.000Z",
-            }),
-          })
-        ),
-        env(
-          "2026-12-09T10:08:00.000Z",
-          DomainEvent.cases.SubagentStarted.make({
-            subagent: new Subagent({
-              id: SubagentId.make("sub-1"),
-              sessionId: SessionId.make(sid),
-              turnId: TurnId.make("t-open"),
-              parentItemId: null,
-              title: "helper",
-              agent: "Explore",
-              model: "claude-haiku-4-5",
-              status: "working",
-              startedAt: "2026-12-09T10:08:00.000Z",
-              endedAt: null,
-            }),
-          })
-        ),
-        env(
-          "2026-12-09T10:09:00.000Z",
-          DomainEvent.cases.TurnItemCompleted.make({
-            sessionId: SessionId.make(sid),
-            turnId: TurnId.make("t-open"),
-            subagentId: SubagentId.make("sub-1"),
-            item: TurnItem.cases.AssistantMessage.make({
-              id: "sub-msg-1",
-              text: "subagent output",
-              stats: new ReplyStats({ outputTokens: 999, latencyMs: 50, durationMs: 500 }),
+              startedAt: "2026-12-09T10:04:00.000Z",
+              endedAt: "2026-12-09T10:10:00.000Z",
             }),
           })
         ),
       ],
       META,
-      {
-        fromBeginning: false,
-        usageBuckets: [
-          new UsageBucket({
-            hour: "2026-12-09T10:00:00.000Z",
-            harness: "claude",
-            model: "claude-opus-5-5",
-            sessionId: null,
-            tokens: new TokenCounts({
-              input: 50_000,
-              cacheRead: 100_000,
-              cacheWrite: 10_000,
-              output: 8_000,
-              reasoning: 0,
-              cacheWrite1h: 0,
-            }),
-            reportedCost: null,
-            longContext: [],
-          }),
-          new UsageBucket({
-            hour: "2026-12-09T10:00:00.000Z",
-            harness: "claude",
-            model: "claude-opus-5-5",
-            sessionId: SessionId.make(sid),
-            tokens: new TokenCounts({
-              input: 1_000,
-              cacheRead: 0,
-              cacheWrite: 0,
-              output: 500,
-              reasoning: 0,
-              cacheWrite1h: 0,
-            }),
-            reportedCost: null,
-            longContext: [],
-          }),
-        ],
-      }
+      { fromBeginning: false }
     );
 
-    expect(housekeepingReports).toEqual([]);
+    expect(withCompletedTurn.map((report) => report.usage)).toMatchObject([
+      [{ turns: 1, outputTokens: 0 }],
+    ]);
+    expect(withCompletedTurn[0]?.histograms.ttftMs).toBeUndefined();
 
     const asideReports = foldEvents(
       [

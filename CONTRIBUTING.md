@@ -90,7 +90,7 @@ The daemon must stay light on a Raspberry Pi 4 and a small Linux VM, and the des
 bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json
 ```
 
-Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. See [`packages/bench`](packages/bench/README.md).
+Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. No benchmark gates a merge. What does is a module count: `bun run lint` counts the modules the Daemon imports at start, and the linux-x64 smoke starts a Daemon and counts those it really loaded (`bun tooling/imports/startup.ts`), both against `tooling/imports/budget.json`. The limit only goes down (load new features on first use). See [`packages/bench`](packages/bench/README.md).
 
 ### The specification
 
@@ -113,47 +113,69 @@ This section describes `.github/workflows/ci.yml` and `nightly.yml`. When it dis
 
 ### Required lane
 
-The checks that must pass to merge. The `CI` job sums them up: it passes only if every job in this table passed or was skipped by scope. It doesn't wait for a macOS job.
+A PR carries only deterministic checks, and a merge requires them ([ADR 0151](docs/adr/0151-only-deterministic-checks-gate-a-merge-and-the-nightly-finds.md)). The `CI` job is the merge gate: every job below must pass or skip by scope. A push to main runs the same lane without scope skips. macOS runs only in the nightly.
 
-On a pull request, CI selects by what the change affects (`turbo query affected` over the merge commit, which includes dependents). A change to `bun.lock`, `package.json`, `turbo.json`, `tsconfig.base.json`, `patches/`, `tooling/` or `.github/` runs everything, and so does every push to main.
+On a pull request, CI selects by what the change affects (`turbo query affected` over the merge commit, which includes dependents). A change to `bun.lock`, `package.json`, `turbo.json`, `tsconfig.base.json`, `patches/`, `tooling/` or `.github/` runs everything.
 
-| Job | Runs on | Runs on a pull request when |
+| Job | PR scope | What makes it deterministic |
 |---|---|---|
-| Lint (format, ratchet, quarantine), typecheck, licences, scripts, release signer | Linux, once | always |
-| Windows platform checks: the remote-only client's tests (`tooling/ci/windows-client-tests.txt`), scripts typecheck | Windows | always |
-| Tests, both tiers | Ubuntu: the affected packages. Windows: the daemon's suite | the daemon or another package is affected |
-| Spec replays | Ubuntu | `@polaris/spec` is affected |
-| Quint spec and trace validation | Ubuntu | `packages/spec/`, `apps/daemon/src/engine/`, `store/` or `verification/`, or `packages/client/src/resume.ts` changed |
-| Bench (memory and start-up modules gate; latency and CPU only report) | Ubuntu | the daemon, client, protocol or SDK is affected |
-| Desktop budgets | Ubuntu | the desktop app or the daemon is affected |
-| Relay: format, clippy and its Rust tests (its contract suite runs with the tests above) | Ubuntu | the relay is affected |
-| Daemon build (every target but darwin), smokes (Linux x64 and arm64, Windows with its pipe), Windows service end to end | Ubuntu for the build, then each platform | the daemon or client is affected, or `scripts/build-daemon.ts` changed |
+| Scope (Linux) | Always | Fixed inputs: the PR merge commit and its first parent. |
+| Lint, typecheck, licences (Linux) | Always | Static checks, including the Daemon import budget and that every test file has a lane; script and release-signer tests use controlled inputs. |
+| Platform checks (Windows) | Always | The remote-only Client's fixed test list and scripts typecheck. |
+| Tests (Linux packages, Windows Daemon) | Affected packages | Fast and slow tiers only; fixed property and model seeds, with nondeterministic and quarantined tests excluded. |
+| Spec replays (Linux, four shards) | Spec, Protocol, Constellation or a language runtime dependency changed | Committed fixtures and replay assertions; recorded file times only balance the shards. |
+| Spec (Quint) and Spec (Quint simulator, two shards) (Linux) | `packages/spec/` or Quint pin changed | Static typecheck, explicit scenarios and fixed Quint seeds. |
+| Spec trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Fixed-seed Engine model tests and replay of their committed events. |
+| Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or a file `scripts/build-daemon.ts` imports changed (`tooling/ci/buildInputs.ts`) | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. On linux-x64, the exact count of modules a Daemon loads at start. No latency budget. |
+| Relay: fmt, clippy and Rust tests (Linux) | Relay affected | Pinned toolchain and locked dependencies; fixed contract and behavior assertions. |
+| CI (Linux) | Always | Aggregates the job conclusions; a failed or cancelled required check cannot pass. |
 
-**macOS** runs its tests and scripts' checks, in two jobs, on a pull request only when the change could behave differently there (`tooling/ci/macosScope.ts`): a non-test source file that mentions `darwin`, `launchd`, `codesign`, `macOS` or `process.platform`, or `ci.yml`, `.github/actions/`, `bun.lock`, `package.json`, `patches/`, `scripts/build-daemon*`, `tooling/test/` or `apps/daemon/scripts/`. There they only report, often after `CI` has. On a push to main they always run and the `CI (macOS)` job counts them; the nightly counts its macOS tests too, and builds and signs the darwin Daemon. `CI` itself never includes them, on main or on a pull request, so read `CI` and `CI (macOS)` together for main's state:
-
-| `CI (macOS)` on a push to main | Means |
-|---|---|
-| passed | every macOS job passed |
-| failed | a macOS job failed, timed out, or was cancelled after a runner took it; it files a `ci-red` issue |
-| skipped | no result: no runner acquired a macOS job and none failed. This is not a pass; the `macOS result` job's summary names the jobs |
-
-GitHub itself marks a run with a job no runner acquired as failed, so read these two checks, not the run's own status.
+See [the ENG-1738 timing sample](tooling/ci/required-lane.md) for job medians and the critical path.
 
 ### Report lane
 
-These report and block no merge:
+These report and block no merge. The nightly is for finding things and may be red; the required lane must not be.
 
-- **Nightly**, once a night on main: every package in both tiers on Ubuntu and macOS, and on Windows what CI runs there. A red job files a `ci-red` issue.
-- **Apalache**, the spec's bounded check: a step that continues on error in CI, its own job in the nightly.
+- **Nightly**, once a night on main: every package in all three tiers on Ubuntu and macOS; on Windows the Daemon in all three tiers and the Client tests CI runs there. A red job files a `ci-red` issue.
+- **The darwin-arm64 Daemon build**, signed and selftested, and a list of the last day's `ci-bypass:` merges.
+- **Daemon benchmarks** report against the last three available scheduled nights (or the checked-in reference to start). A scenario failure turns its shard red; no metric gates.
+- **Desktop budgets** build and exercise the Desktop App under Xvfb. Memory, Workspace-switch latency and frame pacing run together only in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
-- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
+- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `PBT_MAX_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds, one job per engine (fast-check, Tear models, Tear properties), so one failing can't hide another. Each prints the command that repeats its run.
+- **The Quint simulator at 20,000 samples** on a random seed it prints, in four nightly shards. A violation's fix adds its trace to the spec as a scenario `run`.
 
 ### Test tiers
 
-- **Fast tier**: every test file not named `*.slow.test.ts` (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
+- **Fast tier**: every test file outside the slow and nightly tiers (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
 - **Slow tier**: files named `*.slow.test.ts` (or `.tsx`, including `*.prop.slow.test.ts`) and Tear model tests (`*.tear.ts`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
+- **Nightly tier**: files named `*.nightly.test.ts` (or `.tsx`) that cover behaviour that cannot be tested deterministically. The watchdog runs them only with `--tier=nightly`; its default `all` is fast and slow only. A live test of a signed-in Harness calls `useCallerHome()` (`apps/daemon/src/harness/acp/testing/callerHome.ts`), which reads the caller's home from `POLARIS_TEST_CALLER_HOME`; every other test has an empty HOME.
 
-The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
+`bun run lint` fails when no lane runs a test file (`tooling/ci/lanes.ts` reads the workflows and the packages' `test` scripts): a fast or slow file needs a command in `ci.yml`, a nightly file one in `nightly.yml`.
+
+The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
+
+#### Seeds
+
+A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run jobs pass random ones.
+
+A test sleep of any length fails lint (`polaris/no-fixed-sleep`) unless a `while`, `do` or `for(;;)` loop polls with it, up to 50 ms a turn; `*.nightly.test.ts` is exempt ([the rule](packages/lint-config/README.md#polarisno-fixed-sleep-pluginspolarisfixedsleepmjs)). That poll has no cap: one that gives up after a number of tries or an elapsed time fails lint too (`polaris/no-capped-poll`, [the rule](packages/lint-config/README.md#polarisno-capped-poll-pluginspolariscappedpollmjs)), so the test's own timeout is the only limit. That is 60 s by default (`tooling/test/watchdog.ts`; `apps/daemon`'s preload sets it too), and no test sets a shorter one: it only ends a hang.
+
+#### Regression entries
+
+A random seed's find becomes a fixed case that every later run replays first, on PRs too. A failing model test prints a line for it, and the nightly's `ci-red` issue carries the same line:
+
+```
+Regression entry for apps/daemon/src/verification/store.model.slow.regressions.json: {"seed":20261222,"path":"0","case":"01056c51a28c","issue":"ENG-"}
+Regression entry for packages/client/src/resume.tear.regressions.json: {"token":"tpbt1_…","issue":"ENG-"}
+```
+
+In the PR that fixes the bug, add the entry to the JSON array in that file (create it if it isn't there) with the issue's number. Check that the test fails on the entry with the fix undone and passes with it.
+
+- **fast-check**: the test calls `pbtAssert(import.meta.path, property, { numRuns, ...pbtSeed() })` (`apps/daemon/src/verification/pbt.ts`) instead of `fc.assert`. `case` fingerprints the input that `seed` and `path` draw.
+- **Tear models**: `tooling/test/tear.ts` replays the tokens, so any `*.tear.ts` can have entries when it runs through a package's `test` script or `bun run test:tear`; plain `bunx tear test` skips them.
+- **Tear properties** have no file: replay with the printed `PBT_REPLAY=…`, then pin the minimal input with `.example([...])`.
+
+A malformed entry fails the test, and so does a stale one (the generators or choices changed, so it no longer replays the same case) and a file no test reads. For a stale entry, find the bug again with its fix undone and commit the new entry, or delete it if another test covers the bug.
 
 #### Tear model and property tests
 
@@ -195,7 +217,7 @@ Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held fo
 
 ### Quarantine
 
-A test that flakes goes into quarantine the first time, and CI never retries it. `tooling/test/quarantine.json` lists each one by file, test, OS, issue and date; every run prints what it skips, and the nightly still runs them.
+A test that flakes is made deterministic or goes into quarantine the first time, and CI never retries it. `tooling/test/quarantine.json` lists each one by file, test, OS, issue and date; every run prints what it skips, and the nightly still runs them.
 
 `bun run lint` fails on an entry without an `ENG-` issue and on one whose file is gone. An entry older than 30 days has expired: it fails no check, but lint prints it and the nightly's Quarantined job lists it in its summary. Fix the test or delete it. Remove the entry in the change that fixes the test. [`tooling/test/quarantine.md`](tooling/test/quarantine.md) has the steps and the entry format.
 
@@ -217,7 +239,7 @@ Every change reaches main through a pull request, so the required lane runs on i
 gh pr merge <number> --merge --subject "Merge: <what changed> (ENG-123)"
 ```
 
-Branch protection and auto-merge are not on yet, so check that `CI` is green before you merge. Once they are on, add `--auto` (`gh pr merge --auto --merge …`) and GitHub merges when the required lane passes.
+Merge only when `CI` is green. The ruleset that enforces this is not on yet, so check it yourself; once it is, add `--auto` (`gh pr merge --auto --merge …`) and GitHub merges when the required lane passes.
 
 An admin who must merge past a red required lane uses `--admin` and says why in a `ci-bypass: <reason>` line in the merge message:
 
@@ -229,9 +251,9 @@ The nightly's bypass job lists each merge to main from the last day with that li
 
 ### A red main or nightly
 
-A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test.
+A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test. When a model or property test failed, the issue has the entry to commit with the fix (see [Regression entries](#regression-entries)).
 
-A job no runner acquired has no result, so it is neither of those: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. `ci-rerun.yml` re-runs such jobs once when the run finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. If they still have no result and no re-run is coming, one rolling issue, `CI red: <workflow> / no runner`, lists them and blames no test, and it says so when a later run gets a runner for every job. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
+A job no runner acquired has no result: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. A required job in this state still blocks `CI`, but `ci-red` warns without filing a test failure. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
 
 ## Borrowed code
 

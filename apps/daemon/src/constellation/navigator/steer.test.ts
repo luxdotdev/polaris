@@ -112,7 +112,7 @@ describe("the Navigator steers only by messaging the Lead", () => {
       }),
     ],
   ] as const)("%s from the Navigator is refused", (_, command) => {
-    expect(codes(attached, NAV, command)).toContain("E-AUTHORITY");
+    expect(codes(attached, NAV, command)).toEqual(["E-AUTHORITY"]);
   });
 
   test("it cannot confer decision authority on the Lead", () => {

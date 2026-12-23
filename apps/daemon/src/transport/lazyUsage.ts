@@ -9,7 +9,7 @@ import type { UsageSessions } from "../usage/sessions.ts";
 import { LimitSourceCache, type SourceInventory } from "../usage/sources/cache.ts";
 import { type LimitSourceOptions, startLimitSources } from "../usage/sources/index.ts";
 import type { UsageIndexOptions } from "../usage/UsageIndex.ts";
-import { cacheDaemonBuild } from "./lazy.ts";
+import { cacheScopedBuild } from "./lazy.ts";
 
 /**
  * The Usage index and its Plan Limit sink, loaded on the first Usage request or reported Plan
@@ -28,7 +28,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
         | { readonly codexbarFound: boolean; readonly refresh: Effect.Effect<void> }
         | undefined;
 
-      const load = yield* cacheDaemonBuild(
+      const load = yield* cacheScopedBuild(indexScope, (attempt) =>
         Effect.gen(function* () {
           const module = yield* Effect.promise(() => import("../usage/UsageIndex.ts"));
 
@@ -45,7 +45,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
           const built = yield* Layer.buildWithMemoMap(
             module.UsageIndexLive({ ...usageOptions, quotaVersion }),
             memoMap,
-            indexScope
+            attempt
           ).pipe(Effect.provide(context), Effect.orDie);
 
           loaded = Context.get(built, UsageIndex);

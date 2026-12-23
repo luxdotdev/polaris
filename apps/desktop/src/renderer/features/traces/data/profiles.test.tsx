@@ -1,14 +1,15 @@
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { fixtureProfilesApi } from "../preview/profiles.ts";
 import {
   hostIn,
   mountProfiles,
   openProfilesTab,
+  resetProfilesTest,
   watching,
 } from "../ui/profile/profiles.testing.tsx";
 
-afterEach(cleanup);
+afterEach(resetProfilesTest);
 
 const DISCONNECTED = { code: "Disconnected", message: "The connection to Mac Studio closed" };
 

@@ -43,7 +43,7 @@ import {
   type RefInspection,
   type Reference,
 } from "./constellation.reference.testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const X = TaskId.make("X");
 
@@ -497,7 +497,8 @@ const RUNS = pbtRuns(100);
 test(
   "Inspection sequences: the real decider and fold agree with independent guards, routes and what the Lead hears",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.integer({ min: 0, max: 29 }), { minLength: 20, maxLength: 80 }),
         (operations) => {

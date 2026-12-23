@@ -1,5 +1,6 @@
 import type { AutoUpdater, Event } from "electron";
 import type { AppUpdateChannel, AppUpdateFailure, AppUpdateView } from "../../shared/appUpdates.ts";
+import { scheduleTimer, type Schedule } from "./clock.ts";
 import type { LocalFeed } from "./localFeed.ts";
 import { updateFeedUrl } from "./platform.ts";
 import { macRelease, windowsRelease, type OfferedUpdate } from "./release.ts";
@@ -16,10 +17,10 @@ export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const FEED_TIMEOUT_MS = 15_000;
 
 /** Squirrel reads the Update from loopback and unpacks it; longer than this is a failure. */
-const HANDOVER_TIMEOUT_MS = 5 * 60_000;
+export const HANDOVER_TIMEOUT_MS = 5 * 60_000;
 
 /** Progress reaches About, the native menu and the K menu at most this often. */
-const PROGRESS_INTERVAL_MS = 500;
+export const PROGRESS_INTERVAL_MS = 500;
 
 type UpdateHeaders = {
   "X-Polaris-macOS-Version"?: string;
@@ -53,8 +54,8 @@ export interface UpdateInput {
   /** The platform's check of a finished download; tests replace it. */
   readonly verify?: Verify;
   readonly progressIntervalMs?: number;
-  /** Replaces `HANDOVER_TIMEOUT_MS`; tests only. */
-  readonly handoverTimeoutMs?: number;
+  /** The Update is verified and served; it goes to Squirrel now, or once a quiet one frees the slot. */
+  readonly onStaged?: (version: string) => void;
   /** The package's request, which refuses a redirect off https; the app passes `downloadFetch`. */
   readonly download?: (url: string, init: RequestInit) => Promise<Response>;
   readonly save: (change: {
@@ -64,15 +65,9 @@ export interface UpdateInput {
   }) => void;
   readonly publish: (view: AppUpdateView) => void;
   readonly now?: () => number;
-  readonly schedule?: (run: () => void, delay: number) => () => void;
+  /** Every timer the updater sets: checks, Squirrel's time limit and a silent download server. */
+  readonly schedule?: Schedule;
 }
-
-const scheduleCheck = (run: () => void, delay: number) => {
-  const timer = setTimeout(run, delay);
-  timer.unref();
-
-  return () => clearTimeout(timer);
-};
 
 /** One Squirrel operation, in flight from `checkForUpdates` until its terminal event or timeout. */
 interface Handover {
@@ -95,10 +90,9 @@ export const createAppUpdates = (input: UpdateInput) => {
   const platform = input.platform ?? "darwin";
   const windows = platform === "win32";
   const now = input.now ?? Date.now;
-  const schedule = input.schedule ?? scheduleCheck;
+  const schedule = input.schedule ?? scheduleTimer;
   const abort = new AbortController();
   let cancelTimer: (() => void) | null = null;
-  const handoverTimeoutMs = input.handoverTimeoutMs ?? HANDOVER_TIMEOUT_MS;
   let handover: Handover | null = null;
   let staging: Staging | null = null;
   /** A feed request is in flight. */
@@ -114,6 +108,8 @@ export const createAppUpdates = (input: UpdateInput) => {
   const wakes = new Set<() => void>();
   /** A download dropped by a Channel change, until it has stopped. */
   let leaving: Promise<void> = Promise.resolve();
+  /** Each check, from its request to its download's handover or end. */
+  const running = new Set<Promise<void>>();
   let disposed = false;
 
   let view: AppUpdateView = {
@@ -198,7 +194,7 @@ export const createAppUpdates = (input: UpdateInput) => {
     if (ended === null) return;
     stale.push(ended);
     hold?.();
-    hold = windows ? () => undefined : scheduleCheck(release, handoverTimeoutMs);
+    hold = windows ? () => undefined : schedule(release, HANDOVER_TIMEOUT_MS);
     fail({ stage: windows ? "install" : "verify", version: ended.version, percent: null });
   };
 
@@ -286,7 +282,7 @@ export const createAppUpdates = (input: UpdateInput) => {
     let last = Number.NEGATIVE_INFINITY;
 
     return (receivedBytes: number, totalBytes: number | null) => {
-      const at = Date.now();
+      const at = now();
 
       if (staging !== mine) return;
 
@@ -306,10 +302,14 @@ export const createAppUpdates = (input: UpdateInput) => {
       signal,
       onProgress: progress(update.version, mine),
       verify: input.verify,
+      schedule,
     }).catch((): Staged => ({ ok: false, stage: "download", percent: null }));
 
     // Squirrel runs one operation at a time: a new feed waits for a quiet one to end or lapse.
-    if (staged.ok) await nativeIdle(signal);
+    if (staged.ok) {
+      input.onStaged?.(update.version);
+      await nativeIdle(signal);
+    }
 
     if (disposed || staging !== mine) {
       if (staged.ok) void staged.feed.close();
@@ -328,7 +328,7 @@ export const createAppUpdates = (input: UpdateInput) => {
     const started: Handover = {
       version: update.version,
       feed: staged.feed,
-      cancelTimeout: scheduleCheck(abandon, handoverTimeoutMs),
+      cancelTimeout: schedule(abandon, HANDOVER_TIMEOUT_MS),
     };
 
     handover = started;
@@ -449,7 +449,7 @@ export const createAppUpdates = (input: UpdateInput) => {
     asking = true;
     const channel = view.channel;
 
-    void ask(headers).then((update) => {
+    const run = ask(headers).then((update) => {
       asking = false;
 
       if (disposed) return undefined;
@@ -464,6 +464,9 @@ export const createAppUpdates = (input: UpdateInput) => {
       return answered(update);
     });
 
+    running.add(run);
+    void run.finally(() => running.delete(run));
+
     return view;
   };
 
@@ -473,6 +476,10 @@ export const createAppUpdates = (input: UpdateInput) => {
 
   return {
     get: () => view,
+    /** Resolves once no check is asking, downloading or waiting for Squirrel's slot. */
+    idle: async () => {
+      while (running.size > 0) await Promise.allSettled(running);
+    },
     check,
     start: () => {
       if (view.automatic && !input.firstRun) check();

@@ -1,12 +1,15 @@
 import "../../../test/dom.testing.ts";
 import { Actor, QueuedTurn, TurnId } from "@polaris/protocol";
-import { Toaster } from "@polaris/ui";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { dismissToast, Toaster } from "@polaris/ui";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { at, sessionId } from "../../../store/fixtures.testing.ts";
 import { QueuedTurns } from "./QueuedTurns.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  dismissToast();
+});
 
 const queued = new QueuedTurn({
   id: TurnId.make("q1"),
@@ -52,16 +55,19 @@ describe("editing a queued turn", () => {
     fireEvent.change(box, { target: { value: "/btw why the retry?" } });
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(screen.getByText("Save"));
-    await act(() => Bun.sleep(5));
 
     // SAFETY: the queued turn's editor is an input.
     expect([edits, (screen.getByLabelText("Queued turn") as HTMLInputElement).value]).toEqual([
       [],
       "/btw why the retry?",
     ]);
-    expect(within(document.body).getAllByText(/A queued turn can't be an aside/)).not.toHaveLength(
-      0
-    );
+    expect(
+      await within(document.body).findAllByText(
+        /A queued turn can't be an aside/,
+        {},
+        { timeout: 10_000 }
+      )
+    ).not.toHaveLength(0);
   });
 
   test("any other edit saves", () => {

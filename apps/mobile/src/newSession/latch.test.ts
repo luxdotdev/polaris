@@ -87,6 +87,7 @@ test("Start while dictating: a late transcript changes neither the field nor the
 
   mic.toggle();
   await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(heard).toHaveLength(1);
 
   const latch = startLatch(ids());
   const sent: Array<string> = [];

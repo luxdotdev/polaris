@@ -15,7 +15,16 @@ import {
   WorkerPlacement,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, type Scope } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Predicate,
+  type Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { A, AT, C, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
@@ -30,6 +39,9 @@ import {
   ConstellationDelivery,
   ConstellationSessionEffects,
   ConstellationRemoteDelivery,
+  DeliveryObserved,
+  DeliveryInputObserved,
+  type DeliveryInputObservation,
   type DeliveryPacket,
 } from "./index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -89,7 +101,7 @@ export const send = Effect.fnUntraced(function* (id: SessionId, text: string = "
   });
 });
 
-export const finish = Effect.fnUntraced(function* (
+const endTurn = Effect.fnUntraced(function* (
   id: SessionId,
   status: "completed" | "interrupted" | "failed" = "completed",
   at: string = AT
@@ -99,7 +111,8 @@ export const finish = Effect.fnUntraced(function* (
 
   if (turn === undefined) throw new Error("no working Turn");
   yield* signal(id, { type: "harness.opened" });
-  yield* signal(id, {
+
+  return yield* signal(id, {
     type: "harness.turnEnded",
     turnId: turn.id,
     status,
@@ -109,21 +122,52 @@ export const finish = Effect.fnUntraced(function* (
   });
 });
 
-/** Polls until `timeoutMs` passes, measured by the clock: Windows timers sleep ~15 ms, not 5. */
-export const wait = Effect.fnUntraced(function* (
-  predicate: () => Effect.Effect<boolean>,
-  timeoutMs: number = 3_000
-) {
-  const deadline = Date.now() + timeoutMs;
+export const finish = (...args: Parameters<typeof endTurn>) => endTurn(...args).pipe(Effect.asVoid);
 
-  do {
-    if (yield* predicate()) return;
-    yield* Effect.promise(() => Bun.sleep(5));
-  } while (Date.now() < deadline);
+class DeliveryWatermark extends Context.Service<
+  DeliveryWatermark,
+  SubscriptionRef.SubscriptionRef<number>
+>()("polaris/test/constellation/DeliveryWatermark") {}
 
-  if (yield* predicate()) return;
+const deliveryObservation = Layer.effectContext(
+  Effect.gen(function* () {
+    const watermark = yield* SubscriptionRef.make(-1);
 
-  throw new Error("delivery did not settle");
+    return Context.make(DeliveryWatermark, watermark).pipe(
+      Context.add(DeliveryObserved, (sequence) => SubscriptionRef.set(watermark, sequence))
+    );
+  })
+);
+
+/** Wait for recovery (the default) or a sequence the delivery observer subscribes to. */
+export const awaitDelivery = Effect.fnUntraced(function* (sequence = 0) {
+  const watermark = yield* DeliveryWatermark;
+
+  yield* SubscriptionRef.changes(watermark).pipe(
+    Stream.filter((observed) => observed >= sequence),
+    Stream.take(1),
+    Stream.runDrain
+  );
+});
+
+export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<typeof endTurn>) {
+  const result = yield* endTurn(...args);
+
+  const ended = Predicate.isTagged(result, "Committed")
+    ? result.envelopes.find((item) => Predicate.isTagged(item.event, "TurnEnded"))
+    : undefined;
+
+  if (ended === undefined) throw new Error("No TurnEnded commit to observe");
+  yield* awaitDelivery(ended.sequence);
+});
+
+/** Real time, though a world runs on a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
+
+/** Polls a condition that must come true; the test's own timeout is the only limit. */
+export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<boolean>) {
+  while (!(yield* predicate()))
+    yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
 });
 
 export const setup = Effect.fnUntraced(function* (
@@ -216,10 +260,14 @@ export const world = (
   options: {
     readonly listening?: Effect.Effect<void>;
     readonly canSteer?: boolean;
+    readonly onCanSteer?: (id: SessionId) => Effect.Effect<void>;
+    readonly wrapClock?: (clock: TestClock.TestClock) => TestClock.TestClock;
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
+    readonly onInputJob?: (observation: DeliveryInputObservation) => Effect.Effect<void>;
     readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
+    readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
     readonly attempt?: ReturnType<typeof draft>;
     readonly additionalAttempts?: ReadonlyArray<ReturnType<typeof draft>>;
     readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void | "expired">;
@@ -243,6 +291,15 @@ export const world = (
   const steers: string[] = [];
   const retired: SessionId[] = [];
 
+  const sqlite = EventStore.layerSqlite(file);
+
+  const storeLayer =
+    options.wrapStore === undefined
+      ? sqlite
+      : Layer.effect(EventStore, Effect.map(EventStore, options.wrapStore)).pipe(
+          Layer.provide(sqlite)
+        );
+
   const effects = Layer.effect(
     ConstellationSessionEffects,
     Effect.gen(function* () {
@@ -262,7 +319,8 @@ export const world = (
             if (options.onRun !== undefined)
               yield* options.onRun(turn).pipe(Effect.provideService(EventStore, store));
           }),
-        canSteer: () => Effect.succeed(options.canSteer ?? true),
+        canSteer: (id) =>
+          (options.onCanSteer?.(id) ?? Effect.void).pipe(Effect.as(options.canSteer ?? true)),
         steer: (id: SessionId, text: string) =>
           Effect.sync(() => {
             if (options.refuseSteer?.(id) === true) return false;
@@ -278,7 +336,7 @@ export const world = (
           }),
       };
     })
-  ).pipe(Layer.provideMerge(EventStore.layerSqlite(file)));
+  ).pipe(Layer.provideMerge(storeLayer));
 
   const runtime = withHandoverPreparation({
     prepare: () =>
@@ -299,7 +357,10 @@ export const world = (
       ? ConstellationDelivery.layer.pipe(Layer.provideMerge(inspectionRunner))
       : ConstellationDelivery.layer;
 
-  const layer = Layer.mergeAll(Constellations.layer, delivery).pipe(
+  const layer = Layer.mergeAll(
+    Constellations.layer,
+    delivery.pipe(Layer.provideMerge(deliveryObservation))
+  ).pipe(
     Layer.provideMerge(
       (options.runtime ?? Layer.succeed(ConstellationRuntime)(runtime)).pipe(
         Layer.provide(configured)
@@ -308,6 +369,7 @@ export const world = (
     Layer.provideMerge(configured),
     Layer.provide(Layer.succeed(DaemonListening)(options.listening ?? Effect.void)),
     Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
+    Layer.provide(Layer.succeed(DeliveryInputObserved)(options.onInputJob)),
     Layer.provide(
       options.branches === undefined
         ? Layer.empty
@@ -328,6 +390,7 @@ export const world = (
       | Scope.Scope
       | Constellations
       | ConstellationDelivery
+      | DeliveryWatermark
       | EventStore
       | ConstellationSessionEffects
       | WorktreeSetupService
@@ -337,7 +400,14 @@ export const world = (
       effect.pipe(
         Effect.scoped,
         Effect.provide(layer),
-        Effect.provide(TestClock.layer({ warningDelay: "1 hour" }))
+        Effect.provide(
+          options.wrapClock === undefined
+            ? TestClock.layer({ warningDelay: "1 hour" })
+            : Layer.effect(
+                Clock.Clock,
+                TestClock.make({ warningDelay: "1 hour" }).pipe(Effect.map(options.wrapClock))
+              )
+        )
       )
     );
 

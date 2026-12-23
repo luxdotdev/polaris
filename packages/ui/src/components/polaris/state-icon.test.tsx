@@ -1,39 +1,77 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 
+import {
+  PixelArchiveIcon,
+  PixelFailedIcon,
+  PixelHandIcon,
+  PixelHourglassIcon,
+  PixelTerminalIcon,
+} from "../../icons/pixel";
 import { SEVERITIES, SEVERITY_MARKS, SeverityBadge } from "./severity-badge";
 import { SESSION_STATES, STATE_GLYPHS, STATE_LABELS, StateIcon } from "./state-icon";
 
 afterEach(cleanup);
 
-describe("StateIcon", () => {
-  test("maps each state to DESIGN.md's glyph", () => {
-    expect(STATE_GLYPHS).toEqual({
-      starting: "dither-still",
-      working: "dither-moving",
-      "needs-you": "pixel-hand",
-      idle: "dot-solid",
-      "in-terminal": "pixel-terminal",
-      dormant: "dot-hollow",
-      failed: "pixel-failed",
-      limited: "pixel-hourglass",
-      archived: "pixel-archive",
-    });
-  });
+/** DESIGN.md's Session State table: each state's drawn form and tone. */
+const DRAWN = [
+  ["starting", "still dither", "polaris-dither"],
+  ["working", "moving dither", "polaris-dither"],
+  ["needs-you", "hand", "text-needs-you"],
+  ["idle", "solid dot", "bg-text-subtle"],
+  ["in-terminal", "terminal", "text-text-subtle"],
+  ["dormant", "hollow dot", "border-text-faint"],
+  ["failed", "failed", "text-failed"],
+  ["limited", "hourglass", "text-text-subtle"],
+  ["archived", "archive", "text-text-subtle"],
+] as const;
 
+const PIXEL_ICONS = {
+  hand: PixelHandIcon,
+  terminal: PixelTerminalIcon,
+  failed: PixelFailedIcon,
+  hourglass: PixelHourglassIcon,
+  archive: PixelArchiveIcon,
+};
+
+/** What a rendered state icon draws, told by its pixels rather than its data attributes. */
+function formOf(icon: HTMLElement): string | undefined {
+  const svg = icon.querySelector("svg");
+
+  if (svg !== null) {
+    return Object.entries(PIXEL_ICONS).find(([, Icon]) => {
+      const { container } = render(<Icon />);
+
+      return container.querySelector("svg")?.innerHTML === svg.innerHTML;
+    })?.[0];
+  }
+
+  if (icon.querySelector(".polaris-dither") !== null)
+    return icon.querySelector("[data-moving]") === null ? "still dither" : "moving dither";
+
+  return icon.querySelector(".border") === null ? "solid dot" : "hollow dot";
+}
+
+describe("StateIcon", () => {
   test("gives every state its own form, so none is told apart by colour alone", () => {
     expect(new Set(Object.values(STATE_GLYPHS)).size).toBe(SESSION_STATES.length);
   });
 
-  test("renders a labelled glyph with no visible text", () => {
-    for (const state of SESSION_STATES) {
+  test.each(DRAWN)(
+    "%s is a labelled glyph with no visible text, drawn as %s",
+    (state, form, tone) => {
       const { getByRole } = render(<StateIcon state={state} harness="claude" />);
       const icon = getByRole("img", { name: STATE_LABELS[state] });
 
-      expect(icon.getAttribute("data-glyph")).toBe(STATE_GLYPHS[state]);
       expect(icon.textContent).toBe("");
-      cleanup();
+      expect(icon.childElementCount).toBe(1);
+      expect(formOf(icon)).toBe(form);
+      expect(icon.firstElementChild?.getAttribute("class")?.split(" ")).toContain(tone);
     }
+  );
+
+  test("the table covers every Session State", () => {
+    expect(DRAWN.map(([state]) => state).toSorted()).toEqual(SESSION_STATES.toSorted());
   });
 
   test("only Working moves", () => {
@@ -78,38 +116,16 @@ describe("SeverityBadge", () => {
   });
 });
 
-describe("rule/severity-vs-state", () => {
-  test("a Severity and a Session State never share a form", () => {
-    const stateForms = new Set<string>(Object.values(STATE_GLYPHS));
-
-    for (const mark of Object.values(SEVERITY_MARKS)) expect(stateForms.has(mark)).toBe(false);
-  });
-
-  test("states render as unlabelled glyphs; severities as labelled badges", () => {
-    const { container } = render(
-      <>
-        <StateIcon state="needs-you" harness="claude" />
-        <SeverityBadge severity="medium" />
-        <StateIcon state="failed" harness="claude" />
-        <SeverityBadge severity="critical" />
-      </>
-    );
-
-    const states = container.querySelectorAll("[data-slot=state-icon]");
-    const badges = container.querySelectorAll("[data-slot=severity-badge]");
-
-    for (const state of states) {
-      expect(state.getAttribute("role")).toBe("img");
-      expect(state.textContent).toBe("");
-    }
-
-    for (const badge of badges) {
-      expect(badge.querySelector("[data-slot=state-icon]")).toBeNull();
-    }
-  });
-});
-
 describe("leaving Working", () => {
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => {
+    cleanup();
+    jest.useRealTimers();
+  });
+
+  const advance = (ms: number) => act(async () => void jest.advanceTimersByTime(ms));
+
   test("fades the dither out over 200ms, then removes it", async () => {
     const { container, rerender } = render(<StateIcon state="working" harness="claude" />);
 
@@ -121,36 +137,29 @@ describe("leaving Working", () => {
     expect(leaving?.hasAttribute("data-moving")).toBe(true);
     expect(container.querySelector("[data-glyph=dot-solid]")).not.toBeNull();
 
-    await act(() => new Promise((resolve) => setTimeout(resolve, 250)));
+    await advance(199);
+    expect(container.querySelector("[data-leaving]")).not.toBeNull();
+    await advance(1);
     expect(container.querySelector("[data-leaving]")).toBeNull();
   });
 
   test("Working resumed mid-exit keeps the same dither, so it resumes instead of replaying", async () => {
-    jest.useFakeTimers();
+    const { container, rerender } = render(<StateIcon state="working" harness="claude" />);
+    const dither = container.querySelector(".polaris-dither");
 
-    try {
-      const { container, rerender } = render(<StateIcon state="working" harness="claude" />);
-      const dither = container.querySelector(".polaris-dither");
+    rerender(<StateIcon state="idle" harness="claude" />);
+    expect(container.querySelector(".polaris-dither") === dither).toBe(true);
+    expect(dither?.hasAttribute("data-leaving")).toBe(true);
 
-      rerender(<StateIcon state="idle" harness="claude" />);
-      expect(container.querySelector(".polaris-dither")).toBe(dither);
-      expect(dither?.hasAttribute("data-leaving")).toBe(true);
+    await advance(100);
+    rerender(<StateIcon state="working" harness="claude" />);
+    expect(container.querySelector(".polaris-dither") === dither).toBe(true);
+    expect(container.querySelectorAll("[data-leaving]").length).toBe(0);
+    expect(container.querySelectorAll("[data-moving]").length).toBe(1);
 
-      await act(async () => {
-        jest.advanceTimersByTime(100);
-      });
-      rerender(<StateIcon state="working" harness="claude" />);
-      expect(container.querySelector(".polaris-dither")).toBe(dither);
-      expect(dither?.hasAttribute("data-leaving")).toBe(false);
-
-      rerender(<StateIcon state="idle" harness="claude" />);
-      await act(async () => {
-        jest.advanceTimersByTime(200);
-      });
-      expect(container.querySelector(".polaris-dither")).toBeNull();
-    } finally {
-      jest.useRealTimers();
-    }
+    rerender(<StateIcon state="idle" harness="claude" />);
+    await advance(200);
+    expect(container.querySelectorAll(".polaris-dither").length).toBe(0);
   });
 
   test("never leaves from another state", () => {
@@ -158,14 +167,5 @@ describe("leaving Working", () => {
 
     rerender(<StateIcon state="needs-you" harness="claude" />);
     expect(container.querySelector("[data-leaving]")).toBeNull();
-  });
-
-  test("cancels the exit if Working resumes", () => {
-    const { container, rerender } = render(<StateIcon state="working" harness="codex" />);
-
-    rerender(<StateIcon state="needs-you" harness="codex" />);
-    rerender(<StateIcon state="working" harness="codex" />);
-    expect(container.querySelector("[data-leaving]")).toBeNull();
-    expect(container.querySelectorAll("[data-moving]").length).toBe(1);
   });
 });

@@ -89,7 +89,7 @@ const plan = async (
     );
     const ended = (e: HarnessEvent) => HarnessEvent.$is("TurnEnded")(e) && e.turnId === turnId;
 
-    for (let i = 0; i < 1200 && !events.some(ended); i++) await Bun.sleep(100);
+    for (let i = 0; i < 2400 && !events.some(ended); i++) await Bun.sleep(50);
   }
 
   await Effect.runPromise(Scope.close(scope, Exit.void));

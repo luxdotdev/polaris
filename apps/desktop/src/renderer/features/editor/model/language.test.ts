@@ -6,7 +6,6 @@ import * as P from "@polaris/protocol";
 import {
   LANGUAGES,
   LANGUAGE_IDS,
-  LANGUAGE_NAMES,
   languageByName,
   languageFor,
   type LanguageId,
@@ -58,7 +57,7 @@ const samples: Readonly<Record<Exclude<LanguageId, "plain">, string>> = {
 
 const spansFor = async (id: LanguageId, doc: string) => {
   const state = EditorState.create({ doc, extensions: await loadLanguage(id) });
-  const tree = ensureSyntaxTree(state, doc.length, 1000);
+  const tree = ensureSyntaxTree(state, doc.length, Number.POSITIVE_INFINITY);
   const spans: Array<{ text: string; classes: string }> = [];
 
   if (tree !== null)
@@ -72,7 +71,6 @@ const spansFor = async (id: LanguageId, doc: string) => {
 describe("local language associations", () => {
   test("every advertised extension and filename resolves, including the managed catalog", () => {
     for (const id of LANGUAGE_IDS) {
-      expect(LANGUAGE_NAMES[id]).toBe(LANGUAGES[id].name);
       expect(languageByName(LANGUAGES[id].name)).toBe(id);
 
       for (const extension of LANGUAGES[id].extensions)
@@ -116,13 +114,14 @@ describe("lazy grammars", () => {
     expect(await loadLanguage("plain")).toEqual([]);
   });
 
-  test("each advertised grammar parses and produces syntax spans locally", async () => {
-    for (const [name, doc] of Object.entries(samples)) {
+  test.each(Object.entries(samples))(
+    "the advertised %s grammar parses and produces syntax spans locally",
+    async (name, doc) => {
       const id = languageByName(name);
       expect(id).toBeDefined();
-      expect((await spansFor(id ?? "plain", doc)).length, name).toBeGreaterThan(0);
+      expect((await spansFor(id ?? "plain", doc)).length).toBeGreaterThan(0);
     }
-  });
+  );
 
   test("dotenv quoted multiline values, escapes, comments and interpolation", async () => {
     const spans = await spansFor(

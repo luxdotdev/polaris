@@ -7,7 +7,6 @@ import {
   failedBody,
   type Failed,
   failedWell,
-  moreSessions,
   needsConfirm,
   restartingFooter,
 } from "./model.ts";
@@ -63,11 +62,6 @@ describe("the confirm's body", () => {
     );
     expect(confirmBody(interrupts(0, 1, 0))).toBe("1 terminal closes.");
     expect(confirmBody(interrupts(0, 0, 2))).toBe("2 pending approvals are withdrawn.");
-  });
-
-  test("lists three working sessions, then how many more", () => {
-    expect(moreSessions(interrupts(3, 0, 0))).toBeNull();
-    expect(moreSessions(interrupts(5, 0, 0))).toBe("+2 more");
   });
 });
 

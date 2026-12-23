@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { Effect, Stream } from "effect";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
+import { Clock, Deferred, Duration, Effect, Queue, Stream } from "effect";
 import {
   postTraces,
   until,
@@ -103,7 +105,6 @@ test("pressure keeps error Spans, removes ordinary Spans first and marks partial
 test("age retention keeps explicitly linked traces, and never mixes checkouts or prefixes", () =>
   withTraceFixture(
     async (f) => {
-      await Effect.runPromise(f.store.list(f.root));
       expect((await postTraces(f.endpoint!)).status).toBe(200);
       await Effect.runPromise(f.store.link(f.root, TRACE_ID));
       const other = "1234567890abcdef0000000000000001";
@@ -116,59 +117,107 @@ test("age retention keeps explicitly linked traces, and never mixes checkouts or
       expect(
         (await Effect.runPromise(Effect.flip(f.store.get("another-checkout", TRACE_ID)))).code
       ).toBe("E-TRACE-NOT-FOUND");
-      await until(async () => (await Effect.runPromise(f.store.list(f.root))).traces.length === 1);
+      // Both spans are stored before aging them; the read must prune only the unlinked one.
+      using db = new Database(join(f.root, "traces.sqlite"));
+      expect(db.query("UPDATE spans SET age=0 WHERE checkout=?").run(f.root).changes).toBe(2);
       const result = await Effect.runPromise(f.store.list(f.root));
       expect(result.traces.map((trace) => trace.id)).toEqual([TRACE_ID]);
       expect(result.traces[0]?.linked).toBe(true);
     },
-    { maxAgeMs: 1000 }
+    { maxAgeMs: 86400_000 }
   ));
 
-test("worker starts on demand, flushes before quiet exit, and reopens persisted records", () =>
-  withTraceFixture(
+test("worker starts on demand, flushes before quiet exit, and reopens persisted records", () => {
+  const quiet: Array<{ expire: () => void; ms: number }> = [];
+
+  return withTraceFixture(
     async (f) => {
       expect(await Effect.runPromise(f.store.workerRunning)).toBe(false);
       expect((await Effect.runPromise(f.store.list(f.root))).traces).toEqual([]);
       expect(await Effect.runPromise(f.store.workerRunning)).toBe(false);
       expect((await postTraces(f.endpoint!)).status).toBe(200);
       expect(await Effect.runPromise(f.store.workerRunning)).toBe(true);
+      expect(quiet.at(-1)?.ms).toBe(30_000);
+      quiet.at(-1)?.expire();
       await until(async () => !(await Effect.runPromise(f.store.workerRunning)));
       expect((await Effect.runPromise(f.store.get(f.root, TRACE_ID))).summary.spans).toBe(1);
     },
-    { quietMs: 80, flushMs: 500 }
-  ));
+    {
+      // Longer than the test: only the exit can have written the records.
+      flushMs: 3_600_000,
+      startQuietTimer: (expire, ms) => {
+        quiet.push({ expire, ms });
 
-test("watch coalesces a continuous ingest stream to at most four snapshots per second", () =>
-  withTraceFixture(async (f) => {
-    const events: Array<{ at: number; total: number }> = [];
-    const controller = new AbortController();
+        return setTimeout(() => {}, 0);
+      },
+    }
+  );
+}, 60_000);
 
-    const watching = Effect.runPromise(
-      Stream.runForEach(f.store.watch(f.root), (page) =>
-        Effect.sync(() => {
-          events.push({ at: performance.now(), total: page.total });
-        })
-      ),
-      { signal: controller.signal }
-    ).catch(() => {});
-
-    try {
-      for (let i = 1; i <= 30; i++) {
+test(
+  "watch coalesces a continuous ingest stream to at most four snapshots per second",
+  () =>
+    withTraceFixture(async (f) => {
+      const post = async (i: number) => {
         const traceId = i.toString(16).padStart(32, "0");
         expect(
           (await postTraces(f.endpoint!, traceFixture([spanFixture({ traceId })]))).status
         ).toBe(200);
-        await Bun.sleep(10);
-      }
+        // The worker reports the change before it answers the flush.
+        await Effect.runPromise(f.store.flush);
+      };
 
-      await until(() => events.at(-1)?.total === 30);
-      expect(events[0]?.total).toBe(0);
-      expect(events.length).toBeLessThan(8);
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const totals = yield* Queue.unbounded<number>();
+            const waits = yield* Queue.unbounded<{ ms: number; over: Deferred.Deferred<void> }>();
+            const live = yield* Clock.Clock;
 
-      for (let i = 1; i < events.length; i++)
-        expect(events[i]!.at - events[i - 1]!.at).toBeGreaterThanOrEqual(245);
-    } finally {
-      controller.abort();
-      await watching;
-    }
-  }));
+            const clock: Clock.Clock = {
+              currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+              currentTimeMillis: live.currentTimeMillis,
+              currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+              currentTimeNanos: live.currentTimeNanos,
+              monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+              monotonicTimeNanos: live.monotonicTimeNanos,
+              sleep: (duration) =>
+                Effect.gen(function* () {
+                  const over = yield* Deferred.make<void>();
+                  yield* Queue.offer(waits, { ms: Duration.toMillis(duration), over });
+                  yield* Deferred.await(over);
+                }),
+            };
+
+            yield* Stream.runForEach(f.store.watch(f.root), (page) =>
+              Queue.offer(totals, page.total)
+            ).pipe(Effect.provideService(Clock.Clock, clock), Effect.forkScoped);
+
+            expect(yield* Queue.take(totals)).toBe(0);
+            yield* Effect.promise(() => post(1));
+            const first = yield* Queue.take(waits);
+            expect(first.ms).toBe(250);
+
+            for (let i = 2; i <= 30; i++) yield* Effect.promise(() => post(i));
+            // 29 more changes arrived within the wait, and none of them made a snapshot.
+            expect(yield* Queue.size(totals)).toBe(0);
+            yield* Deferred.succeed(first.over, undefined);
+            expect(yield* Queue.take(totals)).toBe(30);
+
+            // They leave one more change, behind one more wait.
+            const second = yield* Queue.take(waits);
+            expect(second.ms).toBe(250);
+            yield* Deferred.succeed(second.over, undefined);
+            expect(yield* Queue.take(totals)).toBe(30);
+
+            yield* Effect.promise(() => post(31));
+            const third = yield* Queue.take(waits);
+            expect(yield* Queue.size(totals)).toBe(0);
+            yield* Deferred.succeed(third.over, undefined);
+            expect(yield* Queue.take(totals)).toBe(31);
+          })
+        )
+      );
+    }),
+  60_000
+);

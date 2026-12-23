@@ -44,6 +44,7 @@ describe("checkoutsByPull", () => {
     const found = checkoutsByPull({
       local: model([checkout("old")]),
       linux: model([checkout("new", { updatedAt: "2026-10-01T05:00:00.000Z" })]),
+      pi: model([checkout("between", { updatedAt: "2026-10-01T03:00:00.000Z" })]),
     });
 
     expect([...found.keys()]).toEqual(["github.com/acme/widgets#42"]);

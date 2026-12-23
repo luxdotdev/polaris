@@ -11,7 +11,7 @@ import type {
   SessionId,
   VulnerabilityRefused,
 } from "@polaris/protocol";
-import { Data, type Effect } from "effect";
+import { Context, Data, type Effect } from "effect";
 import type { ServiceError } from "../services.ts";
 import type { ProtectTransfer } from "./commitFences.ts";
 import type { ReadModel } from "./model.ts";
@@ -65,3 +65,12 @@ export interface CommitOptions<E extends Rejection> {
     assigned?: AttemptId | null
   ) => Effect.Effect<ReadonlyArray<DomainEvent>, E | ServiceError>;
 }
+
+/** Test gates before the first take and after the final empty check, while the writer flag is held. */
+export const DrainFixture = Context.Reference<
+  | {
+      readonly beforeTake?: Effect.Effect<void>;
+      readonly afterEmpty?: Effect.Effect<void>;
+    }
+  | undefined
+>("polaris/daemon/store/DrainFixture", { defaultValue: () => undefined });

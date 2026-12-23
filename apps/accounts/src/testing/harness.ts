@@ -6,6 +6,7 @@ import type { MetadataFetch } from "../remoteAgents/transport.ts";
 import { accountServer } from "../server/index.ts";
 import { challengeOf } from "../signIn/index.ts";
 import { type FakeGitHubUser, startFakeGitHub } from "./fakeGitHub.ts";
+import { heldPollClock } from "./pollClock.ts";
 import { freshDatabase } from "./postgres.ts";
 
 /** A browser's cookies for one origin; enough for Better Auth's state and session cookies. */
@@ -68,6 +69,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
     new Response(null, { status: 503 });
 
   const http = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     idleTimeout: MAX_WAIT_S + 15,
     fetch: (request) => handle(request),
@@ -99,13 +101,12 @@ export const startAccounts = async (options: StartOptions = {}) => {
     telemetryRedirect: options.telemetryRedirect,
   };
 
-  const server = accountServer(
-    config,
-    db,
-    options.fetchClientMetadata === undefined
-      ? {}
-      : { fetchClientMetadata: options.fetchClientMetadata }
-  );
+  const { timing: pollTiming, ...polls } = heldPollClock();
+
+  const server = accountServer(config, db, {
+    pollTiming,
+    ...(options.fetchClientMetadata && { fetchClientMetadata: options.fetchClientMetadata }),
+  });
 
   handle = options.secureOrigin
     ? (incoming) => server.fetch(new Request(incoming.url.replace(loopback, origin), incoming))
@@ -203,6 +204,8 @@ export const startAccounts = async (options: StartOptions = {}) => {
     origin,
     github,
     auth: server.auth,
+    /** Long-polls never time out by themselves here. */
+    polls,
     db,
     request,
     loopback,

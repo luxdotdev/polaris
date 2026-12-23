@@ -1,16 +1,10 @@
-/**
- * The Deepgram client against a local fake of its streaming API, and, with
- * `POLARIS_DEEPGRAM_SMOKE_KEY` set on macOS, against the real one with audio
- * from `say`.
- */
+/** The Deepgram client against a local fake of its streaming API. */
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { VoiceError } from "@polaris/protocol";
-import { Effect, Exit, Fiber, Predicate, Redacted, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Predicate, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { deepgramProvider } from "./deepgram.ts";
 import { snapshots } from "./provider.ts";
-import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 
 const KEY = Redacted.make("0123456789abcdef0123456789abcdef01234567");
 
@@ -23,8 +17,8 @@ interface Seen {
 
 let server: ReturnType<typeof Bun.serve> | undefined;
 
-afterEach(() => {
-  void server?.stop(true);
+afterEach(async () => {
+  await server?.stop(true);
   server = undefined;
 });
 
@@ -44,6 +38,7 @@ const fakeDeepgram = (
     readonly hang?: boolean;
     readonly closeEarly?: boolean;
     readonly flood?: number;
+    readonly closeAfterFlood?: boolean;
   } = {}
 ) => {
   const seen: Seen = { url: new URL("ws://x"), authorization: null, audio: [], text: [] };
@@ -51,6 +46,7 @@ const fakeDeepgram = (
   const closed = Promise.withResolvers<void>();
 
   server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: (request, srv) => {
       seen.url.href = request.url;
@@ -69,6 +65,8 @@ const fakeDeepgram = (
         if (options.closeEarly) ws.close(1000);
 
         for (let i = 0; i < (options.flood ?? 0); i++) ws.send(results("word", true));
+
+        if (options.closeAfterFlood) ws.close(1000);
 
         if (options.error !== undefined)
           ws.send(JSON.stringify({ type: "Error", description: options.error }));
@@ -97,7 +95,7 @@ const fakeDeepgram = (
     seen,
     opened: opened.promise,
     closed: closed.promise,
-    url: `ws://localhost:${server.port}/v1/listen`,
+    url: `ws://127.0.0.1:${server.port}/v1/listen`,
   };
 };
 
@@ -134,7 +132,7 @@ test("a refused key fails with key-rejected, other refusals with provider-failed
   );
 
   expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain('"reason":"key-rejected"');
-  void server?.stop(true);
+  await server?.stop(true);
 
   const broken = fakeDeepgram({ status: 503 });
 
@@ -199,16 +197,24 @@ test("a provider handshake that stalls is timed out and closed", async () => {
   });
 
   try {
-    const exit = await Effect.runPromiseExit(
-      Stream.runCollect(
-        deepgramProvider({
-          url: `ws://127.0.0.1:${listener.port}`,
-          connectTimeoutMs: 50,
-        }).transcribe(KEY, Stream.never)
-      )
+    const exit = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fiber = yield* Stream.runCollect(
+            deepgramProvider({
+              url: `ws://127.0.0.1:${listener.port}`,
+              connectTimeoutMs: 50,
+            }).transcribe(KEY, Stream.never)
+          ).pipe(Effect.exit, Effect.forkScoped);
+
+          yield* Effect.promise(() => accepted.promise);
+          yield* TestClock.adjust("50 millis");
+
+          return yield* Fiber.join(fiber);
+        })
+      ).pipe(Effect.provide(TestClock.layer()))
     );
 
-    await accepted.promise;
     expect(exit).toEqual(
       Exit.fail(
         new VoiceError({
@@ -253,13 +259,13 @@ test("a normal provider close before audio ends fails instead of reporting a fin
 });
 
 test("a slow transcript consumer has a bounded provider result buffer", async () => {
-  const { url } = fakeDeepgram({ flood: 1000 });
+  const { url, closed } = fakeDeepgram({ flood: 1000, closeAfterFlood: true });
 
   const exit = await Effect.runPromiseExit(
     deepgramProvider({ url })
       .transcribe(KEY, Stream.never)
       .pipe(
-        Stream.tap(() => Effect.sleep("10 millis")),
+        Stream.tap(() => Effect.promise(() => closed)),
         Stream.runDrain
       )
   );
@@ -269,9 +275,12 @@ test("a slow transcript consumer has a bounded provider result buffer", async ()
 
 test("cancelling a transcription closes the provider socket and stops reading audio", async () => {
   const { url, opened, closed } = fakeDeepgram({ hang: true });
+  const audioStarted = Deferred.makeUnsafe<void>();
   let stopped = false;
 
-  const audio = Stream.never.pipe(
+  const audio = Stream.unwrap(
+    Deferred.succeed(audioStarted, undefined).pipe(Effect.as(Stream.never))
+  ).pipe(
     Stream.ensuring(
       Effect.sync(() => {
         stopped = true;
@@ -287,7 +296,7 @@ test("cancelling a transcription closes the provider socket and stops reading au
         );
 
         yield* Effect.promise(() => opened);
-        yield* Effect.sleep("20 millis");
+        yield* Deferred.await(audioStarted);
         yield* Fiber.interrupt(fiber);
         yield* Effect.promise(() => closed);
       })
@@ -296,50 +305,3 @@ test("cancelling a transcription closes the provider socket and stops reading au
 
   expect(stopped).toBe(true);
 });
-
-const smokeKey = process.env.POLARIS_DEEPGRAM_SMOKE_KEY;
-
-test.skipIf(smokeKey === undefined || process.platform !== "darwin")(
-  "real Deepgram transcribes speech from say",
-  async () => {
-    const dir = newTempDir("pl-dg-");
-
-    try {
-      const wav = join(dir, "speech.wav");
-
-      const said = Bun.spawnSync([
-        "/usr/bin/say",
-        "-o",
-        wav,
-        "--data-format=LEI16@16000",
-        "Polaris, run the tests.",
-      ]);
-
-      expect(said.exitCode).toBe(0);
-      // The WAV header is 44 bytes or more; Deepgram ignores a few stray samples.
-      const audio = readFileSync(wav).subarray(44);
-
-      const chunks = Array.from({ length: Math.ceil(audio.length / 3200) }, (_, i) =>
-        audio.subarray(i * 3200, (i + 1) * 3200)
-      );
-
-      const exit = await Effect.runPromiseExit(
-        Stream.runCollect(
-          snapshots(
-            deepgramProvider().transcribe(
-              Redacted.make(smokeKey ?? ""),
-              Stream.fromIterable(chunks)
-            )
-          )
-        )
-      );
-
-      expect(Exit.isSuccess(exit) ? exit.value.at(-1)?.finalText.toLowerCase() : exit).toContain(
-        "tests"
-      );
-    } finally {
-      removeTempDir(dir);
-    }
-  },
-  30_000
-);

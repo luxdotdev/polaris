@@ -9,7 +9,7 @@ import { relayBinary } from "@polaris/relay/testing/binary";
 import { type ProcessRelay, startProcessRelay } from "@polaris/relay/testing/process";
 import { Option } from "effect";
 import { newGatewayKey, parseGatewayKey } from "./gatewayKey.ts";
-import { type DialOptions, LinkSocket } from "./socket.ts";
+import { type DialOptions, LinkSocket, RelayDialError } from "./socket.ts";
 
 const binary = relayBinary();
 
@@ -47,11 +47,11 @@ const startRelay = () =>
 
 const ignore = { record: () => {}, unreachable: () => {}, ended: () => {} };
 
-/** Dials `count` links, each under its own relay identity; how many reached `ready`. */
+/** Dials `count` links, each under its own relay identity; a refused one is not retried. */
 const dialLinks = async (count: number, options: Partial<DialOptions>) => {
   const host = await addressOf(generateRelayIdentity());
   const sockets: Array<LinkSocket> = [];
-  let refused = 0;
+  const refused: Array<string> = [];
 
   for (let i = 0; i < count; i++) {
     const dialled = LinkSocket.dial(
@@ -59,8 +59,8 @@ const dialLinks = async (count: number, options: Partial<DialOptions>) => {
         url: `ws://127.0.0.1:${relay.port}/v1`,
         identity: generateRelayIdentity(),
         host,
-        deadline: Date.now() + 1_000,
-        backoff: () => 50,
+        deadline: Date.now() + 15_000,
+        backoff: () => 60_000,
         ...options,
       },
       ignore
@@ -68,7 +68,7 @@ const dialLinks = async (count: number, options: Partial<DialOptions>) => {
 
     await dialled.then(
       (socket) => sockets.push(socket),
-      () => refused++
+      (error: Error) => refused.push(error instanceof RelayDialError ? error.reason : error.message)
     );
   }
 
@@ -79,7 +79,7 @@ test("every link socket proves the gateway key, so one address holds more than i
   relay = startRelay();
   const { sockets, refused } = await dialLinks(5, { gatewayKey });
 
-  expect({ ready: sockets.length, refused }).toEqual({ ready: 5, refused: 0 });
+  expect({ ready: sockets.length, refused }).toEqual({ ready: 5, refused: [] });
 
   for (const socket of sockets) socket.close();
   await relay.stop();
@@ -89,8 +89,8 @@ test("every link socket proves the gateway key, so one address holds more than i
 
 test("without the gateway key a link socket is an ordinary client held to the address cap", async () => {
   relay = startRelay();
+  const { sockets, refused } = await dialLinks(2, {});
 
-  expect(await dialLinks(2, {}).then(({ sockets, refused }) => [sockets.length, refused])).toEqual([
-    1, 1,
-  ]);
+  expect({ ready: sockets.length, refused }).toEqual({ ready: 1, refused: ["refused"] });
+  expect(relay.events).toContainEqual({ event: "relay.refused", reason: "too-many-connections" });
 });

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect, Exit, Fiber, Option, Scope, Stream, Deferred } from "effect";
+import { TestClock } from "effect/testing";
 import { RpcTest } from "effect/rpc";
 import { InspectionRpcs } from "@polaris/protocol";
 import { workerBinding } from "../testing.ts";
@@ -57,7 +58,8 @@ test("canceling snapshot reads releases the pending-read budget", () =>
 
         for (let index = 0; index < 33; index++) {
           const result = yield* relay.snapshot(workerBinding.sessionId).pipe(Effect.forkChild);
-          yield* Stream.runHead(requests);
+          const offered = yield* Stream.runHead(requests);
+          expect(Option.getOrUndefined(offered)?.sessionId).toBe(workerBinding.sessionId);
           yield* Fiber.interrupt(result);
         }
 
@@ -68,7 +70,7 @@ test("canceling snapshot reads releases the pending-read budget", () =>
         yield* relay.respond(1, request.value.requestId, { capturedAt: 42, windows: [] });
         expect(yield* Fiber.join(result)).toEqual({ capturedAt: 42, windows: [] });
       })
-    ).pipe(Effect.provide(DesktopInspection.layer))
+    ).pipe(Effect.provide(DesktopInspection.layer), Effect.provide(TestClock.layer()))
   ));
 
 test("Desktop inspection RPCs deliver the request and decode its renderer response", () =>

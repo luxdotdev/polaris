@@ -16,6 +16,7 @@ import { clearCollapseChoices } from "../model/collapse.ts";
 import { Command } from "./command.tsx";
 import { clearFolds } from "./commandFold.ts";
 import { SessionTargetContext } from "./polarisTool/target.ts";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -90,7 +91,7 @@ const mount = async (capabilities: ReadonlyArray<Capability>, backgroundsCommand
 
   // Let the Models listing answer.
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   return { bridge, screen, hostKey };
@@ -107,10 +108,13 @@ test("a running command offers to run in the background where the Host and Harne
 });
 
 test.each([
-  ["a Harness that can't", ["session.background-command"] as const, false],
-  ["a Host without the capability", [] as const, true],
-])("%s offers nothing", async (_, capabilities, backgroundsCommands) => {
-  const { screen } = await mount(capabilities, backgroundsCommands);
+  ["a Harness that can't", ["session.background-command"] as const, false, 1],
+  ["a Host without the capability", [] as const, true, 0],
+])("%s offers nothing", async (_, capabilities, backgroundsCommands, listings) => {
+  const { bridge, screen } = await mount(capabilities, backgroundsCommands);
+
+  // The Harness's answer is in; a Host without the capability isn't even asked.
+  expect(bridge.sent("harness.models")).toHaveLength(listings);
 
   expect(screen.getByText("running")).not.toBeNull();
   expect(screen.queryByRole("button", { name: "Run in background" })).toBeNull();

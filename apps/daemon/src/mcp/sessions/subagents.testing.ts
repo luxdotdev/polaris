@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   Command,
+  DomainEvent,
   HarnessAvailability,
   HostHarnesses,
   Model,
@@ -14,7 +16,8 @@ import {
   type HarnessStatus,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Layer, Schedule, Schema, Stream } from "effect";
+import { Deferred, Effect, Layer, Predicate, Schedule, Schema, Stream } from "effect";
+import { claudeConstellationOptions } from "../../harness/claude/constellation.ts";
 import { ConstellationHarness } from "../../constellation/composition/attachments.ts";
 import { attachmentProvider } from "../../constellation/composition/provider.ts";
 import { ConstellationOwner } from "../../constellation/runtime.ts";
@@ -27,7 +30,6 @@ import {
   engineLayer,
   fakeRepo,
   tempDir,
-  waitUntil,
   type FakeHarnessSession,
 } from "../../engine/testing.ts";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- The Engine's test fakes have no Layer.
@@ -106,9 +108,32 @@ export const waitForForegroundReceipt = (store: EventStore["Service"], sessionId
     Effect.repeat({
       until: (reports) => reports.length === 0,
       schedule: Schedule.spaced("10 millis"),
-    }),
-    Effect.timeout("2 seconds")
+    })
   );
+
+export const recordParentItem = Effect.fnUntraced(function* <A, E, R>(
+  store: EventStore["Service"],
+  harness: FakeHarnessSession,
+  id: string,
+  emit: Effect.Effect<A, E, R>
+) {
+  const turnId = harness.turns.at(-1)!.turnId;
+  const stream = yield* store.subscribe({ sessionId: harness.options.sessionId });
+  const result = yield* emit;
+  yield* stream.pipe(
+    Stream.filter(
+      (item) =>
+        Predicate.isTagged(item, "Event") &&
+        DomainEvent.guards.TurnItemCompleted(item.envelope.event) &&
+        item.envelope.event.turnId === turnId &&
+        item.envelope.event.item.id === id
+    ),
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption)
+  );
+
+  return result;
+}, Effect.scoped);
 
 export const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
@@ -122,7 +147,16 @@ const driver = (
   refusedModes: Partial<Record<PermissionMode, string>> = {},
   shared = false
 ) => {
+  let delivery = Deferred.makeUnsafe<void>();
+
   const defaults = {
+    onTurn: () => {
+      const arrived = delivery;
+      delivery = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(arrived, Effect.void);
+
+      return [];
+    },
     refusedModes,
     constellations: true,
     onInterrupt: (session: FakeHarnessSession) => {
@@ -138,6 +172,10 @@ const driver = (
 
   return {
     ...fake,
+    awaitTurn: (matches: () => boolean) =>
+      Effect.gen(function* () {
+        while (!matches()) yield* Deferred.await(delivery);
+      }),
     driver: {
       ...fake.driver,
       listModels: Effect.succeed([
@@ -154,18 +192,36 @@ const driver = (
   };
 };
 
+const scopedClient = (open: (client: Client) => Promise<void>) =>
+  Effect.gen(function* () {
+    const client = yield* Effect.acquireRelease(
+      Effect.sync(() => new Client({ name: "subagent-test", version: "1" })),
+      (client) => Effect.promise(() => client.close())
+    );
+
+    yield* Effect.promise(() => open(client));
+
+    return client;
+  });
+
 export const connect = (url: string) =>
-  Effect.acquireRelease(
-    Effect.promise(async () => {
-      const client = new Client({ name: "subagent-test", version: "1" });
-
-      // SAFETY: SDK Transport differs from StreamableHTTPClientTransport only in optional sessionId.
-      await client.connect(new StreamableHTTPClientTransport(new URL(url)) as Transport);
-
-      return client;
-    }),
-    (client) => Effect.promise(() => client.close())
+  scopedClient((client) =>
+    // SAFETY: SDK Transport differs from StreamableHTTPClientTransport only in optional sessionId.
+    client.connect(new StreamableHTTPClientTransport(new URL(url)) as Transport)
   );
+
+const connectInMemory = (attachments: Parameters<typeof claudeConstellationOptions>[0]) =>
+  Effect.gen(function* () {
+    const server = claudeConstellationOptions(attachments).mcpServers?.polaris;
+
+    if (server === undefined || server.type !== "sdk")
+      return yield* Effect.die("Missing SDK server");
+    yield* Effect.addFinalizer(() => Effect.promise(() => server.instance.close()));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    yield* Effect.promise(() => server.instance.connect(serverTransport));
+
+    return yield* scopedClient((client) => client.connect(clientTransport));
+  });
 
 export const call = (client: Client, args: typeof Schema.JsonObject.Type, name = "subagent") =>
   Effect.promise(() => client.callTool({ name, arguments: args }));
@@ -173,6 +229,7 @@ export const call = (client: Client, args: typeof Schema.JsonObject.Type, name =
 export const setup = (
   options: {
     readonly mode?: PermissionMode;
+    readonly inMemory?: boolean;
     readonly antigravity?: HarnessStatus;
     readonly antigravityInterim?: HarnessStatus;
     readonly sharedAntigravity?: boolean;
@@ -197,6 +254,7 @@ export const setup = (
   const cursor = driver("cursor", "cursor-model", "Cursor model", CURSOR.refusedModes);
   const copilot = driver("copilot", sol, "GPT 6.2 Sol");
   const drivers = [fx, antigravity, codex, cursor, copilot];
+  const availabilityReads: boolean[] = [];
 
   const harnessStatus = (kind: (typeof drivers)[number]["driver"]["kind"], full: boolean) => {
     if (kind === "copilot") return "unknown";
@@ -259,8 +317,10 @@ export const setup = (
         }),
         Layer.succeed(Availability)({
           get: (refresh) =>
-            Effect.succeed(
-              new HostHarnesses({
+            Effect.sync(() => {
+              availabilityReads.push(refresh === true);
+
+              return new HostHarnesses({
                 checkedAt: new Date().toISOString(),
                 harnesses: drivers.map(
                   ({ driver }) =>
@@ -275,8 +335,8 @@ export const setup = (
                       olderThanTested: null,
                     })
                 ),
-              })
-            ),
+              });
+            }),
           changes: Stream.empty,
         })
       )
@@ -313,13 +373,28 @@ export const setup = (
         attachments: [],
       })
     );
-    yield* waitUntil(() => fx.latest(parent)?.turns.length === 1);
-    const endpoint = fx.latest(parent)?.options.constellations?.[0]?.url;
+    yield* fx.awaitTurn(() => fx.latest(parent)?.turns.length === 1);
+    const attachments = fx.latest(parent)?.options.constellations;
+    const endpoint = attachments?.[0]?.url;
 
-    if (endpoint === undefined) return yield* Effect.die("Parent did not receive the Polaris MCP");
-    const client = yield* connect(endpoint);
+    if (attachments === undefined || endpoint === undefined)
+      return yield* Effect.die("Parent did not receive the Polaris MCP");
 
-    return { origin, client, workspace, fx, antigravity, codex, cursor, copilot };
+    const client = yield* options.inMemory === true
+      ? connectInMemory(attachments)
+      : connect(endpoint);
+
+    return {
+      origin,
+      client,
+      workspace,
+      fx,
+      antigravity,
+      codex,
+      cursor,
+      copilot,
+      availabilityReads,
+    };
   });
 
   return { composition, start };

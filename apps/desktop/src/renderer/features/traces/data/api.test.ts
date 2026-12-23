@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { SessionId, TraceAvailability, type TracesSnapshot } from "@polaris/protocol";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { liveTracesApi } from "./api.ts";
 
 const at = { hostKey: "host", sessionId: SessionId.make("session") };
@@ -62,7 +63,7 @@ test.each(["unavailable", "user-exported"] as const)(
 
     feed.listener.items([disabled]);
     feed.listener.items([page(null)]);
-    await Promise.resolve();
+    await drained();
     expect(bridge.feeds("traces.watch")).toHaveLength(2);
     const fresh = bridge.feeds("traces.watch")[1]!;
     fresh.listener.items([page(endpoint), page(null)]);
@@ -70,7 +71,7 @@ test.each(["unavailable", "user-exported"] as const)(
     fresh.listener.items([disabled]);
     expect(seen.at(-1)?.endpoint).toBeNull();
     fresh.listener.items([page(null)]);
-    await Promise.resolve();
+    await drained();
     expect(seen.at(-1)?.endpoint).toBe(endpoint);
     expect(bridge.feeds("traces.watch")).toHaveLength(2);
     stop();
@@ -82,7 +83,7 @@ test("an inactive session with no initial endpoint does not resubscribe forever"
   const seen: TracesSnapshot[] = [];
   const stop = liveTracesApi.watch(at, undefined, { next: (value) => seen.push(value) });
   bridge.feeds("traces.watch")[0]!.listener.items([page(null), page(null)]);
-  await Promise.resolve();
+  await drained();
   expect(seen[0]?.endpoint).toBeNull();
   expect(bridge.feeds("traces.watch")).toHaveLength(1);
   stop();

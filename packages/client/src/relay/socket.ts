@@ -40,6 +40,18 @@ export interface PeerListener {
   readonly lost: (reason: string) => void;
 }
 
+export interface RelaySocketTimer {
+  readonly cancel: () => void;
+}
+
+export type RelaySocketSchedule = (fn: () => void, ms: number) => RelaySocketTimer;
+
+const defaultSchedule: RelaySocketSchedule = (fn, ms) => {
+  const id = setTimeout(fn, ms);
+
+  return { cancel: () => clearTimeout(id) };
+};
+
 export interface RelaySocketOptions {
   readonly url: string;
   readonly identity: RelayIdentity;
@@ -49,6 +61,8 @@ export interface RelaySocketOptions {
   readonly backoff?: ((attempt: number) => number) | undefined;
   /** For tests: a shorter wait for the relay's answer to a probe. */
   readonly probeTimeoutMs?: number | undefined;
+  /** For tests: replaces `setTimeout` for the probe wait. */
+  readonly scheduleProbe?: RelaySocketSchedule | undefined;
 }
 
 export class RelaySocket {
@@ -61,7 +75,7 @@ export class RelaySocket {
   /** This device's own address, as the relay's `ready` named it. */
   private address: RelayAddress | null = null;
   private probing = false;
-  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeTimer: RelaySocketTimer | null = null;
   private readonly online = new Set<string>();
   private readonly listeners = new Map<string, Set<PeerListener>>();
   private readonly waiters = new Set<() => void>();
@@ -125,7 +139,7 @@ export class RelaySocket {
     void this.send(address, [new Uint8Array(0)]).then((sent) => {
       if (!this.probing || this.ws !== ws) return;
 
-      this.probeTimer = setTimeout(
+      this.probeTimer = (this.options.scheduleProbe ?? defaultSchedule)(
         () => {
           this.endProbe();
 
@@ -137,7 +151,7 @@ export class RelaySocket {
   }
 
   private endProbe(): void {
-    if (this.probeTimer !== null) clearTimeout(this.probeTimer);
+    this.probeTimer?.cancel();
     this.probeTimer = null;
     this.probing = false;
   }

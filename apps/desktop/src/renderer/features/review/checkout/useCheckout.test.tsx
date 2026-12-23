@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { HostId, HostInfo, ReviewCheckout, ReviewCheckoutId, WorkspaceId } from "@polaris/protocol";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
@@ -25,7 +25,8 @@ import { refreshPullDetail } from "../data/pullDetail.ts";
 import { checkoutMemory, rememberHost } from "./store.ts";
 import { useCheckout } from "./useCheckout.ts";
 
-let pulls = 0;
+/** Above the numbers other files load details for: those are kept for the whole run. */
+let pulls = 1000;
 
 let pull: OpenPull;
 
@@ -280,11 +281,11 @@ describe("GitHub's head reaches the Host", () => {
     await render();
     const before = bridge.sent("github.pull.detail").length;
 
-    act(() => {
+    await act(async () => {
       app.setState({ hostModels: { h1: modelWith(checkout("c1", { head: "head2" })) } });
     });
 
-    await waitFor(() => expect(bridge.sent("github.pull.detail")).toHaveLength(before + 1));
+    expect(bridge.sent("github.pull.detail")).toHaveLength(before + 1);
     expect(bridge.sent("github.pull.detail").at(-1)).toEqual({
       pull: { repo: pull.repo, number: pull.number },
       refresh: true,

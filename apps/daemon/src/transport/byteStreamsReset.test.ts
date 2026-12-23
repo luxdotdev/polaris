@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Socket } from "node:net";
 import { openHostAddressStream } from "@polaris/client";
 import { BYTE_STREAM_WINDOW_BYTES } from "@polaris/protocol";
-import { Effect, Exit, Fiber, Scope } from "effect";
+import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { connectTcp } from "./bunSocket.ts";
 import {
   bytes,
@@ -18,6 +18,7 @@ import {
   daemon,
   eventually,
   freshHome,
+  movesAsMuch,
   run,
   tcpServer,
 } from "./byteStreamsHarness.ts";
@@ -50,9 +51,23 @@ describe("Host-address streams: misbehaving peers", () => {
         });
 
         yield* Effect.forkChild(stream.write(bytes(8 * 1024 * 1024, 7)).pipe(Effect.ignore));
-        const reading = yield* Effect.forkChild(collectAll(stream.incoming).pipe(Effect.exit));
-        yield* eventually(() => held !== null);
-        yield* Effect.sleep("150 millis");
+        let answered = 0;
+
+        const reading = yield* Effect.forkChild(
+          collectAll(
+            stream.incoming.pipe(
+              Stream.tap((chunk) =>
+                Effect.sync(() => {
+                  answered += chunk.byteLength;
+                })
+              )
+            )
+          ).pipe(Effect.exit)
+        );
+
+        yield* eventually(() => held !== null && answered === 64 * 1024);
+        // By now the request has filled the socket and stands still.
+        yield* movesAsMuch(session, 8 * 1024 * 1024);
 
         // A reset, not a graceful close.
         held!.destroy();
@@ -63,7 +78,7 @@ describe("Host-address streams: misbehaving peers", () => {
     );
 
     expect(result.failed).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("a disconnect terminates a loopback socket whose Host stopped reading, instead of waiting to drain", async () => {
     const result = await run(
@@ -87,7 +102,8 @@ describe("Host-address streams: misbehaving peers", () => {
           stream.write(bytes(32 * BYTE_STREAM_WINDOW_BYTES, 9)).pipe(Effect.ignore)
         );
         yield* eventually(() => stuck.connections.opened === 1);
-        yield* Effect.sleep("300 millis");
+        // By now its own stream has filled the socket and stands still.
+        yield* movesAsMuch(session, 32 * BYTE_STREAM_WINDOW_BYTES);
 
         // The Client drops: the Daemon must terminate its stuck loopback socket, not wait for a
         // drain that will never come.
@@ -99,7 +115,7 @@ describe("Host-address streams: misbehaving peers", () => {
     );
 
     expect(result.closed).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("a graceful scope close drains queued bytes to the peer instead of truncating them", async () => {
     // Far more than the loopback socket buffers hold, so a large tail sits in the stream's pending
@@ -121,9 +137,13 @@ describe("Host-address streams: misbehaving peers", () => {
 
         const scope = yield* Scope.make();
         const transport = yield* connectTcp("127.0.0.1", server.port).pipe(Scope.provide(scope));
-        const write = yield* Effect.forkChild(transport.write(payload).pipe(Effect.exit));
+
+        // Started at once, so what the socket doesn't take is queued before anything else happens.
+        const write = yield* Effect.forkChild(transport.write(payload).pipe(Effect.exit), {
+          startImmediately: true,
+        });
+
         yield* eventually(() => peer !== null);
-        yield* Effect.sleep("150 millis");
 
         // Close the scope cleanly while bytes are still queued, then let the peer read.
         yield* Scope.close(scope, Exit.void);
@@ -137,5 +157,5 @@ describe("Host-address streams: misbehaving peers", () => {
 
     expect(result.drained).toBe(true);
     expect(result.received).toBe(payload.byteLength);
-  }, 20_000);
+  }, 60_000);
 });

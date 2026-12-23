@@ -391,7 +391,11 @@ const pairError = (a: CompareSide | undefined, b: CompareSide) => {
 const scoped = (scope: "checkout" | "self" | undefined): TracesInput =>
   scope === undefined ? { turn: "all" } : { turn: "all", scope };
 
-export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundTool[] => {
+export const traceTools = (
+  sessionId: SessionId,
+  sessions: SessionTools,
+  clock?: Clock.Clock
+): BoundTool[] => {
   const make = <S extends Schema.Decoder<unknown>>(
     name: string,
     description: string,
@@ -402,33 +406,36 @@ export const traceTools = (sessionId: SessionId, sessions: SessionTools): BoundT
     description,
     inputSchema: jsonSchema(schema),
     annotations: READ_ONLY,
-    call: (input, signal) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const decoded = decodeToolInput(name, schema, input);
+    call: (input, signal) => {
+      const call = Effect.gen(function* () {
+        const decoded = decodeToolInput(name, schema, input);
 
-          if (Result.isFailure(decoded))
-            return failure(
-              "E-INPUT",
-              decoded.failure.message,
-              `${decoded.failure.fix} Trace ids are 8–32 lowercase hex characters; span ids are 8–16 lowercase hex characters.`
-            );
+        if (Result.isFailure(decoded))
+          return failure(
+            "E-INPUT",
+            decoded.failure.message,
+            `${decoded.failure.fix} Trace ids are 8–32 lowercase hex characters; span ids are 8–16 lowercase hex characters.`
+          );
 
-          if (sessions.traces === undefined)
-            return failure(
-              "E-TRACE-UNAVAILABLE",
-              "Traces isn't connected on this host.",
-              "The user can check Traces (⌘5) and Set up tracing."
-            );
+        if (sessions.traces === undefined)
+          return failure(
+            "E-TRACE-UNAVAILABLE",
+            "Traces isn't connected on this host.",
+            "The user can check Traces (⌘5) and Set up tracing."
+          );
 
-          return yield* run(decoded.success, sessions.traces);
-        }).pipe(
-          Effect.catchTag("TraceError", (error) =>
-            Effect.succeed(failure(error.code, error.message, error.fix))
-          )
-        ),
+        return yield* run(decoded.success, sessions.traces);
+      }).pipe(
+        Effect.catchTag("TraceError", (error) =>
+          Effect.succeed(failure(error.code, error.message, error.fix))
+        )
+      );
+
+      return Effect.runPromise(
+        clock === undefined ? call : Effect.provideService(call, Clock.Clock, clock),
         { signal }
-      ),
+      );
+    },
   });
 
   /** A Turn number's id, as `traces` resolves it; an unknown number fails E-TRACE-NOT-FOUND. */

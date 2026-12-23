@@ -110,7 +110,8 @@ test("an unlinked device can't be unlinked again before the list comes back with
   fireEvent.click(row.getByRole("button", { name: "Unlink" }));
   fireEvent.click(row.getByRole("button", { name: `Unlink ${device.name}` }));
   await waitFor(() => expect(lists).toBe(2));
-  await new Promise((settle) => setTimeout(settle, 20));
+  // The Unlink's own follow-ups run before the button is read.
+  await act(async () => undefined);
 
   expect(row.getByRole("button", { name: "Unlink" })).toHaveProperty("disabled", true);
 });

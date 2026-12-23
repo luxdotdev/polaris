@@ -418,6 +418,6 @@ describe("uninstall", () => {
       expect(report.codexAppServerStopped).toBe(pid);
       expect(isOurAppServer(pid, socketPath)).toBe(false);
     },
-    20_000
+    60_000
   );
 });

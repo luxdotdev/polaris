@@ -13,4 +13,6 @@ runs:
     - shell: bash
       env:
         BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
-      run: bun install --frozen-lockfile
+      run: |
+        printf 'BUN_INSTALL_CACHE_DIR=%s\n' "$BUN_INSTALL_CACHE_DIR" >> "$GITHUB_ENV"
+        bun install --frozen-lockfile

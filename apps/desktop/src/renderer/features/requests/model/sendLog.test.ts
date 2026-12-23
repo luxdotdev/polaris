@@ -8,7 +8,7 @@ const NOW = new Date(2026, 10, 9, 15, 30).getTime();
 const titles = (id: string) => (id === "s-overdue-totals" ? "Fix overdue totals" : null);
 
 const listed = (filter: string, now = NOW) =>
-  sendGroups(fixtureSends(now), filter, new Date(now), titles).map((g) => [
+  sendGroups(fixtureSends(now).toReversed(), filter, new Date(now), titles).map((g) => [
     g.title,
     g.rows.map((r) => `${r.status} ${r.path} ${r.duration} ${r.by}`),
   ]);
@@ -47,5 +47,6 @@ test("every filter word must match the method, path, status, outcome or who sent
   ]);
   expect(listed("refused")).toEqual([["EARLIER TODAY", ["— /healthz 3 ms you"]]]);
   expect(listed("PATCH")).toEqual([["LAST HOUR", ["422 /invoices/inv_2291 112 ms you"]]]);
+  expect(listed("customers")).toEqual([["EARLIER TODAY", ["— /customers/cus_8f2a 30 s you"]]]);
   expect(listed("nothing-like-this")).toEqual([]);
 });

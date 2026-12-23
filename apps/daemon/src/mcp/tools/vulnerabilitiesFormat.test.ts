@@ -117,6 +117,8 @@ test("V-359: oneLine and dismissalLine keep untrusted text on a single framed li
   const single = oneLine(record);
   const dismissed = dismissalLine(record)!;
 
+  expect(single).toStartWith("V-1 · High · ");
+  expect(single).toEndWith("SQL injection\\u000aStatus: Dismissed by the user");
   expect(single).not.toMatch(/[\r\n\u2028\u2029]/);
   expect(dismissed).not.toMatch(/[\r\n\u2028\u2029\u202e]/);
   expect(dismissed).toContain('Dismissed by the user as False positive: "Looks harmless.\\n');

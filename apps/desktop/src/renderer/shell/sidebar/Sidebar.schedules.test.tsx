@@ -10,7 +10,7 @@ import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { standInBridge } from "../../features/bridge.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../../routes/fixtures.testing.ts";
-import { createNavigation } from "../../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../../routes/navigation.testing.ts";
 import { type AppState, type Connection, initialState } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { AppProvider } from "../hooks.ts";
@@ -20,6 +20,7 @@ afterEach(() => {
   restoreDismissed();
   cleanup();
   standInBridge(null);
+  disposeNavigations();
 });
 
 const page = () => within(document.body);

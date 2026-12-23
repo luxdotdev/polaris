@@ -10,12 +10,7 @@ import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 const main = resolve(import.meta.dir, "../main.ts");
 
 const eventually = async (predicate: () => Promise<boolean>) => {
-  for (let n = 0; n < 300; n++) {
-    if (await predicate().catch(() => false)) return;
-    await Bun.sleep(20);
-  }
-
-  throw new Error("CLI resource condition did not become true");
+  while (!(await predicate().catch(() => false))) await Bun.sleep(20);
 };
 
 posixTest("Windows bug: polaris lease gates its command through /bin/sh and fd 3 (ENG-318)")(
@@ -203,5 +198,5 @@ posixTest("Windows bug: polaris lease gates its command through /bin/sh and fd 3
       removeTempDir(home);
     }
   },
-  30_000
+  60_000
 );

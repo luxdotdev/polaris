@@ -42,3 +42,8 @@ GlobalRegistrator.register = (...args: Parameters<typeof GlobalRegistrator.regis
 
 // Before any test file loads: Radix and react-dom check for a DOM once, when their modules load.
 GlobalRegistrator.register();
+
+// `waitFor` and `findBy` return as soon as they hold: this only decides how long a hang takes to fail.
+const { configure } = await import("@testing-library/dom");
+
+configure({ asyncUtilTimeout: 10_000 });

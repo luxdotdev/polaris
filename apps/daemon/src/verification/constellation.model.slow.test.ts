@@ -29,6 +29,7 @@ import {
   B,
   C,
   CID,
+  G,
   HOST,
   LEAD,
   ctx,
@@ -59,7 +60,7 @@ import {
 } from "./constellation.reference.testing.ts";
 import { taskData } from "../constellation/data.ts";
 import { projectTasks } from "../constellation/projections.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 interface Step {
   command: ConstellationCommand;
@@ -68,6 +69,8 @@ interface Step {
 }
 
 const X = TaskId.make("X");
+
+const gateDeps = [TaskId.make("P"), X];
 
 const choices = [A, B, X];
 
@@ -508,7 +511,7 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
     new TaskDefinition({ ...taskData(task(TaskId.make("Q"))), parent: TaskId.make("P") }),
     new TaskDefinition({ ...taskData(task(A)), parent: TaskId.make("Q") }),
     new TaskDefinition({ ...taskData(task(B)), parent: TaskId.make("P") }),
-    task(TaskId.make("G"), [TaskId.make("P")], "gate"),
+    task(G, gateDeps, "gate"),
   ].map((t) => PlanOperation.cases.Add.make({ task: t }));
 
   const ref = emptyReference();
@@ -579,7 +582,7 @@ const run = (operations: ReadonlyArray<number>, navigated = false): ReadonlyArra
     for (const projection of projectTasks(record))
       expect(projection.state).toBe(referenceState(ref, projection.taskId));
 
-    if (referenceDone(ref, "P")) expect(record.promoted.has(TaskId.make("G"))).toBe(true);
+    if (gateDeps.every((dep) => referenceDone(ref, dep))) expect(record.promoted.has(G)).toBe(true);
     const sessions = record.graph.attempts.filter((a) => active(a.state)).map((a) => a.sessionId);
     expect(new Set(sessions).size).toBe(sessions.length);
   }
@@ -603,7 +606,8 @@ const closings = [[], [45], [21, 45], [21, 45, 46], [45, 46, 46]];
 test(
   "model sequences compare the real decider and fold with independent command guards and reference fold",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.integer({ min: 0, max: 44 }), { minLength: 20, maxLength: 100 }),
         fc.boolean(),
@@ -623,6 +627,16 @@ test("model parent dependency edits preserve active rollup and gate descendants 
 });
 
 const tags = (outcome: Outcome | undefined) => outcome?.events.map((event) => event._tag) ?? [];
+
+test("the model promotes a fan-in Gate only after its Task and parent dependencies finish", () => {
+  // Clear P's dependency on X, then accept X while P still needs both A and B.
+  const outcomes = run([30, 30, 2, 0, 1, 8, 11, 6, 7, 9, 10]);
+
+  expect(tags(outcomes[6])).toContain("AttemptAccepted");
+  expect(tags(outcomes[6])).not.toContain("GatePromoted");
+  expect(tags(outcomes[9])).not.toContain("GatePromoted");
+  expect(tags(outcomes[10])).toContain("GatePromoted");
+});
 
 test("blocked SendBack is modeled and emitted in a complete committed trace", () => {
   // Clear P's dependency on X, dispatch A, block it on B, then send it back while blocked.

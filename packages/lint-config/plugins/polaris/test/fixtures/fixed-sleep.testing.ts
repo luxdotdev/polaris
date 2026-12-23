@@ -29,14 +29,19 @@ export async function reported() {
 }
 
 export async function silent(ms: number, done: Promise<void>, stop: () => void) {
-  await Bun.sleep(50);
-  await sleep(50);
+  while (ms > 0) await Bun.sleep(50);
+
+  do await wait(10);
+  while (ms > 0);
+
+  for (let attempt = 0; attempt < ms; attempt++) {
+    if (ms > 5) return;
+    await Effect.runPromise(Effect.sleep("50 millis"));
+  }
+
   await sleep(ms);
-  await wait(10);
+  await Bun.sleep(0);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await Effect.runPromise(Effect.sleep("50 millis"));
-  await Effect.runPromise(Effect.sleep(Duration.millis(5)));
-  await Effect.runPromise(Effect.sleep("5 micros"));
 
   // A timer scheduling work, a rejecting timeout and a race's bound are not sleeps.
   setTimeout(stop, 1000);
@@ -54,4 +59,19 @@ export async function silent(ms: number, done: Promise<void>, stop: () => void) 
   await Promise.race([done, sleep(5000).then(() => "timeout")]);
   await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 5000))]);
   await Effect.runPromise(Effect.never.pipe(Effect.race(Effect.sleep("5 seconds"))));
+}
+
+export async function short(cases: ReadonlyArray<() => void>, ready: () => boolean) {
+  await Bun.sleep(10);
+  await wait(10);
+  await Effect.runPromise(Effect.sleep(Duration.millis(5)));
+
+  for (const run of cases) {
+    run();
+    await sleep(10);
+  }
+
+  while (!ready()) await sleep(51);
+
+  while (!ready()) cases.forEach(async () => sleep(10));
 }

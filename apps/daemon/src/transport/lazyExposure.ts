@@ -5,18 +5,18 @@ import { FileSearch } from "../files/FileSearch.ts";
 import { OriginApprovals } from "../requests/approvals/service.ts";
 import { RequestSends } from "../requests/sendsService.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
+import { cacheScopedBuild, lazyRpcLayer } from "./lazy.ts";
 
 /** Exposure, built on first use over the Daemon's Requests; its RPCs and MCP's `exposure` share it. */
 export const lazyExposure = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<RequestSends | OriginApprovals | FileSearch>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { ExposureLive } = yield* Effect.promise(() => import("../exposure/layer.ts"));
 
-        const built = yield* Layer.buildWithMemoMap(ExposureLive, memoMap, scope).pipe(
+        const built = yield* Layer.buildWithMemoMap(ExposureLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
 
@@ -40,11 +40,11 @@ export const lazyExposureHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<EventStore | Exposure>();
 
-    const load = yield* cacheDaemonBuild(
+    const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { ExposureRpcsLive } = yield* Effect.promise(() => import("../exposure/rpcs.ts"));
 
-        return yield* Layer.buildWithMemoMap(ExposureRpcsLive, memoMap, scope).pipe(
+        return yield* Layer.buildWithMemoMap(ExposureRpcsLive, memoMap, attempt).pipe(
           Effect.provide(context)
         );
       })

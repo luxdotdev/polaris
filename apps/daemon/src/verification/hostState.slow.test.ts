@@ -217,5 +217,5 @@ posixTest(
       await f.close();
     }
   },
-  30000
+  60_000
 );

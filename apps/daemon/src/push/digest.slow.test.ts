@@ -16,7 +16,7 @@ import {
   type Workspace,
 } from "@polaris/protocol";
 import type { PushMessage } from "@polaris/protocol/relay";
-import { Effect, Layer, Predicate, Stream } from "effect";
+import { Deferred, Effect, Layer, Predicate, Stream } from "effect";
 import { C, CID, ctx, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import { Engine } from "../engine/Engine.ts";
@@ -82,6 +82,8 @@ const dispatch = (command: Command) =>
     engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
   );
 
+const WAIT_MS = 15_000;
+
 const startSession = (sessionId: SessionId, workspace: Workspace) =>
   Effect.gen(function* () {
     yield* dispatch(
@@ -97,7 +99,7 @@ const startSession = (sessionId: SessionId, workspace: Workspace) =>
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
+    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle", WAIT_MS);
   });
 
 const turnOf = (sessionId: SessionId, id: string, index: number, reply: string | null) =>
@@ -141,8 +143,9 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
         const repo = fakeRepo();
         yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
 
-        const model = yield* waitFor((m) =>
-          [...m.workspaces.values()].some((w) => w.path === repo)
+        const model = yield* waitFor(
+          (m) => [...m.workspaces.values()].some((w) => w.path === repo),
+          WAIT_MS
         );
 
         const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
@@ -168,7 +171,7 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
 
         yield* commit(() => started.events);
 
-        let synchronized = false;
+        const synchronized = yield* Deferred.make<void>();
         // The Engine's Host stream, noting when it goes live.
 
         const hostEvents = Layer.effect(
@@ -177,13 +180,15 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
             PushHostEvents.of({
               ...events,
               subscribe: () =>
-                events.subscribe().pipe(
-                  Stream.tap((item) =>
-                    Effect.sync(() => {
-                      synchronized ||= Predicate.isTagged(item, "Synchronized");
-                    })
-                  )
-                ),
+                events
+                  .subscribe()
+                  .pipe(
+                    Stream.tap((item) =>
+                      Predicate.isTagged(item, "Synchronized")
+                        ? Deferred.succeed(synchronized, undefined)
+                        : Effect.void
+                    )
+                  ),
             })
           )
         ).pipe(Layer.provide(PushHostEvents.engine));
@@ -199,7 +204,7 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
             )
           )
         );
-        yield* waitUntil(() => synchronized, 2_000, "the notifier follows the Host stream");
+        yield* Deferred.await(synchronized);
 
         // As `delivery/local.ts` commits a digest: its Turn and `LeadNotified` together.
         yield* commit((revision) => [
@@ -233,7 +238,7 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
 
         yield* waitUntil(
           () => woken.some((m) => m.sessionId === OTHER),
-          SETTLE_MS + 2_000,
+          SETTLE_MS + 10_000,
           "the user's Turn pushes"
         );
         expect(woken.map((m) => [m.kind, m.sessionId, m.body])).toEqual([
@@ -242,4 +247,4 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
       })
     ).pipe(Effect.provide(engine))
   );
-}, 15_000);
+}, 60_000);

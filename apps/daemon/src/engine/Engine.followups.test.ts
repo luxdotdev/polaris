@@ -24,6 +24,7 @@ import {
 import { Deferred, Duration, Effect, Fiber, type Layer, Predicate, Stream } from "effect";
 import { handoffContributors } from "../service/upgrade.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { LiveItem } from "../store/hub.ts";
 import { RECENT_TURNS } from "../store/model.ts";
 import { forkBranch } from "./decider.ts";
 import { Engine } from "./Engine.ts";
@@ -153,7 +154,11 @@ describe("live item progress", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-progress");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
 
@@ -238,7 +243,10 @@ describe("live item progress", () => {
           })
         );
 
-        yield* Effect.sleep(Duration.millis(20));
+        yield* dispatch(
+          Command.cases.RenameSession.make({ sessionId: s, title: "Progress marker" })
+        );
+        yield* waitUntil(() => eventTags(after.items).includes("SessionRenamed"));
         expect(after.items.some((i) => Predicate.isTagged(i, "ItemProgress"))).toBe(false);
         const snapshot = after.items[0]!;
 
@@ -264,7 +272,11 @@ describe("ApprovalWithdrawn", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-withdrawn");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
         const requestId = RequestId.make("req-1");
@@ -330,14 +342,8 @@ describe("terminal hand-off", () => {
         yield* dispatch(Command.cases.OpenInTerminal.make({ sessionId: s }));
         yield* waitUntil(() => claude.sessions[0]!.closed);
 
-        const launch = yield* Effect.gen(function* () {
-          while (true) {
-            const found = yield* engine.terminalCommand(s);
-
-            if (found !== null) return found;
-            yield* Effect.sleep(Duration.millis(5));
-          }
-        }).pipe(Effect.timeout(Duration.seconds(2)));
+        // The terminal reactor publishes the launch command before closing the Harness.
+        const launch = yield* engine.terminalCommand(s);
 
         expect(launch).toMatchObject({
           argv: ["claude", "--resume", "new"],
@@ -373,6 +379,11 @@ describe("terminal hand-off", () => {
 
         yield* dispatch(Command.cases.ReturnFromTerminal.make({ sessionId: s }));
         const back = yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
+        yield* waitUntil(
+          () => claude.sessions.length === 2,
+          undefined,
+          "Harness reopened after terminal hand-off"
+        );
         expect(claude.follow.released).toEqual([s]);
         expect(yield* engine.terminalCommand(s)).toBeNull();
         const record = back.sessions.get(s)!;
@@ -468,116 +479,123 @@ describe("Fork", () => {
 
 describe("bounded buffers", () => {
   test("a stalled subscriber is dropped instead of growing memory, and resumes without gaps", async () => {
-    const codex = makeFakeDriver("codex");
+    const sent = Deferred.makeUnsafe<TurnId>();
+
+    const codex = makeFakeDriver("codex", {
+      onTurn: ({ turnId }) => {
+        Deferred.doneUnsafe(sent, Effect.succeed(turnId));
+
+        return [];
+      },
+    });
+
     const capacity = 16;
+    const deltaLimit = capacity / 2;
     const { layer } = setup({ drivers: [codex], subscriberCapacity: capacity });
+
+    const guard = (message: string) =>
+      Effect.timeoutOrElse({
+        duration: "15 seconds",
+        orElse: () => Effect.die(new Error(message)),
+      });
+
     await run(
       layer,
       Effect.gen(function* () {
         const engine = yield* Engine;
         const store = yield* EventStore;
         const workspace = yield* registerWorkspace;
-        const s = sid("s-stalled");
-        yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
-        const harness = codex.latest(s)!;
-        const turnId = harness.turns[0]!.turnId;
-        const baseline = yield* store.subscriberCount;
+        const sessionId = sid("s-stalled");
+        yield* startSession(workspace, sessionId, "codex");
+        const turnId = yield* Deferred.await(sent).pipe(guard("The Harness did not get the Turn"));
 
-        // A Client that reads the snapshot, then stops reading.
-        const gate = yield* Deferred.make<void>();
+        const synchronized = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
         const items: Array<SessionStreamItem> = [];
 
-        const fiber = yield* Stream.runForEach(
-          engine.subscribeSession({ sessionId: s, afterSequence: null, turnLimit: null }),
+        const subscriber = yield* Stream.runForEach(
+          engine.subscribeSession({ sessionId, afterSequence: null, turnLimit: null }),
           (item) =>
             Effect.gen(function* () {
               items.push(item);
 
-              if (Predicate.isTagged(item, "Synchronized")) yield* Deferred.await(gate);
+              if (Predicate.isTagged(item, "Synchronized")) {
+                yield* Deferred.succeed(synchronized, undefined);
+                yield* Deferred.await(release);
+              }
             })
         ).pipe(Effect.forkChild);
 
-        yield* waitUntil(() => items.some((i) => Predicate.isTagged(i, "Synchronized")));
-        expect(yield* store.subscriberCount).toBe(baseline + 1);
+        yield* Deferred.await(synchronized).pipe(guard("The initial stream did not synchronize"));
 
-        // Deltas never cost it the subscription: they stop being buffered at half capacity.
-        for (let i = 0; i < 10_000; i++)
-          harness.emit(HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "x" }));
-        yield* Effect.sleep(Duration.millis(50));
-        expect(yield* store.subscriberCount).toBe(baseline + 1);
-
-        // Committed events past the capacity drop it rather than skipping any.
-        for (let i = 0; i < capacity * 4; i++)
-          harness.emit(
-            HarnessEvent.ItemCompleted({
+        // Publish at the store boundary: the subscriber stays parked for every offer.
+        for (let i = 0; i <= capacity; i++) {
+          yield* store.publishEphemeral(
+            LiveItem.Delta({
+              sessionId,
               turnId,
-              item: TurnItem.cases.AssistantMessage.make({ id: `m${i}`, text: `${i}` }),
+              itemId: "m0",
+              field: "text",
+              text: "x",
+              subagentId: null,
             })
           );
-        const deadline = Date.now() + 2000;
+        }
 
-        while ((yield* store.subscriberCount) > baseline && Date.now() < deadline)
-          yield* Effect.sleep(Duration.millis(5));
-        expect(yield* store.subscriberCount).toBe(baseline);
+        // The writer publishes the whole committed batch before acknowledging it.
+        const committed = yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed(
+              Array.from({ length: capacity + 1 }, (_, i) =>
+                DomainEvent.cases.TurnItemCompleted.make({
+                  sessionId,
+                  turnId,
+                  item: TurnItem.cases.AssistantMessage.make({ id: `m${i}`, text: `${i}` }),
+                  subagentId: null,
+                })
+              )
+            ),
+        });
 
-        // Released, it drains what was buffered (bounded), then its stream ends.
-        yield* Deferred.succeed(gate, undefined);
-        yield* Fiber.join(fiber);
+        if (!Predicate.isTagged(committed, "Committed")) throw new Error("Expected a commit");
+        const expected = committed.envelopes.map((envelope) => envelope.sequence);
+        expect(expected).toHaveLength(capacity + 1);
 
-        const drained = items.slice(
-          items.findIndex((i) => Predicate.isTagged(i, "Synchronized")) + 1
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(subscriber).pipe(guard("The overflowed stream did not drain and end"));
+
+        expect(items.slice(0, 2).map((item) => item._tag)).toEqual(["Snapshot", "Synchronized"]);
+        const drained = items.slice(2);
+        expect(drained).toHaveLength(capacity);
+        expect(drained.filter((item) => Predicate.isTagged(item, "Delta"))).toHaveLength(
+          deltaLimit
         );
 
-        expect(drained.length).toBeLessThanOrEqual(capacity);
-        expect(drained.filter((i) => Predicate.isTagged(i, "Delta")).length).toBeLessThanOrEqual(
-          capacity / 2
+        const seen = drained.flatMap((item) =>
+          Predicate.isTagged(item, "Event") ? [item.envelope.sequence] : []
         );
 
-        // Let every item commit, then resume from the last sequence it saw: the replay
-        // fills in the rest, with no gaps.
-        const items64 = Effect.map(
-          store.readTurnItems({ turnIds: [turnId], upTo: Number.MAX_SAFE_INTEGER }),
-          (byTurn) => byTurn.get(turnId)?.length ?? 0
+        expect(seen).toEqual(expected.slice(0, capacity - deltaLimit));
+
+        const resumed = yield* engine
+          .subscribeSession({ sessionId, afterSequence: seen.at(-1)!, turnLimit: null })
+          .pipe(
+            Stream.takeUntil((item) => Predicate.isTagged(item, "Synchronized")),
+            Stream.runCollect,
+            guard("The resumed stream did not synchronize")
+          );
+
+        expect(resumed.at(-1)?._tag).toBe("Synchronized");
+
+        const replayed = resumed.flatMap((item) =>
+          Predicate.isTagged(item, "Event") ? [item.envelope.sequence] : []
         );
 
-        while ((yield* items64) < capacity * 4) yield* Effect.sleep(Duration.millis(5));
-
-        const seen = items.flatMap((i) =>
-          Predicate.isTagged(i, "Event") ? [i.envelope.sequence] : []
-        );
-
-        const snapshot = items[0]!;
-
-        if (!Predicate.isTagged(snapshot, "Snapshot")) throw new Error("expected a snapshot");
-        const last = seen.at(-1) ?? snapshot.sequence;
-        const resumed: Array<SessionStreamItem> = [];
-
-        const again = yield* Stream.runForEach(
-          engine.subscribeSession({ sessionId: s, afterSequence: last, turnLimit: null }),
-          (item) => Effect.sync(() => void resumed.push(item))
-        ).pipe(Effect.forkChild);
-
-        yield* waitUntil(() => resumed.some((i) => Predicate.isTagged(i, "Synchronized")));
-
-        const replayed = resumed.flatMap((i) =>
-          Predicate.isTagged(i, "Event") ? [Number(i.envelope.sequence)] : []
-        );
-
-        const all = [...seen.map(Number), ...replayed];
-        const model = yield* store.model;
-
-        const expected = (yield* store.readEvents({
-          after: snapshot.sequence,
-          upTo: model.sequence,
-          sessionId: s,
-        })).map((e) => Number(e.sequence));
-
-        expect(all).toEqual(expected);
-        yield* Fiber.interrupt(again);
+        expect([...seen, ...replayed]).toEqual(expected);
       })
     );
-  });
+  }, 60_000);
 });
 
 describe("recent Turns in memory", () => {
@@ -707,11 +725,13 @@ describe("upgrade", () => {
         yield* startSession(workspace, busy);
         yield* startSession(workspace, idle);
         yield* startSession(workspace, remote, "codex");
-        yield* waitFor(
-          (m) =>
-            m.sessions.get(busy)?.session.state === "working" &&
-            m.sessions.get(idle)?.session.state === "working" &&
-            m.sessions.get(remote)?.session.state === "working"
+        yield* waitUntil(
+          () =>
+            [claude.latest(busy), claude.latest(idle), codex.latest(remote)].every(
+              (h) => h?.turns.length === 1
+            ),
+          undefined,
+          "all three first Turns delivered"
         );
         const idleHarness = claude.latest(idle)!;
         const idleTurn = idleHarness.turns[0]!.turnId;
@@ -772,7 +792,7 @@ describe("upgrade", () => {
     const codex = makeFakeDriver("codex", { liveCoAttach: true, onTurn: completesTurns("x1") });
     const { layer } = setup({ drivers: [claude, codex] });
     const engineContributors = () => handoffContributors().filter((c) => c.name === "engine");
-    expect(engineContributors()).toHaveLength(0);
+    const baseline = engineContributors();
     await run(
       layer,
       Effect.gen(function* () {
@@ -786,7 +806,11 @@ describe("upgrade", () => {
             m.sessions.get(inProcess)?.session.state === "idle" &&
             m.sessions.get(shared)?.session.state === "idle"
         );
-        const contributors = engineContributors();
+
+        const contributors = engineContributors().filter(
+          (contributor) => !baseline.includes(contributor)
+        );
+
         expect(contributors).toHaveLength(1);
         const contributor = contributors[0]!;
         expect(yield* contributor.collect()).toEqual({ fds: {}, children: {} });
@@ -800,6 +824,6 @@ describe("upgrade", () => {
       })
     );
     // Registered for the engine's lifetime only.
-    expect(engineContributors()).toHaveLength(0);
+    expect(engineContributors()).toEqual(baseline);
   });
 });

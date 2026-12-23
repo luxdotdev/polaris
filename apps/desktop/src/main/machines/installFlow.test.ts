@@ -134,7 +134,15 @@ describe("Start daemon meeting a sign-in task another home holds", () => {
   test("a start's conflict while checking or installing changes nothing", () => {
     const checking = run({ type: "check", trigger: "user" });
 
-    expect(stepInstall(checking, { type: "startConflict", problem: conflict })).toBe(checking);
+    const installing = stepInstall(checking, {
+      type: "planned",
+      plan: plan("0.1.0", "user", []),
+    });
+
+    expect([checking.value, installing.value]).toEqual(["checking", "installing"]);
+
+    for (const busy of [checking, installing])
+      expect(stepInstall(busy, { type: "startConflict", problem: conflict })).toBe(busy);
   });
 
   test("the taken-over start conflicting again stays blocked with the start held", () => {

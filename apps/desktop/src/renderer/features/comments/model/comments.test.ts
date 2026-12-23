@@ -150,6 +150,12 @@ describe("Agent Session feedback", () => {
     const batch = addDraft(addDraft(emptyBatch, draft("a")), draft("b"));
 
     expect(batch.comments.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(
+      addDraft(batch, { ...draft("a"), note: "new" }).comments.map((c) => [c.id, c.note])
+    ).toEqual([
+      ["b", draft("b").note],
+      ["a", "new"],
+    ]);
     expect(removeDraft(batch, "a").comments.map((c) => c.id)).toEqual(["b"]);
     expect(batchCaption(batch, true)).toBe("2 comments · 1 drafting");
   });

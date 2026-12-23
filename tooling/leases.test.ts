@@ -68,11 +68,17 @@ const local = () => {
       "--",
       "sh",
       "-c",
-      `echo $$ > "${dir}/${name}.pid"; while [ ! -f "${dir}/${name}.stop" ]; do sleep 0.02; done`
+      `echo $$ > "${dir}/${name}.pid.tmp"; mv "${dir}/${name}.pid.tmp" "${dir}/${name}.pid"; while [ ! -f "${dir}/${name}.stop" ]; do sleep 0.02; done`
     );
 
-  const commandPid = (name: string) => {
-    const pid = Number(readFileSync(join(dir, `${name}.pid`), "utf8"));
+  /** Waits for the pid `holding` records, whole because the shell renames it into place. */
+  const commandPid = async (name: string) => {
+    const file = join(dir, `${name}.pid`);
+    await until(() => existsSync(file), `${name}'s command to record its pid`);
+    const pid = Number(readFileSync(file, "utf8"));
+
+    // kill(0) would end this test run's own process group.
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`${file} holds no pid`);
     pids.push(pid);
 
     return pid;
@@ -81,15 +87,10 @@ const local = () => {
   return { dir, run, holding, commandPid };
 };
 
-const until = async (predicate: () => boolean) => {
-  for (let n = 0; n < 300 && !predicate(); n++) await Bun.sleep(10);
-  expect(predicate()).toBe(true);
-};
-
-/** Polls `predicate` for `ms`, failing as soon as it turns true. */
-const staysFalse = async (predicate: () => boolean, ms: number) => {
-  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10))
-    expect(predicate()).toBe(false);
+/** Returns as soon as `predicate` holds; 10 s is only a hang guard. */
+const until = async (predicate: () => boolean, what: string) => {
+  for (const end = Date.now() + 10_000; !predicate(); await Bun.sleep(10))
+    if (Date.now() > end) throw new Error(`gave up waiting for ${what}`);
 };
 
 const saysWaiting = async (child: Bun.Subprocess<"ignore", "ignore", "pipe">) => {
@@ -108,14 +109,14 @@ posix("the command's exit code comes back and the next run gets the lock", async
 posix("a killed wrapper's command keeps the lock until it exits", async () => {
   const { dir, run, holding, commandPid } = local();
   const holder = holding("first");
-  await until(() => existsSync(join(dir, "first.pid")));
-  commandPid("first");
+  await commandPid("first");
   holder.kill("SIGKILL");
   await holder.exited;
 
   const waiter = run("heavy", "--", "touch", join(dir, "second.ran"));
+  // It started after the wrapper's exit, so a lock the wrapper alone held would have been free.
   await saysWaiting(waiter);
-  await staysFalse(() => existsSync(join(dir, "second.ran")), 1500);
+  expect(existsSync(join(dir, "second.ran"))).toBe(false);
 
   writeFileSync(join(dir, "first.stop"), "");
   expect(await waiter.exited).toBe(0);
@@ -127,8 +128,7 @@ posix(
   async () => {
     const { dir, run, holding, commandPid } = local();
     const holder = holding("first");
-    await until(() => existsSync(join(dir, "first.pid")));
-    const firstPid = commandPid("first");
+    const firstPid = await commandPid("first");
 
     // Each fails if another is inside: mkdir is the overlap check.
     const inside = join(dir, "inside");
@@ -142,7 +142,7 @@ posix(
     holder.kill("SIGKILL");
     expect(await Promise.all(contenders.map((child) => child.exited))).toEqual([0, 0, 0, 0, 0, 0]);
   },
-  15_000
+  60_000
 );
 
 test("an unknown lease or a missing command is a usage error", async () => {

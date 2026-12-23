@@ -1,9 +1,11 @@
 // polaris/no-fixed-sleep: a test waits on a condition or TestClock, not on wall-clock time.
 // See packages/lint-config/README.md.
 
+import { isTestFile } from "./testAst.mjs";
+
 const MAX_SLEEP_MS = 50;
 
-const TEST_FILES = [/\.(test|testing)\.[cm]?[jt]sx?$/, /(^|\/)testing(\.[cm]?[jt]sx?$|\/)/];
+export const NIGHTLY_TEST = /\.nightly\.test\.tsx?$/;
 
 const SLEEP_HELPERS = new Set(["sleep", "delay", "setTimeout"]);
 
@@ -34,15 +36,21 @@ const RACES = {
   Effect: new Set(["race", "raceAll", "raceFirst"]),
 };
 
-const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
+export const FUNCTIONS = new Set([
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "FunctionDeclaration",
+]);
+
+const POLLS = new Set(["WhileStatement", "DoWhileStatement", "ForStatement"]);
 
 /** Helpers wrapping helpers end here; a recursive helper can't loop the rule. */
 const MAX_DEPTH = 4;
 
 const message = (ms) =>
-  `A fixed ${ms} ms sleep in a test (the limit is ${MAX_SLEEP_MS} ms) is slow when it's long ` +
-  "enough and flaky when it isn't. Wait on a condition (poll, an event, a Deferred), or use " +
-  "TestClock for time the code under test measures.";
+  `A fixed ${ms} ms sleep in a test is slow when it's long enough and flaky when it isn't. ` +
+  "Wait on an event or a Deferred, use TestClock for time the code under test measures, or poll " +
+  `a condition in a loop (up to ${MAX_SLEEP_MS} ms a turn).`;
 
 const isMember = (node, object, property) =>
   node.type === "MemberExpression" &&
@@ -52,7 +60,7 @@ const isMember = (node, object, property) =>
   node.property.name === property;
 
 /** The `const` or function a name is bound to here, or null. */
-function bindingOf(name, scope) {
+export function bindingOf(name, scope) {
   for (let at = scope; at !== null; at = at.upper) {
     const definition = at.set.get(name)?.defs[0];
 
@@ -131,6 +139,7 @@ function durationMs(node, scope, depth = 0) {
 
       return bound ? durationMs(bound, scope, depth + 1) : null;
     }
+
     case "BinaryExpression":
       return binaryMs(node, scope, depth + 1);
     case "ConditionalExpression":
@@ -146,7 +155,7 @@ function durationMs(node, scope, depth = 0) {
 }
 
 /** The one expression a function or block runs: `x`, `{ x; }`, `{ return x; }`, `{ await x; }`. */
-function onlyExpression(body) {
+export function onlyExpression(body) {
   let node = body;
 
   if (node.type === "BlockStatement") {
@@ -207,7 +216,7 @@ function helperSleep(node, scope, depth) {
 }
 
 /** What a node sleeps on: its duration argument, and whether TestClock can drive it. */
-function sleepOf(node, scope, depth = 0) {
+export function sleepOf(node, scope, depth = 0) {
   if (node.type === "NewExpression") {
     const argument = promiseSleepArgument(node);
 
@@ -249,6 +258,17 @@ function isRaced(node) {
   return false;
 }
 
+/** Whether a loop repeats the sleep until something holds: a poll. A `for…of` only repeats a case. */
+function isPolled(node) {
+  for (let at = node.parent; at !== null && at !== undefined; at = at.parent) {
+    if (FUNCTIONS.has(at.type)) return false;
+
+    if (POLLS.has(at.type)) return true;
+  }
+
+  return false;
+}
+
 /** Whether the file imports TestClock, whose fibers' `Effect.sleep` is virtual time. */
 const usesTestClock = (program) =>
   program.body.some(
@@ -261,13 +281,11 @@ export const noFixedSleep = {
   meta: {
     type: "suggestion",
     docs: {
-      description: `No fixed sleeps over ${MAX_SLEEP_MS} ms in tests: wait on a condition or use TestClock.`,
+      description: `No fixed sleeps in tests, except a poll of up to ${MAX_SLEEP_MS} ms: wait on an event or use TestClock.`,
     },
   },
   create(context) {
-    const path = context.filename.replaceAll("\\", "/");
-
-    if (!TEST_FILES.some((pattern) => pattern.test(path))) return {};
+    if (!isTestFile(context.filename) || NIGHTLY_TEST.test(context.filename)) return {};
 
     let testClock = false;
 
@@ -279,7 +297,9 @@ export const noFixedSleep = {
 
       const ms = durationMs(sleep.argument, scope);
 
-      if (ms !== null && ms > MAX_SLEEP_MS && !isRaced(node)) {
+      if (ms === null || ms === 0 || isRaced(node)) return;
+
+      if (ms > MAX_SLEEP_MS || !isPolled(node)) {
         context.report({ node, message: message(ms) });
       }
     };

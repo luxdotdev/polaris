@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, TurnId } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Queue } from "effect";
 import { SchemaSnapshots } from "../data/schemaSnapshots.ts";
 import { SchemaStore } from "../data/schemaStore.ts";
 import { Engine } from "./Engine.ts";
@@ -15,7 +15,6 @@ import {
   makeFakes,
   tempDir,
   waitFor,
-  waitUntil,
 } from "./testing.ts";
 
 const dispatch = (command: Command) =>
@@ -26,12 +25,17 @@ const dispatch = (command: Command) =>
 test("archive and non-git Workspace removal delete persisted Schema Diff snapshots", async () => {
   const db = new Database(":memory:");
   const records = new SchemaStore(db);
+  const removed = Effect.runSync(Queue.unbounded<SessionId>());
 
   const snapshots = Layer.succeed(
     SchemaSnapshots,
     SchemaSnapshots.of({
       get: (input) => Effect.sync(() => records.diff(input.sessionId, input.turn)),
-      remove: (sessionId) => Effect.sync(() => records.remove(sessionId)),
+      remove: (sessionId) =>
+        Effect.sync(() => records.remove(sessionId)).pipe(
+          Effect.andThen(Queue.offer(removed, sessionId)),
+          Effect.asVoid
+        ),
     })
   );
 
@@ -85,12 +89,13 @@ test("archive and non-git Workspace removal delete persisted Schema Diff snapsho
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId, deleteMergedBranch: false })
         );
-        yield* waitUntil(() => records.records(sessionId).length === 0);
+        expect(yield* Queue.take(removed)).toBe(sessionId);
         expect(records.records(sessionId)).toEqual([]);
         // An imported/orphaned catalog still belongs to its removed Workspace's session.
         seed();
+        expect(records.records(sessionId)).toHaveLength(1);
         yield* dispatch(Command.cases.RemoveWorkspace.make({ workspaceId: workspace.id }));
-        yield* waitUntil(() => records.records(sessionId).length === 0);
+        expect(yield* Queue.take(removed)).toBe(sessionId);
         expect(records.records(sessionId)).toEqual([]);
       }).pipe(Effect.provide(layer))
     );

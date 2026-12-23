@@ -22,13 +22,14 @@ import {
   type RequestId,
   Starter,
 } from "@polaris/protocol";
-import { Effect, Layer, Option, type Scope } from "effect";
+import { Effect, Layer, type Scope } from "effect";
 import { Rpc } from "effect/rpc";
 import { Engine } from "../../engine/Engine.ts";
 import { dispatchForClient } from "../../engine/rpc.ts";
-import { cid, engineLayer, fakeRepo, waitFor } from "../../engine/testing.ts";
+import { cid, engineLayer, fakeRepo, waitForModel } from "../../engine/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { hostSettings } from "../../settings/index.ts";
+import { isMemoryDecision } from "../../sharedMemory/decisionAuthority.ts";
 import {
   MemorySessionPrivacy,
   sharedMemoryEligibilityLayerAt,
@@ -95,6 +96,7 @@ export const memoryFixture = (
     pausePrivacy: Effect.void,
     pauseWrite: Effect.void,
     pauseCommit: Effect.void,
+    onRetryJoin: () => {},
   };
 
   const ask = (
@@ -190,8 +192,9 @@ export const memoryFixture = (
       })
     );
 
-    const record = (yield* waitFor(
-      (m) => m.sessions.get(SESSION)?.session.state === "working"
+    const record = (yield* waitForModel(
+      (m) => m.sessions.get(SESSION)?.turns.some((turn) => turn.status === "working") === true,
+      "the Memory Session's first working Turn"
     )).sessions.get(SESSION)!;
 
     const binding = McpBinding.cases.Plain.make({
@@ -343,7 +346,11 @@ export const memoryFixture = (
 
     const memory = yield* Effect.provide(SharedMemory, services);
 
-    const rebuildMemoryCatalog = attachMemoryFromContext(commands).pipe(Effect.provide(services));
+    const rebuildMemoryCatalog = attachMemoryFromContext(commands, () =>
+      controls.onRetryJoin()
+    ).pipe(Effect.provide(services));
+
+    yield* rebuildMemoryCatalog;
 
     return {
       origin,
@@ -361,7 +368,9 @@ export const memoryFixture = (
     effect: Effect.Effect<A, E, Engine | EventStore | McpTokens | Scope.Scope>
   ) => {
     try {
-      return await Effect.runPromise(Effect.scoped(effect.pipe(Effect.provide(layers))));
+      return await Effect.runPromise(
+        Effect.scoped(effect.pipe(Effect.provide(layers), Effect.timeout("25 seconds")))
+      );
     } finally {
       removeTempDir(root);
     }
@@ -398,7 +407,12 @@ export const connect = Effect.fnUntraced(function* (
   return client;
 });
 
+const isMemoryApproval = (request: { readonly id: RequestId }) => isMemoryDecision(request.id);
+
 export const pendingRequest = Effect.map(
-  waitFor((m) => (m.sessions.get(SESSION)?.pending.size ?? 0) > 0),
-  (model) => Option.getOrThrow(Option.fromIterable(model.sessions.get(SESSION)!.pending.values()))
+  waitForModel(
+    (m) => [...(m.sessions.get(SESSION)?.pending.values() ?? [])].some(isMemoryApproval),
+    "the Memory Session's shared memory Approval"
+  ),
+  (model) => [...model.sessions.get(SESSION)!.pending.values()].find(isMemoryApproval)!
 );

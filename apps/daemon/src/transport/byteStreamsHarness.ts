@@ -18,6 +18,7 @@ import {
   connectRpc,
   HostTarget,
   makeHostConnection,
+  openHostAddressStream,
   spawnTransport,
 } from "@polaris/client";
 import { type Capability, readEvents, writeEvents } from "@polaris/protocol";
@@ -67,10 +68,10 @@ export const concat = (chunks: ReadonlyArray<Uint8Array>) => {
 export const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
-/** Polls `probe` for up to two seconds. */
+/** Polls `probe` for up to ten seconds. */
 export const eventually = (probe: () => boolean) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 200 && !probe(); i++) yield* Effect.sleep("10 millis");
+    for (let i = 0; i < 1000 && !probe(); i++) yield* Effect.sleep("10 millis");
 
     return probe();
   });
@@ -103,6 +104,33 @@ export const tcpServer = (onConnection: (socket: Socket) => void) =>
         server.close(() => resume(Effect.void));
       })
   );
+
+/**
+ * Writes `total` bytes over a new stream to a Host that reads them all: work another stream had
+ * ready when this began has been done by the time it returns, whatever the machine's speed.
+ */
+export const movesAsMuch = Effect.fnUntraced(function* (session: ByteStreamSession, total: number) {
+  let read = 0;
+
+  const reader = yield* tcpServer((socket) => {
+    const onData = (chunk: Buffer) => {
+      read += chunk.byteLength;
+    };
+
+    socket.on("data", onData);
+  });
+
+  const stream = yield* openHostAddressStream(session, {
+    hostname: "localhost",
+    port: reader.port,
+  });
+
+  yield* stream.write(bytes(total, 13));
+
+  if (!(yield* eventually(() => read === total)))
+    return yield* Effect.die(new Error(`the reading Host got ${read} of ${total} bytes`));
+  yield* stream.close;
+});
 
 export const echoServer = tcpServer((socket) => {
   socket.pipe(socket);

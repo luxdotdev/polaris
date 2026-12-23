@@ -14,7 +14,6 @@ import { paneState } from "./paneState.ts";
 import { scaleNotice, scaleOf } from "./policy.ts";
 import {
   emptyBook,
-  isViewed,
   KEPT_SUBJECTS,
   localViewed,
   progressOf,
@@ -176,14 +175,6 @@ describe("marksCss", () => {
 });
 
 describe("viewed", () => {
-  test("a mark holds while the file's diff is unchanged", () => {
-    const book = setViewed(emptyBook, "s", "a.ts", "abc");
-
-    expect(isViewed(book, "s", "a.ts", "abc")).toBe(true);
-    expect(isViewed(book, "s", "a.ts", "def")).toBe(false);
-    expect(isViewed(setViewed(book, "s", "a.ts", null), "s", "a.ts", "abc")).toBe(false);
-  });
-
   test("forgets the oldest subjects", () => {
     let book = emptyBook;
 
@@ -191,7 +182,7 @@ describe("viewed", () => {
 
     expect(book.order).toHaveLength(KEPT_SUBJECTS);
     expect(book.subjects.s0).toBeUndefined();
-    expect(isViewed(book, `s${KEPT_SUBJECTS}`, "f", "x")).toBe(true);
+    expect(localViewed(book, `s${KEPT_SUBJECTS}`, "f", "x")).toBe("viewed");
   });
 
   test("a pull request's pending click wins over GitHub; dismissed reads as changed", () => {
@@ -208,6 +199,7 @@ describe("viewed", () => {
     expect(localViewed(book, "s", "a.ts", "abc")).toBe("viewed");
     expect(localViewed(book, "s", "a.ts", "def")).toBe("changed");
     expect(localViewed(book, "s", "b.ts", "abc")).toBe("unviewed");
+    expect(localViewed(setViewed(book, "s", "a.ts", null), "s", "a.ts", "abc")).toBe("unviewed");
   });
 
   test("progress", () => {

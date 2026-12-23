@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSy
 import { dirname, join } from "node:path";
 import { SessionId, TurnItem } from "@polaris/protocol";
 import { Effect, Predicate, Redacted, type Scope } from "effect";
+import { waitUntil } from "../engine/testing.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { expectPrivate } from "./privacy.testing.ts";
 import { sessionSecretFiles } from "./sessionFiles.ts";
@@ -55,7 +56,7 @@ test("a secret is deleted when its time is up", async () => {
       const files = yield* sessionSecretFiles(dir, { ttlMs: 20 });
       const path = files.reserve(S);
       yield* files.write(S, path, Redacted.make(VALUE));
-      yield* Effect.sleep("80 millis");
+      yield* waitUntil(() => !existsSync(path), undefined, "the secret to be deleted");
 
       return path;
     })
@@ -274,10 +275,10 @@ test("a short secret is redacted as a whole token, raw or encoded, and not insid
   expect(item).toBe("PIN: [secret]\n");
 });
 
-/** Waits until `done` holds, polling, for at most two seconds. */
+/** Polls until `done` holds. */
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("10 millis");
+    while (!done()) yield* Effect.sleep("10 millis");
   });
 
 const posixWritable = process.platform !== "win32" && process.getuid?.() !== 0;

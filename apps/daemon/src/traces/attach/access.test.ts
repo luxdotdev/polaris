@@ -2,6 +2,7 @@ import { scopedTempDir } from "../../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { connectRpcWith, socketTransport } from "@polaris/client";
+import { localEndpoint } from "@polaris/protocol/endpoint";
 import {
   Command,
   CommandId,
@@ -50,7 +51,7 @@ test("P9-6: a paired caller without approve cannot start a user capture or answe
 
         const server = yield* startServer({
           root,
-          socketPath: join(root, "d.sock"),
+          socketPath: localEndpoint(root),
           lockPath: join(root, "d.lock"),
           handlers,
         });
@@ -111,4 +112,4 @@ test("P9-6: a paired caller without approve cannot start a user capture or answe
       })
     )
   );
-}, 30000);
+}, 60_000);

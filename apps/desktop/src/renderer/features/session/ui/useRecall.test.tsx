@@ -11,9 +11,12 @@ import { nextQueued, queuedOutgoing, steerOutgoing } from "../model/outbox.ts";
 import { patchSessionUi, readSessionUi, type StagedAttachment, useSessionUi } from "../state.ts";
 import { ASKING_CAPTION, TAKEN_IN_CAPTION } from "./recallSteer.ts";
 import { EDITING_CAPTION, useRecall } from "./useRecall.ts";
+import { drained } from "../drain.testing.ts";
+import { dismissToast } from "@polaris/ui";
 
 afterEach(() => {
   cleanup();
+  dismissToast();
   standInBridge(null);
 });
 
@@ -66,7 +69,7 @@ const mount = (model: SessionModel = emptySessionModel, steers = false) => {
     return held === before ? null : (held?.text ?? null);
   };
 
-  const settle = () => act(async () => Bun.sleep(5));
+  const settle = () => act(async () => drained());
 
   const commands = () =>
     bridge.sent("dispatch").map(({ command }) => {

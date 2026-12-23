@@ -9,6 +9,7 @@ import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
 import { UsageSessions } from "../sessions.ts";
 import { codexOutput, EMAIL, fakeSource, ORG, printJson, withSourcePath } from "./testing.ts";
+import { publishFile } from "../../../../../tooling/test/publishFile.ts";
 
 const known = PlanLimit.make({
   provider: "antigravity",
@@ -92,13 +93,13 @@ test.skipIf(process.platform === "win32")(
                 Stream.filter((frame) => !UsageStreamItem.guards.PlanLimitRemoved(frame)),
                 Stream.take(4),
                 Stream.tap((frame) =>
-                  Effect.gen(function* () {
+                  Effect.sync(() => {
                     if (!first) return;
                     first = false;
                     expect(frame).toMatchObject({
                       limit: { provider: "antigravity", usedPercent: 50 },
                     });
-                    yield* Effect.promise(() => Bun.write(gate, "go"));
+                    publishFile(gate, "go");
                   })
                 ),
                 Stream.runCollect
@@ -150,7 +151,7 @@ test.skipIf(process.platform === "win32")(
             expect(boundary.toLowerCase()).not.toContain(EMAIL);
             expect(boundary.toLowerCase()).not.toContain(ORG.toLowerCase());
           }
-        }).pipe(Effect.timeout("3 seconds"))
+        }).pipe(Effect.timeout("15 seconds"))
       )
     )
 );

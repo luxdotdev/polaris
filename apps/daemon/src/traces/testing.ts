@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { SessionId, WorkspaceId, TraceError, type TraceTurn } from "@polaris/protocol";
 import { ApprovalPolicy } from "../services.ts";
-import { traceReceiver } from "./receiver.ts";
+import { traceReceiver, type ReceiverOptions } from "./receiver.ts";
 import { TraceRuntime } from "./runtime.ts";
 import { TraceSessions } from "./sessions.ts";
 import { TraceSettings } from "./settings.ts";
@@ -105,6 +105,9 @@ export interface TraceFixture {
   readonly sessions: TraceSessions["Service"];
   readonly settings: TraceSettings["Service"];
   readonly forwarding: ForwardQueue;
+  readonly waitForForwarding: (
+    condition: (stats: ForwardQueue["stats"]) => boolean
+  ) => Promise<void>;
   readonly state: {
     active: boolean;
     turns: ReadonlyArray<{ turn: TraceTurn; start: string; end: string | null }>;
@@ -112,10 +115,11 @@ export interface TraceFixture {
   readonly context: IngestContext;
 }
 
-export interface FixtureOptions extends TraceWorkerOptions {
-  readonly port?: number;
+export interface FixtureOptions
+  extends
+    TraceWorkerOptions,
+    Pick<ReceiverOptions, "port" | "owner" | "onListening" | "bodyTimer"> {
   readonly beforeIngest?: () => Promise<void>;
-  readonly owner?: (port: number) => Promise<string | null>;
   /** The Engine's read-only sessions (a Reviewer's); none when omitted. */
   readonly readOnly?: (sessionId: SessionId) => boolean;
   /** The forward queue's limits; retries every 30 ms by default. */
@@ -128,13 +132,7 @@ export const withTraceFixture = async (
 ) => {
   const root = newTempDir("t1-tr-", { short: true });
 
-  const probe =
-    options.port === undefined
-      ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-      : null;
-
-  const port = options.port ?? probe!.port!;
-  await probe?.stop(true);
+  let port = options.port ?? 0;
   const state: TraceFixture["state"] = { active: true, turns: [] };
 
   const context = {
@@ -163,9 +161,22 @@ export const withTraceFixture = async (
     })
   );
 
-  const forwarding = new ForwardQueue(options.forwardQueue ?? { retryMs: 30 });
+  let attempt = Promise.withResolvers<void>();
 
-  const layer = TraceRuntime.layerAt(join(root, "tokens.json"), port).pipe(
+  const forwarding = new ForwardQueue({
+    ...(options.forwardQueue ?? { retryMs: 30 }),
+    onAttemptSettled: () => {
+      const settled = attempt;
+      attempt = Promise.withResolvers<void>();
+      settled.resolve();
+    },
+  });
+
+  const waitForForwarding: TraceFixture["waitForForwarding"] = async (condition) => {
+    while (!condition(forwarding.stats)) await attempt.promise;
+  };
+
+  const layer = TraceRuntime.layerAt(join(root, "tokens.json"), () => port).pipe(
     Layer.provideMerge(TraceStore.layerAt(join(root, "traces.sqlite"), options)),
     Layer.provideMerge(sessions),
     Layer.provideMerge(
@@ -201,9 +212,15 @@ export const withTraceFixture = async (
                     Effect.promise(beforeIngest).pipe(Effect.andThen(store.ingest(request))),
                 });
 
-          yield* traceReceiver({ ...options, port, forwarding }).pipe(
-            Effect.provideService(TraceStore, receiverStore)
-          );
+          yield* traceReceiver({
+            ...options,
+            port,
+            forwarding,
+            onListening: (actualPort) => {
+              port = actualPort;
+              options.onListening?.(actualPort);
+            },
+          }).pipe(Effect.provideService(TraceStore, receiverStore));
           const env = yield* runtime.environment(TEST_SESSION, {});
           yield* Effect.promise(() =>
             run({
@@ -215,6 +232,7 @@ export const withTraceFixture = async (
               sessions: traceSessions,
               settings,
               forwarding,
+              waitForForwarding,
               state,
               context,
             })
@@ -227,14 +245,9 @@ export const withTraceFixture = async (
   }
 };
 
-/** Polls until a condition holds; fails the test if it never does. */
-export const until = async (condition: () => boolean | Promise<boolean>, ms = 5000) => {
-  const deadline = Date.now() + ms;
-
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("condition not reached");
-    await Bun.sleep(20);
-  }
+/** Polls until a condition holds; the test's own timeout is the only limit. */
+export const until = async (condition: () => boolean | Promise<boolean>) => {
+  while (!(await condition())) await Bun.sleep(20);
 };
 
 export const postTraces = (endpoint: string, data: typeof ExportTraces.Type = traceFixture()) =>

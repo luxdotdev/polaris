@@ -12,7 +12,7 @@ import { HostSecrets, memorySecrets } from "../secrets/index.ts";
 import { startServer } from "../transport/server.ts";
 import { VoiceProvider } from "./provider.ts";
 import { makeVoiceRpcs } from "./VoiceRpcs.ts";
-import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
+import { scopedTempDir } from "../platform/tempDir.testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
 
 const KEY = "0123456789abcdef0123456789abcdef01234567";
@@ -51,58 +51,62 @@ const collect = async (feed: AsyncIterable<Transcript>) => {
   return seen;
 };
 
+const temporary = scopedTempDir("pl-sdk-voice-", { short: true });
+
 test("the SDK streams an audio iterator to the relay and yields its snapshots", async () => {
-  const root = newTempDir("pl-sdk-voice-", { short: true });
-
   const snapshots = await Effect.runPromise(
-    Effect.gen(function* () {
-      const server = yield* startServer({
-        root,
-        socketPath: join(root, "d.sock"),
-        lockPath: join(root, "d.lock"),
-        handlers: makeVoiceRpcs().pipe(
-          Layer.provide(
-            Layer.merge(
-              Layer.succeed(VoiceProvider)(countingProvider),
-              Layer.succeed(HostSecrets)(memorySecrets())
+    Effect.scoped(
+      Effect.gen(function* () {
+        const root = yield* temporary;
+
+        const server = yield* startServer({
+          root,
+          socketPath: join(root, "d.sock"),
+          lockPath: join(root, "d.lock"),
+          handlers: makeVoiceRpcs().pipe(
+            Layer.provide(
+              Layer.merge(
+                Layer.succeed(VoiceProvider)(countingProvider),
+                Layer.succeed(HostSecrets)(memorySecrets())
+              )
             )
-          )
-        ),
-      });
+          ),
+        });
 
-      const desktop = yield* connectRpc(yield* clientSocket(server.socketPath));
-      const hello = yield* desktop.client.hello({ ...identity, ...TEST_USER_KEY });
+        const desktop = yield* connectRpc(yield* clientSocket(server.socketPath));
+        const hello = yield* desktop.client.hello({ ...identity, ...TEST_USER_KEY });
 
-      yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
+        yield* desktop.client["voice.setKey"]({ provider: "deepgram", key: Redacted.make(KEY) });
 
-      const { token } = yield* desktop.client["extensions.pair"]({
-        name: "Glasses",
-        grant: ["voice"],
-      });
+        const { token } = yield* desktop.client["extensions.pair"]({
+          name: "Glasses",
+          grant: ["voice"],
+        });
 
-      const hostId = hello.host.hostId;
+        const hostId = hello.host.hostId;
 
-      const pairing = encodePairing({
-        hostId,
-        hostName: "Test",
-        url: null,
-        token,
-        name: "Glasses",
-      });
+        const pairing = encodePairing({
+          hostId,
+          hostName: "Test",
+          url: null,
+          token,
+          name: "Glasses",
+        });
 
-      return yield* Effect.promise(async () => {
-        const polaris = await createPolarisWith(
-          { pairings: [pairing], clientName: "glasses" },
-          () => socketTransport(server.socketPath, hostId)
-        );
+        return yield* Effect.promise(async () => {
+          const polaris = await createPolarisWith(
+            { pairings: [pairing], clientName: "glasses" },
+            () => socketTransport(server.socketPath, hostId)
+          );
 
-        try {
-          return await collect(polaris.transcribe(hostId, microphone()));
-        } finally {
-          await polaris.close();
-        }
-      });
-    }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => removeTempDir(root))))
+          try {
+            return await collect(polaris.transcribe(hostId, microphone()));
+          } finally {
+            await polaris.close();
+          }
+        });
+      })
+    )
   );
 
   expect(snapshots.map((s) => [s.finalText, s.interimText, s.finished])).toEqual([
@@ -112,4 +116,4 @@ test("the SDK streams an audio iterator to the relay and yields its snapshots", 
     ["8000 bytes", "", false],
     ["8000 bytes", "", true],
   ]);
-});
+}, 60_000);

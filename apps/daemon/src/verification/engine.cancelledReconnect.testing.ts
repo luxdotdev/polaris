@@ -52,7 +52,7 @@ const runReconnect = (repo: string, resumeIsWaiting: () => boolean) =>
       "send",
       Command.cases.SendTurn.make({ sessionId, prompt: "second Turn", attachments: [] })
     );
-    yield* waitUntil(resumeIsWaiting, 2000, "the ACP resume is waiting");
+    yield* waitUntil(resumeIsWaiting, undefined, "the ACP resume is waiting");
     yield* dispatch("stop", Command.cases.Interrupt.make({ sessionId }));
 
     const stopped = yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");

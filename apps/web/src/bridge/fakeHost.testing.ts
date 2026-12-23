@@ -99,6 +99,11 @@ export interface FakeHostOptions {
   readonly onRequest?: ((request: HostRequest) => Promise<void> | void) | undefined;
 }
 
+/** Polls until `ready` holds; the test's own timeout is the only limit. */
+export const waitFor = async (ready: () => boolean): Promise<void> => {
+  while (!ready()) await Bun.sleep(5);
+};
+
 const tagKey = (tag: Uint8Array) => Buffer.from(tag).toString("hex");
 
 export const encodeOk = <T>(id: string | number, value: T): string =>

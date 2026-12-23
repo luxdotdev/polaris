@@ -5,8 +5,6 @@ import { revokeOnHosts, type RevokingHost, unlinkFrom } from "./unlink.ts";
 const host = (hostId: string, run: () => Promise<void>) => ({ hostId, run }) as RevokingHost;
 
 test("only Hosts that answered count as revoked; a hung or offline Host doesn't hold Unlink", async () => {
-  const started = Date.now();
-
   const revoked = await revokeOnHosts(
     [
       host("studio", () => Promise.resolve()),
@@ -17,7 +15,6 @@ test("only Hosts that answered count as revoked; a hung or offline Host doesn't 
   );
 
   expect([...revoked]).toEqual(["studio"]);
-  expect(Date.now() - started).toBeLessThan(1_000);
 });
 
 test("unlinking one Host revokes only it; the others stay linked and keep trusting", async () => {

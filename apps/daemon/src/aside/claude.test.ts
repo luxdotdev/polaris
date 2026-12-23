@@ -85,18 +85,28 @@ test.each([
   [
     "exits before a result",
     "console.log(JSON.stringify({type:'stream_event',event:{delta:{text:'Half'}}})); process.exit(3);",
+    ["Half"],
+    "Claude Code exited before answering",
   ],
   [
     "reports an error result",
-    "console.log(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true}));",
+    "console.log(JSON.stringify({type:'stream_event',event:{delta:{text:'Partial'}}})); console.log(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true}));",
+    ["Partial"],
+    "Claude Code did not complete the answer",
   ],
-])("a Claude Aside that %s fails after streaming what it wrote", async (_, source) => {
-  const { root, binary } = fake(source);
-  const { answer } = collect(binary, root);
-  const result = await Effect.runPromise(Effect.result(answer));
+])(
+  "a Claude Aside that %s fails after streaming what it wrote",
+  async (_, source, expectedDeltas, expectedMessage) => {
+    const { root, binary } = fake(source);
+    const { deltas, answer } = collect(binary, root);
+    const result = await Effect.runPromise(Effect.result(answer));
 
-  expect(Result.isFailure(result) && result.failure._tag).toBe("HarnessError");
-});
+    expect(deltas).toEqual(expectedDeltas);
+    expect(Result.isFailure(result) && result.failure._tag).toBe("HarnessError");
+    expect(Result.isFailure(result) && result.failure.message).toBe(expectedMessage);
+  },
+  60_000
+);
 
 test("stopping a Claude Aside kills its process", async () => {
   const { root, binary } = fake(`
@@ -110,11 +120,16 @@ setInterval(() => {}, 1000);
       Effect.gen(function* () {
         const fiber = yield* Effect.forkScoped(collect(binary, root).answer);
 
-        while (!(yield* Effect.promise(() => Bun.file(join(root, "started")).exists())))
+        while (!(yield* Effect.promise(() => Bun.file(join(root, "started")).exists()))) {
+          if (fiber.pollUnsafe() !== undefined)
+            return yield* Effect.die(new Error("Claude Aside exited before writing started pid"));
           yield* Effect.sleep(10);
+        }
 
-        const pid = Number(yield* Effect.promise(() => Bun.file(join(root, "started")).text()));
+        const raw = yield* Effect.promise(() => Bun.file(join(root, "started")).text());
+        const pid = Number(raw.trim());
 
+        expect(Number.isInteger(pid) && pid > 0).toBe(true);
         yield* Fiber.interrupt(fiber);
         expect(isRunning(pid)).toBe(false);
       })

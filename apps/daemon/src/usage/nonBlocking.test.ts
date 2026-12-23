@@ -1,21 +1,12 @@
 /**
- * The first index pass over large logs runs in bounded steps in the
- * background: a session stream keeps delivering while it runs, and
- * `usage.query` answers from what is indexed, marked `indexing`, instead of
- * waiting for the whole pass.
+ * An index pass leaves the Daemon's thread free: writes commit in slices with a turn of the
+ * event loop between them, and a pass in progress holds up neither a session stream nor
+ * `usage.query`. `nonBlocking.nightly.test.ts` measures the stalls themselves.
  */
-import { afterEach, expect, test } from "bun:test";
-import { dlopen, FFIType } from "bun:ffi";
-import { writeFileSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
-import {
-  Command,
-  SessionId,
-  SessionPlacement,
-  type SessionStreamItem,
-  UsageStreamItem,
-} from "@polaris/protocol";
-import { Duration, Effect, Fiber, Layer, Predicate, Schema, Stream } from "effect";
+import { Command, SessionId, SessionPlacement } from "@polaris/protocol";
+import { Deferred, Effect, Fiber, Layer, Predicate, Stream } from "effect";
 import { Engine } from "../engine/Engine.ts";
 import {
   cid,
@@ -25,9 +16,12 @@ import {
   makeFakes,
   tempDir,
   waitFor,
-  waitUntil,
 } from "../engine/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { openUsageDb } from "./db.ts";
+import { queryBuckets } from "./query.ts";
+import { inProcessRunner } from "./runner.ts";
+import { UsageIndex } from "./service.ts";
 import { UsageSessions } from "./sessions.ts";
 import {
   claudeLine,
@@ -40,6 +34,7 @@ import {
 } from "./testing.ts";
 import { UsageIndexLive } from "./UsageIndex.ts";
 import { UsageRpcsLive } from "./UsageRpcs.ts";
+import { writerOver } from "./writer.ts";
 
 const hosts: Array<FixtureHost> = [];
 
@@ -47,117 +42,91 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.cleanup();
 });
 
-const isUsageChanged = Schema.is(UsageStreamItem.cases.UsageChanged);
+const RESPONSES = 200;
 
-/** This thread's own CPU time: clock_gettime on POSIX, GetThreadTimes (kernel plus user) on Windows. */
-const clock =
-  process.platform === "win32"
-    ? dlopen("kernel32.dll", {
-        GetCurrentThread: { args: [], returns: FFIType.u64 },
-        GetThreadTimes: {
-          args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
-          returns: FFIType.i32,
-        },
-      })
-    : dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
-        clock_gettime: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
-      });
-
-const CLOCK_THREAD_CPUTIME_ID = process.platform === "darwin" ? 16 : 3;
-
-const times = new BigInt64Array(4);
-
-/**
- * The CPU time of the thread running the Daemon's code, in ms. Unlike the process's, it
- * leaves out the other threads (GC, I/O, a worker's earlier test files) and stops while the thread is paused.
- */
-const threadCpuMs = () => {
-  if ("GetThreadTimes" in clock.symbols) {
-    const k32 = clock.symbols;
-    const at = (i: number) => times.subarray(i, i + 1);
-    k32.GetThreadTimes(k32.GetCurrentThread(), at(0), at(1), at(2), at(3));
-
-    // Kernel plus user time, as FILETIMEs: 100 ns ticks.
-    return Number(times[2]! + times[3]!) / 1e4;
-  }
-
-  clock.symbols.clock_gettime(CLOCK_THREAD_CPUTIME_ID, times);
-  const [seconds = 0n, nanoseconds = 0n] = times;
-
-  return Number(seconds) * 1000 + Number(nanoseconds) / 1e6;
-};
-
-/** When a delta arrived, in wall time and in the CPU time of this thread. */
-interface Arrival {
-  readonly wallMs: number;
-  readonly cpuMs: number;
-}
-
-const gaps = (arrivals: ReadonlyArray<Arrival>, key: keyof Arrival) =>
-  arrivals.slice(1).map((arrival, i) => arrival[key] - arrivals[i]![key]);
-
-/**
- * The longest the session waited between deltas because this thread was busy. A
- * stall is long in wall time and in the thread's CPU time; a loaded machine pausing
- * the thread is long in wall time only, so each gap counts as the lesser of the two.
- */
-const worstBusyGap = (arrivals: ReadonlyArray<Arrival>) => {
-  const cpu = gaps(arrivals, "cpuMs");
-
-  return Math.max(...gaps(arrivals, "wallMs").map((wall, i) => Math.min(wall, cpu[i]!)));
-};
-
-/** ~220 MB of logs: Codex rollouts whose usage lines sit among large tool outputs, and a long Claude transcript. */
-const largeLogs = (host: FixtureHost) => {
-  const filler = JSON.stringify({ type: "response_item", payload: { output: "x".repeat(20_000) } });
-  let expectedOutput = 0;
-
-  for (let f = 0; f < 3; f++) {
-    const lines = [
-      JSON.stringify(codexMeta(`big-${f}`, "2026-09-01T00:00:00Z")),
-      JSON.stringify(codexTurnContext("2026-09-01T00:00:00Z", "gpt-5.5")),
-    ];
-
-    for (let t = 1; t <= 3000; t++) {
-      const at = new Date(
-        Date.parse("2026-09-01T00:00:00Z") + f * 3_600_000 + t * 1000
-      ).toISOString();
-
-      lines.push(filler, JSON.stringify(codexTokenCount(at, { input: t * 100, output: t * 10 })));
-    }
-
-    expectedOutput += 3000 * 10;
-    writeFileSync(
-      join(host.codexSessions, `rollout-2026-09-01-big-${f}.jsonl`),
-      `${lines.join("\n")}\n`
-    );
-  }
-
-  // One long transcript: 40k responses, whose writes would be one long transaction unsliced.
-  const lines = Array.from({ length: 40_000 }, (_, i) =>
-    JSON.stringify({
-      ...claudeLine({
-        session: "claude-long",
-        ts: new Date(Date.parse("2026-09-02T00:00:00Z") + i * 1000).toISOString(),
-        msg: `m-${i}`,
-        output: 1,
-      }),
-      padding: "y".repeat(500),
-    })
-  );
-
-  expectedOutput += 40_000;
-  writeFileSync(join(host.claudeProjects, "claude-long.jsonl"), `${lines.join("\n")}\n`);
-
-  return expectedOutput;
-};
-
-test("a session keeps streaming while the first index pass runs over large logs", async () => {
+/** One Claude transcript and one Codex rollout, each with `RESPONSES` responses of one output token. */
+const twoLogs = () => {
   const host = fixtureHost();
   hosts.push(host);
-  const expectedOutput = largeLogs(host);
-  // Writing the logs left ~220 MB of strings, and a parallel worker its earlier files' heaps: not the pass's to collect.
-  Bun.gc(true);
+  const start = Date.parse("2026-09-01T00:00:00Z");
+  const at = (i: number) => new Date(start + i * 1000).toISOString();
+
+  host.append(
+    join(host.claudeProjects, "claude-long.jsonl"),
+    ...Array.from({ length: RESPONSES }, (_, i) =>
+      claudeLine({ session: "claude-long", ts: at(i), msg: `m-${i}`, output: 1 })
+    )
+  );
+  host.append(
+    join(host.codexSessions, "rollout-2026-09-01-long.jsonl"),
+    codexMeta("codex-long", at(0)),
+    codexTurnContext(at(0), "gpt-5.5"),
+    ...Array.from({ length: RESPONSES }, (_, i) =>
+      codexTokenCount(at(i), { input: (i + 1) * 100, output: i + 1 })
+    )
+  );
+
+  return host;
+};
+
+test("index writes commit a few milliseconds at a time, with a turn of the event loop between", async () => {
+  const host = twoLogs();
+  using db = openUsageDb(":memory:");
+  const writer = writerOver(db);
+  // Each reading of the clock is a millisecond later, so a slice's length is a count of rows.
+  let clockMs = 0;
+  let rows = 0;
+  let loopTurned = true;
+  const slices: Array<{ rows: number; afterTurn: boolean }> = [];
+
+  const runner = inProcessRunner({
+    db,
+    writer: {
+      ...writer,
+      insertClaude: (entry, key) => {
+        rows++;
+        writer.insertClaude(entry, key);
+      },
+      insertUsage: (row, key) => {
+        rows++;
+        writer.insertUsage(row, key);
+      },
+      transaction: (body) => {
+        rows = 0;
+        const afterTurn = loopTurned;
+        writer.transaction(body);
+
+        if (rows === 0) return;
+        slices.push({ rows, afterTurn });
+        loopTurned = false;
+        // Queued before the pass can queue its own continuation, so it runs first.
+        setImmediate(() => {
+          loopTurned = true;
+        });
+      },
+    },
+    env: host.env,
+    gcEveryBytes: Infinity,
+  });
+
+  const now = spyOn(performance, "now").mockImplementation(() => clockMs++);
+
+  try {
+    await runner.run({ op: "pass", harnesses: ["claude", "codex"], links: [], backfill: false });
+  } finally {
+    now.mockRestore();
+  }
+
+  expect(slices.reduce((sum, slice) => sum + slice.rows, 0)).toBe(RESPONSES * 2);
+  expect(Math.max(...slices.map((slice) => slice.rows))).toBeLessThanOrEqual(4);
+  expect(slices.filter((slice) => !slice.afterTurn)).toEqual([]);
+
+  const buckets = queryBuckets(db, { harness: null, sessionId: null, from: 0, to: 4e12 });
+  expect(buckets.reduce((sum, bucket) => sum + bucket.tokens.output, 0)).toBe(RESPONSES * 2);
+});
+
+test("a session keeps streaming and usage.query answers while the first index pass is held", async () => {
+  const host = twoLogs();
   const codex = makeFakeDriver("codex");
 
   const engine = engineLayer({
@@ -166,130 +135,100 @@ test("a session keeps streaming while the first index pass runs over large logs"
     drivers: [codex],
   });
 
-  const usage = UsageRpcsLive.pipe(
-    Layer.provideMerge(
-      UsageIndexLive({ env: host.env, dbPath: join(host.root, "usage.sqlite"), settleMs: 10 })
-    ),
-    Layer.provide(UsageSessions.layer)
-  );
-
-  const result = await Effect.runPromise(
+  await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const engineService = yield* Engine;
+        const passStarted = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
 
-        const dispatch = (command: Command) =>
-          engineService.dispatch({ commandId: cid(), command, deviceLabel: "test" });
-
-        const repo = fakeRepo();
-        yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-        const model = yield* waitFor((m) => m.workspaces.size > 0);
-        const workspace = [...model.workspaces.values()][0]!;
-        const sessionId = SessionId.make("streaming");
-
-        yield* dispatch(
-          Command.cases.StartSession.make({
-            sessionId,
-            workspaceId: workspace.id,
-            harness: "codex",
-            placement: SessionPlacement.cases.InPlace.make({}),
-            permissionMode: "supervised",
-            model: null,
-            effort: null,
-            prompt: "stream",
-            attachments: [],
-          })
-        );
-
-        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
-        const harness = codex.latest(sessionId)!;
-        const turnId = harness.turns[0]!.turnId;
-
-        // The subscriber records when each delta arrives (one is emitted every 10 ms).
-        const arrivals: Array<Arrival> = [];
-
-        const subscriber = yield* Stream.runForEach(
-          engineService.subscribeSession({ sessionId, afterSequence: null, turnLimit: 1 }),
-          (item: SessionStreamItem) =>
-            Effect.sync(() => {
-              if (Predicate.isTagged(item, "Delta"))
-                arrivals.push({ wallMs: performance.now(), cpuMs: threadCpuMs() });
+        // The first pass asks for every session's cursors before it reads a log.
+        const heldSessions = Layer.effect(
+          UsageSessions,
+          Effect.map(UsageSessions, (sessions) =>
+            UsageSessions.of({
+              ...sessions,
+              history: Deferred.succeed(passStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(sessions.history)
+              ),
             })
-        ).pipe(Effect.forkChild);
+          )
+        ).pipe(Layer.provide(UsageSessions.layer));
 
-        let streaming = true;
-
-        const emitter = yield* Effect.gen(function* () {
-          while (streaming) {
-            harness.emit(
-              HarnessEvent.ItemDelta({
-                turnId,
-                itemId: "m1",
-                field: "text",
-                text: "x",
-              })
-            );
-            yield* Effect.sleep(Duration.millis(10));
-          }
-        }).pipe(Effect.forkChild);
-
-        yield* waitUntil(() => arrivals.length > 10, 5000);
-
-        // The Usage view opens: the first watch and query start the first pass.
-        const client = yield* usageUserClient;
-        let passEnded = false;
-
-        yield* client["usage.watch"]({}).pipe(
-          Stream.filter((item) => isUsageChanged(item) && !item.indexing),
-          Stream.take(1),
-          Stream.runForEach(() => Effect.sync(() => (passEnded = true))),
-          Effect.forkChild
+        const usage = UsageRpcsLive.pipe(
+          Layer.provideMerge(
+            UsageIndexLive({ env: host.env, dbPath: join(host.root, "usage.sqlite") })
+          ),
+          Layer.provide(heldSessions)
         );
 
-        // From the last delta before the pass, so a stall at its start counts.
-        const duringFrom = arrivals.length - 1;
+        yield* Effect.gen(function* () {
+          const engineService = yield* Engine;
 
-        const all = {
-          from: "2026-01-01T00:00:00Z",
-          to: "2027-01-01T00:00:00Z",
-          harness: null,
-          sessionId: null,
-        };
+          const dispatch = (command: Command) =>
+            engineService.dispatch({ commandId: cid(), command, deviceLabel: "test" });
 
-        const t0 = performance.now();
-        const first = yield* client["usage.query"](all);
-        const queryMs = performance.now() - t0;
-        yield* waitUntil(() => passEnded, 120_000);
-        const during = arrivals.slice(duringFrom);
-        const final = yield* client["usage.query"](all);
-        streaming = false;
-        yield* Fiber.interrupt(emitter);
-        yield* Fiber.interrupt(subscriber);
+          yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
+          const model = yield* waitFor((m) => m.workspaces.size > 0);
+          const workspace = [...model.workspaces.values()][0]!;
+          const sessionId = SessionId.make("streaming");
 
-        return { first, queryMs, during, final };
-      }).pipe(Effect.provide(Layer.merge(usage, engine).pipe(Layer.provideMerge(engine))))
+          yield* dispatch(
+            Command.cases.StartSession.make({
+              sessionId,
+              workspaceId: workspace.id,
+              harness: "codex",
+              placement: SessionPlacement.cases.InPlace.make({}),
+              permissionMode: "supervised",
+              model: null,
+              effort: null,
+              prompt: "stream",
+              attachments: [],
+            })
+          );
+          yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+          const harness = codex.latest(sessionId)!;
+          const turnId = harness.turns[0]!.turnId;
+
+          const client = yield* usageUserClient;
+
+          const all = {
+            from: "2026-01-01T00:00:00Z",
+            to: "2027-01-01T00:00:00Z",
+            harness: null,
+            sessionId: null,
+          };
+
+          const early = yield* client["usage.query"](all);
+          yield* Deferred.await(passStarted);
+          expect(early).toMatchObject({ indexing: true, buckets: [] });
+
+          const subscribed = yield* Deferred.make<void>();
+
+          const delta = yield* engineService
+            .subscribeSession({ sessionId, afterSequence: null, turnLimit: 1 })
+            .pipe(
+              Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+              Stream.filter((item) => Predicate.isTagged(item, "Delta")),
+              Stream.runHead,
+              Effect.forkChild
+            );
+
+          yield* Deferred.await(subscribed);
+          harness.emit(
+            HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "during" })
+          );
+          expect(yield* Effect.flatMap(Fiber.join(delta), Effect.fromOption)).toMatchObject({
+            text: "during",
+          });
+          expect(yield* Deferred.isDone(release)).toBe(false);
+
+          yield* Deferred.succeed(release, undefined);
+          yield* Effect.flatMap(UsageIndex, (index) => index.refresh());
+          const final = yield* client["usage.query"](all);
+          expect(final.buckets.reduce((sum, b) => sum + b.tokens.output, 0)).toBe(RESPONSES * 2);
+        }).pipe(Effect.provide(Layer.merge(usage, engine).pipe(Layer.provideMerge(engine))));
+      })
     )
   );
-
-  // The query answered straight away, from an index still being built.
-  expect(result.queryMs).toBeLessThan(2000);
-  expect(result.first.indexing).toBe(true);
-
-  // Never held up for long: 30–70 ms here, up to 105 ms on a shared CI runner; 260–490 ms without the
-  // pass's yields and write slices (docs/adr/0009, Testing).
-  expect(result.during.length).toBeGreaterThan(20);
-
-  const wall = gaps(result.during, "wallMs");
-  const cpu = gaps(result.during, "cpuMs");
-
-  const longest = wall
-    .map((ms, i) => ({ wall: Math.round(ms), cpu: Math.round(cpu[i] ?? 0) }))
-    .toSorted((a, b) => Math.min(b.wall, b.cpu) - Math.min(a.wall, a.cpu))
-    .slice(0, 3);
-
-  expect(worstBusyGap(result.during), JSON.stringify(longest)).toBeLessThan(150);
-
-  // And the pass finished with every response indexed.
-  expect(result.final.indexing).toBe(false);
-  expect(result.final.buckets.reduce((sum, b) => sum + b.tokens.output, 0)).toBe(expectedOutput);
-}, 180_000);
+}, 60_000);

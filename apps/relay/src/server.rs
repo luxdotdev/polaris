@@ -43,6 +43,13 @@ const MAX_PLAIN_REQUESTS: usize = 32;
 /// Sockets that may be mid-handshake at once, however small the relay's own limit.
 const MIN_HANDSHAKES: usize = 64;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    Nothing,
+    Ping,
+    Drop,
+}
+
 /// When a quiet socket is pinged, and when it is given up on.
 #[derive(Clone, Copy, Debug)]
 pub struct Idle {
@@ -57,6 +64,17 @@ impl Idle {
         let margin = Duration::from_secs(8).min(drop / 2);
 
         (seconds > 0).then_some(Self { ping: drop - margin, drop })
+    }
+
+    /// What a socket silent for `quiet`, and already pinged since or not, has coming.
+    pub fn due(&self, quiet: Duration, pinged: bool) -> Due {
+        if quiet >= self.drop {
+            Due::Drop
+        } else if quiet >= self.ping && !pinged {
+            Due::Ping
+        } else {
+            Due::Nothing
+        }
     }
 }
 
@@ -605,5 +623,28 @@ async fn upgrade(relay: &'static Relay, stream: &mut TcpStream, peer: IpAddr) ->
                 buf.drain(..head.len);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_socket_is_pinged_once_then_dropped_at_its_timeout() {
+        let idle = Idle::of(60).unwrap();
+        let due = |ms, pinged| idle.due(Duration::from_millis(ms), pinged);
+
+        assert_eq!((due(51_999, false), due(52_000, false)), (Due::Nothing, Due::Ping));
+        assert_eq!((due(52_000, true), due(59_999, true)), (Due::Nothing, Due::Nothing));
+        assert_eq!((due(60_000, true), due(60_000, false)), (Due::Drop, Due::Drop));
+    }
+
+    #[test]
+    fn a_short_timeout_pings_halfway_and_none_never_does() {
+        let idle = Idle::of(4).unwrap();
+
+        assert_eq!((idle.ping, idle.drop), (Duration::from_secs(2), Duration::from_secs(4)));
+        assert!(Idle::of(0).is_none());
     }
 }

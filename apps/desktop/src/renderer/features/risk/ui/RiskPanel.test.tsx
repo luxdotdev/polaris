@@ -151,7 +151,7 @@ test.each<[string, RiskState]>([
   expect(screen.getByTestId("risk-outdated").textContent).toContain("need a newer daemon");
   expect(screen.queryByText(/Couldn’t start/)).toBeNull();
   expect(screen.queryByTestId("risk-rerun")).toBeNull();
-  expect(screen.queryByText(/checked out/)).toBeNull();
+  expect(screen.getByTestId("risk-caption").textContent).toBe("Needs a newer daemon");
 });
 
 test("an Agent Session's summary waits on a finished Turn, not a checkout", () => {
@@ -185,6 +185,12 @@ test("a new summary, or one that left ready, closes the conversation for good", 
   expect(screen.getByTestId("chatting-flag").textContent).toBe("false");
 
   // The first summary again (a rerun answered from the cache): still the findings.
+  setRisk({ kind: "ready", hostKey: HOST, summary: first });
+  expect(screen.queryByTestId("risk-chat-header")).toBeNull();
+
+  // Reopened, then a rerun leaves ready: the same summary back shows its findings.
+  act(() => setChatting(KEY, true));
+  expect(screen.getByTestId("risk-chat-header")).toBeTruthy();
   setRisk({ kind: "starting" });
   setRisk({ kind: "ready", hostKey: HOST, summary: first });
   expect(screen.queryByTestId("risk-chat-header")).toBeNull();

@@ -1,5 +1,6 @@
 import { AgentSession, DomainEvent, Workspace } from "@polaris/protocol";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Fiber, Layer, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { EventStore } from "../store/EventStore.ts";
 import { initialSnapshot, stepModel } from "../engine/session.testing.ts";
 import { DataDatabase } from "./database.ts";
@@ -47,3 +48,17 @@ export const approvalLayer = () =>
     Layer.provideMerge(DataDatabase.layerAt(":memory:")),
     Layer.provideMerge(EventStore.layerSqlite(":memory:"))
   );
+
+/** Lets a bounded wait run out: test time passes until `wait` has answered. */
+export const letExpire = <A, E, R>(wait: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const waiting = yield* Effect.forkChild(wait);
+
+    while (waiting.pollUnsafe() === undefined) yield* TestClock.adjust(5);
+
+    return yield* Fiber.join(waiting);
+  });
+
+/** Forks a bounded wait that is already watching the log when this returns. */
+export const startWaiting = <A, E, R>(wait: Effect.Effect<A, E, R>) =>
+  Effect.forkScoped(wait, { startImmediately: true });

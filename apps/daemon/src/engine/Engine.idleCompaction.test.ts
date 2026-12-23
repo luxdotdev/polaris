@@ -8,7 +8,7 @@ import {
   SessionPlacement,
   TurnItem,
 } from "@polaris/protocol";
-import { Clock, Effect, Layer, Predicate, Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Layer, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { HarnessEvent, type TurnInput } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -29,22 +29,6 @@ import {
 type Env = Engine | EventStore;
 
 const MIN = 60_000;
-
-const run = <A, E>(layer: Layer.Layer<Env>, program: Effect.Effect<A, E, Env>) =>
-  Effect.runPromise(program.pipe(Effect.provide(layer)));
-
-/** The test's clock: commands run on it, so their stamps and the timers they start agree. */
-let engineClock: TestClock.TestClock | null = null;
-
-const onEngineClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  engineClock === null ? effect : Effect.provideService(effect, Clock.Clock, engineClock);
-
-const dispatch = (command: Command) =>
-  onEngineClock(
-    Effect.flatMap(Engine, (engine) =>
-      engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
-    )
-  );
 
 /** Prompts that leave the window small; every other Turn leaves 250k tokens in it. */
 const SMALL = "Rename one variable";
@@ -113,22 +97,6 @@ const compactingDriver = () =>
     onTurn: (input: TurnInput, _session: FakeHarnessSession) => turnEvents(input),
   });
 
-const testClock = () => {
-  engineClock = Effect.runSync(
-    TestClock.make().pipe(Effect.provideService(Scope.Scope, Scope.makeUnsafe()))
-  );
-
-  return engineClock;
-};
-
-/** The Engine's timers run on `clock` (starting at 0); the test's own waits stay live. */
-const layerFor = (driver: FakeDriver, clock: TestClock.TestClock, filename?: string) =>
-  engineLayer({
-    filename: filename ?? join(tempDir(), "state.sqlite"),
-    fakes: makeFakes(),
-    drivers: [driver],
-  }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
-
 const compactions = (model: ReadModel, sessionId: SessionId) =>
   model.sessions.get(sessionId)?.turns.filter((turn) => turn.idleCompaction === true) ?? [];
 
@@ -140,43 +108,102 @@ const settle = Effect.sleep("150 millis");
 
 const currentModel = Effect.flatMap(EventStore, (store) => store.model);
 
-let workspaceRepo: string | null = null;
-
-const startSession = (sessionId: SessionId, prompt: string) =>
-  Effect.gen(function* () {
-    if (workspaceRepo === null) workspaceRepo = fakeRepo();
-    const repo = workspaceRepo;
-    const existing = [...(yield* currentModel).workspaces.values()].find((w) => w.path === repo);
-
-    if (existing === undefined)
-      yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
-    const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
-    yield* dispatch(
-      Command.cases.StartSession.make({
-        sessionId,
-        workspaceId: workspace.id,
-        harness: "claude",
-        placement: SessionPlacement.cases.InPlace.make({}),
-        permissionMode: "supervised",
-        model: null,
-        effort: null,
-        prompt,
-        attachments: [],
-      })
-    );
-  });
-
 const idle = (sessionId: SessionId) =>
   waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
 
-const sendTurn = (sessionId: SessionId, prompt: string) =>
-  dispatch(Command.cases.SendTurn.make({ sessionId, prompt, attachments: [] }));
+const sessionCommands = (clock: Clock.Clock, repo: string) => {
+  const onClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, Clock.Clock, clock);
 
-const setSettings = (enabled: boolean) =>
-  onEngineClock(
-    Effect.flatMap(Engine, (engine) =>
-      engine.setIdleCompactionSettings(IdleCompactionSettings.make({ enabled, minTokens: 200_000 }))
+  const dispatch = (command: Command) =>
+    onClock(
+      Effect.flatMap(Engine, (engine) =>
+        engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
+      )
+    );
+
+  const startSession = (sessionId: SessionId, prompt: string) =>
+    Effect.gen(function* () {
+      const existing = [...(yield* currentModel).workspaces.values()].find((w) => w.path === repo);
+
+      if (existing === undefined)
+        yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
+      const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+      const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
+      yield* dispatch(
+        Command.cases.StartSession.make({
+          sessionId,
+          workspaceId: workspace.id,
+          harness: "claude",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt,
+          attachments: [],
+        })
+      );
+    });
+
+  const sendTurn = (sessionId: SessionId, prompt: string) =>
+    dispatch(Command.cases.SendTurn.make({ sessionId, prompt, attachments: [] }));
+
+  const setSettings = (enabled: boolean) =>
+    onClock(
+      Effect.flatMap(Engine, (engine) =>
+        engine.setIdleCompactionSettings(
+          IdleCompactionSettings.make({ enabled, minTokens: 200_000 })
+        )
+      )
+    );
+
+  return { startSession, sendTurn, setSettings };
+};
+
+interface Fixture extends ReturnType<typeof sessionCommands> {
+  readonly clock: TestClock.TestClock;
+  readonly compactionTimer: Deferred.Deferred<void>;
+  readonly releaseTimer: Deferred.Deferred<void>;
+}
+
+/** The Engine uses per-run logical time; the test's own waits stay live. */
+const run = <A, E>(
+  driver: FakeDriver,
+  program: (fixture: Fixture) => Effect.Effect<A, E, Env>,
+  options?: { filename: string; repo: string; startAt?: number; holdDelay?: number }
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        const compactionTimer = yield* Deferred.make<void>();
+        const releaseTimer = yield* Deferred.make<void>();
+
+        if (options?.startAt !== undefined) yield* clock.setTime(options.startAt);
+
+        const observed: Clock.Clock = {
+          ...clock,
+          sleep: (duration) =>
+            Duration.toMillis(duration) === options?.holdDelay
+              ? Deferred.succeed(compactionTimer, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseTimer))
+                )
+              : clock.sleep(duration),
+        };
+
+        const layer = engineLayer({
+          filename: options?.filename ?? join(tempDir(), "state.sqlite"),
+          fakes: makeFakes(),
+          drivers: [driver],
+        }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(observed)));
+
+        return yield* program({
+          ...sessionCommands(observed, options?.repo ?? fakeRepo()),
+          clock,
+          compactionTimer,
+          releaseTimer,
+        }).pipe(Effect.provide(layer));
+      })
     )
   );
 
@@ -185,11 +212,8 @@ const S1 = SessionId.make("s-idle");
 const CONTROL = SessionId.make("s-control");
 
 test("55 Idle minutes above the threshold compact the session once, as a quiet Turn", async () => {
-  workspaceRepo = null;
   const driver = compactingDriver();
-  const clock = testClock();
-  await run(
-    layerFor(driver, clock),
+  await run(driver, ({ clock, startSession }) =>
     Effect.gen(function* () {
       yield* startSession(S1, "Refactor the parser");
       yield* idle(S1);
@@ -228,14 +252,11 @@ test("55 Idle minutes above the threshold compact the session once, as a quiet T
 });
 
 test("a session below the threshold, Working or awaiting an approval is left alone", async () => {
-  workspaceRepo = null;
   const small = SessionId.make("s-small");
   const working = SessionId.make("s-working");
   const asking = SessionId.make("s-asking");
   const driver = compactingDriver();
-  const clock = testClock();
-  await run(
-    layerFor(driver, clock),
+  await run(driver, ({ clock, startSession, sendTurn }) =>
     Effect.gen(function* () {
       yield* startSession(small, SMALL);
       yield* startSession(working, "Refactor the parser");
@@ -265,11 +286,8 @@ test("a session below the threshold, Working or awaiting an approval is left alo
 });
 
 test("turned off, nothing compacts; turned back on inside the cache's hour, it does", async () => {
-  workspaceRepo = null;
   const driver = compactingDriver();
-  const clock = testClock();
-  await run(
-    layerFor(driver, clock),
+  await run(driver, ({ clock, setSettings, startSession }) =>
     Effect.gen(function* () {
       yield* setSettings(false);
       yield* startSession(S1, "Refactor the parser");
@@ -285,17 +303,14 @@ test("turned off, nothing compacts; turned back on inside the cache's hour, it d
 });
 
 test("activity re-arms it: the 55 minutes run from the latest Turn's end", async () => {
-  workspaceRepo = null;
   const driver = compactingDriver();
-  const clock = testClock();
-  await run(
-    layerFor(driver, clock),
+  await run(driver, ({ clock, startSession, sendTurn }) =>
     Effect.gen(function* () {
       yield* startSession(S1, "Refactor the parser");
       yield* idle(S1);
       yield* clock.adjust(40 * MIN);
       yield* sendTurn(S1, "Now the lexer");
-      yield* waitFor((m) => m.sessions.get(S1)?.turns.at(-1)?.status === "completed");
+      yield* waitFor((m) => m.sessions.get(S1)?.turns[1]?.status === "completed");
 
       yield* clock.adjust(16 * MIN);
       yield* settle;
@@ -313,55 +328,61 @@ test("activity re-arms it: the 55 minutes run from the latest Turn's end", async
 });
 
 test("a Daemon restart before it is due re-arms it from the log", async () => {
-  workspaceRepo = null;
   const filename = join(tempDir(), "state.sqlite");
-  const before = compactingDriver();
+  const repo = fakeRepo();
 
-  await run(
-    layerFor(before, testClock(), filename),
-    Effect.gen(function* () {
-      yield* startSession(S1, "Refactor the parser");
-      yield* idle(S1);
-      // The Daemon stops here, minutes after the Turn.
-    })
+  const endedAt = await run(
+    compactingDriver(),
+    ({ startSession }) =>
+      Effect.gen(function* () {
+        yield* startSession(S1, "Refactor the parser");
+        const model = yield* idle(S1);
+
+        return Date.parse(model.sessions.get(S1)!.turns[0]!.endedAt!);
+      }),
+    { filename, repo }
   );
 
   const after = compactingDriver();
-  const clock = testClock();
   await run(
-    layerFor(after, clock, filename),
-    Effect.gen(function* () {
-      yield* clock.adjust(55 * MIN);
-      yield* compacted(S1);
-      expect(after.latest(S1)!.turns.at(-1)?.prompt).toBe("/compact");
-    })
+    after,
+    ({ clock, compactionTimer, releaseTimer }) =>
+      Effect.gen(function* () {
+        yield* Deferred.await(compactionTimer);
+        yield* clock.adjust(50 * MIN);
+        yield* Deferred.succeed(releaseTimer, undefined);
+        yield* compacted(S1);
+        expect(after.latest(S1)!.turns.at(-1)?.prompt).toBe("/compact");
+      }),
+    { filename, repo, startAt: endedAt + 5 * MIN, holdDelay: 50 * MIN }
   );
 });
 
 test("a Daemon back after the cache's hour leaves the session to its next Turn", async () => {
-  workspaceRepo = null;
   const filename = join(tempDir(), "state.sqlite");
+  const repo = fakeRepo();
 
   await run(
-    layerFor(compactingDriver(), testClock(), filename),
-    Effect.gen(function* () {
-      yield* startSession(S1, "Refactor the parser");
-      yield* idle(S1);
-    })
+    compactingDriver(),
+    ({ startSession }) =>
+      Effect.gen(function* () {
+        yield* startSession(S1, "Refactor the parser");
+        yield* idle(S1);
+      }),
+    { filename, repo }
   );
 
-  // Down for 61 minutes: the second Daemon starts with its clock already there.
-  const clock = testClock();
-  await Effect.runPromise(clock.adjust(61 * MIN));
   await run(
-    layerFor(compactingDriver(), clock, filename),
-    Effect.gen(function* () {
-      yield* startSession(CONTROL, "Refactor the printer");
-      yield* idle(CONTROL);
-      yield* clock.adjust(55 * MIN);
-      yield* compacted(CONTROL);
-      yield* settle;
-      expect(compactions(yield* currentModel, S1)).toHaveLength(0);
-    })
+    compactingDriver(),
+    ({ clock, startSession }) =>
+      Effect.gen(function* () {
+        yield* startSession(CONTROL, "Refactor the printer");
+        yield* idle(CONTROL);
+        yield* clock.adjust(55 * MIN);
+        yield* compacted(CONTROL);
+        yield* settle;
+        expect(compactions(yield* currentModel, S1)).toHaveLength(0);
+      }),
+    { filename, repo, startAt: 61 * MIN }
   );
 });

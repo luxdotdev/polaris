@@ -68,7 +68,8 @@ import {
   streamSeqs,
 } from "./engine.reference.testing.ts";
 import { type HarnessWhat, reached, viewOfFeed, World } from "./engine.world.testing.ts";
-import { eventually, isPrefix, pbtRuns, pbtSeed, pbtTimeout, sleep } from "./pbt.ts";
+import { eventually, isPrefix, pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { settlesInProperty } from "./propertyWait.testing.ts";
 import { posixTest } from "../platform/testing.ts";
 
 const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
@@ -76,8 +77,41 @@ const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
 /** The grace a Stop gets here: short, so runs reach the Daemon ending an unanswered one. */
 const INTERRUPT_GRACE = Duration.millis(8);
 
-/** Long enough after a Stop for its grace to run out and the Turn's end to commit. */
-const STOP_SETTLES_MS = 30;
+/** Waits until no Turn is still inside a Stop's grace: each has ended or is marked unconfirmed. */
+const stopsSettled = (world: World) =>
+  eventually("every Stop has run out its grace", () =>
+    [...world.model().sessions.values()].every(({ turns }) =>
+      turns.every(
+        (turn) =>
+          turn.status !== "working" ||
+          turn.interruptRequestedAt == null ||
+          turn.interruptUnconfirmedAt != null
+      )
+    )
+  );
+
+/** Lets the burst's Harness events in before the next step; the invariants hold either way. */
+const letEventsIn = async () => {
+  for (let turn = 0; turn < 50; turn++)
+    await new Promise<void>(function onTurn(resolve) {
+      setImmediate(resolve);
+    });
+};
+
+/** Has each Harness end its Turn, and waits until those ends are recorded. */
+const endTurns = async (world: World) => {
+  const before = new Set(world.endedTurns);
+
+  for (const s of SESSIONS) world.harness(s, "end", 0);
+
+  await eventually("each reported Turn end is recorded", () =>
+    [...world.model().sessions.values()].every(({ turns }) =>
+      turns.every(
+        ({ id, status }) => status !== "working" || before.has(id) || !world.endedTurns.has(id)
+      )
+    )
+  );
+};
 
 // ── fast-check commands ─────────────────────────────────────────────────────
 
@@ -279,8 +313,10 @@ class Burst extends Step {
     if (this.crashAfter === null) {
       await this.scheduler.waitIdle();
       await Promise.all(done);
+
       // A Stop gets its whole grace, so an unanswered one is ended before the next step.
-      await sleep(actions.some(isStop) ? STOP_SETTLES_MS : 2);
+      if (actions.some(isStop)) await stopsSettled(world);
+      await letEventsIn();
 
       return;
     }
@@ -339,7 +375,6 @@ class Disconnect extends Step {
   }
   override async step(world: World) {
     world.disconnect(this.device);
-    await sleep(2);
   }
   override toString() {
     return `Disconnect(${this.device})`;
@@ -373,8 +408,7 @@ class Retire extends Step {
     super();
   }
   override async step(world: World) {
-    for (const s of SESSIONS) world.harness(s, "end", 0);
-    await sleep(5);
+    await endTurns(world);
 
     for (const s of SESSIONS) {
       const command = Command.cases.ArchiveSession.make({
@@ -395,7 +429,6 @@ class Retire extends Step {
     });
 
     if (remove !== null) await world.dispatch(this.device, `cmd-${++idCounter}`, remove);
-    await sleep(2);
   }
   override toString() {
     return `Retire(${this.device})`;
@@ -614,7 +647,7 @@ const codexDriver = (): FakeDriver => {
   });
 };
 
-const RUNS = pbtRuns(12);
+const RUNS = pbtRuns(30);
 
 const setUp = async (world: World) => {
   await world.open();
@@ -704,7 +737,7 @@ describe("Engine, model-based", () => {
     if (TRACE_DIR === undefined) return;
     mkdirSync(TRACE_DIR, { recursive: true });
     writeFileSync(join(TRACE_DIR, "engine-cancelled-reconnect.json"), JSON.stringify(trace));
-  }, 10_000);
+  });
 
   // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
   posixTest(WINDOWS_SQLITE_BUG)(
@@ -748,13 +781,14 @@ describe("Engine, model-based", () => {
         await world.dispose();
       }
     },
-    30_000
+    60_000
   );
 
   posixTest(WINDOWS_SQLITE_BUG)(
     "commands, approvals, restarts and Client feeds match the reference model",
     async () => {
-      await fc.assert(
+      await pbtAssert(
+        import.meta.path,
         fc.asyncProperty(
           fc.integer({ min: 2, max: 6 }),
           fc.commands(commandArbs, { maxCommands: 30, size: "+1" }),
@@ -773,17 +807,10 @@ describe("Engine, model-based", () => {
               // catches up with its whole stream.
               for (const fs of world.feeds) Latch.openUnsafe(fs.gate);
 
-              const deadline = Date.now() + 5000;
-
-              while ((await feedsBehind(world)).length > 0) {
-                if (Date.now() > deadline) {
-                  throw new Error(
-                    `feeds did not catch up: ${(await feedsBehind(world)).join(", ")}`
-                  );
-                }
-
-                await sleep(5);
-              }
+              await settlesInProperty(
+                async () => (await feedsBehind(world)).length === 0,
+                async () => `feeds to catch up: ${(await feedsBehind(world)).join(", ")}`
+              );
 
               await checkInvariants(world);
               const log = await world.readLog();

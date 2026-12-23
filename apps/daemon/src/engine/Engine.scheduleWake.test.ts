@@ -28,11 +28,6 @@ const root = SessionId.make("maker");
 
 const scheduleId = ScheduleId.make("schedule-1");
 
-// Only the first prompt ends; a wake stays working, so it holds its slot.
-const driver = makeFakeDriver("codex", {
-  onTurn: (input: TurnInput) => (input.prompt === "Work" ? completesTurns()(input) : []),
-});
-
 const program = Effect.gen(function* () {
   const engine = yield* Engine;
   const store = yield* EventStore;
@@ -124,6 +119,11 @@ const program = Effect.gen(function* () {
 
 // V-336: a wake of a Schedule-started session spent no budget; 8 ran under a limit of 5.
 test("the maker chain wakes its Schedule-started sessions only within the start limit", async () => {
+  // Only the first prompt ends; a wake stays working, so it holds its slot.
+  const driver = makeFakeDriver("codex", {
+    onTurn: (input: TurnInput) => (input.prompt === "Work" ? completesTurns()(input) : []),
+  });
+
   const { wakes, running } = await Effect.runPromise(
     program.pipe(
       Effect.provide(

@@ -2,39 +2,11 @@
   "$comment": "Flaky tests the required lane skips; the nightly runs them with --quarantined. Each entry needs an issue and expires 30 days after it was added. See tooling/test/quarantine.md.",
   "entries": [
     {
-      "file": "apps/daemon/src/traces/instrumentation/instrumentation.test.ts",
-      "test": "compiled executable materializes the bundled register without checkout dependencies",
-      "os": ["windows"],
-      "issue": "ENG-964",
-      "added": "2026-11-18"
-    },
-    {
-      "file": "apps/daemon/src/traces/instrumentation/instrumentation.test.ts",
-      "test": "bundled Node HTTP and fetch instrumentation keeps the server and its outgoing fetch in one parented trace",
-      "os": ["windows"],
-      "issue": "ENG-964",
-      "added": "2026-11-18"
-    },
-    {
       "file": "apps/daemon/src/data/daemonSources.slow.test.ts",
       "test": "execute, grid edits and write statements are refused in the Daemon; the file is unchanged",
       "os": ["macos"],
       "issue": "ENG-880",
       "added": "2026-12-01"
-    },
-    {
-      "file": "apps/desktop/src/main/updates/updates.test.ts",
-      "test": "Polaris downloads the Update itself > disposal stops a download in flight and never asks Squirrel",
-      "os": ["linux"],
-      "issue": "ENG-969",
-      "added": "2026-12-01"
-    },
-    {
-      "file": "apps/desktop/src/main/pickApp.test.ts",
-      "test": "readBundle > reads the bundle id and prefers the display name",
-      "os": ["macos"],
-      "issue": "ENG-1217",
-      "added": "2026-12-05"
     }
   ]
 }

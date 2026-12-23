@@ -1,59 +1,113 @@
-import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, mock, test } from "bun:test";
 import {
   DomainEvent,
   ExitCondition,
   HostId,
-  type Loop,
+  type LoopCheckProcess,
   LoopAction,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
+import { Effect, Fiber, Layer, Predicate, Scheduler, Stream } from "effect";
 import { C, CID, HOST, LEAD, ctx, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { session } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { LoopChecks } from "./check.ts";
+import { LoopChecks, type LoopCheckService } from "./check.ts";
 import { acceptOf, claimOf, dispatchOf, F, firstRound, L, mapFix } from "./loop.testing.ts";
 import { loopOf, roundBasis } from "./model.ts";
-import { liveLoopProcessHost, type LoopProcessHost, startedOf } from "./process.ts";
-import { LoopRunner, loopRunnerLayer } from "./runner.ts";
-import { endOf, KILLED, lf, runUntil, shell } from "./shell.testing.ts";
+import { type LoopCommandResult, type LoopProcessHost } from "./process.ts";
+import { LoopRunner, loopRunnerLayer, type LoopRunnerService } from "./runner.ts";
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "polaris-loop-run-")));
+const COMMAND = "lint source";
 
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const PASSED: LoopCommandResult = { exitCode: 0, output: "", reason: null };
 
-/** How often a check reached the Loop's checkout. */
-let asked = 0;
+const FAILED: LoopCommandResult = { exitCode: 1, output: "31 errors", reason: null };
 
-/** What happens while the Loop's checkout is prepared: the wait a check can sit in. */
-let preparing: Effect.Effect<void> = Effect.void;
+const EARLIER: LoopCheckProcess = { pid: 41, pgid: 41, started: "earlier", boot: "boot" };
 
-const world = (
-  owner = HOST,
-  processes: LoopProcessHost = liveLoopProcessHost,
-  timeoutMs = 10_000
-) =>
+const commandRuns = (...results: ReadonlyArray<LoopCommandResult | Promise<LoopCommandResult>>) => {
+  const starts: string[] = [];
+  const stops: number[] = [];
+  const live = new Map<number, string>();
+  const released = Promise.withResolvers<void>();
+
+  const state: LoopProcessHost["state"] = (pid) => {
+    const started = live.get(pid);
+
+    return started === undefined ? { kind: "gone" } : { kind: "alive", started };
+  };
+
+  const start: NonNullable<LoopCheckService["start"]> = (input) => {
+    const index = starts.push(input.command) - 1;
+    const pid = 100 + index;
+    const started = `start-${pid}`;
+    const result = Promise.withResolvers<LoopCommandResult>();
+
+    const finish = (value: LoopCommandResult) => {
+      live.delete(pid);
+      result.resolve(value);
+    };
+
+    live.set(pid, started);
+
+    return {
+      pid,
+      pgid: pid,
+      started,
+      boot: EARLIER.boot,
+      release: async () => {
+        released.resolve();
+        void Promise.resolve(results[index] ?? PASSED).then(finish);
+      },
+      result: result.promise,
+      stop: async () => {
+        stops.push(pid);
+        finish({ exitCode: null, reason: "stopped", output: "" });
+      },
+    };
+  };
+
+  return { start, starts, stops, state, released: Effect.promise(() => released.promise) };
+};
+
+const processHost = (overrides: Partial<LoopProcessHost> = {}) => {
+  const signals: number[] = [];
+
+  const processes: LoopProcessHost = {
+    boot: () => EARLIER.boot,
+    state: (pid) =>
+      pid === EARLIER.pid ? { kind: "alive", started: EARLIER.started } : { kind: "gone" },
+    scan: async () => {},
+    kill: (pid) => void signals.push(pid),
+    killGroup: async (pid) => void signals.push(pid),
+    ...overrides,
+  };
+
+  return { processes, signals };
+};
+
+const world = (patch: Partial<LoopCheckService> = {}, owner = HOST) =>
   loopRunnerLayer.pipe(
     Layer.provide(
       Layer.succeed(LoopChecks)({
-        checkout: () => Effect.suspend(() => ((asked += 1), preparing)).pipe(Effect.as(dir)),
+        checkout: () => Effect.succeed("/checkout"),
         head: () => Effect.succeed("head"),
         count: () => Effect.succeed(null),
-        timeoutMs,
-        processes,
+        timeoutMs: 10_000,
+        processes: processHost().processes,
+        start: commandRuns().start,
+        ...patch,
       })
     ),
-    Layer.provide(Layer.succeed(ConstellationOwner)(owner)),
-    Layer.provideMerge(EventStore.layerSqlite(":memory:"))
+    Layer.provide(Layer.succeed(ConstellationOwner)(owner))
   );
 
-/** The Lead's session in `mode`, and a command Loop whose first Round is complete. */
+const storeLayer = EventStore.layerSqlite(":memory:");
+
+/** The Lead's Agent Session in `mode`, and a command Loop whose first Round is complete. */
 const seed = Effect.fnUntraced(function* (command: string, mode: PermissionMode) {
   const store = yield* EventStore;
   const { events } = firstRound(ExitCondition.cases.Command.make({ command }));
@@ -76,84 +130,126 @@ const loop = Effect.gen(function* () {
   return loopOf((yield* (yield* EventStore).model).constellations.get(CID)!.graph, L)!;
 });
 
-/** Waits until the folded Loop passes `test`. */
-const settled = Effect.fnUntraced(function* (test: (loop: Loop) => boolean) {
-  const store = yield* EventStore;
+const listen = Effect.gen(function* () {
+  return yield* (yield* EventStore).subscribe({ includeConstellation: true });
+});
 
-  yield* wait(() => loop.pipe(Effect.map(test), Effect.provideService(EventStore, store)));
+const committed = (events: Effect.Success<typeof listen>, tag: DomainEvent["_tag"]) =>
+  events.pipe(
+    Stream.filter(
+      (item) => Predicate.isTagged(item, "Event") && Predicate.isTagged(item.envelope.event, tag)
+    ),
+    Stream.take(1),
+    Stream.runCount,
+    Effect.tap((count) => Effect.sync(() => expect(count).toBe(1)))
+  );
+
+/** Checks that a refresh with no work due doesn't hand off another check to the scheduler. */
+const refreshWithoutCheck = Effect.fnUntraced(function* (runner: LoopRunnerService) {
+  let scheduled = 0;
+
+  const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+    scheduled += 1;
+    queueMicrotask(task);
+
+    return () => {};
+  });
+
+  yield* runner
+    .refresh(CID)
+    .pipe(
+      Effect.provideService(Scheduler.Scheduler, scheduler),
+      Effect.provideService(Scheduler.PreventSchedulerYield, true)
+    );
+  expect(scheduled).toBe(0);
 });
 
 test("a complete Round's command runs once and its reading starts the next Round", async () => {
-  const log = join(dir, "runs");
-
-  const command = shell(
-    `echo run >> ${log}; echo "31 errors"; exit 1`,
-    `echo run>>${log}&echo 31 errors&exit 1`
-  );
+  const result = Promise.withResolvers<LoopCommandResult>();
+  const runs = commandRuns(result.promise);
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(command, "auto");
+        yield* seed(COMMAND, "auto");
         const runner = yield* LoopRunner;
+        const events = yield* listen;
 
-        // Every graph event refreshes: a second one while the command runs starts nothing.
         yield* runner.refresh(CID);
-        yield* runner.refresh(CID);
-        yield* settled((l) => l.round === 2);
+        yield* runs.released;
 
+        // A refresh while the command is running must not start it again.
+        yield* refreshWithoutCheck(runner);
+        result.resolve(FAILED);
+        yield* committed(events, "LoopChecked");
         const after = yield* loop;
-
+        expect(after.round).toBe(2);
         expect(after.rounds[0]).toMatchObject({
-          reading: {
-            command,
-            exitCode: 1,
-            count: 31,
-          },
+          reading: { command: COMMAND, exitCode: 1, count: 31 },
           met: false,
           after: "C1",
         });
         // Round 2 has no accepted Attempt yet, so nothing is due and nothing runs again.
-        yield* runner.refresh(CID);
-        yield* Effect.promise(() => Bun.sleep(50));
-        expect(lf(readFileSync(log, "utf8"))).toBe("run\n");
-      }).pipe(Effect.provide(world()))
+        yield* refreshWithoutCheck(runner);
+        expect(runs.starts).toEqual([COMMAND]);
+      }).pipe(Effect.provide(world({ start: runs.start }).pipe(Layer.provideMerge(storeLayer))))
     )
   );
 });
 
 test("a supervised Lead's Loop stops unchecked instead of running its command", async () => {
-  const marker = join(dir, "supervised");
+  const runs = commandRuns();
+  const checkout = mock(() => Effect.succeed("/checkout"));
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(`touch ${marker}`, "supervised");
-        yield* (yield* LoopRunner).refresh(CID);
-        yield* settled((l) => l.status === "unchecked");
+        yield* seed(COMMAND, "supervised");
+        const events = yield* listen;
 
-        expect((yield* loop).rounds[0]?.reading).toMatchObject({ exitCode: null });
-        expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
-      }).pipe(Effect.provide(world()))
+        yield* (yield* LoopRunner).refresh(CID);
+        yield* committed(events, "LoopChecked");
+
+        expect(yield* loop).toMatchObject({
+          status: "unchecked",
+          rounds: [{ reading: { exitCode: null } }],
+        });
+        expect(checkout).not.toHaveBeenCalled();
+        expect(runs.starts).toEqual([]);
+      }).pipe(
+        Effect.provide(world({ checkout, start: runs.start }).pipe(Layer.provideMerge(storeLayer)))
+      )
     )
   );
 });
 
 test("another Host's Loop is never checked here", async () => {
-  const marker = join(dir, "other-host");
+  const runs = commandRuns();
+  let checkouts = 0;
+
+  const checkout = () =>
+    Effect.sync(() => {
+      checkouts += 1;
+
+      return "/checkout";
+    });
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(`touch ${marker}`, "auto");
-        const before = asked;
-        yield* (yield* LoopRunner).refresh(CID);
-        yield* Effect.promise(() => Bun.sleep(50));
+        yield* seed(COMMAND, "auto");
+        yield* refreshWithoutCheck(yield* LoopRunner);
 
-        expect(asked).toBe(before);
+        expect(checkouts).toBe(0);
+        expect(runs.starts).toEqual([]);
         expect((yield* loop).rounds[0]?.reading).toBeNull();
-        expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
-      }).pipe(Effect.provide(world(HostId.make("elsewhere"))))
+      }).pipe(
+        Effect.provide(
+          world({ checkout, start: runs.start }, HostId.make("elsewhere")).pipe(
+            Layer.provideMerge(storeLayer)
+          )
+        )
+      )
     )
   );
 });
@@ -180,89 +276,109 @@ const decide = (
   return decision;
 };
 
+const end = apply(
+  C.Loop.make({
+    constellationId: CID,
+    taskId: L,
+    action: LoopAction.cases.End.make({ reason: "Enough." }),
+  }),
+  ctx()
+);
+
+const recheck = C.Loop.make({
+  constellationId: CID,
+  taskId: L,
+  action: LoopAction.cases.Recheck.make({}),
+});
+
 test("a fix Task accepted while the command runs: that run is discarded and the Round is read again", async () => {
-  const log = join(dir, "fenced-runs");
-  const go = join(dir, "fenced-go");
-  // Each run says it started, waits to be let go, and passes.
-  const command = runUntil(log, go);
+  const first = Promise.withResolvers<LoopCommandResult>();
+  const runs = commandRuns(first.promise, { exitCode: 0, output: "2 warnings", reason: null });
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(command, "auto");
+        yield* seed(COMMAND, "auto");
         const runner = yield* LoopRunner;
+        const events = yield* listen;
 
         yield* runner.refresh(CID);
-        yield* wait(() => Effect.promise(() => Bun.file(log).exists()));
+        yield* runs.released;
 
-        const fix = draft(F, "loop-fix", session(LEAD).id);
-
+        const fix = draft(F, "loop-fix", LEAD);
         yield* apply(mapFix, ctx());
         yield* apply(...dispatchOf(fix));
         const claimed = yield* apply(...claimOf(fix));
-
         yield* apply(...acceptOf(fix, claimed.attempts.find((a) => a.id === fix.id)!.revision));
-        // Delivery refreshes on each of those events; the run in flight is not started twice.
-        yield* runner.refresh(CID);
-        yield* Effect.promise(() => Bun.write(go, ""));
-        yield* settled((l) => l.status === "exited");
+        yield* refreshWithoutCheck(runner);
+        first.resolve(PASSED);
+        yield* committed(events, "LoopChecked");
 
-        // The first run passed on the checkout as it was before the fix Task merged.
-        expect(lf(readFileSync(log, "utf8"))).toBe("run\nrun\n");
-      }).pipe(Effect.provide(world()))
+        expect(yield* loop).toMatchObject({
+          status: "exited",
+          rounds: [{ reading: { exitCode: 0, summary: "2 warnings" } }],
+        });
+        expect(runs.starts).toEqual([COMMAND, COMMAND]);
+      }).pipe(Effect.provide(world({ start: runs.start }).pipe(Layer.provideMerge(storeLayer))))
     )
   );
 });
 
 test("the Lead leaves auto while the checkout is prepared: the command never runs", async () => {
-  const marker = join(dir, "late-supervised");
+  const runs = commandRuns();
+  const preparing = Promise.withResolvers<void>();
+  const prepared = Promise.withResolvers<string>();
 
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* seed(`touch ${marker}`, "auto");
-          const store = yield* EventStore;
+  const checkout = () =>
+    Effect.promise(() => {
+      preparing.resolve();
 
-          preparing = store
-            .commit({
-              commandId: null,
-              decide: () =>
-                Effect.succeed([
-                  DomainEvent.cases.SessionPermissionModeChanged.make({
-                    sessionId: LEAD,
-                    permissionMode: "supervised",
-                  }),
-                ]),
-            })
-            .pipe(Effect.orDie);
-          yield* (yield* LoopRunner).refresh(CID);
-          yield* settled((l) => l.status === "unchecked");
+      return prepared.promise;
+    });
 
-          expect((yield* loop).rounds[0]?.reading).toMatchObject({
-            exitCode: null,
-            summary: "the lead's permission mode is supervised; it runs in auto or full-access",
-          });
-          expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
-        }).pipe(Effect.provide(world()))
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed(COMMAND, "auto");
+        const store = yield* EventStore;
+        const events = yield* listen;
+
+        yield* (yield* LoopRunner).refresh(CID);
+        yield* Effect.promise(() => preparing.promise);
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionPermissionModeChanged.make({
+                sessionId: LEAD,
+                permissionMode: "supervised",
+              }),
+            ]),
+        });
+        prepared.resolve("/checkout");
+        yield* committed(events, "LoopChecked");
+
+        expect(yield* loop).toMatchObject({
+          status: "unchecked",
+          rounds: [
+            {
+              reading: {
+                exitCode: null,
+                summary: "the lead's permission mode is supervised; it runs in auto or full-access",
+              },
+            },
+          ],
+        });
+        expect(runs.starts).toEqual([]);
+      }).pipe(
+        Effect.provide(world({ checkout, start: runs.start }).pipe(Layer.provideMerge(storeLayer)))
       )
-    );
-  } finally {
-    preparing = Effect.void;
-  }
+    )
+  );
 });
 
-/** A process in its own group that lives until killed: an earlier Daemon's check, still running. */
-const leftBehind = () =>
-  Bun.spawn(["sleep", "30"], {
-    detached: true,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-
-/** What the earlier Daemon recorded of its run: the run, then (`pid`) its process. */
-const recorded = Effect.fnUntraced(function* (pid: number | null) {
+/** What the earlier Daemon recorded of its run, and its process if it spawned one. */
+const recorded = Effect.fnUntraced(function* (process: LoopCheckProcess | null) {
   const graph = (yield* (yield* EventStore).model).constellations.get(CID)!.graph;
   const run = { taskId: L, round: 1, runId: "left-behind" };
 
@@ -270,289 +386,334 @@ const recorded = Effect.fnUntraced(function* (pid: number | null) {
     type: "loopCheckStarted",
     taskId: L,
     round: 1,
-    run: {
-      id: run.runId,
-      basis: { attempts: roundBasis(graph, loopOf(graph, L)!), head: "head" },
-    },
+    run: { id: run.runId, basis: { attempts: roundBasis(graph, loopOf(graph, L)!), head: "head" } },
     replaces: null,
   }).pipe(Effect.provideService(ConstellationOwner, HOST));
 
-  if (pid !== null)
-    yield* commitJournal(CID, {
-      type: "loopCheckSpawned",
-      ...run,
-      process: {
-        pid,
-        pgid: pid,
-        started: startedOf(pid) ?? "unreadable",
-        boot: liveLoopProcessHost.boot() ?? "unreadable",
-      },
-    }).pipe(Effect.provideService(ConstellationOwner, HOST));
+  if (process !== null)
+    yield* commitJournal(CID, { type: "loopCheckSpawned", ...run, process }).pipe(
+      Effect.provideService(ConstellationOwner, HOST)
+    );
 });
 
-/** The settlements in the log, as `outcome`. */
-const settlements = Effect.gen(function* () {
+const history = Effect.gen(function* () {
   const store = yield* EventStore;
 
-  const events = yield* store.readConstellationEvents({
+  return yield* store.readConstellationEvents({
     constellationId: CID,
     after: 0,
     upTo: (yield* store.model).sequence,
   });
-
-  return events.flatMap(({ event }) =>
-    Predicate.isTagged(event, "LoopCheckSettled") ? [event.outcome] : []
-  );
 });
 
-const killed = async (orphan: ReturnType<typeof leftBehind>) => {
-  const ended = await Promise.race([orphan.exited, Bun.sleep(2000).then(() => "alive")]);
-
-  return ended === "alive" ? "alive" : endOf(orphan);
-};
-
-test("a run an earlier Daemon left behind is killed before the unread Round is checked again", async () => {
-  const orphan = leftBehind();
-
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* seed("exit 1", "auto");
-          yield* recorded(orphan.pid);
-          expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
-
-          // What a restart does: Delivery refreshes every Constellation it owns.
-          yield* (yield* LoopRunner).refresh(CID);
-          yield* settled((l) => l.round === 2);
-
-          // The new run named the old one to replace it, and its reading moved the Loop on.
-          expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: 1 }, run: null });
-        }).pipe(Effect.provide(world()))
-      )
-    );
-
-    expect(await killed(orphan)).toBe(KILLED);
-  } finally {
-    orphan.kill("SIGKILL");
-  }
-});
-
-test.each([
-  ["its process", { ...liveLoopProcessHost, state: () => ({ kind: "unreadable" as const }) }],
-  ["this boot", { ...liveLoopProcessHost, boot: () => null }],
-])(
-  "a restart that can't read %s neither kills the earlier run nor runs beside it",
-  async (name, processes) => {
-    const marker = join(dir, `beside-${name.length}`);
-    const orphan = leftBehind();
-
-    try {
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* seed(`touch ${marker}`, "auto");
-            yield* recorded(orphan.pid);
-
-            yield* (yield* LoopRunner).refresh(CID);
-            yield* settled((l) => l.status === "unchecked");
-
-            // The Lead is told why; no second run was recorded or spawned.
-            expect((yield* loop).rounds[0]?.reading).toMatchObject({
-              exitCode: null,
-              summary: "an earlier run of it could not be confirmed ended",
-            });
-            expect(yield* settlements).toEqual([]);
-            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
-          }).pipe(Effect.provide(world(HOST, processes)))
-        )
-      );
-
-      // Settling was over before the Loop stopped: the earlier run's process was left as it was.
-      expect(startedOf(orphan.pid)).not.toBeNull();
-    } finally {
-      orphan.kill("SIGKILL");
-    }
-  }
+const settlements = history.pipe(
+  Effect.map((events) =>
+    events.flatMap(({ event }) =>
+      Predicate.isTagged(event, "LoopCheckSettled") ? [event.outcome] : []
+    )
+  )
 );
 
-/** Why the Lead's Recheck is refused as the Loop stands, or null. */
-const recheckRefusal = Effect.gen(function* () {
-  const record = (yield* (yield* EventStore).model).constellations.get(CID);
+test("a run an earlier Daemon left behind is killed before the unread Round is checked again", async () => {
+  const killing = Promise.withResolvers<number>();
+  const killed = Promise.withResolvers<void>();
+  const steps: string[] = [];
+  const runs = commandRuns(FAILED);
 
-  return (
-    decideConstellation(
-      record,
-      C.Loop.make({ constellationId: CID, taskId: L, action: LoopAction.cases.Recheck.make({}) }),
-      ctx()
-    ).rejection?.findings[0]?.code ?? null
-  );
-});
+  const { processes } = processHost({
+    killGroup: async (pid) => {
+      killing.resolve(pid);
+      await killed.promise;
+      steps.push("earlier run ended");
+    },
+  });
 
-test("an earlier run that can't be read stays recorded: a recheck waits, and a later refresh settles it", async () => {
-  const log = join(dir, "kept-runs");
-  const orphan = leftBehind();
-  let readable = false;
+  const start: NonNullable<LoopCheckService["start"]> = (input) => {
+    steps.push("replacement spawned");
 
-  const processes: LoopProcessHost = {
-    ...liveLoopProcessHost,
-    state: (pid) => (readable ? liveLoopProcessHost.state(pid) : { kind: "unreadable" }),
+    return runs.start(input);
   };
 
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* seed(shell(`echo run >> ${log}`, `echo run>>${log}`), "auto");
-          yield* recorded(orphan.pid);
-          const runner = yield* LoopRunner;
-
-          yield* runner.refresh(CID);
-          yield* settled((l) => l.status === "unchecked");
-
-          // Nothing was killed, so the run is not forgotten: no second command may start.
-          expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
-          expect(yield* recheckRefusal).toBe("E-LOOP-RUN");
-          yield* runner.refresh(CID);
-          expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
-          expect(yield* settlements).toEqual([]);
-
-          // The Host's processes read again: the next refresh ends the run and settles it.
-          readable = true;
-          yield* runner.refresh(CID);
-          yield* settled((l) => l.rounds[0]?.run === null);
-          expect(yield* settlements).toEqual(["ended"]);
-          expect(yield* recheckRefusal).toBeNull();
-
-          yield* apply(
-            C.Loop.make({
-              constellationId: CID,
-              taskId: L,
-              action: LoopAction.cases.Recheck.make({}),
-            }),
-            ctx()
-          );
-          yield* runner.refresh(CID);
-          yield* settled((l) => l.status === "exited");
-        }).pipe(Effect.provide(world(HOST, processes)))
-      )
-    );
-
-    expect(await killed(orphan)).toBe(KILLED);
-    // The command ran once, after the earlier run was confirmed ended.
-    expect((await Bun.file(log).text()).trim().split("\n")).toEqual(["run"]);
-  } finally {
-    orphan.kill("SIGKILL");
-  }
-});
-
-test("a check that timed out leaves no run recorded: its process was ended, and a recheck may run", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed("sleep 30", "auto");
+        yield* seed(COMMAND, "auto");
+        yield* recorded(EARLIER);
+        const events = yield* listen;
 
         yield* (yield* LoopRunner).refresh(CID);
-        yield* settled((l) => l.status === "unchecked");
 
-        expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: null }, run: null });
+        const first = yield* Effect.raceFirst(
+          Effect.promise(() => killing.promise),
+          runs.released.pipe(Effect.as("replacement released"))
+        );
+
+        expect(first).toBe(EARLIER.pid);
+        expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
+        expect(steps).toEqual([]);
+        killed.resolve();
+        yield* committed(events, "LoopChecked");
+
+        expect(steps).toEqual(["earlier run ended", "replacement spawned"]);
+        expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: 1 }, run: null });
+      }).pipe(Effect.provide(world({ processes, start }).pipe(Layer.provideMerge(storeLayer))))
+    )
+  );
+});
+
+test.each([
+  ["its process", { state: () => ({ kind: "unreadable" }) }],
+  ["this boot", { boot: () => null }],
+] satisfies ReadonlyArray<[string, Partial<LoopProcessHost>]>)(
+  "a restart that can't read %s neither kills the earlier run nor runs beside it",
+  async (_, unreadable) => {
+    const runs = commandRuns();
+    const { processes, signals } = processHost(unreadable);
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seed(COMMAND, "auto");
+          yield* recorded(EARLIER);
+          const events = yield* listen;
+
+          yield* (yield* LoopRunner).refresh(CID);
+          yield* committed(events, "LoopChecked");
+
+          expect(yield* loop).toMatchObject({
+            status: "unchecked",
+            rounds: [
+              {
+                run: { id: "left-behind", process: EARLIER },
+                reading: {
+                  exitCode: null,
+                  summary: "an earlier run of it could not be confirmed ended",
+                },
+              },
+            ],
+          });
+          expect(yield* settlements).toEqual([]);
+          expect(signals).toEqual([]);
+          expect(runs.starts).toEqual([]);
+        }).pipe(
+          Effect.provide(
+            world({ processes, start: runs.start }).pipe(Layer.provideMerge(storeLayer))
+          )
+        )
+      )
+    );
+  }
+);
+
+/** A reading is published before the check releases its in-flight guard; observe the writer. */
+const observeCheck = (checkedBy: (fiber: Fiber.Fiber<unknown, unknown>) => void) =>
+  Layer.effect(
+    EventStore,
+    Effect.map(EventStore, (store) =>
+      EventStore.of({
+        ...store,
+        commit: (options) =>
+          Effect.withFiber((fiber) =>
+            store.commit(options).pipe(
+              Effect.tap((result) =>
+                Effect.sync(() => {
+                  if (
+                    Predicate.isTagged(result, "Committed") &&
+                    result.envelopes.some(({ event }) => Predicate.isTagged(event, "LoopChecked"))
+                  )
+                    checkedBy(fiber);
+                })
+              )
+            )
+          ),
+      })
+    )
+  );
+
+const recheckRefusal = Effect.gen(function* () {
+  const record = (yield* (yield* EventStore).model).constellations.get(CID);
+
+  return decideConstellation(record, recheck, ctx()).rejection?.findings[0]?.code ?? null;
+});
+
+test("an earlier run that can't be read stays recorded: a recheck waits, and a later refresh settles it", async () => {
+  const runs = commandRuns();
+  const host = processHost();
+  const writer = Promise.withResolvers<Fiber.Fiber<unknown, unknown>>();
+  let readable = false;
+
+  const processes: LoopProcessHost = {
+    ...host.processes,
+    state: (pid) => (readable ? host.processes.state(pid) : { kind: "unreadable" }),
+  };
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed(COMMAND, "auto");
+        yield* recorded(EARLIER);
+        const runner = yield* LoopRunner;
+
+        yield* runner.refresh(CID);
+        yield* Fiber.await(yield* Effect.promise(() => writer.promise));
+
+        expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
+        expect(yield* recheckRefusal).toBe("E-LOOP-RUN");
+        yield* runner.refresh(CID);
+        expect((yield* loop).rounds[0]?.run?.id).toBe("left-behind");
+        expect(yield* settlements).toEqual([]);
+        expect(host.signals).toEqual([]);
+        expect(runs.starts).toEqual([]);
+
+        // The Host's processes read again: this refresh ends the run and settles it.
+        readable = true;
+        yield* runner.refresh(CID);
+        expect((yield* loop).rounds[0]?.run).toBeNull();
+        expect(yield* settlements).toEqual(["ended"]);
+        expect(host.signals).toEqual([EARLIER.pid]);
+        expect(yield* recheckRefusal).toBeNull();
+
+        const events = yield* listen;
+        yield* apply(recheck, ctx());
+        yield* runner.refresh(CID);
+        yield* committed(events, "LoopChecked");
+        expect((yield* loop).status).toBe("exited");
+        expect(runs.starts).toEqual([COMMAND]);
+      }).pipe(
+        Effect.provide(
+          world({ processes, start: runs.start }).pipe(
+            Layer.provide(observeCheck(writer.resolve)),
+            Layer.provideMerge(storeLayer)
+          )
+        )
+      )
+    )
+  );
+});
+
+test("a check that timed out leaves no run recorded: its process was ended, and a recheck may run", async () => {
+  const ended = Promise.withResolvers<LoopCommandResult>();
+  const runs = commandRuns(ended.promise);
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed(COMMAND, "auto");
+        const events = yield* listen;
+
+        yield* (yield* LoopRunner).refresh(CID);
+        yield* runs.released;
+        expect((yield* loop).rounds[0]?.run?.process).toMatchObject({ pid: 100 });
+        expect(yield* settlements).toEqual([]);
+
+        // The process boundary reports timeout only once it has ended the process.
+        ended.resolve({ exitCode: null, reason: "it timed out", output: "" });
+        yield* committed(events, "LoopChecked");
+
+        expect(yield* loop).toMatchObject({
+          status: "unchecked",
+          rounds: [{ reading: { exitCode: null, summary: "it timed out" }, run: null }],
+        });
         expect(yield* settlements).toEqual(["ended"]);
         expect(yield* recheckRefusal).toBeNull();
-      }).pipe(Effect.provide(world(HOST, liveLoopProcessHost, 150)))
+      }).pipe(Effect.provide(world({ start: runs.start }).pipe(Layer.provideMerge(storeLayer))))
     )
   );
 });
 
 test("a run recorded with nothing spawned is replaced after a restart, and the Round is read", async () => {
+  const runs = commandRuns(FAILED);
+  const { processes, signals } = processHost();
+
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed("exit 1", "auto");
-        // The earlier Daemon died between recording the run and spawning it.
+        yield* seed(COMMAND, "auto");
         yield* recorded(null);
-        expect((yield* loop).rounds[0]?.run).toMatchObject({ id: "left-behind", process: null });
+        const events = yield* listen;
 
         yield* (yield* LoopRunner).refresh(CID);
-        yield* settled((l) => l.round === 2);
+        yield* committed(events, "LoopChecked");
 
-        expect((yield* loop).rounds[0]).toMatchObject({ reading: { exitCode: 1 }, run: null });
-      }).pipe(Effect.provide(world()))
+        const starts = (yield* history).flatMap(({ event }) =>
+          Predicate.isTagged(event, "LoopCheckStarted") ? [event.replaces] : []
+        );
+
+        expect(starts).toEqual([null, "left-behind"]);
+        expect(yield* loop).toMatchObject({
+          round: 2,
+          rounds: [{ reading: { exitCode: 1 }, run: null }, { reading: null }],
+        });
+        expect(signals).toEqual([]);
+        expect(runs.starts).toEqual([COMMAND]);
+      }).pipe(
+        Effect.provide(world({ processes, start: runs.start }).pipe(Layer.provideMerge(storeLayer)))
+      )
     )
   );
 });
 
 test.each([
-  [
-    "its Loop ended",
-    apply(
-      C.Loop.make({
-        constellationId: CID,
-        taskId: L,
-        action: LoopAction.cases.End.make({ reason: "Enough." }),
-      }),
-      ctx()
-    ),
-  ],
+  ["its Loop ended", end],
   ["a fix Task was mapped into its Round", apply(mapFix, ctx())],
 ])("a restart settles a run recorded before %s, though no check is due", async (_, then) => {
-  const marker = join(dir, `swept-${_.length}`);
-  const orphan = leftBehind();
-
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* seed(`touch ${marker}`, "auto");
-          yield* recorded(orphan.pid);
-          yield* then;
-
-          yield* (yield* LoopRunner).refresh(CID);
-          yield* settled((l) => l.rounds[0]?.run === null);
-
-          expect(yield* settlements).toEqual(["ended"]);
-          // Nothing was due: the run was ended, not replaced, and the command did not run.
-          expect((yield* loop).rounds[0]?.reading).toBeNull();
-          expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false);
-        }).pipe(Effect.provide(world()))
-      )
-    );
-
-    expect(await killed(orphan)).toBe(KILLED);
-  } finally {
-    orphan.kill("SIGKILL");
-  }
-});
-
-test("a Loop ended while its check runs: the run finishes unread and is settled", async () => {
-  const log = join(dir, "ended-runs");
-  const go = join(dir, "ended-go");
+  const runs = commandRuns();
+  const { processes, signals } = processHost();
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed(runUntil(log, go), "auto");
+        yield* seed(COMMAND, "auto");
+        yield* recorded(EARLIER);
+        yield* then;
+
+        // Sweeping a run no check can replace finishes in refresh itself.
+        yield* (yield* LoopRunner).refresh(CID);
+
+        expect(signals).toEqual([EARLIER.pid]);
+        expect(yield* settlements).toEqual(["ended"]);
+        expect((yield* loop).rounds[0]).toMatchObject({ run: null, reading: null });
+        expect(runs.starts).toEqual([]);
+      }).pipe(
+        Effect.provide(world({ processes, start: runs.start }).pipe(Layer.provideMerge(storeLayer)))
+      )
+    )
+  );
+});
+
+test("a Loop ended while its check runs: the run finishes unread and is settled", async () => {
+  const result = Promise.withResolvers<LoopCommandResult>();
+  const runs = commandRuns(result.promise);
+  const { processes, signals } = processHost({ state: runs.state });
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed(COMMAND, "auto");
         const runner = yield* LoopRunner;
+        const events = yield* listen;
 
         yield* runner.refresh(CID);
-        yield* wait(() => Effect.promise(() => Bun.file(log).exists()));
-        yield* apply(
-          C.Loop.make({
-            constellationId: CID,
-            taskId: L,
-            action: LoopAction.cases.End.make({ reason: "Enough." }),
-          }),
-          ctx()
-        );
+        yield* runs.released;
+        yield* end;
         // This Daemon's own check still runs: its run is not swept from under it.
         yield* runner.refresh(CID);
-        expect((yield* loop).rounds[0]?.run?.process).not.toBeNull();
+        expect((yield* loop).rounds[0]?.run?.process).toMatchObject({ pid: 100 });
+        expect(signals).toEqual([]);
+        expect(runs.stops).toEqual([]);
 
-        yield* Effect.promise(() => Bun.write(go, ""));
-        yield* settled((l) => l.rounds[0]?.run === null);
+        result.resolve(PASSED);
+        yield* committed(events, "LoopCheckSettled");
 
-        expect(yield* loop).toMatchObject({ status: "ended", rounds: [{ reading: null }] });
+        expect(yield* loop).toMatchObject({
+          status: "ended",
+          rounds: [{ reading: null, run: null }],
+        });
         expect(yield* settlements).toEqual(["orphaned"]);
-      }).pipe(Effect.provide(world()))
+        expect(runs.starts).toEqual([COMMAND]);
+      }).pipe(
+        Effect.provide(world({ processes, start: runs.start }).pipe(Layer.provideMerge(storeLayer)))
+      )
     )
   );
 });

@@ -4,14 +4,14 @@ import { Effect } from "effect";
 import { awaitReady, cleanup, type Daemon, launchDaemon } from "./daemon.ts";
 import { runScenario } from "./runner.ts";
 import { startupModules } from "./scenarios/cold-start.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const ready = async (daemon: Daemon) => {
-  const deadline = Date.now() + 30_000;
+  const arrived = stillWaiting(() => `Daemon socket did not appear\n${daemon.logs()}`);
 
-  while (!existsSync(daemon.socketPath)) {
-    if (Date.now() > deadline) throw new Error(`Daemon socket did not appear\n${daemon.logs()}`);
-    await Bun.sleep(20);
-  }
+  while (!existsSync(daemon.socketPath)) await Bun.sleep(20);
+
+  arrived();
 
   await Effect.runPromise(awaitReady(daemon));
 };
@@ -40,7 +40,7 @@ test("fixture Daemon and bridge exclude inherited and overridden handoff", async
     if (previous === undefined) delete process.env.POLARIS_HANDOFF;
     else process.env.POLARIS_HANDOFF = previous;
   }
-}, 40_000);
+}, 60_000);
 
 test("a zero-process Daemon report fails the scenario visibly", async () => {
   const logs: Array<string> = [];
@@ -82,16 +82,15 @@ test("a zero-process Daemon report fails the scenario visibly", async () => {
   expect(result.error).toContain("measured zero Daemon processes");
   expect(result.metrics).toEqual({});
   expect(logs.some((message) => message.includes("failed"))).toBe(true);
-}, 40_000);
+}, 60_000);
 
 test("a Daemon with POLARIS_DEBUG_MODULES reports its start-up graph in the form cold-start reads", async () => {
   const daemon = await launchDaemon({ binary: null, env: { POLARIS_DEBUG_MODULES: "1" } });
 
   try {
     await ready(daemon);
-    const deadline = Date.now() + 10_000;
 
-    while (startupModules(daemon.logs()) === null && Date.now() < deadline) await Bun.sleep(20);
+    while (startupModules(daemon.logs()) === null) await Bun.sleep(20);
     const { all, polaris } = startupModules(daemon.logs()) ?? { all: 0, polaris: 0 };
 
     expect(polaris).toBeGreaterThan(100);
@@ -100,4 +99,4 @@ test("a Daemon with POLARIS_DEBUG_MODULES reports its start-up graph in the form
     await daemon.stop();
     cleanup(daemon.home);
   }
-}, 40_000);
+}, 60_000);

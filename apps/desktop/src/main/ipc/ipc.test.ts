@@ -7,13 +7,12 @@ import { SaveCopies } from "../saveCopy/index.ts";
 import { DesktopSharing } from "../sharing/index.ts";
 import { memorySharedStore } from "../sharing/store.ts";
 import { DesktopAccounts } from "../accounts/index.ts";
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Layer, ManagedRuntime, SubscriptionRef } from "effect";
 import type { BatchEntry, HostView } from "../../shared/api.ts";
-import { RequestInputs } from "../../shared/contract.ts";
 import { DEFAULT_SESSION_PREFS } from "../../shared/sessionPrefs.ts";
 import { CommandId, CommandRejected } from "@polaris/protocol";
 import { HostTarget } from "@polaris/client";
@@ -122,20 +121,24 @@ const clientServices = Layer.provideMerge(
   directory
 );
 
+const userData = mkdtempSync(join(tmpdir(), "polaris-ipc-"));
+
+afterAll(() => rmSync(userData, { recursive: true, force: true }));
+
 const github = GitHub.layer({
-  dir: mkdtempSync(join(tmpdir(), "polaris-ipc-github-")),
+  dir: join(userData, "github"),
   fetch: createGitHubFake().fetch,
   endpoints: { web: "https://github.test", api: "https://api.github.test" },
 }).pipe(Layer.provide(SecureStorage.memory));
 
 const accounts = DesktopAccounts.layer({
-  dir: mkdtempSync(join(tmpdir(), "polaris-ipc-accounts-")),
+  dir: join(userData, "accounts"),
   fetch: () => Promise.reject(new TypeError("no Account Server in tests")),
   openExternal: () => Promise.resolve(),
 }).pipe(Layer.provide(SecureStorage.memory));
 
 const sharing = DesktopSharing.layer({
-  dir: mkdtempSync(join(tmpdir(), "polaris-ipc-sharing-")),
+  dir: join(userData, "sharing"),
   fetch: () => Promise.reject(new TypeError("no avatars in tests")),
   deviceKeys: Effect.die("no relay device in tests"),
   store: memorySharedStore(),
@@ -239,12 +242,14 @@ test("Prediction IPC queries and clears the same log and returns derived saved p
   }
 });
 
-const run = <A, E>(effect: Effect.Effect<A, E, ClientServices>) =>
-  ManagedRuntime.make(services).runPromiseExit(effect);
+const run = async <A, E>(effect: Effect.Effect<A, E, ClientServices>) => {
+  const runtime = ManagedRuntime.make(services);
 
-/** Waits until `ready` holds (up to 2 s): a loaded runner can take longer than a fixed sleep. */
-const until = async (ready: () => boolean) => {
-  for (let waited = 0; !ready() && waited < 2000; waited += 5) await Bun.sleep(5);
+  try {
+    return await runtime.runPromiseExit(effect);
+  } finally {
+    await runtime.dispose();
+  }
 };
 
 describe("requests", () => {
@@ -280,12 +285,6 @@ describe("requests", () => {
 
     expect(names).toEqual(["authorized_keys"]);
     expect(result).toEqual(Exit.succeed(null));
-  });
-
-  test("installs go only through machines, which pick ssh, wsl.exe or the local shell", () => {
-    expect(Object.keys(RequestInputs).filter((method) => method.startsWith("install."))).toEqual(
-      []
-    );
   });
 
   test("settings come back with their defaults filled in", async () => {
@@ -478,31 +477,51 @@ describe("subscriptions", () => {
   const open = () => {
     const runtime = ManagedRuntime.make(services);
     const sent: Array<BatchEntry> = [];
+    let arrived = Promise.withResolvers<void>();
 
     const subs = windowSubscriptions({
       runtime,
-      target: { isDestroyed: () => false, send: (_channel, entries) => sent.push(...entries) },
+      target: {
+        isDestroyed: () => false,
+        send: (_channel, entries) => {
+          sent.push(...entries);
+          arrived.resolve();
+          arrived = Promise.withResolvers<void>();
+        },
+      },
     });
 
-    return { sent, subs };
+    return {
+      sent,
+      subs,
+      /** Waits until every subscription in `ids` has been sent something. */
+      heard: async (...ids: ReadonlyArray<number>) => {
+        while (!ids.every((id) => sent.some((e) => e.id === id))) await arrived.promise;
+      },
+      close: () => {
+        subs.dispose();
+
+        return runtime.dispose();
+      },
+    };
   };
 
   test("the Host list arrives in a batch", async () => {
-    const { sent, subs } = open();
+    const { sent, subs, heard, close } = open();
 
     subs.subscribe({ id: 1, kind: "hosts", input: {} });
-    await until(() => sent.length > 0);
-    subs.dispose();
+    await heard(1);
+    await close();
 
     expect(sent[0]).toEqual({ id: 1, items: [[view]] });
   });
 
   test("the machines list arrives: this Mac, then the remote Hosts from settings", async () => {
-    const { sent, subs } = open();
+    const { sent, subs, heard, close } = open();
 
     subs.subscribe({ id: 1, kind: "machines", input: {} });
-    await until(() => sent.length > 0);
-    subs.dispose();
+    await heard(1);
+    await close();
 
     // SAFETY: the machines feed's items are MachineView lists.
     const machines = sent[0]?.items[0] as ReadonlyArray<{ key: string; status: unknown }>;
@@ -511,12 +530,12 @@ describe("subscriptions", () => {
   });
 
   test("an unknown kind or undecodable input ends the subscription with an error", async () => {
-    const { sent, subs } = open();
+    const { sent, subs, heard, close } = open();
 
     subs.subscribe({ id: 1, kind: "nope", input: {} });
     subs.subscribe({ id: 2, kind: "session", input: { hostKey: "local" } });
-    await until(() => sent.some((e) => e.id === 1) && sent.some((e) => e.id === 2));
-    subs.dispose();
+    await heard(1, 2);
+    await close();
 
     expect(sent.find((e) => e.id === 1)?.end?.code).toBe("UnknownSubscription");
     expect(sent.find((e) => e.id === 2)?.end?.code).toBe("InvalidInput");

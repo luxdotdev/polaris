@@ -8,7 +8,7 @@ import { expect } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type Accounts, readJson, startAccounts } from "@polaris/accounts/src/testing/harness.ts";
-import { postgresSuite } from "@polaris/accounts/src/testing/postgresTests.ts";
+import { postgresSuite, postgresUnavailable } from "@polaris/accounts/src/testing/postgresTests.ts";
 import {
   fakeInternet,
   memoryProvider,
@@ -29,8 +29,12 @@ import { type ProcessRelay, startProcessRelay } from "@polaris/relay/testing/pro
 import { launchDaemon, TEST_USER_KEY, type TestDaemon } from "@polaris/sdk/testing";
 import { Effect, Exit, Redacted, Schema, Scope } from "effect";
 import { reserveGateway, type StartedGateway } from "./testing/gateway.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
+
+// Built as the file loads, so the hook's timeout never pays for a cold build.
+const binary = postgresUnavailable() === null ? relayBinary() : "";
 
 const TEST_DAEMON_MAIN = new URL("../../daemon/src/main.testing.ts", import.meta.url).pathname;
 
@@ -85,7 +89,6 @@ let desktop: DaemonClient;
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 beforeAll(async () => {
-  const binary = relayBinary();
   accounts = await startAccounts({
     mcpResources: [reserved.resource],
     fetchClientMetadata: fakeInternet().fetchClientMetadata,
@@ -127,14 +130,17 @@ afterAll(async () => {
 });
 
 const until = async <A>(read: () => Promise<A>, done: (a: A) => boolean, what: string) => {
-  const deadline = Date.now() + 20_000;
+  const arrived = stillWaiting(() => what);
 
   for (;;) {
     const value = await read();
 
-    if (done(value)) return value;
+    if (done(value)) {
+      arrived();
 
-    if (Date.now() > deadline) throw new Error(`${what} never happened`);
+      return value;
+    }
+
     await Bun.sleep(50);
   }
 };

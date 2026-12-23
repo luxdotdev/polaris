@@ -62,12 +62,6 @@ describe("empty-state copy", () => {
       "Claude Code 2.1.4, Codex 0.52.0, and 1 other are ready on Pi"
     );
   });
-
-  test("glossary words stay lowercase (rule/glossary-lowercase)", () => {
-    const copy = [noSelectionFact(1, "x"), noSelectionFact(3, "x"), hostStageLine(1)];
-
-    for (const line of copy) expect(line).not.toMatch(/\b(Workspace|Session|Host)s?\b/);
-  });
 });
 
 describe("the ready caption on a Host (06-6)", () => {

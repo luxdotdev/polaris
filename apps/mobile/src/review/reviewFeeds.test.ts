@@ -177,6 +177,8 @@ test("a watch that dies with the connection reads as the last summary, never as 
 
   review.riskEnds(0, "connection lost");
   await settle();
+  // Until the connection is known to be gone, the end is the watch's own.
+  expect(review.feeds.get().risk).toEqual({ kind: "failed", message: "connection lost" });
   review.sync(null, "reconnecting");
   expect(review.feeds.get().risk).toEqual({ kind: "ready", value: review.risk });
 });
@@ -213,13 +215,19 @@ test("another Turn never shows the previous Turn's diff or summary", async () =>
 
 test("a diff that answers after its Turn was left is dropped", async () => {
   const review = open();
+  const [left, shown] = [files("old.ts"), files("new.ts")];
+  const seen: Array<ReturnType<typeof review.feeds.get>["diff"]> = [];
 
+  review.feeds.subscribe(() => seen.push(review.feeds.get().diff));
   review.sync(live(1), "connected");
   review.sync(live(1), "connected", turn(1, { checkpointAfter: "c-2" }));
-  review.diffReady(0, files("old.ts"));
+  // Answered first, so it would have landed before the one that shows.
+  review.diffReady(0, left);
+  review.diffReady(1, shown);
   await settle();
 
-  expect(review.feeds.get().diff).toEqual({ kind: "loading" });
+  expect(review.feeds.get().diff).toEqual({ kind: "ready", value: shown });
+  expect(seen).not.toContainEqual({ kind: "ready", value: left });
 });
 
 test("a diff load that dies with a defect settles as failed, never loading", async () => {

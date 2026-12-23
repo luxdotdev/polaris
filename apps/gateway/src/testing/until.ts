@@ -1,11 +1,6 @@
-/** Polls `check` every 20 ms until it holds, or fails after `timeoutMs`. */
-export const until = async (check: () => boolean, timeoutMs = 5_000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`not true within ${timeoutMs} ms`);
-    await Bun.sleep(20);
-  }
+/** Polls `check` every 20 ms until it holds; the test's own timeout is the only limit. */
+export const until = async (check: () => boolean): Promise<void> => {
+  while (!check()) await Bun.sleep(20);
 };
 
 /** What a promise rejected with, or null if it resolved. */

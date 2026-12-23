@@ -89,22 +89,6 @@ const dropSocket = () =>
     jest.advanceTimersByTime(8_000);
   });
 
-test("Restart brings a failed stream back: the pane leaves Failed and streams again (14-9)", () => {
-  render(<Pane />);
-  attachAt(0, 41_000, "token-a");
-
-  // Five retries, then the sixth drop fails the stream (connection.ts RETRY_MS).
-  for (let drop = 0; drop < 6; drop++) dropSocket();
-  expect(screen.getByTestId("simulator-failed")).not.toBeNull();
-
-  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
-  attachAt(1, 41_001, "token-b");
-
-  expect(screen.queryByTestId("simulator-failed") === null).toBe(true);
-  expect(screen.queryByTestId("simulator-live") === null).toBe(false);
-  expect(bridge.feeds("simulator.socket").at(-1)!.input.port).toBe(41_001);
-});
-
 const shown = (testId: string) => screen.queryByTestId(testId) !== null;
 
 const sockets = () => bridge.feeds("simulator.socket").map((feed) => feed.input.port);
@@ -112,6 +96,7 @@ const sockets = () => bridge.feeds("simulator.socket").map((feed) => feed.input.
 const failAt = (port: number, token: string) => {
   attachAt(0, port, token);
 
+  // Five retries, then the sixth drop fails the stream (stream.ts RETRY_MS).
   for (let drop = 0; drop < 6; drop++) dropSocket();
   expect(shown("simulator-failed")).toBe(true);
 };
@@ -131,6 +116,7 @@ test("Restart from Failed shows Starting alone and opens nothing on the old hub 
 
   expect(sockets().slice(before)).toEqual([41_001]);
   expect([shown("simulator-reconnecting"), shown("simulator-failed")]).toEqual([false, false]);
+  expect(shown("simulator-live")).toBe(true);
 });
 
 test("the old stream failing during a restart never sticks: the new hub streams (14-9)", () => {

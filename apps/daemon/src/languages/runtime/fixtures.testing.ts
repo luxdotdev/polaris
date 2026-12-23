@@ -17,6 +17,7 @@ import type { LanguageContextIdentity } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { createProjectDiscovery } from "../discovery/index.ts";
 import { createLanguageBroker } from "./index.ts";
+import type { BrokerOptions } from "./types.ts";
 import { spawnLanguageProcess } from "./process.ts";
 
 export async function fixture(
@@ -33,6 +34,10 @@ export async function fixture(
     changeDebounceMs?: number;
     crashWindowMs?: number;
     reserveGate?: Promise<void>;
+    onReserve?: () => void;
+    crashNow?: BrokerOptions["crashNow"];
+    observeConfiguration?: BrokerOptions["observeConfiguration"];
+    directories?: readonly string[];
     processLimit?: number;
     failAdmissionOnce?: LanguageError;
     retirementDeadlineMs?: number;
@@ -42,6 +47,9 @@ export async function fixture(
 ) {
   const root = await realpath(tempDir("m31-t1-"));
   await writeFile(join(root, "file.ts"), "saved");
+
+  for (const dir of lifecycleOptions.directories ?? [])
+    await mkdir(join(root, dir), { recursive: true });
 
   const checkout = LanguageCheckout.cases.Workspace.make({
     workspaceId: WorkspaceId.make("workspace"),
@@ -95,6 +103,7 @@ export async function fixture(
       return { checkout: canonical, root: canonical.path, workspaceRoot: root };
     },
     reserveLaunch: async (request) => {
+      lifecycleOptions.onReserve?.();
       await lifecycleOptions.reserveGate;
 
       if (admissionFailure !== undefined) {
@@ -132,6 +141,8 @@ export async function fixture(
     retryMs: 10,
     changeDebounceMs: lifecycleOptions.changeDebounceMs,
     crashWindowMs: lifecycleOptions.crashWindowMs,
+    crashNow: lifecycleOptions.crashNow,
+    observeConfiguration: lifecycleOptions.observeConfiguration,
     retirementDeadlineMs: lifecycleOptions.retirementDeadlineMs,
     closeDeadlineMs: lifecycleOptions.closeDeadlineMs,
     connectionCloseDeadlineMs: lifecycleOptions.connectionCloseDeadlineMs,
@@ -178,15 +189,12 @@ export async function fixture(
   }
 
   async function ready(clientId: string, context: LanguageContextIdentity) {
-    // A wall-clock bound: spawning the fake server can take seconds on a loaded runner.
-    for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+    for (;;) {
       const snapshot = broker.snapshot(clientId, context);
 
       if (Predicate.isTagged(snapshot.runtime, "Ready")) return snapshot;
       await Bun.sleep(5);
     }
-
-    throw new Error("Fixture readiness deadline");
   }
 
   async function dispose() {

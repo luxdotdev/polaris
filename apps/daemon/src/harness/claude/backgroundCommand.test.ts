@@ -1,11 +1,11 @@
 /** `BackgroundCommand` on Claude: Ctrl-B through the Agent SDK, and the command's row after it. */
 import { expect, test } from "bun:test";
 import { SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { unstamped } from "../itemClock.testing.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
-import { assistant, FakeClaude, toolResult } from "./fakeClaude.ts";
+import { assistant, collectEvents, FakeClaude, toolResult } from "./fakeClaude.ts";
 
 const T1 = TurnId.make("turn-1");
 
@@ -27,24 +27,20 @@ const open = async () => {
       .pipe(Scope.provide(scope))
   );
 
-  const events: HarnessEvent[] = [];
-  Effect.runFork(
-    Stream.runForEach(session.events, (e) => Effect.sync(() => events.push(unstamped(e))))
-  );
+  const collector = collectEvents(session.events, { map: unstamped });
   await Effect.runPromise(
     session.sendTurn({ turnId: T1, prompt: "start it", attachments: [], model: null, effort: null })
   );
 
-  const until = async (predicate: () => boolean) => {
-    for (let i = 0; i < 400 && !predicate(); i++) await Bun.sleep(2);
-  };
-
   return {
     fake,
     session,
-    events,
-    until,
-    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    events: collector.events,
+    until: collector.waitFor,
+    close: async () => {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
+    },
   };
 };
 

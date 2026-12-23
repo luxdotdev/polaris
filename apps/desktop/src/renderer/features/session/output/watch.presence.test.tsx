@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -10,6 +10,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { filesTick, SETTLE_MS, useFilesTick } from "./watch.ts";
+import { backToRealTimers } from "../timers.testing.ts";
 
 const workspace = "/code/repo";
 
@@ -27,6 +28,8 @@ const OutputWatch = ({ hostKey, cwd }: { readonly hostKey: string; readonly cwd:
 
 afterEach(() => {
   cleanup();
+  // A watch let go of lingers a moment before it closes: this runs that too.
+  backToRealTimers();
   standInBridge(null);
 });
 
@@ -82,6 +85,7 @@ test("Output skips both watches under a missing Workspace and resumes them when 
 });
 
 test("marking a live Workspace missing closes both feeds and cancels queued ticks", async () => {
+  jest.useFakeTimers();
   const liveHost = "output-presence-live-host";
   const { bridge, setMissing } = mountOutput(liveHost, false, [workspace, descendant, neighbor]);
   const before = [workspace, descendant].map((cwd) => filesTick(liveHost, cwd));
@@ -100,7 +104,7 @@ test("marking a live Workspace missing closes both feeds and cancels queued tick
       feed.listener.items([[{ path: `${feed.input.root}/file.ts`, kind: "modified" }]]);
     }
 
-    await Bun.sleep(SETTLE_MS + 30);
+    jest.advanceTimersByTime(SETTLE_MS + 30);
   });
 
   expect([workspace, descendant].map((cwd) => filesTick(liveHost, cwd))).toEqual(before);

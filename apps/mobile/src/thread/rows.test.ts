@@ -206,7 +206,9 @@ describe("thread rows", () => {
 
     expect(rowsAfter.at(-1)).toMatchObject({ kind: "reply", text: "Still going" });
     expect(rowsAfter[0]).toBe(rowsBefore[0]);
-    expect(rowsAfter[2996]).toBe(rowsBefore[2996]);
+    // The last row of the Turn beside the streaming one.
+    expect(rowsBefore[1997]).toBeDefined();
+    expect(rowsAfter[1997]).toBe(rowsBefore[1997]);
   });
 });
 
@@ -690,10 +692,16 @@ describe("activity rows draw the verb apart from what it touched (ENG-1660, Desk
       steps([
         edit("a", "src/hosts/HostRow.tsx", "running"),
         command("b", "bun test apps/mobile", 1, "failed"),
+        TurnItem.cases.Plan.make({
+          id: "c",
+          steps: [{ text: "Verify", status: "pending", detail: null }],
+          explanation: null,
+        }),
       ])
     ).toEqual([
       ["Writing", "HostRow.tsx"],
       ["Ran", "bun test apps/mobile"],
+      ["Updated the plan", ""],
     ]);
   });
 });

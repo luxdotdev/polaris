@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { QueryLogEntry, RequestId, type SessionId } from "@polaris/protocol";
+import { QueryLogEntry, RequestId, type SessionId, TurnId } from "@polaris/protocol";
 import {
   FIXTURE_PENDING_WRITE_ID,
   FIXTURE_QUERY_LOG,
@@ -149,6 +149,31 @@ describe("what each agent is doing to data", () => {
     );
   });
 
+  /** One Query of Fix overdue totals, which is Working. */
+  const query = (sql: string, state: QueryLogEntry["state"]) =>
+    new QueryLogEntry({
+      id: `q-${state}-${sql}`,
+      checkout: "/ledger",
+      source: { id: "src-app", name: "app" },
+      sql,
+      author: {
+        kind: "agent",
+        sessionId: FIXTURE_SESSIONS.overdue.id,
+        turn: TurnId.make("turn-12"),
+      },
+      state,
+      at: "2026-10-01T09:00:00.000Z",
+    });
+
+  test("an unfinished Query counts before a later finished one, which counts alone", () => {
+    const finished = query("select * from invoices", "completed");
+    const unfinished = query("select * from payments", "running");
+    const { id } = FIXTURE_SESSIONS.overdue;
+
+    expect(dataActivity(id, [unfinished, finished], facts())).toBe("Querying payments");
+    expect(dataActivity(id, [finished], facts())).toBe("Querying invoices");
+  });
+
   test("an idle session with only finished Queries is doing nothing to data", () => {
     expect(
       dataActivity(FIXTURE_SESSIONS.overdue.id, FIXTURE_QUERY_LOG, facts({ working: false }))
@@ -160,6 +185,7 @@ describe("what each agent is doing to data", () => {
     expect(
       busyTables(WORST_QUERY_LOG, { ...lookups, session: () => facts({ working: false }) }).size
     ).toBe(0);
+    expect(busyTables([query("update payments set paid = true", "running")], lookups).size).toBe(0);
   });
 });
 

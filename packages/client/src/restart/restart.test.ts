@@ -13,14 +13,17 @@ import {
 import {
   type Cause,
   Data,
+  Deferred,
   Effect,
   Exit,
+  Fiber,
   Predicate,
   Queue,
   Schema,
   type Scope,
   Stream,
 } from "effect";
+import { TestClock } from "effect/testing";
 import { RpcSerialization } from "effect/rpc";
 import type { ExitEncoded, FromServerEncoded } from "effect/rpc/RpcMessage";
 import type { ConnectionState } from "@polaris/protocol";
@@ -90,86 +93,96 @@ const LOST = new ConnectFailure({ kind: "transient", reason: "connection-lost", 
  * The Host as the boundary sees it: a fake Daemon behind the connector (answering `hello`,
  * pings and `host.prepareRestart`), and the service manager that kills and restarts it.
  */
-const fakeHost = (options: { readonly comesBack: boolean; readonly up: boolean }) => {
-  const log: Array<string> = [];
-  let generation = options.up ? 1 : 0;
-  let current: { readonly kill: () => void } | null = null;
-  let down = !options.up;
+const fakeHost = (options: { readonly comesBack: boolean; readonly up: boolean }) =>
+  Effect.gen(function* () {
+    const log: Array<string> = [];
+    let generation = options.up ? 1 : 0;
+    let current: { readonly kill: () => void } | null = null;
+    let down = !options.up;
+    let downAttempts = options.up ? 0 : Number.POSITIVE_INFINITY;
+    const restarted = yield* Deferred.make<void>();
+    const downAttemptSeen = yield* Deferred.make<void>();
 
-  const daemon = (startedAt: string) =>
-    Effect.gen(function* () {
-      const toPeer: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
-      const toClient: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
+    const daemon = (startedAt: string) =>
+      Effect.gen(function* () {
+        const toPeer: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
+        const toClient: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
 
-      const side = (inbox: Pipe, outbox: Pipe): ByteTransport => ({
-        incoming: Stream.fromQueue(inbox),
-        write: (bytes) => Effect.sync(() => Queue.offerUnsafe(outbox, bytes)),
-        close: Effect.sync(() => Queue.endUnsafe(outbox)),
+        const side = (inbox: Pipe, outbox: Pipe): ByteTransport => ({
+          incoming: Stream.fromQueue(inbox),
+          write: (bytes) => Effect.sync(() => Queue.offerUnsafe(outbox, bytes)),
+          close: Effect.sync(() => Queue.endUnsafe(outbox)),
+        });
+
+        const peer: Wire = yield* makeWire(side(toPeer, toClient), (text) =>
+          Effect.suspend(() => {
+            const message = decodeSent(text);
+
+            if (Predicate.isTagged(message, "Ping"))
+              return Effect.ignore(peer.sendJson(encodeJson(Pong())));
+
+            if (message.tag === "host.prepareRestart") log.push("prepare");
+
+            const answers = new Map([
+              ["hello", helloAnswer(startedAt)],
+              ["host.prepareRestart", prepareAnswer],
+            ]);
+
+            const exit = message.tag === undefined ? undefined : answers.get(message.tag);
+
+            return message.id === undefined || exit === undefined
+              ? Effect.void
+              : Effect.ignore(
+                  peer.sendJson(encodeJson(ResponseExit({ requestId: message.id, exit })))
+                );
+          })
+        );
+
+        current = { kill: () => Queue.endUnsafe(toClient) };
+
+        return {
+          ...side(toClient, toPeer),
+          diagnose: Effect.succeed(LOST),
+        } satisfies ClientTransport;
       });
 
-      const peer: Wire = yield* makeWire(side(toPeer, toClient), (text) =>
-        Effect.suspend(() => {
-          const message = decodeSent(text);
+    const connector: Effect.Effect<ClientTransport, ConnectFailure, Scope.Scope> = Effect.suspend(
+      () => {
+        if (!down) return daemon(`2026-10-29T10:00:0${generation}.000Z`);
 
-          if (Predicate.isTagged(message, "Ping"))
-            return Effect.ignore(peer.sendJson(encodeJson(Pong())));
+        if (downAttempts === 1) {
+          downAttempts = 0;
+          generation += 1;
+          down = false;
+          Deferred.doneUnsafe(downAttemptSeen, Exit.void);
+        }
 
-          if (message.tag === "host.prepareRestart") log.push("prepare");
+        return Effect.fail(
+          new ConnectFailure({
+            kind: "needs-attention",
+            reason: "daemon-not-running",
+            detail: "no Daemon is running on this Host",
+          })
+        );
+      }
+    );
 
-          const answers = new Map([
-            ["hello", helloAnswer(startedAt)],
-            ["host.prepareRestart", prepareAnswer],
-          ]);
+    /** The service manager: kills the running Daemon, then brings it back after one failed reconnect. */
+    const restart = () => {
+      log.push("restart");
+      current?.kill();
+      down = true;
+      downAttempts = options.comesBack ? 1 : Number.POSITIVE_INFINITY;
+      Deferred.doneUnsafe(restarted, Exit.void);
+    };
 
-          const exit = message.tag === undefined ? undefined : answers.get(message.tag);
+    return { log, connector, restart, restarted, downAttemptSeen };
+  });
 
-          return message.id === undefined || exit === undefined
-            ? Effect.void
-            : Effect.ignore(
-                peer.sendJson(encodeJson(ResponseExit({ requestId: message.id, exit })))
-              );
-        })
-      );
-
-      current = { kill: () => Queue.endUnsafe(toClient) };
-
-      return {
-        ...side(toClient, toPeer),
-        diagnose: Effect.succeed(LOST),
-      } satisfies ClientTransport;
-    });
-
-  const connector: Effect.Effect<ClientTransport, ConnectFailure, Scope.Scope> = Effect.suspend(
-    () =>
-      down
-        ? Effect.fail(
-            new ConnectFailure({
-              kind: "needs-attention",
-              reason: "daemon-not-running",
-              detail: "no Daemon is running on this Host",
-            })
-          )
-        : daemon(`2026-10-29T10:00:0${generation}.000Z`)
-  );
-
-  /** The service manager: kills the running Daemon, then starts another a moment later. */
-  const restart = () => {
-    log.push("restart");
-    current?.kill();
-    down = true;
-
-    if (options.comesBack)
-      setTimeout(() => {
-        generation += 1;
-        down = false;
-      }, 50);
-  };
-
-  return { log, connector, restart };
-};
+type FakeHost = Effect.Success<ReturnType<typeof fakeHost>>;
 
 const shellRunnerFor = (
-  host: ReturnType<typeof fakeHost>,
+  host: FakeHost,
   answer: (line: string) => SshResult,
   ran: Array<string>
 ): RestartRunner => ({
@@ -195,7 +208,7 @@ const ok: SshResult = { code: 0, stdout: "", stderr: "" };
 const scenario = <A, E>(
   options: { readonly comesBack?: boolean; readonly up?: boolean },
   body: (
-    host: ReturnType<typeof fakeHost>,
+    host: FakeHost,
     connection: Effect.Success<ReturnType<typeof makeHostConnection>>,
     states: Array<ConnectionState>
   ) => Effect.Effect<A, E, Scope.Scope>
@@ -203,7 +216,8 @@ const scenario = <A, E>(
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const host = fakeHost({ comesBack: options.comesBack ?? true, up: options.up ?? true });
+        const up = options.up ?? true;
+        const host = yield* fakeHost({ comesBack: options.comesBack ?? true, up });
 
         const connection = yield* makeHostConnection({
           key: "studio",
@@ -216,20 +230,25 @@ const scenario = <A, E>(
         });
 
         const states: Array<ConnectionState> = [];
+        const ready = yield* Deferred.make<void>();
         yield* connection.changes.pipe(
           Stream.runForEach((s) =>
             Effect.sync(() => {
               if (states.at(-1) !== s.state) states.push(s.state);
+
+              if (up ? s.state === "connected" : states.length > 0)
+                Deferred.doneUnsafe(ready, Exit.void);
             })
           ),
           Effect.forkScoped
         );
 
-        if (options.up ?? true) yield* connection.awaitSession;
+        if (up) yield* connection.awaitSession;
+        yield* Deferred.await(ready);
 
         return yield* body(host, connection, states);
       })
-    )
+    ).pipe(Effect.provide(TestClock.layer()))
   );
 
 describe("restartDaemon", () => {
@@ -237,15 +256,24 @@ describe("restartDaemon", () => {
     const ran: Array<string> = [];
 
     const result = await scenario({}, (host, connection, states) =>
-      Effect.map(
-        restartDaemon({
-          name: "Mac Studio",
-          local: false,
-          connection,
-          runner: shellRunnerFor(host, () => ok, ran),
-        }),
-        (outcome) => ({ outcome, log: host.log, states })
-      )
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          restartDaemon({
+            name: "Mac Studio",
+            local: false,
+            connection,
+            runner: shellRunnerFor(host, () => ok, ran),
+          })
+        );
+
+        yield* Deferred.await(host.downAttemptSeen);
+        yield* TestClock.adjust("10 millis");
+        const outcome = yield* Fiber.join(running);
+
+        while (states.length < 4) yield* Effect.yieldNow;
+
+        return { outcome, log: host.log, states };
+      })
     );
 
     expect(result.log).toEqual(["prepare", "restart"]);
@@ -284,13 +312,22 @@ describe("restartDaemon", () => {
     const ran: Array<string> = [];
 
     const result = await scenario({ up: false }, (host, connection) =>
-      restartDaemon({
-        name: "This Mac",
-        local: true,
-        connection,
-        runner: shellRunnerFor(host, () => ok, ran),
-        prepareTimeout: 100,
-        retryEvery: 20,
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          restartDaemon({
+            name: "This Mac",
+            local: true,
+            connection,
+            runner: shellRunnerFor(host, () => ok, ran),
+            prepareTimeout: 100,
+            retryEvery: 20,
+          })
+        );
+
+        yield* Deferred.await(host.downAttemptSeen);
+        yield* TestClock.adjust("20 millis");
+
+        return yield* Fiber.join(running);
       })
     );
 
@@ -326,15 +363,24 @@ describe("restartDaemon", () => {
 
   test("a Daemon that never comes back fails with Reinstall service", async () => {
     const exit = await scenario({ comesBack: false }, (host, connection) =>
-      Effect.flip(
-        restartDaemon({
-          name: "Mac Studio",
-          local: false,
-          connection,
-          runner: shellRunnerFor(host, () => ok, []),
-          backTimeout: 300,
-        })
-      )
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          Effect.flip(
+            restartDaemon({
+              name: "Mac Studio",
+              local: false,
+              connection,
+              runner: shellRunnerFor(host, () => ok, []),
+              backTimeout: 300,
+            })
+          )
+        );
+
+        yield* Deferred.await(host.restarted);
+        yield* TestClock.adjust("300 millis");
+
+        return yield* Fiber.join(running);
+      })
     );
 
     expect(exit).toBeInstanceOf(RestartFailed);

@@ -150,13 +150,18 @@ export function configurationWatches(
 
     group.version = version;
 
-    if (!relevant || group.closed) return;
-    options.invalidateDiscovery();
+    if (group.closed) return;
 
-    for (const entry of group.owners) {
-      if (group.closed || !group.owners.has(entry)) continue;
-      await restart(entry).catch(() => reportFailure(group));
+    if (relevant) {
+      options.invalidateDiscovery();
+
+      for (const entry of group.owners) {
+        if (group.closed || !group.owners.has(entry)) continue;
+        await restart(entry).catch(() => reportFailure(group));
+      }
     }
+
+    if (!group.closed) options.observeConfiguration?.("refreshed", paths);
   }
 
   function watch(entry: Entry) {
@@ -218,6 +223,8 @@ export function configurationWatches(
 
         group.stops.push(stop);
         await metadata(root, group, changed);
+
+        if (!group.closed) options.observeConfiguration?.("ready", []);
       })().catch(() => {
         reportFailure(group);
         stopGroup(root, group);

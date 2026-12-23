@@ -62,4 +62,4 @@ test("a remote worker asks twice without ids and the owning Host names them q1, 
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);

@@ -2,8 +2,8 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { DEFAULT_HUB_TIMING, HubSupervisor, hubTimingFromEnv } from "./supervisor.ts";
 import { until } from "./hub.testing.ts";
 
-// The fake hub's waits (`until`) allow 10 s on a loaded run.
-setDefaultTimeout(20_000);
+// `until` has no limit of its own, so this one is for a loaded run.
+setDefaultTimeout(60_000);
 
 describe("hubTimingFromEnv", () => {
   test("POLARIS_SIMULATOR_IDLE_MS shortens the idle stop and nothing else", () => {
@@ -76,10 +76,10 @@ describe("HubSupervisor's idle stop with a call in flight", () => {
     const call = supervisor.using(() => new Promise<void>((resolve) => (release = resolve)));
 
     // Many idle times pass while the call runs: the hub must not stop under it.
-    const stoppedEarly = await until(() => events.includes("stop"), 300).then(
-      () => true,
-      () => false
-    );
+    // Timers fire in the order they fall due, so an idle stop armed at the start comes first.
+    for (let idles = 0; idles < 10; idles++) await Bun.sleep(20);
+
+    const stoppedEarly = events.includes("stop");
 
     events.push("call returned");
     release();

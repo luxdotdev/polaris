@@ -78,9 +78,11 @@ const onEngine = (
     })
   );
 
+const WAIT_MS = 15_000;
+
 const start = Effect.fnUntraced(function* (harness: AcpHarness, permissionMode: PermissionMode) {
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-  const model = yield* waitFor((current) => current.workspaces.size > 0);
+  const model = yield* waitFor((current) => current.workspaces.size > 0, WAIT_MS);
 
   const command = Command.cases.StartSession.make({
     sessionId,
@@ -99,99 +101,105 @@ const start = Effect.fnUntraced(function* (harness: AcpHarness, permissionMode: 
   return command;
 });
 
-test("an admitted tightening survives Client disconnect and its Engine trace replays as Stop", async () =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { fake, driver } = yield* onAgent(FX, {
-          prompts: [{ steps: [{ waitForCancel: true }] }],
-        });
+test(
+  "an admitted tightening survives Client disconnect and its Engine trace replays as Stop",
+  async () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { fake, driver } = yield* onAgent(FX, {
+            prompts: [{ steps: [{ waitForCancel: true }] }],
+          });
 
-        const command = setMode("supervised");
-        const id = cid();
-        const admitted = yield* Deferred.make<void>();
-        const finish = yield* Deferred.make<void>();
+          const command = setMode("supervised");
+          const id = cid();
+          const admitted = yield* Deferred.make<void>();
+          const finish = yield* Deferred.make<void>();
 
-        yield* Effect.gen(function* () {
-          const started = yield* start(FX, "full-access");
+          yield* Effect.gen(function* () {
+            const started = yield* start(FX, "full-access");
 
-          yield* waitUntil(() => fake.methods().includes("session/prompt"));
-          const caller = yield* Effect.forkChild(dispatch(command, id));
+            yield* waitUntil(() => fake.methods().includes("session/prompt"), WAIT_MS);
+            const caller = yield* Effect.forkChild(dispatch(command, id));
 
-          yield* Deferred.await(admitted);
-          yield* Fiber.interrupt(caller);
-          yield* Deferred.succeed(finish, undefined);
+            yield* Deferred.await(admitted);
+            yield* Fiber.interrupt(caller);
+            yield* Deferred.succeed(finish, undefined);
 
-          yield* waitFor(
-            (model) => model.sessions.get(sessionId)?.session.permissionMode === "supervised"
+            yield* waitFor(
+              (model) => model.sessions.get(sessionId)?.session.permissionMode === "supervised",
+              WAIT_MS
+            );
+            const retry = yield* dispatch(command, id);
+
+            const stopped = yield* waitFor(
+              (model) => model.sessions.get(sessionId)?.turns[0]?.status === "interrupted",
+              WAIT_MS
+            );
+
+            expect(fake.methods()).toContain("session/cancel");
+
+            const store = yield* EventStore;
+
+            const log = (yield* store.readEvents({
+              sessionId,
+              after: 0,
+              upTo: stopped.sequence,
+            })).map(abstractEvent);
+
+            const block = log.filter((event) => event.commandId === id);
+            expect(block.map((event) => event.tag)).toEqual([
+              "SessionPermissionModeChanged",
+              "InterruptRequested",
+            ]);
+            expect(block[1]?.turnId).toBe(stopped.sessions.get(sessionId)?.turns[0]?.id);
+            expect(Number(retry.sequence)).toBe(block[1]?.seq ?? -1);
+
+            const trace = {
+              log,
+              commands: {
+                [startId]: { device, command: started },
+                [id]: { device, command },
+              },
+              restarts: [],
+            };
+
+            const stop = toUnits(trace).units.find(
+              (unit) => unit.label === `${id} SetPermissionMode`
+            );
+
+            expect(stop?.actions).toContain(`clientSends("mac", "${id}", Interrupt("s1"))`);
+
+            const traceDir = process.env.POLARIS_TRACE_DIR;
+
+            if (traceDir !== undefined) {
+              mkdirSync(traceDir, { recursive: true });
+              writeFileSync(join(traceDir, "engine-fx-tightening.json"), JSON.stringify(trace));
+            }
+          }).pipe(
+            Effect.ensuring(Deferred.succeed(finish, undefined)),
+            onEngine(driver, {
+              wrapStore: (store) => ({
+                ...store,
+                commit: (options) =>
+                  options.commandId !== id
+                    ? store.commit(options)
+                    : store.commit({
+                        ...options,
+                        decide: (model) =>
+                          Deferred.succeed(admitted, undefined).pipe(
+                            Effect.andThen(Deferred.await(finish)),
+                            Effect.andThen(options.decide(model))
+                          ),
+                      }),
+              }),
+            })
           );
-          const retry = yield* dispatch(command, id);
-
-          const stopped = yield* waitFor(
-            (model) => model.sessions.get(sessionId)?.turns[0]?.status === "interrupted"
-          );
-
-          expect(fake.methods()).toContain("session/cancel");
-
-          const store = yield* EventStore;
-
-          const log = (yield* store.readEvents({
-            sessionId,
-            after: 0,
-            upTo: stopped.sequence,
-          })).map(abstractEvent);
-
-          const block = log.filter((event) => event.commandId === id);
-          expect(block.map((event) => event.tag)).toEqual([
-            "SessionPermissionModeChanged",
-            "InterruptRequested",
-          ]);
-          expect(block[1]?.turnId).toBe(stopped.sessions.get(sessionId)?.turns[0]?.id);
-          expect(Number(retry.sequence)).toBe(block[1]?.seq ?? -1);
-
-          const trace = {
-            log,
-            commands: {
-              [startId]: { device, command: started },
-              [id]: { device, command },
-            },
-            restarts: [],
-          };
-
-          const stop = toUnits(trace).units.find(
-            (unit) => unit.label === `${id} SetPermissionMode`
-          );
-
-          expect(stop?.actions).toContain(`clientSends("mac", "${id}", Interrupt("s1"))`);
-
-          const traceDir = process.env.POLARIS_TRACE_DIR;
-
-          if (traceDir !== undefined) {
-            mkdirSync(traceDir, { recursive: true });
-            writeFileSync(join(traceDir, "engine-fx-tightening.json"), JSON.stringify(trace));
-          }
-        }).pipe(
-          Effect.ensuring(Deferred.succeed(finish, undefined)),
-          onEngine(driver, {
-            wrapStore: (store) => ({
-              ...store,
-              commit: (options) =>
-                options.commandId !== id
-                  ? store.commit(options)
-                  : store.commit({
-                      ...options,
-                      decide: (model) =>
-                        Deferred.succeed(admitted, undefined).pipe(
-                          Effect.andThen(Deferred.await(finish)),
-                          Effect.andThen(options.decide(model))
-                        ),
-                    }),
-            }),
-          })
-        );
-      })
-    )
-  ));
+        })
+      )
+    ),
+  60_000
+);
 
 test.each([FX, COPILOT])(
   "$kind answers from the committed mode while the SetPermissionMode reactor is waiting",
@@ -229,13 +237,14 @@ test.each([FX, COPILOT])(
 
           yield* Effect.gen(function* () {
             yield* start(harness, "supervised");
-            yield* waitUntil(() => fake.methods().includes("session/prompt"));
+            yield* waitUntil(() => fake.methods().includes("session/prompt"), WAIT_MS);
             yield* dispatch(setMode("auto"));
             yield* Deferred.await(appliedAuto);
             const caller = yield* Effect.forkChild(dispatch(setMode("supervised"), tightened));
 
             yield* waitFor(
-              (model) => model.sessions.get(sessionId)?.session.permissionMode === "supervised"
+              (model) => model.sessions.get(sessionId)?.session.permissionMode === "supervised",
+              WAIT_MS
             );
             writeFileSync(gate, "");
 
@@ -243,7 +252,7 @@ test.each([FX, COPILOT])(
               const record = model.sessions.get(sessionId);
 
               return (record?.pending.size ?? 0) > 0 || record?.turns[0]?.endedAt != null;
-            })).sessions.get(sessionId);
+            }, WAIT_MS)).sessions.get(sessionId);
 
             expect(answered?.pending.size).toBe(1);
             expect(answered?.turns[0]?.interruptRequestedAt ?? null).toBeNull();
@@ -252,7 +261,7 @@ test.each([FX, COPILOT])(
             yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
             yield* waitFor(
               (model) => model.sessions.get(sessionId)?.turns[0]?.endedAt != null,
-              2000,
+              WAIT_MS,
               "the test permission request is cancelled"
             );
             expect(fake.methods()).toContain("session/cancel");
@@ -274,7 +283,8 @@ test.each([FX, COPILOT])(
           );
         })
       )
-    )
+    ),
+  60_000
 );
 
 test.each(["Dormant reopen", "settings replacement"] as const)(
@@ -290,11 +300,15 @@ test.each(["Dormant reopen", "settings replacement"] as const)(
           yield* Effect.gen(function* () {
             yield* start(FX, "supervised");
             yield* waitFor(
-              (model) => model.sessions.get(sessionId)?.turns[0]?.status === "completed"
+              (model) => model.sessions.get(sessionId)?.turns[0]?.status === "completed",
+              WAIT_MS
             );
 
             if (dormant)
-              yield* waitFor((model) => model.sessions.get(sessionId)?.session.state === "dormant");
+              yield* waitFor(
+                (model) => model.sessions.get(sessionId)?.session.state === "dormant",
+                WAIT_MS
+              );
             else
               yield* dispatch(
                 Command.cases.SetModel.make({ sessionId, model: "smart", effort: null })
@@ -303,7 +317,7 @@ test.each(["Dormant reopen", "settings replacement"] as const)(
             yield* dispatch(
               Command.cases.SendTurn.make({ sessionId, prompt: "resume", attachments: [] })
             );
-            yield* waitUntil(() => fake.methods().includes("session/resume"));
+            yield* waitUntil(() => fake.methods().includes("session/resume"), WAIT_MS);
             yield* dispatch(setMode("full-access"));
             yield* dispatch(setMode("auto"));
             const current = yield* EventStore;
@@ -313,37 +327,46 @@ test.each(["Dormant reopen", "settings replacement"] as const)(
             expect(turn?.interruptRequestedAt ?? null).toBeNull();
             writeFileSync(gate, "");
             yield* waitFor(
-              (model) => model.sessions.get(sessionId)?.turns[1]?.status === "completed"
+              (model) => model.sessions.get(sessionId)?.turns[1]?.status === "completed",
+              WAIT_MS
             );
             expect(fake.methods().filter((method) => method === "session/prompt")).toHaveLength(2);
           }).pipe(onEngine(driver, dormant ? { idleTimeout: "30 millis" } : {}));
         })
       )
-    )
+    ),
+  60_000
 );
 
-test("tightening fx during its first session/new ends the Turn Interrupted before the prompt", async () =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { fake, driver } = yield* onAgent(FX, {
-          newSessionGate: join(tempDir(), "new-session"),
-        });
+test(
+  "tightening fx during its first session/new ends the Turn Interrupted before the prompt",
+  async () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { fake, driver } = yield* onAgent(FX, {
+            newSessionGate: join(tempDir(), "new-session"),
+          });
 
-        yield* Effect.gen(function* () {
-          yield* start(FX, "full-access");
-          yield* waitUntil(() => fake.methods().includes("session/new"));
-          yield* dispatch(setMode("supervised"));
+          yield* Effect.gen(function* () {
+            yield* start(FX, "full-access");
+            yield* waitUntil(() => fake.methods().includes("session/new"), WAIT_MS);
+            yield* dispatch(setMode("supervised"));
 
-          const model = yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.endedAt != null);
+            const model = yield* waitFor(
+              (m) => m.sessions.get(sessionId)?.turns[0]?.endedAt != null,
+              WAIT_MS
+            );
 
-          const record = model.sessions.get(sessionId);
+            const record = model.sessions.get(sessionId);
 
-          expect(record?.turns[0]?.status).toBe("interrupted");
-          expect(record?.turns[0]?.interruptRequestedAt).toBeString();
-          expect(record?.session.state).toBe("dormant");
-          expect(fake.methods()).not.toContain("session/prompt");
-        }).pipe(onEngine(driver, { harnessStartTimeout: "1 second" }));
-      })
-    )
-  ));
+            expect(record?.turns[0]?.status).toBe("interrupted");
+            expect(record?.turns[0]?.interruptRequestedAt).toBeString();
+            expect(record?.session.state).toBe("dormant");
+            expect(fake.methods()).not.toContain("session/prompt");
+          }).pipe(onEngine(driver));
+        })
+      )
+    ),
+  60_000
+);

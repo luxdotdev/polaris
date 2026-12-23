@@ -20,6 +20,8 @@ interface TestWindow extends PageGlobals {
     querySelector: (selector: string) => TestElement | null;
     querySelectorAll: (selector: string) => { readonly length: number };
     elementsFromPoint: (x: number, y: number) => ReadonlyArray<PageElement>;
+    addEventListener: (type: "click", listener: (event: PageEvent) => void) => void;
+    removeEventListener: (type: "click", listener: (event: PageEvent) => void) => void;
   };
   CSS: PageGlobals["CSS"];
   readonly MouseEvent: new (type: string, init: EventInit) => PageEvent;
@@ -40,9 +42,6 @@ const page = (() => {
 
 const { document } = page;
 
-/** happy-dom has no CSS.escape; the fixtures' names only need the identifier escapes. */
-const escape = (value: string) => value.replace(/[^\w-]/g, (c) => `\\${c}`);
-
 const element = (selector: string) => {
   const found = document.querySelector(selector);
 
@@ -51,8 +50,17 @@ const element = (selector: string) => {
   return found;
 };
 
+/** happy-dom lays nothing out, so it has no `elementsFromPoint`; `pointAt` stands in for it. */
+const layout = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+
+const { title } = document;
+
 afterEach(() => {
   document.body.innerHTML = "";
+  document.title = title;
+
+  if (layout === undefined) Reflect.deleteProperty(document, "elementsFromPoint");
+  else Object.defineProperty(document, "elementsFromPoint", layout);
 });
 
 /** The selector, checked to find exactly the element it was made for. */
@@ -119,8 +127,6 @@ const start = async (html = PICK_LIMITS.html) => {
 };
 
 describe("pick mode in the page", () => {
-  page.CSS ??= { escape };
-
   const overlay = () => {
     const host = document.querySelector("polaris-pick");
 
@@ -223,16 +229,25 @@ describe("pick mode in the page", () => {
   test("the page never sees the click", async () => {
     document.body.innerHTML = `<button id="add">Add</button>`;
 
-    let pageSaw = 0;
+    const pageSaw: Array<string> = [];
+    const listener = () => void pageSaw.push("click");
 
-    element("#add").addEventListener("click", () => pageSaw++);
+    document.addEventListener("click", listener);
 
-    const pick = start();
+    try {
+      const pick = start();
 
-    pointAt(element("#add"));
-    click(overlay());
-    await pick;
-    expect(pageSaw).toBe(0);
+      pointAt(element("#add"));
+      click(overlay());
+      await pick;
+      expect(pageSaw).toEqual([]);
+
+      // The same listener hears a click once picking is over.
+      click(element("#add"));
+      expect(pageSaw).toEqual(["click"]);
+    } finally {
+      document.removeEventListener("click", listener);
+    }
   });
 
   test("Escape, a cancel from main, or a second pick each end it with null", async () => {

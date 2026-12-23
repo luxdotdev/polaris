@@ -33,16 +33,7 @@ const watchOf = (seen: "nothing" | "value" | "refused" | "value, refused"): Cons
     : valued;
 };
 
-test("constellation B never shows constellation A's chart, claims or lead (17-8 traced bug)", () => {
-  const shown = constellationShownOf(
-    watchOf("value"),
-    { hostId: "mac", constellationId: "B", epoch: 1 },
-    "connected"
-  );
-
-  expect(ConstellationShown.$is("Loading")(shown)).toBe(true);
-});
-
+// With A followed and B open, none of A shows (17-8).
 test("each state is shown exactly when its inputs say so", () => {
   forEveryCombination(
     {

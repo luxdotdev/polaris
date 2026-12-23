@@ -9,7 +9,7 @@ import {
   TurnId,
   TurnTrigger,
 } from "@polaris/protocol";
-import { Effect, Latch } from "effect";
+import { Deferred, Effect, Latch } from "effect";
 import { HarnessError, HarnessEvent, type TurnInput } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
@@ -22,7 +22,6 @@ import {
   makeFakes,
   tempDir,
   waitFor,
-  waitUntil,
 } from "./testing.ts";
 
 const sessionId = SessionId.make("scheduled-session");
@@ -61,6 +60,7 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
     const kind = scenario === "reserved locally" ? "claude" : "codex";
     const fake = makeFakeDriver(kind);
     const release = Latch.makeUnsafe(false);
+    const submitted = Deferred.makeUnsafe<TurnId>();
 
     const driver = {
       ...fake,
@@ -72,6 +72,7 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
               ...session,
               sendTurn: (input: TurnInput) =>
                 session.sendTurn(input).pipe(
+                  Effect.tap(() => Deferred.succeed(submitted, input.turnId)),
                   Effect.andThen(release.await),
                   Effect.andThen(
                     new HarnessError({
@@ -95,9 +96,8 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
     const id = await Effect.runPromise(
       Effect.gen(function* () {
         yield* start(kind);
-        yield* waitUntil(() => fake.latest(sessionId)?.turns.length === 1);
+        const turnId = yield* Deferred.await(submitted);
         const harness = fake.latest(sessionId)!;
-        const turnId = harness.turns[0]!.turnId;
         const store = yield* EventStore;
 
         const has = (stage: "started" | "delivered") =>
@@ -134,10 +134,19 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
         }
 
         yield* release.open;
-        yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "failed");
+        yield* waitFor(
+          (m) =>
+            m.sessions
+              .get(sessionId)
+              ?.turns.some((turn) => turn.id === turnId && turn.status === "failed") === true
+        );
 
         return turnId;
-      }).pipe(Effect.ensuring(release.open), Effect.provide(engineLayer(options)))
+      }).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.ensuring(release.open),
+        Effect.provide(engineLayer(options))
+      )
     );
 
     await Effect.runPromise(
@@ -149,5 +158,6 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
         expect(yield* store.hasCommandReceipt(deliveryReceipt("delivered", id), "any")).toBe(false);
       }).pipe(Effect.provide(engineLayer(options)))
     );
-  }
+  },
+  60_000
 );

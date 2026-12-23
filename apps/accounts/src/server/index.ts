@@ -10,6 +10,7 @@ import type { Database } from "../db/index.ts";
 import { remoteAgentPages } from "../remoteAgents/pages.ts";
 import { webAppRoutes } from "../webApp/index.ts";
 import { pages } from "./pages.ts";
+import { PollClock, type PollTiming } from "./pollClock.ts";
 import { Accounts, ShareChanges } from "./services.ts";
 
 const METADATA_PATH = "/.well-known/oauth-authorization-server";
@@ -17,8 +18,17 @@ const METADATA_PATH = "/.well-known/oauth-authorization-server";
 /** RFC 8414 metadata: Better Auth serves the root path; the path-inserted one answers the same. */
 const AUTHORIZATION_SERVER_METADATA = new Set([METADATA_PATH, `${METADATA_PATH}${AUTH_BASE_PATH}`]);
 
+export interface ServerOptions extends AuthOptions {
+  /** The long-polls' clock; the real one by default. */
+  readonly pollTiming?: PollTiming;
+}
+
 /** One Account Server: Better Auth under `/api/auth`, the browser pages, and the `/v1` API. */
-export const accountServer = (config: AccountsConfig, db: Database, options: AuthOptions = {}) => {
+export const accountServer = (
+  config: AccountsConfig,
+  db: Database,
+  { pollTiming = PollClock.defaultValue(), ...options }: ServerOptions = {}
+) => {
   const events = new EventTarget();
 
   const auth = authFor(config, db, {
@@ -29,7 +39,8 @@ export const accountServer = (config: AccountsConfig, db: Database, options: Aut
   });
 
   const services = Context.make(Accounts, { config, db, auth }).pipe(
-    Context.add(ShareChanges, ShareChanges.make())
+    Context.add(ShareChanges, ShareChanges.make()),
+    Context.add(PollClock, pollTiming)
   );
 
   const routes = HttpApiBuilder.layer(AccountsApi).pipe(
@@ -39,7 +50,7 @@ export const accountServer = (config: AccountsConfig, db: Database, options: Aut
 
   const api = HttpRouter.toWebHandler(routes);
   const page = pages(config, auth, db);
-  const web = webAppRoutes(config, auth, db, events);
+  const web = webAppRoutes(config, auth, db, events, pollTiming);
   const remoteOn = config.mcpResources.length > 0;
   const remotePage = remoteAgentPages(config, auth, db);
 

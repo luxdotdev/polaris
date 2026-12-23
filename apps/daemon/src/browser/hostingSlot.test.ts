@@ -33,10 +33,11 @@ test("a call made before the transport binds its hosting waits, then sees the co
         const asked = yield* Effect.forkScoped(
           early
             .current(SessionId.make("s1"))
-            .pipe(Effect.tap(() => Effect.sync(() => (answeredEarly = true))))
+            .pipe(Effect.tap(() => Effect.sync(() => (answeredEarly = true)))),
+          // Runs until it waits, so an answer that needs no hosting is already here.
+          { startImmediately: true }
         );
 
-        yield* Effect.sleep("20 millis");
         const settledBeforeBind = answeredEarly;
         const awaitingBeforeBind = early.awaitingClaims(3);
 

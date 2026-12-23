@@ -3,6 +3,8 @@ import {
   AnswerAction,
   Claim,
   ConstellationQuestion,
+  DomainEvent,
+  NotificationItem,
   ReviewAction,
   WorkerPlacement,
 } from "@polaris/protocol";
@@ -126,23 +128,51 @@ const openQuestion = ConstellationQuestion.make({
 
 test("re-claim retains identical open questions and only notifies fresh questions", () => {
   const first = Claim.make(Struct.assign(report(), { questions: [openQuestion] }));
-  let record = claimed(dispatched(), first);
+  const record = claimed(dispatched(), first);
   const original = [...record.questions.values()][0]!;
-  const input = reclaim("revised");
 
-  const command = C.WorkerClaim.make({
-    ...input.command,
-    claim: Claim.make(Struct.assign(input.command.claim, { questions: [openQuestion] })),
+  const fresh = ConstellationQuestion.make({
+    id: "release",
+    to: "user",
+    text: "When should we ship?",
+    blocking: false,
   });
 
-  const decision = decideConstellation(record, command, input.context);
-  expect(decision.rejection).toBeNull();
-  expect(decision.events.filter((e) => Predicate.isTagged(e, "NotificationQueued"))).toHaveLength(
-    1
-  );
-  record = apply(record, command, input.context);
-  expect([...record.questions.values()]).toEqual([original]);
-  expect(record.graph.attempts[0]!.claim?.questions).toEqual([openQuestion]);
+  const input = reclaim("revised");
+
+  const check = (questions: ConstellationQuestion[]) => {
+    const command = C.WorkerClaim.make({
+      ...input.command,
+      claim: Claim.make(Struct.assign(input.command.claim, { questions })),
+    });
+
+    const decision = decideConstellation(record, command, input.context);
+    expect(decision.rejection).toBeNull();
+
+    const notes = decision.events
+      .filter(DomainEvent.guards.NotificationQueued)
+      .map((event) => event.notification.item);
+
+    const after = apply(record, command, input.context);
+    expect(after.graph.attempts[0]!.claim?.questions).toEqual(questions);
+
+    return { after, notes };
+  };
+
+  const retained = check([openQuestion]);
+  expect(retained.notes.filter(NotificationItem.guards.Question)).toEqual([]);
+  expect([...retained.after.questions.values()]).toEqual([original]);
+
+  const extended = check([openQuestion, fresh]);
+  expect(extended.notes.filter(NotificationItem.guards.Question)).toEqual([
+    NotificationItem.cases.Question.make({
+      attemptId: draft().id,
+      question: fresh,
+      routedTo: null,
+    }),
+  ]);
+  expect([...extended.after.questions.values()]).toHaveLength(2);
+  expect([...extended.after.questions.values()]).toContainEqual(original);
 });
 
 test("answered, changed and duplicate question ids remain refused on re-claim", () => {

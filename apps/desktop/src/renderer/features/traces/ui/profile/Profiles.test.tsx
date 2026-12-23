@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { HostView } from "../../../../../shared/api.ts";
 import { editorRoute } from "../../../../routes/editor.ts";
+import { drained } from "../../../session/drain.testing.ts";
 import { onDraftChange, updateDraft } from "../../../session/state.ts";
 import type { ProfilesApi } from "../../data/profilesApi.ts";
 import { profileSelection, selectProfile } from "../../model/profile/store.ts";
@@ -145,6 +146,7 @@ test("⌘L in the profile panel adds the Profile to the session's draft", async 
 
   act(() => selectProfile(at, LEDGER_PROFILE));
   await screen.findByTestId("profile-add-to-session");
+  await act(drained);
   act(() => screen.getByTestId("flame-chart").focus());
   act(() => {
     commands.run("traces.addToSession");
@@ -175,7 +177,7 @@ test("a Daemon without traces.profiles is never asked, and Profiles names the up
 
   mount({ profiles: counting, shown: older });
   await screen.findByTestId("waterfall");
-  await openProfilesTab().catch(() => undefined);
+  fireEvent.click(screen.getByRole("radio", { name: /Profiles/ }));
 
   expect((await screen.findByTestId("profiles-quiet")).textContent).toContain(
     "Profiles need a newer daemon on Mac Studio. Update it in Settings → Hosts."
@@ -184,7 +186,19 @@ test("a Daemon without traces.profiles is never asked, and Profiles names the up
 });
 
 test("a restart the user clicked reads as theirs, and its recording waits for the process to stop", async () => {
-  mount();
+  const read: Array<string> = [];
+  const api = fixtureProfilesApi({ owned: [LEDGER_PID] });
+
+  mount({
+    profiles: {
+      ...api,
+      get: (at, id) => {
+        read.push(id);
+
+        return api.get(at, id);
+      },
+    },
+  });
   await screen.findByTestId("waterfall");
   await openProfilesTab();
   fireEvent.click(await screen.findByTestId("profiles-restart"));
@@ -194,7 +208,8 @@ test("a restart the user clicked reads as theirs, and its recording waits for th
   expect(newest?.getAttribute("aria-current")).toBe("true");
   expect(newest?.textContent).toContain("Restarted with profiling by you · recording");
   // The runtime writes the profile when it stops: no read is tried, so no read failure shows.
-  await waitFor(() => expect(within(panel).queryByText("Reading the profile…")).toBeNull());
+  await act(drained);
+  expect(read).toEqual([]);
   expect(panel.textContent).toContain("The flame chart shows once the process stops");
   expect(panel.textContent).not.toContain("Record it again");
 });
@@ -207,6 +222,7 @@ test("⌘L in the profile panel still adds the Profile after the trace bar re-re
   await screen.findByTestId("waterfall");
   act(() => selectProfile(at, LEDGER_PROFILE));
   await screen.findByTestId("profile-add-to-session");
+  await act(drained);
   act(() => screen.getByTestId("flame-chart").focus());
 
   // The trace bar's handler changes (here a span; live, the open trace re-reading as it grows).

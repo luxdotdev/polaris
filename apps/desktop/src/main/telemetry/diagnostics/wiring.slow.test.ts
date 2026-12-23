@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,9 @@ import { createDesktopSenderIdentity } from "../identity.ts";
 import { createClientTelemetry } from "../index.ts";
 import { startDesktopDiagnostics, type ElectronDiagnosticsApp } from "./electron.ts";
 import type { DesktopProfileCaptureFn, DesktopProfileResult } from "./profile.ts";
+
+// Minting an Installation ID solves a random 17-bit proof of work, which can take seconds.
+setDefaultTimeout(60_000);
 
 const START = Date.parse("2026-12-09T15:10:00Z");
 
@@ -154,7 +157,7 @@ const ingest = () => {
 };
 
 test.each([true, false])(
-  "a measured batch links one uploaded CPU Profile with usage consent %s",
+  "a measured batch links one uploaded CPU Profile with usage consent %p",
   async (usageMetrics) => {
     const server = ingest();
     const productTelemetry = { ...enabled, usageMetrics };

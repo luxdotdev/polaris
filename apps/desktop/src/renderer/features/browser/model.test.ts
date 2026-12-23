@@ -38,9 +38,15 @@ const CHANGE = {
 
 describe("applyTabEvents", () => {
   test("folds main's events into the tab list and the active tab", () => {
-    const state = applyTabEvents(NO_TABS, [
+    const opened = applyTabEvents(NO_TABS, [
       BrowserTabEvent.cases.Snapshot.make({ tabs: [tab(1)], activeTabId: id(1) }),
       BrowserTabEvent.cases.Opened.make({ tab: tab(2), byAgent: true }),
+    ]);
+
+    expect(opened.tabs.map((t) => t.tabId)).toEqual([id(1), id(2)]);
+    expect(opened.active).toBe(id(2));
+
+    const state = applyTabEvents(opened, [
       BrowserTabEvent.cases.Changed.make({ tabId: id(1), ...CHANGE }),
       BrowserTabEvent.cases.Activated.make({ tabId: id(1) }),
       BrowserTabEvent.cases.Closed.make({ tabId: id(2) }),
@@ -94,6 +100,7 @@ describe("labels", () => {
   test("the URL bar drops the scheme and a lone slash", () => {
     expect(displayUrl("http://localhost:5173/")).toBe("localhost:5173");
     expect(displayUrl("http://localhost:5173/sign-in")).toBe("localhost:5173/sign-in");
+    expect(displayUrl("http://localhost:5173/docs/")).toBe("localhost:5173/docs/");
     expect(displayUrl("about:blank")).toBe("");
   });
 });

@@ -24,6 +24,7 @@ import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts
 import { unblocksAttempt } from "../blocked.ts";
 import { heldWait } from "../waiting.ts";
 import { sessionRestartNote } from "../restartNote.ts";
+import { ConstellationTimestamp } from "./time.ts";
 
 /**
  * `steer` delivers only into a live Turn, `send` only as a new Turn, `any` either way. `busy`: the
@@ -196,15 +197,14 @@ const markSteered = Effect.fnUntraced(function* (
   turnId?: TurnId
 ) {
   const store = yield* EventStore;
+  const now = yield* ConstellationTimestamp;
 
   yield* store.commit({
     commandId: null,
     decide: (model) => {
       const graph = model.constellations.get(id);
 
-      return graph === undefined
-        ? Effect.succeed([])
-        : delivered(graph, input, [], new Date().toISOString(), turnId);
+      return graph === undefined ? Effect.succeed([]) : delivered(graph, input, [], now(), turnId);
     },
   });
 });
@@ -218,6 +218,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   const effects = yield* ConstellationSessionEffects;
   const owner = yield* ConstellationOwner;
   const now = yield* Clock.currentTimeMillis;
+  const timestamp = yield* ConstellationTimestamp;
   const note = yield* sessionRestartNote(store, sessionId);
 
   const result = yield* store.commit({
@@ -259,7 +260,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
         );
 
         if (stopped) return Effect.succeed([]);
-        const d = new GraphDecision(graph, journalContext(graph, new Date().toISOString()));
+        const d = new GraphDecision(graph, journalContext(graph, timestamp()));
         d.notify(
           NotificationItem.cases.Stopped.make({ taskId: attempt.taskId, attemptId: attempt.id })
         );
@@ -269,7 +270,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
 
       const ask = `Your Attempt isn't claimed: claim it, ask for a decision or answer, call block with the Tasks and reason you are waiting on, or call waiting_on if background work you started will wake you. Continue ${attempt.taskId} if work remains.`;
       const prompt = note === null ? ask : `${note}\n\n${ask}`;
-      const turn = newTurn(record.session, prompt, new Date().toISOString());
+      const turn = newTurn(record.session, prompt, timestamp());
 
       if (!takesDelivery(record, turn)) return Effect.succeed([]);
 
@@ -297,7 +298,12 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   }
 });
 
-export const deliverLocalInput = (id: ConstellationId, input: PendingInput, waitForTurn = true) =>
+export const deliverLocalInput = (
+  id: ConstellationId,
+  input: PendingInput,
+  waitForTurn = true,
+  onHeld?: (turnId: TurnId) => Effect.Effect<void>
+) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     const effects = yield* ConstellationSessionEffects;
@@ -324,7 +330,7 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput, wait
       if (steered === "busy") mode = "send";
     }
 
-    yield* sendAtBoundary(id, input, mode, waitForTurn);
+    yield* sendAtBoundary(id, input, mode, waitForTurn, onHeld);
   });
 
 /** A refused steer waits outside admission and the Session input gate (ENG-1156). */
@@ -332,13 +338,14 @@ const sendAtBoundary = Effect.fnUntraced(function* (
   id: ConstellationId,
   input: PendingInput,
   mode: DeliveryMode,
-  waitForTurn: boolean
+  waitForTurn: boolean,
+  onHeld?: (turnId: TurnId) => Effect.Effect<void>
 ) {
   const store = yield* EventStore;
   let next = mode;
 
   while (true) {
-    if (next === "send" && waitForTurn) yield* waitForBoundary(input.sessionId);
+    if (next === "send" && waitForTurn) yield* waitForBoundary(input.sessionId, onHeld);
 
     const result = yield* withWorkerAdmission(
       store,

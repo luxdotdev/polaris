@@ -2,6 +2,7 @@
  * What the rolling ci-red issues need after a run: pure, so it is tested without Linear or GitHub.
  * One open issue per failing check, titled `CI red: <workflow> / <job>`.
  */
+import { distinctReplays, type Replay, replayIn, replaySection } from "./replays.ts";
 
 /** One job of the run, as GitHub reports it once it completed. */
 export interface Check {
@@ -10,6 +11,8 @@ export interface Check {
   readonly conclusion: string;
   readonly url: string;
   readonly failingTests: ReadonlyArray<string>;
+  /** What its log says replays the failures: seeds, paths and tokens. */
+  readonly replays: ReadonlyArray<Replay>;
 }
 
 /** An open Linear issue whose title starts with `CI red: `. */
@@ -77,6 +80,7 @@ const redComment = (run: Run, check: Check): string =>
     `Job: ${check.url}`,
     "",
     testsSection(check),
+    ...replaySection(check.replays),
   ].join("\n");
 
 const createBody = (run: Run, check: Check): string =>
@@ -87,6 +91,7 @@ const createBody = (run: Run, check: Check): string =>
     `Job: ${check.url}`,
     "",
     testsSection(check),
+    ...replaySection(check.replays),
     "",
     "Filed by `tooling/ci/ciRed.ts`. Each red run comments here, and the first green run says it recovered; close the issue once the cause is fixed.",
   ].join("\n");
@@ -139,22 +144,6 @@ export const decideRerun = (checks: ReadonlyArray<Check>, attempt: number): Reru
   return attempt < MAX_ATTEMPTS ? { kind: "rerun", jobs } : { kind: "exhausted", jobs };
 };
 
-export type MacosResult = "passed" | "red" | "no-result";
-
-const MACOS_JOB = /\(macos-\d+\)$/;
-
-/** What the macOS jobs add up to: a job with no result never counts as a pass, nor as a failure. */
-export const macosResultOf = (checks: ReadonlyArray<Check>): MacosResult => {
-  const macos = checks.filter((check) => MACOS_JOB.test(check.name));
-
-  if (macos.some((check) => check.conclusion !== NO_RUNNER && !PASSED.has(check.conclusion)))
-    return "red";
-
-  const ran = macos.some((check) => check.conclusion === "success");
-
-  return ran && macos.every((check) => check.conclusion !== NO_RUNNER) ? "passed" : "no-result";
-};
-
 /**
  * The comments and issues this run calls for; a recovery is said once, never repeated. Jobs no
  * runner acquired have no result and file nothing: no test failed (ENG-789).
@@ -179,15 +168,24 @@ const PREFIX = /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?(?:\S+:\S+: )?/;
 /** Anchored, so output quoting a failure (a printed issue body, a test's own logs) doesn't count. */
 const FAIL = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/;
 
-const STALL = /^bun test stalled: .*/;
+/** `tear test`'s verdict on one model; its closing count reads `FAIL test: …`. */
+const FAIL_MODEL = /^FAIL test (\S+ \(\S+\)) /;
 
-/** The failing tests a job log names: bun's `(fail)` lines and the watchdog's stall reports. */
+const STALL = /^(?:bun|tear) test stalled: .*/;
+
+/** A job log's lines without their timestamps and turbo's prefixes. */
+const linesOf = (log: string) => log.split(/\r?\n/).map((raw) => raw.replace(PREFIX, ""));
+
+/** What a job log says replays its failures. */
+export const replaysIn = (log: string): ReadonlyArray<Replay> =>
+  distinctReplays(linesOf(log).flatMap((line) => replayIn(line) ?? []));
+
+/** The failing tests a job log names: bun's and Tear's, and the watchdog's stall reports. */
 export const failingTestsIn = (log: string): ReadonlyArray<string> => {
   const found = new Set<string>();
 
-  for (const raw of log.split(/\r?\n/)) {
-    const line = raw.replace(PREFIX, "");
-    const failed = FAIL.exec(line)?.[1] ?? STALL.exec(line)?.[0];
+  for (const line of linesOf(log)) {
+    const failed = FAIL.exec(line)?.[1] ?? FAIL_MODEL.exec(line)?.[1] ?? STALL.exec(line)?.[0];
 
     if (failed) found.add(failed.trim());
   }

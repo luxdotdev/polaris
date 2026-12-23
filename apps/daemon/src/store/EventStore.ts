@@ -57,7 +57,7 @@ import {
   type MemoryPrivacyStore,
 } from "./memoryPrivacy.ts";
 import { commitFences, unprotectedTransfer } from "./commitFences.ts";
-import { CommitResult, type CommitOptions, type Rejection } from "./commitOptions.ts";
+import { CommitResult, type CommitOptions, DrainFixture, type Rejection } from "./commitOptions.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
@@ -531,6 +531,7 @@ const groupCommit = ({
     /** A drain is scheduled or running; later commits queue for it. */
     let writing = false;
     const context = yield* Effect.context<never>();
+    const drainFixture = yield* DrainFixture;
 
     const findReceipt = (batch: Batch, commandId: CommandId) =>
       Effect.suspend(() => {
@@ -818,11 +819,15 @@ const groupCommit = ({
 
     /** Writes batches until nothing is queued. */
     const drain = Effect.gen(function* () {
+      if (drainFixture?.beforeTake !== undefined) yield* drainFixture.beforeTake;
+
       while (queued.length > 0) {
         const taken = queued;
         queued = [];
         yield* writeTaken(taken);
       }
+
+      if (drainFixture?.afterEmpty !== undefined) yield* drainFixture.afterEmpty;
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {

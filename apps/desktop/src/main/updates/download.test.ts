@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { downloadUpdate, type DownloadInput } from "./download.ts";
-import { bytesOf, serveAsset, type Asset } from "./updates.testing.ts";
+import { downloadUpdate, STALL_MS, type DownloadInput } from "./download.ts";
+import { bytesOf, fakeTimers, serveAsset, type Asset } from "./updates.testing.ts";
 
 const within = async <A>(run: (dir: string) => Promise<A>) => {
   const dir = mkdtempSync(join(tmpdir(), "polaris-download-"));
@@ -57,6 +57,8 @@ test("the finished file holds the asset's bytes; an older Release's leftovers ar
 
 test("a server silent past the stall limit is a failed download, not a hang", () =>
   within(async (dir) => {
+    const timers = fakeTimers();
+
     const silent = () =>
       Promise.resolve(
         new Response(new ReadableStream({ start: (c) => c.enqueue(bytesOf(100)) }), {
@@ -64,9 +66,28 @@ test("a server silent past the stall limit is a failed download, not a hang", ()
         })
       );
 
-    const result = await downloadUpdate(input(dir, asset(), { fetch: silent, stallMs: 30 }));
+    let firstBytes = () => {};
+
+    const quiet = new Promise<void>((resolve) => {
+      firstBytes = resolve;
+    });
+
+    const download = downloadUpdate(
+      input(dir, asset(), {
+        fetch: silent,
+        schedule: timers.schedule,
+        onProgress: (received) => {
+          if (received === 100) firstBytes();
+        },
+      })
+    );
+
+    await quiet;
+    timers.fire(STALL_MS);
+    const result = await download;
 
     expect(result).toEqual({ ok: false, receivedBytes: 100, totalBytes: 8000 });
+    expect(timers.count(STALL_MS)).toBe(0);
   }));
 
 test("a size other than the one the feed promised is refused before a byte is kept", () =>
