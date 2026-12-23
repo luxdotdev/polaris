@@ -166,9 +166,22 @@ const startWait = Effect.fnUntraced(function* (
   const timerStarted = yield* Deferred.make<void>();
   const reads = yield* Queue.unbounded<ReadonlyArray<string>>();
   const seen: Array<ReadonlyArray<string>> = [];
+  const admitted: string[] = [];
 
-  const observed = {
+  const observed: EventStore["Service"] = {
     ...store,
+    subscribe: (options) =>
+      store.subscribe({
+        ...options,
+        filter: (item) => {
+          const matches = options?.filter?.(item) ?? true;
+
+          if (matches)
+            admitted.push(Predicate.isTagged(item, "Event") ? item.envelope.event._tag : item._tag);
+
+          return matches;
+        },
+      }),
     model: store.model.pipe(
       Effect.tap((model) => {
         const ids = model.sessions.get(WORKER)?.session.backgroundTasks.map(({ id }) => id) ?? [];
@@ -199,7 +212,7 @@ const startWait = Effect.fnUntraced(function* (
 
   yield* Deferred.await(timerStarted);
 
-  return { waiting, clock, reads, seen };
+  return { waiting, clock, reads, seen, admitted };
 });
 
 const withTasks = (ids: ReadonlyArray<string>) =>
@@ -239,7 +252,7 @@ test("waiting for a command skips Deltas and unrelated Session events", () =>
       Effect.gen(function* () {
         const store = yield* withTasks(["c1"]);
         const turnId = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!.id;
-        const { waiting, seen } = yield* startWait(store, "c1", 1_000);
+        const { waiting, seen, admitted } = yield* startWait(store, "c1", 1_000);
 
         for (let n = 0; n < 64; n++)
           yield* store.publishEphemeral(
@@ -259,6 +272,7 @@ test("waiting for a command skips Deltas and unrelated Session events", () =>
         expect(
           WaitOutcome.$is("Finished")(result) ? result.finished.map((entry) => entry.task.id) : []
         ).toEqual(["c1"]);
+        expect(admitted).toEqual(["SessionBackgroundTasksChanged"]);
         // Initial snapshot, the task-change wakeup, then final state and output lookup.
         expect(seen).toEqual([["c1"], [], [], []]);
       })
