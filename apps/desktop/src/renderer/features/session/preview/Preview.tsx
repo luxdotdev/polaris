@@ -85,7 +85,7 @@ import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
 import { visualizations, visualizations30 } from "./visualizationScene.ts";
 import { background, waitingSidebar } from "./background.ts";
-import { MODELS, PATCH } from "./fixtureData.ts";
+import { MODELS } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import {
@@ -97,7 +97,8 @@ import {
 } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import { isUsage, LIMITS, LOW_USAGE_SCENES, lowUsageLimits, usageLimits } from "./usageScene.ts";
-import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
+import { SHARED_CHECKOUT, SHARED_CHECKOUT_SCENES, sceneDiff } from "./sharedCheckoutScene.ts";
+import { SITE_SCENES, type SiteScene, siteState } from "./siteScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
   type WorstConversationScene,
@@ -244,9 +245,8 @@ const SCENES = {
   "todos-long": todosLong,
   "turn-work": turnWork,
   "turn-work-live": turnWorkLive,
-  "low-usage": () => lowUsage("low-usage"),
-  "low-usage-context": () => lowUsage("low-usage-context"),
-  "low-usage-status": () => lowUsage("low-usage-status"),
+  ...SHARED_CHECKOUT,
+  ...Object.fromEntries(LOW_USAGE_SCENES.map((name) => [name, () => lowUsage(name)])),
 } as const;
 
 const SCENE_NAMES = [
@@ -290,6 +290,7 @@ const SCENE_NAMES = [
   "todos-long",
   "turn-work",
   "turn-work-live",
+  ...SHARED_CHECKOUT_SCENES,
   ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
@@ -433,9 +434,6 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
   return limits.map((limit) => UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
 };
 
-/** The scene's Turn patch: a site scene's own, else the planning session's. */
-const diffOf = (scene: Scene) => new TextEncoder().encode(sitePatch(scene) ?? PATCH);
-
 const answerScene = (
   scene: Scene,
   method: RequestMethod,
@@ -471,7 +469,7 @@ const answerScene = (
     };
   }
 
-  if (method === "git.diff") return { ok: true, value: { bytes: diffOf(scene), files: 3 } };
+  if (method === "git.diff") return { ok: true, value: sceneDiff(scene) };
 
   if (method === "dispatch")
     // SAFETY: `method` is "dispatch", so `input` is that request's input.
@@ -626,10 +624,10 @@ const sceneOf = (hash: string): Scene => {
 
 /** Output open on the Data tab (the Turn with the pending write) or the Traces tab. */
 const showSceneOutput = (scene: Scene, sessionId: SessionId) => {
-  if (scene !== "data-output" && scene !== "traces-output" && scene !== "shared") return;
+  if (!/^(data-output|traces-output|shared|shared-checkout.*)$/.test(scene)) return;
   showOutput({ hostKey: HOST, workspaceId }, sessionId);
 
-  if (scene === "shared") return sharedDraft(HOST);
+  if (scene.startsWith("shared")) return scene === "shared" ? sharedDraft(HOST) : undefined;
 
   pickTab(HOST, sessionId, scene === "data-output" ? "data" : "traces");
 };

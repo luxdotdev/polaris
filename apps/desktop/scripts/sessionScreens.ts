@@ -50,6 +50,7 @@ const scrollFrames = `new Promise((resolve) => {
 })`;
 
 const SHOT_SCENES = new Map([
+  ["shared-checkout-open", "shared-checkout"],
   ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
   ["daybreak-on", "daybreak"],
@@ -258,6 +259,13 @@ const recallSteer = async (page: Page) => {
 
   await input.getByText("And drop the hover shadow").waitFor();
   await page.waitForFunction(`!document.body.textContent.includes("Taking the steer back")`);
+};
+
+/** The quiet line over the diff, opened: the files that changed but aren't the session's. */
+const openOtherChanges = async (page: Page) => {
+  if ((await page.getByTestId("other-file").count()) === 0)
+    await page.getByTestId("other-changes").getByRole("button").first().click();
+  await page.getByTestId("other-file").first().waitFor();
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -521,6 +529,7 @@ const scheduleDaybreak = async (page: Page) => {
 };
 
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["shared-checkout-open", openOtherChanges],
   ["fork-daybreak", forkDaybreak],
   ["schedule-daybreak-picker", scheduleDaybreak],
   ["todos-long-keys", keyTodos],

@@ -6,10 +6,7 @@ import { OpenInEditorButton } from "../../editor-links/index.ts";
 import { changedByText, countOf, type During, otherChangesTitle } from "../model/otherChanges.ts";
 
 const Row = ({ change }: { readonly change: OtherChange }) => (
-  <li
-    className="group/other h-tree-row flex items-center gap-2 pr-1.5 pl-5"
-    data-testid="other-file"
-  >
+  <li className="group/other h-tree-row flex items-center gap-2 pl-5" data-testid="other-file">
     <GitStatusLetter status={change.status} className="text-[11px]" />
     <span
       className="text-code-inline text-text-default min-w-0 truncate font-mono"
@@ -18,18 +15,18 @@ const Row = ({ change }: { readonly change: OtherChange }) => (
       {change.path}
     </span>
     <span className="flex-1" />
-    <span
-      className="text-caption text-text-subtle max-w-1/2 shrink-0 truncate"
-      title={changedByText(change)}
-    >
-      {changedByText(change)}
-    </span>
     {change.status === "deleted" ? null : (
       <OpenInEditorButton
         path={change.path}
         className="opacity-0 group-hover/other:opacity-100 focus-visible:opacity-100"
       />
     )}
+    <span
+      className="text-caption text-text-subtle max-w-1/2 shrink-0 truncate"
+      title={changedByText(change)}
+    >
+      {changedByText(change)}
+    </span>
   </li>
 );
 
