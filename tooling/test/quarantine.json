@@ -1,12 +1,4 @@
 {
   "$comment": "Flaky tests the required lane skips; the nightly runs them with --quarantined. Each entry needs an issue and expires 30 days after it was added. See tooling/test/quarantine.md.",
-  "entries": [
-    {
-      "file": "apps/daemon/src/data/daemonSources.slow.test.ts",
-      "test": "execute, grid edits and write statements are refused in the Daemon; the file is unchanged",
-      "os": ["macos"],
-      "issue": "ENG-880",
-      "added": "2026-12-01"
-    }
-  ]
+  "entries": []
 }

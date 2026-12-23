@@ -1,84 +1,76 @@
 /**
- * Settings → Constellations' defaults on each Host (spec §4, precedence 3): the user's choice per
- * role, kept on this Mac, written into every connected Host's `constellation.defaults` (C1-E)
- * without touching what else the Host keeps there. Pure, so it is tested.
+ * Settings → Constellations' defaults as one Host keeps them (`constellation.*` Host Settings):
+ * what each picker shows for a stored selection, and what a pick stores. Pure, so it is tested.
  */
 import type { ConstellationSettings, HarnessSelection } from "@polaris/protocol";
-import type { ConstellationDefaults, RoleDefault } from "../../../../shared/contract.ts";
+import type { RequestInput } from "../../../../shared/contract.ts";
 import type { Plain } from "../../../store/plain.ts";
+import { type Choice, effortLabel, prettyModel } from "./reviewer.ts";
 
 export type Selection = Plain<HarnessSelection>;
 
+type Draft = { -readonly [K in keyof Selection]: Selection[K] };
+
 export type HostDefaults = Plain<ConstellationSettings>;
 
-/** A role's default as the Host stores it: only what the user chose. */
-export const selectionOf = (role: RoleDefault): Selection => {
-  const withModel: Selection =
-    role.model === null ? { harness: role.harness } : { harness: role.harness, model: role.model };
+/** One setting the user changed. */
+export type DefaultChange = Plain<RequestInput<"constellation.defaults.change">["change"]>;
 
-  return role.effort === null ? withModel : { ...withModel, effort: role.effort };
+/** The settings that hold a Harness, Model and effort. */
+export type SelectionKey = "backend" | "ui" | "defaults" | "inspector";
+
+/** What the chips show: null (Automatic) while the Host's selection names no Harness. */
+export const choiceOf = (selection: Selection | null | undefined): Choice | null =>
+  selection?.harness === undefined
+    ? null
+    : {
+        harness: selection.harness,
+        model: selection.model ?? null,
+        effort: selection.effort ?? null,
+      };
+
+/**
+ * The selection a pick stores. Fast mode and Daybreak, which the chips don't offer, stay while
+ * the Harness and Model do; they belong to that Model.
+ */
+export const selectionOf = (
+  choice: Choice | null,
+  held: Selection | null | undefined
+): Selection | null => {
+  if (choice === null) return null;
+  const before = choiceOf(held);
+
+  const next: Draft = { harness: choice.harness };
+
+  if (choice.model !== null) next.model = choice.model;
+
+  if (choice.effort !== null) next.effort = choice.effort;
+
+  if (held == null || before?.harness !== choice.harness || before.model !== choice.model)
+    return next;
+
+  if (held.serviceTier !== undefined) next.serviceTier = held.serviceTier;
+
+  if (held.daybreak !== undefined) next.daybreak = held.daybreak;
+
+  return next;
 };
 
-const same = (a: Selection | null | undefined, b: Selection) =>
-  a != null && a.harness === b.harness && a.model === b.model && a.effort === b.effort;
+/** What the Host's selection holds that the chips can't show: "Also set: Fast mode"; or null. */
+export const alsoSet = (selection: Selection | null | undefined): string | null => {
+  if (selection == null) return null;
+  const { harness, model, effort } = selection;
 
-/** The Inspector's choice as the Host stores it; null leaves an Inspector on its Lead's. */
-const inspectorOf = (user: ConstellationDefaults): Selection | null =>
-  user.inspector == null ? null : selectionOf(user.inspector);
+  const parts = [
+    harness === undefined && model !== undefined ? prettyModel(model) : null,
+    harness === undefined && effort !== undefined ? effortLabel(effort) : null,
+    selection.serviceTier === "priority" ? "Fast mode" : null,
+    selection.daybreak === true ? "Daybreak" : null,
+  ].filter((part) => part !== null);
 
-/** The Host already holds the user's defaults for both roles, the Inspector and the Navigator. */
-export const inSync = (host: HostDefaults, user: ConstellationDefaults) => {
-  const inspector = inspectorOf(user);
-
-  return (
-    same(host.backend, selectionOf(user.backend)) &&
-    same(host.ui, selectionOf(user.ui)) &&
-    (inspector === null ? host.inspector == null : same(host.inspector, inspector)) &&
-    (host.navigator === true) === (user.navigator === true)
-  );
+  return parts.length === 0 ? null : `Also set: ${parts.join(" · ")}`;
 };
 
-/** The Host's settings with the user's roles written in; its branch prefix, transfer and timings kept. */
-export const withUserDefaults = (
-  host: HostDefaults,
-  user: ConstellationDefaults
-): HostDefaults => ({
-  ...host,
-  backend: selectionOf(user.backend),
-  ui: selectionOf(user.ui),
-  inspector: inspectorOf(user),
-  navigator: user.navigator === true,
-});
-
-/** What Settings says about one Host's copy. */
-export type HostSync = "saving" | "saved" | "older-daemon" | "failed";
-
-const names = (labels: ReadonlyArray<string>) =>
-  labels.length <= 1
-    ? (labels[0] ?? "")
-    : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1) ?? ""}`;
-
-/** Where the defaults are, one sentence per kind: "Saved on Mac Studio and devbox." */
-export const syncLines = (
-  hosts: ReadonlyArray<{ readonly label: string; readonly sync: HostSync }>
-): ReadonlyArray<string> => {
-  const of = (sync: HostSync) => hosts.flatMap((h) => (h.sync === sync ? [h.label] : []));
-
-  const [saved, saving, older, failed] = [
-    of("saved"),
-    of("saving"),
-    of("older-daemon"),
-    of("failed"),
-  ];
-
-  return [
-    saved.length === 0 ? null : `Saved on ${names(saved)}.`,
-    saving.length === 0 ? null : `Saving on ${names(saving)}…`,
-    failed.length === 0
-      ? null
-      : `Couldn't save on ${names(failed)}; Polaris tries again when it reconnects.`,
-    older.length === 0
-      ? null
-      : `${names(older)} ${older.length === 1 ? "runs a daemon" : "run daemons"} without these defaults; leads there use the built-in ones.`,
-  ].filter((line) => line !== null);
-};
+/** The Harness a kind of task starts on; null when the Lead's decides. */
+export const startsOn = (host: HostDefaults, role: "backend" | "ui"): string | null =>
+  (host[role] ?? host.defaults)?.harness ?? null;

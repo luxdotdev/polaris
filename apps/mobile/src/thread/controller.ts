@@ -502,7 +502,10 @@ export const openThread = (
   };
 
   const interrupt = async () => {
-    const error = await send("interrupt", Command.cases.Interrupt.make({ sessionId }));
+    // Names the Turn on screen: after a reconnect it may no longer be the one in flight.
+    const shown = lastTurnOf(state.fold);
+    const turnId = shown?.status === "working" ? { turnId: shown.id } : {};
+    const error = await send("interrupt", Command.cases.Interrupt.make({ sessionId, ...turnId }));
 
     if (error !== null) set({ error });
   };

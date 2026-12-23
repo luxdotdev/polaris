@@ -191,6 +191,15 @@ module constellations_test {
     .then(replay([{ host: OWNER, kind: AttemptSettled({ attempt: 0, outcome: "lost", stale: false, commanded: false, kind: "lease" }) },
       { host: OWNER, kind: NotificationQueued({ id: 10, kind: "settle" }) }]))
     .expect(not(leaseSettlesOnlySilent))
+  run archivedWorkerSettlesLostTest = working.then(workerArchived(0))
+    .expect(view.attempts[0].status == "lost" and safety)
+  run archivedWorkerKeepsItsClaimTest = working.then(claim(0, 1, 42, false, true)).then(workerArchived(0))
+    .expect(view.attempts[0].status == "review" and safety)
+  // The same settle forced over a Claim: the invariant rejects it.
+  run archivedInvariantRejectsLostClaimTest = working.then(claim(0, 1, 42, false, true))
+    .then(replay([{ host: OWNER, kind: AttemptSettled({ attempt: 0, outcome: "lost", stale: false, commanded: false, kind: "archived" }) },
+      { host: OWNER, kind: NotificationQueued({ id: 10, kind: "settle" }) }]))
+    .expect(not(archivedSettlesOnlyUnfinished))
   run leaseAfterSecondInterruptionOnlyTest = working.then(interrupt(0)).then(leaseExpire(0))
     .expect(view.attempts[0].status == "working" and safety)
     .then(recover(0)).then(interrupt(0)).expect(view.leases == Set(0))

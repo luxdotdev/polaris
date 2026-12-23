@@ -1,8 +1,13 @@
 /** Value scanning shared by every rule: where a value starts, where it stops, and its range. */
 export const marker = "[redacted]";
 
-/** A value to replace with the marker; `keep` is a value that is already only the marker. */
-export type Range = { readonly start: number; readonly end: number; readonly keep?: boolean };
+/** A value to replace with the marker, or with `replacement`; `keep` is one that is already only the marker. */
+export type Range = {
+  readonly start: number;
+  readonly end: number;
+  readonly keep?: boolean;
+  readonly replacement?: string;
+};
 
 export type Stop = "assign" | "colon" | "sql" | "word";
 
@@ -28,12 +33,13 @@ export const isQuote = (char: string | undefined): boolean =>
 export const isBreak = (char: string | undefined): boolean => char === "\r" || char === "\n";
 
 // Punctuation belongs to the value unless it introduces another field.
-const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*(?:[:=]|%3[aAdD]))`;
+const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*(?:[:=]|%3[aAdD]|\\+u003[aAdD]|&#(?:61|58|x3[aAdD]);))`;
 
-// `\n` in JSON-stringified text ends a line like a real line break.
-const escapedBreak = String.raw`\\+[nr]`;
+// `\n` in JSON-stringified text ends a line like a real line break; tried once per backslash run.
+const escapedBreak = String.raw`(?<!\\)\\+[nr]`;
 
-const fieldStop = String.raw`(?:[\s,;&]|%26)${fieldAhead}`;
+// Only the first blank of a run is tried, so a run of blanks is read once (V-255).
+const fieldStop = String.raw`(?:(?<![^\S\r\n])[^\S\r\n]|[\r\n,;&]|%26|(?<!\\)\\+u0026)${fieldAhead}`;
 
 // An unquoted `key=value` runs to the end of the line unless another field or a flag follows.
 const assignStop = new RegExp(
@@ -98,6 +104,11 @@ export const lineEnd = (text: string, at: number): number => {
 
 const escapedQuote = /\\+["'`]/y;
 
+/** `&quot;`, `&#39;` and `\u0022`: a quote written as an HTML entity or a JSON unicode escape. */
+export const encodedQuoteSource = String.raw`&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]);|\\+u00(?:22|27)`;
+
+const encodedQuote = new RegExp(encodedQuoteSource, "iy");
+
 export const quotedEnd = (text: string, start: number, isSql = false): number => {
   const quote = text[start];
   let offset = start + 1;
@@ -130,11 +141,36 @@ const escapedEnd = (text: string, start: number): number => {
   return start;
 };
 
-export const openLength = (text: string, start: number): number =>
-  isQuote(text[start]) ? 1 : endOf(escapedQuote, text, start) - start;
+// An encoded quote closes at its next identical spelling on the same line.
+const encodedEnd = (text: string, start: number): number => {
+  const open = endOf(encodedQuote, text, start);
 
-export const closeOf = (text: string, start: number, isSql: boolean): number =>
-  isQuote(text[start]) ? quotedEnd(text, start, isSql) : escapedEnd(text, start);
+  if (open === start) return start;
+  const at = text.indexOf(text.slice(start, open), open);
+
+  return at < 0 || at > lineEnd(text, open) ? start : at + open - start;
+};
+
+export const openLength = (text: string, start: number): number => {
+  const char = text[start];
+
+  if (isQuote(char)) return 1;
+
+  if (char === "&") return endOf(encodedQuote, text, start) - start;
+
+  if (char !== "\\") return 0;
+  const escaped = endOf(escapedQuote, text, start) - start;
+
+  return escaped > 0 ? escaped : endOf(encodedQuote, text, start) - start;
+};
+
+export const closeOf = (text: string, start: number, isSql: boolean): number => {
+  if (isQuote(text[start])) return quotedEnd(text, start, isSql);
+
+  return endOf(escapedQuote, text, start) > start
+    ? escapedEnd(text, start)
+    : encodedEnd(text, start);
+};
 
 // What a quoted value glues on as one shell word; the marker followed by it is still live.
 export const gluedTail = /[\w'"`\\]/;
@@ -276,3 +312,35 @@ export const indentOf = (text: string, at: number): number => {
 };
 
 export const recent = (text: string, at: number): string => text.slice(Math.max(0, at - 256), at);
+
+// A backreference by name, an escape, a character class, a named group, or a plain group.
+const part = /\\k<(\w+)>|\\.|\[(?:\\.|[^\]\\])*\]|\(\?<([A-Za-z]\w*)>|\((?!\?)/gs;
+
+export type Numbered = {
+  readonly source: string;
+  /** The number of the group with this name, or -1: `match[-1]` is undefined like an unset group. */
+  readonly at: (name: string) => number;
+};
+
+/**
+ * The same pattern with its group names dropped, and each name's group number: JSC builds a
+ * `groups` object per match, which triples the cost of one.
+ */
+export const numbered = (source: string): Numbered => {
+  const numbers = new Map<string, number>();
+  let count = 0;
+
+  const plain = source.replace(part, (found, reference?: string, name?: string) => {
+    if (reference !== undefined) return `\\${numbers.get(reference) ?? 0}`;
+
+    if (!found.startsWith("(")) return found;
+    count++;
+
+    if (name === undefined) return found;
+    numbers.set(name, count);
+
+    return "(";
+  });
+
+  return { source: plain, at: (name) => numbers.get(name) ?? -1 };
+};

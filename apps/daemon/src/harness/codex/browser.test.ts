@@ -32,6 +32,8 @@ describe("the Browser's MCP server in Codex", () => {
 
       expect(params).toMatchObject({
         config: {
+          // ENG-859: without it the Browser's process outlives a closed session by 30 minutes.
+          thread_unload_delay_secs: 10,
           "mcp_servers.polaris_browser": {
             command: process.execPath,
             args: [...bridgeCommand().slice(1), "mcp-browser", "/opt/ab"],

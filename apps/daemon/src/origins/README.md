@@ -22,7 +22,7 @@ Origins (ENG-932, [ADR 0111](../../../../docs/adr/0111-origins-are-found-by-fing
 
 ## Loading on first use
 
-A cold start loads only `service.ts` (the service, the follower's store subscription and the backfill's schedule) and the store's side (`store/origins.ts`); the rest (`index.ts`, `indexer.ts`, `git.ts`, `resolve.ts`, `lineHash.ts`, `addedLines.ts`, `git/blame.ts`) loads with the first `git.blame`, `origins.match` or `origins.forCommit`, the first MCP `origins` call, the first after-checkpoint (which it then fingerprints), or the backfill once its delay ends. `transport/lazyOptional.test.ts` checks each.
+A cold start loads only `service.ts` (the service, the follower's store subscription and the backfill's schedule) and the store's side (`store/origins.ts`); the rest (`index.ts`, `indexer.ts`, `git.ts`, `resolve.ts`, `lineHash.ts`, `addedLines.ts`, `git/blame.ts`) loads with the first `git.blame`, `origins.match` or `origins.forCommit`, the first MCP `origins` call, the first after-checkpoint (which it then fingerprints), or the backfill once its delay ends. `transport/lazyOptional.slow.test.ts` checks each.
 
 ## Bench
 

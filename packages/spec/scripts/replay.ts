@@ -59,6 +59,7 @@ const TCommand = Schema.Union([
   Schema.TaggedStruct("Interrupt", {
     sessionId: Schema.String,
     force: Schema.optional(Schema.Boolean),
+    turnId: Schema.optional(Schema.String),
   }),
   Schema.TaggedStruct("AcceptTurns", { sessionId: Schema.String, throughTurnId: Schema.String }),
   Schema.TaggedStruct("RemoveWorkspace", { workspaceId: Schema.String }),
@@ -183,7 +184,13 @@ const specCommand = (
     Match.tag("ArchiveSession", () => `Archive(${q(s)})`),
     Match.tag("UnarchiveSession", () => `Unarchive(${q(s)})`),
     Match.tag("MarkSessionSeen", () => `MarkSeen(${q(s)})`),
-    Match.tag("Interrupt", (c) => `${c.force === true ? "ForceStop" : "Interrupt"}(${q(s)})`),
+    Match.tag("Interrupt", (c) => {
+      if (c.force === true) return `ForceStop(${q(s)})`;
+
+      return c.turnId === undefined
+        ? `Interrupt(${q(s)})`
+        : `InterruptTurn({ session: ${q(s)}, turn: ${turnNumber(c.turnId)} })`;
+    }),
     Match.tag(
       "AcceptTurns",
       (c) => `AcceptTurns({ session: ${q(s)}, through: ${turnNumber(c.throughTurnId)} })`

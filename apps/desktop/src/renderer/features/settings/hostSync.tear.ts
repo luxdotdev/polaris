@@ -19,10 +19,8 @@ import { AppProvider } from "../../shell/hooks.ts";
 import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
-import { ConstellationDefaultsPublisher, resetDefaultsSync } from "./defaultsSync.ts";
 import { DeveloperModePublisher, resetDeveloperModeSync } from "./developerModeSync.ts";
 import { IdleCompactionPublisher, resetIdleCompactionSync } from "./idleCompactionSync.ts";
-import { withUserDefaults } from "./model/constellationDefaults.ts";
 import { settingsStore } from "./store.ts";
 import {
   resetSuggestedRepliesSync,
@@ -314,40 +312,6 @@ export const visualsSyncTest = makeSyncTest({
     );
   },
   reset: resetVisualsSync,
-});
-
-const defaultsFor = (value: SettingVal) => ({
-  ...DEFAULT_SESSION_PREFS.constellationDefaults,
-  navigator: value === "B",
-});
-
-const EMPTY_HOST_DEFAULTS = { defaults: null, backend: null, ui: null, inspector: null } as const;
-
-export const defaultsSyncTest = makeSyncTest({
-  id: "settings-defaults-sync",
-  capability: "constellation.defaults",
-  Component: ConstellationDefaultsPublisher,
-  applyUser: (value) =>
-    settingsStore.setState({
-      sessions: { ...DEFAULT_SESSION_PREFS, constellationDefaults: defaultsFor(value) },
-      version: "0.9.0",
-    }),
-  bindBridge: (bridge, app, queue) => {
-    bridge.answer("constellation.defaults.get", () =>
-      queue("get", () => ({
-        ok: true,
-        value: { settings: withUserDefaults(EMPTY_HOST_DEFAULTS, defaultsFor(app.stored)) },
-      }))
-    );
-    bridge.answer("constellation.defaults.set", ({ settings }) =>
-      queue("set", () => {
-        app.stored = settings.navigator === true ? "B" : "A";
-
-        return { ok: true, value: { settings } };
-      })
-    );
-  },
-  reset: resetDefaultsSync,
 });
 
 export const idleCompactionSyncTest = makeSyncTest({

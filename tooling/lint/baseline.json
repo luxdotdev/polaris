@@ -4,6 +4,9 @@
     "apps/daemon/src/aside/process.ts": {
       "polaris/named-async-callback": 1
     },
+    "apps/daemon/src/attachments/AttachmentStore.prune.test.ts": {
+      "polaris/no-module-mock": 1
+    },
     "apps/daemon/src/attachments/AttachmentStore.ts": {
       "polaris/named-async-callback": 5
     },
@@ -128,7 +131,7 @@
     "apps/daemon/src/exposure/routes/source.test.ts": {
       "polaris/no-stopwatch-assertion": 1
     },
-    "apps/daemon/src/exposure/scan/extractor.test.ts": {
+    "apps/daemon/src/exposure/scan/extractor.slow.test.ts": {
       "polaris/no-stopwatch-assertion": 4
     },
     "apps/daemon/src/exposure/scan/extractor.ts": {
@@ -504,6 +507,9 @@
     "apps/daemon/src/rules/selftest.ts": {
       "polaris/named-async-callback": 2
     },
+    "apps/daemon/src/schedules/rpcLoad.test.ts": {
+      "polaris/no-module-mock": 1
+    },
     "apps/daemon/src/secrets/index.ts": {
       "polaris/named-async-callback": 2
     },
@@ -563,6 +569,9 @@
     },
     "apps/daemon/src/store/EventStore.ts": {
       "polaris/named-async-callback": 1
+    },
+    "apps/daemon/src/terminal/completionLoad.test.ts": {
+      "polaris/no-module-mock": 1
     },
     "apps/daemon/src/terminal/Terminals.ts": {
       "polaris/named-async-callback": 5
@@ -866,6 +875,9 @@
     "apps/desktop/src/renderer/features/editor/ui/MarkdownHost.tsx": {
       "jsx-a11y/no-noninteractive-tabindex": 1
     },
+    "apps/desktop/src/renderer/features/editor/viewers/BinaryViewer.test.tsx": {
+      "polaris/no-module-mock": 1
+    },
     "apps/desktop/src/renderer/features/extensions/useExtensions.ts": {
       "react/set-state-in-effect": 1
     },
@@ -1145,6 +1157,9 @@
       "react-hooks/exhaustive-deps": 1,
       "react/set-state-in-effect": 1
     },
+    "apps/mobile/src/constellation/output/rows.test.ts": {
+      "polaris/no-module-mock": 4
+    },
     "apps/mobile/src/diff/dev.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
@@ -1203,8 +1218,14 @@
     "apps/mobile/src/newSession/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
+    "apps/mobile/src/newSession/mounted.testing.ts": {
+      "polaris/no-module-mock": 10
+    },
     "apps/mobile/src/newSession/useNewSession.ts": {
       "react-hooks/exhaustive-deps": 1
+    },
+    "apps/mobile/src/newSession/WorkspaceSheet.test.ts": {
+      "polaris/no-module-mock": 4
     },
     "apps/mobile/src/push/usePush.ts": {
       "react/refs": 1,
@@ -1212,6 +1233,9 @@
     },
     "apps/mobile/src/relay/RelayProvider.tsx": {
       "react/refs": 1
+    },
+    "apps/mobile/src/review/accept/CriticalSheet.test.ts": {
+      "polaris/no-module-mock": 1
     },
     "apps/mobile/src/review/gallery/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1240,6 +1264,15 @@
     "apps/mobile/src/selfTraces/selfTraces.test.ts": {
       "react-hooks/rules-of-hooks": 1
     },
+    "apps/mobile/src/settings/telemetry/LastReportSheet.test.ts": {
+      "polaris/no-module-mock": 2
+    },
+    "apps/mobile/src/settings/telemetry/render.testing.ts": {
+      "polaris/no-module-mock": 3
+    },
+    "apps/mobile/src/settings/telemetry/TelemetryNotice.test.ts": {
+      "polaris/no-module-mock": 2
+    },
     "apps/mobile/src/settings/useDeveloperMode.ts": {
       "react/refs": 1
     },
@@ -1252,11 +1285,20 @@
     "apps/mobile/src/states/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
+    "apps/mobile/src/theme/renderedContrast.test.ts": {
+      "polaris/no-module-mock": 6
+    },
     "apps/mobile/src/thread/galleryHost.testing.ts": {
       "react-hooks/rules-of-hooks": 1
     },
+    "apps/mobile/src/thread/modelSheetOwner.test.ts": {
+      "polaris/no-module-mock": 12
+    },
     "apps/mobile/src/thread/Rise.tsx": {
       "react/immutability": 2
+    },
+    "apps/mobile/src/thread/SubagentRow.test.ts": {
+      "polaris/no-module-mock": 5
     },
     "apps/mobile/src/thread/ThreadGallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1266,9 +1308,24 @@
       "react/refs": 5,
       "react/set-state-in-effect": 1
     },
+    "apps/mobile/src/thread/useThreadConnection.test.ts": {
+      "polaris/no-module-mock": 5
+    },
+    "apps/mobile/src/typography/SectionHeader.test.ts": {
+      "polaris/no-module-mock": 2
+    },
     "apps/mobile/src/visualization/VisualizationFrame.tsx": {
       "react-hooks/exhaustive-deps": 1,
       "react/refs": 2
+    },
+    "apps/site/app/(internal)/telemetry/feedback/feedback.test.tsx": {
+      "polaris/no-module-mock": 1
+    },
+    "apps/site/app/(internal)/telemetry/pages.test.tsx": {
+      "polaris/no-module-mock": 1
+    },
+    "apps/site/app/(internal)/telemetry/stats/preview.slow.test.tsx": {
+      "polaris/no-module-mock": 2
     },
     "packages/lint-config/plugins/polaris/fixedSleep.mjs": {
       "anti-slop/no-runtime-typeof": 3

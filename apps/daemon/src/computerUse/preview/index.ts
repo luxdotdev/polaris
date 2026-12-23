@@ -11,6 +11,8 @@ import { stillLayer } from "./still.ts";
 
 export { PREVIEW_CAPABILITY, PreviewRpcs, livePreview } from "./group.ts";
 
+export { PreviewReadiness } from "./readiness.ts";
+
 export { type PreviewEvent, type PreviewImage, PreviewSource } from "./source.ts";
 
 export { type PreviewAction, type PreviewTarget, PreviewTargets } from "./targets.ts";
@@ -20,5 +22,5 @@ const source = Layer.suspend(() =>
   livePreview() ? captureLayer().pipe(Layer.provide(ComputerUseHelper.layer)) : stillLayer
 );
 
-/** The preview RPCs for this Host. Needs the Daemon's `PreviewTargets` and its event store. */
+/** The preview RPCs for this Host. Needs `PreviewTargets`, `PreviewReadiness` and the event store. */
 export const PreviewRpcsLive = PreviewHandlersLive.pipe(Layer.provide(source));

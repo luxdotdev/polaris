@@ -265,10 +265,6 @@ class Libraries(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Staple(unittest.TestCase):
     def result(self, code: int, out: str = ""):
         return mock.Mock(returncode=code, stdout=out, stderr="")
@@ -294,3 +290,45 @@ class Staple(unittest.TestCase):
         with mock.patch.object(sign.subprocess, "run", side_effect=failing), \
                 self.assertRaisesRegex(SystemExit, "Could not validate ticket for x"):
             sign.staple(Path("Polaris.app"), wait=lambda _: None)
+
+
+class Notarize(unittest.TestCase):
+    signer = sign.Signer("id", None, True, sign.Notary("/keys/AuthKey.p8", "KEYID", "ISSUER"))
+
+    def notarize(self, code: int, out: str = "", err: str = "") -> str:
+        """What the signer says when notarytool answers this."""
+        ran = mock.Mock(returncode=code, stdout=out, stderr=err)
+        with mock.patch.object(sign.subprocess, "run", return_value=ran), \
+                self.assertRaises(SystemExit) as stopped:
+            sign.notarize(self.signer, Path("Polaris.app"), Path("Polaris.zip"))
+        return str(stopped.exception)
+
+    def test_repeats_notarytool_s_own_error_when_it_returns_no_result(self) -> None:
+        said = self.notarize(69, err="Error: HTTP status code: 403. A required agreement is missing "
+                                     "or has expired.\n")
+        self.assertIn("no result for Polaris.app (exit 69)", said)
+        self.assertIn("HTTP status code: 403. A required agreement is missing or has expired.", said)
+
+    def test_repeats_output_that_is_not_a_result_when_stderr_is_empty(self) -> None:
+        self.assertIn("Conducting pre-submission checks", self.notarize(
+            1, out="Conducting pre-submission checks for Polaris.zip\n"))
+
+    def test_says_so_when_notarytool_printed_nothing(self) -> None:
+        self.assertIn("(exit 1): no output", self.notarize(1))
+
+    def test_names_the_submission_apple_refused_and_what_notarytool_said(self) -> None:
+        said = self.notarize(0, out='{"id": "sub-1", "status": "Invalid", "message": "Processing complete"}',
+                             err="warning: slow upload")
+        for part in ("notarisation Invalid", "submission sub-1", "Processing complete", "slow upload"):
+            self.assertIn(part, said)
+
+    def test_an_accepted_submission_is_stapled(self) -> None:
+        ran = mock.Mock(returncode=0, stdout='{"id": "sub-1", "status": "Accepted"}', stderr="")
+        with mock.patch.object(sign.subprocess, "run", return_value=ran), \
+                mock.patch.object(sign, "staple") as staple:
+            sign.notarize(self.signer, Path("Polaris.app"), Path("Polaris.zip"))
+        staple.assert_called_once_with(Path("Polaris.app"))
+
+
+if __name__ == "__main__":
+    unittest.main()

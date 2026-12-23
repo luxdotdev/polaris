@@ -2,10 +2,12 @@ import { strict as assert } from "node:assert";
 import { mkdir, writeFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Context, Effect, Layer, Schema, Schedule, Stream } from "effect";
+import { Context, Effect, Layer, Option, Schema, Schedule, Stream } from "effect";
 import {
   AllowedApp,
   AppId,
+  AppRef,
+  AppWindow,
   DataRpcs,
   GitBlame,
   OriginRpcs,
@@ -202,7 +204,9 @@ const computerUse = async () => {
   const app = new DesktopApp({ id: AppId.make("com.example.notes"), name: "Notes", icon: null });
   const allowed = [new AllowedApp({ app, allowedAt: "2026-01-01T00:00:00.000Z" })];
   await writeFile(join(root, "computer-use.json"), JSON.stringify({ enabled: true, allowed }));
-  const { lazyComputerUse, lazyComputerUseHandlers } = await import("./lazyComputerUse.ts");
+
+  const { ComputerUseLoads, lazyComputerUse, lazyComputerUseHandlers } =
+    await import("./lazyComputerUse.ts");
 
   const layer = lazyComputerUseHandlers.pipe(
     Layer.provideMerge(lazyComputerUse),
@@ -222,6 +226,28 @@ const computerUse = async () => {
         const listed = list({}, options);
         assert.deepEqual(Effect.isEffect(listed) ? yield* listed : listed, allowed);
         assert.notDeepEqual(computerUseModules(), []);
+
+        // Archiving a session reaches the targets the tools and the preview share.
+        const targets = yield* Context.get(context, ComputerUseLoads).targets;
+        const sessionId = yield* seed.pipe(Effect.provide(context));
+        const window = new AppWindow({ id: "7", title: "Notes" });
+        yield* targets.acted(sessionId, {
+          app: new AppRef({ id: app.id, name: app.name }),
+          window,
+          screenshot: null,
+        });
+        yield* Context.get(context, EventStore).commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionStateChanged.make({
+                sessionId,
+                state: "archived",
+                reason: null,
+              }),
+            ]),
+        });
+        yield* targets.watch(sessionId).pipe(Stream.filter(Option.isNone), Stream.runHead);
       })
     )
   );

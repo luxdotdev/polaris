@@ -326,3 +326,50 @@ test("a submodule at a path that isn't UTF-8 is excluded like any other", async 
 
   expect(tree.stdout.toString("latin1").split("\0").filter(Boolean)).toEqual(["a.txt", ...paths]);
 });
+
+test("a repository made at the cwd is snapshotted from then on, not the one around it (ENG-912)", async () => {
+  const outer = makeRepo({ "a.txt": "a\n", "pkg/b.txt": "b\n" });
+  const pkg = join(outer, "pkg");
+  expect(filesOf(outer, (await snapshotWorkingTree(pkg))!.tree)).toEqual(["a.txt", "pkg/b.txt"]);
+
+  git(pkg, "init", "-q");
+  const inner = await snapshotWorkingTree(pkg);
+
+  expect(inner?.root).toBe(pkg);
+  expect(filesOf(pkg, inner!.tree)).toEqual(["b.txt"]);
+});
+
+test("an empty `.git` that becomes a repository is noticed (ENG-912)", async () => {
+  const outer = makeRepo({ "pkg/b.txt": "b\n" });
+  const pkg = join(outer, "pkg");
+  mkdirSync(join(pkg, ".git"));
+  expect((await snapshotWorkingTree(pkg))?.root).toBe(outer);
+
+  git(pkg, "init", "-q");
+
+  expect((await snapshotWorkingTree(pkg))?.root).toBe(pkg);
+});
+
+test("a nested repository whose `.git` is removed gives way to the one around it (ENG-912)", async () => {
+  const outer = makeRepo({ "a.txt": "a\n", "pkg/b.txt": "b\n" });
+  const pkg = join(outer, "pkg");
+  git(pkg, "init", "-q");
+  expect((await snapshotWorkingTree(pkg))?.root).toBe(pkg);
+
+  rmSync(join(pkg, ".git"), { recursive: true });
+  const after = await snapshotWorkingTree(pkg);
+
+  expect(after?.root).toBe(outer);
+  expect(filesOf(outer, after!.tree)).toEqual(["a.txt", "pkg/b.txt"]);
+  expect(existsSync(join(pkg, ".git"))).toBe(false);
+});
+
+test("a second snapshot of an unchanged repository asks git nothing about where it is", async () => {
+  const repo = makeRepo({ "pkg/b.txt": "b\n" });
+  await snapshotWorkingTree(join(repo, "pkg"));
+  const lookups = countGits("rev-parse", "--show-toplevel");
+
+  await snapshotWorkingTree(join(repo, "pkg"));
+
+  expect(lookups()).toBe(0);
+});

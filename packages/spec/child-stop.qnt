@@ -31,6 +31,13 @@ module child_stop {
       { ...v, deliveryUncertain: true, pending: true }
     else v
 
+  // A prompt never submitted ends its Turn on the live attachment, whichever generation the send left.
+  action rejectedSend(generation: int, sameTurn: bool): bool = v' =
+    if (v.attached and sameTurn and not(v.deliveryUncertain) and v.outstanding.contains("turn"))
+      val rest = v.outstanding.exclude(Set("turn"))
+      { ...v, outstanding: rest, pending: v.pending and rest != Set() }
+    else v
+
   // Preflight binds the external Stop to one new command receipt (including concurrent duplicates).
   action preflight(id: int): bool = all { v.requested, v.pending,
     v' = if (v.inFlight.union(v.receipts).contains(id)) v else {
@@ -90,7 +97,7 @@ module child_stop {
     nondet id = IDS.oneOf()
     nondet generation = Set(1, 2).oneOf()
     nondet sameTurn = Bool.oneOf()
-    any { request, uncertainSend(generation, sameTurn), report(kind), disconnect, recover,
+    any { request, uncertainSend(generation, sameTurn), rejectedSend(generation, sameTurn), report(kind), disconnect, recover,
       beginDedicatedClose, dedicatedExit(generation),
       peerRestart(generation), archive, remove, admit(false), admit(true), preflight(id), finish(id) }
   }
@@ -106,6 +113,11 @@ module child_stop {
     .expect(v.pending and v.starts == 0 and v.queue == 1 and safety)
     .then(report("command")).expect(not(v.pending) and v.starts == 0)
     .then(admit(true)).expect(v.starts == 1 and v.queue == 0 and safety)
+
+  run rejectedSendEndsTheTurnAcrossAReconnectTest = init.then(rejectedSend(2, false))
+    .expect(v.outstanding == WORK)
+    .then(rejectedSend(2, true)).expect(v.outstanding == Set("worker", "command") and not(v.pending) and safety)
+    .then(admit(false)).expect(v.starts == 1 and safety)
 
   run disconnectBeforePreflightTest = init.then(report("turn")).then(disconnect).then(recover)
     .then(admit(false)).then(admit(true)).expect(v.pending and v.starts == 0 and not(v.requested))

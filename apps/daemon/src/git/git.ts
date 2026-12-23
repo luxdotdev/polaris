@@ -3,7 +3,7 @@
  * git. Calls run with `safeConfig/`'s settings unless they're git the user asked for.
  */
 import { childEnv } from "../service/childEnv.ts";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ServiceError } from "../services.ts";
 import { megabytes, readBounded, readHead } from "./output.ts";
@@ -175,25 +175,48 @@ export const git = (cwd: string, args: ReadonlyArray<string>, options: GitOption
 export const gitTextEffect = (cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) =>
   interruptibleGit({ try: () => gitText(cwd, args, options), catch: gitFailure });
 
+type DotGit = "file" | "repository" | "other";
+
+/** What `dotGit` is to git's discovery; "other" (no HEAD) is one git moves on from. Null: none. */
+const dotGitKind = (dotGit: string): DotGit | null => {
+  // A folder that can't be read has none, as git sees it.
+  if (!existsSync(dotGit)) return null;
+
+  if (statSync(dotGit, { throwIfNoEntry: false })?.isFile() === true) return "file";
+
+  return existsSync(join(dotGit, "HEAD")) ? "repository" : "other";
+};
+
 /**
- * Whether `cwd` could be inside a git work tree: some directory from `cwd` up
- * has a `.git` (a directory, or the file a worktree or submodule has). When
- * none does, git can't find a work tree either, so callers skip spawning it.
- * With `GIT_DIR` or `GIT_WORK_TREE` set, git doesn't look for `.git`: always
- * true then.
+ * Every `.git` from `cwd` up that could decide its work tree, nearest first, ending at the first
+ * git would take: a file (a worktree's or submodule's), or a directory with a HEAD. Starts no git;
+ * a different answer means `cwd`'s repository may have changed. With `GIT_DIR` or `GIT_WORK_TREE`
+ * set, git doesn't look for `.git`: always the same then.
  */
-export const mayBeInWorkTree = (cwd: string): boolean => {
-  if (process.env.GIT_DIR !== undefined || process.env.GIT_WORK_TREE !== undefined) return true;
+export const dotGitsAbove = (cwd: string): ReadonlyArray<string> => {
+  if (process.env.GIT_DIR !== undefined || process.env.GIT_WORK_TREE !== undefined) {
+    return ["environment"];
+  }
+
+  const found: Array<string> = [];
   let dir = resolve(cwd);
 
   for (;;) {
-    if (existsSync(join(dir, ".git"))) return true;
+    const kind = dotGitKind(join(dir, ".git"));
+
+    if (kind !== null) found.push(`${kind}:${dir}`);
     const parent = dirname(dir);
 
-    if (parent === dir) return false;
+    if (kind === "file" || kind === "repository" || parent === dir) return found;
     dir = parent;
   }
 };
+
+/**
+ * Whether `cwd` could be inside a git work tree: some directory from `cwd` up has a `.git`.
+ * When none does, git can't find a work tree either, so callers skip spawning it.
+ */
+export const mayBeInWorkTree = (cwd: string): boolean => dotGitsAbove(cwd).length > 0;
 
 /** Git for Windows prints C:/forward/slashes; the Daemon's paths are native. */
 export const nativePath = (path: string): string =>

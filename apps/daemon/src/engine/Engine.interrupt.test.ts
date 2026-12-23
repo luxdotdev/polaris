@@ -1,9 +1,10 @@
 /** Stop through the Engine (README.md, "Stop"): the request is recorded, and a silent Harness is closed. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command } from "@polaris/protocol";
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Struct } from "effect";
+import { Command, CommandRejected } from "@polaris/protocol";
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Schema, Struct } from "effect";
 import { TestClock } from "effect/testing";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -223,6 +224,64 @@ describe("Stop", () => {
         expect(after.turns[0]).toMatchObject({ status: "interrupted" });
         expect(after.turns[0]!.interruptRequestedAt).not.toBeNull();
         expect(harness.closed).toBe(false);
+      })
+    );
+  });
+
+  test("a Stop naming a Turn that ended can't stop the Turn another Client started since", async () => {
+    const driver = makeFakeDriver("codex");
+
+    await run(layerFor(driver), (_, pending) =>
+      Effect.gen(function* () {
+        const harness = yield* working(driver);
+        const shown = harness.turns[0]!.turnId;
+
+        harness.emit(HarnessEvent.TurnEnded({ turnId: shown, status: "completed", error: null }));
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+        yield* dispatch(
+          Command.cases.SendTurn.make({ sessionId: S, prompt: "next", attachments: [] })
+        );
+        yield* waitUntil(() => harness.turns.length === 2);
+        const inFlight = harness.turns[1]!.turnId;
+
+        const stale = Command.cases.Interrupt.make({ sessionId: S, turnId: shown });
+
+        expect(yield* Effect.flip(dispatch(stale))).toBeInstanceOf(CommandRejected);
+        expect(yield* Effect.flip(dispatch(Struct.assign(stale, { force: true })))).toBeInstanceOf(
+          CommandRejected
+        );
+        // A later command on the session has run: the refused Stop reached no Harness.
+        yield* dispatch(Command.cases.RenameSession.make({ sessionId: S, title: "after" }));
+        expect(harness.interrupts).toBe(0);
+        expect((yield* session).turns[1]).toMatchObject({
+          status: "working",
+          interruptRequestedAt: null,
+        });
+
+        yield* dispatch(Command.cases.Interrupt.make({ sessionId: S, turnId: inFlight }));
+        yield* asked(harness);
+        expect((yield* session).turns[1]!.interruptRequestedAt).not.toBeNull();
+        yield* settle(harness, pending);
+      })
+    );
+  });
+
+  test("an older Client's Stop, which names no Turn, stops the Turn in flight", async () => {
+    const driver = makeFakeDriver("codex");
+
+    await run(layerFor(driver), (_, pending) =>
+      Effect.gen(function* () {
+        const harness = yield* working(driver);
+
+        // As it arrives on the wire from a Client built before `turnId`.
+        yield* dispatch(
+          Schema.decodeUnknownSync(Schema.fromJsonString(Command))(
+            `{"_tag":"Interrupt","sessionId":"${S}","force":false}`
+          )
+        );
+        yield* asked(harness);
+        expect((yield* session).turns[0]!.interruptRequestedAt).not.toBeNull();
+        yield* settle(harness, pending);
       })
     );
   });

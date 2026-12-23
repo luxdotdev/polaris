@@ -78,7 +78,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
           authorizeSessionAction: engine.authorizeSessionAction,
           agentLimit: readAgentLimit(),
           schedulesOf: (model) => model.schedules?.schedules.values() ?? [],
-          // Loaded on use: Daemon startup imports no paired-Sweep code (transport/lazy.test.ts).
+          // Loaded on use: Daemon startup imports no paired-Sweep code (transport/lazy.slow.test.ts).
           withheld: (model, sessionId) =>
             Effect.map(
               Effect.promise(() => import("./withheld.ts")),

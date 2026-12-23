@@ -49,6 +49,27 @@ const attributesOf = (entries: Iterable<readonly [string, unknown]>): TraceAttri
     ])
   );
 
+const QUERY_TEXT = "db.query.text";
+
+const PLACEHOLDERS = /\?(?:\s*,\s*\?)+/g;
+
+const ROWS = /\(\?(?:, …)?\)(?:\s*,\s*\(\?(?:, …)?\))+/g;
+
+/** The redactor hides `key = …` to the end of its line, so the clause after it gets its own. */
+const COMPARED = /(=\s*\?)[^\S\n]+/g;
+
+/** `(?,?,?),(?,?,?)` reads `(?, …), …`, so one statement has one text whatever its row count. */
+export const briefStatement = (text: string): string =>
+  text.replace(PLACEHOLDERS, "?, …").replace(ROWS, "(?, …), …").replace(COMPARED, "$1\n");
+
+const withBriefStatement = (attributes: TraceAttributes): TraceAttributes => {
+  const text = attributes[QUERY_TEXT];
+
+  return Predicate.isString(text)
+    ? { ...attributes, [QUERY_TEXT]: briefStatement(text) }
+    : attributes;
+};
+
 const statusOf = (exit: Exit.Exit<unknown, unknown>) => {
   const completed = Exit.isSuccess(exit) ? exit : Pull.doneExitFromCause(exit.cause);
 
@@ -75,7 +96,7 @@ export const selfSpanOf = (span: Tracer.NativeSpan): SelfSpan | null => {
     traceState: "",
     startTimeUnixNano: startTime.toString(),
     endTimeUnixNano: (endTime < startTime ? startTime : endTime).toString(),
-    attributes: attributesOf(span.attributes),
+    attributes: withBriefStatement(attributesOf(span.attributes)),
     resource: { "service.version": VERSION },
     scope: { name: "polaris", version: VERSION, attributes: {} },
     events: span.events.map(([name, time, attributes]) => ({

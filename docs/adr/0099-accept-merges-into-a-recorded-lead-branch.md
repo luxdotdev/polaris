@@ -63,6 +63,12 @@ refuses a dirty or divergent checkout, or a move that would overwrite an ignored
 separate worktree and branch. This lets a review Task launch at a Claim's head without sharing the
 author's worktree. Formal Inspections have their own detached checkouts (ADR 0119).
 
+A Dispatch without a base that starts a Task on a new Loop Round asks for the lead branch's head in
+the same way, on this Host or a worker Host (ENG-1634): the Round reads the work with the last
+Round's fixes in it, and a dirty or divergent worktree is refused with the reason, never reset. A
+retry within a Round, and a SendBack, keep the worker's own head. The final Task's first Dispatch is
+refused in a named checkout or an existing Agent Session whose HEAD lacks the lead branch's head.
+
 ## Retarget (amended 2026-12-05, ENG-1147)
 
 Fixing the lead branch at start left no way out when the start was wrong. A Lead on a devbox

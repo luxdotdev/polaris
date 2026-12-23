@@ -29,6 +29,7 @@ import {
 import { DATA_AT, DATA_WORKSPACE_ID, dataHost, dataHostModel } from "../preview/scene.ts";
 import { ConnectionBar } from "../ui/ConnectionBar.tsx";
 import { clearDecisions } from "./decide.ts";
+import { REVOKE_WITHDRAWS } from "./revokeWins.ts";
 import { useSettleCoveredApprovals } from "./settle.ts";
 
 afterEach(() => {
@@ -169,12 +170,12 @@ const Settler = () => {
 };
 
 /** The analytics card with the settler mounted, over `api`; the backfill session asks once `raise` runs. */
-const mountDriven = (api: DataApi) => {
+const mountDriven = (api: DataApi, host = dataHost()) => {
   const model = dataHostModel();
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [dataHost()],
+    hosts: [host],
     hostModels: { [DATA_AT.hostKey]: model },
   }));
 
@@ -263,6 +264,23 @@ test("a request whose source is approved while it waits settles itself, once, le
 
   await waitFor(() => expect(card.textContent).toContain("Approved. Agents can read it now."));
   expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+});
+
+test("a Host that doesn't withdraw on revoke gets no answer from the list: the card asks (ENG-1754)", async () => {
+  const bridge = installFakeBridge();
+  const sources = drivenSources();
+  const { status, ...host } = dataHost();
+  const capabilities = status.capabilities.filter((c) => c !== REVOKE_WITHDRAWS);
+  const { raise } = mountDriven(sources.api, { ...host, status: { ...status, capabilities } });
+
+  await sources.next(analytics({ access: "needs-approval" }));
+  raise("r-old-host");
+  await openCard();
+  await sources.next(analytics({ access: "approved" }));
+  await pause();
+
+  expect(answers(bridge)).toEqual([]);
+  expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
 });
 
 describe("a list that says approved from before the request never answers it (V-387)", () => {

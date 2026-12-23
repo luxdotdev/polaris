@@ -325,7 +325,7 @@ const setUp = async (page: Page) => {
   assert.ok(workspaceId, "the workspace did not register");
 
   await page.evaluate(
-    `window.__nav.request("constellation.defaults.set", { hostKey: "local", settings: ${json(P.ConstellationSettings, P.ConstellationSettings.make({ navigator: true }))} })`
+    `window.__nav.request("constellation.defaults.change", { hostKey: "local", change: { key: "navigator", value: true } })`
   );
   const navigator = crypto.randomUUID();
 

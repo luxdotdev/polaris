@@ -12,6 +12,7 @@ import {
 import { Data, Duration, Effect, Layer, Option, PubSub, RcMap, Stream } from "effect";
 import { COMPUTER_USE_CAPTURE } from "../../service/computerUse/bundle.ts";
 import { ComputerUseHelper, type HelperProcess } from "../../service/computerUse/index.ts";
+import { PreviewReadiness } from "./readiness.ts";
 import { CaptureRecord, recordParser } from "./records.ts";
 import { PreviewEvent, type PreviewImage, PreviewSource, type WatchRequest } from "./source.ts";
 import { type PreviewTarget, PreviewTargets } from "./targets.ts";
@@ -20,7 +21,7 @@ import { type PreviewTarget, PreviewTargets } from "./targets.ts";
 export const EXIT_NOT_READY = 3;
 
 export interface CaptureOptions {
-  /** How long after a missing grant the capture is tried again, while someone watches. */
+  /** How long after the Host wasn't ready it is checked again, while someone watches. */
   readonly retryNotReady?: Duration.Input;
   /** How long after the tool ends for any other reason. */
   readonly retryStopped?: Duration.Input;
@@ -91,6 +92,7 @@ export const captureLayer = (options: CaptureOptions = {}) =>
     Effect.gen(function* () {
       const helper = yield* ComputerUseHelper;
       const targets = yield* PreviewTargets;
+      const readiness = yield* PreviewReadiness;
       /** Each watched session's newest frame, for `latest` to answer without a second capture. */
       const newest = new Map<SessionId, PreviewImage>();
       const retryNotReady = Duration.fromInputUnsafe(options.retryNotReady ?? "5 seconds");
@@ -141,18 +143,29 @@ export const captureLayer = (options: CaptureOptions = {}) =>
           })
         ).pipe(Effect.catchTag("ComputerUseUnavailable", () => Effect.succeed(EXIT_NOT_READY)));
 
+      /** Captures until the tool ends or computer use is turned off; whether it was not ready. */
+      const captureWhileReady = (feed: Feed, events: PubSub.PubSub<PreviewEvent>) =>
+        Effect.raceFirst(
+          Effect.map(capture(feed, events), (code) => code === EXIT_NOT_READY),
+          Effect.as(readiness.lost, true)
+        );
+
       /** While watched: waits for the session to have a target, captures it, and tries again. */
       const run = (feed: Feed, events: PubSub.PubSub<PreviewEvent>) =>
         Effect.gen(function* () {
           const idle = (reason: "no-window" | "not-ready") =>
             PubSub.publish(events, PreviewEvent.Idle({ reason }));
 
+          let ready = readiness.current;
+
           while (true) {
             if (Option.isNone(yield* targets.target(feed.sessionId))) yield* idle("no-window");
 
             yield* targets.watch(feed.sessionId).pipe(Stream.filter(Option.isSome), Stream.runHead);
 
-            const notReady = (yield* capture(feed, events)) === EXIT_NOT_READY;
+            // The tool starts only on a Host that is ready, and can still find its grant gone.
+            const notReady = !(yield* ready) || (yield* captureWhileReady(feed, events));
+            ready = notReady ? readiness.recheck : readiness.current;
             newest.delete(feed.sessionId);
             yield* idle(notReady ? "not-ready" : "no-window");
             yield* Effect.sleep(notReady ? retryNotReady : retryStopped);
@@ -205,6 +218,8 @@ export const captureLayer = (options: CaptureOptions = {}) =>
             if (Option.isSome(watched)) return watched;
 
             if (Option.isNone(yield* targets.target(sessionId))) return Option.none();
+
+            if (!((yield* readiness.current) || (yield* readiness.recheck))) return Option.none();
 
             return yield* once(sessionId, edge);
           }),

@@ -4,25 +4,57 @@ import { marker } from "./scan.ts";
 const urlPattern = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+/gi;
 
 // In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, and at an escape.
+// Plain runs are one character class: a group repeated per character overflowed the regex stack (ENG-1516).
 export const urlToken =
-  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s<>"'\\;,|)]|[;,|)](?![\w.%-]+=)|\\(?![nrt"'`\\]))+/;
+  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s<>"'\\;,|)]+|[;,|)](?![\w.%-]+=)|\\(?![nrt"'`\\]))+/;
 
-const urlPair = /(?:[?&#;]|,(?=[\w.%+-]+=))(?:[^&#;,]|,(?![\w.%+-]+=))*/g;
+// Where the first pair starts: `?`, `&`, `#`, `;`, Go's `\u0026`, or a `,` before `key=`.
+const firstPair = /[?&#;]|\\+u0026|,(?=[\w.%+-]+=)/i;
+
+// Later pairs: a `?` after the first belongs to the value it is in.
+const nextPair = /[&#;]|\\+u0026|,(?=[\w.%+-]+=)/gi;
+
+// `=`, or Gson's `\u003d`.
+const pairEquals = /=|\\+u003d/i;
 
 const nestedKey = /(?:^|[?&#;])([^=&#;?]{1,256})=/g;
 
-const decode = (value: string): string => {
+const escapes = /(?:%[0-9a-f]{2})+/gi;
+
+const decodeRun = (run: string): string => {
   try {
-    return decodeURIComponent(value.replace(/\+/g, " "));
+    return decodeURIComponent(run);
   } catch {
-    return value;
+    return run;
   }
 };
 
-// A token-shaped value, or a nested URL or query carrying a credential, is secret under any key.
-const secretValue = (value: string): boolean => {
-  const decoded = decode(value);
+// A stray `%` must not keep the valid escapes around it encoded.
+const decode = (value: string): string => {
+  const spaced = value.replace(/\+/g, " ");
 
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced.replace(escapes, decodeRun);
+  }
+};
+
+/** Each decoding of a percent-encoded text, up to three layers: `pass%2577ord` is `password` (V-250). */
+const layers = (value: string): ReadonlyArray<string> => {
+  const decoded = [decode(value)];
+
+  for (let depth = 1; depth < 3 && decoded[depth - 1]?.includes("%") === true; depth++) {
+    const next = decode(decoded[depth - 1] ?? "");
+
+    if (next === decoded[depth - 1]) break;
+    decoded.push(next);
+  }
+
+  return decoded;
+};
+
+const nestedSecret = (decoded: string): boolean => {
   if (vendorToken.test(decoded)) return true;
 
   if (!decoded.includes("=")) return false;
@@ -31,6 +63,9 @@ const secretValue = (value: string): boolean => {
 
   return false;
 };
+
+// A token-shaped value, or a nested URL or query carrying a credential, is secret under any key.
+const secretValue = (value: string): boolean => layers(value).some(nestedSecret);
 
 // Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`.
 const scrubUserinfo = (url: string): string => {
@@ -68,17 +103,52 @@ const scrubPath = (url: string): string => {
   return safe === path ? url : url.slice(0, pathStart) + safe + url.slice(end);
 };
 
-export const scrubUrl = (url: string): string =>
-  scrubPath(scrubUserinfo(url)).replace(urlPair, (pair) => {
-    const equal = pair.indexOf("=");
+// One pair with its leading separator of `lead` characters.
+const scrubPair = (pair: string, lead: number): string => {
+  const equals = pairEquals.exec(pair);
 
-    if (equal < 2) return pair;
-    const key = decode(pair.slice(1, equal));
-    const value = pair.slice(equal + 1);
-    const secret = key.split("?").some(querySecret) || secretValue(value);
+  if (equals === null || equals.index <= lead) return pair;
+  const valueAt = equals.index + equals[0].length;
+  const value = pair.slice(valueAt);
 
-    return secret && value !== marker ? `${pair.slice(0, equal + 1)}${marker}` : pair;
-  });
+  if (value === marker) return pair;
+
+  const named = layers(pair.slice(lead, equals.index)).some((key) =>
+    key.split("?").some(querySecret)
+  );
+
+  return named || secretValue(value) ? `${pair.slice(0, valueAt)}${marker}` : pair;
+};
+
+// Pairs are split by hand: a repeated group over a long query overflowed the regex stack (ENG-1516).
+const scrubQuery = (url: string): string => {
+  const first = firstPair.exec(url);
+
+  if (first === null) return url;
+  const chunks = [url.slice(0, first.index)];
+  let start = first.index;
+  let lead = first[0].length;
+  let changed = false;
+
+  nextPair.lastIndex = start + lead;
+
+  for (;;) {
+    const next = nextPair.exec(url);
+    const pair = url.slice(start, next?.index ?? url.length);
+    const safe = scrubPair(pair, lead);
+
+    changed ||= safe !== pair;
+    chunks.push(safe);
+
+    if (next === null) break;
+    start = next.index;
+    lead = next[0].length;
+  }
+
+  return changed ? chunks.join("") : url;
+};
+
+export const scrubUrl = (url: string): string => scrubQuery(scrubPath(scrubUserinfo(url)));
 
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */
 export const redactUrls = (text: string): string =>

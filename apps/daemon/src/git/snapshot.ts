@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gitText, mayBeInWorkTree, nativePath, resolveHead, runGitRaw } from "./git.ts";
+import { dotGitsAbove, gitText, nativePath, resolveHead, runGitRaw } from "./git.ts";
 import { holdsNoGitlinks } from "./indexFile.ts";
 import { underSignal } from "./interrupt.ts";
 
@@ -57,15 +57,24 @@ const STALE_LOCK_MS = 60_000;
 
 const decoder = new TextDecoder();
 
+interface Found {
+  /** The `.git`s above the cwd when git was asked: the answer holds while they are the same. */
+  readonly dotGits: string;
+  readonly repo: Repo;
+}
+
 /** Repository paths by cwd. Only positive answers are kept; a failure drops the entry. */
-const repos = new Map<string, Repo>();
+const repos = new Map<string, Found>();
 
 const discover = async (cwd: string): Promise<Repo | null> => {
+  const above = dotGitsAbove(cwd);
+  const dotGits = above.join("\0");
   const cached = repos.get(cwd);
 
-  if (cached !== undefined) return cached;
+  if (cached?.dotGits === dotGits) return cached.repo;
+  repos.delete(cwd);
 
-  if (!mayBeInWorkTree(cwd)) return null;
+  if (above.length === 0) return null;
 
   // One process for the top level, both index paths (per worktree) and the hash.
   const result = await runGitRaw(cwd, [
@@ -90,7 +99,7 @@ const discover = async (cwd: string): Promise<Repo | null> => {
   if (!top || !userIndex || !ownIndex || !commandIndex) return null;
   const hashBytes = HASH_BYTES.get(format ?? "") ?? null;
   const repo = { root: nativePath(top), userIndex, ownIndex, commandIndex, hashBytes };
-  repos.set(cwd, repo);
+  repos.set(cwd, { dotGits, repo });
 
   return repo;
 };

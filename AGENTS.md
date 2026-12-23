@@ -108,7 +108,7 @@ Performance is a product requirement: the Daemon must stay light on a Raspberry 
 - Before and after a change that could move memory, CPU or latency (engine, store, streams, transport, wire, files, git, terminals, Harness drivers, hot paths, timers), run the relevant scenarios against your machine's baseline, e.g. `bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json` (`--profile` shows where time and memory go). No benchmark gates a PR, so this run is the check: fix a regression, or explain it in the commit and `--save-baseline` in the same change.
 - `bun run lint` holds the Daemon's start-up imports to `tooling/imports/budget.json`. The limit only goes down: load new work on first use (`apps/daemon/src/transport/lazy*.ts`).
 - Anything that wakes an idle Daemon (timers, polling, watchers) must justify itself in the `idle` scenario.
-- **Script leases.** `bun run bench` and the Desktop smoke take a Host lease (`tooling/leases.ts`): `bench` and `smoke`, which every Daemon declares at startup with capacity 1 (Settings → Hosts can change it). Outside Polaris they take `/tmp/polaris-<name>-lock`. A new script lease is added to `SCRIPT_RESOURCES` in `apps/daemon/src/resources/model.ts`.
+- **Script leases.** `bun run bench` and the Desktop smoke take a Host lease (`tooling/leases.ts`): `bench` and `smoke`, which every Daemon declares at startup with capacity 1 (Settings → Hosts can change it). Every run also takes the local lock `/tmp/polaris-<name>.lock`, so runs with and without `POLARIS_HOST_SOCKET` exclude each other (`CONTRIBUTING.md`, "The heavy lease"). A new script lease is added to `SCRIPT_RESOURCES` in `apps/daemon/src/resources/model.ts`.
 
 ## Verification
 

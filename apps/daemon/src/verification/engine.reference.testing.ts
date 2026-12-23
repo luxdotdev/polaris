@@ -265,10 +265,13 @@ const decideArchive = (v: View): Reference => {
 
 /**
  * Stop is recorded once for the Turn in flight; again while it is pending, nothing. A forced
- * Stop records nothing either, and is only for a Turn that didn't stop.
+ * Stop records nothing either, and is only for a Turn that didn't stop. One that names a Turn
+ * is refused unless that Turn is the one in flight.
  */
-const decideInterrupt = (v: View, force: boolean): Reference => {
-  if (workingTurnOf(v) === undefined) return "reject";
+const decideInterrupt = (v: View, force: boolean, turnId: string | undefined): Reference => {
+  const working = workingTurnOf(v);
+
+  if (working === undefined || (turnId !== undefined && turnId !== working)) return "reject";
 
   if (force) return v.stuck ? [] : "reject";
 
@@ -284,7 +287,7 @@ export const referenceDecide = (v: View, command: Command, device: string): Refe
       Continue: () => decideAfter(v, "interrupted"),
       Retry: () => decideAfter(v, "failed"),
       RespondToApproval: (c) => decideRespond(v, c.requestId, device),
-      Interrupt: (c) => decideInterrupt(v, c.force === true),
+      Interrupt: (c) => decideInterrupt(v, c.force === true, c.turnId),
       // It commits nothing: the answer rides the ack. Refused where no steer can be waiting.
       RecallSteer: () =>
         workingTurnOf(v) === undefined || v.state === "in-terminal" ? "reject" : [],

@@ -70,8 +70,8 @@ Visualizations (ADR 0101) need a frame document on its own origin with its own C
 | `computerUse.removeAllowedApp` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.removeAllowedApp` |
 | `computerUse.status` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.status` |
 | `constellation.answer` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.answer` |
+| `constellation.defaults.change` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `settings.set` (constellation.*) |
 | `constellation.defaults.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.defaults.get` |
-| `constellation.defaults.set` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.defaults.set` |
 | `constellation.dispatch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.dispatch` |
 | `constellation.logbook.note` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.logbook.note` |
 | `constellation.loop` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.loop` |

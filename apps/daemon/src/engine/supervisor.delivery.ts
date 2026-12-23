@@ -8,6 +8,10 @@ import type { TurnToRun } from "./supervisor.ts";
 
 type Target = { readonly sessionId: SessionId; readonly turnId: TurnId };
 
+/**
+ * Whether a send's outcome still belongs to this attachment. `definitive` (a prompt that was
+ * never submitted) holds across a connection the send itself replaced.
+ */
 export const deliveryOwner = (
   rt: EngineRuntime["Service"],
   id: SessionId,
@@ -15,10 +19,10 @@ export const deliveryOwner = (
 ) => {
   const owner = entry?.session.restartServer?.()?.owner;
 
-  return () =>
+  return (definitive: boolean = false) =>
     rt.live.get(id) === entry &&
     !entry?.stopping &&
-    entry?.session.restartServer?.()?.owner === owner;
+    (definitive || entry?.session.restartServer?.()?.owner === owner);
 };
 
 export const failDelivery = Effect.fnUntraced(function* (
@@ -66,12 +70,15 @@ export const sendPrompt = Effect.fnUntraced(function* (
 
   if (error.reconnectStopped) {
     yield* stopUndelivered(rt, target, keepHarness, current);
-  } else
-    yield* failDelivery(rt, target, error.message, current, error.notSubmitted !== true).pipe(
+  } else {
+    const definitive = error.notSubmitted === true;
+
+    yield* failDelivery(rt, target, error.message, () => current(definitive), !definitive).pipe(
       Effect.catchTag("ServiceError", (cause) =>
         Effect.logError(`recording failed delivery to ${sessionId} failed`, cause)
       )
     );
+  }
 
   return false;
 });

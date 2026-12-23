@@ -11,8 +11,6 @@ import type { HarnessError } from "../HarnessDriver.ts";
 import { codexError } from "./RpcConnection.ts";
 import { appServerExecutable } from "./executable.ts";
 
-export const REVIEWER_PROFILE = "polaris_reviewer";
-
 /** Verified on codex-cli 0.162.1; the bindings Polaris is generated from (0.159.2) carry profiles. */
 export const PROFILE_MIN_VERSION = "0.159.2";
 
@@ -72,24 +70,33 @@ export const freshName = (prefix: string, taken: ReadonlyArray<string>): string 
   return taken.includes(name) ? freshName(prefix, taken) : name;
 };
 
-/** Sandbox policies Codex reports for a thread that can write; an Inspector's must be neither. */
-const WRITABLE: ReadonlyArray<string> = ["workspaceWrite", "dangerFullAccess"];
+/** The one sandbox policy Codex reports for a profile that writes nothing. */
+const READ_ONLY: Gen.SandboxPolicy["type"] = "readOnly";
 
-/** Why a started thread is not the read-only one Polaris asked for, or null. */
+/** Who a read-only thread is for. */
+type ReadOnlyRole = "reviewer" | "inspector";
+
+/** Why a started read-only thread isn't known to be one, or null; no answer is no. */
 export const writableThread = (
-  inspector: boolean,
+  role: ReadOnlyRole | null,
   sandbox: { readonly type: string } | undefined
-) =>
-  inspector && sandbox !== undefined && WRITABLE.includes(sandbox.type)
-    ? `Codex started the inspector's thread with a ${sandbox.type} sandbox, so it was closed. Check the Codex config of this checkout and of this user for permission overrides.`
-    : null;
+): string | null => {
+  if (role === null) return null;
+
+  if (sandbox === undefined)
+    return `Codex didn't say which sandbox the ${role}'s thread has, so it was closed. Update Codex and try again.`;
+
+  return sandbox.type === READ_ONLY
+    ? null
+    : `Codex started the ${role}'s thread with a ${sandbox.type} sandbox, so it was closed. Check the Codex config of this checkout and of this user for permission overrides.`;
+};
 
 /** `thread/start`'s `config` for a read-only thread: the profile, chosen by default. */
 export const reviewerConfig = (
   confinement: ReadConfinement,
   effective: Effective,
-  executable: string | null = null,
-  profile: string = REVIEWER_PROFILE
+  executable: string | null,
+  profile: string
 ) => ({
   ...outsideTools(effective),
   default_permissions: profile,
@@ -129,6 +136,8 @@ export const confinesReads = (userAgent: string): boolean => {
 
 /** How a thread is sandboxed: by its permission mode's `sandbox`, or (read-only) by the profile. */
 export interface ThreadSandboxing {
+  /** Null for a thread that may write; else Codex must report it read-only (`writableThread`). */
+  readonly role: ReadOnlyRole | null;
   readonly mode: { readonly sandbox?: Gen.SandboxMode };
   readonly config: ReturnType<typeof reviewerConfig> | null;
   /** The MCP server names the user's and the checkout's config already use. */
@@ -141,7 +150,7 @@ export interface ThreadSandboxing {
  */
 export const threadSandboxing = (options: {
   readonly readOnly: boolean | undefined;
-  /** An Inspector's thread: its profile gets a name the effective config doesn't have. */
+  /** An Inspector's thread; any other read-only one is the Reviewer's. */
   readonly inspector?: boolean;
   readonly sandbox: Gen.SandboxMode;
   readonly userAgent: string;
@@ -154,6 +163,7 @@ export const threadSandboxing = (options: {
   Effect.gen(function* () {
     if (options.readOnly !== true)
       return {
+        role: null,
         mode: { sandbox: options.sandbox },
         config: null,
         servers: [],
@@ -177,16 +187,17 @@ export const threadSandboxing = (options: {
 
     const { permissions, mcp_servers: servers } = effective.value.config;
 
+    const role = options.inspector === true ? "inspector" : "reviewer";
+
     return {
+      role,
       mode: {},
       servers: Object.keys(servers ?? {}),
       config: reviewerConfig(
         confinement,
         effective.value,
         options.appServerState === undefined ? null : appServerExecutable(options.appServerState),
-        options.inspector === true
-          ? freshName("polaris_inspector", Object.keys(permissions ?? {}))
-          : REVIEWER_PROFILE
+        freshName(`polaris_${role}`, Object.keys(permissions ?? {}))
       ),
     } satisfies ThreadSandboxing;
   });

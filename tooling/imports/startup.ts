@@ -63,6 +63,10 @@ export const startupModules = async (
       env: {
         PATH: process.env.PATH,
         HOME: home,
+        USERPROFILE: home,
+        SystemRoot: process.env.SystemRoot,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
         POLARIS_HOME: polarisHome,
         POLARIS_DEBUG_MODULES: "paths",
         POLARIS_DEVELOPER_MODE: "off",
@@ -99,6 +103,12 @@ export const countLoaded = (paths: ReadonlyArray<string>): Limits => {
 export const isOver = (counts: Limits, limits: Limits): boolean =>
   counts.polaris > limits.polaris || counts.dependencies > limits.dependencies;
 
+/** The limits a platform's start is held to; null on Windows until its count is recorded. */
+export const limitsFor = (
+  platform: NodeJS.Platform,
+  entry: Limits & { readonly windows?: Limits }
+): Limits | null => (platform === "win32" ? (entry.windows ?? null) : entry);
+
 const main = async (args: ReadonlyArray<string>): Promise<number> => {
   const runs = args[0] === "--runs" ? Number(args[1]) : 1;
 
@@ -108,21 +118,23 @@ const main = async (args: ReadonlyArray<string>): Promise<number> => {
     return 2;
   }
 
-  const limits = budget["daemon.serve"];
+  const limits = limitsFor(process.platform, budget["daemon.serve"]);
   let over: ReadonlyArray<string> | undefined;
 
   for (let run = 0; run < runs; run++) {
     const paths = await startupModules();
     const counts = countLoaded(paths);
     console.log(
-      `Loaded at start: polaris ${counts.polaris} / ${limits.polaris}, dependencies ${counts.dependencies} / ${limits.dependencies}`
+      `Loaded at start: polaris ${counts.polaris} / ${limits?.polaris ?? "no limit"}, dependencies ${counts.dependencies} / ${limits?.dependencies ?? "no limit"}`
     );
+
+    if (limits === null) continue;
 
     if (isOver(counts, limits)) over = paths;
   }
 
-  if (over === undefined) return 0;
-  const { parents } = await readGraph(ROOT, limits);
+  if (limits === null || over === undefined) return 0;
+  const { parents } = await readGraph(ROOT, budget["daemon.serve"]);
   const hidden = over.filter((path) => !parents.has(path));
   console.log(
     `Over the limit in tooling/imports/budget.json. Loaded, but not in the static graph:\n${hidden.map((path) => `  ${path}`).join("\n")}`

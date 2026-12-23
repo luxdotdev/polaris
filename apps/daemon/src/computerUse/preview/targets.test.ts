@@ -57,7 +57,7 @@ test("a watcher hears the target now, each action of its session, and its forget
       // The same window again is still told: it restarts a capture that stopped.
       yield* targets.acted(session, { app: textEdit, window: windowOf("8"), screenshot: null });
       expect(yield* Queue.take(seen)).toEqual(Option.some("8"));
-      yield* targets.forget(session);
+      yield* targets.prune((id) => id !== session);
       expect(yield* Queue.take(seen)).toEqual(Option.none());
       yield* targets.acted(session, { app: textEdit, window: windowOf("9"), screenshot: null });
       expect(yield* Queue.take(seen)).toEqual(Option.some("9"));

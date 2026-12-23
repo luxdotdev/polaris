@@ -28,7 +28,6 @@ import {
 import {
   Clock,
   Context,
-  Duration,
   Effect,
   Fiber,
   Layer,
@@ -150,8 +149,6 @@ const TURN_COMMANDS = [
   "RunShellCommand",
   "CompactSession",
 ] as const;
-
-const RESET_HANDOFF_TIMEOUT = Duration.minutes(2);
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
 
@@ -482,13 +479,11 @@ const make = Effect.gen(function* () {
 
     const handoff = sessionId === null ? reaction : rt.serially(sessionId)(reaction);
 
-    if (waitForHandoff)
-      return yield* handoff.pipe(
-        Effect.timeoutOrElse({
-          duration: RESET_HANDOFF_TIMEOUT,
-          orElse: () => Effect.logWarning(`Reset Continue handoff timed out for ${sessionId}`),
-        })
-      );
+    if (waitForHandoff && sessionId !== null) {
+      const { awaitResetHandoff } = yield* Effect.promise(() => import("./resetHandoff.ts"));
+
+      return yield* awaitResetHandoff(rt, sessionId, result.envelopes, handoff);
+    }
 
     const fiber = yield* Effect.forkIn(handoff, rt.engineScope);
 

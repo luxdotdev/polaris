@@ -35,7 +35,7 @@ export class WorktreeRequest extends Schema.Class<WorktreeRequest>("Constellatio
   leadPath: Schema.NullOr(Schema.String),
   branchPrefix: Schema.NonEmptyString,
   base: Schema.NullOr(Schema.String),
-  /** The caller explicitly chose a base; a reused checkout must be clean at that commit. */
+  /** A chosen base, or a new Loop Round's: a reused checkout must be clean at that commit. */
   exactBase: Schema.optional(Schema.Literal(true)),
   worktree: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
@@ -68,12 +68,22 @@ export const ClaimProbe = Schema.Struct({
 
 export const RecordedRemoteCheck = Schema.Struct({ reference: ToolCallReference, item: TurnItem });
 
+/** Why a worker Host's Attempt can't go on: its worker failed, or its Agent Session was archived. */
+export const RemoteAttemptEnd = Schema.Struct({
+  outcome: Schema.Literals(["failed", "lost"]),
+  reason: Schema.NonEmptyString,
+});
+
+export type RemoteAttemptEnd = typeof RemoteAttemptEnd.Type;
+
 export class ConstellationOutboxPacket extends Schema.Class<ConstellationOutboxPacket>(
   "ConstellationOutboxPacket"
 )({
   entry: ConstellationOutboxEntry,
   claimProbe: Schema.NullOr(ClaimProbe),
   recordedChecks: Schema.Array(RecordedRemoteCheck),
+  /** Set, the owner settles the Attempt; an older owner reads only the entry's WorkerBlock. */
+  ended: Schema.optionalKey(RemoteAttemptEnd),
 }) {}
 
 export const ConstellationRelayReceipt = Schema.TaggedUnion({

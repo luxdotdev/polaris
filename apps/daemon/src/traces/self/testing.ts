@@ -1,5 +1,5 @@
 /** A settable Developer Mode for Self-Trace tests. */
-import { DeveloperMode, type WorkspaceId } from "@polaris/protocol";
+import { DeveloperMode, type SelfSpan, type WorkspaceId } from "@polaris/protocol";
 import { Effect, Layer, Queue, SubscriptionRef } from "effect";
 import { DeveloperModeState } from "../../developerMode/service.ts";
 import { TraceStore } from "../storeService.ts";
@@ -72,4 +72,17 @@ export const makeTestDeveloperMode = Effect.fnUntraced(function* (
     layer: Layer.succeed(DeveloperModeState, state),
     set: (mode: DeveloperMode) => SubscriptionRef.set(ref, mode),
   };
+});
+
+/** Runs `effect` and returns the Self-Spans that ended under it. */
+export const spansOf = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const tracer = new SelfTracer({ warn: () => {}, error: () => {} });
+  const spans: Array<SelfSpan> = [];
+  tracer.setSink((batch) => void spans.push(...batch));
+  yield* effect.pipe(
+    Effect.withTracer(tracer),
+    Effect.ensuring(Effect.sync(() => tracer.setSink(null)))
+  );
+
+  return spans;
 });

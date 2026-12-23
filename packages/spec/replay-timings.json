@@ -1,15 +1,17 @@
 {
   "version": 1,
   "files": {
-    "scripts/constellation-replay/held.slow.test.ts": 24621,
-    "scripts/constellation-replay/inspection.slow.test.ts": 27747,
-    "scripts/constellation-replay/loop.slow.test.ts": 148761,
-    "scripts/constellation-replay/navigator.slow.test.ts": 337435,
-    "scripts/constellation-replay/navigatorWake.slow.test.ts": 137479,
-    "scripts/constellation-replay/replay.slow.test.ts": 229089,
-    "scripts/data-write-replay/replay.slow.test.ts": 7180,
-    "scripts/extensions-replay/replay.slow.test.ts": 4491,
-    "scripts/language-replay/replay.slow.test.ts": 5424,
-    "scripts/language-runtime/replay.slow.test.ts": 6943
+    "scripts/constellation-replay/replay.slow.test.ts": 438534,
+    "scripts/constellation-replay/navigatorWake.slow.test.ts": 184961,
+    "scripts/constellation-replay/navigator.slow.test.ts": 101897,
+    "scripts/constellation-replay/loop.slow.test.ts": 62390,
+    "scripts/constellation-replay/inspection.slow.test.ts": 15686,
+    "scripts/data-write-replay/replay.slow.test.ts": 13597,
+    "scripts/constellation-replay/held.slow.test.ts": 12798,
+    "scripts/language-runtime/replay.slow.test.ts": 7098,
+    "scripts/language-replay/replay.slow.test.ts": 5841,
+    "scripts/extensions-replay/replay.slow.test.ts": 5311,
+    "scripts/quint-checks.slow.test.ts": 2835,
+    "scripts/constellation-replay/harness.test.ts": 46
   }
 }

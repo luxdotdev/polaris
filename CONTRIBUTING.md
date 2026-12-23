@@ -38,7 +38,7 @@ Windows is experimental. The same commands work on Windows 11 x64, with these di
 - **You also need Git for Windows and Node 24 or later.** The git hooks are `sh` scripts, which Git for Windows runs. The lint runs oxlint through Node, which loads its TypeScript plugins; an older Node fails with "Unknown file extension .ts".
 - **The dev build has no macOS Daemon.** A darwin build needs `codesign`, so `dev` builds every other target. From a Windows checkout you can install a dev Daemon on This PC, a WSL distro, or a Linux or Windows Host, but not on a Mac.
 - **The dev Daemon listens on a named pipe**, not `daemon.sock` (ADR 0059). When an installed Polaris is running, `dev` uses its Daemon instead; set `POLARIS_DESKTOP_DAEMON=dev` to get the dev Daemon anyway.
-- **`bun run bench` and the Desktop smokes refuse outside Polaris**: there is no local lease on Windows yet (see The heavy lease).
+- **Script leases are local.** `bun run lease`, `bun run bench` and the Desktop smokes take a lock file in your temp directory, never the Daemon's lease (see The heavy lease).
 
 ## The stack, briefly
 
@@ -213,7 +213,16 @@ Wrap a heavy local run (a full suite, a build, a simulator) in the `heavy` lease
 bun run lease heavy -- bun run --cwd apps/daemon test
 ```
 
-Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held for your agent session and released when the command exits or its process dies; Settings → Hosts can change its capacity. Outside Polaris, on macOS and Linux, it falls back to an exclusive `flock` on `/tmp/polaris-heavy.lock`. The command inherits the locked file, so the lock lasts while the wrapper or the command runs and the kernel drops it when both are gone; a killed holder never leaves it behind. Anything at that path but a regular file of yours (a symlink, a FIFO, a directory) is refused. Windows has no local lease yet: outside Polaris, `bun run lease` refuses there and says so, so run the command directly. `bench` and `smoke` work the same way and the bench and smoke scripts take theirs themselves.
+Every run on a host takes the same local lock, `/tmp/polaris-heavy.lock`, whichever Harness or terminal started it:
+
+- **With `POLARIS_HOST_SOCKET`** (an agent session's shell) it first takes the Daemon's lease, held for that agent session until the command's process exits. Then it takes a shared `flock` on the file. The Daemon's lease has capacity 1, like `bench` and `smoke`; Settings → Hosts can change it, and the shared lock lets that many run together.
+- **Without it** (your terminal, or a Harness whose shell lacks the variable) it takes an exclusive `flock`, so it never runs beside any other holder.
+
+The command and the processes it starts inherit the open file, so the lock lasts until the last process holding it exits, not only the wrapper or the command. A background process the command leaves behind keeps the lock if it still has the file open. The kernel drops the lock with that last process, so a killed holder never leaves it behind. Anything at that path but a regular file of yours (a symlink, a FIFO, a directory) is refused.
+
+On Windows every run takes an exclusive lock on `polaris-heavy.lock` in your temp directory, with or without `POLARIS_HOST_SOCKET`: a file opened with no sharing, which Windows closes with its last holder.
+
+`bench` and `smoke` work the same way, and the bench and smoke scripts take theirs themselves. Use `bun run lease`, not `polaris lease`, for these three: `polaris lease` alone takes only the Daemon's lease, so a run without `POLARIS_HOST_SOCKET` doesn't see it.
 
 ### Quarantine
 
@@ -251,9 +260,9 @@ The nightly's bypass job lists each merge to main from the last day with that li
 
 ### A red main or nightly
 
-A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test. When a model or property test failed, the issue has the entry to commit with the fix (see [Regression entries](#regression-entries)).
+A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. The Nightly build files the same issues, and also when its whole run is cancelled. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test. When a model or property test failed, the issue has the entry to commit with the fix (see [Regression entries](#regression-entries)).
 
-A job no runner acquired has no result: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. A required job in this state still blocks `CI`, but `ci-red` warns without filing a test failure. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
+A job no runner acquired has no result: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. A required job in this state still blocks `CI`, but `ci-red` warns without filing a test failure. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. Nothing re-runs the Nightly build, so there a job without a runner files an issue. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
 
 ## Borrowed code
 

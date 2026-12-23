@@ -219,15 +219,16 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const requestedAt = turn.interruptRequestedAt;
 
+      if (requestedAt == null || turn.interruptUnconfirmedAt == null || entry.stopping) return;
+
+      // The command is already acknowledged, so the Turn says the server is still up.
+      const failed = Effect.flatMap(rt.now, (at) =>
+        rt.signal(sessionId, { type: "turn.forceStopFailed", turnId: turn.id, requestedAt, at })
+      );
+
       const restart = entry.session.restartServer?.();
 
-      if (
-        requestedAt == null ||
-        turn.interruptUnconfirmedAt == null ||
-        entry.stopping ||
-        restart === undefined
-      )
-        return;
+      if (restart === undefined) return yield* failed;
 
       const others = [...live].filter(
         ([id, e]) =>
@@ -246,9 +247,17 @@ const make = Effect.gen(function* () {
         for (const each of stopped) each.stopping = false;
       });
 
-      const confirmed = yield* restart.stop.pipe(Effect.onError(() => restore));
+      const confirmed = yield* restart.stop.pipe(
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logError(`restarting ${sessionId}'s Harness server failed`, error),
+            false
+          )
+        ),
+        Effect.onError(() => restore)
+      );
 
-      if (confirmed !== true) return yield* restore;
+      if (confirmed !== true) return yield* Effect.andThen(restore, failed);
 
       const at = yield* rt.now;
 

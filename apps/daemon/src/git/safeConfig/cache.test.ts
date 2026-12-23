@@ -46,6 +46,65 @@ const countGits = (...words: Array<string>) => {
 
 const countListings = () => countGits("config", "--list");
 
+/** Pipes the next `times` config listings through `sh`, which exits 0 whatever it lets by. */
+const cutListings = (times: number, sh: string) => {
+  const start = Bun.spawn;
+  let left = times;
+  const spawn = spyOn(Bun, "spawn");
+  spies.push(spawn);
+
+  const cut = (command: Array<string>, options: Parameters<typeof Bun.spawn>[1]) =>
+    command.includes("--list") && left-- > 0
+      ? start(["/bin/sh", "-c", `"$@" | { ${sh}; }`, "sh", ...command], options)
+      : start(command, options);
+
+  // SAFETY: the git code under test only calls the array form of Bun.spawn.
+  spawn.mockImplementation(cut as typeof Bun.spawn);
+};
+
+const shellTest = posixTest("it cuts git's output with /bin/sh");
+
+/** A folder in a repository whose config names a filter that leaves `ran` behind. */
+const filtered = async () => {
+  const markers = dir(tempDir("polaris-markers-"));
+  const root = dir(await makeRepo({ "a.txt": "a\n", ".gitattributes": "*.txt filter=late\n" }));
+  const pkg = join(root, "pkg");
+  mkdirSync(join(pkg, ".git"), { recursive: true });
+  const clean = join(markers, "clean");
+  write(markers, "clean", `#!/bin/sh\ntouch "${clean}.ran"\ncat\n`);
+  chmodSync(clean, 0o755);
+  await gitText(root, ["config", "filter.late.clean", clean]);
+  write(root, "a.txt", "b\n");
+
+  return { pkg, ran: () => existsSync(`${clean}.ran`) };
+};
+
+describe("a config listing cut short though git exited 0 (ENG-909)", () => {
+  const cuts = [
+    ["empty", "cat >/dev/null"],
+    ["cut inside the repository's config", "head -c 200"],
+  ] as const;
+
+  for (const [name, sh] of cuts)
+    shellTest(`${name}: is read again, and no filter runs`, async () => {
+      const { pkg, ran } = await filtered();
+      cutListings(1, sh);
+
+      expect(await gitText(pkg, ["status", "--porcelain"])).toBe(" M a.txt");
+      expect(ran()).toBe(false);
+    });
+
+  shellTest("twice: git is not run, and the next call works", async () => {
+    const { pkg, ran } = await filtered();
+    cutListings(2, "cat >/dev/null");
+
+    const refused = await gitText(pkg, ["status", "--porcelain"]).catch(String);
+    expect(refused).toContain("was cut short");
+    expect(await gitText(pkg, ["status", "--porcelain"])).toBe(" M a.txt");
+    expect(ran()).toBe(false);
+  });
+});
+
 describe("the cached config listing", () => {
   test("survives a branch switch and a commit on a detached HEAD", async () => {
     const root = dir(await makeRepo({ "a.txt": "a\n" }));

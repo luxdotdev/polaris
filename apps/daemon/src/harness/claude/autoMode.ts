@@ -1,5 +1,8 @@
 import type { Options, Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Effect } from "effect";
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Clock, Effect } from "effect";
 import { HarnessError, type OpenOptions } from "../HarnessDriver.ts";
 import type { QueryFn } from "./ClaudeDriver.ts";
 import { Inbox } from "./inbox.ts";
@@ -39,14 +42,73 @@ export const validateAutoModel = Effect.fn("Claude.validateAutoModel")(function*
   );
 });
 
+/** How long a passed preflight stands; `messageAutoFallback` still stops a session that loses auto. */
+export const AUTO_CHECK_TTL_MS = 120_000;
+
+const textOf = (path: string) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** The settings files that can refuse auto, by content: a repository's Worktrees share an answer. */
+const settingsIn = (cwd: string) =>
+  [
+    join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json"),
+    join(cwd, ".claude", "settings.json"),
+    join(cwd, ".claude", "settings.local.json"),
+  ].map(textOf);
+
+const binaryAt = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
+/**
+ * The preflights that passed lately (ENG-1329), so dispatching several workers starts one extra
+ * `claude`, not one each. Refusals are never kept, nor anything without a signed-in account.
+ */
+export const autoChecks = (account: () => string | null) => {
+  const passed = new Map<string, number>();
+
+  return {
+    keyOf: (path: string, requested: Pick<OpenOptions, "cwd" | "model">) => {
+      const who = account();
+
+      return who === null
+        ? null
+        : JSON.stringify([binaryAt(path), who, requested.model, ...settingsIn(requested.cwd)]);
+    },
+    holds: (key: string, now: number) => (passed.get(key) ?? 0) > now,
+    pass: (key: string, now: number) => {
+      for (const [old, until] of passed) if (until <= now) passed.delete(old);
+
+      passed.set(key, now + AUTO_CHECK_TTL_MS);
+    },
+  };
+};
+
 export const validateClaudePermissionMode = Effect.fn("Claude.validatePermissionMode")(function* (
-  driver: { readonly query: QueryFn; readonly claudePath: () => string | null },
+  driver: {
+    readonly query: QueryFn;
+    readonly claudePath: () => string | null;
+    readonly autoChecks: ReturnType<typeof autoChecks>;
+  },
   requested: Pick<OpenOptions, "cwd" | "model" | "permissionMode">
 ) {
   if (requested.permissionMode !== "auto") return;
   const path = driver.claudePath();
 
   if (path === null) return yield* failure(claudeNotInstalled());
+
+  const key = driver.autoChecks.keyOf(path, requested);
+
+  if (key !== null && driver.autoChecks.holds(key, yield* Clock.currentTimeMillis)) return;
 
   const options: Options = {
     cwd: requested.cwd,
@@ -91,6 +153,8 @@ export const validateClaudePermissionMode = Effect.fn("Claude.validatePermission
         Effect.fail(failure("Claude Code took too long to verify the auto permission mode")),
     })
   );
+
+  if (key !== null) driver.autoChecks.pass(key, yield* Clock.currentTimeMillis);
 });
 
 /** Claude can silently fall back on resume or after a model/setting change. Stop before tool execution. */

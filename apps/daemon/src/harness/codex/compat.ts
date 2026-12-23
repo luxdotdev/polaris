@@ -6,7 +6,7 @@
  * once more without the newer optional fields, which turns those features off
  * rather than failing the session or its Turn.
  */
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Schedule } from "effect";
 import type { HarnessError } from "../HarnessDriver.ts";
 import type * as P from "./protocol.ts";
 import type { RpcConnection } from "./RpcConnection.ts";
@@ -38,3 +38,17 @@ export const requestCompat = (
           : Effect.fail(error)
       )
     );
+
+/** What app-server answers a resume while it unloads that very thread (codex-cli 0.177.1). */
+export const isClosingThread = (error: HarnessError): boolean =>
+  error.message.includes("is closing; retry thread/resume");
+
+/** `thread/resume`, asked again for up to ten seconds while Codex is still unloading the thread. */
+export const resumeCompat = (
+  conn: RpcConnection,
+  params: P.ClientParams["thread/resume"],
+  older: P.ClientParams["thread/resume"]
+): Effect.Effect<P.RpcPayload, HarnessError> =>
+  requestCompat(conn, "thread/resume", params, older).pipe(
+    Effect.retry({ while: isClosingThread, schedule: Schedule.spaced("200 millis"), times: 50 })
+  );

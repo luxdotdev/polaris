@@ -166,7 +166,7 @@ export const AcceptBranchMode = Schema.Literals(["auto", "current", "create"]);
 
 export type AcceptBranchMode = typeof AcceptBranchMode.Type;
 
-/** One role's worker defaults in a new Constellation (spec §4, precedence 3). */
+/** A Harness, Model and effort the user picked; null leaves the Harness's own default. */
 export const RoleDefault = Schema.Struct({
   harness: HarnessKind,
   model: Schema.NullOr(Schema.String),
@@ -174,20 +174,6 @@ export const RoleDefault = Schema.Struct({
 });
 
 export type RoleDefault = typeof RoleDefault.Type;
-
-/**
- * Settings → Constellations: the workers' Harness/Model per role, backend and UI/design, and the
- * Inspector's (ADR 0119); null or absent, an Inspector starts on its Lead's. `navigator` is the
- * experimental Navigator (ADR 0124), absent meaning off.
- */
-export const ConstellationDefaults = Schema.Struct({
-  backend: RoleDefault,
-  ui: RoleDefault,
-  inspector: Schema.optionalKey(Schema.NullOr(RoleDefault)),
-  navigator: Schema.optionalKey(Schema.Boolean),
-});
-
-export type ConstellationDefaults = typeof ConstellationDefaults.Type;
 
 /** Whole minutes, 1 to 999: the field's range in Settings → Sessions. */
 export const LongTurnMinutes = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }));
@@ -239,8 +225,6 @@ export const SessionPrefs = Schema.Struct({
   acceptBranch: AcceptBranchMode,
   /** Per-Workspace overrides of `acceptBranch`, keyed `hostKey/workspaceId`. */
   workspaceAcceptBranch: Schema.Record(Schema.String, AcceptBranchMode),
-  /** What a new Constellation's workers start on, per role (Settings → Constellations). */
-  constellationDefaults: ConstellationDefaults,
   /** Compact a large session idle for 55 minutes, while its prompt cache is warm (ENG-562). */
   idleCompaction: IdleCompactionPref,
   /** A whole reply offered when a Turn ends (ENG-887, off by default); written to every Host. */

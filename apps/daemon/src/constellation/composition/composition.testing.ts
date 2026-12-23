@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { type AttemptId, HostResourcesSnapshot } from "@polaris/protocol";
+import { type AttemptId, type HostId, HostResourcesSnapshot } from "@polaris/protocol";
 import { Deferred, Effect, Layer } from "effect";
 import { Engine, EngineConfig } from "../../engine/Engine.ts";
 import { HOST } from "../../engine/constellation.testing.ts";
@@ -40,10 +40,13 @@ export const compositionOn = (
     driver,
     resources = compositionResources(),
     seed = Effect.void,
+    host = HOST,
   }: {
     readonly driver: FakeDriver;
     readonly resources?: Layer.Layer<HostResources>;
     readonly seed?: Effect.Effect<void, never, EventStore>;
+    /** Which Host this Daemon is, for a test with two (default: the owner). */
+    readonly host?: HostId;
   }
 ) => {
   const base = Layer.mergeAll(
@@ -51,7 +54,7 @@ export const compositionOn = (
     McpTokens.layer(join(root, "mcp.sqlite")),
     ConstellationLiveness.layer,
     resources,
-    Layer.succeed(ConstellationOwner)(HOST),
+    Layer.succeed(ConstellationOwner)(host),
     fakeServices(fakeEngineParts().fakes, [driver]),
     pendingReviewCheckoutGit,
     Layer.succeed(EngineConfig)({ idleTimeout: "1 hour", checkpointSweepInterval: null })

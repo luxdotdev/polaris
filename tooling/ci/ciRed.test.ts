@@ -23,6 +23,7 @@ const decodeWrite = Schema.decodeUnknownSync(
       variables: Schema.Struct({
         input: Schema.Struct({
           issueId: Schema.optional(Schema.String),
+          title: Schema.optional(Schema.String),
           description: Schema.optional(Schema.String),
           body: Schema.optional(Schema.String),
         }),
@@ -326,6 +327,75 @@ describe("ciRed against a fake GitHub and Linear", () => {
     ]);
     expect(writes[0]?.body).toContain("store > replays after a crash");
     expect(writes[0]?.body).toContain("project-polaris");
+  });
+
+  describe("a nightly build", () => {
+    const build = "Release / macOS arm64 build (no credentials)";
+    const title = `CI red: Nightly build / ${build}`;
+    const words = "The job was not acquired by Runner of type hosted even after multiple attempts";
+
+    const openIssue = {
+      id: "issue-build",
+      identifier: "ENG-903",
+      title,
+      url: "https://linear.app/luxdev/issue/ENG-903",
+      comments: { nodes: [] },
+    };
+
+    /** What Linear is asked to write after a build job ended so, given its open issues. */
+    const written = async (
+      job: { conclusion: string; steps?: Array<unknown>; said?: string },
+      open: Fixture["linear"]["issues"]["nodes"] = [],
+      noRunnerIsRed = true
+    ) => {
+      const { said, ...ended } = job;
+
+      const fake = fakeFetch({
+        jobs: {
+          total_count: 1,
+          jobs: [{ id: 7, name: build, status: "completed", html_url: "https://gh/7", ...ended }],
+        },
+        logs: {},
+        annotations: said ? { 7: [{ annotation_level: "failure", message: said }] } : {},
+        linear: { ...fixture.linear, issues: { nodes: open } },
+      });
+
+      await ciRed({ ...options, workflow: "Nightly build", noRunnerIsRed }, env, fake.fetch);
+
+      return fake.requests
+        .filter((request) => request.body.includes("mutation"))
+        .map((request) => decodeWrite(request.body).variables.input);
+    };
+
+    const noRunner = { conclusion: "cancelled", steps: [], said: words };
+
+    test.each([
+      ["failed", { conclusion: "failure" }, "failure on `main`"],
+      ["was cancelled", { conclusion: "cancelled", steps: [{}] }, "cancelled on `main`"],
+      ["got no runner", noRunner, "got no runner on `main`"],
+    ])(
+      "files an issue for a job that %s, and comments on one already open",
+      async (_, job, says) => {
+        const [filed, ...rest] = await written(job);
+        const [comment] = await written(job, [openIssue]);
+
+        expect(rest).toEqual([]);
+        expect(filed?.title).toBe(title);
+        expect(filed?.description).toContain(says);
+        expect(comment?.issueId).toBe("issue-build");
+        expect(comment?.body).toContain(says);
+      }
+    );
+
+    test("says the job recovered once it passes", async () => {
+      const [comment] = await written({ conclusion: "success" }, [openIssue]);
+
+      expect(comment?.body).toStartWith("Recovered:");
+    });
+
+    test("without the flag, for workflows that get a re-run, no runner still files nothing", async () => {
+      expect(await written(noRunner, [], false)).toEqual([]);
+    });
   });
 
   describe("a nightly model failure", () => {

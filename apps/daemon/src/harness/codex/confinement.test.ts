@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ReadConfinement } from "../confinement.ts";
-import { REVIEWER_PROFILE, reviewerConfig } from "./confinement.ts";
+import { reviewerConfig } from "./confinement.ts";
 
 const confinement: ReadConfinement = {
   root: "/srv/checkout",
@@ -11,7 +11,8 @@ const confinement: ReadConfinement = {
 };
 
 const filesystem = (executable: string | null) =>
-  reviewerConfig(confinement, { config: {} }, executable).permissions[REVIEWER_PROFILE]!.filesystem;
+  reviewerConfig(confinement, { config: {} }, executable, "profile").permissions["profile"]!
+    .filesystem;
 
 // ENG-758: Codex's bubblewrap runs its own binary first; under home it was invisible and every command failed.
 describe("the Reviewer's profile on Linux", () => {

@@ -117,7 +117,7 @@ here, so they never borrow the foreground Turn. Claude In Terminal, Windows Bash
 OpenCode and ACP launches
 also have no supported per-command injection here and remain null. Ordinary session
 endpoints and process-supplied `polaris.launch.*` attributes cannot establish launch
-authority. `environment.test.ts` pins Codex's null result, including reviewers.
+authority. `environment.slow.test.ts` pins Codex's null result, including reviewers.
 
 Forwarding and Vercel duplicate-export detection are ENG-674 and ENG-675. No Engine
 command, event-log semantics, protocol shape or model spec changes are required.
@@ -281,7 +281,7 @@ suppresses launch vendor fallback; an explicitly exported OTLP endpoint still wi
 forwarding switch overrides every source. The public `forwardTo` describes the effective target;
 repository discovery remains evidence in `detectedExporters`, with an unsaved suggestion caption.
 
-`forwarding-sources.test.ts` sends through the real receiver, store and forwarding queue to
+`forwarding-sources.slow.test.ts` sends through the real receiver, store and forwarding queue to
 loopback HTTP collectors. It covers a repository `AXIOM_URL` with launch-only credentials,
 unsaved OTLP/vendor endpoints, saved targets and launch-only vendor forwarding. Only Axiom's
 default remote service is replaced at the fetch boundary; no live vendor receives test data.
@@ -403,3 +403,8 @@ renderer's `features/selfTraces`) export the error's message only, never a stack
 process (Node) maps `Error.stack` only with `--enable-source-maps` or `setSourceMapsEnabled`, and
 Chromium never maps a renderer's `Error.stack` (only DevTools does). So when Desktop Spans start
 carrying stacks, main has to map them with the shipped `.map` files before export (ENG-755).
+
+A `sql.execute` span keeps its statement (`briefStatement` in `self/tracer.ts`, ENG-1335): placeholder lists and
+`VALUES` rows collapse to `(?, …)`, and a column named like a credential (`repo_key = ?`) loses only its
+placeholder to redaction. Loops that run on every delivery pass have no span of their own; the work
+they start does (ENG-1333).

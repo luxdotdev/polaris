@@ -34,7 +34,7 @@ const fresh = (): ApprovalRequest =>
     id: `r-card-${++next}`,
   });
 
-const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => {
+const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED, revokeWins = true) => {
   const target = dataSourceTarget(request);
 
   if (target === null) throw new Error("the fixture is a Data Source Approval");
@@ -47,6 +47,7 @@ const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => 
       who="Backfill currency"
       hostLabel="Mac Studio"
       sources={sources}
+      revokeWins={revokeWins}
     />
   );
 };
@@ -166,3 +167,27 @@ test.each([
     expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
   }
 );
+
+test("on a Host where a revoke can't beat a late answer, a target approved while it waits still asks (ENG-1754)", async () => {
+  const request = fresh();
+  const view = render(card(request, NOT_APPROVED, false));
+
+  view.rerender(card(request, APPROVED, false));
+  await act(drained);
+
+  expect(decisions()).toEqual([]);
+  expect(screen.queryByTestId("data-approval-settled")).toBeNull();
+
+  // Its Daemon upgraded, the list kept from before may hide a revoke the old one took.
+  view.rerender(card(request, APPROVED, true));
+  await act(drained);
+  expect(decisions()).toEqual([]);
+
+  // The user's own Deny still says what the list shows: agents can read it already.
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("data-approval-settled").textContent).toBe(
+      "Approved already. Agents can read it now."
+    )
+  );
+});

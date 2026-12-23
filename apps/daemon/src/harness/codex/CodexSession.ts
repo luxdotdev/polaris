@@ -59,7 +59,7 @@ import { CodexCompaction } from "./compaction.ts";
 import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
-import { requestCompat } from "./compat.ts";
+import { requestCompat, resumeCompat } from "./compat.ts";
 import { checkOpen, codexPick, turnFailure, turnPick, chosenFor } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
@@ -235,24 +235,16 @@ export const openSession = (
             { ...common, serviceName: "polaris" } satisfies P.ClientParams["thread/start"],
             olderCommon satisfies P.ClientParams["thread/start"]
           )
-        : yield* requestCompat(
+        : yield* resumeCompat(
             conn,
-            "thread/resume",
-            {
-              ...common,
-              threadId: options.resumeCursor,
-              excludeTurns: true,
-            } satisfies P.ClientParams["thread/resume"],
-            {
-              ...olderCommon,
-              threadId: options.resumeCursor,
-            } satisfies P.ClientParams["thread/resume"]
+            { ...common, threadId: options.resumeCursor, excludeTurns: true },
+            { ...olderCommon, threadId: options.resumeCursor }
           );
 
     const thread = decodeThread(threadResult);
 
     if (thread === null) return yield* codexError("Unexpected thread/start response from Codex");
-    const writable = writableThread(inspector, thread.sandbox);
+    const writable = writableThread(sandboxing.role, thread.sandbox);
 
     if (writable !== null) return yield* codexError(writable);
     const threadId = thread.thread.id;
