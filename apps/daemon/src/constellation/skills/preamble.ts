@@ -1,7 +1,7 @@
 import type { OpenOptions } from "../../harness/HarnessDriver.ts";
 import { visualizeGuidance } from "@polaris/visualization";
 
-export const POLARIS_PREAMBLE_VERSION = 6;
+export const POLARIS_PREAMBLE_VERSION = 7;
 
 type InstructionOptions = Pick<OpenOptions, "readOnly" | "constellation" | "constellations">;
 
@@ -56,6 +56,13 @@ export const polarisPreamble = (options: InstructionOptions): string => {
   if (history !== -1)
     features.push(
       `History: when you need earlier work from this session (lost to compaction) or from past sessions, search it with ${name(history, "search_history")} rather than guessing; open a match with ${name(history, "read_history")} and find sessions with ${name(history, "sessions")}.`
+    );
+
+  const origins = attachments.findIndex((a) => a.tools.some((t) => t.name === "origins"));
+
+  if (origins !== -1)
+    features.push(
+      `Before changing code you don't understand, call ${name(origins, "origins")} to find the sessions that wrote it and why.`
     );
 
   const visuals = attachments.find((a) => a.tools.some((t) => t.name === "visualize"));
