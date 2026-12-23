@@ -38,13 +38,15 @@ const RACES = {
 
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
 
+const POLLS = new Set(["WhileStatement", "DoWhileStatement", "ForStatement"]);
+
 /** Helpers wrapping helpers end here; a recursive helper can't loop the rule. */
 const MAX_DEPTH = 4;
 
 const message = (ms) =>
-  `A fixed ${ms} ms sleep in a test (the limit is ${MAX_SLEEP_MS} ms) is slow when it's long ` +
-  "enough and flaky when it isn't. Wait on a condition (poll, an event, a Deferred), or use " +
-  "TestClock for time the code under test measures.";
+  `A fixed ${ms} ms sleep in a test is slow when it's long enough and flaky when it isn't. ` +
+  "Wait on an event or a Deferred, use TestClock for time the code under test measures, or poll " +
+  `a condition in a loop (up to ${MAX_SLEEP_MS} ms a turn).`;
 
 const isMember = (node, object, property) =>
   node.type === "MemberExpression" &&
@@ -252,6 +254,17 @@ function isRaced(node) {
   return false;
 }
 
+/** Whether a loop repeats the sleep until something holds: a poll. A `for…of` only repeats a case. */
+function isPolled(node) {
+  for (let at = node.parent; at !== null && at !== undefined; at = at.parent) {
+    if (FUNCTIONS.has(at.type)) return false;
+
+    if (POLLS.has(at.type)) return true;
+  }
+
+  return false;
+}
+
 /** Whether the file imports TestClock, whose fibers' `Effect.sleep` is virtual time. */
 const usesTestClock = (program) =>
   program.body.some(
@@ -264,7 +277,7 @@ export const noFixedSleep = {
   meta: {
     type: "suggestion",
     docs: {
-      description: `No fixed sleeps over ${MAX_SLEEP_MS} ms in tests: wait on a condition or use TestClock.`,
+      description: `No fixed sleeps in tests, except a poll of up to ${MAX_SLEEP_MS} ms: wait on an event or use TestClock.`,
     },
   },
   create(context) {
@@ -280,7 +293,9 @@ export const noFixedSleep = {
 
       const ms = durationMs(sleep.argument, scope);
 
-      if (ms !== null && ms > MAX_SLEEP_MS && !isRaced(node)) {
+      if (ms === null || ms === 0 || isRaced(node)) return;
+
+      if (ms > MAX_SLEEP_MS || !isPolled(node)) {
         context.report({ node, message: message(ms) });
       }
     };
