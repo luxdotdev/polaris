@@ -72,7 +72,8 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   run now are the maker's chain's or the user's (`FOREIGN_CHAIN_REFUSAL`). An own-session
   Schedule is its session's: the rest of the chain may only pause or cancel it
   (`OTHER_SESSION_REFUSAL`), and no change points a Schedule into another session. A Schedule the user
-  paused is resumed or run only by the user, and paused Schedules count against the agent limit.
+  paused (or paused again after an agent or a failure did) is resumed or run only by the user, checked
+  again inside the commit (`refusedAtCommit`), and paused Schedules count against the agent limit.
   A firing's sessions carry the maker's chain (`Starter.Schedule.chain`) and share one running
   budget per chain. `withheld.ts` refuses a pair of running paired Sweeps and an Inspector.
 - One Schedule the pass can't evaluate is paused `invalid` (`live.ts`); a pass that fails anyway

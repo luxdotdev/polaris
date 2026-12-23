@@ -89,6 +89,9 @@ const unchanged = (current: Schedule, { schedule, manual }: Firing) =>
   same(current.authority, schedule.authority) &&
   (manual || (current.state === "active" && current.nextFiringAt === schedule.nextFiringAt));
 
+/** Why whoever asked for "run now" may not run it any more; the rule's own firings have no asker. */
+type DeniedNow = (model: ReadModel, current: Schedule) => NotGranted | null;
+
 const isShortId = Schema.is(ScheduleShortId);
 
 /** A ref shaped like a short id names a short id only, so no chosen id can shadow one. */
@@ -233,11 +236,12 @@ const make = Effect.gen(function* () {
 
   /** What stops the firing in `model`: run before it is sent, and again inside its commit. */
   const recheck =
-    (firing: Firing): Recheck =>
+    (firing: Firing, deniedNow: DeniedNow): Recheck =>
     (model) => {
       const current = bookOf(model).schedules.get(firing.schedule.id);
 
-      if (current === undefined || !unchanged(current, firing)) return STALE;
+      if (current === undefined || !unchanged(current, firing) || deniedNow(model, current))
+        return STALE;
       const stopped = preflight(model, { ...firing, schedule: current });
 
       if (stopped !== null) return stopped;
@@ -265,10 +269,10 @@ const make = Effect.gen(function* () {
     };
 
   /** Fires and records the outcome, or leaves it to the handoff; stale when nothing was sent. */
-  const fire = (firing: Firing, next: string | null) =>
+  const fire = (firing: Firing, next: string | null, deniedNow: DeniedNow = () => null) =>
     Effect.gen(function* () {
       busy.add(firing.schedule.id);
-      const check = recheck(firing);
+      const check = recheck(firing, deniedNow);
 
       const outcome =
         check(yield* store.model) ??
@@ -500,6 +504,9 @@ const make = Effect.gen(function* () {
         const current = bookOf(model).schedules.get(before.id);
 
         if (current === undefined) return refuse(new ScheduleUnknown({ id: ref }));
+        const denied = policy.refusedAtCommit(model, current, "change", by, edit);
+
+        if (denied !== null) return refuse(denied);
         const next = timed ? nextAfter(current, at, fields) : null;
 
         // An active Schedule always has a next firing, the floor after its last one applied.
@@ -546,16 +553,17 @@ const make = Effect.gen(function* () {
 
     const written = yield* write(request, (model) => {
       const current = bookOf(model).schedules.get(before.id);
+      // Only the user resumes or runs what the user paused.
+      const reason = by.kind === "user" ? "user" : "requested";
 
-      return current === undefined || current.state !== "active"
-        ? []
-        : [
-            DomainEvent.cases.SchedulePaused.make({
-              scheduleId: before.id,
-              // Only the user resumes or runs what the user paused.
-              reason: by.kind === "user" ? "user" : "requested",
-            }),
-          ];
+      // The user's pause also takes over one already paused for another reason (V-328).
+      const pauses =
+        current?.state === "active" ||
+        (reason === "user" && current?.state === "paused" && current.pauseReason !== "user");
+
+      return pauses
+        ? [DomainEvent.cases.SchedulePaused.make({ scheduleId: before.id, reason })]
+        : [];
     });
 
     return yield* scheduleIn(written.model, before.id, ref);
@@ -568,21 +576,30 @@ const make = Effect.gen(function* () {
     yield* policy.authorize(before, "resume", by);
     const at = yield* now;
 
-    const written = yield* write<ScheduleLimit | ScheduleTimeInvalid>(request, (model, refuse) => {
-      const current = bookOf(model).schedules.get(before.id);
+    const written = yield* write<ScheduleLimit | ScheduleTimeInvalid | NotGranted>(
+      request,
+      (model, refuse) => {
+        const current = bookOf(model).schedules.get(before.id);
 
-      if (current === undefined || current.state !== "paused") return [];
-      const next = nextAfter(current, at);
+        if (current === undefined || current.state !== "paused") return [];
+        const denied = policy.refusedAtCommit(model, current, "resume", by);
 
-      if (next === null) return refuse(noTimeLeft(current));
-      const limit = policy.limitAtCommit(model, current, "resume");
+        if (denied !== null) return refuse(denied);
+        const next = nextAfter(current, at);
 
-      if (limit !== null) return refuse(limit);
+        if (next === null) return refuse(noTimeLeft(current));
+        const limit = policy.limitAtCommit(model, current, "resume");
 
-      return [
-        DomainEvent.cases.ScheduleResumed.make({ scheduleId: before.id, nextFiringAt: iso(next) }),
-      ];
-    });
+        if (limit !== null) return refuse(limit);
+
+        return [
+          DomainEvent.cases.ScheduleResumed.make({
+            scheduleId: before.id,
+            nextFiringAt: iso(next),
+          }),
+        ];
+      }
+    );
 
     if (written.refused !== undefined) return yield* written.refused;
 
@@ -617,11 +634,15 @@ const make = Effect.gen(function* () {
     const firingId = requestReceipt(request);
     let schedule = before;
 
+    const deniedNow: DeniedNow = (model, current) =>
+      policy.refusedAtCommit(model, current, "runNow", by);
+
     // An edit landing between the read and the commit sends the edited Schedule instead.
     for (let tries = 0; tries < RUN_NOW_TRIES; tries++) {
       const outcome = yield* fire(
         { schedule, firingId, scheduledFor, missed: 0, manual: true },
-        null
+        null,
+        deniedNow
       );
 
       // A queued Turn waits for the Turn ahead of it; anything else settles as it starts.
@@ -629,6 +650,9 @@ const make = Effect.gen(function* () {
 
       if (outcome.kind !== "stale") break;
       schedule = yield* find(ref, by);
+      const denied = deniedNow(yield* store.model, schedule);
+
+      if (denied !== null) return yield* denied;
     }
 
     return yield* scheduleIn(yield* store.model, before.id, ref);

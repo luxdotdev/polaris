@@ -569,9 +569,31 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
       .pipe(Effect.catchTag("NotFound", () => Effect.fail(unknown)));
   });
 
+  /** `authorize`'s own rules on the model as it is now: null lets the action commit. */
+  const refusedAtCommit = (
+    model: ReadModel,
+    schedule: Schedule,
+    action: ScheduleAction,
+    by: Actor,
+    change?: ScheduleChange
+  ): NotGranted | null => {
+    if (by.kind === "user") return null;
+
+    const session =
+      by.kind === "agentSession" ? model.sessions.get(by.sessionId)?.session : undefined;
+
+    const refusal =
+      session === undefined
+        ? "The session that asked is gone."
+        : actionRefusal(model, schedule, session, action, change);
+
+    return refusal === null ? null : refuse(`schedules.${action}`, refusal);
+  };
+
   return {
     admit,
     authorize,
+    refusedAtCommit,
     sees: (schedule: Schedule, by: Actor, model: ReadModel) => scheduleVisible(model, schedule, by),
     check: (schedule: Schedule, model: ReadModel) => fireRefusal(model, schedule),
     /** Inside the commit: a create or resume that would pass the limit writes nothing. */
