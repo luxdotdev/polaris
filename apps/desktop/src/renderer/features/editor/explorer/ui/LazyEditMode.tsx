@@ -6,6 +6,7 @@
 import { type ComponentType, Suspense } from "react";
 import { useSelection } from "../../../../shell/hooks.ts";
 import { EditorPanel, ModeShell, SidebarFrame } from "../../../../shell/ModeFrame.tsx";
+import { useEditTerminalHeight } from "../../../terminal/index.ts";
 import { type ModeChunk, modeChunk, useModeChunk } from "../../../../shell/modeChunk.ts";
 
 /** What the wrapper takes from the chunk. */
@@ -21,14 +22,18 @@ const View = ({ chunk }: { chunk: ModeChunk<EditModeChunk> }) => {
   return <Loaded />;
 };
 
+const EditorFrame = ({ hostKey, workspaceId }: { hostKey: string; workspaceId: string }) => (
+  <EditorPanel terminal={useEditTerminalHeight(hostKey, workspaceId)} />
+);
+
 const EditShell = () => {
-  const { workspaceId } = useSelection();
+  const { hostKey, workspaceId } = useSelection();
 
   return (
     <ModeShell mode="edit">
-      {workspaceId === null ? null : (
+      {hostKey === null || workspaceId === null ? null : (
         <SidebarFrame label="Explorer">
-          <EditorPanel />
+          <EditorFrame hostKey={hostKey} workspaceId={workspaceId} />
         </SidebarFrame>
       )}
     </ModeShell>

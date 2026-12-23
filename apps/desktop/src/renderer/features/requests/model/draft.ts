@@ -22,6 +22,8 @@ export interface Draft {
   readonly auth: RequestAuth | null;
   /** The saved Request's first line, for "Open in Edit"; null until it is saved. */
   readonly line: number | null;
+  /** Rebuilt from a Span, which kept only part of the request: the pane says so until it's saved. */
+  readonly incomplete?: true;
 }
 
 /** Where a new or imported Request is saved (DESIGN.md, Requests → States). */
@@ -98,7 +100,9 @@ export const targetOf = (draft: Draft, saved: HttpRequest | undefined): RequestT
 
 /** A pasted curl command as a new draft named for its method and path. */
 export const draftFromAdHoc = (request: AdHocRequest, taken: ReadonlySet<string>): Draft => {
-  const path = request.url.replace(/^[a-z]+:\/\/[^/]+/i, "").split("?")[0] || "/";
+  const path =
+    request.url.replace(/^(?:[a-z]+:\/\/[^/]+|\{\{[^{}]*\}\})/i, "").split("?")[0] || "/";
+
   const base = `${request.method} ${path}`;
   let name = base;
 

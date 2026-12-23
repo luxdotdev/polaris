@@ -13,19 +13,35 @@ import { editModeOver } from "../features/editor/explorer/ui/LazyEditMode.tsx";
 import { requestsModeOver } from "../features/requests/ui/LazyRequestsMode.tsx";
 import { reviewViewOver } from "../features/review/ui/LazyReview.tsx";
 import { tracesModeOver } from "../features/traces/ui/LazyTracesMode.tsx";
+import { drawerKey, updateDrawer } from "../features/terminal/store.ts";
+import {
+  emptyDrawer,
+  putTab,
+  SHELL_TAB,
+  type TerminalTab,
+} from "../features/terminal/model/tabs.ts";
+import { FIXTURE_CHECKOUT } from "../features/traces/preview/fixtures.ts";
+import type { AppState } from "../store/store.ts";
 import { AT, providers } from "../features/traces/ui/mode.testing.tsx";
 
-afterEach(cleanup);
+const DRAWER = drawerKey(AT.hostKey, FIXTURE_CHECKOUT.workspaceId);
+
+afterEach(() => {
+  cleanup();
+  updateDrawer(DRAWER, () => emptyDrawer);
+});
 
 const never = () => new Promise<never>(() => undefined);
 
-const mount = (node: ReactNode) => {
-  const { wrapper: Wrapper } = providers({
+const mount = (node: ReactNode, change: (state: AppState) => Partial<AppState> = () => ({})) => {
+  const { store, wrapper: Wrapper } = providers({
     watch: () => () => undefined,
     get: never,
     span: never,
     compare: never,
   });
+
+  store.setState(change);
 
   return render(<Wrapper>{node}</Wrapper>);
 };
@@ -97,6 +113,57 @@ for (const mode of MODES) {
     expect(within(main).getByRole("region", { name: mode.panel })).not.toBeNull();
   });
 }
+
+const shell: TerminalTab = {
+  key: SHELL_TAB,
+  title: "ledger",
+  cwd: "/Users/lucas/code/ledger",
+  argv: null,
+  sessionId: null,
+  terminalId: "term-1",
+  status: { kind: "live" },
+};
+
+test("Edit with its terminal open: the shell draws the terminal card at its height, over a status strip", async () => {
+  const View = editModeOver(await chunkOf({ EditMode: Loaded }, false));
+
+  // Tucked is Orchestrate's: Edit still shows the terminal.
+  updateDrawer(DRAWER, (d) => ({ ...putTab(d, shell), height: 333, tucked: true }));
+  mount(<View />);
+
+  const terminal = screen.getByRole("region", { name: "Terminal" });
+
+  expect(terminal.querySelector<HTMLElement>("[style]")?.style.height).toBe("333px");
+  expect(screen.queryByTestId("shell-status-strip")).not.toBeNull();
+});
+
+test("Edit with its terminal hidden: the shell draws no terminal card or strip", async () => {
+  const View = editModeOver(await chunkOf({ EditMode: Loaded }, false));
+
+  updateDrawer(DRAWER, (d) => ({ ...putTab(d, shell), open: false }));
+  mount(<View />);
+
+  expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+  expect(screen.queryByTestId("shell-status-strip")).toBeNull();
+});
+
+/** Mac Studio on a Daemon from before Traces and Requests. */
+const olderDaemon = (state: AppState): Partial<AppState> => ({
+  hosts: state.hosts.map((h) => ({ ...h, status: { ...h.status, capabilities: [] } })),
+});
+
+test.each([
+  ["Traces", "traces-unsupported", "Traces need a newer daemon on Mac Studio"],
+  ["Requests", "requests-unsupported", "Requests need a newer daemon on Mac Studio"],
+])("%s on an older Daemon: the shell already says to update it", async (name, testId, title) => {
+  const View = await MODES.find((m) => m.name === name)!.view(false);
+
+  mount(<View />, olderDaemon);
+
+  expect(screen.getByRole("main").getAttribute("aria-busy")).toBe("true");
+  expect(screen.getByTestId(testId).textContent).toContain(title);
+  expect(screen.queryByRole("complementary", { name })).toBeNull();
+});
 
 test("Review: the queue, centre panel and risk column show while its chunk loads", async () => {
   const View = await Review(false);

@@ -16,6 +16,8 @@ export { openNewDraft, openRequest, requestsView, useRequestsView } from "./mode
 
 export { loadSend } from "./model/resend.ts";
 
+export { draftFromSpan } from "./model/fromSpan.ts";
+
 export { openLoggedSend } from "./data/openSend.ts";
 
 export { openSend } from "./model/sendLogView.ts";

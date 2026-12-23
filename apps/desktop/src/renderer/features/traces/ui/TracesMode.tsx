@@ -6,7 +6,8 @@
  * its own file (slots.ts) so its owner replaces it alone.
  */
 import type { SessionId } from "@polaris/protocol";
-import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import { Horizon, PixelHourglassIcon } from "@polaris/ui";
+import { ModeNotice } from "../../../shell/ModeFrame.tsx";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useApp, useSelection } from "../../../shell/hooks.ts";
 import { useTraces } from "../data/hooks.tsx";
@@ -28,6 +29,7 @@ import { TraceBar } from "./TraceBar.tsx";
 import { TraceMain } from "./TraceMain.tsx";
 import { WorkingStrip } from "./WorkingStrip.tsx";
 import { TracesSetup } from "./setup/TracesSetup.tsx";
+import { TracesUnsupported } from "./Unsupported.tsx";
 import { workbenchOf, WorkbenchView } from "./workbench.ts";
 import { useSetupPlace } from "./setup/useSetupPlace.ts";
 
@@ -60,22 +62,6 @@ const SetupAt = ({
   at: TracesSessionKey;
   workspaceId: string;
 }) => <TracesSetup state={state} place={useSetupPlace(at, workspaceId)} />;
-
-const Centered = ({
-  testId,
-  icon,
-  title,
-  fact,
-}: {
-  testId: string;
-  icon: React.ReactNode;
-  title: string;
-  fact: string;
-}) => (
-  <div className="grid flex-1 place-items-center" data-testid={testId}>
-    <EmptyState icon={icon} title={title} fact={fact} />
-  </div>
-);
 
 /** Self-Traces in place of the checkout's while the Polaris switch is on, wherever it shows. */
 const usePolarisScope = (at: TracesSessionKey) => {
@@ -153,15 +139,7 @@ const Shown = ({
 }) => {
   const unavailable = useTracesUnavailable(hostKey);
 
-  if (unavailable !== null)
-    return (
-      <Centered
-        testId="traces-unsupported"
-        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-        title={unavailable}
-        fact="Update the daemon in Settings → Hosts to see this checkout's traces"
-      />
-    );
+  if (unavailable !== null) return <TracesUnsupported title={unavailable} />;
 
   return <Workbench slot={{ at: { hostKey, sessionId }, hostKey, workspaceId }} />;
 };
@@ -174,7 +152,7 @@ export const TracesMode = () => {
       <TopBar />
       <main className="flex min-h-0 flex-1 flex-col">
         {hostKey === null || workspaceId === null || sessionId === null ? (
-          <Centered
+          <ModeNotice
             testId="traces-no-session"
             icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
             title="No agent session to show traces for"

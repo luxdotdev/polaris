@@ -60,8 +60,13 @@ const Shown = ({
     [hostKey, sessionId, scope]
   );
 
+  // Clipped: in a narrow window the span panel leaves less room than the ruler and toolbar need.
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="traces-main" data-view={view}>
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-clip"
+      data-testid="traces-main"
+      data-view={view}
+    >
       <Toolbar view={view} onView={onView} trace={trace} />
       {view === "waterfall" ? (
         <Waterfall trace={trace} mark={mark} spanId={spanId} onSelect={onSelect} />
