@@ -8,7 +8,11 @@ import { type Modes, regularMode } from "./labelSnapshot.ts";
 /** Files that load no code. Any other file outside JS/TS has dependencies the scan can't read. */
 const INERT: ReadonlySet<string> = new Set([".json", ".md", ".txt"]);
 
-const inert = (path: string) => INERT.has(posix.extname(path));
+/** Named like data, but they run commands or name the scripts that do. */
+const COMMANDS: ReadonlySet<string> = new Set(["CMakeLists.txt", "package.json"]);
+
+const inert = (path: string) =>
+  INERT.has(posix.extname(path)) && !COMMANDS.has(posix.basename(path));
 
 type Lookup = {
   readonly api: Awaited<ReturnType<typeof loadAstGrep>>;

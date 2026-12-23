@@ -166,6 +166,8 @@ test.each([
   ["a package or alias import", "wide.ts", "import { value } from '@fixtures/first';\n"],
   ["an unresolved import", "wide.ts", "export { value } from './missing';\n"],
   ["a computed loader", "wide.ts", "export const load = (name: string) => import(name);\n"],
+  ["build commands", "CMakeLists.txt", "execute_process(COMMAND node first.ts)\n"],
+  ["package scripts", "package.json", '{"scripts":{"build":"node first.ts"}}\n'],
   ["a language the scan cannot read", "tool.py", "print('ready')\n"],
 ])(
   "V-76: a cited file with %s cannot rule out the change, without hiding the others",
