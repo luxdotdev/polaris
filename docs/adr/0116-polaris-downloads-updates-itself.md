@@ -38,24 +38,28 @@ from the internet.
   no such name, and a server that ignores the range, start over.
 - **The pending folder is private.** It is created `0700` and refused if it is a symlink; the
   partial file is opened without following symlinks. The finished file is opened once, the
-  same way: that descriptor is hashed (Windows), must still be the file its path names after
-  the check that reads the path (`ditto`, macOS; device and inode compared), and is what the
-  local feed serves every request from.
-- **Verification before Squirrel sees it.** macOS: the zip is unpacked with `ditto` and must
-  hold one app whose signature is intact (`codesign --verify --deep --strict`) and satisfies
-  the running app's designated requirement, the test Squirrel.Mac applies itself. `ditto`
-  keeps entries that climb (`../`) or are absolute inside the folder and will not write through
-  a symlink. The unpacked app may take 2 GiB: a zip whose own listing (`zipinfo -t`) adds up to
-  more, or can't be read, is refused unopened. `ditto` does not honour the sizes a zip states,
-  so the folder is also measured (`du`, one scan at a time, 100 ms apart, killed when `ditto`
-  ends) and `ditto` is killed once it passes twice the listed size plus 64 MiB of block
-  rounding, or 2 GiB. A scan that exits
-  non-zero skipped something, so its total is only a lower bound: `ditto`'s own temporary files
-  vanish under a scan, so one miss is ordinary, but three in a row kill `ditto`, and the scan
-  after it ends must be clean. The feed
-  names no size or hash for the zip, so the size is the server's `Content-Length`. Windows:
-  the package's size and SHA-1 must equal the RELEASES entry fetched over `https`; Windows
-  builds carry no Authenticode signature to check. A file that fails is deleted.
+  same way: that descriptor is what is checked (hashed on Windows, unpacked on macOS), must
+  still be the file its path names afterwards (device and inode compared), and is what the local
+  feed serves every request from. On macOS its size and change times must also be the same after
+  the check, so a write in place while it unpacked is refused.
+- **Verification before Squirrel sees it.** macOS: the zip must hold one app whose signature is
+  intact (`codesign --verify --deep --strict`) and satisfies the running app's designated
+  requirement, the test Squirrel.Mac applies itself. **Polaris unpacks the zip itself**
+  (`unzip.ts`, ENG-989): `ditto` reads a path, not a descriptor, and doesn't honour the sizes a
+  zip states, so its disk use could only be watched, not limited. The unpacked app may take
+  2 GiB: a listing that adds up to more is refused before anything is written, every file and
+  folder counting at least one 4 KiB block, and an entry that unpacks past its own listed size
+  stops at that chunk, which is never written. Only plain files, folders and symlinks are taken,
+  by relative paths that never climb; a name used twice is refused, and symlinks are made last,
+  so nothing is written through one. Encrypted and zip64 archives are refused. `ditto`'s
+  `._name` files are left out when `name` is listed: they hold extended attributes, which it
+  would set on `name`. The feed names no size or hash for the zip, so the size is the server's
+  `Content-Length`. Windows: the package's size and SHA-1 must equal the RELEASES entry fetched
+  over `https`, and its SHA-256 the feed's `X-Polaris-SHA256` header (GitHub's digest of the
+  asset, ENG-1232). RELEASES has no room for a second hash and installed Apps refuse a line they
+  don't know, hence a header. An answer without one is checked by SHA-1 alone, so a feed or
+  asset that names no digest strands nobody; one that is malformed is refused. Windows builds
+  carry no Authenticode signature to check. A file that fails is deleted.
 - **The local feed** is an HTTP server bound to `127.0.0.1` on a port the OS picks, alive only
   while Squirrel reads it. It answers a request only when the peer address is loopback, the
   `Host` header is its own `127.0.0.1:<port>`, the method is GET or HEAD and the path is under
@@ -116,5 +120,6 @@ from the internet.
   without an `ETag` or `Last-Modified` a dropped download starts over.
 - If Squirrel ever ended operations out of order, an unnamed event would be tied to the wrong
   one; the newer handover would then time out instead of failing at once.
-- The unpacking limit can be passed by what `ditto` writes during one scan and its 100 ms gap.
-- A stable Windows build signed with Authenticode later should add that check beside SHA-1.
+- A Release zip must stay one Polaris's own unpacker reads: stored or deflated entries, no zip64
+  (under 4 GiB and 65,535 entries).
+- A stable Windows build signed with Authenticode later should add that check beside the hashes.
