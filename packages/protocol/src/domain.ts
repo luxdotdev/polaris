@@ -522,6 +522,8 @@ export const TurnItem = Schema.TaggedUnion({
     id: Schema.String,
     startedAt,
     command: Schema.String,
+    /** The command as the Harness's Model sent it, when the Harness reports it shortened. */
+    sentCommand: Schema.optionalKey(Schema.String),
     cwd: Schema.String,
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),

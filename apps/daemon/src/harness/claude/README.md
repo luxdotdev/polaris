@@ -70,6 +70,7 @@ Engine wiring: with a hook receiver the driver offers `terminalFollow` (`receive
 ## Known gaps / TODO
 
 - Claude Code doesn't report Bash exit codes: a successful foreground result records exit 0; a failure `status: failed` with a null `exitCode` (so it can't back a Verified receipt), and an interrupted run, one with a `returnCodeInterpretation` (a non-zero exit Claude Code didn't count as an error) or one in the background null.
+- Claude Code drops a leading `cd <its current directory> &&` from the Bash input it reports (2.1.355), though the streamed input keeps it. The item's `command` is the reported one and `sentCommand` the streamed one (`sentCommands.ts`), so a worker's receipt matches the command it sent (ENG-1744).
 - Steer was verified against a real mid-Turn run (`apps/daemon/scripts/e2e-claude-steer.ts`, gated by `POLARIS_E2E_CLAUDE_STEER=1`, `haiku`): a Turn counting to 10 with one `sleep 1; echo N` Bash call per number was steered "stop at 5" after 2; Claude folded it in between tool calls, echoed 1–5, replied "I stopped at 5 as requested.", and the Polaris Turn ended once, `completed`, with no second Turn.
 - In Terminal, permission prompts are informational only; answering them from a Client would need a `PermissionRequest` hook that blocks the TUI, which we chose not to do.
 - A user setting `allowedHttpHookUrls` without a loopback entry, or `disableAllHooks`, silently disables follow-along.
