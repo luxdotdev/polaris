@@ -49,7 +49,7 @@ export function HarnessPicker({
       aria-label={`${harnessHue(harness).name}, ${model}`}
       className={cn(
         CHIP,
-        "min-w-0 shrink gap-[7px] pr-row-x pl-gap",
+        "group/model min-w-0 shrink gap-[7px] pr-row-x pl-gap",
         working && "border-[color-mix(in_oklab,var(--harness)_30%,transparent)]",
         className
       )}
@@ -70,13 +70,17 @@ export function HarnessPicker({
         {harnessHue(harness).handle}
       </span>
       {/* A model id the Harness invents can run long; it truncates before the status chips go. */}
-      <span className="text-caption text-text-subtle min-w-0 truncate" title={model}>
+      <span className={CHIP_MODEL} title={model}>
         {model}
       </span>
       {suffix}
     </button>
   );
 }
+
+/** Brightens with the chip: subtle text is under 4.5:1 on the hover fill (ENG-1411). */
+const CHIP_MODEL =
+  "text-caption text-text-subtle group-hover/model:text-text-default group-data-[state=open]/model:text-text-default min-w-0 truncate";
 
 /** The footer's 30px pill: the model chip, the context ring, the permission mode. */
 export const CHIP =
