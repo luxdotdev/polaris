@@ -105,6 +105,7 @@ const ask = (backend: ReplyBackend, choice: RunnableFallback, prompt: string) =>
           schema: replyJsonSchema,
           model: choice.model,
           effort: choice.effort,
+          daybreak: choice.daybreak,
           read: false,
         },
         dir

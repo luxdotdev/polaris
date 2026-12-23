@@ -17,8 +17,9 @@ import { HostStateNote } from "../../../shell/HostState.tsx";
 import { hostInSentence } from "../../../shell/hostCopy.ts";
 import { useNav, useShellActions } from "../../../shell/hooks.ts";
 import { useMentionSearch } from "../../composer/index.ts";
+import { withDaybreak } from "../../harness/index.ts";
 import { useSettings } from "../../settings/index.ts";
-import { hasCapability } from "../../session/hooks.ts";
+import { hasCapability, useHost } from "../../session/hooks.ts";
 import { defaultPlacement, type PlacementChoice } from "../../session/model/newSession.ts";
 import { patchSessionUi, uiKey, useSessionUi } from "../../session/state.ts";
 import { DraftComposer } from "../../session/ui/DraftComposer.tsx";
@@ -95,7 +96,7 @@ const useLoad = (
     loaded.current = schedule.id;
 
     if (!Predicate.isTagged(schedule.target, "NewSession")) return;
-    const { harness, model, effort, permissionMode, placement } = schedule.target.start;
+    const { harness, model, effort, daybreak, permissionMode, placement } = schedule.target.start;
 
     patchSessionUi(key, () => ({ draft: schedule.message }));
     apply(scheduleWhen(schedule, now()), placementChoice(placement));
@@ -103,7 +104,10 @@ const useLoad = (
 
     if (!isKnownHarness(harness)) return;
     start.setPicked({ kind: "harness", harness });
-    start.setModels({ ...start.models, [harness]: { model, effort, serviceTier: null } });
+    start.setModels({
+      ...start.models,
+      [harness]: withDaybreak({ model, effort, serviceTier: null }, daybreak),
+    });
   }, [schedule, start, key, apply, now]);
 };
 
@@ -131,7 +135,10 @@ export const NewSchedulePage = ({
   onCancel,
   now = wallClock,
 }: NewSchedulePageProps) => {
-  const start = useStartChoices(hostKey, null, { daybreak: false });
+  const start = useStartChoices(hostKey, null, {
+    daybreak: hasCapability(useHost(hostKey), "session.daybreak-choices"),
+  });
+
   const { host, hostModel } = start;
   const workspace = hostModel.workspaces.get(workspaceId);
   const key = uiKey(hostKey, `schedule:${workspaceId}`);
@@ -183,6 +190,7 @@ export const NewSchedulePage = ({
     harness: start.startable ? harness : null,
     model: model?.model ?? null,
     effort: model?.effort ?? null,
+    daybreak: model?.daybreak,
     permissionMode: start.starting.mode,
     placement: where,
   };

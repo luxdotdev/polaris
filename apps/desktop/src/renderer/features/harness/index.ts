@@ -25,6 +25,8 @@ export { limitAge, withoutCodexBar } from "./model/limits.ts";
 
 export { AvailabilityCheck } from "./model/check.ts";
 
+export { DaybreakRow, daybreakFor, daybreakRowOf, withDaybreak } from "./model/daybreak.ts";
+
 export { useGrantedChoice, useModelGate } from "./granted.ts";
 
 export {

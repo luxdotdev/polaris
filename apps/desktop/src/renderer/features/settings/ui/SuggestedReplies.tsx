@@ -3,11 +3,11 @@
  * fallback Harness and Model for Harnesses without their own, and what it costs. One setting for
  * every host: the Desktop App writes it to each (suggestedRepliesSync).
  */
-import { AUTO_SUGGESTED_REPLY_FALLBACKS } from "@polaris/protocol";
+import { AUTO_SUGGESTED_REPLY_FALLBACKS, normalizedPick } from "@polaris/protocol";
 import { cn, SettingsCard, SettingsSwitch, SettingsWell } from "@polaris/ui";
 import type { SuggestedRepliesPref } from "../../../../shared/contract.ts";
 import { commitMessageModel } from "../../../../shared/sessionPrefs.ts";
-import type { Choice } from "../model/reviewer.ts";
+import { type Choice, setDaybreak } from "../model/reviewer.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
 import { useResolvedFallbacks } from "../suggestedRepliesSync.ts";
 import { ReviewerChoice, useModelName } from "./ReviewerChoice.tsx";
@@ -22,11 +22,9 @@ const fallbackFor = (next: Choice, previous: Choice | null): Choice => {
       ? next.model
       : (auto?.model ?? commitMessageModel(next.harness));
 
-  return {
-    harness: next.harness,
-    model,
-    effort: auto !== undefined && auto.model === model ? auto.effort : null,
-  };
+  const effort = auto !== undefined && auto.model === model ? auto.effort : null;
+
+  return setDaybreak({ harness: next.harness, model, effort }, next.daybreak === true);
 };
 
 /** The fallback the user picked, else the one the first answering Host resolves to. */
@@ -43,7 +41,9 @@ export const fallbackCost = (model: string | null) =>
     : `Polaris writes each one with a small request on ${model} after each turn.`;
 
 export const SuggestedRepliesCard = () => {
-  const { enabled, fallback } = useSettings((s) => s.sessions.suggestedReplies);
+  const { enabled, fallback: saved } = useSettings((s) => s.sessions.suggestedReplies);
+  // A saved retired Daybreak id reads as the Model it is now (ADR 0147).
+  const fallback = saved === null ? null : normalizedPick(saved);
   const modelHost = useModelHost();
   const resolved = useResolved(fallback);
   const resolvedHost = resolved === null ? null : modelHost(resolved.harness);
@@ -83,6 +83,7 @@ export const SuggestedRepliesCard = () => {
               value={fallback}
               allowAuto
               modelOnly
+              daybreak
               modelHost={modelHost}
               onChange={(next) =>
                 save({ fallback: next === null ? null : fallbackFor(next, fallback) })

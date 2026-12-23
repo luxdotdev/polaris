@@ -51,9 +51,14 @@ import {
   type Settled,
   STALE,
 } from "./firing.ts";
-import { emptySchedules, patchSchedule, scheduleIdOf } from "./fold.ts";
+import { emptySchedules, forwardTarget, patchSchedule, scheduleIdOf } from "./fold.ts";
 import { handedOff, settlerFor, pendingFirings } from "./handoff.ts";
-import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
+import {
+  type Admitted,
+  daybreakTargetRefusal,
+  type ScheduleAction,
+  ScheduleAuthorityPolicy,
+} from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
 import { graceRefusal, iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
@@ -114,16 +119,17 @@ const graceOf = (input: ScheduleCreateInput) => {
   return Predicate.isTagged(input.rule, "Once") ? null : SCHEDULE_RECURRING_GRACE_SECONDS;
 };
 
-/** An agent may send a Schedule only into its own session. */
+/** An agent may send a Schedule only into its own session; Daybreak only to a Model that has it. */
 const targetRefusal = (target: Schedule["target"], by: Actor, what: string) =>
-  Predicate.isTagged(target, "OwnSession") &&
+  daybreakTargetRefusal(target, what) ??
+  (Predicate.isTagged(target, "OwnSession") &&
   !(by.kind === "agentSession" && by.sessionId === target.sessionId)
     ? new NotGranted({
         what,
         needed: null,
         reason: "A Schedule can send a Turn only into the session of the agent that makes it.",
       })
-    : null;
+    : null);
 
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -460,10 +466,11 @@ const make = Effect.gen(function* () {
   });
 
   const create = Effect.fnUntraced(function* (
-    input: ScheduleCreateInput,
+    given: ScheduleCreateInput,
     by: Actor,
     request: CommandId
   ) {
+    const input = { ...given, target: forwardTarget(given.target) };
     const model = yield* store.model;
     const existing = bookOf(model).schedules.get(input.scheduleId);
 
@@ -503,10 +510,13 @@ const make = Effect.gen(function* () {
   /** Asks where the policy says to, then commits; null when the user paused another one since. */
   const askAndChange = Effect.fnUntraced(function* (
     ref: ScheduleRef,
-    edit: ScheduleChange,
+    given: ScheduleChange,
     by: Actor,
     request: CommandId
   ) {
+    const edit =
+      given.target === undefined ? given : { ...given, target: forwardTarget(given.target) };
+
     const before = yield* find(ref, by);
 
     if (yield* replayed(request)) return before;

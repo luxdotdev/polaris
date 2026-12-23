@@ -11,12 +11,14 @@ import {
   type ScheduleCreateInput,
   type ScheduleId,
   type ScheduleLimit,
+  type ScheduleTarget,
   type ScheduleUnknown,
   type SessionId,
   Starter,
 } from "@polaris/protocol";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Predicate, Result } from "effect";
 import { Engine } from "../engine/Engine.ts";
+import { sessionPick } from "../engine/session.model.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { Actor } from "../transport/actor.ts";
@@ -30,6 +32,17 @@ import {
 import type { ScheduleChange } from "./service.ts";
 
 export type { FireRefusal, ScheduleAction } from "./authority.ts";
+
+/** Why each firing of `target` would be refused: Daybreak Red, or Daybreak outside Codex (ADR 0147). */
+export const daybreakTargetRefusal = (target: ScheduleTarget, what: string): NotGranted | null => {
+  if (!Predicate.isTagged(target, "NewSession")) return null;
+  const { harness, model, daybreak } = target.start;
+  const pick = sessionPick(harness, model, daybreak);
+
+  return Result.isFailure(pick)
+    ? new NotGranted({ what, needed: null, reason: pick.failure })
+    : null;
+};
 
 /** Who a new Schedule says made it, and the authority its firings keep. */
 export interface Admitted {

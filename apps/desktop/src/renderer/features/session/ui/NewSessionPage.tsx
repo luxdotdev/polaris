@@ -278,7 +278,7 @@ const withoutDaybreak = (models: Models): Stripped => {
 };
 
 export interface StartOptions {
-  /** What this page starts can carry Daybreak; Schedules can't yet (ENG-1654). */
+  /** What this page starts can carry Daybreak; a Schedule can't on an older Daemon (ADR 0147). */
   readonly daybreak?: boolean;
   /** The page's `uiKey`: leaving it keeps the Harness and Models with the draft until it is sent. */
   readonly keep?: string;
@@ -474,7 +474,7 @@ export const StartNotes = ({
     )}
     {start.droppedDaybreak ? (
       <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="daybreak-note">
-        {`Daybreak can't be scheduled yet, so ${noun} starts without it.`}
+        {`This host's daemon can't schedule Daybreak yet, so ${noun} starts without it.`}
       </p>
     ) : null}
     {start.gated.note === null ? null : (

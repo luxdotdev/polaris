@@ -3,11 +3,13 @@ import {
   AUTO_SUGGESTED_REPLY_FALLBACKS,
   type HarnessKind,
   type HostHarnesses,
+  normalizeDaybreak,
   type PlanLimit,
   type SuggestedReplyFallback,
   type SuggestedReplySettings,
   type Turn,
 } from "@polaris/protocol";
+import { Result } from "effect";
 import { isActiveHarnessLimit } from "../usage/service.ts";
 import { lastTurn, type SessionRecord } from "../store/model.ts";
 
@@ -59,10 +61,35 @@ export interface RunnableFallback {
   readonly harness: InlineHarness;
   readonly model: SuggestedReplyFallback["model"];
   readonly effort: SuggestedReplyFallback["effort"];
+  /** Codex's Daybreak Blue (ADR 0147). */
+  readonly daybreak: boolean;
 }
 
 const ready = (report: HostHarnesses, harness: HarnessKind) =>
   report.harnesses.some((entry) => entry.harness === harness && entry.status === "ready");
+
+/**
+ * A pick an inline runner can take now, its retired Daybreak id mapped forward; null when its
+ * Harness has no runner or isn't ready, or it asks for Daybreak Red or for Daybreak off Codex.
+ */
+export const runnableOf = (
+  pick: Pick<SuggestedReplyFallback, "harness" | "model" | "effort" | "daybreak">,
+  report: HostHarnesses
+): RunnableFallback | null => {
+  const { harness, effort } = pick;
+  const choice = normalizeDaybreak(pick);
+
+  if (!isInlineHarness(harness) || !ready(report, harness) || Result.isFailure(choice)) return null;
+  const { model, daybreak } = choice.success;
+
+  return daybreak && harness !== "codex" ? null : { harness, model, effort, daybreak };
+};
+
+/** `next` asks a model already in `found`, with the same Daybreak. */
+export const asked = (found: ReadonlyArray<RunnableFallback>, next: RunnableFallback) =>
+  found.some(
+    (f) => f.harness === next.harness && f.model === next.model && f.daybreak === next.daybreak
+  );
 
 /**
  * The fallbacks to try now, in order: the Settings choice, then each automatic pick. Kept only
@@ -75,11 +102,10 @@ export const fallbackCandidates = (
   const picks = settings.fallback === null ? [] : [settings.fallback];
   const found: Array<RunnableFallback> = [];
 
-  for (const { harness, model, effort } of [...picks, ...AUTO_SUGGESTED_REPLY_FALLBACKS]) {
-    const runnable = isInlineHarness(harness) && ready(report, harness);
-    const seen = found.some((f) => f.harness === harness && f.model === model);
+  for (const pick of [...picks, ...AUTO_SUGGESTED_REPLY_FALLBACKS]) {
+    const next = runnableOf(pick, report);
 
-    if (runnable && !seen) found.push({ harness, model, effort });
+    if (next !== null && !asked(found, next)) found.push(next);
   }
 
   return found;

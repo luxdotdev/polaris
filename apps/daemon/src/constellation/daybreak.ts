@@ -1,6 +1,7 @@
 import {
   HarnessSelection,
   normalizeDaybreak,
+  normalizedPick,
   TaskSweep,
   type TaskDefinition,
 } from "@polaris/protocol";
@@ -34,18 +35,7 @@ export const daybreakFinding = (choice: PickFields) => {
 };
 
 /** Also used at dispatch for plans written before ADR 0147. Red stays intact for refusal. */
-export const normalizedPick = <T extends PickFields>(choice: T) => {
-  const result = normalizeDaybreak({ model: choice.model ?? null, daybreak: choice.daybreak });
-
-  if (
-    Result.isFailure(result) ||
-    result.success.model === null ||
-    result.success.model === choice.model
-  )
-    return choice;
-
-  return { ...choice, model: result.success.model, daybreak: true };
-};
+export { normalizedPick };
 
 /** A Daybreak request cannot inherit an unrelated Host or Lead default. */
 export const requestedHarness = (choice: HarnessSelection | null | undefined) => {

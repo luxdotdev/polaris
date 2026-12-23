@@ -72,7 +72,12 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
       const fiber = yield* startReviewerSession({
         workspaceId: workspace.id,
         checkoutId: null,
-        choice: ReviewerChoice.make({ harness: "codex", model: "gpt-6.1-sol", effort: "high" }),
+        choice: ReviewerChoice.make({
+          harness: "codex",
+          model: "gpt-6-sol",
+          effort: "high",
+          daybreak: true,
+        }),
         title: "Reviewer",
         subject,
         prompt: "<!-- polaris:reviewer -->\nreview",
@@ -88,6 +93,7 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
       const id = driver.sessions[0]!.options.sessionId;
       expect((yield* store.model).sessions.get(id)?.session.origin).toBe("reviewer");
       expect((yield* store.model).sessions.get(id)?.session.reviewSubject).toEqual(subject);
+      expect((yield* store.model).sessions.get(id)?.session.daybreak).toBe(true);
 
       return driver.sessions[0]!.options.sessionId;
     }).pipe(Effect.provide(engine), Effect.provide(TestClock.layer()))

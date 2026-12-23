@@ -46,8 +46,17 @@ export const filterModels = (
 /** Whether the Security filter is worth offering: the Harness lists a security Model. */
 export const offersSecurity = (models: ReadonlyArray<ModelData>) => models.some(isSecurity);
 
-/** The badge on a Model's row: only for access the account has been granted. */
-export const accessBadge = (model: ModelData, access: AccessData): string | null => {
+/**
+ * The badge on a Model's row: only for access the account has been granted. `withoutDaybreak`: the
+ * surface has no Daybreak switch, so a Model that takes it isn't badged for it.
+ */
+export const accessBadge = (
+  model: ModelData,
+  access: AccessData,
+  withoutDaybreak = false
+): string | null => {
+  if (withoutDaybreak && takesDaybreak(model)) return null;
+
   if (model.gate === "daybreak" || takesDaybreak(model))
     return access.daybreak === "granted" ? DAYBREAK_ACCESS : null;
 
