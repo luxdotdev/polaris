@@ -36,7 +36,7 @@ const INFO = new HostInfo({
 const pi = (host: HostView["status"]["host"]): HostView => {
   const base = hostView("pi", host === null ? "offline" : "connected");
 
-  return { ...base, label: "Raspberry Pi 4", status: { ...base.status, host } };
+  return { ...base, label: "attic-rpi", status: { ...base.status, host } };
 };
 
 const Link = () => {
@@ -83,7 +83,7 @@ test("a home link says why it can't open until the Host's home folder is known",
   openLink(null);
 
   expect(await screen.findByText("Couldn't open ~/x.ts")).not.toBeNull();
-  expect(screen.getByText(/home folder on Raspberry Pi 4 isn't known/)).not.toBeNull();
+  expect(screen.getByText(/home folder on attic-rpi isn't known/)).not.toBeNull();
   expect(editorRoute.getState().request).toBeNull();
 });
 
