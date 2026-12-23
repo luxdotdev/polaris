@@ -62,13 +62,40 @@ const defaultSleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-const observeStatus = (request: TelemetryFetch, checkConsent: () => string | null) => {
-  let status: number | null = null;
+const CONSENT_POLL_MS = 250;
+
+/** Follows the saved consent, which another process writes, for as long as the command sends. */
+const watchConsent = (checkConsent: () => string | null) => {
+  const controller = new AbortController();
   let blocked: string | null = null;
+
+  const check = () => {
+    blocked ??= checkConsent();
+
+    if (blocked !== null) controller.abort(new Error(blocked));
+
+    return blocked;
+  };
+
+  const timer = setInterval(check, CONSENT_POLL_MS);
+
+  return {
+    check,
+    blocked: () => blocked,
+    signal: controller.signal,
+    stop: () => clearInterval(timer),
+  };
+};
+
+const observeStatus = (
+  request: TelemetryFetch,
+  consent: Pick<ReturnType<typeof watchConsent>, "check" | "blocked">
+) => {
+  let status: number | null = null;
 
   const wrapped: TelemetryFetch = async (url, init): Promise<Response> => {
     status = null;
-    blocked = checkConsent();
+    const blocked = consent.check();
 
     if (blocked !== null) throw new Error(blocked);
     const response = await request(url, init);
@@ -77,8 +104,24 @@ const observeStatus = (request: TelemetryFetch, checkConsent: () => string | nul
     return response;
   };
 
-  return { fetch: wrapped, lastStatus: () => status, blocked: () => blocked };
+  return { fetch: wrapped, lastStatus: () => status, blocked: consent.blocked };
 };
+
+/** Resolves after `sleep`, or at once when the command must stop. */
+const stoppable =
+  (sleep: (ms: number) => Promise<void>, signal: AbortSignal) =>
+  (ms: number): Promise<void> =>
+    new Promise(function sleepOrStop(resolve, reject) {
+      if (signal.aborted) return resolve();
+      signal.addEventListener(
+        "abort",
+        function stopSleeping() {
+          resolve();
+        },
+        { once: true }
+      );
+      sleep(ms).then(resolve, reject);
+    });
 
 const retryDelay = (attempt: number, retryAfterMs: number): number =>
   Math.min(MAX_RETRY_DELAY_MS, Math.max(retryAfterMs, BASE_RETRY_MS * 2 ** attempt));
@@ -124,15 +167,15 @@ const ensureRegistered = async (
       work
     );
 
-    const blocked = ctx.observed.blocked();
-
-    if (blocked !== null) return blocked;
-
     if (result.outcome === "accepted") {
       ctx.identity.markRegistered(keys.installationId);
 
       return null;
     }
+
+    const blocked = ctx.observed.blocked();
+
+    if (blocked !== null) return blocked;
 
     if (result.outcome !== "retry" || attempt === ctx.maxRetries) {
       const status = ctx.observed.lastStatus();
@@ -201,11 +244,10 @@ const postReportWithRetries = async (
       true
     );
 
+    if (result.outcome === "accepted") return { kind: "accepted" };
     const blocked = ctx.observed.blocked();
 
     if (blocked !== null) return { kind: "fatal", message: blocked };
-
-    if (result.outcome === "accepted") return { kind: "accepted" };
 
     if (result.outcome === "discard") {
       return classifyDiscard(ctx.observed.lastStatus(), keys.installationId);
@@ -305,7 +347,27 @@ export const sendSeedReports = async (
   options: SeedSendOptions
 ): Promise<SeedSendResult> => {
   const keys = await options.identity.getOrCreate();
-  const observed = observeStatus(options.request ?? fetch, options.checkConsent);
+  const consent = watchConsent(options.checkConsent);
+
+  try {
+    return await sendWhileConsented(reports, keys, consent, options);
+  } finally {
+    consent.stop();
+  }
+};
+
+const sendWhileConsented = async (
+  reports: ReadonlyArray<HourlyTelemetryReport>,
+  keys: InstallationKeyPair,
+  consent: ReturnType<typeof watchConsent>,
+  options: SeedSendOptions
+): Promise<SeedSendResult> => {
+  const observed = observeStatus(options.request ?? fetch, consent);
+
+  const signal =
+    options.signal === undefined
+      ? consent.signal
+      : AbortSignal.any([options.signal, consent.signal]);
 
   const ctx: SendContext = {
     identity: options.identity,
@@ -315,9 +377,9 @@ export const sendSeedReports = async (
     registrationUrl: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
     registrationBudgetMs: options.registrationBudgetMs,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
-    sleep: options.sleep ?? defaultSleep,
+    sleep: stoppable(options.sleep ?? defaultSleep, signal),
     observed,
-    signal: options.signal ?? new AbortController().signal,
+    signal,
   };
 
   const counters: MutableSendCounters = {

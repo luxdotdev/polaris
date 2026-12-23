@@ -7,20 +7,15 @@ import { ProfileId, UtcHour, toUtcHour } from "@polaris/telemetry/schema";
 import { Schema } from "effect";
 import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send/files";
 
-export {
-  DEFAULT_PROFILE_BUDGETS,
-  isBudgetExceeded,
-  type BudgetMetric,
-  type BudgetSample,
-  type ProfileBudgets,
-} from "./profileMetrics.ts";
-
 const UtcDay = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
 
-const PendingProfile = Schema.Struct({
+/** An uploaded CPU Profile no Report points to yet, with the UTC hour it was uploaded in. */
+export const PendingProfile = Schema.Struct({
   id: ProfileId,
   hour: UtcHour,
 });
+
+export type PendingProfile = typeof PendingProfile.Type;
 
 const ProfileDayState = Schema.Struct({
   lastDay: Schema.NullOr(UtcDay),
@@ -41,8 +36,7 @@ export interface ProfileDayStore {
   readonly canCaptureToday: (nowMs: number) => boolean;
   readonly markCaptured: (nowMs: number) => void;
   readonly recordUploaded: (id: ProfileId, nowMs: number) => void;
-  readonly takePending: (hour?: UtcHour) => ProfileId | null;
-  readonly peekPending: () => ProfileId | null;
+  readonly peekPending: () => PendingProfile | null;
   readonly clearPending: (id?: ProfileId) => void;
   readonly reset: () => void;
 }
@@ -85,19 +79,7 @@ export const profileDayStore = (path: string): ProfileDayStore => {
     recordUploaded: (id, nowMs) => {
       persist({ lastDay: utcDayOf(nowMs), pending: { id, hour: toUtcHour(nowMs) } });
     },
-    takePending: (hour) => {
-      const current = load();
-
-      if (current.pending === null) return null;
-
-      if (hour !== undefined && current.pending.hour !== hour) return null;
-      const id = current.pending.id;
-
-      persist({ ...current, pending: null });
-
-      return id;
-    },
-    peekPending: () => load().pending?.id ?? null,
+    peekPending: () => load().pending,
     clearPending: (id) => {
       const current = load();
 
