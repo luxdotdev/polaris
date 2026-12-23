@@ -1,10 +1,11 @@
 /**
- * A Subagent as the thread shows it, read-only (ADR 0143): under the Turn that started it, its
- * moon, name, model and Harness, state, and its report once it has one. Mobile can't steer it.
+ * A Subagent as the thread shows it (ADR 0143): under the Turn that started it, its moon, name,
+ * model and Harness, state, and its report once it has one.
  */
 import {
   type HarnessKind,
   type ModelId,
+  type SessionId,
   type Subagent,
   type SubagentStatus,
   type Turn,
@@ -22,6 +23,8 @@ export interface SubagentLine {
   readonly model: ModelId | null;
   /** Its own Harness for a Polaris Subagent; null runs on the parent's. */
   readonly harness: HarnessKind | null;
+  /** A Polaris Subagent's own session, to open and message; null for a Harness's. */
+  readonly session: SessionId | null;
   readonly status: SubagentStatus;
   /** "working", "done", "failed", "stopped", as the Desktop App says it. */
   readonly state: string;
@@ -61,6 +64,7 @@ export const subagentLine = ({ subagent, moon }: HeldSubagent): SubagentLine => 
   title: subagent.title,
   model: subagent.model,
   harness: subagentHarness(subagent),
+  session: Predicate.isTagged(subagent.source, "Polaris") ? subagent.source.sessionId : null,
   status: subagent.status,
   state: STATE_WORDS[subagent.status],
   report: reportOf(subagent),
