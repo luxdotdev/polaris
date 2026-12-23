@@ -120,7 +120,9 @@ We weighed:
   only narrow a Schedule, so they don't need the maker's Grants or mode. A Schedule the user paused
   is resumed or run only by the user, also when it was already paused for another reason. Change,
   resume and run now check the caller again inside their commit, so a pause made while an
-  Approval waits still holds. Agents may hold at most 10 Schedules that aren't done
+  Approval waits still holds. The pause covers that Schedule only: an agent that remembers the
+  `schedule` Grant may still cancel it and create the same one again with no Approval, which is
+  open for the owner to decide (ENG-1579). Agents may hold at most 10 Schedules that aren't done
   (active or paused) per Starter chain, a Host Setting (`schedules.agentLimit`); the user's own are
   not counted. A pair of running paired Sweeps and an Inspector are refused every Schedule action
   but pause and cancel on the Daemon socket too, not just in the MCP catalog.
