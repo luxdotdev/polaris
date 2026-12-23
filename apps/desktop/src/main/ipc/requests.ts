@@ -567,9 +567,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (s) =>
       Effect.flatMap(s.client["git.diff"]({ cwd, spec }), (diff) =>
         Effect.map(s.blobs.take(diff.blobId), (bytes) => ({
+          ...diff,
           bytes,
-          files: diff.files,
-          fileIndex: diff.fileIndex,
         }))
       )
     ),

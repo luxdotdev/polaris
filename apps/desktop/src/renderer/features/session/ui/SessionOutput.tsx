@@ -48,6 +48,7 @@ import { showHint } from "../output/OutputRail.tsx";
 import { useFilesTick } from "../output/watch.ts";
 import { type ScopeNote, useDiffScope } from "../output/sessionScope.ts";
 import { ScopeNoteLine } from "../output/ScopeNote.tsx";
+import { OtherChangesLine } from "./OtherChanges.tsx";
 import type { SessionViewProps } from "./SessionIntent.tsx";
 import {
   OutputTab,
@@ -183,7 +184,9 @@ const RowView = ({ row, path, syntax, wrap, scroll, overflows, onFold }: RowView
     case "note":
       return (
         <div className={cn(CARD, "text-caption text-text-subtle flex h-7 items-center px-3")}>
-          {row.text}
+          <span className="truncate" title={row.text}>
+            {row.text}
+          </span>
         </div>
       );
     case "foot":
@@ -439,6 +442,10 @@ const Changes = ({
     <>
       <ScopeNoteLine note={note} />
       {body.narrowed ? null : <CommentsElsewhere onPick={onPick} />}
+      <OtherChangesLine
+        others={body.state.kind === "ready" ? body.state.others : null}
+        during={body.narrowed ? "turn" : "session"}
+      />
       <Body {...body} />
     </>
   );

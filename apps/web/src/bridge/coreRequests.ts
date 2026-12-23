@@ -173,6 +173,8 @@ export const coreDaemonHandlers = (
             bytes,
             files: diff.files,
             fileIndex: diff.fileIndex,
+            otherChanges: diff.otherChanges,
+            trees: diff.trees,
           }))
         )
       ),

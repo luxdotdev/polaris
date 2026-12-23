@@ -119,6 +119,7 @@ const headerOf = (
   additions: row.file.file.additions,
   deletions: row.file.file.deletions,
   binary: row.file.file.binary,
+  alsoChangedBy: row.file.file.alsoChangedBy ?? null,
   collapsed: row.collapsed,
   viewed: viewed === "viewed",
   changed: viewed === "changed",

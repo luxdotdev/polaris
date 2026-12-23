@@ -155,7 +155,7 @@ describe("sessionSource", () => {
       ["t2", 3, "Do step 2", "b2", "a2"],
     ]);
     expect(source.sections[1]?.spec).toEqual(
-      Specs.Turn({ sessionId: session.id, turnId: TurnId.make("t2") })
+      Specs.Turn({ sessionId: session.id, turnId: TurnId.make("t2"), attributed: true })
     );
   });
 
@@ -196,6 +196,7 @@ describe("sessionSource", () => {
           sessionId: session.id,
           firstTurnId: TurnId.make("t0"),
           lastTurnId: TurnId.make("t1"),
+          attributed: true,
         })
       );
     });

@@ -7,6 +7,7 @@ import {
   CommentAnchor,
   CommentId,
   GitDiffSpec,
+  type OtherChanges,
   Sequence,
   SessionId,
   TurnId,
@@ -184,7 +185,12 @@ test("Output shows the whole session's diff by default", async () => {
   await settle();
 
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turns.make({ sessionId, firstTurnId: t("t0"), lastTurnId: t("t1") })
+    GitDiffSpec.cases.Turns.make({
+      sessionId,
+      firstTurnId: t("t0"),
+      lastTurnId: t("t1"),
+      attributed: true,
+    })
   );
   expect(screen.getByTestId("diff-turn").textContent).toBe("All turns");
   expect(screen.getByText("· 1 file")).not.toBeNull();
@@ -206,7 +212,12 @@ test("the session scope starts at its first Turn when only later Turns are loade
   await settle();
 
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turns.make({ sessionId, firstTurnId: t("first"), lastTurnId: t("t1") })
+    GitDiffSpec.cases.Turns.make({
+      sessionId,
+      firstTurnId: t("first"),
+      lastTurnId: t("t1"),
+      attributed: true,
+    })
   );
 });
 
@@ -234,7 +245,7 @@ test("a Daemon that diffs one Turn at a time keeps the latest Turn as the defaul
   await settle();
 
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turn.make({ sessionId, turnId: t("t1") })
+    GitDiffSpec.cases.Turn.make({ sessionId, turnId: t("t1"), attributed: true })
   );
   expect(screen.getByTestId("diff-turn").textContent).toBe("Turn 2");
 });
@@ -249,7 +260,12 @@ test("a failed first-Turn fetch says the scope is partial, and Retry finds the f
 
   expect(screen.getByTestId("scope-note").textContent).toContain("showing the loaded turns only");
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turns.make({ sessionId, firstTurnId: t("t0"), lastTurnId: t("t1") })
+    GitDiffSpec.cases.Turns.make({
+      sessionId,
+      firstTurnId: t("t0"),
+      lastTurnId: t("t1"),
+      attributed: true,
+    })
   );
 
   bridge.answerOk("session.turns", {
@@ -263,7 +279,12 @@ test("a failed first-Turn fetch says the scope is partial, and Retry finds the f
 
   expect(screen.queryByTestId("scope-note")).toBeNull();
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turns.make({ sessionId, firstTurnId: t("first"), lastTurnId: t("t1") })
+    GitDiffSpec.cases.Turns.make({
+      sessionId,
+      firstTurnId: t("first"),
+      lastTurnId: t("t1"),
+      attributed: true,
+    })
   );
 });
 
@@ -274,7 +295,12 @@ test("the session scope starts at the earliest Turn with a checkpoint, and says 
   await settle();
 
   expect(bridge.sent("git.diff").at(-1)?.spec).toEqual(
-    GitDiffSpec.cases.Turns.make({ sessionId, firstTurnId: t("t1"), lastTurnId: t("t2") })
+    GitDiffSpec.cases.Turns.make({
+      sessionId,
+      firstTurnId: t("t1"),
+      lastTurnId: t("t2"),
+      attributed: true,
+    })
   );
   expect(screen.getByTestId("scope-note").textContent).toBe(
     "From turn 2: earlier turns have no checkpoint"
@@ -298,4 +324,71 @@ test("the whole session places no earlier Turn's Comment, and links to its Turn"
 
   expect(screen.getByTestId("diff-turn").textContent).toBe("Turn 1");
   expect(screen.queryByTestId("comments-elsewhere")).toBeNull();
+});
+
+/** Turn 1 of a session whose checkout another shares. */
+const sharing = async (otherChanges: OtherChanges, patch = PATCH) => {
+  const mounted = mount(modelOf([turnOf(0)]));
+
+  mounted.bridge.answer("git.diff", () => ({
+    ok: true,
+    value: {
+      bytes: new TextEncoder().encode(patch),
+      files: 1,
+      fileIndex: [],
+      otherChanges,
+    },
+  }));
+  act(() => openForEdit(mounted.key));
+  act(() => showTurnDiff(mounted.key, "t0"));
+  await settle();
+
+  return mounted.screen;
+};
+
+const OTHERS: OtherChanges = {
+  files: [
+    {
+      path: "src/plums.ts",
+      status: "modified",
+      by: [{ sessionId: SessionId.make("s2"), title: "Water the plums" }],
+    },
+    { path: "dist/built.js", status: "added", by: [] },
+  ],
+  more: 2,
+};
+
+test("a shared checkout's other files stay behind one line that opens their list", async () => {
+  const screen = await sharing(OTHERS);
+  const line = screen.getByRole("button", { name: "4 other files changed during this turn" });
+
+  expect(screen.getByText("· 1 file")).not.toBeNull();
+  expect(screen.queryAllByTestId("other-file")).toEqual([]);
+
+  fireEvent.click(line);
+
+  expect(line.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getAllByTestId("other-file").map((row) => row.textContent)).toEqual([
+    "Msrc/plums.tsWater the plums",
+    "Adist/built.jsNot recorded by a session",
+  ]);
+  expect(screen.getByTestId("other-changes").textContent).toContain("and 2 more");
+});
+
+test("a Turn that changed nothing itself still says other files changed", async () => {
+  const screen = await sharing(OTHERS, "");
+
+  expect(screen.getByTestId("diff-empty").textContent).toBe("This turn changed no files");
+  expect(screen.getByTestId("other-changes").textContent).toBe(
+    "4 other files changed during this turn"
+  );
+});
+
+test("a Teammate is told how many other files changed, with no list to open", async () => {
+  const screen = await sharing({ files: [], more: 1 });
+
+  expect(screen.getByTestId("other-changes").textContent).toBe(
+    "1 other file changed during this turn"
+  );
+  expect(screen.queryByRole("button", { name: /other file/ })).toBeNull();
 });

@@ -21,16 +21,16 @@ const HELD_FILES = [file("held.ts")];
 
 const LIVE: ReadonlyArray<DiffState> = [
   { kind: "loading" },
-  { kind: "ready", files: [] },
-  { kind: "ready", files: LIVE_FILES },
+  { kind: "ready", files: [], others: null },
+  { kind: "ready", files: LIVE_FILES, others: null },
   { kind: "too-large", bytes: 9_000_000 },
   { kind: "error", code: "Unavailable", message: "The host stopped answering" },
 ];
 
 const HELD: ReadonlyArray<HeldDiff> = [
   null,
-  { kind: "ready", files: [] },
-  { kind: "ready", files: HELD_FILES },
+  { kind: "ready", files: [], others: null },
+  { kind: "ready", files: HELD_FILES, others: null },
   { kind: "too-large", bytes: 9_000_000 },
 ];
 
