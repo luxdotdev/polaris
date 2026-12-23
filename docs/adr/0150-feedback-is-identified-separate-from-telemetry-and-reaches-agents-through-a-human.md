@@ -94,7 +94,8 @@ The deployment-wide ceilings were charged on arrival, so about a hundred junk re
 Feedback for everyone for an hour. Now a request pays from its source's budget first, from its
 network's once its challenge checks out, and from the deployment ceiling only after its
 proof-of-work and any Account statement verify. The ceilings stay hard, because they bound model
-and storage spend, but refill every 12 minutes, and issuing a challenge has none.
+and storage spend, but refill every 12 minutes, and issuing a challenge has none. A send refused by
+a full ceiling keeps its challenge and its Account's hourly unit.
 
 ## Amendment, 2026-12-23: a crash issue is reconciled whatever its signature's rank (ENG-1717)
 

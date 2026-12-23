@@ -10,6 +10,7 @@ import {
   memoryStore,
   normalizeRecipient,
   readSharedStore,
+  upstashStore,
   windowMs,
   type LimitEnv,
 } from "./limiter";
@@ -18,7 +19,7 @@ const decodeCommands = Schema.decodeUnknownSync(
   Schema.Array(Schema.Array(Schema.Union([Schema.String, Schema.Number])))
 );
 
-/** An Upstash REST server in memory: SET … PX … NX, INCR and DEL, with expiry on a shared clock. */
+/** An Upstash REST server in memory: SET … PX … NX, INCR, DECR and DEL, with expiry on a shared clock. */
 function fakeUpstash(clock: { now: number }) {
   const keys = new Map<string, { value: number; expires: number }>();
 
@@ -44,7 +45,7 @@ function fakeUpstash(clock: { now: number }) {
     }
 
     const entry = live(key) ?? { value: 0, expires: Number.POSITIVE_INFINITY };
-    entry.value += 1;
+    entry.value += name === "DECR" ? -1 : 1;
     keys.set(key, entry);
 
     return { result: entry.value };
@@ -499,6 +500,28 @@ describe("process-local fallback", () => {
     for (let i = 0; i < 100; i++) await store.increment(`source-${i}`, 10, "overflow");
 
     expect((await store.increment("total", 10)).count).toBe(2);
+  });
+
+  test.each([
+    ["memory", (clock: { now: number }) => memoryStore(() => clock.now)],
+    [
+      "Upstash",
+      (clock: { now: number }) =>
+        upstashStore("https://limits.upstash.io", "t", fakeUpstash(clock).fetcher),
+    ],
+  ])("a refund takes back one count and never outlives the window: %s", async (_, make) => {
+    const clock = { now: 0 };
+    const store = make(clock);
+
+    await store.increment("key", 10);
+    await store.increment("key", 10);
+    await store.refund("key", 10);
+    expect((await store.increment("key", 10)).count).toBe(2);
+
+    clock.now = 10;
+    await store.refund("key", 10);
+    clock.now = 20;
+    expect((await store.increment("key", 10)).count).toBe(1);
   });
 
   test("a full store refuses new claims until one expires", async () => {

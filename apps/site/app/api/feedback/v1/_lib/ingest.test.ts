@@ -434,6 +434,43 @@ test("V-445: verified anonymous sends share a deployment ceiling that reopens wi
   expect(await consume(ip, { kind: "anonymous" })).toBeString();
 });
 
+test("a full ceiling costs a signed-in sender neither their hourly sends nor their challenge", async () => {
+  let elapsed = 0;
+  const { live } = fixture();
+  const time = () => now() + elapsed;
+  const env = { ...live, limits: memoryStore(time) };
+
+  const attemptFrom = async (address: string) => {
+    const issued = await routes(env, time).challenge(post({}, address));
+    const token = decodeFeedbackChallenge(await issued.json()).challenge;
+    const attempt = await begin(env, signed(address, token), time);
+
+    if (attempt instanceof Response) throw new Error("Unexpected source refusal");
+
+    return attempt;
+  };
+
+  const send = async (address: string, personId: string) =>
+    (await attemptFrom(address)).consume("feedback", {
+      ...alex,
+      personId: PersonId.make(personId),
+    });
+
+  for (let i = 0; i < 80; i++) expect(await send(`198.51.${i}.10`, `other-${i}`)).toBeString();
+  const waiting = await attemptFrom(ip);
+
+  for (let i = 0; i < 25; i++)
+    expect(await waiting.consume("feedback", alex)).toHaveProperty("status", 429);
+
+  elapsed = 720_000;
+  expect(await waiting.consume("feedback", alex)).toBeString();
+  // Admitted once, the same proof is spent.
+  expect(await waiting.consume("feedback", alex)).toHaveProperty("status", 400);
+
+  for (let i = 1; i < 20; i++) expect(await send(`203.0.${i}.10`, "alex")).toBeString();
+  expect(await send("203.0.99.10", "alex")).toHaveProperty("status", 429);
+});
+
 test("replaying one solved proof can't spend the deployment ceiling", async () => {
   const { api, live } = fixture();
   const attempt = await begin(live, post({}), now);

@@ -91,7 +91,9 @@ days and renew while used.
      else is 400 `InvalidGrant`.
 
   When the GitHub sign-in doesn't finish, the browser lands on `/sign-in/failed`, whose Try again
-  repeats the request that started it. GitHub's `GET`s are asked up to three times when it answers
+  repeats the request that started it. Anyone can write that link, so it leads only to `/sign-in`,
+  the Web App's authorization, `/account/sign-in`, `/remote-agents` or `/device`, the last without
+  its code; a Remote Agent's sign-in has no Try again and starts over from the agent. GitHub's `GET`s are asked up to three times when it answers
   5xx or not at all; after that the page says GitHub didn't answer (502).
 
   `/sign-in/done`, where GitHub returns the browser, issues a code only for a pending sign-in this
@@ -229,7 +231,8 @@ here, which signs the tokens with the statements' keys.
   deletes the Account. The browser session merely expiring leaves it. A spent token's row stays
   until its own 30 days are over, so replaying it still ends every refresh token that agent holds
   for the person; each token request then removes up to 100 rows (and 100 client assertions) that
-  expired over an hour ago.
+  expired over an hour ago. The newest one an agent got in a browser session stays as long as that
+  session does, so signing the session out still finds and removes an agent idle for 30 days.
 - **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).

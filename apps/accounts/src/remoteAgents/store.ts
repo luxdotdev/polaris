@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "../db/index.ts";
 import {
   oauthAccessToken,
@@ -165,14 +166,34 @@ const EXPIRED_BATCH = 100;
 /**
  * Removes OAuth rows that expired over an hour ago (a margin for clocks that differ). Until then
  * they stay: a spent refresh token or a seen assertion is how a replay is recognised, and once
- * expired both are refused by their date alone.
+ * expired both are refused by their date alone. The newest refresh token an agent got in a session
+ * stays as long as that session does: `clientsOfSessions` finds the agent by it at sign-out.
  */
 export const removeExpired = async (db: Database) => {
-  for (const table of [oauthRefreshToken, oauthClientAssertion]) {
+  const newer = alias(oauthRefreshToken, "newer");
+
+  const superseded = db
+    .select({ id: newer.id })
+    .from(newer)
+    .where(
+      and(
+        eq(newer.sessionId, oauthRefreshToken.sessionId),
+        eq(newer.clientId, oauthRefreshToken.clientId),
+        eq(newer.userId, oauthRefreshToken.userId),
+        sql`(${newer.expiresAt}, ${newer.id}) > (${oauthRefreshToken.expiresAt}, ${oauthRefreshToken.id})`
+      )
+    );
+
+  const unneeded = or(isNull(oauthRefreshToken.sessionId), exists(superseded));
+
+  for (const [table, removable] of [
+    [oauthRefreshToken, unneeded],
+    [oauthClientAssertion, undefined],
+  ] as const) {
     const batch = db
       .select({ id: table.id })
       .from(table)
-      .where(lt(table.expiresAt, sql`now() - interval '1 hour'`))
+      .where(and(lt(table.expiresAt, sql`now() - interval '1 hour'`), removable))
       .orderBy(table.expiresAt)
       .limit(EXPIRED_BATCH)
       .for("update", { skipLocked: true });

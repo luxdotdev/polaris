@@ -25,7 +25,7 @@ export const openPolaris = (
   options: PolarisOptions
 ): Effect.Effect<Polaris, InvalidPairing, Scope.Scope> => openPolarisWith(options, openTransport);
 
-/** The plain API. Rejects with `InvalidPairing` for a pairing string it can't read. */
+/** The plain API. Rejects with `InvalidPairing` for a pairing it can't read or whose URL is unsafe. */
 export const createPolaris = (options: PolarisOptions): Promise<PolarisClient> =>
   createPolarisWith(options, openTransport);
 

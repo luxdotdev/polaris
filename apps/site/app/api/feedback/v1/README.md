@@ -16,7 +16,7 @@ Charge each budget only once the request has earned it (V-460, V-461), so junk n
 
 1. **Source**, on every request, before anything else. POSTs share budgets with uploads, including invalid requests.
 2. **Network**, on a POST only after its challenge's MAC, source and expiry check out.
-3. **Account**, then the **deployment ceiling**, only after the proof-of-work and any statement verify and the challenge slot is claimed. A replayed proof charges neither.
+3. **Account**, then the **deployment ceiling**, only after the proof-of-work and any statement verify and the challenge slot is claimed. A replayed proof charges neither. A send the full ceiling refuses gets its Account unit and its challenge slot back, since other senders filled it; its source and network units stay spent.
 
 Steps 1 and 2 come before reading a body, checking a proof or contacting the JWKS. A source is an IPv4 address or IPv6 /64; a network is an IPv4 /24 or IPv6 /48. A POST with a statement header uses the signed attempt budgets, but only a verified Account spends the signed ceiling. Redis failures fail closed.
 

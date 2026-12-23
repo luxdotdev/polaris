@@ -42,8 +42,10 @@ const mac = (env: Admission, value: string) =>
 
 const prefix = (env: Admission) => `polaris:feedback:v1:${env.dry ? "dry" : "live"}`;
 
+const counter = (env: Admission, key: string) => `${prefix(env)}:${key}`;
+
 async function within(env: Admission, key: string, budget: number, window = hour) {
-  return (await env.limits.increment(`${prefix(env)}:${key}`, window)).count <= budget;
+  return (await env.limits.increment(counter(env, key), window)).count <= budget;
 }
 
 /** Charges the source, then its network once `valid` holds for the source's scope. */
@@ -127,8 +129,14 @@ export async function begin(env: Admission, request: Request, now: () => number)
     )
       return limited();
 
-    if (!(await within(env, `ceiling:${sender.kind}`, ceilings[sender.kind], ceilingWindow)))
+    if (!(await within(env, `ceiling:${sender.kind}`, ceilings[sender.kind], ceilingWindow))) {
+      // Others filled the ceiling, so this sender keeps their send. The slot is freed last: until
+      // then a retry of the same proof can't be charged beside this one.
+      if (account !== null) await env.limits.refund(counter(env, `account:${account}`), hour);
+      await env.limits.release(key);
+
       return limited(ceilingWindow);
+    }
 
     return account ?? scope;
   }
