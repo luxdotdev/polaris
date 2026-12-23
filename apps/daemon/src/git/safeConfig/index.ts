@@ -25,6 +25,7 @@ import {
   FIXED,
   HOST_SETTINGS,
   globalOptions,
+  isWhole,
   listingOptions,
   parseListing,
   repositoryEnv,
@@ -94,15 +95,18 @@ const read = async (cwd: string, args: ReadonlyArray<string>, base: Env) => {
   return { stdout: stdout === null ? null : decoder.decode(stdout), stderr, code };
 };
 
-/** The config git itself reads for this call: its own discovery, env and options. */
-const listConfig = async (cwd: string, options: ReadonlyArray<string>, base: Env) => {
+/**
+ * One listing. Null when it lacks our own last setting, which git prints after every config
+ * file: it was cut short, though git exited 0, and could hide a driver (ADR 0056).
+ */
+const listOnce = async (cwd: string, options: ReadonlyArray<string>, base: Env) => {
   const listed = await read(
     cwd,
     [...options, "config", "--list", "--show-scope", "--show-origin", "-z"],
     base
   );
 
-  // Fails closed: a listing cut short or refused could hide a driver.
+  // Fails closed: a listing too long or refused could hide a driver.
   if (listed.stdout === null) {
     throw new Error("This repository's git config is too large to read safely");
   }
@@ -111,7 +115,20 @@ const listConfig = async (cwd: string, options: ReadonlyArray<string>, base: Env
     throw new Error(`git could not read this repository's config: ${listed.stderr.trim()}`);
   }
 
-  return parseListing(listed.stdout);
+  const listing = parseListing(listed.stdout);
+
+  return isWhole(listing) ? listing : null;
+};
+
+/** The config git itself reads for this call: its own discovery, env and options. */
+const listConfig = async (cwd: string, options: ReadonlyArray<string>, base: Env) => {
+  const listing = (await listOnce(cwd, options, base)) ?? (await listOnce(cwd, options, base));
+
+  if (listing === null) {
+    throw new Error("git's listing of this repository's config was cut short, so git was not run");
+  }
+
+  return listing;
 };
 
 /** Where git finds the repository from `cwd`; null outside one, or in a bare one. */
