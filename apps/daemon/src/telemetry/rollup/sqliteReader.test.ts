@@ -42,6 +42,7 @@ import {
   createRollupAccumulator,
   foldStateSqlite,
   isRollupLiveItem,
+  iterateStateSqliteEvents,
   type ReportMetadata,
 } from "./index.ts";
 
@@ -437,6 +438,12 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
       untilHour: "2026-12-09T00:00:00Z",
     });
 
+    const upToFirstReply = [
+      ...iterateStateSqliteEvents(stateDbPath, { untilHour: "2026-12-01T08:00:00Z" }),
+    ];
+
+    // The bound is exclusive, and the session was created exactly on that hour.
+    expect(upToFirstReply).toEqual([]);
     expect(reports).toHaveLength(1);
     expect(reports[0]!.hour).toBe("2026-12-08T14:00:00Z");
     expect(reports[0]!.onboarding).toEqual([]);

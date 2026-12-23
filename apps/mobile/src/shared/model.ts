@@ -71,6 +71,7 @@ export const bylineOf = (actor: Actor, viewer: Viewer): Byline =>
     RemoteAgent: (a) => ({ label: `from ${a.name}`, initials: "" }),
     // A firing sends the owner's saved message on their behalf.
     Schedule: () => ownerByline(viewer),
+    AgentSession: () => ({ label: "an agent", initials: "" }),
   });
 
 /** A Comment's author: as a byline, without "from" for an Extension. */

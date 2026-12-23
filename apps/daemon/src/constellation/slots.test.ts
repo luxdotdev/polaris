@@ -180,6 +180,14 @@ test("while load holds the cap back, status names the slots granted, the configu
   );
 });
 
+test("a slot another Constellation holds shows that one's name only to a reader who may have it", () => {
+  const { build, sessions, host } = world();
+  const text = statusOutline(build, sessions, host, { workerText: (_, hasText) => !hasText });
+
+  expect(text).toContain('"Constellation c2"/X2 40m stalled');
+  expect(text).not.toContain("Release flow");
+});
+
 test("status reads a slot holder with no Turn as stalled, as the Desktop App does, and a waiter's age", () => {
   const { build, sessions, host } = world();
   const text = statusOutline(build, sessions, host);

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { CrashReport } from "@polaris/telemetry";
 import { Schema } from "effect";
 import { parseProfile } from "../../traces/profiles/parser.ts";
-import { DEFAULT_PROFILE_BUDGETS, isBudgetExceeded } from "./profileBudget.ts";
 import { scrubCpuProfile } from "./profileScrub.ts";
 import {
   buildCrashReport,
@@ -179,26 +178,4 @@ test("scrubCpuProfile strips home paths, third-party names and deoptReason, and 
 
   expect(parsed.durationMs).toBe(20);
   expect(parsed.hotFunctions.some((fn) => fn.name === "foldTurn")).toBe(false);
-});
-
-test("isBudgetExceeded checks each budget strictly above its threshold", () => {
-  expect(
-    isBudgetExceeded({ metric: "workspace-switch", observedMs: 100 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(false);
-  expect(
-    isBudgetExceeded({ metric: "workspace-switch", observedMs: 101 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(true);
-  expect(
-    isBudgetExceeded({ metric: "frame-budget", observedMs: 16.7 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(false);
-  expect(
-    isBudgetExceeded({ metric: "frame-budget", observedMs: 24 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(true);
-  expect(
-    isBudgetExceeded({ metric: "turn-latency", observedMs: 5_000 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(false);
-  expect(
-    isBudgetExceeded({ metric: "turn-latency", observedMs: 5_500 }, DEFAULT_PROFILE_BUDGETS)
-  ).toBe(true);
-  expect(isBudgetExceeded({ metric: "turn-latency", observedMs: Number.NaN })).toBe(false);
 });

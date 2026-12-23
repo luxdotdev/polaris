@@ -10,17 +10,25 @@ Use `/api/feedback/v1` as the base, or `/api/feedback/v1/dry-run` for developmen
 
 The Account Server signs the domain-separated SHA-256 commitment as `cnf.noiseKey`, not a relay key. Feedback requires the pinned issuer and audience, EdDSA, a lifetime of at most 15 minutes and age at most 10 minutes. No device key is requested or stored. Each verified proof spends one slot (upload or Feedback) with a 15-minute Redis `SET NX` claim on the keyed hash of its operation and challenge. Reusing a slot, even with a second nonce, returns `400 bad_proof`. On an interrupted send, obtain a fresh challenge and solve again. A new Feedback submission is not deduplicated against a previous one whose acknowledgement was lost.
 
-## Hourly budgets
+## Budgets
 
-Before reading a body, checking a proof or contacting the JWKS, charge one attempt in each applicable bucket. POSTs share budgets with uploads, including invalid requests. A source is an IPv4 address or IPv6 /64; a network is an IPv4 /24 or IPv6 /48. The signed lane requires a valid statement before accepting anything. A verified Account also has 20 requests per hour across all sources. Redis failures fail closed.
+Charge each budget only once the request has earned it (V-460, V-461), so junk never spends what other senders share:
 
-| Request | Source | Network | Deployment |
+1. **Source**, on every request, before anything else. POSTs share budgets with uploads, including invalid requests.
+2. **Network**, on a POST only after its challenge's MAC, source and expiry check out.
+3. **Account**, then the **deployment ceiling**, only after the proof-of-work and any statement verify and the challenge slot is claimed. A replayed proof charges neither.
+
+Steps 1 and 2 come before reading a body, checking a proof or contacting the JWKS. A source is an IPv4 address or IPv6 /64; a network is an IPv4 /24 or IPv6 /48. A POST with a statement header uses the signed attempt budgets, but only a verified Account spends the signed ceiling. Redis failures fail closed.
+
+| Request | Source, per hour | Network, per hour | Deployment, per 12 minutes |
 | --- | ---: | ---: | ---: |
-| Challenge GET | 40 | 200 | 1,000 |
-| Anonymous POST | 5 | 25 | 100 |
-| POST with statement | 20 | 100 | 400 |
+| Challenge GET | 40 | 200 | none |
+| Anonymous POST | 5 | 25 | 20 |
+| POST with statement | 20 | 100 | 80 |
 
-The anonymous ceiling allows twenty sources to use a full budget each hour while bounding live spend to at most 100 Workflow starts or 200 MiB of uploads per hour, even across unrelated networks. The wider signed lane leaves room for signed-in users during anonymous bursts. Keep the Vercel Firewall on the entire prefix, including GET and dry runs.
+A verified Account also has 20 requests per hour across all sources. A challenge costs one HMAC, so issuing has no deployment ceiling; a shared one would let anyone stop every send.
+
+The anonymous ceiling averages 100 accepted requests (Workflow starts or 2 MiB uploads) per hour, and at most 120 fall in any one hour, even across unrelated networks. Filling it takes a solved proof per request and closes the lane for at most 12 minutes at a time; `Retry-After` says so. Someone with many networks who keeps solving proofs can still keep the anonymous lane full, which is the price of bounding spend; signed-in senders have their own ceiling. Keep the Vercel Firewall on the entire prefix, including GET and dry runs.
 
 ## Retention
 

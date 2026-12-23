@@ -255,3 +255,72 @@ test.each([
   expect(TurnItem.guards.AssistantMessage(items.at(-1))).toBe(true);
   expect(items.some(TurnItem.guards.FileChange)).toBe(false);
 });
+
+const replyOf = (updates: ReadonlyArray<P.SessionUpdate>, harness: "fx" | "cursor" = "fx") => {
+  const events: Array<HarnessEvent> = [];
+  const diagnostics: Array<string> = [];
+  const turnId = TurnId.make("turn");
+
+  const translator = newTranslator("/repo", {
+    harness,
+    emit: (event) => events.push(event),
+    onModeChanged: () => {},
+    onConfigOptions: () => {},
+    onDiagnostic: (text) => diagnostics.push(text),
+  });
+
+  for (const update of updates) translator.update(turnId, update);
+  translator.endTurn(turnId);
+
+  const replies = events.flatMap((event) =>
+    HarnessEvent.$is("ItemCompleted")(event) && TurnItem.guards.AssistantMessage(event.item)
+      ? [event.item.text]
+      : []
+  );
+
+  return { replies, diagnostics };
+};
+
+const said = (messageId: string, text: string): P.SessionUpdate => ({
+  sessionUpdate: "agent_message_chunk",
+  messageId,
+  content: { type: "text", text },
+});
+
+test.each([
+  ["ask", ask],
+  ["auto", auto],
+] as const)(
+  "fx's recorded %s start-up notices go to the log, not the reply (ENG-1289)",
+  (_, frames) => {
+    const updates = requests(frames, "session/update").flatMap(({ message }) => {
+      const { update } = Schema.decodeUnknownSync(P.SessionNotification)(message.params);
+
+      return Option.toArray(Schema.decodeUnknownOption(P.SessionUpdate)(update));
+    });
+
+    const { replies, diagnostics } = replyOf(updates);
+
+    expect(diagnostics).toHaveLength(2);
+    expect(diagnostics[0]).toStartWith("skill discovery warning: candidate ");
+    expect(diagnostics[1]).toBe(
+      "[context] skill descriptions shortened: 190; source=compiled default"
+    );
+    expect(replies.join("\n")).not.toMatch(/skill discovery|\[context\]/);
+    expect(replies.length).toBeGreaterThan(0);
+  }
+);
+
+test("a reply that quotes one of fx's notices keeps it", () => {
+  const notice = "[context] skill descriptions shortened: 3";
+
+  expect(replyOf([said("m", "It printed:\n"), said("m", notice)])).toEqual({
+    replies: [`It printed:\n${notice}`],
+    diagnostics: [],
+  });
+  expect(replyOf([said("m", `${notice}\nmeans fx cut them.`)]).diagnostics).toEqual([]);
+  expect(replyOf([said("m", "[context] matters here")]).replies).toEqual([
+    "[context] matters here",
+  ]);
+  expect(replyOf([said("m", notice)], "cursor").replies).toEqual([notice]);
+});

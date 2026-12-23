@@ -267,6 +267,8 @@ export const DomainEvent = Schema.TaggedUnion({
     findingId: RiskFindingId,
     vulnerabilityId: VulnerabilityId,
     severity: Severity,
+    /** Set when a linked record's Severity rose or it was merged: applies only while the Finding points at this one. */
+    follows: Schema.optionalKey(VulnerabilityId),
   },
   RiskFindingResolved: {
     summaryId: RiskSummaryId,

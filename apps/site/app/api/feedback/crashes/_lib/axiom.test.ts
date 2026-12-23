@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { CrashSignature } from "@polaris/feedback";
 import { TelemetryQueryError } from "@polaris/telemetry/query";
 import { Schema } from "effect";
-import { createAxiomCrashSource, queryInBatches, SUMMARY_LIMIT } from "./axiom";
+import { createAxiomCrashSource, queryInBatches, SUMMARY_LIMIT, TRUNCATED_LIMIT } from "./axiom";
 
 const DAY = "2026-12-15";
 
@@ -11,23 +11,21 @@ const sig = (n: number) => CrashSignature.make(n.toString(16).padStart(32, "0"))
 const capError = () =>
   new TelemetryQueryError({ reason: "decode-error", message: "Axiom reached the result cap" });
 
-test("V-462: a batch at the row cap is split, and only a signature that alone reaches it is dropped", async () => {
+test("V-462: a batch at the row cap is split, and only a signature that alone reaches it is cut", async () => {
   const hot = sig(3);
   const signatures = [sig(1), sig(2), hot, sig(4), sig(5)];
-  const dropped = new Set<CrashSignature>();
 
-  const rows = await queryInBatches(
+  const rows = await queryInBatches<string>(
     signatures,
     async (batch) => {
       if (batch.includes(hot)) throw capError();
 
       return batch;
     },
-    dropped
+    async (signature) => [`cut ${signature}`]
   );
 
-  expect([...rows].sort()).toEqual([sig(1), sig(2), sig(4), sig(5)]);
-  expect([...dropped]).toEqual([hot]);
+  expect([...rows].sort()).toEqual([sig(1), sig(2), sig(4), sig(5), `cut ${hot}`]);
 });
 
 test("errors other than the row cap still fail the run", async () => {
@@ -36,7 +34,11 @@ test("errors other than the row cap still fail the run", async () => {
   let caught = null;
 
   try {
-    await queryInBatches([sig(1), sig(2)], async () => Promise.reject(failure), new Set());
+    await queryInBatches(
+      [sig(1), sig(2)],
+      async () => Promise.reject(failure),
+      async () => []
+    );
   } catch (error) {
     caught = error;
   }
@@ -60,66 +62,157 @@ function table(fields: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<
   });
 }
 
-test("V-462: a full summary list and a hot signature's breakdown no longer fail the whole sync", async () => {
-  const signatures = Array.from({ length: SUMMARY_LIMIT }, (_, i) => sig(i + 1));
-  const hot = signatures[0];
-  const seen = `${DAY}T01:00:00Z`;
+interface Crash {
+  readonly signature: CrashSignature;
+  readonly establishedHosts: number;
+  /** Distinct version, process and tag combinations reported per day. */
+  readonly combinations?: number;
+}
 
-  const fetcher = Object.assign(
-    async (input: string | URL | Request, init?: RequestInit) => {
-      const { apl } = DecodeApl(await new Request(input, init).text());
-      const inBatch = signatures.filter((s) => apl.includes(`"${s}"`));
+const DAYS = ["2026-12-14", DAY];
 
-      if (apl.includes("processKind")) {
-        if (hot && inBatch.includes(hot)) {
-          return table(
-            [
-              "signature",
-              "day",
-              "appVersion",
-              "channel",
-              "processKind",
-              "tag",
-              "crashes",
-              "affectedHosts",
-            ],
-            Array.from({ length: 5_000 }, () => [
-              hot,
-              DAY,
-              "0.14.0",
-              "stable",
-              "daemon",
-              "crash-uncaught",
-              1,
-              1,
-            ])
-          );
-        }
+const numberIn = (apl: string, pattern: RegExp) => Number(pattern.exec(apl)?.[1]);
 
-        return table(["signature"], []);
-      }
+/** Answers the cron's queries over `crashes`, honouring their signature filter, floor and limit. */
+function fakeAxiom(crashes: ReadonlyArray<Crash>) {
+  const answer = (apl: string) => {
+    const filter = /\| where signature in \((.*)\)/.exec(apl)?.[1];
+    const matching = crashes.filter((crash) => !filter || filter.includes(crash.signature));
+    const limit = numberIn(apl, /\| limit (\d+)$/);
+    const from = /_time >= datetime\((\d{4}-\d{2}-\d{2})/.exec(apl)?.[1] ?? "";
+    const until = /_time < datetime\((\d{4}-\d{2}-\d{2})/.exec(apl)?.[1] ?? "";
+    const days = DAYS.filter((day) => day >= from && day < until);
+    const seen = (day: string) => `${day}T01:00:00Z`;
 
-      if (apl.includes("appVersion")) return table(["signature"], []);
-
-      if (apl.includes("by signature, day")) return table(["signature"], []);
-
+    if (apl.includes("processKind")) {
       return table(
-        ["signature", "crashes", "affectedHosts", "establishedHosts", "firstSeen", "lastSeen"],
-        signatures.map((s) => [s, 2, 1, 1, seen, seen])
+        [
+          "signature",
+          "day",
+          "appVersion",
+          "channel",
+          "processKind",
+          "tag",
+          "crashes",
+          "affectedHosts",
+        ],
+        matching
+          .flatMap(({ signature, combinations = 1 }) =>
+            days.flatMap((day) =>
+              Array.from({ length: combinations }, (_, i) => [
+                signature,
+                day,
+                `0.14.${i}`,
+                "stable",
+                "daemon",
+                "crash-uncaught",
+                1,
+                1,
+              ])
+            )
+          )
+          .slice(0, limit)
       );
-    },
-    { preconnect: globalThis.fetch.preconnect }
-  );
+    }
 
-  const source = createAxiomCrashSource({
+    if (apl.includes("appVersion")) {
+      return table(
+        ["signature", "appVersion", "channel", "crashes", "affectedHosts", "establishedHosts"],
+        matching.map((c) => [c.signature, "0.14.0", "stable", 9, 9, c.establishedHosts])
+      );
+    }
+
+    if (apl.includes("by signature, day")) {
+      return table(
+        ["signature", "day", "crashes", "affectedHosts", "firstSeen", "lastSeen"],
+        matching.flatMap((c) => days.map((day) => [c.signature, day, 9, 9, seen(day), seen(day)]))
+      );
+    }
+
+    const floor = numberIn(apl, /establishedHosts >= (\d+)/) || 0;
+
+    return table(
+      ["signature", "crashes", "affectedHosts", "establishedHosts", "firstSeen", "lastSeen"],
+      matching
+        .filter((crash) => crash.establishedHosts >= floor)
+        .sort((a, b) => b.establishedHosts - a.establishedHosts)
+        .slice(0, limit)
+        .map((c) => [c.signature, 18, 9, c.establishedHosts, seen(DAY), seen(DAY)])
+    );
+  };
+
+  return createAxiomCrashSource({
     token: "t",
     dataset: "telemetry-crashes",
     reportsDataset: "telemetry-reports",
-    fetch: fetcher,
+    fetch: Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) =>
+        answer(DecodeApl(await new Request(input, init).text()).apl),
+      { preconnect: globalThis.fetch.preconnect }
+    ),
+  });
+}
+
+const request = { endDay: DAY, windowDays: 8, minHostsToOpen: 3, tracked: [] };
+
+const junk = (count: number, establishedHosts: number) =>
+  Array.from({ length: count }, (_, i) => ({ signature: sig(i + 1), establishedHosts }));
+
+test("V-485/V-489: signatures with an issue are returned however much junk outranks them", async () => {
+  const open = sig(9_001);
+
+  const source = fakeAxiom([
+    ...junk(SUMMARY_LIMIT + 50, 20),
+    { signature: open, establishedHosts: 0 },
+  ]);
+
+  const found = await source.summaries({
+    ...request,
+    tracked: [{ signature: open, canceled: false }],
   });
 
-  const summaries = await source.summaries(DAY);
+  expect(found.find((summary) => summary.signature === open)?.days).toHaveLength(2);
+  expect(found).toHaveLength(SUMMARY_LIMIT + 1);
+});
 
-  expect(summaries).toHaveLength(SUMMARY_LIMIT - 1);
-  expect(summaries.some((s) => s.signature === hot)).toBe(false);
+test("V-489: canceled junk gives up its places to signatures without an issue", async () => {
+  const canceled = junk(SUMMARY_LIMIT, 20);
+  const real = sig(9_002);
+  const source = fakeAxiom([...canceled, { signature: real, establishedHosts: 4 }]);
+
+  const found = await source.summaries({
+    ...request,
+    tracked: canceled.map(({ signature }) => ({ signature, canceled: true })),
+  });
+
+  expect(found.map((summary) => summary.signature)).toEqual([real]);
+});
+
+test("V-489: a signature that couldn't open an issue takes no place", async () => {
+  const source = fakeAxiom([...junk(10, 2), { signature: sig(9_003), establishedHosts: 3 }]);
+
+  expect((await source.summaries(request)).map((summary) => summary.signature)).toEqual([
+    sig(9_003),
+  ]);
+});
+
+test("V-488: a signature alone at the row cap keeps its counts and the top rows of every day", async () => {
+  const hot = sig(9_004);
+  const calm = sig(9_005);
+
+  const source = fakeAxiom([
+    { signature: hot, establishedHosts: 5, combinations: 4_000 },
+    { signature: calm, establishedHosts: 4 },
+  ]);
+
+  const [first, second] = await source.summaries(request);
+
+  expect(first).toMatchObject({ signature: hot, crashes: 18, establishedHosts: 5 });
+  expect(first?.days.map((d) => [d.day, d.crashes, d.breakdowns.length, d.truncated])).toEqual(
+    DAYS.map((day) => [day, 9, TRUNCATED_LIMIT, true])
+  );
+  expect(second?.days.map((d) => [d.breakdowns.length, d.truncated])).toEqual([
+    [1, false],
+    [1, false],
+  ]);
 });

@@ -24,5 +24,8 @@ export const deferIdentity = (dir: string, now: () => number): SenderIdentity =>
     registered: (id) => identity?.registered(id) ?? false,
     markRegistered: (id) => identity?.markRegistered(id),
     forgetRegistration: () => identity?.forgetRegistration(),
+    get registration() {
+      return identity?.registration;
+    },
   };
 };

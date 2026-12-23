@@ -124,6 +124,8 @@ const edited = (step: Step, task: Task): ReadonlyArray<LogbookEntry> => {
 const operatorAuthor = (step: Step, e: Event<"OperatorMessageSent">): LogbookAuthor => {
   if (e.by === "user" || e.actor !== null) return "you";
 
+  if (e.by === "navigator") return "navigator";
+
   if (e.by === "lead" || e.questionId === null || !Predicate.isTagged(e.target, "Worker"))
     return "lead";
 

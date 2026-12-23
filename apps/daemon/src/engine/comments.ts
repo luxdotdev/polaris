@@ -4,6 +4,7 @@
  * `comment` Grant is checked at the gate (`COMMAND_GRANTS`, `SHARE_COMMANDS`).
  */
 import {
+  Actor,
   type Command,
   Comment,
   type CommentAnchor,
@@ -13,12 +14,18 @@ import {
   sameActor,
   type Turn,
 } from "@polaris/protocol";
-import { Match, Result } from "effect";
+import { Match, Predicate, Result } from "effect";
 import { commentsOf } from "../store/comments.ts";
 import type { SessionRecord } from "../store/model.ts";
 import type { Decision, Deciding } from "./decider.ts";
 
 type CommandOf<Tag extends Command["_tag"]> = Extract<Command, { _tag: Tag }>;
+
+/** Who a Comment command is recorded as: an agent caller as its Agent Session, never as the user. */
+const commentActor = ({ actor, agentSessionId }: Deciding["ctx"]): Actor =>
+  agentSessionId === undefined || Predicate.isTagged(actor, "RemoteAgent")
+    ? actor
+    : Actor.cases.AgentSession.make({ sessionId: agentSessionId });
 
 /** Why `anchor` can't be a Comment's in `record`, or null when it can. */
 const anchorRefusal = (
@@ -58,7 +65,7 @@ const addComment = (d: Deciding, command: CommandOf<"AddComment">): Decision =>
           sessionId: command.sessionId,
           anchor: command.anchor,
           body: command.body,
-          author: d.ctx.actor,
+          author: commentActor(d.ctx),
           createdAt: d.ctx.now,
           editedAt: null,
           resolvedAt: null,
@@ -83,7 +90,8 @@ const withComment = (
 
 const editComment = (d: Deciding, command: CommandOf<"EditComment">): Decision =>
   withComment(d, command, (comment) => {
-    if (!sameActor(comment.author, d.ctx.actor)) return d.reject("only its author edits a Comment");
+    if (!sameActor(comment.author, commentActor(d.ctx)))
+      return d.reject("only its author edits a Comment");
 
     if (comment.sentInTurnId != null) return d.reject("the Comment was already sent");
 
@@ -94,7 +102,7 @@ const editComment = (d: Deciding, command: CommandOf<"EditComment">): Decision =
         sessionId: command.sessionId,
         commentId: command.commentId,
         body: command.body,
-        actor: d.ctx.actor,
+        actor: commentActor(d.ctx),
       })
     );
   });
@@ -105,7 +113,7 @@ const setResolved = (
   resolved: boolean
 ): Decision =>
   withComment(d, command, (comment) => {
-    if (!mayResolveComment(comment, d.ctx.actor, d.ctx.shareRole ?? null))
+    if (!mayResolveComment(comment, commentActor(d.ctx), d.ctx.shareRole ?? null))
       return d.reject("only its author, the session's owner or a Contributor resolves a Comment");
 
     if ((comment.resolvedAt != null) === resolved)
@@ -114,7 +122,7 @@ const setResolved = (
     const fields = {
       sessionId: command.sessionId,
       commentId: command.commentId,
-      actor: d.ctx.actor,
+      actor: commentActor(d.ctx),
     };
 
     return d.ok(

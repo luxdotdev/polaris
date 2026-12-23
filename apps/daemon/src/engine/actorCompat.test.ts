@@ -3,6 +3,9 @@ import {
   Actor,
   ScheduleId,
   ApprovalDecision,
+  Comment,
+  CommentAnchor,
+  CommentId,
   DomainEvent,
   EventEnvelope,
   LinkedDeviceId,
@@ -11,6 +14,7 @@ import {
   SessionId,
   SessionStreamItem,
   Starter,
+  TurnId,
 } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import { session } from "../push/push.testing.ts";
@@ -78,6 +82,7 @@ test("a Client with actor.linked-device sees the device", () => {
       "actor.teammate",
       "actor.remote-agent",
       "schedules",
+      "actor.agent-session",
     ])
   ).toBeNull();
 });
@@ -151,4 +156,47 @@ test("a Client that knows every other actor but not schedules reads a firing as 
 
   if (old === null) throw new Error("expected a rewrite: Schedules are unknown to it");
   expect(createdIn(old(scheduled))).toEqual({ actor: "Client", starter: "User", of: "User" });
+});
+
+const agentComment = SessionStreamItem.cases.Event.make({
+  envelope: new EventEnvelope({
+    sequence: Sequence.make(6),
+    occurredAt: "2026-12-23T20:00:00.000Z",
+    commandId: null,
+    event: DomainEvent.cases.CommentAdded.make({
+      comment: new Comment({
+        id: CommentId.make("c1"),
+        sessionId: SessionId.make("s1"),
+        anchor: CommentAnchor.cases.MessageText.make({
+          turnId: TurnId.make("t1"),
+          messageId: "m1",
+          start: 0,
+          end: 1,
+          quote: "I",
+        }),
+        body: "Skip it",
+        author: Actor.cases.AgentSession.make({ sessionId: SessionId.make("s-agent") }),
+        createdAt: "2026-12-23T20:00:00.000Z",
+      }),
+    }),
+  }),
+});
+
+test("a Client that knows every other actor but not agents' reads an agent's Comment as a Client's", () => {
+  const old = actorSessionItemsFor([
+    "actor.linked-device",
+    "actor.teammate",
+    "actor.remote-agent",
+    "schedules",
+  ]);
+
+  if (old === null) throw new Error("expected a rewrite: agents' Comments are unknown to it");
+  const item = old(agentComment);
+
+  if (
+    !Predicate.isTagged(item, "Event") ||
+    !Predicate.isTagged(item.envelope.event, "CommentAdded")
+  )
+    throw new Error("expected the Comment event");
+  expect(Schema.is(OldActor)(encodeActor(item.envelope.event.comment.author))).toBe(true);
 });

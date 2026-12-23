@@ -15,6 +15,7 @@ import {
 import { Match } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { frameInline } from "../delivery/framing.ts";
+import { PRIVATE_WORKER_TEXT, projectLoop, type WorkerText } from "../statusPrivacy.ts";
 import type { LoopEvent } from "./fold.ts";
 import { loopOf } from "./model.ts";
 
@@ -22,10 +23,16 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const title = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
+/** Withheld text is Polaris's own words and stays unquoted (ENG-1293). */
+const shown = (text: string) => (text === PRIVATE_WORKER_TEXT ? text : frameInline(text));
+
 /** The exit condition in words, with the Command quoted. */
 export const conditionText = (until: ExitCondition) =>
   ExitCondition.match(until, {
-    Command: ({ command }) => `until ${frameInline(command)} passes`,
+    Command: ({ command }) =>
+      command === PRIVATE_WORKER_TEXT
+        ? "until its command passes"
+        : `until ${frameInline(command)} passes`,
     Count: ({ of, atMost }) =>
       atMost === 0
         ? `until no open vulnerability ≥ ${title(of.severity)}`
@@ -53,7 +60,7 @@ const was = (previous: LoopReading | null | undefined) => {
 export const readingText = (reading: LoopReading, previous?: LoopReading | null) =>
   LoopReading.match(reading, {
     Command: ({ exitCode, summary }) => {
-      if (exitCode === null) return `not run: ${frameInline(summary)}`;
+      if (exitCode === null) return `not run: ${shown(summary)}`;
 
       return `${summary === "" ? `exit ${exitCode}` : frameInline(summary)}${was(previous)}`;
     },
@@ -278,7 +285,7 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 
   if (loop.handedUpAt !== null)
     lines.push(
-      `  Handed up to the user${loop.handedUpReason === null ? "" : `: ${frameInline(loop.handedUpReason)}`}`
+      `  Handed up to the user${loop.handedUpReason === null ? "" : `: ${shown(loop.handedUpReason)}`}`
     );
 
   return lines;
@@ -287,11 +294,13 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 /** What the Lead is told when a Loop starts a Round, exits or stops. */
 export const loopNotificationLine = (
   record: ConstellationRecord,
-  item: Extract<NotificationItem, { _tag: "Loop" }>
+  item: Extract<NotificationItem, { _tag: "Loop" }>,
+  allow?: WorkerText
 ) => {
-  const loop = loopOf(record.graph, item.taskId);
+  const found = loopOf(record.graph, item.taskId);
 
-  if (loop === undefined) return `${item.taskId}: loop ${item.outcome}.`;
+  if (found === undefined) return `${item.taskId}: loop ${item.outcome}.`;
+  const loop = projectLoop(allow, record, found);
 
   const read = (round: number) => {
     const text = roundReading(loop, round);

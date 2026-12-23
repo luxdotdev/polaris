@@ -1,7 +1,7 @@
 /**
  * Antigravity CLI against frames recorded from the real `agy acp` 1.5.21
  * (`testing/fixtures/antigravity-turn.jsonl`, one supervised Turn: a file write, a command, and
- * two calls on a stdio `polaris` server). The real-agent run is `antigravity.slow.test.ts`.
+ * two calls on a stdio `polaris` server). The real-agent run is `antigravity.nightly.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type PermissionMode, TurnId, TurnItem } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { agyPreApproved } from "./agyMcp.ts";
 import { AcpCommands } from "./commands.ts";
 import { ANTIGRAVITY, modeFor } from "./harnesses.ts";
 import { toModels } from "./models.ts";
@@ -62,8 +63,7 @@ const INJECTED = new Set(["polaris"]);
 
 /** Whether Polaris answers a recorded request itself, as `AcpSession` decides it. */
 const answeredByPolaris = (mode: PermissionMode, request: P.RequestPermissionParams) =>
-  (autoAllowed(mode, request.toolCall.kind) ||
-    ANTIGRAVITY.preApproved?.(request.toolCall, INJECTED)) === true &&
+  (autoAllowed(mode, request.toolCall.kind) || agyPreApproved(request.toolCall, INJECTED)) &&
   allowOnce(request.options) !== null;
 
 describe("Antigravity CLI, from a recorded agy acp session", () => {

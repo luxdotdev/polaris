@@ -57,7 +57,11 @@ const fullResponse = Effect.fn(function* (inviteId: string, etag: string) {
  * `GET /v1/shares/{inviteId}/devices`: with `If-None-Match` set to the current ETag it waits up to
  * `wait` seconds (default and most 60) for a change, then answers 304.
  */
-export const devicesResponse = Effect.fn("devicesResponse")(function* (inviteId: string) {
+export const devicesResponse = Effect.fn("devicesResponse")(function* (share: {
+  readonly inviteId: string;
+  readonly inviteeId: string;
+}) {
+  const { inviteId, inviteeId } = share;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const changes = yield* ShareChanges;
   const clock = yield* PollClock;
@@ -65,7 +69,7 @@ export const devicesResponse = Effect.fn("devicesResponse")(function* (inviteId:
   const deadline = clock.now() + waitSeconds(request.url) * 1000;
 
   while (true) {
-    const signal = yield* changes.next(inviteId);
+    const signal = yield* changes.next(inviteId, inviteeId);
     const now = clock.now();
     const { version, devices } = yield* shareDevices(inviteId);
     const etag = etagOf(version, devices, now);

@@ -28,6 +28,7 @@ const HEADERS = {
   "cache-control": "no-store",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
   "content-security-policy": [
     "default-src 'none'",
     "script-src 'self'",

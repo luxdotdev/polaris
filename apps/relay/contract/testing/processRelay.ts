@@ -30,6 +30,9 @@ export interface RelayConfig {
   readonly wakeBurst: number;
   readonly maxWakesInFlight: number;
   readonly maxLiveActivities: number;
+  /** Routine Live Activity updates a host may cause; absent is the relay's own default. */
+  readonly liveUpdatesPerMinute?: number;
+  readonly liveUpdateBurst?: number;
   readonly liveHostGoneMs: number;
 }
 
@@ -56,6 +59,8 @@ const environment = (config: RelayConfig) => ({
   POLARIS_RELAY_WAKE_BURST: String(config.wakeBurst),
   POLARIS_RELAY_MAX_WAKES_IN_FLIGHT: String(config.maxWakesInFlight),
   POLARIS_RELAY_MAX_LIVE_ACTIVITIES: String(config.maxLiveActivities),
+  POLARIS_RELAY_LIVE_UPDATES_PER_MINUTE: String(config.liveUpdatesPerMinute ?? ""),
+  POLARIS_RELAY_LIVE_UPDATE_BURST: String(config.liveUpdateBurst ?? ""),
   POLARIS_RELAY_LIVE_HOST_GONE_MS: String(config.liveHostGoneMs),
 });
 

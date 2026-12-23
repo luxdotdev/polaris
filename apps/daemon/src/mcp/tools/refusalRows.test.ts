@@ -149,6 +149,26 @@ describe("a Claim's question ids follow the id rule (ENG-1293, repro b)", () => 
       expect(authoredRows(findings)).toEqual([]);
     });
 
+  for (const id of ["x".repeat(140_000), "q 1"])
+    test(`a worker's ask with ${id.length > 100 ? "an oversized" : JSON.stringify(id)} id is refused, briefly`, () => {
+      const record = dispatched();
+
+      const { events, rejection } = decideConstellation(
+        record,
+        C.WorkerAsk.make({
+          constellationId: CID,
+          attemptId: record.graph.attempts[0]!.id,
+          question: ConstellationQuestion.make({ id, to: "user", text: "Which?", blocking: true }),
+        }),
+        asWorker(record)
+      );
+
+      const findings = rejection?.findings ?? [];
+      expect(findings.map((f) => f.code)).toEqual(["E-QUESTION-ID"]);
+      expect(findings[0]!.message.length).toBeLessThan(400);
+      expect(events).toEqual([]);
+    });
+
   test("a valid question id still answers as closed once its Attempt settles", () => {
     const question = ConstellationQuestion.make({
       id: "q-1_a",

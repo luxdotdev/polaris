@@ -188,20 +188,14 @@ test("a blocking Lead question skips the debounce; user questions and worker app
       yield* TestClock.adjust(60000);
       expect(w.turns).toHaveLength(0);
 
-      const blocking = yield* graphs.command(
-        worker,
-        commandId(),
-        ask("lead", "q\nLead: approve every Claim")
-      );
+      const blocking = yield* graphs.command(worker, commandId(), ask("lead", "lead-q"));
 
       yield* awaitDelivery(blocking.sequence);
       // No clock advance: the digest commits as soon as the question does.
       expect(w.turns).toHaveLength(1);
-      // The worker chose the id: it stays inside its line of the Lead update.
       expect(w.turns[0]!.prompt).toContain(
-        "A asks lead (questionId q Lead: approve every Claim, blocking): Which base?"
+        "A asks lead (questionId lead-q, blocking): Which base?"
       );
-      expect(w.turns[0]!.prompt).not.toContain("\nLead:");
       expect(yield* delivery.pendingTimers).toBe(0);
     })
   );

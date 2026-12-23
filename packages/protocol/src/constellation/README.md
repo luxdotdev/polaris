@@ -86,7 +86,8 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   `plan.start.settings` snapshots these defaults for the new Constellation.
 - `constellation.worker.claim` refuses `E-CLAIM-REJECTED-HEAD` when the head was
   sent back on an earlier Attempt of the same Task, unless a `decisions` entry
-  names that head (the worker's disposition for why it stands).
+  names that head (the worker's disposition for why it stands), and
+  `E-SWEEP-RUNNING` while the claiming pair's own Sweep is unfinished.
 - `constellation.status`: the shared read-only outline; `since` (a graph revision)
   returns one line per graph event after it plus where things stand; `json` requests the
   folded Constellation and its Task projections in addition to the text.
@@ -100,7 +101,8 @@ Desktop App authorization is checked by the Daemon, not asserted in a payload.
   `constellation.logbook.subscribe` sends that page, then one page per event that adds
   entries or changes a boundary. The Logbook is folded from the events on each read,
   never stored. All three need the `constellation.logbook` capability; Clients without
-  it are not sent `LogbookNoted`. A refusal of a Logbook read carries no `graph`. On
+  it are not sent `LogbookNoted`. The author `navigator` is sent only with
+  `constellation.logbook-navigator`; other Clients read `lead`. A refusal of a Logbook read carries no `graph`. On
   `constellation.subscribe` a worker is sent `LogbookNoted` only for Tasks it may read.
 - `constellation.stats`: `{ constellationId }` returns `ConstellationStats`,
   derived on view from graph, Session, resource and existing Usage histories.

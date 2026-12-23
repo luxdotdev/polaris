@@ -7,7 +7,6 @@ import { requestsView } from "../../requests/index.ts";
 import { useSendLogView } from "../../requests/model/sendLogView.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { fixtureSend } from "../../requests/preview/sendLogFixtures.ts";
-import { drained } from "../../session/drain.testing.ts";
 import { updateView } from "../model/store.ts";
 import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
@@ -137,13 +136,39 @@ test("after switching environment, nothing is probed and no origin shows until t
   expect(pill.textContent).toContain("staging.example.test");
   expect(pill.textContent).toContain("remote origin");
   expect(screen.getByTestId("exposure-probe-button")).toHaveProperty("disabled", false);
-  // The pill shows a moment before the key's effect listens again; a press in between is lost.
-  await act(drained);
   // The same key that sent nothing above probes now.
   fireEvent.keyDown(window, { key: "Enter", metaKey: true });
   await waitFor(() =>
     expect(api.probes).toEqual([{ service: "apps/api", environment: "staging" }])
   );
+});
+
+test("⌘↵ works from the moment the probe button shows enabled (ENG-1747)", async () => {
+  const api = fixtureExposureApi(snapshot(Date.now()), { held: ["staging"] });
+
+  mount(api);
+  await screen.findByTestId("exposure-origin-pill");
+  fireEvent.click(await screen.findByText("staging"));
+  await screen.findByTestId("exposure-origin-switching");
+
+  const button = screen.getByTestId<HTMLButtonElement>("exposure-probe-button");
+  const enabled = Promise.withResolvers<void>();
+
+  // Called right after the commit that enables the button, before any passive effect of it.
+  const observer = new MutationObserver(() => {
+    if (button.disabled) return;
+    observer.disconnect();
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true })
+    );
+    enabled.resolve();
+  });
+
+  observer.observe(button, { attributes: true });
+  api.release("staging");
+  await enabled.promise;
+
+  expect(api.probes).toEqual([{ service: "apps/api", environment: "staging" }]);
 });
 
 test("'Open send in Requests' selects the probe's own Send in the agent session's send log", async () => {

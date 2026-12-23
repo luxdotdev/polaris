@@ -1,6 +1,6 @@
-import type { TelemetryLastReport, TelemetryStatus } from "@polaris/protocol";
+import type { TelemetryLastReport, TelemetryStatus, TelemetryTiers } from "@polaris/protocol";
 import { Schema } from "effect";
-import { type ResolvedConsent, telemetryTiersReduced } from "../consent.ts";
+import { intersectTiers, type ResolvedConsent, telemetryTiersReduced } from "../consent.ts";
 import {
   TELEMETRY_INGEST_URL,
   TELEMETRY_MAX_REPORT_BYTES,
@@ -14,8 +14,8 @@ import type {
   TelemetryReport,
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
-import { postRegistration, postTelemetry, type TelemetryFetch } from "./http.ts";
-import { queuedRegistration } from "./registration.ts";
+import { postTelemetry, type TelemetryFetch } from "./http.ts";
+import { registerInstallation } from "./registration.ts";
 import { type QueuedReport, queuedReportKey, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
@@ -85,12 +85,26 @@ export const nextReports = (
 const reportsEnabled = (consent: ResolvedConsent) =>
   consent.tiers.usageMetrics || (consent.send && consent.tiers.cpuProfiles);
 
-const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDraft | undefined => {
-  if (report.kind === "heartbeat") return consent.tiers.usageMetrics ? report : undefined;
-  const { cpuProfileId, errors, ...rest } = report;
-  const profile = consent.tiers.cpuProfiles ? cpuProfileId : undefined;
+/** Whether a Report has data of its own, or was only sent to carry a CPU Profile's pointer. */
+const hasMetrics = (report: Omit<HourlyTelemetryReport, "installationId">) => {
+  const { histograms, usage, features, onboarding, errors } = report;
+  const { idleWakeups, storeSizeMb, droppedFrames, longTasks } = report;
 
-  if (!consent.tiers.usageMetrics) {
+  return (
+    Object.keys(histograms).length > 0 ||
+    [usage, features, onboarding, errors].some((entries) => entries.length > 0) ||
+    [idleWakeups, storeSizeMb, droppedFrames, longTasks].some((count) => count !== undefined)
+  );
+};
+
+const NO_TIERS: TelemetryTiers = { usageMetrics: false, crashReports: false, cpuProfiles: false };
+
+const restrictTiers = (report: ReportDraft, tiers: TelemetryTiers): ReportDraft | undefined => {
+  if (report.kind === "heartbeat") return tiers.usageMetrics ? report : undefined;
+  const { cpuProfileId, errors, ...rest } = report;
+  const profile = tiers.cpuProfiles ? cpuProfileId : undefined;
+
+  if (!tiers.usageMetrics) {
     if (profile === undefined) return undefined;
     const { schemaVersion, processKind, origin, channel, appVersion, hour } = report;
     const { os, arch, performanceClass } = report.environment;
@@ -113,9 +127,20 @@ const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDra
     };
   }
 
-  const permitted = { ...rest, errors: consent.tiers.crashReports ? errors : [] };
+  const permitted = { ...rest, errors: tiers.crashReports ? errors : [] };
+
+  if (cpuProfileId !== undefined && profile === undefined && !hasMetrics(permitted))
+    return undefined;
 
   return profile === undefined ? permitted : { ...permitted, cpuProfileId: profile };
+};
+
+const restrictQueued = (report: QueuedReport, tiers: TelemetryTiers): QueuedReport | undefined => {
+  const restricted = restrictTiers(report, tiers);
+
+  return restricted === undefined || report.installationId === undefined
+    ? restricted
+    : withInstallationId(restricted, report.installationId);
 };
 
 /** One process's queue and sender: collect on its tick, then sign and POST with backoff. */
@@ -125,16 +150,35 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   let consent = initial;
   let controller: AbortController | undefined;
   let resetPending: ReturnType<typeof identity.reset> | undefined;
-  let needsPurge = !reportsEnabled(initial);
+  /** The tiers saved Reports must still be cut down to; undefined once the queue file is. */
+  let purgeTo: TelemetryTiers | undefined = initial.tiers;
+  /** The tiers that stayed on since the running collection began. */
+  let collecting: TelemetryTiers | undefined;
+  /** Drafts their source has let go of and the queue hasn't saved yet. */
+  let unqueued: Array<ReportDraft> = [];
+  let discards = 0;
   let sharedBackoff: Backoff | undefined;
   const reportBackoffs = new Map<string, Backoff>();
 
   const purge = () => {
-    if (!needsPurge) return;
-    queue.clear();
-    needsPurge = false;
-    sharedBackoff = undefined;
-    reportBackoffs.clear();
+    if (purgeTo === undefined) return;
+    const tiers = purgeTo;
+
+    if (tiers.usageMetrics || tiers.cpuProfiles) {
+      queue.restrict((report) => restrictQueued(report, tiers), now());
+    } else {
+      queue.clear();
+      sharedBackoff = undefined;
+      reportBackoffs.clear();
+    }
+
+    purgeTo = undefined;
+  };
+
+  const discard = () => {
+    discards++;
+    unqueued = [];
+    controller?.abort();
   };
 
   const updateConsent = (next: ResolvedConsent) => {
@@ -142,7 +186,13 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
     if (reduced || (consent.send && !next.send)) controller?.abort();
 
-    if (!reportsEnabled(next) || reduced) needsPurge = true;
+    if (reduced) {
+      purgeTo = intersectTiers(purgeTo ?? consent.tiers, next.tiers);
+      unqueued = unqueued.flatMap((draft) => restrictTiers(draft, next.tiers) ?? []);
+
+      if (collecting !== undefined) collecting = intersectTiers(collecting, next.tiers);
+    }
+
     consent = next;
     purge();
   };
@@ -152,32 +202,17 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   };
 
   const register = async (keys: InstallationKeyPair, signal: AbortSignal) => {
-    if (identity.registered(keys.installationId)) return true;
-
-    const work = queuedRegistration(queue, keys, now, signal);
-
-    if (work.deferred) return false;
-
-    const result = await postRegistration(
+    const result = await registerInstallation(identity, keys, {
       request,
-      options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      keys,
-      signal,
+      url: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
       now,
-      work
-    );
+      signal,
+      store: identity.registration ?? queue,
+    });
 
-    if (signal.aborted) return false;
+    if (result.outcome === "failed") backoff(result.retryAfterMs);
 
-    if (result.outcome === "accepted") {
-      identity.markRegistered(keys.installationId);
-
-      return true;
-    }
-
-    backoff(result.outcome === "retry" ? result.retryAfterMs : DAY_MS);
-
-    return false;
+    return result.outcome === "registered";
   };
 
   const settle = (report: QueuedReport, accepted: boolean) => {
@@ -192,7 +227,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     keys: InstallationKeyPair,
     signal: AbortSignal
   ) => {
-    const allowed = restrictTiers(report, consent);
+    const allowed = restrictTiers(report, consent.tiers);
 
     if (allowed === undefined) {
       settle(report, false);
@@ -258,7 +293,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     const at = now();
 
     const reports = queue.read(at).reports.filter((report) => {
-      if (restrictTiers(report, consent) !== undefined) return true;
+      if (restrictTiers(report, consent.tiers) !== undefined) return true;
       settle(report, false);
 
       return false;
@@ -282,57 +317,63 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     }
   };
 
-  const collect = async (source: ReportSource, signal: AbortSignal) => {
+  const enqueue = (draft: ReportDraft, id: TelemetryReport["installationId"] | undefined) => {
+    const profile = draft.kind === "hourly" ? draft.cpuProfileId : undefined;
+    const { last, reports } = queue.read(now());
+
+    const alreadyQueued =
+      profile !== undefined &&
+      [last?.report, ...reports].some(
+        (report) => report?.kind === "hourly" && report.cpuProfileId === profile
+      );
+
+    const report = alreadyQueued
+      ? restrictTiers(draft, { ...consent.tiers, cpuProfiles: false })
+      : draft;
+
+    const enqueued =
+      report !== undefined &&
+      queue.enqueue(id === undefined ? report : withInstallationId(report, id), now());
+
+    return alreadyQueued || enqueued ? profile : undefined;
+  };
+
+  const collect = async (source: ReportSource) => {
     const at = now();
-    const state = queue.read(at);
-    const last = state.lastProducedHour;
+    const started = discards;
+    const last = queue.read(at).lastProducedHour;
 
-    const drafts = await source.collect(
-      at,
-      last === null || Date.parse(last) + DAY_MS <= at - HOUR_MS
-    );
+    const heartbeatDue =
+      unqueued.length === 0 && (last === null || Date.parse(last) + DAY_MS <= at - HOUR_MS);
 
-    if (drafts.length === 0 || signal.aborted) return;
+    collecting = consent.tiers;
+
+    try {
+      const drafts = await source.collect(at, heartbeatDue);
+
+      if (discards !== started) return;
+      const tiers = collecting;
+      unqueued.push(...drafts.flatMap((draft) => restrictTiers(draft, tiers) ?? []));
+    } finally {
+      collecting = undefined;
+    }
+
+    if (unqueued.length === 0) return;
     // Reuse an existing Installation ID without minting; new keys are minted on first send.
     const installationId = await identity.peekId();
 
-    if (signal.aborted) return;
+    // A draft leaves memory only once the queue has it, so a failed write is retried next tick.
+    for (let draft = unqueued[0]; draft !== undefined; draft = unqueued[0]) {
+      const queuedProfile = enqueue(draft, installationId);
+      unqueued.shift();
 
-    for (const draft of drafts) {
-      const restricted = restrictTiers(draft, consent);
-
-      if (restricted === undefined) continue;
-      const profile = restricted.kind === "hourly" ? restricted.cpuProfileId : undefined;
-
-      const alreadyQueued =
-        profile !== undefined &&
-        [state.last?.report, ...state.reports].some(
-          (report) => report?.kind === "hourly" && report.cpuProfileId === profile
-        );
-
-      const next = () => {
-        if (restricted.kind !== "hourly" || !alreadyQueued) return restricted;
-        const { cpuProfileId: _, ...withoutProfile } = restricted;
-
-        return restrictTiers(withoutProfile, consent);
-      };
-
-      const report = next();
-
-      const enqueued =
-        report !== undefined &&
-        queue.enqueue(
-          installationId === undefined ? report : withInstallationId(report, installationId),
-          now()
-        );
-
-      if (profile !== undefined && (alreadyQueued || enqueued)) source.onProfileQueued?.(profile);
+      if (queuedProfile !== undefined) source.onProfileQueued?.(queuedProfile);
     }
   };
 
   return {
     updateConsent,
-    stop: () => controller?.abort(),
+    stop: discard,
     tick: async (source: ReportSource | undefined) => {
       purge();
 
@@ -342,7 +383,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
       const { signal } = controller;
 
       try {
-        if (source !== undefined) await collect(source, signal);
+        if (source !== undefined) await collect(source);
         await flush(signal);
       } finally {
         controller = undefined;
@@ -366,7 +407,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
       const last = reportsEnabled(consent) ? queue.read(now()).last : null;
 
       if (last === null) return null;
-      const allowed = restrictTiers(last.report, consent);
+      const allowed = restrictTiers(last.report, consent.tiers);
 
       if (allowed === undefined) return null;
       const { installationId } = last.report;
@@ -385,8 +426,8 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     ids: identity.ids,
     reset: () => {
       if (resetPending !== undefined) return resetPending;
-      controller?.abort();
-      needsPurge = true;
+      discard();
+      purgeTo = NO_TIERS;
       purge();
       resetPending = identity.reset().finally(() => {
         resetPending = undefined;

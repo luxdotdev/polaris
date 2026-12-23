@@ -12,8 +12,8 @@ import type {
   ProfileId,
   ResolvedConsent,
   TelemetryBuildContext,
-  UtcHour,
 } from "@polaris/telemetry";
+import { TELEMETRY_QUEUE_MAX_AGE_MS, toUtcHour } from "@polaris/telemetry/report";
 import { identityFiles, type TelemetryFetch } from "@polaris/telemetry/send";
 import {
   createCrashSender,
@@ -23,10 +23,10 @@ import {
 import {
   DEFAULT_PROFILE_BUDGETS,
   isBudgetExceeded,
-  profileDayStore,
   type BudgetSample,
   type ProfileBudgets,
-} from "./profileBudget.ts";
+} from "@polaris/telemetry/profileBudget";
+import { profileDayStore, type PendingProfile } from "./profileBudget.ts";
 import { captureInspectorCpuProfile, type ProfileCaptureFn } from "./profileCapture.ts";
 import { scrubCpuProfile } from "./profileScrub.ts";
 import { uploadScrubbedCpuProfile, type ProfileUploadOptions } from "./profileUpload.ts";
@@ -68,13 +68,9 @@ export {
 } from "./crashSender.ts";
 
 export {
-  DEFAULT_PROFILE_BUDGETS,
-  isBudgetExceeded,
   profileDayStore,
   utcDayOf,
-  type BudgetMetric,
-  type BudgetSample,
-  type ProfileBudgets,
+  type PendingProfile,
   type ProfileDayStore,
 } from "./profileBudget.ts";
 
@@ -136,9 +132,8 @@ export interface DaemonDiagnosticsController {
   readonly flushCrashes: () => Promise<number>;
   /** Captures, scrubs, compresses and uploads a CPU Profile if over budget, tier on, and < 1/day. */
   readonly reportBudgetBreach: (sample: BudgetSample) => Promise<ProfileBreachResult>;
-  /** Consumes an uploaded Profile ID so the next hourly Telemetry Report can attach `cpuProfileId`. */
-  readonly takeUploadedProfileId: (hour?: UtcHour) => ProfileId | null;
-  readonly peekUploadedProfileId: () => ProfileId | null;
+  /** The uploaded CPU Profile a Report can point to at `at`: only once its hour is over. */
+  readonly peekUploadedProfile: (at: number) => PendingProfile | null;
   readonly profileQueued: (profile: ProfileId) => void;
   readonly pendingCrashCount: () => number;
   readonly updateConsent: (next: ResolvedConsent) => void;
@@ -209,6 +204,17 @@ export const createDaemonDiagnostics = (
     profilePurgePending = false;
   };
 
+  const pendingProfile = (at: number) => {
+    const pending = days.peekPending();
+
+    if (pending === null || Date.parse(pending.hour) > at - TELEMETRY_QUEUE_MAX_AGE_MS)
+      return pending;
+    // The Report queue refuses an hour this old, so the pointer could never be sent.
+    days.clearPending(pending.id);
+
+    return null;
+  };
+
   const updateConsent = (next: ResolvedConsent) => {
     consent = next;
 
@@ -260,7 +266,7 @@ export const createDaemonDiagnostics = (
 
     if (!days.canCaptureToday(startedAt)) return { status: "skipped", reason: "daily-cap" };
 
-    if (days.peekPending() !== null) return { status: "skipped", reason: "pending-report" };
+    if (pendingProfile(startedAt) !== null) return { status: "skipped", reason: "pending-report" };
 
     // Reserve today's UTC slot before profiling so repeated breaches never capture twice in one day.
     days.markCaptured(startedAt);
@@ -313,15 +319,11 @@ export const createDaemonDiagnostics = (
     recordNativeSignal: () => recordCrash("native-signal", null, "crash-native-signal"),
     flushCrashes: crashes.flush,
     reportBudgetBreach,
-    takeUploadedProfileId: (hour) => {
+    peekUploadedProfile: (at) => {
       purgeProfile();
+      const pending = consent.tiers.cpuProfiles ? pendingProfile(at) : null;
 
-      return consent.tiers.cpuProfiles ? days.takePending(hour) : null;
-    },
-    peekUploadedProfileId: () => {
-      purgeProfile();
-
-      return consent.tiers.cpuProfiles ? days.peekPending() : null;
+      return pending !== null && pending.hour < toUtcHour(at) ? pending : null;
     },
     profileQueued: days.clearPending,
     pendingCrashCount: crashes.pendingCount,

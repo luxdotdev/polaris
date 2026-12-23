@@ -9,6 +9,8 @@ export {
   type LogbookFold,
 } from "./fold.ts";
 
+export { forClient } from "./compat.ts";
+
 export { note } from "./note.ts";
 
 export {

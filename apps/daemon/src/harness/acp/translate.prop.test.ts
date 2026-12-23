@@ -344,6 +344,55 @@ propTest(
   })
 );
 
+/** One gateway call's updates: how many tools it names each time, and how it ends. */
+const gatewayCallGen = gen.record({
+  sizes: gen.array(gen.int({ min: 0, max: 4 }), { minLength: 1, maxLength: 5 }),
+  end: gen.constantFrom(
+    "completed" as const,
+    "failed" as const,
+    "declined" as const,
+    "turn" as const
+  ),
+});
+
+propTest(
+  "each tool behind agy's gateway completes once, however the call is rewritten or ends",
+  property(gatewayCallGen, ({ sizes, end }) => {
+    const events: Array<HarnessEvent> = [];
+    const turnId = TurnId.make("t");
+
+    const translator = newTranslator("/repo", {
+      harness: "antigravity",
+      injected: new Set(["polaris"]),
+      emit: (event) => events.push(event),
+      onModeChanged: () => {},
+      onConfigOptions: () => {},
+    });
+
+    const update = (size: number, status: P.ToolCallFields["status"]) =>
+      translator.update(turnId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc",
+        name: "call_mcp_tool",
+        kind: "execute",
+        status,
+        rawInput: {
+          ServerName: "polaris",
+          ToolName: "call",
+          Arguments: { calls: Array.from({ length: size }, (_, n) => ({ tool: `polaris.t${n}` })) },
+        },
+      });
+
+    for (const size of sizes) update(size, "in_progress");
+
+    if (end === "declined") translator.decline(turnId, "tc");
+    else if (end !== "turn") update(sizes.at(-1) ?? 0, end);
+    translator.endTurn(turnId);
+
+    assertItemLifecycle(events, "gateway");
+  })
+);
+
 test("recorded ACP fixtures obey item lifecycle", () => {
   for (const file of ["antigravity-turn.jsonl", "fx-ask-turn.jsonl", "fx-auto-turn.jsonl"]) {
     const lines = readFileSync(join(import.meta.dir, "testing/fixtures", file), "utf8")
