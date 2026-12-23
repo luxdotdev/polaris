@@ -11,8 +11,9 @@ import {
   type UserAccessStanding,
   UserAccessState,
 } from "@polaris/protocol";
-import { Deferred, Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { Deferred, Effect, Fiber, Layer, Stream, SubscriptionRef } from "effect";
 import { RpcTest } from "effect/rpc";
+import { TestClock } from "effect/testing";
 import { createClientSettingsBridge } from "./clientSettings.ts";
 import { inspectionRelay } from "./inspectionRelay.ts";
 
@@ -32,8 +33,12 @@ const Rpcs = gateUserRpcs(
 /** A connection to a Host that refuses user-only RPCs until `standing` is held, counting open relays. */
 const connect = Effect.fnUntraced(function* (
   first: UserAccessStanding,
-  capabilities: ReadonlyArray<string>
+  capabilities: ReadonlyArray<string>,
+  /** How many times the access watch fails before it answers, the connection staying up. */
+  failures: number
 ) {
+  let failing = failures;
+
   const standing = yield* SubscriptionRef.make(first);
   const open = yield* SubscriptionRef.make(0);
   const asked = yield* Deferred.make<void>();
@@ -47,7 +52,13 @@ const connect = Effect.fnUntraced(function* (
 
   const handlers = Rpcs.toLayer({
     "userAccess.watch": () =>
-      SubscriptionRef.changes(standing).pipe(
+      Stream.suspend(() =>
+        failing-- > 0
+          ? Stream.fromEffectDrain(
+              Effect.andThen(Deferred.succeed(asked, undefined), Effect.die("watch broke"))
+            )
+          : SubscriptionRef.changes(standing)
+      ).pipe(
         Stream.tap(() => Deferred.succeed(asked, undefined)),
         Stream.map(
           (now) => new UserAccessState({ standing: now, code: null, enrolled: [], requests: [] })
@@ -111,7 +122,7 @@ test.each(RELAYS)(
   "%s registers on the same connection once the user allows this app, and again after a revoke",
   (_, serve) =>
     Effect.gen(function* () {
-      const host = yield* connect("waiting", [...CAPABILITIES, "user-access.enrolment"]);
+      const host = yield* connect("waiting", [...CAPABILITIES, "user-access.enrolment"], 0);
       yield* Effect.forkScoped(serve(host.sessions));
       yield* host.asked;
       yield* host.standing("held");
@@ -125,8 +136,23 @@ test.each(RELAYS)(
 
 test.each(RELAYS)("%s registers at once on a Daemon that enrols no apps", (_, serve) =>
   Effect.gen(function* () {
-    const host = yield* connect("held", CAPABILITIES);
+    const host = yield* connect("held", CAPABILITIES, 0);
     yield* Effect.forkScoped(serve(host.sessions));
     yield* host.registered(1);
   }).pipe(Effect.scoped, Effect.runPromise)
+);
+
+test.each(RELAYS)(
+  "%s registers after the access watch fails on a connection that stays up",
+  (_, serve) =>
+    Effect.gen(function* () {
+      const host = yield* connect("held", [...CAPABILITIES, "user-access.enrolment"], 2);
+      yield* Effect.forkScoped(serve(host.sessions));
+      yield* host.asked;
+      const registered = yield* Effect.forkScoped(host.registered(1));
+      // The first two waits of the backoff.
+      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(registered);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise)
 );
