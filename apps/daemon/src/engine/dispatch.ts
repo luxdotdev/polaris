@@ -3,8 +3,6 @@
  * probe, Harness capabilities, an old Turn), decide and commit, ack, then fork
  * the command's reactor, serialized per session.
  */
-import { statSync } from "node:fs";
-import { join } from "node:path";
 import {
   Actor,
   type AttemptId,
@@ -124,21 +122,9 @@ export type Dispatch = (
   CommandRejected | NotFound | NotGranted
 >;
 
-const probePath = (path: string) => {
-  try {
-    if (!statSync(path).isDirectory()) return { isDirectory: false, isGitRepo: false };
-    let isGitRepo = false;
-
-    try {
-      statSync(join(path, ".git"));
-      isGitRepo = true;
-    } catch {}
-
-    return { isDirectory: true, isGitRepo };
-  } catch {
-    return null;
-  }
-};
+/** What is at `path`; the probe is loaded on first use. */
+const probed = (path: string) =>
+  Effect.promise(async () => (await import("./pathProbe.ts")).probePath(path));
 
 /** Commands that start a Turn: they wait at the session's boundary and need worker admission. */
 const TURN_COMMANDS = [
@@ -643,7 +629,9 @@ const make = Effect.gen(function* () {
           : TurnId.make(`turn_${crypto.randomUUID()}`),
       newWorkspaceId: WorkspaceId.make(`ws_${crypto.randomUUID()}`),
       attachments: yield* resolveAttachments(commandId, command),
-      pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,
+      pathProbe: Predicate.isTagged(command, "RegisterWorkspace")
+        ? yield* probed(command.path)
+        : null,
       canSteer: yield* driverCan(command, "Steer", "steer"),
       canSteerAttachments: yield* driverCan(command, "Steer", "steerAttachments"),
       daybreakCheck: yield* daybreakCheck(command),

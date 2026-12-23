@@ -87,12 +87,6 @@ export { CommitResult, type CommitOptions, type Rejection } from "./commitOption
 
 export type { ProtectTransfer } from "./commitFences.ts";
 
-// Bun 1.3's `db.query` cache drops statements past 20 unfinalized, so `close()` keeps the
-// database open and locked until they're collected; collect them once it closes (ENG-356).
-const releaseDroppedStatements = Layer.effectDiscard(
-  Effect.addFinalizer(() => Effect.sync(() => Bun.gc(true)))
-);
-
 export interface StoreSettings {
   /**
    * Items buffered per live subscriber. A subscriber that falls this far behind
@@ -466,7 +460,7 @@ export class EventStore extends Context.Service<
   static readonly layerSqlite = (filename: string) =>
     EventStore.layer.pipe(
       Layer.provide(MigrationsLayer),
-      Layer.provide(SqliteClient.layer({ filename }).pipe(Layer.provide(releaseDroppedStatements))),
+      Layer.provide(SqliteClient.layer({ filename })),
       Layer.orDie
     );
 
