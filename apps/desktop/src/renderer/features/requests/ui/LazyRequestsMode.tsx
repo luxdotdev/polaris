@@ -6,6 +6,8 @@ import { type ComponentType, Suspense } from "react";
 import { useSelection } from "../../../shell/hooks.ts";
 import { ModeShell, SidebarFrame, WorkbenchPanel } from "../../../shell/ModeFrame.tsx";
 import { type ModeChunk, modeChunk, useModeChunk } from "../../../shell/modeChunk.ts";
+import { useRequestsUnavailable } from "../model/availability.ts";
+import { RequestsUnsupported } from "./Unsupported.tsx";
 
 /** What the wrapper takes from the chunk. */
 export interface RequestsModeChunk {
@@ -21,11 +23,14 @@ const View = ({ chunk }: { chunk: ModeChunk<RequestsModeChunk> }) => {
 };
 
 const RequestsShell = () => {
-  const { sessionId } = useSelection();
+  const { hostKey, sessionId } = useSelection();
+  const unavailable = useRequestsUnavailable(hostKey);
 
   return (
     <ModeShell mode="requests">
-      {sessionId === null ? null : (
+      {sessionId === null ? null : unavailable !== null ? (
+        <RequestsUnsupported title={unavailable} />
+      ) : (
         <SidebarFrame label="Requests">
           <WorkbenchPanel label="Requests panel" status="h-7" />
         </SidebarFrame>

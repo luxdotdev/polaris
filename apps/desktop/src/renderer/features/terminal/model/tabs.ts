@@ -111,9 +111,11 @@ export const removeTab = (drawer: Drawer, key: string): Drawer => {
   };
 };
 
+/** Whether the drawer shows terminals in Edit, which ignores a tuck. */
+export const showsInEdit = (drawer: Drawer) => drawer.open && drawer.tabs.length > 0;
+
 /** Whether the drawer shows terminals under Orchestrate's Output, which opens for it. */
-export const showsInOutput = (drawer: Drawer) =>
-  drawer.open && drawer.tucked !== true && drawer.tabs.length > 0;
+export const showsInOutput = (drawer: Drawer) => showsInEdit(drawer) && drawer.tucked !== true;
 
 /** Whether Orchestrate's Output shows as the panel for this drawer's sake. */
 export const holdsOutput = (drawer: Drawer) => showsInOutput(drawer) || drawer.keepsOutput === true;

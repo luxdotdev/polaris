@@ -7,11 +7,13 @@ import { Option, Schema } from "effect";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
+  clampHeight,
   type Drawer,
   emptyDrawer,
   holdsOutput,
   patchTab,
   persisted,
+  showsInEdit,
   showsInOutput,
   type TabStatus,
 } from "./model/tabs.ts";
@@ -83,6 +85,14 @@ export const updateDrawer = (key: string, update: (drawer: Drawer) => Drawer) =>
 
 export const useDrawer = (key: string | null): Drawer =>
   useStore(drawers, (s) => (key === null ? emptyDrawer : (s[key] ?? emptyDrawer)));
+
+/** The height Edit's terminal opens at, null while hidden; reads only, so a shell can ask. */
+export const useEditTerminalHeight = (hostKey: string, workspaceId: string): number | null =>
+  useStore(drawers, (s) => {
+    const drawer = s[drawerKey(hostKey, workspaceId)] ?? emptyDrawer;
+
+    return showsInEdit(drawer) ? clampHeight(drawer.height, Number.POSITIVE_INFINITY) : null;
+  });
 
 /** Whether a Workspace's drawer is showing terminals in Orchestrate. */
 export const isTerminalShown = (hostKey: string, workspaceId: string): boolean =>

@@ -43,6 +43,7 @@ export {
   isTerminalShown,
   releaseKeptOutput,
   terminalHoldsOutput,
+  useEditTerminalHeight,
   useTerminalHoldsOutput,
   useTerminalKeepsOutput,
 } from "./store.ts";
