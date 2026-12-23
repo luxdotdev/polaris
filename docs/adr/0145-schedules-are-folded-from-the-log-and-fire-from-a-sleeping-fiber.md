@@ -91,6 +91,7 @@ We weighed:
 - **A restart never re-sends an admitted firing.** Restart recovery never continues a standalone
   Turn (ADR 0004). A delivered receipt is written only when the Harness accepted the prompt;
   a matching start reported by the Harness or a completed Turn is also evidence of delivery.
+  Codex's reported start is not: a Turn typed in its TUI can be reported under the one being sent.
   Admission's `TurnStarted` alone is not: it can precede both Worktree creation and Harness open.
   The scheduler records `Fired` on positive evidence. Without that evidence a committed failed
   start or cancellation records a failure. Otherwise it records `Failed{interrupted}`, which

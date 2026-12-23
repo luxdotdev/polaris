@@ -290,6 +290,7 @@ const make = Effect.gen(function* () {
   const settler = settlerFor({
     store,
     write: (decide) => Effect.asVoid(write(null, decide)),
+    confirming: engine.confirmingDelivery ?? (() => false),
   });
 
   /** Until the handoff of `firingId` settles, or `SETTLE_WAIT` passes. */

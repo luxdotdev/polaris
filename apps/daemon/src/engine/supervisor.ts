@@ -3,7 +3,7 @@
  * the `HarnessEvent`s it (or a followed terminal UI) reports to domain events
  * and session machine inputs.
  */
-import { markDelivery, markReportedStart } from "./scheduleDelivery.ts";
+import { markDelivery, markReportedStart, recordSend } from "./scheduleDelivery.ts";
 import {
   ApprovalQuestion,
   ApprovalRequest,
@@ -740,15 +740,11 @@ const make = (
                 })
               )
             );
-          yield* sendPrompt(
+          const keepHarness = wasLive && entry.driver.kind === "codex";
+          yield* recordSend(
             rt,
-            sessionId,
-            entry,
-            turnInput,
-            delivery,
-            wasLive && entry.driver.kind === "codex"
-          ).pipe(
-            Effect.flatMap((sent) => (sent ? markDelivery(rt, turn, "delivered") : Effect.void))
+            turn,
+            sendPrompt(rt, sessionId, entry, turnInput, delivery, keepHarness)
           );
 
           return true;

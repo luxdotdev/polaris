@@ -54,7 +54,8 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   admission, the Turn and `ScheduleHandedOff` commit together. The pending record keeps the exact
   message, placement, session and Turn ids. Fired, Failed and Skipped settle only their firing id.
 - The Daemon never re-sends an admitted firing on boot (ADR 0004). A confirmed send, Harness
-  start for that Turn, or completed Turn is Fired. A terminal start failure or queue cancellation
+  start for that Turn (not Codex's, which may be a Turn typed in its TUI), or completed Turn is Fired.
+  A Turn that ends while its send's receipt is being written waits for it (`confirmingDelivery`). A terminal start failure or queue cancellation
   is a failed start; opening alone is not delivery. Without evidence the outcome is `interrupted`
   and the failure count is unchanged. Only occurrences not yet admitted get missed-time grace.
 - Three consecutive failed or refused firings pause an active Schedule (`failures`). A one-off is
