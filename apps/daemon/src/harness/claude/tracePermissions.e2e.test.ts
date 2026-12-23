@@ -127,8 +127,8 @@ test.skipIf(process.env.POLARIS_E2E_CLAUDE_TRACE !== "1")(
           })
         );
 
-        for (let i = 0; i < 450 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
-          await Bun.sleep(100);
+        for (let i = 0; i < 900 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
+          await Bun.sleep(50);
         await Effect.runPromise(Scope.close(scope, Exit.void));
         await eventLoop;
         expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });

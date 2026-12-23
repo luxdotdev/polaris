@@ -46,10 +46,13 @@ test("a fresh list waits out one already running and lists again, so it sees a b
     release = resolve;
   });
 
+  const listing = Promise.withResolvers<void>();
+
   const inventory = new Inventory({
     ready: async () => ({ ios: true, android: false }),
     listIos: async () => {
       const seen = booted;
+      listing.resolve();
 
       if (!seen) await gate;
 
@@ -65,7 +68,7 @@ test("a fresh list waits out one already running and lists again, so it sees a b
   });
 
   const stale = inventory.refresh();
-  await Bun.sleep(5);
+  await listing.promise;
   booted = true;
   const fresh = inventory.refreshFresh();
   release();
