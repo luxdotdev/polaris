@@ -6,6 +6,7 @@ import {
   CheckReceipt,
   type HostId,
   type SessionId,
+  shellScript,
   ToolCallReference,
   type TurnItem,
 } from "@polaris/protocol";
@@ -47,8 +48,17 @@ const finished = (item: CommandExecution, fx: boolean) =>
   terminal(item) &&
   (item.processFinished ?? (fx || item.exitCode !== null || item.backgroundTaskId == null));
 
+/**
+ * A worker names a command as it sent it. Harnesses record some differently: Claude Code drops a
+ * `cd … &&` (`sentCommand` keeps it), and Codex wraps the command in its shell.
+ */
+const ranAs = (item: CommandExecution, command: string) =>
+  item.command.trim() === command ||
+  item.sentCommand?.trim() === command ||
+  shellScript(item.command)?.trim() === command;
+
 const matches = (match: ReceiptMatch, item: CommandExecution) =>
-  "itemId" in match ? item.id === match.itemId : item.command.trim() === match.command.trim();
+  "itemId" in match ? item.id === match.itemId : ranAs(item, match.command.trim());
 
 const unreadable = (error: { readonly message: string }) =>
   refuse("E-STORE", error.message, "Retry the claim.");
