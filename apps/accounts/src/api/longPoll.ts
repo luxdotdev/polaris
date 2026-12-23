@@ -68,7 +68,8 @@ export const devicesResponse = Effect.fn("devicesResponse")(function* (share: {
   const ifNoneMatch = request.headers["if-none-match"];
   const deadline = clock.now() + waitSeconds(request.url) * 1000;
 
-  while (true) {
+  /** One read, then a wait for a change; undefined asks for another round. */
+  const round = Effect.gen(function* () {
     const signal = yield* changes.next(inviteId, inviteeId);
     const now = clock.now();
     const { version, devices } = yield* shareDevices(inviteId);
@@ -87,5 +88,13 @@ export const devicesResponse = Effect.fn("devicesResponse")(function* (share: {
         return Effect.sync(cancel);
       })
     );
+
+    return undefined;
+  }).pipe(Effect.scoped);
+
+  while (true) {
+    const response = yield* round;
+
+    if (response !== undefined) return response;
   }
 }, Effect.orDie);
