@@ -9,7 +9,7 @@ import {
   type TracesSnapshot,
 } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../../routes/commands.ts";
@@ -19,7 +19,7 @@ import type { AppState, Connection } from "../../../../store/store.ts";
 import { DataLayer } from "../../../data/data/hooks.tsx";
 import { dataSessionKey, dataTabsStore } from "../../../data/model/store.ts";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
-import { tracesSelection } from "../../../traces/index.ts";
+import { selectTrace, tracesSelection } from "../../../traces/index.ts";
 import type { TracesApi } from "../../../traces/data/api.ts";
 import { TracesLayer } from "../../../traces/data/hooks.tsx";
 import { buildTrace } from "../../../traces/preview/build.ts";
@@ -104,6 +104,7 @@ const mount = (
 afterEach(() => {
   cleanup();
   clearRequestsView(AT);
+  selectTrace(AT, null);
   dataTabsStore.setState({ sessions: {}, shown: null });
 });
 
@@ -249,10 +250,19 @@ test("Send again sends the recorded request inline, and is off when a secret was
     }),
     environment: "dev",
   });
-  cleanup();
+  await waitFor(() =>
+    expect(screen.getByTestId("send-again").hasAttribute("disabled")).toBe(false)
+  );
 
-  mount(new Send({ ...AGENT_SEND_FIELDS, url: "http://localhost:4000/void?token=[redacted]" }));
-  expect(within(document.body).getByTestId("send-again").hasAttribute("disabled")).toBe(true);
+  for (const masked of [
+    { url: "http://localhost:4000/void?token=[redacted]" },
+    { requestHeaders: [{ name: "authorization", value: "Bearer ••••••••" }] },
+    { requestBody: '{ "token": "[redacted]" }' },
+  ]) {
+    cleanup();
+    mount(new Send({ ...AGENT_SEND_FIELDS, ...masked }));
+    expect(screen.getByTestId("send-again").hasAttribute("disabled")).toBe(true);
+  }
 });
 
 const LONE_TRACE = buildTrace(

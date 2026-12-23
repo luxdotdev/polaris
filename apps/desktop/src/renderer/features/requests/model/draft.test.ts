@@ -39,6 +39,7 @@ test.each([
   ["method", { method: "PUT" as const }],
   ["body", { body: "{}" }],
   ["headers", { headers: [] }],
+  ["header value", { headers: [{ name: "Content-Type", value: "text/plain" }] }],
   ["auth", { auth: RequestAuth.cases.Basic.make({ user: "a", password: "b" }) }],
   ["name", { name: "Recalculate" }],
 ])("an edited %s is unsaved and sent as written, not as the file has it", (_field, change) => {

@@ -304,6 +304,21 @@ test("reconnect opens a fresh stream from live as from failed (14-10)", () => {
   expect(transport.videos).toHaveLength(2);
   expect(transport.openVideos()).toEqual(transport.videos.slice(1));
   expect(statuses.at(-1)?.phase).toBe("connecting");
+
+  for (const wait of RETRY_MS) {
+    transport.sockets.at(-1)!.sink.closed(1013, "");
+    clock.advance(wait);
+  }
+
+  transport.sockets.at(-1)!.sink.closed(1013, "");
+  expect(statuses.at(-1)?.phase).toBe("failed");
+  const spent = transport.videos.length;
+
+  connection?.reconnect();
+
+  expect(transport.openVideos()).toEqual(transport.videos.slice(spent));
+  expect(transport.openVideos()).toHaveLength(1);
+  expect(statuses.at(-1)?.phase).toBe("connecting");
 });
 
 test("dispose stops the liveness tick and every timer the connection set (14-10)", () => {

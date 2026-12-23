@@ -102,13 +102,14 @@ describe("turned frames", () => {
     expect(turnedSize(pro, turnsFor("portrait_upside_down"))).toEqual(pro);
   });
 
-  // The frame's top-left corner, as each turn shows it.
+  // The frame's top corners as each turn shows them: one corner alone can't tell a turn from a flip.
   test.each([
-    [0, { x: 0, y: 0 }],
-    [1, { x: 1, y: 0 }],
-    [2, { x: 1, y: 1 }],
-    [3, { x: 0, y: 1 }],
-  ] as const)("after %i quarter turns the frame's top-left shows at %o", (turns, shown) => {
-    expect(toFramePoint(shown, turns)).toEqual({ x: 0, y: 0 });
+    [0, { x: 0, y: 0 }, { x: 1, y: 0 }],
+    [1, { x: 1, y: 0 }, { x: 1, y: 1 }],
+    [2, { x: 1, y: 1 }, { x: 0, y: 1 }],
+    [3, { x: 0, y: 1 }, { x: 0, y: 0 }],
+  ] as const)("after %i quarter turns the frame's top-left shows at %o", (turns, left, right) => {
+    expect(toFramePoint(left, turns)).toEqual({ x: 0, y: 0 });
+    expect(toFramePoint(right, turns)).toEqual({ x: 1, y: 0 });
   });
 });

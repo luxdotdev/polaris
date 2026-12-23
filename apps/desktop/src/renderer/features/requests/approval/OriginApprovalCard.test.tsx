@@ -6,7 +6,7 @@ import { Predicate } from "effect";
 import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { allowFor, offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { allowFor, clearDecisions, offersAlwaysAllow } from "../../data/approval/decide.ts";
 import { FIXTURE_SESSION } from "../../traces/preview/fixtures.ts";
 import { fixtureOriginApproval, STAGING_GET, STAGING_POST } from "../preview/approvalFixtures.ts";
 import { OriginApprovalCard } from "./OriginApprovalCard.tsx";
@@ -19,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearDecisions();
   standInBridge(null);
 });
 
