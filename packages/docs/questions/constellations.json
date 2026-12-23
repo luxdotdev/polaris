@@ -31,14 +31,16 @@
     ]
   },
   "start-a-constellation": {
-    "hash": "328ed23758f33931",
+    "hash": "82b98276d3e850c7",
     "questions": [
-      "new constellation button missing",
-      "how do i start a multi agent run",
-      "which branch does work merge into",
-      "change worker model for frontend tasks",
-      "can codex be the lead",
-      "review the plan before workers start"
+      "how do I get several agents working on one big change",
+      "can't find the button to create a multi-agent workflow",
+      "which branch do the workers' changes end up on",
+      "switched branches halfway through, where will the work merge",
+      "can I review the plan before the agents start coding",
+      "pick a cheaper model for worker agents",
+      "use different models for frontend and backend tasks",
+      "can codex be the orchestrator instead of claude"
     ]
   },
   "read-the-constellation-tab": {
