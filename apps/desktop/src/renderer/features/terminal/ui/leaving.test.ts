@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { useTerminalLeaving } from "./leaving.ts";
 
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   jest.useRealTimers();
   delete document.documentElement.dataset.reduceMotion;
 });

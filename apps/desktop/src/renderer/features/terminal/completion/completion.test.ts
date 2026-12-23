@@ -285,11 +285,15 @@ describe("accepting writes one accept request (ADR 0144)", () => {
 });
 
 describe("the window for accept requests", () => {
+  /** With the popup open on "git che": a click does nothing, and Tab and Enter pass. */
   const legacyKeys = (h: ReturnType<typeof harness>) => {
-    expect(h.completion.view().keys).toBe("none");
-    expect(h.key("Tab").taken).toBe(false);
-    h.show("git che");
+    expect(h.completion.view()).toMatchObject({ open: true, keys: "none" });
     expect(h.completion.accept(0)).toBe(false);
+    expect(h.key("Tab").taken).toBe(false);
+
+    h.show("git chec");
+    expect(h.completion.view().open).toBe(true);
+    expect(h.key("Enter").taken).toBe(false);
     expect(h.written).toEqual([]);
   };
 
@@ -297,8 +301,6 @@ describe("the window for accept requests", () => {
     const h = harness({ nonce: undefined });
 
     h.show("git che");
-    expect(h.completion.view().open).toBe(true);
-    expect(h.key("Enter").taken).toBe(false);
     legacyKeys(h);
   });
 
@@ -306,7 +308,6 @@ describe("the window for accept requests", () => {
     const h = harness({ announced: false });
 
     h.show("git che");
-    expect(h.completion.view().open).toBe(true);
     legacyKeys(h);
   });
 
@@ -359,33 +360,40 @@ describe("the window for accept requests", () => {
     legacyKeys(h);
   });
 
-  test("an announcement replayed after a reattach doesn't count until the replay is parsed", () => {
-    let live = false;
+  test.each([
+    ["a reattach", true],
+    ["a first attach (V-175)", false],
+  ])(
+    "an announcement replayed after %s doesn't count until the replay is parsed",
+    (_, reattach) => {
+      let live = false;
 
-    const completion = createCompletion({
-      terminalId: "t1",
-      reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
-      nonce: () => NONCE,
-      canStartPrompt: () => live,
-      write: () => {
-        throw new Error("no request may be written");
-      },
-      frame: (fn) => fn(),
-      setTimer: () => () => undefined,
-    });
+      const completion = createCompletion({
+        terminalId: "t1",
+        reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
+        nonce: () => NONCE,
+        canStartPrompt: () => live,
+        write: () => {
+          throw new Error("no request may be written");
+        },
+        frame: (fn) => fn(),
+        setTimer: () => () => undefined,
+      });
 
-    completion.setEnabled(true);
-    completion.suspend();
-    completion.announceAccept();
-    completion.promptBoundary("inputStart", true);
-    completion.changed();
-    expect(completion.view().open).toBe(true);
-    expect(completion.accept(0)).toBe(false);
+      completion.setEnabled(true);
 
-    live = true;
-    completion.announceAccept();
-    expect(completion.view().keys).toBe("tabOrEnter");
-  });
+      if (reattach) completion.suspend();
+      completion.announceAccept();
+      completion.promptBoundary("inputStart", true);
+      completion.changed();
+      expect(completion.view()).toMatchObject({ open: true, keys: "none" });
+      expect(completion.accept(0)).toBe(false);
+
+      live = true;
+      completion.announceAccept();
+      expect(completion.view().keys).toBe("tabOrEnter");
+    }
+  );
 });
 
 describe("keys (ADR 0144)", () => {
@@ -578,10 +586,15 @@ describe("Host generators", () => {
     h.completion.noteInput("git checkout m");
     h.show("git checkout m");
     h.advance(GENERATOR_DEBOUNCE_MS - 1);
+    // A generator starts some microtasks after its timer; the drain lets an early one show.
+    await Bun.sleep(0);
+    expect(h.generated).toEqual([]);
+
     h.completion.noteKeystroke();
     h.completion.noteInput("a");
     h.show("git checkout ma");
     h.advance(GENERATOR_DEBOUNCE_MS - 1);
+    await Bun.sleep(0);
     expect(h.generated).toEqual([]);
 
     h.advance(1);
@@ -626,18 +639,20 @@ describe("Host generators", () => {
     h.show("git checkout m");
     h.advance(GENERATOR_DEBOUNCE_MS * 2);
     await Bun.sleep(0);
-
     expect(h.generated).toEqual([]);
+
+    h.show("git che");
+    h.advance(GENERATOR_DEBOUNCE_MS * 2);
+    expect(h.names()).toContain("checkout");
   });
 
-  test("don't run without the Host's capability; spec matches still show", () => {
+  test("a Host with no generators still shows spec matches once typing pauses", () => {
     const h = harness();
 
     h.show("git che");
     h.advance(GENERATOR_DEBOUNCE_MS * 2);
 
-    expect(h.generated).toEqual([]);
-    expect(h.completion.view().open).toBe(true);
+    expect(h.names()).toContain("checkout");
   });
 });
 

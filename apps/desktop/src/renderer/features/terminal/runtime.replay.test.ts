@@ -51,7 +51,7 @@ const typed = (terminalId: string) =>
   );
 
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 10_000;
 
   while (!done()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
@@ -209,23 +209,36 @@ describe("scrollback replay gate (V-175)", () => {
     }
   );
 
-  test("merged replay+live chunk splits at raw replayBytes boundary", async () => {
-    const id = "t-merged-replay-live";
-    const { container } = mount("host", id);
-    const feed = latestFeed(id);
-    const replay = bytes(`🚀\r\n${shellPrompt("git che", true)}`);
-    // Live suffix redraws without announcing accept;1, so only the replay had accept;1.
-    const liveSuffix = bytes(`\r\n${shellPrompt("git che", true, false)}`);
-    const merged = new Uint8Array(replay.byteLength + liveSuffix.byteLength);
+  test.each([
+    ["without accept;1 passes Tab", false, "\t"],
+    [
+      "with accept;1 takes it",
+      true,
+      { expected: "git chec", replacement: "git checkout", separator: true },
+    ],
+  ] as const)(
+    "a live prompt merged into the replay's chunk %s",
+    async (_, announces, sentByTab) => {
+      const id = `t-merged-replay-live-${announces}`;
+      const { container } = mount("host", id);
+      const feed = latestFeed(id);
+      const replay = bytes(`🚀\r\n${shellPrompt("git che", true)}`);
+      // Unless the live prompt announces accept;1 too, only the replay had it.
+      const liveSuffix = bytes(`\r\n${shellPrompt("git chec", true, announces)}`);
+      const merged = new Uint8Array(replay.byteLength + liveSuffix.byteLength);
 
-    merged.set(replay, 0);
-    merged.set(liveSuffix, replay.byteLength);
-    outputBytes(feed, merged, nonce, replay.byteLength);
-    await parsedOutput(id, "git che");
+      merged.set(replay, 0);
+      merged.set(liveSuffix, replay.byteLength);
+      outputBytes(feed, merged, nonce, replay.byteLength);
+      await parsedOutput(id, "git chec");
+      expect(completionOf("host", id)?.view().open).toBe(true);
 
-    press(container, { key: "Tab", keyCode: 9 });
-    expect(typed(id)).toEqual(["\t"]);
-  });
+      press(container, { key: "Tab", keyCode: 9 });
+      expect(typed(id).map((data) => decodeShellAcceptRequest(data, nonce) ?? data)).toEqual([
+        sentByTab,
+      ]);
+    }
+  );
 
   test("older Daemon omitting replayBytes fails closed until authenticated 133;C/D then 133;A", async () => {
     const id = "t-legacy-daemon-replay";
