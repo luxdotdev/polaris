@@ -49,6 +49,7 @@ const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => 
       who="Backfill currency"
       hostLabel="Mac Studio"
       sources={sources}
+      revokeWins
     />
   );
 };

@@ -23,7 +23,8 @@ import { approvalAnswers } from "./answer.ts";
 import { clearDecisions, coveredPending, decisionStore, reconcileGrants } from "./decide.ts";
 import { denyStore, setDenyDraft } from "../write/deny.ts";
 import { dataSourceTarget } from "./model.ts";
-import { REVOKE_WITHDRAWS, useSettleCoveredApprovals } from "./settle.ts";
+import { REVOKE_WITHDRAWS } from "./revokeWins.ts";
+import { useSettleCoveredApprovals } from "./settle.ts";
 
 let next = 0;
 

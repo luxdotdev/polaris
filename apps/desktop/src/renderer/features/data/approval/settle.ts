@@ -19,9 +19,7 @@ import {
   pruneGrants,
 } from "./decide.ts";
 import { approveDecision } from "./model.ts";
-
-/** The Host withdraws what a revoke covers, so an answer sent for the user can't undo it (V-380). */
-export const REVOKE_WITHDRAWS = "data.revoke-withdraws";
+import { revokeWinsOn } from "./revokeWins.ts";
 
 const pendingOn = (model: HostModel): ReadonlyArray<PendingOn> =>
   [...model.sessions.values()].flatMap(({ session, pendingApprovals }) =>
@@ -68,11 +66,7 @@ export const useSettleCoveredApprovals = () => {
   const grants = useStore(decisionStore, (s) => s.grants);
 
   useEffect(() => {
-    const capable = new Set(
-      [...hosts, ...shared].flatMap((h) =>
-        h.status.capabilities.includes(REVOKE_WITHDRAWS) ? [h.key] : []
-      )
-    );
+    const capable = new Set([...hosts, ...shared].flatMap((h) => (revokeWinsOn(h) ? [h.key] : [])));
 
     settleCovered(
       new Map(Object.entries(models).map(([hostKey, model]) => [hostKey, pendingOn(model)])),

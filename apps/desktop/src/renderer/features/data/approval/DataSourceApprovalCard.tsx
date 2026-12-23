@@ -43,6 +43,8 @@ export interface DataSourceApprovalCardProps {
    * Data) settles the request; one it held before the request, or kept through a failure, can't.
    */
   readonly sources: SourcesView;
+  /** The Host lets a revoke beat an answer sent for the user; without it the card always asks. */
+  readonly revokeWins: boolean;
 }
 
 export const DataSourceApprovalCard = ({
@@ -52,13 +54,15 @@ export const DataSourceApprovalCard = ({
   who,
   hostLabel,
   sources,
+  revokeWins,
 }: DataSourceApprovalCardProps) => {
   const key = hostApprovalKey(hostKey, request);
   const scope = useApprovalScope(key);
   const snapshot = useApprovalAnswer(key);
   const shownRef = useShownApproval(key);
-  const alreadyApproved = useListedApproval(sources, target);
-  const view = approvalCardViewOf(approvalCardInput(snapshot, alreadyApproved));
+  const listed = useListedApproval(sources, target, revokeWins);
+  const { forUser } = listed;
+  const view = approvalCardViewOf(approvalCardInput(snapshot, listed));
   const open = snapshot.value === "open";
 
   // `send` starts the request's one answer, or sends nothing while one is in flight or taken.
@@ -67,13 +71,13 @@ export const DataSourceApprovalCard = ({
 
   // Approved already, the request only holds the agent up: answering it lets it go on, once.
   useEffect(() => {
-    if (alreadyApproved && open)
+    if (forUser && open)
       void send(
         { hostKey, sessionId: request.sessionId, request },
         approveDecision("target"),
         true
       );
-  }, [alreadyApproved, open, hostKey, request]);
+  }, [forUser, open, hostKey, request]);
 
   const { settled, problem } = ApprovalCardView.$match(view, {
     Asking: ({ problem: p }) => ({ settled: null, problem: p }),

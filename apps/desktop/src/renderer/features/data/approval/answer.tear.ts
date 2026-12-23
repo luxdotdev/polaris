@@ -128,6 +128,8 @@ interface ListedSent {
   readonly name: Name;
   readonly hostApproves: boolean;
   readonly feedLive: boolean;
+  /** The Host withdraws on revoke. */
+  readonly withdraws: boolean;
 }
 
 /** Requests the settler sent for the user in one pass, with whether each would leave a rule. */
@@ -387,7 +389,7 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
 
     if (target === null) continue;
     const listing = listingOf(view, target);
-    const seen = listedStep(app.cards[name] ?? LISTED_START, listing);
+    const seen = listedStep(app.cards[name] ?? LISTED_START, listing, app.withdraws);
 
     app.cards[name] = seen;
 
@@ -407,6 +409,7 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
       sent.push({
         name,
         hostApproves: app.hostApproves,
+        withdraws: app.withdraws,
         feedLive: !app.away && Option.isNone(Option.flatten(app.feed.end)),
       });
   }
@@ -514,7 +517,10 @@ const approvalsHost = host<App, Act, Replied, Snap>({
     states: Object.fromEntries(
       NAMES.map((name) => {
         const snapshot = approvalAnswers.get(keyOf(name));
-        const view = approvalCardViewOf(approvalCardInput(snapshot, false));
+
+        const view = approvalCardViewOf(
+          approvalCardInput(snapshot, { alreadyApproved: false, forUser: false })
+        );
 
         return [
           name,
@@ -640,7 +646,8 @@ const applyReplied = (state: State, r: Extract<Reply, { kind: "replied" }>) => {
 
 /** A card answers for the user only from a live list, and only while the Host holds the rule. */
 const applyListed = (state: State, listed: ReadonlyArray<ListedSent>) => {
-  for (const { name, hostApproves, feedLive } of listed) {
+  for (const { name, hostApproves, feedLive, withdraws } of listed) {
+    expect(withdraws, `no-answer-for-the-user-on-a-host-a-revoke-cant-win:${name}`).toEqual(true);
     expect(feedLive, `no-auto-answer-from-a-failed-or-away-feed:${name}`).toEqual(true);
     expect(hostApproves, `no-auto-answer-after-a-revoke:${name}`).toEqual(true);
     const prev = state.records[name];
