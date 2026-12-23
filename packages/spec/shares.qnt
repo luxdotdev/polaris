@@ -436,10 +436,18 @@ module shares {
     .then(call(1, 0, "contributor")).expect(s.last == NotShared)
     .then(sendFeedback(1, 0, Set(0))).expect(s.last == NotGranted("turn") and s.turns.length() == 0)
     .then(sendFeedback(OWNER, 0, Set(0))).expect(s.last == Allowed)
-    .expect(s.turns[0].actor == OWNER and s.comments.get(0).author == 1 and s.comments.get(0).sentIn == 0)
+    .expect(s.turns[0].actor == OWNER and s.comments.get(0).author == 1 and s.comments.get(0).sentIn == 0
+      and witnessSentByAnother)
     .then(editComment(1, 0)).expect(s.last == Rejected)
     .then(sendFeedback(OWNER, 0, Set(0))).expect(s.last == Rejected and s.turns.length() == 1)
     .then(sendFeedback(OWNER, 0, Set(1))).expect(s.last == Rejected and safety)
+
+  run contributorSendsFeedbackAsThemselfTest = init
+    .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
+    .then(hello(1, true)).then(addComment(OWNER, 0, 0))
+    .then(sendFeedback(1, 0, Set(0)))
+    .expect(s.last == Allowed and s.turns[0].actor == 1 and s.turns[0].carried == Set(0)
+      and s.comments.get(0).sentIn == 0 and witnessTeammateTurn and safety)
 
   run authorOwnerOrContributorResolvesTest = init
     .then(createShare(0, 1, SessionT(0), "commenter", DEFAULT_LIFETIME))

@@ -68,6 +68,37 @@ Spec replays stay in the required lane, balanced across four jobs by `replay-tim
 
 Estimates scale the old hosted means by the measured work ratios and allow one minute of setup for the new jobs. Hosted timing still needs confirmation, especially on a cold install cache.
 
+### Simulator expectations
+
+Quint advances its generator between traces, so nearby starting seeds can share the same counterexamples; they are not independent checks. Before requiring a witness or a mutant violation in the simulator, run `bun run spec -- --part expectations --seed <n>` at six or more widely spaced seeds (millions apart) with the PR sample budget. Every seed must find it. If a witness is rare (roughly fewer than 15 hits in 3,000 traces), or a mutant is missed, assert it in a deterministic `quint test` scenario instead. The simulator still requires explicit violations from its mutants and a nonzero count for every witness it retains.
+
+The required scenarios that replace rare simulator witnesses are listed below. Each asserts the witness or the state it represents; the simulator still checks safety in these walks.
+
+| Model | Witness | Scenario |
+|---|---|---|
+| Polaris | `witnessResumedAfterDrop` (general walk) | `slowSubscriberIsDroppedAndResumesWithoutGapsTest` |
+| Polaris | `witnessAnswerRace` | `twoDevicesAnswerAtOnceTest` |
+| Polaris | `witnessRetried` | `retrySendsAFailedTurnAgainTest` |
+| Polaris | `witnessRemoved`, `witnessPurgedRefused` | `removalPurgesAndIsFinalTest` |
+| Polaris | `witnessStopStuck`, `witnessStopForced` | `aStopThatDidntStopBlocksUntilForcedTest` |
+| Polaris | `witnessStuckEnded` | `forceIsOnlyForATurnThatDidntStopTest` |
+| Polaris | `witnessStopAgain` | `aStopIsRecordedAndConfirmedTest` |
+| Polaris | `witnessStopContinued` | `anUnconfirmedStopClosesTheHarnessTest` |
+| Polaris | `witnessUnseenAgain` | `unseenUntilSeenTest` |
+| Constellation | `witnessAccepted` | `unstartedTasksAreReadyOrWaitingAcrossRestartTest` |
+| Constellation | `witnessSlotAudit` | `slotStallNamedOnceAcrossRestartTest` |
+| Constellation | `witnessNavigatorAnswer` | `questionToTheUserIsTheUsersOrTheNavigatorsTest` |
+| Constellation | `witnessEscalationAnswered` | `escalatedQuestionIsOnlyTheUsersTest` |
+| Constellation | `witnessLoopRunKeptUnchecked` | `uncheckedStopKeepsTheRunAndRecheckWaitsTest` |
+| Shares | `witnessSentByAnother` | `commenterCommentsAndAnotherSendsTest` |
+| Shares | `witnessTeammateTurn` | `contributorSendsFeedbackAsThemselfTest` |
+| Vulnerabilities | `witnessFoundAgain` | `foundAgainTheOldFixNoLongerStandsTest` |
+| Vulnerabilities | `witnessUnknownModel` | `unknownModelNeverConfirmsOnItsHarnessTest` |
+| Vulnerabilities | `witnessSameModel` | `fixedNeedsAnotherModelOrHarnessTest` |
+| Vulnerabilities | `witnessLateFind` | `sweepStartedBeforeTheFixWasConfirmedLeavesItFixedTest` |
+| Vulnerabilities | `witnessImportReopened` | `importReopensFixedTest` |
+| Vulnerabilities | `witnessLeadDismissalReopened` | `userReopenIsFinalTest` |
+
 Trace validation:
 
 ```sh
@@ -166,7 +197,7 @@ cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 - `seenChangesNothingElse`: a `SeenChanged` comes only from a Client's command and is that command's only event.
 - `removalIsFinal`: after `WorkspaceRemoved`, nothing is recorded for its sessions (no command, Harness report or recovery reaches them), and it is removed once. With `gaplessLog`, the removal adds an event and deletes none.
 
-Each finding's instance (`finding1` … `finding4`) is the code before its fix; `bun run spec` checks that the simulator still finds its violation, so a property that stops guarding a finding is noticed.
+Each finding models the code before its fix. `bun run spec` requires a violation from the simulator or an explicit assertion in a scripted scenario. `continueReopensAnAcceptedTurnTest` exercises the `finding4` defect and asserts `not(acceptedNeverInFlight)` directly; its guard no longer depends on a rare random walk.
 
 **Liveness.** `feedsCatchUp` (`fairness implies eventually(always(caughtUp))`): under weak fairness of `restart`, `commitBatch`, `publishBatch` and every feed's `subscribe` / `readCut` / `deliver` / `streamEnds`, with Clients, Harnesses and crashes acting finitely often (bounded by `MAX_LOG` and `MAX_CRASHES`), every feed eventually sees its whole stream. It is stated in the spec but not model-checked. The model-based tests check it on the real code at the end of every run: with every Client reading again, each feed must catch up. In `finding1`, it is false for the host feed.
 
@@ -216,7 +247,7 @@ Measured on an Apple M-series laptop.
 | `quint run --main=finding2 --invariant=archivedIsClosed` | | violation in the first traces |
 | `quint run --main=finding3 --invariant=approvalsNeedATurn` | | violation in the first traces |
 | `quint run --main=review --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~17 s; an accept in 5% of traces, a refused accept in 76%, a Verdict in 51% |
-| `quint run --main=finding4 --invariant=acceptedNeverInFlight` | 6000 traces, seed `0x5eed` | violation after about 4500 traces after ENG-1266 changed the walk |
+| `continueReopensAnAcceptedTurnTest` | Scripted `SendTurn`, crash/recovery, `AcceptTurns`, `Continue` | asserts the `acceptedNeverInFlight` violation |
 | `quint run --main=finding5 --invariant=feedsFailVisibly` | | violation within the first traces |
 | `quint run --main=removal --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a removal in 0.2% of traces (both sessions must be Archived first), a refused removal in 22%, a command for a purged session refused in 0.2% |
 | `quint run --main=stop --step=stopStep --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a pending Stop in 2.2% of traces, one its Harness confirmed in 0.5%, one the grace ended in 0.8%, one that didn't stop in 0.3%, one forced in 0.03%, one its Harness ended late in 0.2%, a session beside a restart in 2%, a second Stop of the same Turn in 0.2%, a stopped Turn continued in 0.1% |

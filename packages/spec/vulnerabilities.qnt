@@ -903,7 +903,7 @@ module vulnerabilities {
     .then(publish(fixedBy(OPUS))).expect(status(1) == "open")
     .then(publish(Start(OPUS)))
     .then(publish(swept(OPUS, 1)))
-    .expect(status(1) == "open" and view.leftOpen == Set("same-harness-and-model"))
+    .expect(status(1) == "open" and view.leftOpen == Set("same-harness-and-model") and witnessSameModel)
     .then(publish(Start(SONNET)))
     .then(publish(swept(SONNET, 1)))
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3 and safety)
@@ -912,7 +912,7 @@ module vulnerabilities {
     .then(publish(fixedBy(DEFAULTED)))
     .then(publish(Start(OPUS)))
     .then(publish(swept(OPUS, 1)))
-    .expect(status(1) == "open" and view.leftOpen == Set("unknown-model"))
+    .expect(status(1) == "open" and view.leftOpen == Set("unknown-model") and witnessUnknownModel)
     .then(publish(fixedBy(OPUS)))
     .then(publish(Start(DEFAULTED)))
     .then(publish(swept(DEFAULTED, 1))).expect(status(1) == "open")
@@ -940,7 +940,7 @@ module vulnerabilities {
     .then(publish(swept(CODEX, 1))).expect(status(1) == "fixed")
     .then(publish(Reopen({ by: "user", record: 1 }))).expect(view.last == Refused and status(1) == "fixed")
     .then(publish(Start(SONNET))).then(publish(found(SONNET, 1)))
-    .expect(status(1) == "open" and view.records.get(1).fixedBy == 0)
+    .expect(status(1) == "open" and view.records.get(1).fixedBy == 0 and witnessFoundAgain)
     .then(publish(swept(SONNET, 0)))
     .then(publish(Start(CODEX)))
     .then(publish(swept(CODEX, 1)))
@@ -952,7 +952,7 @@ module vulnerabilities {
     .then(publish(Start(CODEX)))
     .then(publish(swept(CODEX, 1))).expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3)
     .then(publish(found(SONNET, 1)))
-    .expect(status(1) == "fixed" and view.lateFind and view.records.get(1).credits.keys() == Set(1, 2))
+    .expect(status(1) == "fixed" and witnessLateFind and view.records.get(1).credits.keys() == Set(1, 2))
     .then(publish(swept(SONNET, 0)))
     .then(publish(Start(SONNET))).then(publish(found(SONNET, 1)))
     .expect(status(1) == "open" and safety)
@@ -1026,7 +1026,7 @@ module vulnerabilities {
     .then(publish(fixedBy(OPUS)))
     .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
     .then(publish(Start(SCANNER))).then(publish(found(SCANNER, 1)))
-    .expect(status(1) == "open" and safety)
+    .expect(status(1) == "open" and witnessImportReopened and safety)
 
   /** Record 1 found by OPUS, which works for Constellation 1; record 2 by CODEX, for Constellation 2. */
   run ownAndTheirs = init
@@ -1043,6 +1043,7 @@ module vulnerabilities {
   run userReopenIsFinalTest = ownAndTheirs
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
     .then(publish(Reopen({ by: "user", record: 1 })))
+    .expect(status(1) == "open" and witnessLeadDismissalReopened)
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
     .then(publish(Dismiss({ by: "user", record: 1 }))).then(publish(Reopen({ by: "user", record: 1 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open")

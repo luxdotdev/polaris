@@ -6,6 +6,7 @@
  *   bun run spec -- --samples 20000   a longer simulation
  *   bun run spec -- --part checks     typecheck and scenario tests only (CI's `spec` job)
  *   bun run spec -- --part simulate --shard 1/2   first simulator shard
+ *   bun run spec -- --part expectations --seed 987654321   audit simulator expectations
  *
  * The simulator runs with a fixed seed, so a run is reproducible and the
  * witness counts below are stable; change `--seed` to explore elsewhere.
@@ -39,8 +40,8 @@ if (args.includes("--verify")) throw new Error("Apalache is no longer run by thi
 
 const part = option("part", "all");
 
-if (!["all", "checks", "simulate"].includes(part)) {
-  console.log(`--part must be all, checks or simulate, not ${part}`);
+if (!["all", "checks", "simulate", "expectations"].includes(part)) {
+  console.log(`--part must be all, checks, simulate or expectations, not ${part}`);
   process.exit(2);
 }
 
@@ -49,7 +50,9 @@ const checks: QuintCheck[] = [];
 const run = (label: string, argv: ReadonlyArray<string>, expectViolation = false) => {
   if (part === "checks" && argv[0] === "run") return;
 
-  if (part === "simulate" && argv[0] !== "run") return;
+  if ((part === "simulate" || part === "expectations") && argv[0] !== "run") return;
+
+  if (part === "expectations" && !expectViolation && !argv.includes("--witnesses")) return;
 
   checks.push({ label, argv: [...argv, ...runOptions(argv)], expectViolation });
 };
@@ -82,7 +85,7 @@ const simulate = (
   main: string,
   invariants: ReadonlyArray<string>,
   witnesses: ReadonlyArray<string> = [],
-  { file = "polaris.qnt", step = "step", minSamples = 1 } = {}
+  { file = "polaris.qnt", step = "step" } = {}
 ) => [
   "run",
   file,
@@ -90,7 +93,7 @@ const simulate = (
   `--step=${step}`,
   "--invariants",
   ...invariants,
-  `--max-samples=${Math.max(Number(samples), minSamples)}`,
+  `--max-samples=${samples}`,
   "--max-steps=60",
   ...(witnesses.length > 0 ? ["--witnesses", ...witnesses] : []),
 ];
@@ -465,8 +468,6 @@ run("Shares and Comments safety", [
   "--witnesses",
   "witnessOutside",
   "witnessNotGranted",
-  "witnessSentByAnother",
-  "witnessTeammateTurn",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
 ]);
@@ -540,20 +541,14 @@ run("Vulnerabilities safety", [
   "--max-steps=30",
   "--witnesses",
   "witnessFixed",
-  "witnessFoundAgain",
   "witnessDismissedFound",
   "witnessReopened",
-  "witnessUnknownModel",
-  "witnessSameModel",
-  "witnessLateFind",
   "witnessMerged",
   "witnessMergeReopened",
   "witnessDisagreement",
   "witnessImportLeftOpen",
-  "witnessImportReopened",
   "witnessLeadDismissed",
   "witnessLeadAfterHandOver",
-  "witnessLeadDismissalReopened",
 ]);
 
 const VULNERABILITY_MUTANTS = [
@@ -761,7 +756,7 @@ simulateWitnessed("unseen", UNSEEN_WITNESSES);
 for (const finding of FINDINGS) {
   run(
     `simulate ${finding.main}: ${finding.invariant} is violated (${finding.what})`,
-    simulate(finding.main, [finding.invariant], [], { minSamples: finding.minSamples }),
+    simulate(finding.main, [finding.invariant]),
     true
   );
 }
