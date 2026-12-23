@@ -97,7 +97,7 @@ import { logStart } from "../startLog.ts";
 import { type ClaudeSandbox, describeSandboxFailure, probeClaudeSandbox } from "./sandbox.ts";
 import { shortHostName } from "../../service/hostName.ts";
 import { which } from "../../service/userPath.ts";
-import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
+import { autoChecks, messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
 import { claudeEnv, claudeExecutable } from "./executable.ts";
 import { queryClosure, trackClaudeProcess } from "./processIdentity.ts";
 import { claudeNotInstalled } from "./notInstalled.ts";
@@ -846,6 +846,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HarnessDriv
     ...options,
     query: options.query ?? sdkQuery,
     claudePath: options.claudePath ?? (() => which("claude")),
+    autoChecks: autoChecks(() => claudeAccountKey(claudeConfigFile())),
     limits: options.planLimits
       ? { sink: options.planLimits, context: emptyClaudeLimitContext() }
       : null,

@@ -88,6 +88,10 @@ query; an init/status frame reporting fallback stops the Turn with a visible
 error. The Reviewer retains `dontAsk`, and normal `canUseTool` approvals remain
 intact. See [Claude permission modes](https://code.claude.com/docs/en/permission-modes#eliminate-permission-prompts-with-auto-mode).
 
+A preflight that passes is remembered for two minutes (`AUTO_CHECK_TTL_MS`, ENG-1329), for the same
+`claude` binary, signed-in account, Model and settings files, so workers dispatched together start one
+process between them. A refusal or a signed-out check is always asked again.
+
 ## Background reports and autonomous Turns
 
 `fixtures/background-turn.jsonl` is minimized real CLI/SDK output (neutral identifiers, zero usage, no account metadata) from Claude Code 2.1.288 with SDK 0.3.283, recorded on 2026-10-03. The input launches one background Agent, ends with `launched`, and requests a response when its report arrives. It shows an initial result with user UUIDs, background-scoped assistant/tool output, `system.task_notification`, a repeated `init` and parent `stream_event`/`assistant` output without another user message, and a result with `origin.kind = "task-notification"` and no user UUIDs. Background Bash tasks owned by the helper also appear. `fixtures/background-command.jsonl` captures a separate parent Bash command completing and producing `command continuation pong`, also with no new user prompt. Re-record with `POLARIS_E2E_RECORD_BACKGROUND=/tmp/rec bun test apps/daemon/src/harness/claude/backgroundRecord.e2e.test.ts`, then reduce to fields read by the driver and scrub identifiers, usage, and paths (/Users/fixture, /work/repo); set `POLARIS_E2E_BACKGROUND_KIND=command` to record Bash instead. This makes real Haiku requests using the user's sign-in.
