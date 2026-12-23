@@ -475,9 +475,14 @@ cargo as well.
 `cargo test -p polaris-relay` runs the Rust tests: the units (wire, codec, hub, limits, Live
 Activities), and in `tests/sockets.rs` what a WebSocket client library won't send: fragments,
 frames cut across writes, protocol faults, pipelined HTTP and its bounds, a receiver that
-stops reading, the idle ping and timeout, and shutdown. Property tests use the fixed seed in
+stops reading, the idle ping and timeout, and shutdown. `tests/push_tls.rs` reads the
+ClientHello the push client sends. Property tests use the fixed seed in
 `.cargo/config.toml`; `PBT_SEED` overrides it. CI's `relay` job runs them with `cargo fmt --check`
 and clippy with warnings as errors.
+
+`bun run licenses:check` judges every crate in `Cargo.lock` by `scripts/relay-licenses.json`, and
+fails when the two name different crates: after a dependency change, run
+`bun scripts/relayLicenses.ts audit`, then `bun run licenses`, from the repository root.
 
 ## The load generator
 
