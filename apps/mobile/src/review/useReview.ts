@@ -9,6 +9,7 @@ import {
   GitDiffSpec,
   ReviewSubject,
   type RiskSummary,
+  type RiskSummaryId,
   type Turn,
   type TurnId,
 } from "@polaris/protocol";
@@ -84,7 +85,12 @@ const riskSummary = (client: DaemonClient, session: AgentSession, turnId: TurnId
     )
   );
 
-const LOADERS: ReviewLoaders = { diff: loadDiff, risk: riskSummary };
+/** With `summaryId`, follows that Risk Summary and never starts one. */
+export const loadersOf = (summaryId: RiskSummaryId | null): ReviewLoaders => ({
+  diff: loadDiff,
+  risk:
+    summaryId === null ? riskSummary : (client) => client["review.watchRiskSummary"]({ summaryId }),
+});
 
 const noSubscribe = () => () => undefined;
 
@@ -99,11 +105,13 @@ export interface ReviewData {
 export const useReview = (
   connection: HostConnection | null,
   sessionId: string,
-  turnId: string | null
+  turnId: string | null,
+  /** The Risk Summary to follow, fixed for the mount; null runs the Turn's. */
+  summaryId: RiskSummaryId | null = null
 ): ReviewData => {
   const live = useLiveHost(connection);
   const [sessions] = useState(() => createSessionFeed());
-  const [feeds] = useState(() => createReviewFeeds(LOADERS));
+  const [feeds] = useState(() => createReviewFeeds(loadersOf(summaryId)));
   const subscribe = connection?.subscribe ?? noSubscribe;
   const state = useSyncExternalStore(subscribe, () => connection?.status().state);
   // A Teammate's statement refresh replaces `live` but keeps its client: no resubscribe.

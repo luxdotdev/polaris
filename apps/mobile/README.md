@@ -131,7 +131,7 @@ pulling them in, rebuild the development client (`bun run --cwd apps/mobile ios`
 
 ## The constellation view
 
-`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event; `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
+`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
 
 ## Widgets
 
@@ -306,8 +306,9 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
   thread in a tall one. The Constellation tab ports the Desktop App's (header, strip, rows, loops,
   gates, the claim inline with Accept and Send back through the verdict outbox); a worker's opens
   on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
-  the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review opens the
-  session's review. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
+  the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review holds the
+  latest ended turn's review in the pane (`output/OutputReview.tsx`), following the Risk Summary the
+  Host already has for that turn (`turnSummary.ts`); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
 - A constellation is its Lead's thread (MR-2a): once its screen names the Lead's agent session
   (`useLeadThread`), `frontOf` arranges it as that thread, with its Output or as the laptop.
 - Any other screen unfolded keeps the first pane (`aside`).

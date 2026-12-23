@@ -1,12 +1,14 @@
 /**
  * An agent session's Output in the second pane of a wide window (CONTEXT.md, Output; MR-3a–3c):
  * tabs Constellation · Changes · Review, Constellation only for a Lead, Navigator or worker.
- * It has no compose button: the thread beside it holds the composer.
+ * It has no compose button: the thread beside it holds the composer. The pane reads its insets
+ * from context, as the thread does.
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { Option, Schema } from "effect";
 import { type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, Settings, Text, View } from "react-native";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useHost } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -15,6 +17,7 @@ import { claimChoices, useKept } from "../../duo/kept.ts";
 import { createVerdictOutbox, type VerdictSteps } from "../outbox.ts";
 import { paperConstellation } from "./paper.testing.ts";
 import { paneVerdictsOf, strayVerdictsOf } from "./verdicts.ts";
+import { OutputReview } from "./OutputReview.tsx";
 import type { OutputSubject } from "./subject.ts";
 import { useOutputSubject } from "./useOutputSubject.ts";
 
@@ -129,19 +132,6 @@ const Tabs = ({
   );
 };
 
-const ReviewTab = ({ onOpenReview }: { readonly onOpenReview: () => void }) => {
-  const styles = useStyles();
-
-  return (
-    <View style={styles.review}>
-      <Text style={styles.note}>The latest turn's changes, its risk summary and findings.</Text>
-      <Pressable accessibilityRole="button" onPress={onOpenReview} style={styles.button}>
-        <Text style={styles.buttonText}>Open review</Text>
-      </Pressable>
-    </View>
-  );
-};
-
 export interface OutputPaneProps {
   readonly hostId: string;
   readonly sessionId: string;
@@ -151,13 +141,13 @@ export interface OutputPaneProps {
   readonly compact: boolean;
   /** The Changes tab: what the thread focuses (`ContextPane`). */
   readonly changes: ReactNode;
-  readonly onOpenReview: () => void;
   /** Opens an agent session's thread on its Host: the Lead's may be on another Host. */
   readonly onOpenSession: (hostId: string, sessionId: string) => void;
 }
 
 export const OutputPane = (props: OutputPaneProps) => {
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   const live = useOutputSubject(props.hostId, props.sessionId);
   const subject = DEV_OUTPUT === null ? live : devSubject(DEV_OUTPUT);
   const connection = useHost(subject?.hostId ?? props.hostId);
@@ -166,12 +156,19 @@ export const OutputPane = (props: OutputPaneProps) => {
   const tabs: ReadonlyArray<OutputTab> =
     subject === null ? ["changes", "review"] : ["constellation", "changes", "review"];
 
+  // The review draws to the pane's edges and keeps clear of them itself; the other tabs are padded.
+  const clear = { paddingLeft: insets.left, paddingRight: insets.right };
+
   return (
-    <View style={styles.pane}>
-      <View style={styles.bar}>
-        <Tabs tabs={tabs} shown={shown} onTab={props.onTab} />
+    <View style={[styles.pane, shown === "review" && styles.reviewing, { paddingTop: insets.top }]}>
+      <View style={clear}>
+        <View style={styles.bar}>
+          <Tabs tabs={tabs} shown={shown} onTab={props.onTab} />
+        </View>
       </View>
-      <View style={styles.fill}>
+      <View
+        style={[styles.fill, shown === "review" ? null : [clear, { paddingBottom: insets.bottom }]]}
+      >
         {shown === "constellation" && DEV_OUTPUT !== null ? (
           <DevConstellation role={DEV_OUTPUT} compact={props.compact} />
         ) : null}
@@ -190,7 +187,11 @@ export const OutputPane = (props: OutputPaneProps) => {
           />
         ) : null}
         {shown === "changes" ? props.changes : null}
-        {shown === "review" ? <ReviewTab onOpenReview={props.onOpenReview} /> : null}
+        {shown === "review" ? (
+          <SafeAreaInsetsContext.Provider value={{ ...insets, top: 0 }}>
+            <OutputReview hostId={props.hostId} sessionId={props.sessionId} />
+          </SafeAreaInsetsContext.Provider>
+        ) : null}
       </View>
     </View>
   );
@@ -198,6 +199,8 @@ export const OutputPane = (props: OutputPaneProps) => {
 
 const useStyles = themedStyles((c) => ({
   pane: { flex: 1 },
+  // Review stands on the ground: the tabs above it join it, edged off the thread as Changes is.
+  reviewing: { backgroundColor: c.ground, borderLeftWidth: 1, borderLeftColor: c.hairline },
   fill: { flex: 1 },
   bar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
   tabs: {
@@ -213,14 +216,4 @@ const useStyles = themedStyles((c) => ({
   tabOn: { backgroundColor: c.fillSelected },
   tabText: { ...mobileType.callout, color: c.textSubtle },
   tabTextOn: { color: c.textStrong },
-  review: { padding: 16, gap: 12, alignItems: "flex-start" },
-  note: { ...mobileType.footnote, color: c.textSubtle },
-  button: {
-    minHeight: 44,
-    paddingHorizontal: 18,
-    borderRadius: 22,
-    justifyContent: "center",
-    backgroundColor: c.raised,
-  },
-  buttonText: { ...mobileType.label, color: c.textDefault },
 }));

@@ -7,6 +7,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
+import { taskKey } from "../../duo/kept.ts";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ConstellationShown } from "../feed.ts";
@@ -302,6 +303,7 @@ export const ConstellationTabView = ({
         details={open ? taskDetail(source, item.id, viewer) : NONE}
         verdicts={open || verdicts?.delivery != null ? verdicts : null}
         ask={ask}
+        slot={taskKey(subject.hostId, subject.constellationId, item.id)}
         here={ask !== null && ask.sessionId === subject.viewer.sessionId}
         onAnswer={onAnswer}
         onOpenSession={onOpenSession}
