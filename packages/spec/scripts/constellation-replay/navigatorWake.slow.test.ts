@@ -10,6 +10,7 @@ import {
   direct,
   graph,
   lead,
+  navigator,
   started,
   time,
   trace,
@@ -212,5 +213,62 @@ test("a page preserves unreceipted signals for the next Watch", async () => {
       trace([...queued, page("only-page", 3, [2], false)]),
       false,
     ],
+    [
+      "receipt cannot name a revision that sent no signal",
+      trace([...queued, page("forged-page", 3, [1], true)]),
+      false,
+    ],
+    [
+      "receipt cannot name a signal a page already covered",
+      trace([...queued, first, page("stale-page", 4, [2], false)]),
+      false,
+    ],
+  ]);
+});
+
+test("a steer prepares only the signals it names, by revision", async () => {
+  const queued = [
+    batch([...started, attached]),
+    batch([E.TurnStarted.make({ turn: turn("in-flight", navigator) })]),
+    batch([
+      E.OperatorMessageSent.make({ ...direct, id: "signal-a", revision: 2 }),
+      E.OperatorMessageSent.make({ ...direct, id: "signal-b", revision: 3 }),
+    ]),
+  ];
+
+  const receipt = (revision: number) => ({
+    ...graph,
+    revision,
+    navigatorSessionId: navigator,
+    turnId: TurnId.make("in-flight"),
+    leadTurnIds: [],
+    steered: true,
+    at: time,
+  });
+
+  const steer = (revision: number, signalRevisions: number[], more: boolean) => {
+    const prepared = {
+      ...receipt(revision),
+      phase: "prepared" as const,
+      prefix: {
+        snapshotRevision: revision - 1,
+        turnEnds: [],
+        questionKeys: [],
+        signalRevisions,
+      },
+    };
+
+    return [
+      batch([E.NavigatorWatched.make(more ? { ...prepared, more } : prepared)]),
+      batch([E.NavigatorWatched.make({ ...receipt(revision + 1), preparedRevision: revision })]),
+    ];
+  };
+
+  const first = steer(4, [2], true);
+
+  await expectVerdicts([
+    ["the pages cover both signals", trace([...queued, ...first, ...steer(6, [3], false)]), true],
+    ["a forged revision", trace([...queued, ...steer(4, [1], true)]), false],
+    ["a covered signal again", trace([...queued, ...first, ...steer(6, [2], false)]), false],
   ]);
 });

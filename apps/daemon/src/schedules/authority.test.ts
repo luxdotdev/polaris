@@ -145,6 +145,24 @@ test("a firing is refused once the creator's Grants are revoked or its chain is 
     })
   ));
 
+test("the Grant Approval shows a long message to its end", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+      const own = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+      const message = `${"Check the deploy. ".repeat(100)}Then delete the old releases.`;
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit({ ...input(s.workspace, own), message }, agent(root), model)
+      );
+
+      const request = yield* s.respond(root, true);
+      yield* Fiber.join(admitting);
+      expect(request.detail).toEndWith(message);
+    })
+  ));
+
 test("an own-session firing is refused once that session's permission mode is widened", () =>
   run(
     Effect.gen(function* () {

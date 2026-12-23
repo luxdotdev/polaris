@@ -1,17 +1,23 @@
-/** The real macOS tools: ditto unpacks, codesign checks the seal and the signer's requirement. */
+/** The real codesign checks the seal and the signer's requirement of zips ditto packed. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { crc32, deflateRawSync } from "node:zlib";
-import { join } from "node:path";
 import {
-  designatedRequirement,
-  MAX_UNPACKED_BYTES,
-  runTool,
-  verifyMacUpdate,
-  type Run,
-} from "./verify.ts";
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import { designatedRequirement, runTool, verifyMacUpdate, type Run } from "./verify.ts";
+import { LINK, zipOf as zipWith } from "./zip.testing.ts";
 
 const mac = process.platform === "darwin";
 
@@ -64,48 +70,32 @@ beforeAll(() => {
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const verify = (zip: string, bundle: string, maxUnpackedBytes = MAX_UNPACKED_BYTES) =>
-  verifyMacUpdate({ zip, scratch: join(dir, "unpacked"), bundle, maxUnpackedBytes });
+const verify = async (
+  zip: string,
+  bundle: string,
+  patch: {
+    readonly maxUnpackedBytes?: number;
+    readonly run?: Run;
+    readonly signal?: AbortSignal;
+    /** Runs once the zip is open, before it is checked. */
+    readonly opened?: () => void;
+  } = {}
+) => {
+  const { opened, ...input } = patch;
+  const file = await open(zip, "r");
 
-interface Entry {
-  readonly name: string;
-  readonly data: string;
-  /** A symlink whose target is `data`. */
-  readonly link?: boolean;
-  /** Deflated zeros that unpack to this many bytes, listed as ten: `data` is ignored. */
-  readonly zeros?: number;
-}
+  opened?.();
 
-const u16 = (value: number) => [value & 0xff, value >>> 8];
-
-const u32 = (value: number) => [...u16(value & 0xffff), ...u16(value >>> 16)];
-
-/** A stored (uncompressed) zip written by hand, so its entry names can be hostile. */
-const zipWith = (name: string, entries: ReadonlyArray<Entry>) => {
-  const local: Array<number> = [];
-  const central: Array<number> = [];
-
-  for (const entry of entries) {
-    const file = [...Buffer.from(entry.name)];
-    const plain = entry.zeros === undefined ? Buffer.from(entry.data) : Buffer.alloc(entry.zeros);
-    const data = entry.zeros === undefined ? plain : deflateRawSync(plain);
-    const stated = entry.zeros === undefined ? plain.length : 10;
-    const sizes = [...u32(crc32(plain)), ...u32(data.length), ...u32(stated)];
-    const method = entry.zeros === undefined ? 0 : 8;
-    const head = [...u16(0), ...u16(method), ...u16(0), ...u16(0), ...sizes, ...u16(file.length)];
-    const mode = (entry.link === true ? 0o120777 : 0o100644) * 0x10000;
-
-    central.push(0x50, 0x4b, 1, 2, ...u16(0x031e), ...u16(20), ...head, ...u16(0), ...u16(0));
-    central.push(...u16(0), ...u16(0), ...u32(mode), ...u32(local.length), ...file);
-    local.push(0x50, 0x4b, 3, 4, ...u16(20), ...head, ...u16(0), ...file, ...data);
+  try {
+    return await verifyMacUpdate({
+      file,
+      scratch: join(dir, "unpacked"),
+      bundle,
+      ...input,
+    });
+  } finally {
+    await file.close();
   }
-
-  const end = [0x50, 0x4b, 5, 6, ...u16(0), ...u16(0), ...u16(entries.length)];
-
-  end.push(...u16(entries.length), ...u32(central.length), ...u32(local.length), ...u16(0));
-  writeFileSync(join(dir, name), Uint8Array.from([...local, ...central, ...end]));
-
-  return join(dir, name);
 };
 
 test.skipIf(!mac)("the running app's designated requirement names its signer", async () => {
@@ -143,30 +133,18 @@ test.skipIf(!mac)(
     const outside = join(dir, "outside");
 
     mkdirSync(outside);
-    mkdirSync(join(dir, "nest/inner"), { recursive: true });
-
-    // ditto itself, on a zip from the same writer: the climbing entry lands inside the folder.
-    const control = zipWith("control.zip", [
-      { name: "kept.txt", data: "x" },
-      { name: "../climbed.txt", data: "x" },
-    ]);
-
-    expect(spawnSync("/usr/bin/ditto", ["-x", "-k", control, join(dir, "nest/inner")]).status).toBe(
-      0
-    );
-    expect(readdirSync(join(dir, "nest/inner")).toSorted()).toEqual(["climbed.txt", "kept.txt"]);
-    expect(readdirSync(join(dir, "nest"))).toEqual(["inner"]);
     const before = readdirSync(dir).toSorted();
 
-    const hostile = zipWith("slip.zip", [
+    const hostile = [
       { name: "../climbed.txt", data: "x" },
       { name: "../../climbed-twice.txt", data: "x" },
       { name: join(outside, "absolute.txt"), data: "x" },
-      { name: "door", data: outside, link: true },
+      { name: "door", data: outside, mode: LINK },
       { name: "door/through-a-link.txt", data: "x" },
-    ]);
+    ];
 
-    expect(await verify(hostile, SIGNED)).toBe(false);
+    writeFileSync(join(dir, "slip.zip"), zipWith(hostile));
+    expect(await verify(join(dir, "slip.zip"), SIGNED)).toBe(false);
     expect(readdirSync(outside)).toEqual([]);
     expect(readdirSync(dir).toSorted()).toEqual([...before, "slip.zip"].toSorted());
     expect(readdirSync(join(dir, ".."))).not.toContain("climbed-twice.txt");
@@ -174,117 +152,85 @@ test.skipIf(!mac)(
   60_000
 );
 
-/** The real tools, with the names of those that ran; `broken` ones return nothing. */
-const recorded = (broken: ReadonlyArray<string> = []) => {
+/** The real codesign, counting its runs: one names the running app's signer, one checks the Update. */
+const counted = () => {
   const ran: Array<string> = [];
 
   const run: Run = (file, args, stop) => {
-    const tool = file.split("/").at(-1) ?? "";
+    ran.push(file.split("/").at(-1) ?? "");
 
-    ran.push(tool);
-
-    return broken.includes(tool)
-      ? Promise.resolve({ code: null, stdout: "" })
-      : runTool(file, args, stop);
+    return runTool(file, args, stop);
   };
 
-  return { ran, run };
+  return { run, checks: () => ran.filter((tool) => tool === "codesign").length - 1 };
 };
 
-const budgeted = (zip: string, maxUnpackedBytes: number, run: Run) =>
-  verifyMacUpdate({ zip, scratch: join(dir, "unpacked"), bundle: SIGNED, maxUnpackedBytes, run });
-
 test.skipIf(!mac)(
-  "a zip listing more than the disk budget is refused before it is unpacked",
+  "a zip past the disk budget, by its listing or by lying about it, never reaches codesign",
   async () => {
     const intact = zipOf(SIGNED, "budget.zip");
-    const small = recorded();
+    const small = counted();
 
-    expect(await budgeted(intact, 16 * 1024, small.run)).toBe(false);
-    expect(small.ran).not.toContain("ditto");
-    expect(await budgeted(intact, 64 * 1024 ** 2, recorded().run)).toBe(true);
-  },
-  60_000
-);
-
-test.skipIf(!mac)(
-  "a zip that lists ten bytes and unpacks twenty megabytes is refused by what lands on disk",
-  async () => {
-    const lying = zipWith("lying.zip", [{ name: "Big.app", data: "", zeros: 20 * 1024 ** 2 }]);
-    const tools = recorded();
+    expect(await verify(intact, SIGNED, { maxUnpackedBytes: 16 * 1024, run: small.run })).toBe(
+      false
+    );
+    expect(small.checks()).toBe(0);
+    expect(await verify(intact, SIGNED, { maxUnpackedBytes: 64 * 1024 ** 2 })).toBe(true);
 
     // One entry named like an app, so only the budget stands between it and codesign.
-    expect(await budgeted(lying, 1024 ** 2, tools.run)).toBe(false);
-    expect(tools.ran).toContain("ditto");
-    expect(tools.ran.filter((tool) => tool === "codesign")).toHaveLength(1);
+    const lying = join(dir, "lying.zip");
+    const data = new Uint8Array(20 * 1024 ** 2);
+    const liar = counted();
 
-    // With room for it the same zip unpacks and reaches the signature check, which refuses it.
-    const roomy = recorded();
-
-    expect(await budgeted(lying, 1024 ** 3, roomy.run)).toBe(false);
-    expect(roomy.ran.filter((tool) => tool === "codesign")).toHaveLength(2);
+    writeFileSync(lying, zipWith([{ name: "Big.app", data, deflate: true, states: 10 }]));
+    expect(await verify(lying, SIGNED, { run: liar.run })).toBe(false);
+    expect(liar.checks()).toBe(0);
     expect(readdirSync(dir)).not.toContain("unpacked");
   },
   60_000
 );
 
 test.skipIf(!mac)(
-  "an unpacking folder that can't be measured, or a zip that can't be listed, is refused",
+  "what is checked is the opened file, whatever its path names meanwhile",
   async () => {
-    const intact = zipOf(SIGNED, "unmeasured.zip");
+    const good = zipOf(SIGNED, "swapped.zip");
+    const bad = zipOf(OTHER, "other.zip");
 
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, recorded(["du"]).run)).toBe(false);
-
-    // A scan that skipped a subtree prints a total and exits non-zero: that is not a measurement.
-    const partial: Run = async (file, args, stop) => {
-      const ran = await runTool(file, args, stop);
-
-      return file.endsWith("/du") ? { ...ran, code: 1 } : ran;
-    };
-
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, partial)).toBe(false);
-
-    // ditto's temporary files vanish under a scan: one miss while it unpacks is ordinary.
-    let scans = 0;
-    let scannedTwice = () => {};
-
-    const twice = new Promise<void>((resolve) => {
-      scannedTwice = resolve;
-    });
-
-    const missedOnce: Run = async (file, args, stop) => {
-      const ran = await runTool(file, args, stop);
-
-      // ditto is held open until two scans ran, so both happen while it "unpacks".
-      if (file.endsWith("/ditto")) await twice;
-
-      if (!file.endsWith("/du")) return ran;
-      scans++;
-
-      if (scans === 2) scannedTwice();
-
-      return scans === 1 ? { ...ran, code: 1 } : ran;
-    };
-
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, missedOnce)).toBe(true);
-    expect(scans).toBe(3);
-
-    // Scans that never end cleanly stop the unpacking instead of letting it run on.
-    let killed = false;
-
-    const neverClean: Run = async (file, args, stop) => {
-      if (!file.endsWith("/ditto"))
-        return file.endsWith("/du") ? { code: 1, stdout: "" } : runTool(file, args, stop);
-      await new Promise((resolve) => stop?.addEventListener("abort", resolve, { once: true }));
-      killed = true;
-
-      return { code: null, stdout: "" };
-    };
-
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, neverClean)).toBe(false);
-    expect(killed).toBe(true);
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, recorded(["zipinfo"]).run)).toBe(false);
-    expect(await budgeted(intact, MAX_UNPACKED_BYTES, recorded().run)).toBe(true);
+    // Once opened, the path names another app's zip: that one is never read.
+    expect(await verify(good, SIGNED, { opened: () => renameSync(bad, good) })).toBe(true);
+    expect(await verify(good, SIGNED)).toBe(false);
   },
   60_000
 );
+
+test.skipIf(!mac)(
+  "a zip written to during its check is refused, though what was unpacked is signed",
+  async () => {
+    const zip = zipOf(SIGNED, "written.zip");
+    const { atime, mtime } = statSync(zip);
+
+    const rewriting: Run = async (file, args, stop) => {
+      const ran = await runTool(file, args, stop);
+
+      if (args.includes("--verify")) {
+        writeFileSync(zip, readFileSync(zip), { flag: "r+" });
+        // As someone hiding the write would.
+        utimesSync(zip, atime, mtime);
+      }
+
+      return ran;
+    };
+
+    expect(await verify(zip, SIGNED, { run: rewriting })).toBe(false);
+    expect(await verify(zip, SIGNED)).toBe(true);
+  },
+  60_000
+);
+
+test.skipIf(!mac)("a closing app stops the check", async () => {
+  const zip = zipOf(SIGNED, "stopped.zip");
+  const run = counted();
+
+  expect(await verify(zip, SIGNED, { signal: AbortSignal.abort(), run: run.run })).toBe(false);
+  expect(run.checks()).toBe(0);
+});

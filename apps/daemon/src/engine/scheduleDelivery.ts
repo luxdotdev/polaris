@@ -16,6 +16,8 @@ export const deliveryReceipt = (stage: DeliveryStage, turnId: TurnId): CommandId
 /**
  * Records `stage` for `turn` if a Schedule sent it. A failed `opening` write fails the
  * delivery, so a Turn is never sent without it. A lost positive receipt can't prove delivery.
+ * While a positive one is written its Turn is in `confirmingDeliveries`, so a Turn that ends
+ * meanwhile isn't settled as never sent (ENG-1578); the publish after it settles either way.
  */
 export const markDelivery = (rt: EngineRuntime["Service"], turn: Turn, stage: DeliveryStage) => {
   if (!Predicate.isTagged(turn.actor, "Schedule")) return Effect.void;
@@ -27,10 +29,35 @@ export const markDelivery = (rt: EngineRuntime["Service"], turn: Turn, stage: De
     decide: () => Effect.succeed([]),
   });
 
-  return stage === "opening"
-    ? Effect.asVoid(written)
-    : written.pipe(Effect.andThen(PubSub.publish(rt.scheduleDeliveries, turn.id)), Effect.ignore);
+  if (stage === "opening") return Effect.asVoid(written);
+
+  return Effect.suspend(() => {
+    rt.confirmingDeliveries.add(turn.id);
+
+    return written.pipe(
+      Effect.ignore,
+      Effect.ensuring(
+        Effect.suspend(() => {
+          rt.confirmingDeliveries.delete(turn.id);
+
+          return PubSub.publish(rt.scheduleDeliveries, turn.id);
+        })
+      )
+    );
+  });
 };
+
+/** Records `turn` delivered once `send` says it was; a Stop in between can't lose the receipt. */
+export const recordSend = <E, R>(
+  rt: EngineRuntime["Service"],
+  turn: Turn,
+  send: Effect.Effect<boolean, E, R>
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(restore(send), (sent) =>
+      sent ? markDelivery(rt, turn, "delivered") : Effect.void
+    )
+  );
 
 /** Credit only the Turn id reported by the Harness, never the one inferred by the session machine. */
 export const markReportedStart = Effect.fnUntraced(function* (
@@ -43,8 +70,9 @@ export const markReportedStart = Effect.fnUntraced(function* (
   if (record === undefined) return;
   const { harness } = record.session;
 
-  // Claude and the ACP drivers announce local reservations before submitting their prompts.
-  if (harness !== "codex" && harness !== "opencode" && harness !== "bench") return;
+  // Claude and the ACP drivers announce local reservations before submitting their prompts, and
+  // Codex may report a Turn typed in its TUI under the one being sent (ENG-1578): only its send counts.
+  if (harness !== "opencode" && harness !== "bench") return;
   const admitted = record.turns.find((turn) => turn.id === event.turnId);
 
   if (admitted !== undefined) yield* markDelivery(rt, admitted, "started");

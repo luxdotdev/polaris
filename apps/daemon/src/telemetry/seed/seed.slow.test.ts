@@ -338,6 +338,40 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     expect(result.status === "completed" && result.error).toContain("Usage metrics");
   }, 60_000);
 
+  test("aborts a Report already being posted when Usage Metrics are turned off", async () => {
+    const home = tempDir();
+    createSeedFixture({
+      stateDbPath: join(home, "state.sqlite"),
+      usageDbPath: join(home, "usage.sqlite"),
+    });
+    persistSeedConsent(home);
+    const reasons: Array<string> = [];
+
+    const result = await seedTelemetry({
+      sinceHour: "2026-12-07T00:00:00Z",
+      home,
+      env: {},
+      now: () => NOW_MS,
+      request: async (url, { signal }) => {
+        if (url === TELEMETRY_REGISTER_URL) return new Response(null, { status: 204 });
+        persistSeedConsent(home, { explicit: true, usageMetrics: false });
+
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => {
+            reasons.push(String(signal.reason));
+            reject(signal.reason);
+          });
+        });
+      },
+    });
+
+    // The request's own timeout would abort it too, with another reason.
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toContain("Usage metrics is off");
+    expect(result).toMatchObject({ status: "completed", ok: false, sent: 0 });
+    expect(result.status === "completed" && result.error).toContain("Usage metrics is off");
+  }, 60_000);
+
   test("solves adaptive 428 Telemetry-PoW-Bits registration via @polaris/telemetry/send and respects the PoW time budget", async () => {
     const root = tempDir();
     createSeedFixture({

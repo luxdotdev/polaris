@@ -35,13 +35,14 @@ export type PushCategory = typeof PushCategory.Type;
 export const PushMessage = Schema.Struct({
   v: Schema.Literal(1),
   /**
-   * `notify`: an agent's `notify`, or Polaris's when a Constellation needs the user.
+   * `notify`: an agent's `notify`, or Polaris's when a Constellation needs the user or a
+   * Schedule was skipped, refused or paused.
    * `web-app-access`: a new Web App browser or a passkey change on this Host's bound Account.
    */
   kind: Schema.Literals(["needs-you", "turn-ended", "notify", "web-app-access"]),
   hostId: Schema.String,
   hostName: Schema.String,
-  /** Empty for `web-app-access`, which is about the Host and no Agent Session. */
+  /** Empty for `web-app-access` (about the Host) and a Schedule that starts its own sessions. */
   sessionId: Schema.String,
   /** The pending approval or question a Needs You push answers; null for a finished Turn. */
   requestId: Schema.NullOr(Schema.String),

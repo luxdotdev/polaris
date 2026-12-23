@@ -14,6 +14,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { scheduleTimer, type Schedule } from "./clock.ts";
 
 /** A server silent for this long is a dropped connection. */
@@ -308,13 +309,19 @@ export const downloadUpdate = async (input: DownloadInput): Promise<DownloadResu
 };
 
 /** Hashes the file as opened, whatever its path names by now. */
-export const sha1Of = (file: FileHandle): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const hash = createHash("sha1");
+export const hashesOf = async (file: FileHandle) => {
+  const sha1 = createHash("sha1");
+  const sha256 = createHash("sha256");
 
-    file
-      .createReadStream({ start: 0, autoClose: false })
-      .on("data", (chunk) => hash.update(chunk))
-      .on("error", reject)
-      .on("end", () => resolve(hash.digest("hex")));
-  });
+  await pipeline(
+    file.createReadStream({ start: 0, autoClose: false }),
+    async (chunks: AsyncIterable<Uint8Array>) => {
+      for await (const chunk of chunks) {
+        sha1.update(chunk);
+        sha256.update(chunk);
+      }
+    }
+  );
+
+  return { sha1: sha1.digest("hex"), sha256: sha256.digest("hex") };
+};

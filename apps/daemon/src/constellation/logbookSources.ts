@@ -3,6 +3,7 @@ import { Match } from "effect";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { operatorSources } from "../store/operatorSources.ts";
 import {
+  combinedSources,
   localWorkerSources,
   planSources,
   proposalSources,
@@ -16,11 +17,6 @@ const worker = (graph: Constellation, id: AttemptId | null) =>
     graph,
     graph.attempts.find((a) => a.id === id)
   );
-
-const combined = (sources: ReadonlyArray<TextSources>): TextSources =>
-  sources.some((ids) => ids === undefined)
-    ? undefined
-    : [...new Set(sources.flatMap((ids) => ids ?? []))];
 
 export const reviewSources = (
   record: ConstellationRecord,
@@ -40,7 +36,7 @@ export const settlementSources = (
 ): TextSources => {
   const source = worker(graph, e.attemptId);
 
-  return e.outcome === "failed" ? source : combined([source, [graph.leadSessionId]]);
+  return e.outcome === "failed" ? source : combinedSources([source, [graph.leadSessionId]]);
 };
 
 /** Attribute the row to the Session(s) that wrote it, against the graph immediately before the event. */
@@ -67,7 +63,7 @@ export const logbookEntrySources = (
     Match.tag("TaskEdited", (e) => {
       const prior = record.taskSources.get(e.task.id);
 
-      return combined(
+      return combinedSources(
         [e.task.title, e.task.brief, ...e.task.criteria].map((text) =>
           prior?.has(text) ? prior.get(text) : planSources(graph, e.by)
         )
@@ -81,7 +77,7 @@ export const logbookEntrySources = (
     Match.tag("AttemptAccepted", (e) => {
       const source = inspector(e.attemptId);
 
-      return combined([
+      return combinedSources([
         worker(graph, e.attemptId),
         [source?.state === "accepted" ? source.sessionId : graph.leadSessionId],
       ]);

@@ -217,9 +217,16 @@ const statusJson = (result: ConstellationResult, graph: boolean) =>
 
 export { TEXT_CAP };
 
+/** The outline kept beside requested JSON: less than this, and the JSON is left out instead. */
+const OUTLINE_MIN = 2_000;
+
+/** Room for a "left out" note, each under this many characters. */
+const NOTICE_ROOM = 160;
+
 /**
- * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then
- * the JSON, then the outline's clippable lines, each with a note on how to narrow the read.
+ * The outline, the Revision line and the JSON, within `TEXT_CAP`. Requested JSON is whole or left
+ * out: the outline is clipped to make room for it, down to `OUTLINE_MIN` and its Lead dismissals;
+ * past that the graph goes, then the JSON, each with a note on how to narrow the read.
  */
 const cappedBody = (
   outline: string,
@@ -233,13 +240,14 @@ const cappedBody = (
 
   if (whole.length <= room) return whole;
 
-  if (view === "graph")
-    return `${cappedBody(outline, revisionLine, result, "tasks", room - 120)}The graph (constellation, projections) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}, then pass graph: true.\n`;
+  const outlineRoom = room - revisionLine.length - json.length;
+  const fits = outlineRoom >= Math.max(OUTLINE_MIN, protectedChars(outline));
 
-  const outlineRoom = room - revisionLine.length - json.length - 120;
+  if (view === "graph" && !fits)
+    return `${cappedBody(outline, revisionLine, result, "tasks", room - NOTICE_ROOM)}The graph (constellation, projections) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}, then pass graph: true.\n`;
 
-  if (view === "tasks" && (json.length > room / 2 || protectedChars(outline) > outlineRoom))
-    return `${cappedBody(outline, revisionLine, result, "none", room - 120)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
+  if (view === "tasks" && !fits)
+    return `${cappedBody(outline, revisionLine, result, "none", room - NOTICE_ROOM)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
 
   return `${clipOutline(outline, outlineRoom)}${revisionLine}${json}`;
 };

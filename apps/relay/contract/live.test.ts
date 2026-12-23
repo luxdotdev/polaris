@@ -93,14 +93,21 @@ describe("through the relay", () => {
     device: Identified,
     host: TestParty,
     ticket = signLiveTicket,
-    more: { readonly slice?: string; readonly alert?: boolean } = {}
+    {
+      token = TOKEN,
+      ...more
+    }: {
+      readonly slice?: string | null;
+      readonly alert?: boolean;
+      readonly token?: string;
+    } = {}
   ) =>
     encodeControl({
       t: "live",
       peer: device.address,
-      token: TOKEN,
+      token,
       environment: "sandbox",
-      ticket: ticket(device.identity, host.address ?? device.address, "sandbox", TOKEN),
+      ticket: ticket(device.identity, host.address ?? device.address, "sandbox", token),
       slice: SLICE,
       active: true,
       alert: false,
@@ -174,6 +181,27 @@ describe("through the relay", () => {
       outcome: "unlinked",
     });
     expect(received).toEqual([]);
+    await host.close();
+  });
+
+  test("a host that rotates tokens, leaving each, is held to its update budget, and an alert still goes", async () => {
+    const received = withService("sent", { liveUpdatesPerMinute: 1, liveUpdateBurst: 2 });
+    const device = await identify();
+    const host = await TestParty.connect(relay.url, "host", { peers: [device.address] });
+
+    for (let n = 0; n < 20; n++) {
+      const token = n.toString(16).padStart(80, "c");
+      host.sendText(frame(device, host, signLiveTicket, { token }));
+      host.sendText(frame(device, host, signLiveTicket, { token, slice: null }));
+    }
+
+    host.sendText(frame(device, host, signLiveTicket, { alert: true }));
+    const pushes = () => relay.events.filter((e) => e.event === "relay.live");
+    await until(() => pushes().some((e) => e.alert), "the alert");
+    await until(() => pushes().length >= 3, "the updates within the budget");
+
+    expect(received.filter(({ body }) => !body.live.alert)).toHaveLength(2);
+    expect(received.filter(({ body }) => body.live.alert)).toHaveLength(1);
     await host.close();
   });
 

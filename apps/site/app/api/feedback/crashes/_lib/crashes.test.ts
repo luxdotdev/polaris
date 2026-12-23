@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { CrashSignature, LinearIssueIdentifier } from "@polaris/feedback";
 import { CRASH_ROLLING_WINDOW_DAYS } from "./axiom";
-import { crashCommentUuid, crashIssueUuid, priorityForHosts } from "./format";
+import { crashCommentUuid, crashIssueUuid, formatDailyComment, priorityForHosts } from "./format";
 import { MIN_HOSTS_TO_OPEN, syncDailyCrashes } from "./sync";
 import {
   DAY,
@@ -627,4 +627,11 @@ test("reopen fails loudly when ENG Regression label is missing and never downgra
   expect(withRegression.reopened).toEqual([
     { id: crashIssueUuid(SIG_REGRESS), stateId: "state-triage", addedLabelIds: ["lbl-regression"] },
   ]);
+});
+
+test("V-488: a daily comment says when its table was cut short", () => {
+  const cut = "Too many combinations to list";
+
+  expect(formatDailyComment(DAY, dayBucketOf(DAY, { truncated: true }))).toContain(cut);
+  expect(formatDailyComment(DAY, dayBucketOf(DAY))).not.toContain(cut);
 });

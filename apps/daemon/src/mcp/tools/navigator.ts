@@ -7,6 +7,7 @@ import {
   type ConstellationResult,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import { AgentMessageText } from "../../constellation/agentText.ts";
 import { hasProseChoices } from "../../constellation/navigator/proseQuestion.ts";
 import type { McpBinding } from "../binding.ts";
 import {
@@ -136,7 +137,7 @@ export const navigatorTools = (
   define(
     "message_lead",
     "Steer the Lead: it reads this as the Navigator's message, never the user's. Use it to pass on the user's intent, correct course, or ask the Lead about a question it raised in prose. The Lead owns the graph; you never plan, dispatch or review.",
-    Schema.Struct({ text: Schema.NonEmptyString }),
+    Schema.Struct({ text: AgentMessageText.annotate({ description: "Up to 32,000 characters." }) }),
     (input) =>
       context.submit(
         C.Message.make({

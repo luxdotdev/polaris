@@ -264,6 +264,34 @@ const mismatch = (build: DaemonBuild, stdout: string): string | null => {
     : `${wrong.name}: SHA-256 on the Host is ${found.get(wrong.name) || "missing"}, expected ${wrong.sha256}`;
 };
 
+/** The site sends a download on to GitHub, and GitHub to its storage host. */
+const WGET_HOPS = 5;
+
+/**
+ * Writes `url` to stdout with whichever wget the Host has. GNU wget 1 follows a redirect to http
+ * even with --https-only, so each hop is checked here. BusyBox's wget can't refuse a redirect:
+ * there the archive's SHA-256 is the only check.
+ */
+const wgetScript = (url: string, log: string) => {
+  const tries = `-T 30 -t 2 -O - "$u"`;
+  const location = `sed -n 's/^ *[Ll]ocation: *\\([^ ]*\\).*/\\1/p' ${log} | tail -n 1 | tr -d '\\r'`;
+
+  const hop = [
+    `u=$(${location})`,
+    `hops=$((hops + 1))`,
+    `[ -n "$u" ] || { tail -n 1 ${log} >&2; exit 4; }`,
+    `[ "\${u#https://}" != "$u" ] || { echo "refused a redirect to $u" >&2; exit 4; }`,
+    `[ "$hops" -le ${WGET_HOPS} ] || { echo "too many redirects" >&2; exit 4; }`,
+  ].join("; ");
+
+  return (
+    `( u=${url}; hops=0; case "$(wget --version 2>/dev/null)" in ` +
+    `*"GNU Wget2"*) wget -q --https-enforce=hard ${tries} ;; ` +
+    `*"GNU Wget"*) until wget -nv -S --max-redirect=0 ${tries} 2> ${log}; do ${hop}; done ;; ` +
+    `*) wget -q ${tries} ;; esac )`
+  );
+};
+
 /** The Host downloads the Release archive with curl or wget, checks it, and unpacks it into `dir`. */
 const hostFetch = Effect.fn("hostFetch")(function* (
   alias: string,
@@ -286,13 +314,14 @@ const hostFetch = Effect.fn("hostFetch")(function* (
 
   const url = shellQuote(archiveRequestUrl(archive, "host", options.clientVersion));
   const target = `"$HOME/${dir}/${archive.name}"`;
+  const log = `"$HOME/${dir}/wget.log"`;
   const names = build.files.map((file) => shellQuote(file.name)).join(" ");
   const size = archive.size;
 
   const get =
     tool === "curl"
       ? `curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --retry 2 --max-time 600 --max-filesize ${size} ${url}`
-      : `wget -q -T 30 -t 2 -O - ${url}`;
+      : wgetScript(url, log);
 
   // head stops the stream one byte past the manifest's size, so the Host's disk never fills.
   const script = [
@@ -304,7 +333,7 @@ const hostFetch = Effect.fn("hostFetch")(function* (
     `s=$( (sha256sum ${target} 2>/dev/null || shasum -a 256 ${target}) | cut -d' ' -f1)`,
     `[ "$s" = "${archive.sha256}" ] || { echo "archive SHA-256 is $s, expected ${archive.sha256}" >&2; exit 3; }`,
     `tar -xzf ${target} -C "$HOME/${dir}"`,
-    `rm -f ${target}`,
+    `rm -f ${target} ${log}`,
     ...fileModes(build, dir),
     `cd "$HOME/${dir}"`,
     `sha256sum ${names} 2>/dev/null || shasum -a 256 ${names}`,

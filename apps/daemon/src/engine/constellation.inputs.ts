@@ -4,6 +4,7 @@ import type {
   ConstellationCommand,
   HostId,
   SessionId,
+  SweepId,
   ToolCallReference,
   TurnId,
   TurnItem,
@@ -45,6 +46,8 @@ export interface ConstellationContext {
       }
     | undefined;
   readonly claimProbe: ClaimProbe | null;
+  /** The Sweep a claiming pair's session left running for its worker Task (ENG-1104). */
+  readonly unfinishedSweep?: SweepId | undefined;
   readonly recordedChecks: ReadonlyArray<RecordedCheck>;
   /** What Accept's merge found, recorded on the accepted Attempt (ENG-276). */
   readonly mergeFindings?: ReadonlyArray<import("@polaris/protocol").ConstellationFinding>;

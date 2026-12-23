@@ -1,0 +1,2 @@
+CREATE INDEX "oauth_client_assertion_expiry_idx" ON "oauth_client_assertion" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "oauth_refresh_token_expiry_idx" ON "oauth_refresh_token" USING btree ("expires_at");

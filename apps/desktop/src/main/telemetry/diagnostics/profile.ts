@@ -31,11 +31,11 @@ import { readBoundedResponseText, readPrivateFile, replacePrivateFile } from "./
 import { RawDesktopCpuProfile, scrubDesktopCpuProfile } from "./scrub.ts";
 
 import {
-  DEFAULT_DESKTOP_PROFILE_BUDGETS,
-  isDesktopBudgetExceeded,
-  type DesktopBudgetSample,
-  type DesktopProfileBudgets,
-} from "./budget.ts";
+  DEFAULT_PROFILE_BUDGETS,
+  isBudgetExceeded,
+  type BudgetSample,
+  type ProfileBudgets,
+} from "@polaris/telemetry/profileBudget";
 
 export type DesktopProfileCaptureFn = (
   durationMs: number,
@@ -206,14 +206,14 @@ export interface DesktopProfileDiagnosticsOptions {
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
   readonly identity: SenderIdentity;
-  readonly budgets?: DesktopProfileBudgets;
+  readonly budgets?: ProfileBudgets;
   readonly captureProfile?: DesktopProfileCaptureFn;
   readonly captureDurationMs?: number;
   readonly ttlSeconds?: number;
 }
 
 export interface DesktopProfileDiagnostics {
-  readonly reportBudgetBreach: (sample: DesktopBudgetSample) => Promise<DesktopProfileResult>;
+  readonly reportBudgetBreach: (sample: BudgetSample) => Promise<DesktopProfileResult>;
   readonly peekProfileForReport: (hour?: UtcHour) => ProfileId | null;
   readonly profileQueued: (id: ProfileId) => void;
   readonly updateConsent: (next: ResolvedConsent) => void;
@@ -312,7 +312,7 @@ export const createDesktopProfileDiagnostics = (
   const { telemetryDir, now, request } = options;
   const dayPath = join(telemetryDir, "profile-day");
   const { identity } = options;
-  const budgets = options.budgets ?? DEFAULT_DESKTOP_PROFILE_BUDGETS;
+  const budgets = options.budgets ?? DEFAULT_PROFILE_BUDGETS;
   const capture = options.captureProfile ?? captureDesktopInspectorProfile;
   const captureDurationMs = options.captureDurationMs ?? 5_000;
   const profileUrl = options.profileUrl ?? TELEMETRY_PROFILE_UPLOAD_URL;
@@ -444,7 +444,7 @@ export const createDesktopProfileDiagnostics = (
 
       if (!consent.send) return { status: "skipped", reason: "not-sending" };
 
-      if (!isDesktopBudgetExceeded(sample, budgets)) {
+      if (!isBudgetExceeded(sample, budgets)) {
         return { status: "skipped", reason: "within-budget" };
       }
 

@@ -7,10 +7,8 @@ import { CrashReport } from "@polaris/telemetry";
 import { Schema } from "effect";
 import {
   crashReportFromEntry,
-  DEFAULT_DESKTOP_PROFILE_BUDGETS,
   desktopTelemetryBuild,
   EXTERNAL_CRASH_FRAME,
-  isDesktopBudgetExceeded,
   resolveDesktopTelemetryConsent,
   scrubDesktopCpuProfile,
 } from "./index.ts";
@@ -214,39 +212,6 @@ test("scrubDesktopCpuProfile removes home paths, external names and deoptReason"
   expect(scrubbed.nodes[1]?.callFrame.url).toBe("");
   expect(scrubbed.nodes[1]?.callFrame.functionName).toBe("(external)");
   expect(scrubbed.nodes[2]?.callFrame.functionName).toBe("(external)");
-});
-
-test("isDesktopBudgetExceeded enforces workspace-switch, frame-budget and turn-latency thresholds", () => {
-  expect(
-    isDesktopBudgetExceeded(
-      { metric: "workspace-switch", observedMs: 100 },
-      DEFAULT_DESKTOP_PROFILE_BUDGETS
-    )
-  ).toBe(false);
-  expect(
-    isDesktopBudgetExceeded(
-      { metric: "workspace-switch", observedMs: 140 },
-      DEFAULT_DESKTOP_PROFILE_BUDGETS
-    )
-  ).toBe(true);
-  expect(
-    isDesktopBudgetExceeded(
-      { metric: "frame-budget", observedMs: 8.3 },
-      DEFAULT_DESKTOP_PROFILE_BUDGETS
-    )
-  ).toBe(false);
-  expect(
-    isDesktopBudgetExceeded(
-      { metric: "frame-budget", observedMs: 25 },
-      DEFAULT_DESKTOP_PROFILE_BUDGETS
-    )
-  ).toBe(true);
-  expect(
-    isDesktopBudgetExceeded(
-      { metric: "turn-latency", observedMs: 6_000 },
-      DEFAULT_DESKTOP_PROFILE_BUDGETS
-    )
-  ).toBe(true);
 });
 
 test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspector at startup or while idle/off", () => {

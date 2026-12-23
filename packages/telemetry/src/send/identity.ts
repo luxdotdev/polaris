@@ -9,6 +9,7 @@ import {
 import type { InstallationIdentityStore } from "../identity/store.ts";
 import { InstallationIdentityPublic, type InstallationKeyPair } from "../identity/wire.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
+import { type RegistrationWork, registrationWork } from "./registration.ts";
 
 const SavedIdentity = Schema.Struct({
   ...InstallationIdentityPublic.fields,
@@ -35,6 +36,8 @@ export interface SenderIdentity {
   readonly registered: (id: TelemetryInstallationId) => boolean;
   readonly markRegistered: (id: TelemetryInstallationId) => void;
   readonly forgetRegistration: () => void;
+  /** Raised registration work, shared by every sender that signs with this identity. */
+  readonly registration?: RegistrationWork | undefined;
 }
 
 /** Where the saved identity (secret keys included) is kept: a private file, or a keychain entry. */
@@ -59,6 +62,7 @@ export const senderIdentity = ({
   record,
 }: IdentityOptions): SenderIdentity => {
   const registrationPath = join(root, "registered");
+  const registration = registrationWork(join(root, "registration-work.json"));
 
   const read = async () => {
     const body = await record.read();
@@ -105,12 +109,14 @@ export const senderIdentity = ({
     reset: async () => {
       const { resetInstallationIdentity } = await import("../identity/store.ts");
       await resetInstallationIdentity(store);
+      registration.clear();
 
       return ids();
     },
     registered: (id) => readPrivateFile(registrationPath, 32) === id,
     markRegistered: (id) => replacePrivateFile(registrationPath, id),
     forgetRegistration: () => rmSync(registrationPath, { force: true }),
+    registration,
   };
 };
 

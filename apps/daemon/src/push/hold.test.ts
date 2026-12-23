@@ -16,7 +16,6 @@ import {
 import type { PushMessage, PushRegistration } from "@polaris/protocol/relay";
 import { Deferred, Effect, Layer, PubSub, Stream } from "effect";
 import { RelayRoute } from "../linkedDevices/route.ts";
-import type { PushTarget } from "../linkedDevices/store.ts";
 import { HostPresence } from "../presence/index.ts";
 import { OWNER, ShareNotifications } from "../shares/notifications.ts";
 import type { StoredPush } from "../shares/store.ts";
@@ -36,17 +35,14 @@ import {
   approvalRequested,
   event,
   notified,
+  pushRoute,
   SESSION_ID,
   session,
   snapshot,
   synchronized,
   turnEnded,
+  unused,
 } from "./push.testing.ts";
-
-const unused = Effect.die("not used by the notifier");
-
-// SAFETY: the notifier reads only `registration.automatic`; `wake` below never looks at it.
-const target = { device: {}, registration: {} } as PushTarget;
 
 const resolved = (requestId: string) =>
   event(
@@ -144,36 +140,9 @@ const withNotifier = (
           }
         };
 
-        const route = RelayRoute.of({
-          status: unused,
-          linkInfo: unused,
-          enable: () => unused,
-          setUrl: () => unused,
-          disable: unused,
-          startLink: unused,
-          awaitLink: () => unused,
-          cancelLink: () => unused,
-          add: () => unused,
-          list: unused,
-          watch: Stream.empty,
-          unlink: () => unused,
-          unlinkSelf: () => unused,
-          registerPush: () => unused,
-          unregisterPush: () => unused,
-          pushTargets: () => [
-            // SAFETY: as `target`; the notifier reads only the switches set here.
-            { ...target, registration: options.registration ?? {} } as PushTarget,
-          ],
-          watchPush: () => () => {},
-          registerLiveActivity: () => unused,
-          unregisterLiveActivity: () => unused,
-          liveTargets: () => [],
-          watchLive: () => () => {},
-          sendLive: () => false,
-          host: { hostId: "host-1", hostName: "studio" },
-          wake: (_, message) => Effect.sync(() => (woken.push(message), "sent" as const)),
-          checkPush: () => Effect.die("not used by the notifier"),
-          wakePeer: () => Effect.die("not used by the notifier"),
+        const route = pushRoute({
+          registration: options.registration,
+          wake: (message) => (woken.push(message), "sent"),
         });
 
         const subscribed = yield* Deferred.make<void>();

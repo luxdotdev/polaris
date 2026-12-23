@@ -3,7 +3,7 @@ import {
   type DomainEvent,
   SessionId,
   type Share,
-  type ShareTarget,
+  ShareTarget,
   SharedMemoryError,
 } from "@polaris/protocol";
 import { Effect, Predicate, Semaphore } from "effect";
@@ -19,20 +19,25 @@ const covered = (model: ReadModel, all: ReadonlyArray<Share>, id: SessionId) =>
 const addsCoverage = (
   before: ReadModel,
   after: ReadModel,
-  shares: ReadonlyArray<Share>,
+  targets: ReadonlyArray<ShareTarget>,
   ids: Iterable<SessionId>
 ) => {
   for (const id of ids)
     if (
-      shares.some(
-        ({ target }) =>
-          sharedMemoryTarget(after, target, id) && !sharedMemoryTarget(before, target, id)
+      targets.some(
+        (target) => sharedMemoryTarget(after, target, id) && !sharedMemoryTarget(before, target, id)
       )
     )
       return true;
 
   return false;
 };
+
+/** With the Shares unread, any Constellation may be shared: only membership can add coverage. */
+const everyConstellation = (model: ReadModel) =>
+  [...model.constellations.keys()].map((constellationId) =>
+    ShareTarget.cases.Constellation.make({ constellationId })
+  );
 
 const ineligible = () =>
   new SharedMemoryError({
@@ -173,13 +178,15 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       inherited: ReadonlySet<SessionId>,
       staged: ReadonlySet<SessionId>
     ) {
-      if (shares === undefined) return null;
-      const all = yield* shares;
-
-      for (const id of inherited) if (!(yield* lineageIsPrivate(next, id, all))) return refusal();
+      for (const id of inherited) if (!(yield* privateIn(next, id))) return refusal();
 
       // Expiry alone can be reversed by a wall-clock rollback; only revocation ends coverage here.
-      const publishable = all.filter((share) => share.revokedAt === null);
+      const publishable =
+        shares === undefined
+          ? everyConstellation(next)
+          : (yield* shares).flatMap(({ revokedAt, target }) =>
+              revokedAt === null ? [target] : []
+            );
 
       if (publishable.length === 0 || before.constellations === next.constellations) return null;
 

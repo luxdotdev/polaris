@@ -1,6 +1,7 @@
 import type { SessionId } from "@polaris/protocol";
 import { Effect, Exit, Scope } from "effect";
 import { workingTurn } from "../store/model.ts";
+import { logRedactedError } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime, EventSource } from "./runtime.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 
@@ -37,9 +38,7 @@ export const attachmentLost = Effect.fnUntraced(function* (
   if (ticket !== undefined) {
     if ("model" in result && result.model.sessions.get(id)?.session.subagent?.stopPending)
       yield* ticket.confirm.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError(`recording owner exit for ${id} failed`, cause)
-        ),
+        Effect.catchCause(logRedactedError(`recording owner exit for ${id} failed`)),
         Effect.forkIn(rt.engineScope)
       );
     else ticket.forget();

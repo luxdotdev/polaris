@@ -18,6 +18,8 @@ export interface FakeGitHub {
   readonly signInAs: (user: FakeGitHubUser) => void;
   /** Changes a person's login on GitHub, as a rename does; the Account Server isn't told. */
   readonly rename: (id: number, login: string) => void;
+  /** Answers the next requests for `path` with these statuses, one each, before serving it again. */
+  readonly failNext: (path: string, statuses: ReadonlyArray<number>) => void;
   readonly stop: () => Promise<void>;
 }
 
@@ -38,6 +40,7 @@ export const startFakeGitHub = (): FakeGitHub => {
   const users = new Map<number, FakeGitHubUser>();
   const codes = new Map<string, number>();
   const tokens = new Map<string, number>();
+  const failures = new Map<string, Array<number>>();
   let next: FakeGitHubUser | undefined;
 
   const userFor = (request: Request) => {
@@ -53,6 +56,9 @@ export const startFakeGitHub = (): FakeGitHub => {
     port: 0,
     fetch: async (request) => {
       const url = new URL(request.url);
+      const failure = failures.get(url.pathname)?.shift();
+
+      if (failure !== undefined) return new Response("<html>Unicorn!</html>", { status: failure });
 
       switch (url.pathname) {
         case "/login/oauth/authorize": {
@@ -129,6 +135,9 @@ export const startFakeGitHub = (): FakeGitHub => {
       const user = users.get(id);
 
       if (user !== undefined) users.set(id, { ...user, login });
+    },
+    failNext: (path, statuses) => {
+      failures.set(path, [...statuses]);
     },
     stop: () => server.stop(true),
   };

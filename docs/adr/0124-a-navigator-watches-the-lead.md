@@ -67,7 +67,9 @@ through Polaris questions and `message_user`:
 **Notifications follow the Navigator, not the Lead (ENG-1310).** While an open Constellation
 has a Navigator attached and started with Navigator enabled, its current Lead's Turn ends and
 its own `notify` are quiet. A Harness question still exists in the Lead transcript, but does not
-raise a banner, push, Live Activity alert or Needs You badge. A typed question routed to the user
+raise a banner, push, Live Activity alert or Needs You badge. Since it also ends no Turn, the
+Navigator is told of it as a Lead message with its options, once per request (ENG-1375), and
+sends the user to the Lead's transcript, the only place it can be answered. A typed question routed to the user
 by escalation or fallback still reaches them, as do explicit hand-ups, pending Approvals, Secret
 Requests and a Turn waiting on Continue. Failure and Stop signals are not suppressed when the
 Lead has no Navigator. Release, detachment and Lead handover take effect from the committed

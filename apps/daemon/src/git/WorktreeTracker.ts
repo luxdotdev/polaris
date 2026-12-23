@@ -143,8 +143,28 @@ const worktreeAddArgs = async (options: CreateWorktreeOptions): Promise<Array<st
       ["worktree", "add", "-b", branch, "--", path, ...(baseRef === null ? [] : [baseRef])];
 };
 
-export const createWorktree = async (options: CreateWorktreeOptions): Promise<WorktreeInfo> => {
+const commonDir = (repoPath: string): Promise<string> =>
+  gitText(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+
+/** Throws, in Polaris's words, when git on `os` can't take a worktree at `path`. */
+export const checkWorktreePath = async (
+  repoPath: string,
+  path: string,
+  os: string = process.platform
+): Promise<void> => {
+  if (os !== "win32") return;
+  const { worktreeTooLong } = await import("./windowsPaths.ts");
+  const refusal = worktreeTooLong(os, await commonDir(repoPath), resolve(repoPath, path));
+
+  if (refusal !== null) throw new Error(refusal);
+};
+
+export const createWorktree = async (
+  options: CreateWorktreeOptions,
+  os: string = process.platform
+): Promise<WorktreeInfo> => {
   const { repoPath, path } = options;
+  await checkWorktreePath(repoPath, path, os);
   await mkdir(dirname(resolve(repoPath, path)), { recursive: true });
   // Never the repository's hooks; a session's own Worktree keeps the Host's other config (git-lfs).
   await gitText(repoPath, [...HOOKS_OFF, ...(await worktreeAddArgs(options))], {
@@ -268,9 +288,6 @@ export const removeRegisteredWorktree = async (options: {
 
   await gitText(mainPath, ["worktree", "remove", entry.path]);
 };
-
-const commonDir = (repoPath: string): Promise<string> =>
-  gitText(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 
 const toServiceError = (cause: unknown) =>
   new ServiceError({

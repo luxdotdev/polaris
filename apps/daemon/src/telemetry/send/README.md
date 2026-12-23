@@ -3,9 +3,15 @@
 `productTelemetry` is a user-only Host Setting. An enrolled Desktop App or a Linked Device can
 write it through `settings.set` with `scope: "host"`. Each Host resolves it against its own build
 and environment. It queues Usage Metrics while notice is pending but makes no network requests.
-Hard overrides do not arm a timer. Turning off Usage Metrics or disabling a Diagnostics tier
-invalidates the pending Reports and aborts an in-flight delivery; one already received by ingest
-cannot be withdrawn.
+Hard overrides do not arm a timer.
+
+Turning a tier off purges its data from the queued Reports and the last Report on disk at once,
+and aborts an in-flight delivery; one already received by ingest cannot be withdrawn. Data of the
+tiers still on stays queued. A Report left with nothing is dropped, and with every tier off the
+queue file is deleted, as is one that can't be read. A failed purge is retried before anything
+else is queued or sent, even if the tier is back on by then. A sender that hasn't loaded yet loads
+to purge a queue left by an earlier run. Collected drafts leave memory only once the queue has
+saved them. `packages/telemetry/src/send/delivery.tear.ts` models all of this.
 
 The scoped Effect schedule wakes after the next UTC hour boundary, plus up to five minutes of
 jitter, then no more than once an hour. It collects completed UTC hours, or at most one daily
@@ -16,8 +22,10 @@ by 1 MiB on disk. The Daemon sends no more than 12 due Reports per tick, oldest 
 failure backs off that Report, not later hours. Registration failures and HTTP 429 still pause
 the entire queue. Report backoff resets on Daemon restart; the ingest ledger still prevents re-writes.
 
-Installation keys are saved separately with mode 0600. The sender registers the Installation ID
-before its first upload and persists the acknowledgement. A server `not_registered` response
+Installation keys are saved separately with mode 0600. Whichever sender uploads first (Reports,
+crash reports or CPU Profiles) registers the Installation ID and persists the acknowledgement.
+When ingest asks for a raised proof-of-work, they share its bounded solve and its saved progress in
+`telemetry/registration-work.json`. A server `not_registered` response
 invalidates that acknowledgement. Reset rotates the keys and discards queued Reports; it does not
 send anything by itself. Linked Devices see a placeholder for `installationId` in `lastReport`;
 local Clients see the exact Report body. Neither preview includes signing keys or signatures.

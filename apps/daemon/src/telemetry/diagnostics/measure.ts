@@ -1,7 +1,7 @@
+import type { ProfileBudgets } from "@polaris/telemetry/profileBudget";
 import { Effect, Predicate, Stream } from "effect";
 import type { EventStore, LiveItem } from "../../store/EventStore.ts";
 import type { DaemonDiagnosticsController, ProfileBreachResult } from "./index.ts";
-import { isBudgetExceeded, type ProfileBudgets } from "./profileMetrics.ts";
 
 const ignoreBudgetBreachError = () => {};
 
@@ -29,6 +29,11 @@ export const observeProfileBudget = (
   observation?: BudgetObservation
 ) =>
   Effect.gen(function* () {
+    // Loaded once CPU Profiles are on, to keep it out of the Daemon's start-up imports.
+    const { isBudgetExceeded } = yield* Effect.promise(
+      () => import("@polaris/telemetry/profileBudget")
+    );
+
     const stream = yield* store.subscribe({
       filter: (item) => {
         const observedMs = turnLatency(item);

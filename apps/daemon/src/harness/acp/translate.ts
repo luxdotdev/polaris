@@ -4,12 +4,13 @@
  * until something else happens in the Turn (a tool call, the other kind of
  * text, a new message id) or the Turn ends; then it is completed once.
  */
-import { McpTool, type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
-import { Option, Schema } from "effect";
-import { GATEWAY_NAME, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
+import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
+import { Option } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { agyGatewayItems, agyMcpItem } from "./agyItems.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import { verifiedBrowserCall } from "./browserCall.ts";
+import { fxDiagnostic } from "./fxDiagnostics.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
@@ -33,8 +34,8 @@ interface ToolCallState {
 
 interface TrackedToolCall extends ToolCallState {
   readonly cursorTodo: boolean;
-  /** Its `ItemUpdated` went out, so the Turn's end must complete it. */
-  shown: boolean;
+  /** Its items whose `ItemUpdated` went out, so its end or the Turn's must complete them. */
+  readonly open: Map<string, TurnItem>;
   /** Its `ItemCompleted` went out: later updates for it are replays. */
   done: boolean;
 }
@@ -49,6 +50,8 @@ export interface TranslatorHooks extends CommandSource {
   readonly emit: (event: HarnessEvent) => void;
   readonly onModeChanged: (modeId: string) => void;
   readonly onConfigOptions: (options: ReadonlyArray<P.ConfigOption>) => void;
+  /** A notice about the Harness itself, sent as reply text. */
+  readonly onDiagnostic?: (text: string) => void;
 }
 
 const { ItemDelta, ItemUpdated, ItemCompleted } = HarnessEvent;
@@ -145,20 +148,6 @@ const commandItem = (
   );
 };
 
-const decodeAntigravityGateway = Schema.decodeUnknownOption(
-  Schema.Struct({
-    ServerName: Schema.Literal(GATEWAY_NAME),
-    ToolName: Schema.Literal(GATEWAY_TOOLS.call),
-    Arguments: Schema.Record(Schema.String, Schema.Json),
-  })
-);
-
-// agy 1.5.27 labels this MCP call as `execute` (testing/antigravity-1.5.27-call.json, ENG-1378).
-const antigravityGateway = (fields: P.ToolCallFields, harness: AcpKind | undefined) =>
-  harness === "antigravity" && fields.name === "call_mcp_tool" && fields.kind === "execute"
-    ? Option.getOrNull(decodeAntigravityGateway(fields.rawInput))
-    : null;
-
 /** A tool call as the `TurnItem` it reads best as. */
 export const toolCallItem = (
   state: ToolCallState,
@@ -168,10 +157,13 @@ export const toolCallItem = (
   const { fields } = state;
   const status = toolStatus(state);
 
-  const gateway = antigravityGateway(fields, source.harness);
+  if (source.harness === "antigravity") {
+    const mcp = agyMcpItem(fields, status, contentText(fields.content));
 
-  if (gateway === null && fields.kind === "execute")
-    return commandItem(fields, status, cwd, source);
+    if (mcp !== null) return mcp;
+  }
+
+  if (fields.kind === "execute") return commandItem(fields, status, cwd, source);
   const changes = fields.kind === "edit" || fields.kind === "delete" || fields.kind === "move";
 
   if (changes && fileChanges(fields).length > 0)
@@ -187,15 +179,28 @@ export const toolCallItem = (
     name: fields.name || fields.title || fields.kind || "tool",
     kind: (fields.kind && TOOL_KINDS.get(fields.kind)) ?? "other",
     title: fields.title || null,
-    mcp:
-      gateway === null
-        ? null
-        : McpTool.make({ server: gateway.ServerName, tool: gateway.ToolName }),
-    input: gateway?.Arguments ?? fields.rawInput ?? null,
+    mcp: null,
+    input: fields.rawInput ?? null,
     ...verifiedBrowserCall(source.harness, fields, state.announcement, source.injected),
     output: fields.rawOutput ?? (text === "" ? null : text),
     status,
   });
+};
+
+/** The items a tool call shows as: one, or one per Polaris tool behind agy's gateway. */
+export const toolCallItems = (
+  state: ToolCallState,
+  cwd: string,
+  source: CommandSource = {}
+): ReadonlyArray<TurnItem> => {
+  const { fields } = state;
+
+  const split =
+    source.harness === "antigravity"
+      ? agyGatewayItems(fields, toolStatus(state), contentText(fields.content), source.injected)
+      : null;
+
+  return split ?? [toolCallItem(state, cwd, source)];
 };
 
 const planItem = (id: string, entries: ReadonlyArray<P.PlanEntry>) =>
@@ -300,6 +305,19 @@ export const newTranslator = (
     hooks.emit(ItemDelta({ turnId, itemId: segment.id, field: "text", text }));
   };
 
+  /** fx's notices never continue a reply: one whose message is already open is the agent's text. */
+  const diagnosticIn = (messageId: string | null, text: string) =>
+    hooks.harness === "fx" && !(segment?.kind === "text" && segment.messageId === messageId)
+      ? fxDiagnostic(text)
+      : null;
+
+  const messageChunk = (turnId: TurnId, messageId: string | null, text: string) => {
+    const diagnostic = diagnosticIn(messageId, text);
+
+    if (diagnostic === null) chunk(turnId, "text", messageId, text);
+    else hooks.onDiagnostic?.(diagnostic);
+  };
+
   const setPlan = (turnId: TurnId, entries: ReadonlyArray<P.PlanEntry>) => {
     plan = entries;
     hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
@@ -319,17 +337,34 @@ export const newTranslator = (
       return;
     }
 
-    const item = toolCallItem(state, cwd, hooks);
+    const items = toolCallItems(state, cwd, hooks);
     const running = toolStatus(state) === "running";
-    state.shown ||= running;
     state.done = !running;
-    hooks.emit(running ? ItemUpdated({ turnId, item }) : ItemCompleted({ turnId, item }));
+
+    for (const item of items) {
+      if (running) state.open.set(item.id, item);
+      else state.open.delete(item.id);
+      hooks.emit(running ? ItemUpdated({ turnId, item }) : ItemCompleted({ turnId, item }));
+    }
+
+    if (running) return;
+
+    // A call rewritten before it ran (agy's hooks) may end with fewer items than it showed.
+    for (const item of state.open.values())
+      if (TurnItem.guards.ToolCall(item))
+        hooks.emit(
+          ItemCompleted({
+            turnId,
+            item: TurnItem.cases.ToolCall.make({ ...item, status: "failed" }),
+          })
+        );
+    state.open.clear();
   };
 
   /** A Turn's end leaves no tool row running: ACP says nothing more of them. */
   const closeToolCalls = (turnId: TurnId) => {
     for (const state of toolCalls.values()) {
-      if (!state.shown || state.done) continue;
+      if (state.open.size === 0 || state.done) continue;
       state.fields = { ...state.fields, status: "failed" };
       emitToolCall(turnId, state);
     }
@@ -348,7 +383,7 @@ export const newTranslator = (
       declined: previous?.declined ?? false,
       cursorTodo:
         previous?.cursorTodo === true || (applyCursorTodos !== null && isCursorTodoCall(fields)),
-      shown: previous?.shown ?? false,
+      open: previous?.open ?? new Map(),
       done: false,
     };
 
@@ -359,7 +394,7 @@ export const newTranslator = (
   const turnUpdate = (turnId: TurnId, update: P.SessionUpdate) => {
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
-        return chunk(turnId, "text", update.messageId ?? null, blockText(update.content));
+        return messageChunk(turnId, update.messageId ?? null, blockText(update.content));
       case "agent_thought_chunk":
         return chunk(turnId, "reasoning", update.messageId ?? null, blockText(update.content));
       case "tool_call":
