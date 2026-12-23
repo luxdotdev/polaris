@@ -108,6 +108,18 @@ describe("approvals", () => {
     });
   });
 
+  test("an inner tool's argument named command doesn't hide its other arguments", () => {
+    const input = { command: "ls", cwd: "/", force: true };
+
+    const request = rawCall({
+      ServerName: "polaris",
+      ToolName: "call",
+      Arguments: { calls: [{ tool: "polaris.execute", arguments: input }] },
+    });
+
+    expect(session()(request).describe().detail).toBe(JSON.stringify(input));
+  });
+
   test.each([
     ["call_mcp_tool", calling],
     ["mcp_polaris_call", older],

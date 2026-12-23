@@ -4,12 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { agyPreApproved } from "./agyMcp.ts";
 import {
   FX,
   CURSOR,
   COPILOT,
   MUSE,
-  agyPreApproved,
   cursorPreApproved as preApproved,
   mcpTool,
 } from "./harnesses.ts";

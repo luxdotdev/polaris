@@ -6,9 +6,15 @@
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
 import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
-import { agyGatewayCalls, isAgyMcpCall, mayBeAgyGateway } from "./agyMcp.ts";
+import {
+  agyGatewayCalls,
+  agyPreApproved,
+  agyPreApprovedTarget,
+  isAgyMcpCall,
+  mayBeAgyGateway,
+} from "./agyMcp.ts";
 import { browserPermission } from "./browserCall.ts";
-import { type AcpHarness, agyPreApprovedTarget } from "./harnesses.ts";
+import type { AcpHarness } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
 /** Tool kinds each permission mode lets through without asking. */
@@ -49,6 +55,13 @@ export interface ApprovalText {
   readonly detail: string | null;
 }
 
+const inputDetail = (input: P.ToolCallFields["rawInput"]) => {
+  if (input === undefined || input === null) return null;
+  const raw = JSON.stringify(input) ?? "";
+
+  return raw.length > MAX_DETAIL ? `${raw.slice(0, MAX_DETAIL)}…` : raw;
+};
+
 export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   const title = toolCall.title || toolCall.name || "Use a tool";
   const paths = (toolCall.content ?? []).flatMap((c) => (c.type === "diff" ? [c.path] : []));
@@ -60,10 +73,7 @@ export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   if (paths.length > 0 || locations.length > 0)
     return { title, detail: [...new Set([...paths, ...locations])].join("\n") };
 
-  if (toolCall.rawInput === undefined || toolCall.rawInput === null) return { title, detail: null };
-  const raw = JSON.stringify(toolCall.rawInput) ?? "";
-
-  return { title, detail: raw.length > MAX_DETAIL ? `${raw.slice(0, MAX_DETAIL)}…` : raw };
+  return { title, detail: inputDetail(toolCall.rawInput) };
 };
 
 const selected = (option: P.PermissionOption | undefined): P.PermissionResponse =>
@@ -142,7 +152,7 @@ interface GatewayRequest {
   /** The inner tools it needs approval for; null when they can't be told, so nothing is remembered. */
   readonly tools: ReadonlyArray<{ readonly name: string }> | null;
   /** What the approval shows instead of the wrapper. */
-  readonly shown: { readonly title: string; readonly rawInput: unknown } | null;
+  readonly shown: { readonly title: string; readonly input: P.ToolCallFields["rawInput"] } | null;
 }
 
 /** agy's gateway runs several Polaris tools under one request, so each is named and remembered. */
@@ -161,7 +171,7 @@ const agyGatewayRequest = (
     tools: calls.filter((call) => !agyPreApprovedTarget(call.target)),
     shown: {
       title: [...new Set(calls.map((call) => call.name))].join(", "),
-      rawInput:
+      input:
         calls.length === 1
           ? calls[0].input
           : calls.map(({ name, input }) => ({ tool: name, arguments: input })),
@@ -181,7 +191,7 @@ const gatewayRequest = (
   return {
     gateway,
     tools: identity === null ? null : [identity],
-    shown: identity === null ? null : { title: identity.name, rawInput: identity.input },
+    shown: identity === null ? null : { title: identity.name, input: identity.input },
   };
 };
 
@@ -200,7 +210,10 @@ export const permissionPolicy = (
   // agy says an MCP call is a command, which auto would let through (ENG-1378).
   const kind = harness.kind === "antigravity" && isAgyMcpCall(toolCall) ? "other" : toolCall.kind;
 
-  const preApproved = () => harness.preApproved?.(toolCall, injected, announced) === true;
+  const preApproved = () =>
+    harness.kind === "antigravity"
+      ? agyPreApproved(toolCall, injected)
+      : harness.preApproved?.(toolCall, injected, announced) === true;
 
   const remembered = () =>
     tools !== null && tools.length > 0 && tools.every((tool) => approvals.has(tool));
@@ -222,7 +235,10 @@ export const permissionPolicy = (
     once: automatic ? allowOnce(options) : null,
     describe: () => ({
       kind: approvalKind(kind),
-      ...describe(shown === null ? toolCall : { ...toolCall, ...shown }),
+      // An inner tool's whole input: a `command` in it isn't the shell command `describe` shows.
+      ...(shown === null
+        ? describe(toolCall)
+        : { title: shown.title, detail: inputDetail(shown.input) }),
     }),
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(options, gateway ? once(decision) : decision, gateway),

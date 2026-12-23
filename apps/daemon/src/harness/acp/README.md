@@ -21,7 +21,7 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
 | `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
-| `agyMcp.ts`, `agyItems.ts` | Antigravity CLI's MCP calls: the server, tool and inner Polaris calls behind `call_mcp_tool`, and the items they show as. |
+| `agyMcp.ts`, `agyItems.ts` | Antigravity CLI's MCP calls: the server, tool and inner Polaris calls behind `call_mcp_tool`, which of them are pre-approved, and the items they show as. |
 | `fxDiagnostics.ts` | fx's notices about its skills and context, which arrive as reply text. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |

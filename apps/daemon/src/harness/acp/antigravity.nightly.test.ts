@@ -17,7 +17,7 @@ import { attachConstellation } from "../constellation/attachment.ts";
 import { BrowserMcp } from "../browser/index.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
-import { agyGatewayTool } from "./agyMcp.ts";
+import { agyGatewayTool, agyPreApproved } from "./agyMcp.ts";
 import { ANTIGRAVITY } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { useCallerHome } from "./testing/callerHome.ts";
@@ -179,7 +179,7 @@ test.skipIf(agy === null)(
     // search and describe are pre-approved when agy asks for them; this call's targets aren't.
     const verdicts = asked.map((m) => {
       const { toolCall } = Schema.decodeUnknownSync(Permission)(m.params);
-      const allowed = ANTIGRAVITY.preApproved?.(toolCall, new Set(["polaris"]));
+      const allowed = agyPreApproved(toolCall, new Set(["polaris"]));
 
       return [agyGatewayTool(toolCall)?.tool, allowed];
     });

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type PermissionMode, TurnId, TurnItem } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { agyPreApproved } from "./agyMcp.ts";
 import { AcpCommands } from "./commands.ts";
 import { ANTIGRAVITY, modeFor } from "./harnesses.ts";
 import { toModels } from "./models.ts";
@@ -62,8 +63,7 @@ const INJECTED = new Set(["polaris"]);
 
 /** Whether Polaris answers a recorded request itself, as `AcpSession` decides it. */
 const answeredByPolaris = (mode: PermissionMode, request: P.RequestPermissionParams) =>
-  (autoAllowed(mode, request.toolCall.kind) ||
-    ANTIGRAVITY.preApproved?.(request.toolCall, INJECTED)) === true &&
+  (autoAllowed(mode, request.toolCall.kind) || agyPreApproved(request.toolCall, INJECTED)) &&
   allowOnce(request.options) !== null;
 
 describe("Antigravity CLI, from a recorded agy acp session", () => {

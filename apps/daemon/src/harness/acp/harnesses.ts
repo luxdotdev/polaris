@@ -8,13 +8,7 @@
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import {
-  BROWSER_GATEWAY,
-  GATEWAY_NAME,
-  GATEWAY_TOOLS,
-  type Target,
-} from "../../cli/mcpGateway/file.ts";
-import { agyGatewayCalls, agyGatewayTool, isAgyMcpCall } from "./agyMcp.ts";
+import { BROWSER_GATEWAY, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
 export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx" | "muse";
@@ -83,31 +77,6 @@ export interface AcpHarness {
   readonly refusedModes?: Partial<Record<PermissionMode, string>>;
 }
 
-/** What Polaris allows itself, as for Codex: `visualize`, and computer use, which gates its apps. */
-export const agyPreApprovedTarget = ({ server, tool }: Target) =>
-  server === "polaris_desktop" || (/^polaris(?:_\d+)?$/.test(server) && tool === "visualize");
-
-/**
- * Through agy's gateway, `search` and `describe` only read; `call` is allowed when every call in
- * it targets a pre-approved tool. agy's `call_mcp_tool` says kind `execute`, its older names `other`.
- */
-export const agyPreApproved = (
-  toolCall: P.ToolCallFields,
-  injected: ReadonlySet<string>
-): boolean => {
-  const mcpKind =
-    toolCall.kind == null ||
-    toolCall.kind === "other" ||
-    (toolCall.kind === "execute" && isAgyMcpCall(toolCall));
-
-  if (!mcpKind || !injected.has(GATEWAY_NAME)) return false;
-  const tool = agyGatewayTool(toolCall)?.tool;
-
-  if (tool === GATEWAY_TOOLS.search || tool === GATEWAY_TOOLS.describe) return true;
-
-  return agyGatewayCalls(toolCall)?.every((call) => agyPreApprovedTarget(call.target)) === true;
-};
-
 export const ANTIGRAVITY: AcpHarness = {
   kind: "antigravity",
   binary: "agy",
@@ -120,7 +89,7 @@ export const ANTIGRAVITY: AcpHarness = {
   resumeArgs: (cursor) => ["--conversation", cursor],
   // polaris_browser is the session's browser.
   hiddenCommands: ["browser"],
-  preApproved: agyPreApproved,
+  // Its MCP calls are read, and pre-approved, in `agyMcp.ts`, which loads with the driver.
   toolGateway: true,
 };
 
