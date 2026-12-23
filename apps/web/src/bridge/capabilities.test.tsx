@@ -29,6 +29,9 @@ import { TitleBar } from "../../../desktop/src/renderer/shell/TitleBar.tsx";
 import { AboutPage } from "../../../desktop/src/renderer/features/settings/ui/AboutPage.tsx";
 import { PullList } from "../../../desktop/src/renderer/features/pulls/ui/PullList.tsx";
 import { TooltipProvider } from "@polaris/ui";
+import { HostId, HostInfo } from "@polaris/protocol";
+import { hostModel } from "../../../desktop/src/renderer/routes/fixtures.testing.ts";
+import { REQUEST_CLASSIFICATION, SUBSCRIPTION_CLASSIFICATION } from "./classification.ts";
 
 const makeBridge = (capabilities?: PolarisApi["capabilities"]): PolarisApi => {
   const fake = installFakeBridge();
@@ -44,6 +47,8 @@ const makeBridge = (capabilities?: PolarisApi["capabilities"]): PolarisApi => {
 const renderWithShell = (api: PolarisApi, ui: React.ReactElement) => {
   standInBridge(api);
   const connection = connect(api);
+
+  connection.store.setState({ hostModels: { h1: hostModel([{ id: "ws1" }]) } });
   const navigation = createNavigation({ app: connection.store, storage: null });
   const commands = createCommandRegistry();
 
@@ -60,23 +65,21 @@ afterEach(() => {
 });
 
 describe("Web App client capability flag hiding", () => {
-  test("Desktop default enables every capability; WEB_CLIENT_CAPABILITIES hides main-only and v1-excluded ones", () => {
+  test("the Desktop App has every capability; the Web App none whose requests or feeds it refuses", () => {
     standInBridge(makeBridge());
     expect(Object.values(clientCapabilities()).every(Boolean)).toBe(true);
 
     standInBridge(makeBridge(WEB_CLIENT_CAPABILITIES));
-    expect(hasClientCapability("browser")).toBe(false);
-    expect(hasClientCapability("simulator")).toBe(false);
-    expect(hasClientCapability("editor")).toBe(false);
-    expect(hasClientCapability("terminal")).toBe(false);
-    expect(hasClientCapability("machines")).toBe(false);
-    expect(hasClientCapability("updates")).toBe(false);
-    expect(hasClientCapability("github")).toBe(false);
-    expect(hasClientCapability("accounts")).toBe(false);
-    expect(hasClientCapability("fileDialogs")).toBe(false);
-    expect(hasClientCapability("nativeMenus")).toBe(false);
-    expect(hasClientCapability("computerUse")).toBe(false);
-    expect(hasClientCapability("prediction")).toBe(false);
+
+    const refused = [
+      ...Object.values(REQUEST_CLASSIFICATION),
+      ...Object.values(SUBSCRIPTION_CLASSIFICATION),
+    ].flatMap(({ web, hiddenBy }) => (web === "hidden" && hiddenBy ? [hiddenBy] : []));
+
+    // Prediction and the Simulator have no other Web App test.
+    expect(refused).toContain("prediction");
+    expect(refused).toContain("simulator");
+    expect([...new Set(refused)].filter(hasClientCapability)).toEqual([]);
   });
 
   test("Settings nav and Mission Control hide main-only and v1-excluded sections and Edit view", () => {
@@ -121,9 +124,9 @@ describe("Web App client capability flag hiding", () => {
     expect(places.some((p) => p.id === "view.review")).toBe(true);
   });
 
-  test("TitleBar hides Edit tab, AboutPage hides Updates/CLI install, PullList hides GitHub chrome, TerminalDock hides strip", () => {
+  test("TitleBar hides Edit tab, AboutPage hides Updates/CLI install, PullList hides GitHub chrome", () => {
     const api = makeBridge(WEB_CLIENT_CAPABILITIES);
-    const { queryByText, rerender } = renderWithShell(api, <TitleBar />);
+    const { queryByText } = renderWithShell(api, <TitleBar />);
 
     expect(queryByText("Edit")).toBeNull();
     expect(queryByText("Orchestrate")).not.toBeNull();
@@ -141,19 +144,21 @@ describe("Web App client capability flag hiding", () => {
 
     expect(pulls.queryByText("Add GitHub account")).toBeNull();
     expect(pulls.queryByText("No sessions ready for review")).not.toBeNull();
+  });
 
-    cleanup();
-
+  test.each([
+    ["Desktop App", undefined, true],
+    ["Web App", WEB_CLIENT_CAPABILITIES, false],
+  ] as const)("on the %s, a Workspace's terminal strip is shown: %p", (_, capabilities, shown) => {
     const dock = renderWithShell(
-      api,
+      makeBridge(capabilities),
       <TerminalDock hostKey="h1" workspaceId="ws1">
         <div>panel content</div>
       </TerminalDock>
     );
 
-    expect(dock.queryByTestId("terminal-toggle")).toBeNull();
+    expect(dock.queryByTestId("terminal-toggle") !== null).toBe(shown);
     expect(dock.queryByText("panel content")).not.toBeNull();
-    expect(rerender).toBeDefined();
   });
 
   test("fileDialogs=false hides Finder folder picker row and Reveal in Finder menu entry", () => {
@@ -190,6 +195,25 @@ describe("Web App client capability flag hiding", () => {
 
     expect(groups.flatMap((g) => g.rows).some((r) => r.target.kind === "finder")).toBe(false);
     expect(revealInFinderEntry("local", "/Users/dev/repo")).toBeNull();
-    expect(saveableHost({ ...fakeLocalHost, kind: "relay" }, "file")).toBeNull();
+
+    const relayHost: HostView = {
+      ...fakeLocalHost,
+      kind: "relay",
+      status: {
+        ...fakeLocalHost.status,
+        host: new HostInfo({
+          hostId: HostId.make("host-1"),
+          hostname: "studio",
+          platform: "darwin-arm64",
+          daemonVersion: "0.14.0",
+          homeDir: "/Users/dev",
+          startedAt: "2026-12-16T10:00:00.000Z",
+        }),
+      },
+    };
+
+    expect(saveableHost(relayHost, "file")).toBeNull();
+    standInBridge(makeBridge());
+    expect(saveableHost(relayHost, "file")).toBe(HostId.make("host-1"));
   });
 });

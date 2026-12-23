@@ -66,7 +66,11 @@ interface Browser {
   readonly request: RequestAuth;
   readonly requestTabLock: RequestTabLock;
   readonly exclusive: <A>(run: () => Promise<A>) => Promise<A>;
-  readonly listen: (change: (generation?: string) => void, refresh: () => void) => () => void;
+  /** A callback's promise settles once its check has been applied. */
+  readonly listen: (
+    change: (generation?: string) => void | Promise<void>,
+    refresh: () => void | Promise<void>
+  ) => () => void;
   readonly broadcast: (generation?: string) => void;
 }
 
@@ -104,7 +108,7 @@ const browser = (): Browser => {
       window.addEventListener("storage", changed);
 
       function changed(event: StorageEvent) {
-        if (event.key === logoutKey) refresh();
+        if (event.key === logoutKey) void refresh();
       }
 
       return () => {
@@ -184,14 +188,16 @@ interface SignedIn extends Browser, SignIn {
   readonly generation: string;
 }
 
-const watch = (env: SignedIn, expire: (loss: ConfirmedLoss) => void, refresh?: () => void) => {
-  const check = () => {
-    void checkSignIn(env).then((result) => observeSession(result, expire));
-  };
+const watch = (
+  env: SignedIn,
+  expire: (loss: ConfirmedLoss) => void,
+  refresh?: () => Promise<void>
+) => {
+  const check = async () => observeSession(await checkSignIn(env), expire);
 
   return env.listen((generation) => {
-    if (!generation) expire(confirmedLogout("broadcast"));
-    else check();
+    if (generation) return check();
+    expire(confirmedLogout("broadcast"));
   }, refresh ?? check);
 };
 
@@ -330,9 +336,7 @@ const open = async (signed: SignedIn, onExpired: OnExpired) => {
       observeSession(latest, expire, (value) => hosts.setHosts(value.hosts.map(descriptor)));
     });
 
-  const stop = watch(env, expire, () => {
-    void refreshHosts().catch(() => {});
-  });
+  const stop = watch(env, expire, () => refreshHosts().catch(() => {}));
 
   const credentials: WebRelayCredentials = {
     deviceKeys: async () => keys,
