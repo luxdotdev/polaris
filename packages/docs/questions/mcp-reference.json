@@ -99,6 +99,17 @@
       "docs for the version i have installed"
     ]
   },
+  "discovery": {
+    "hash": "5611b92fafee9dab",
+    "questions": [
+      "how can a client find the polaris docs mcp automatically",
+      "where is the mcp server card",
+      "is there an ai-catalog.json",
+      "url that describes the docs server for agents",
+      "auto discover mcp servers on polaris.lux.dev",
+      "well-known file listing the mcp endpoint"
+    ]
+  },
   "add-to-claude-code": {
     "hash": "aee404045c01ee33",
     "questions": [
