@@ -143,17 +143,18 @@ GitHub itself marks a run with a job no runner acquired as failed, so read these
 
 These report and block no merge:
 
-- **Nightly**, once a night on main: every package in both tiers on Ubuntu and macOS, and on Windows what CI runs there. A red job files a `ci-red` issue.
+- **Nightly**, once a night on main: every package in all three tiers on Ubuntu and macOS; on Windows the Daemon in all three tiers and the Client tests CI runs there. A red job files a `ci-red` issue.
 - **Apalache**, the spec's bounded check: a step that continues on error in CI, its own job in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
 - **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
 
 ### Test tiers
 
-- **Fast tier**: every test file not named `*.slow.test.ts` (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
+- **Fast tier**: every test file outside the slow and nightly tiers (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
 - **Slow tier**: files named `*.slow.test.ts` (or `.tsx`, including `*.prop.slow.test.ts`) and Tear model tests (`*.tear.ts`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
+- **Nightly tier**: files named `*.nightly.test.ts` (or `.tsx`) that cover behaviour that cannot be tested deterministically. The watchdog runs them only with `--tier=nightly`; its default `all` is fast and slow only.
 
-The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
+The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
 
 #### Seeds
 

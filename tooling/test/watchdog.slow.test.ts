@@ -235,37 +235,60 @@ test("detaches a child", () => {
     "x.slow.test.ts",
     "sub/y.slow.test.tsx",
     "sub/z.test.ts",
+    "drift.nightly.test.ts",
+    "sub/drift.nightly.test.tsx",
+    "sub/alt.spec.ts",
+    "alt_test.ts",
   ];
 
   const SLOW = ["x.slow.test.ts", "sub/y.slow.test.tsx"];
+
+  const NIGHTLY = ["drift.nightly.test.ts", "sub/drift.nightly.test.tsx"];
+
+  const REGULAR = TIERED.filter((file) => !NIGHTLY.includes(file));
 
   const ran = (output: string) =>
     TIERED.filter((file) => output.includes(`(pass) ran ${file}`)).toSorted();
 
   test.each([
-    ["fast", ["--tier=fast"], TIERED.filter((file) => !SLOW.includes(file))],
-    ["slow", ["--tier=slow"], SLOW],
-    ["all", ["--tier=all"], TIERED],
-    ["all, by default,", [], TIERED],
-    ["slow, within a path filter,", ["--tier=slow", "sub"], ["sub/y.slow.test.tsx"]],
+    ["fast", ["--tier=fast"], REGULAR.filter((file) => !SLOW.includes(file)), 2],
+    ["slow", ["--tier=slow"], SLOW, 2],
+    ["all", ["--tier=all"], REGULAR, 2],
+    ["all, by default,", [], REGULAR, 2],
+    ["nightly", ["--tier=nightly"], NIGHTLY, 0],
+    [
+      "nightly, within a path filter,",
+      ["--tier=nightly", "sub"],
+      ["sub/drift.nightly.test.tsx"],
+      0,
+    ],
+    ["all, targeting a nightly file,", ["./drift.nightly.test.ts"], [], 1],
+    ["slow, within a path filter,", ["--tier=slow", "sub"], ["sub/y.slow.test.tsx"], 1],
   ])(
     "the %s tier runs only its files",
-    async (_, args, expected) => {
+    async (_, args, expected, skipped) => {
       const dir = suite(Object.fromEntries(TIERED.map((file) => [file, named(file)])));
 
       const { code, output } = await watch(dir, 30, false, args);
 
       expect(code).toBe(0);
       expect(ran(output)).toEqual(expected.toSorted());
+
+      if (skipped === 0) expect(output).not.toContain("nightly test file(s)");
+      else expect(output).toContain(`Skipped ${skipped} nightly test file(s)`);
     },
     20_000
   );
 
-  test("a tier with no files in a package passes", async () => {
-    const { code } = await watch(suite({ "a.test.ts": PASSES }), 30, false, ["--tier=slow"]);
+  test.each(["slow", "nightly"])(
+    "the %s tier passes in a package without matching files",
+    async (tier) => {
+      const { code } = await watch(suite({ "a.test.ts": PASSES }), 30, false, [`--tier=${tier}`]);
 
-    expect(code).toBe(0);
-  }, 20_000);
+      expect(code).toBe(0);
+    },
+    20_000
+  );
 
   test("an unknown tier fails the run", async () => {
     const { code, output } = await watch(suite({ "a.test.ts": PASSES }), 30, false, [
@@ -273,7 +296,7 @@ test("detaches a child", () => {
     ]);
 
     expect(code).not.toBe(0);
-    expect(output).toContain("--tier must be fast, slow or all");
+    expect(output).toContain("--tier must be fast, slow, nightly or all");
   }, 20_000);
 
   test("a fast file over its 2 s budget is listed, also in the GitHub job summary, and the run still passes", async () => {
@@ -354,7 +377,7 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
 });
 `;
 
-  test("*.tear.ts runs in slow and all tiers, skips fast tier, and passes on knownBug", async () => {
+  test("*.tear.ts runs in slow and all tiers, skips fast and nightly tiers, and passes on knownBug", async () => {
     const dir = tearSuite({
       "fast.test.ts": PASSES,
       "ok.tear.ts": tearModel("ok-model", 'expect(w.snapshots.h, "count").toEqual(w.state.n);'),
@@ -365,11 +388,14 @@ export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
     });
 
     const env = { POLARIS_TEAR_RUNS: "10" };
-    const fast = await watch(dir, 30, false, ["--tier=fast"], "1", env);
 
-    expect(fast.code).toBe(0);
-    expect(fast.output).not.toContain("ok-model");
-    expect(fast.output).not.toContain("masked-model");
+    for (const args of [["--tier=fast"], ["--tier=nightly"], ["--bun-only"]]) {
+      const skipped = await watch(dir, 30, false, args, "1", env);
+
+      expect(skipped.code).toBe(0);
+      expect(skipped.output).not.toContain("ok-model");
+      expect(skipped.output).not.toContain("masked-model");
+    }
 
     const slow = await watch(dir, 30, false, ["--tier=slow"], "1", env);
 

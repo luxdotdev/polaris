@@ -13,16 +13,17 @@
  *
  * Every file is isolated (`parallel.ts`); `POLARIS_TEST_PARALLEL=1` keeps isolation in serial runs.
  *
- * `--tier=fast|slow|all` (default all) picks the test files by tier (`tier.ts`). Runs that include
+ * `--tier=fast|slow|nightly|all` (default all) picks the test files by tier (`tier.ts`). Runs that include
  * the fast tier end by listing the fast files over their 2 s budget (`budget.ts`). Runs that
- * include the slow tier also run matching `*.tear.ts` model tests (`tear.ts`, ADR 0143).
+ * include the slow tier also run matching `*.tear.ts` model tests (`tear.ts`, ADR 0143), unless
+ * `--bun-only` is passed. Nightly files run only in the nightly tier.
  *
  * Tests in `quarantine.json` are skipped, and named; `--quarantined` runs only them (`quarantine.ts`).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { reportBudget, timingsFor } from "./budget.ts";
 import { pinTestEnvironment } from "./environment.ts";
@@ -32,13 +33,14 @@ import { killProcessTree } from "./process.ts";
 import { currentOs, quarantinePlan, readQuarantine } from "./quarantine.ts";
 import {
   discoverTearFiles,
+  filterMatcher,
   onlyTearTargets,
   parseBunArgsForTear,
   runTear,
   selectTearFiles,
   unmatchedTearTargets,
 } from "./tear.ts";
-import { parseTier, tierFlags } from "./tier.ts";
+import { countNightlyFiles, includesFast, includesSlow, parseTier, tierFlags } from "./tier.ts";
 
 /** What the run has shown so far, read from bun's per-file reporter and the progress markers. */
 interface Progress {
@@ -149,14 +151,13 @@ const DEFAULT_TIMEOUT = "--timeout=15000";
 const NO_TESTS_OK = "--pass-with-no-tests";
 
 /** The `bun test` args for a tier: a package may have no files in one tier. */
-const tieredArgs = (given: ReadonlyArray<string>, hasTearFiles: boolean) => {
-  const { tier, rest } = parseTier(given);
-  const timings = tier === "slow" ? null : timingsFor(rest);
-  const needLenient = (tier !== "all" || hasTearFiles) && !rest.includes(NO_TESTS_OK);
+const tieredArgs = (given: ReturnType<typeof parseTier>, allowEmpty: boolean) => {
+  const { tier, rest } = given;
+  const timings = includesFast(tier) ? timingsFor(rest) : null;
+  const needLenient = (tier !== "all" || allowEmpty) && !rest.includes(NO_TESTS_OK);
   const lenient = needLenient ? [NO_TESTS_OK] : [];
 
   return {
-    tier,
     rest,
     args: [...tierFlags(tier), ...lenient, ...(timings?.flags ?? []), ...rest],
     timings,
@@ -289,18 +290,39 @@ const runBunTest = async (
   }
 };
 
-const noModelTestsMessage = (targets: ReadonlyArray<string>, tier: string) => {
-  const why =
-    tier === "fast"
-      ? "*.tear.ts model tests run only in the slow tier; drop --tier=fast or pass --tier=slow."
-      : "No *.tear.ts model test in this package matches it, and -t does not select model tests.";
+const noModelTestsMessage = (targets: ReadonlyArray<string>, modelsEnabled: boolean) => {
+  const why = modelsEnabled
+    ? "No *.tear.ts model test in this package matches it, and -t does not select model tests."
+    : "*.tear.ts model tests run in the slow and default tiers, without --bun-only.";
 
   return `Selected model tests would run 0 trials: ${targets.join(", ")}\n${why}`;
 };
 
+const BUN_ONLY = "--bun-only";
+
+const skippedNightly = (args: ReadonlyArray<string>) => {
+  const cwd = process.cwd();
+
+  const matchers = parseBunArgsForTear(args).filters.map((filter) =>
+    filterMatcher(/^\.[/\\]/.test(filter) ? resolve(cwd, filter) : filter, cwd)
+  );
+
+  const count = countNightlyFiles(
+    cwd,
+    (file) => matchers.length === 0 || matchers.some((m) => m(file))
+  );
+
+  if (count > 0) console.error(`Skipped ${count} nightly test file(s) (run with --tier=nightly).`);
+
+  return count;
+};
+
 const run = async (requested: ReadonlyArray<string>): Promise<number> => {
-  // Quarantine first: in --quarantined mode it drops --tier, whose filter would drop slow files.
-  const quarantine = quarantinePlan(requested, process.cwd(), readQuarantine(), currentOs());
+  const bunOnly = requested.includes(BUN_ONLY);
+  const given = requested.filter((arg) => arg !== BUN_ONLY);
+
+  // Quarantine spans fast and slow unless the caller explicitly selects nightly.
+  const quarantine = quarantinePlan(given, process.cwd(), readQuarantine(), currentOs());
 
   for (const line of quarantine.notice) console.error(line);
 
@@ -311,22 +333,23 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
   }
 
   const parsedTier = parseTier(quarantine.args);
+  const modelsEnabled = !bunOnly && quarantine.mode !== "only" && includesSlow(parsedTier.tier);
 
-  const tearFiles =
-    quarantine.mode !== "only" && parsedTier.tier !== "fast"
-      ? selectTearFiles(discoverTearFiles(process.cwd()), parsedTier.rest)
-      : [];
+  const tearFiles = modelsEnabled
+    ? selectTearFiles(discoverTearFiles(process.cwd()), parsedTier.rest)
+    : [];
 
   const unmatched =
     quarantine.mode === "only" ? [] : unmatchedTearTargets(tearFiles, parsedTier.rest);
 
   if (unmatched.length > 0) {
-    console.error(noModelTestsMessage(unmatched, parsedTier.tier));
+    console.error(noModelTestsMessage(unmatched, modelsEnabled));
 
     return 1;
   }
 
-  const tiered = tieredArgs(quarantine.args, tearFiles.length > 0);
+  const omitted = parsedTier.tier === "nightly" ? 0 : skippedNightly(parsedTier.rest);
+  const tiered = tieredArgs(parsedTier, tearFiles.length > 0 || omitted > 0);
   const scheduling = parallelFlags(tiered.args, process.env);
   const args = [...scheduling, ...tiered.args];
   const stallSeconds = Number(process.env.POLARIS_TEST_STALL_S ?? 300);

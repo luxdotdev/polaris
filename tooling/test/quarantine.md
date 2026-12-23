@@ -27,5 +27,5 @@ Remove the entry in the change that fixes the test.
 
 ## Running them
 
-- `bun run test -- --quarantined`, or `bun ../../tooling/test/watchdog.ts --quarantined` in a package, runs only the quarantined tests for this OS. A package with none passes at once.
+- `bun run test -- --quarantined`, or `bun ../../tooling/test/watchdog.ts --quarantined` in a package, runs only the quarantined tests for this OS. Add `--tier=nightly` to select quarantined nightly files instead. A package with none passes at once.
 - Matching wraps `test`, `it` and `describe` (with `.each`, `.if` and `.skipIf`) in a preload, `quarantinePreload.ts`. Only files with an entry for this OS are affected. Tests declared some other way, such as `test.serial`, can't be quarantined.

@@ -40,7 +40,10 @@ const stepsFor = (base: string, head: string): ReadonlyArray<Step> => {
           command: [process.execPath, "check", "-p", "scripts"],
         },
         // A bare "scripts" is a name filter that would also match every package's scripts/.
-        { label: "test scripts", command: [process.execPath, "test", "./scripts/"] },
+        {
+          label: "test scripts",
+          command: [process.execPath, "tooling/test/watchdog.ts", "./scripts/"],
+        },
       ]
     : [];
 

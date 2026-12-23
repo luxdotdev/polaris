@@ -1,8 +1,8 @@
 name: Nightly
 
 # What CI leaves out, once a night on main (and by hand: gh workflow run nightly.yml --ref <branch>).
-#   test         every package, both tiers, on ubuntu and macOS; Windows runs what CI runs there
-#                (the Daemon and the remote-only Client's tests). Quarantined tests are skipped.
+#   test         every package, all three tiers, on Ubuntu and macOS; Windows runs all tiers for
+#                the Daemon and the remote-only Client's CI tests. Quarantined tests are skipped.
 #   quarantined  only the tests in tooling/test/quarantine.json, on each OS; report only.
 #   pbt          property and model-based tests (Daemon fast-check suites and repo-wide Tear *.tear.ts)
 #                at 500 runs, on random seeds it prints.
@@ -49,6 +49,8 @@ jobs:
             run: bunx turbo run test --force --filter=@polaris/daemon -- --shard=3/3 --parallel=2
           - name: other packages
             run: bunx turbo run test --force --filter=!@polaris/daemon
+          - name: Nightly tier
+            run: bunx turbo run test --force --continue=always --filter=!@polaris/spec -- --tier=nightly
         include:
           - os: windows-latest
             part:
@@ -62,14 +64,18 @@ jobs:
             part:
               name: Daemon 3/3
               run: bunx turbo run test --force --filter=@polaris/daemon -- --shard=3/3 --parallel=3 --timeout=15000
+          - os: windows-latest
+            part:
+              name: Nightly tier
+              run: bunx turbo run test --force --filter=@polaris/daemon -- --tier=nightly
           # Windows ships a remote-only Client: CI's platform-checks list (tooling/ci/windows-client-tests.txt).
           - os: windows-latest
             part:
               name: Client
-              run: bun tooling/test/watchdog.ts @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
+              run: bun tooling/test/watchdog.ts --bun-only @(Get-Content tooling/ci/windows-client-tests.txt | Where-Object { $_ -and -not $_.StartsWith('#') })
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    steps: &test-steps
+    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -98,7 +104,16 @@ jobs:
           "POLARIS_EXPECT_ELEVATED=1" >> $env:GITHUB_ENV
       # Windows keeps pwsh: under Git Bash its elevation and terminal tests fail.
       - name: Test
+        id: test
         run: ${{ matrix.part.run }}
+      # The spec's package script selects specific replay directories, not the whole package.
+      - name: Spec nightly tier
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.os != 'Windows' && matrix.part.name == 'Nightly tier' }}
+        working-directory: packages/spec
+        run: bun ../../tooling/test/watchdog.ts --timeout=120000 --tier=nightly
+      - name: Scripts nightly tier
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' && runner.os != 'Windows' && matrix.part.name == 'Nightly tier' }}
+        run: bun tooling/test/watchdog.ts ./scripts --tier=nightly
 
   quarantined:
     name: Quarantined (${{ matrix.os }})
@@ -122,13 +137,24 @@ jobs:
         id: quarantined
         continue-on-error: true
         run: bunx turbo run test --force -- --quarantined
+      - name: Quarantined nightly tests
+        id: quarantined-nightly
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        run: bunx turbo run test --force --continue=always -- --quarantined --tier=nightly
+      - name: Quarantined nightly tests (Windows Daemon)
+        id: quarantined-nightly-windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: bunx turbo run test --force --filter=@polaris/daemon -- --quarantined --tier=nightly
       - name: Report
         shell: bash
         env:
           OUTCOME: ${{ steps.quarantined.outcome }}
+          NIGHTLY_OUTCOME: ${{ runner.os == 'Windows' && steps.quarantined-nightly-windows.outcome || steps.quarantined-nightly.outcome }}
         run: |
           entries=$(jq '.entries | length' tooling/test/quarantine.json)
-          echo "Quarantined tests on ${{ runner.os }}: $OUTCOME ($entries entries in quarantine.json)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Quarantined tests on ${{ runner.os }}: $OUTCOME; nightly tier: $NIGHTLY_OUTCOME ($entries entries in quarantine.json)" | tee -a "$GITHUB_STEP_SUMMARY"
           bun tooling/test/quarantine.ts --expired | tee -a "$GITHUB_STEP_SUMMARY"
 
   pbt:
@@ -155,7 +181,7 @@ jobs:
           POLARIS_TEST_STALL_S: "1200"
         run: |
           seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 ))
-          echo "POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 (replay: cd apps/daemon && POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 bun test src/verification)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 (replay: cd apps/daemon && POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.)" | tee -a "$GITHUB_STEP_SUMMARY"
           POLARIS_PBT_SEED=$seed bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.
       # Tear model tests across every workspace at 500 runs on a random seed (ADR 0143).
       - name: Tear model tests (500 runs, random seed)
