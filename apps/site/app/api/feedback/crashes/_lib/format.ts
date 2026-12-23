@@ -345,6 +345,9 @@ export function formatNewIssueDescription(
   ].join("\n\n");
 }
 
+const TRUNCATED_NOTE =
+  "Too many combinations to list, so the table shows only those with the most Hosts.";
+
 function formatDayBullets(bucket: DailyCrashBucket): string {
   const processes = uniqueSorted(bucket.breakdowns.map((row) => row.processKind));
   const tags = uniqueSorted(bucket.breakdowns.map((row) => row.tag));
@@ -375,6 +378,7 @@ export function formatDailyComment(
     ...(regressionBanner ? [regressionBanner] : []),
     formatDayBullets(bucket),
     formatBreakdownTable(bucket.breakdowns),
+    ...(bucket.truncated ? [TRUNCATED_NOTE] : []),
   ];
 
   return sections.join("\n\n");

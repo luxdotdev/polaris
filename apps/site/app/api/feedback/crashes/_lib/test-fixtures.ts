@@ -44,6 +44,7 @@ export function dayBucketOf(
     affectedHosts: 5,
     firstSeen: `${day}T01:00:00Z`,
     lastSeen: `${day}T21:00:00Z`,
+    truncated: false,
     breakdowns: [
       {
         appVersion: "0.14.0",
@@ -125,6 +126,11 @@ export function fakeTracker(
 
   const tracker: CrashIssueTracker = {
     eng: async () => meta,
+    signatures: async () =>
+      [...existing].map(([signature, { state }]) => ({
+        signature,
+        canceled: state.type === "canceled",
+      })),
     findCanonical: async (signature) => existing.get(signature) ?? null,
     create: async (input) => {
       created.push(input);

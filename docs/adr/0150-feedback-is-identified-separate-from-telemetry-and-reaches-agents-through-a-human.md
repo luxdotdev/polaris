@@ -95,3 +95,10 @@ Feedback for everyone for an hour. Now a request pays from its source's budget f
 network's once its challenge checks out, and from the deployment ceiling only after its
 proof-of-work and any Account statement verify. The ceilings stay hard, because they bound model
 and storage spend, but refill every 12 minutes, and issuing a challenge has none.
+
+## Amendment, 2026-12-23: a crash issue is reconciled whatever its signature's rank (ENG-1717)
+
+The crash cron ranked signatures before knowing which had issues, so invented ones could crowd out
+an open issue. It now lists its own issues in Linear first and always reconciles those that aren't
+canceled; the ranked list only finds signatures that could open a new issue. A signature with too
+many rows to read keeps its totals and its top rows instead of being skipped.

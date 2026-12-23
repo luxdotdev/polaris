@@ -19,10 +19,16 @@ import { Schema } from "effect";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Most signatures reconciled per run, ordered by established Hosts; the rest wait (V-462). */
+/** Most signatures without an issue considered per run, by established Hosts (V-462, V-489). */
 export const SUMMARY_LIMIT = 200;
 
 const BREAKDOWN_LIMIT = 5_000;
+
+/** Signatures named in one query's filter. */
+const SIGNATURE_BATCH = 200;
+
+/** Rows kept, most Hosts first, for a signature that alone reaches the row cap (V-488). */
+export const TRUNCATED_LIMIT = 100;
 
 /** An installation counts as a Host for filing once registered this many days (V-459). */
 export const ESTABLISHED_MIN_AGE_DAYS = 7;
@@ -95,6 +101,8 @@ export interface DailyCrashBucket {
   readonly firstSeen: string;
   readonly lastSeen: string;
   readonly breakdowns: ReadonlyArray<CrashBreakdown>;
+  /** True when only the rows with the most Hosts were kept; the day's totals are still complete. */
+  readonly truncated: boolean;
 }
 
 export interface RollingCrashSummary {
@@ -110,11 +118,24 @@ export interface RollingCrashSummary {
   readonly days: ReadonlyArray<DailyCrashBucket>;
 }
 
+/** A Crash Signature that already has a cron-owned issue. */
+export interface TrackedSignature {
+  readonly signature: CrashSignature;
+  /** Canceled by a person, so the cron leaves it alone. */
+  readonly canceled: boolean;
+}
+
+export interface CrashSummaryRequest {
+  readonly endDay: string;
+  readonly windowDays: number;
+  /** Fewest established Hosts a signature without an issue needs to be returned. */
+  readonly minHostsToOpen: number;
+  /** Every one that isn't canceled is returned if it crashed in the window, whatever its rank. */
+  readonly tracked: ReadonlyArray<TrackedSignature>;
+}
+
 export interface RollingCrashSource {
-  readonly summaries: (
-    endDay: string,
-    windowDays?: number
-  ) => Promise<ReadonlyArray<RollingCrashSummary>>;
+  readonly summaries: (request: CrashSummaryRequest) => Promise<ReadonlyArray<RollingCrashSummary>>;
 }
 
 /** Last complete UTC calendar day (`YYYY-MM-DD`) before `now`. */
@@ -176,21 +197,44 @@ const crashRows = (dataset: string, window: CrashQueryWindow, extra: string) => 
   `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")})${extra}`,
 ];
 
-/** Window-level crash counts per Crash Signature, all Hosts and established Hosts; IDs stay in Axiom. */
-export function rollingCrashCountsApl(
+const countsBySignature = [
+  `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
+  `| summarize ts = min(_time) by signature, crashReportId, host`,
+  `| extend established = host in (Established)`,
+  `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established), firstSeen = min(ts), lastSeen = max(ts) by signature`,
+];
+
+/** Window-level counts for the signatures with the most established Hosts; IDs stay in Axiom. */
+export function rankedCrashCountsApl(
   dataset: string,
   reportsDataset: string,
-  window: CrashQueryWindow
+  window: CrashQueryWindow,
+  minEstablishedHosts: number,
+  limit: number
 ): string {
   return [
     establishedHostsApl(reportsDataset, window.endDay),
     ...crashRows(dataset, window, ""),
-    `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
-    `| summarize ts = min(_time) by signature, crashReportId, host`,
-    `| extend established = host in (Established)`,
-    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established), firstSeen = min(ts), lastSeen = max(ts) by signature`,
+    ...countsBySignature,
+    `| where establishedHosts >= ${minEstablishedHosts}`,
     `| order by establishedHosts desc, affectedHosts desc, crashes desc`,
-    `| limit ${SUMMARY_LIMIT}`,
+    `| limit ${limit}`,
+  ].join("\n");
+}
+
+/** Window-level counts for the given signatures, with no floor and no ranking. */
+export function trackedCrashCountsApl(
+  dataset: string,
+  reportsDataset: string,
+  window: CrashQueryWindow,
+  signatures: ReadonlyArray<CrashSignature>
+): string {
+  return [
+    establishedHostsApl(reportsDataset, window.endDay),
+    ...crashRows(dataset, window, ""),
+    signatureFilter(signatures),
+    ...countsBySignature,
+    `| limit ${BREAKDOWN_LIMIT}`,
   ].join("\n");
 }
 
@@ -199,7 +243,8 @@ export function rollingCrashVersionsApl(
   dataset: string,
   reportsDataset: string,
   window: CrashQueryWindow,
-  signatures: ReadonlyArray<CrashSignature>
+  signatures: ReadonlyArray<CrashSignature>,
+  limit = BREAKDOWN_LIMIT
 ): string {
   return [
     establishedHostsApl(reportsDataset, window.endDay),
@@ -214,7 +259,7 @@ export function rollingCrashVersionsApl(
     `| extend established = host in (Established)`,
     `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established) by signature, appVersion, channel`,
     `| order by signature asc, establishedHosts desc, affectedHosts desc, crashes desc`,
-    `| limit ${BREAKDOWN_LIMIT}`,
+    `| limit ${limit}`,
   ].join("\n");
 }
 
@@ -239,7 +284,8 @@ export function rollingCrashDailyCountsApl(
 export function rollingCrashDailyBreakdownsApl(
   dataset: string,
   window: CrashQueryWindow,
-  signatures: ReadonlyArray<CrashSignature>
+  signatures: ReadonlyArray<CrashSignature>,
+  limit = BREAKDOWN_LIMIT
 ): string {
   return [
     ...crashRows(
@@ -252,18 +298,18 @@ export function rollingCrashDailyBreakdownsApl(
     `| summarize by signature, day, crashReportId, host, appVersion, channel, processKind, tag`,
     `| summarize crashes = count(), affectedHosts = dcount(host) by signature, day, appVersion, channel, processKind, tag`,
     `| order by signature asc, day asc, affectedHosts desc, crashes desc`,
-    `| limit ${BREAKDOWN_LIMIT}`,
+    `| limit ${limit}`,
   ].join("\n");
 }
 
 /**
  * Runs `query` over `signatures`, halving any batch that reaches Axiom's row cap (V-462).
- * A single signature that still reaches it is dropped and reported, never failing the run.
+ * A single signature that still reaches it goes to `truncated`, never failing the run (V-488).
  */
 export async function queryInBatches<A>(
   signatures: ReadonlyArray<CrashSignature>,
   query: (batch: ReadonlyArray<CrashSignature>) => Promise<ReadonlyArray<A>>,
-  dropped: Set<CrashSignature>
+  truncated: (signature: CrashSignature) => Promise<ReadonlyArray<A>>
 ): Promise<ReadonlyArray<A>> {
   if (signatures.length === 0) return [];
 
@@ -276,15 +322,11 @@ export async function queryInBatches<A>(
     if (!atCap) throw error;
     const [only] = signatures;
 
-    if (signatures.length === 1 && only) {
-      dropped.add(only);
-
-      return [];
-    }
+    if (signatures.length === 1 && only) return truncated(only);
 
     const middle = Math.ceil(signatures.length / 2);
-    const left = await queryInBatches(signatures.slice(0, middle), query, dropped);
-    const right = await queryInBatches(signatures.slice(middle), query, dropped);
+    const left = await queryInBatches(signatures.slice(0, middle), query, truncated);
+    const right = await queryInBatches(signatures.slice(middle), query, truncated);
 
     return [...left, ...right];
   }
@@ -309,65 +351,167 @@ export interface CrashSourceConfig extends AxiomQueryConfig {
   readonly reportsDataset: string;
 }
 
-/** Reads anonymous rolling-window Crash Signature aggregates from Axiom (never stack frames). */
-export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashSource {
-  const summaries = async (
-    endDay: string,
-    windowDays = CRASH_ROLLING_WINDOW_DAYS
-  ): Promise<ReadonlyArray<RollingCrashSummary>> => {
-    const crashWindow = rollingCrashWindow(endDay, windowDays);
-    const window: CrashQueryWindow = { ...crashWindow, endDay };
+interface QuerySpan {
+  readonly startTime: string;
+  readonly endTime: string;
+}
 
-    const lookbackStart = new Date(
-      Date.parse(window.endTime) - ESTABLISHED_LOOKBACK_DAYS * DAY_MS
-    ).toISOString();
+type SummaryRow = typeof WindowSummaryRow.Encoded;
 
-    const span = { startTime: lookbackStart, endTime: window.endTime };
-    const crashSpan = { startTime: window.startTime, endTime: window.endTime };
+function chunk<T>(items: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
+    items.slice(i * size, (i + 1) * size)
+  );
+}
 
-    // The APL limit is below the row cap on purpose: this list is truncated by rank, not by accident.
-    const totals = await queryApl(
+/** Totals for every tracked signature, then the highest-ranked ones that have no issue yet. */
+async function loadTotals(
+  config: CrashSourceConfig,
+  window: CrashQueryWindow,
+  span: QuerySpan,
+  { tracked, minHostsToOpen }: CrashSummaryRequest
+): Promise<ReadonlyArray<SummaryRow>> {
+  const known = new Set(tracked.map((entry) => entry.signature));
+  const followed = tracked.filter((entry) => !entry.canceled).map((entry) => entry.signature);
+  const rows: Array<SummaryRow> = [];
+
+  for (const batch of chunk(followed, SIGNATURE_BATCH)) {
+    const apl = trackedCrashCountsApl(config.dataset, config.reportsDataset, window, batch);
+
+    rows.push(
+      ...(await queryApl(config, { apl, ...span, rowLimit: BREAKDOWN_LIMIT }, WindowSummaryRow))
+    );
+  }
+
+  // Room for every known signature, so ones that already have an issue never use up a place.
+  const limit = Math.min(SUMMARY_LIMIT + known.size, BREAKDOWN_LIMIT - 1);
+
+  const ranked = await queryApl(
+    config,
+    {
+      apl: rankedCrashCountsApl(
+        config.dataset,
+        config.reportsDataset,
+        window,
+        minHostsToOpen,
+        limit
+      ),
+      ...span,
+      rowLimit: limit + 1,
+    },
+    WindowSummaryRow
+  );
+
+  const candidates = ranked.filter((row) => !known.has(CrashSignature.make(row.signature)));
+
+  return [...rows, ...candidates.slice(0, SUMMARY_LIMIT)];
+}
+
+/** One day's window at a time, so a day packed with junk rows can't hide the others. */
+function daysOf(window: CrashQueryWindow): ReadonlyArray<CrashQueryWindow> {
+  const start = Date.parse(window.startTime);
+  const days = Math.round((Date.parse(window.endTime) - start) / DAY_MS);
+
+  return Array.from({ length: days }, (_, i) => ({
+    startTime: new Date(start + i * DAY_MS).toISOString(),
+    endTime: new Date(start + (i + 1) * DAY_MS).toISOString(),
+    endDay: window.endDay,
+  }));
+}
+
+/** Per-version, per-day and per-breakdown rows for `signatures`, and which had rows cut. */
+async function loadDetails(
+  config: CrashSourceConfig,
+  window: CrashQueryWindow,
+  span: QuerySpan,
+  signatures: ReadonlyArray<CrashSignature>
+) {
+  const { dataset, reportsDataset } = config;
+  const crashSpan = { startTime: window.startTime, endTime: window.endTime };
+  const truncated = new Set<CrashSignature>();
+
+  const run = <A>(apl: string, range: QuerySpan, schema: Schema.Codec<A>, limit: number) =>
+    queryApl(
       config,
-      {
-        apl: rollingCrashCountsApl(config.dataset, config.reportsDataset, window),
-        ...span,
-        rowLimit: SUMMARY_LIMIT + 1,
-      },
-      WindowSummaryRow
+      { apl, startTime: range.startTime, endTime: range.endTime, rowLimit: limit },
+      schema
     );
 
-    const signatures = totals.map((row) => CrashSignature.make(row.signature));
-    const dropped = new Set<CrashSignature>();
+  const versions = (batch: ReadonlyArray<CrashSignature>) =>
+    run(
+      rollingCrashVersionsApl(dataset, reportsDataset, window, batch),
+      span,
+      VersionRow,
+      BREAKDOWN_LIMIT
+    );
 
-    const detail = <A>(
-      apl: (batch: ReadonlyArray<CrashSignature>) => string,
-      schema: Schema.Codec<A>,
-      range: typeof span
-    ) =>
-      queryInBatches(
-        signatures,
-        (batch) =>
-          queryApl(config, { apl: apl(batch), ...range, rowLimit: BREAKDOWN_LIMIT }, schema),
-        dropped
-      );
+  const topVersions = (signature: CrashSignature) => {
+    truncated.add(signature);
 
-    const [versionRows, dailyRows, breakdownRows] = await Promise.all([
-      detail(
-        (batch) => rollingCrashVersionsApl(config.dataset, config.reportsDataset, window, batch),
-        VersionRow,
-        span
-      ),
-      detail(
-        (batch) => rollingCrashDailyCountsApl(config.dataset, window, batch),
-        DailyCountRow,
-        crashSpan
-      ),
-      detail(
-        (batch) => rollingCrashDailyBreakdownsApl(config.dataset, window, batch),
-        DailyBreakdownRow,
-        crashSpan
-      ),
-    ]);
+    return run(
+      rollingCrashVersionsApl(dataset, reportsDataset, window, [signature], TRUNCATED_LIMIT),
+      span,
+      VersionRow,
+      TRUNCATED_LIMIT + 1
+    );
+  };
+
+  const daily = (batch: ReadonlyArray<CrashSignature>) =>
+    run(
+      rollingCrashDailyCountsApl(dataset, window, batch),
+      crashSpan,
+      DailyCountRow,
+      BREAKDOWN_LIMIT
+    );
+
+  const breakdowns = (batch: ReadonlyArray<CrashSignature>) =>
+    run(
+      rollingCrashDailyBreakdownsApl(dataset, window, batch),
+      crashSpan,
+      DailyBreakdownRow,
+      BREAKDOWN_LIMIT
+    );
+
+  const topBreakdowns = async (signature: CrashSignature) => {
+    truncated.add(signature);
+
+    const days = await Promise.all(
+      daysOf(window).map((day) =>
+        run(
+          rollingCrashDailyBreakdownsApl(dataset, day, [signature], TRUNCATED_LIMIT),
+          day,
+          DailyBreakdownRow,
+          TRUNCATED_LIMIT + 1
+        )
+      )
+    );
+
+    return days.flat();
+  };
+
+  const [versionRows, breakdownRows, dailyRows] = await Promise.all([
+    queryInBatches(signatures, versions, topVersions),
+    queryInBatches(signatures, breakdowns, topBreakdowns),
+    // One row per signature and day, so a batch stays far below the cap.
+    daily(signatures),
+  ]);
+
+  return { versionRows, breakdownRows, dailyRows, truncated };
+}
+
+/** Reads anonymous rolling-window Crash Signature aggregates from Axiom (never stack frames). */
+export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashSource {
+  const describe = async (
+    totals: ReadonlyArray<SummaryRow>,
+    window: CrashQueryWindow,
+    span: QuerySpan
+  ): Promise<ReadonlyArray<RollingCrashSummary>> => {
+    const { versionRows, breakdownRows, dailyRows, truncated } = await loadDetails(
+      config,
+      window,
+      span,
+      totals.map((row) => CrashSignature.make(row.signature))
+    );
 
     const versionsBySig = groupByKey(versionRows, (row) => CrashSignature.make(row.signature));
     const dailyBySig = groupByKey(dailyRows, (row) => CrashSignature.make(row.signature));
@@ -377,10 +521,8 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
       (row) => `${CrashSignature.make(row.signature)}\0${row.day}`
     );
 
-    return totals.flatMap((total) => {
+    return totals.map((total) => {
       const signature = CrashSignature.make(total.signature);
-
-      if (dropped.has(signature)) return [];
 
       const versions = (versionsBySig.get(signature) ?? []).map((row) => ({
         appVersion: row.appVersion,
@@ -397,6 +539,7 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
           affectedHosts: dayRow.affectedHosts,
           firstSeen: dayRow.firstSeen,
           lastSeen: dayRow.lastSeen,
+          truncated: truncated.has(signature),
           breakdowns: (breakdownsBySigDay.get(`${signature}\0${dayRow.day}`) ?? []).map((row) => ({
             appVersion: row.appVersion,
             channel: row.channel,
@@ -408,19 +551,34 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
         }))
         .sort((a, b) => a.day.localeCompare(b.day));
 
-      return [
-        {
-          signature,
-          crashes: total.crashes,
-          affectedHosts: total.affectedHosts,
-          establishedHosts: total.establishedHosts,
-          firstSeen: total.firstSeen,
-          lastSeen: total.lastSeen,
-          versions,
-          days,
-        },
-      ];
+      return {
+        signature,
+        crashes: total.crashes,
+        affectedHosts: total.affectedHosts,
+        establishedHosts: total.establishedHosts,
+        firstSeen: total.firstSeen,
+        lastSeen: total.lastSeen,
+        versions,
+        days,
+      };
     });
+  };
+
+  const summaries = async (request: CrashSummaryRequest) => {
+    const window: CrashQueryWindow = rollingCrashWindow(request.endDay, request.windowDays);
+
+    const lookbackStart = new Date(
+      Date.parse(window.endTime) - ESTABLISHED_LOOKBACK_DAYS * DAY_MS
+    ).toISOString();
+
+    const span = { startTime: lookbackStart, endTime: window.endTime };
+    const totals = await loadTotals(config, window, span, request);
+    const found: Array<RollingCrashSummary> = [];
+
+    for (const batch of chunk(totals, SIGNATURE_BATCH))
+      found.push(...(await describe(batch, window, span)));
+
+    return found;
   };
 
   return { summaries };

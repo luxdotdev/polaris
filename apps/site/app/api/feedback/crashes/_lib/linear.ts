@@ -1,8 +1,10 @@
-import { LinearIssueIdentifier, type CrashSignature } from "@polaris/feedback";
+import { CrashSignature, LinearIssueIdentifier } from "@polaris/feedback";
 import { Schema } from "effect";
 import { eng, linear } from "../../_lib/linear";
 import { canonicalIssue } from "../../_lib/linear/canonical";
-import type { CrashPriority, TrackedCrashIssue } from "./format";
+import { signatureLine } from "../../_lib/linear/search";
+import type { TrackedSignature } from "./axiom";
+import { crashIssueUuid, type CrashPriority, type TrackedCrashIssue } from "./format";
 
 const StateType = Schema.Literals([
   "triage",
@@ -54,6 +56,19 @@ const IssueDetails = Schema.Struct({
 
 const IssueCommentsPage = Schema.Struct({
   issue: Schema.NullOr(Schema.Struct({ comments: CommentConnection })),
+});
+
+const TrackedPage = Schema.Struct({
+  issues: Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        description: Schema.NullOr(Schema.String),
+        state: Schema.Struct({ name: Schema.String, type: Schema.String }),
+      })
+    ),
+    pageInfo: PageInfo,
+  }),
 });
 
 const IssueRef = Schema.Struct({
@@ -123,6 +138,8 @@ export interface UpdateCrashCommentInput {
 
 export interface CrashIssueTracker {
   readonly eng: () => Promise<EngMetadata>;
+  /** Every signature with a cron-owned issue, so none depends on its rank to be reconciled. */
+  readonly signatures: () => Promise<ReadonlyArray<TrackedSignature>>;
   readonly findCanonical: (signature: CrashSignature) => Promise<TrackedCrashIssue | null>;
   readonly create: (
     input: CreateCrashIssueInput
@@ -174,6 +191,55 @@ async function fetchRemainingComments(
   }
 
   return comments;
+}
+
+const signatureOf = (description: string | null) => {
+  const line = description?.split(/\r?\n/, 1)[0] ?? "";
+  const signature = line.slice(signatureLine("").length);
+
+  return line.startsWith(signatureLine("")) && Schema.is(CrashSignature)(signature)
+    ? signature
+    : null;
+};
+
+/** Lists the signatures of cron-owned issues; a marker on any other issue is ignored (V-446). */
+export async function trackedSignatures(): Promise<ReadonlyArray<TrackedSignature>> {
+  const tracked: Array<TrackedSignature> = [];
+  const seen = new Set<string>();
+  let after: string | null = null;
+
+  do {
+    const page: typeof TrackedPage.Type = await linear(
+      `query TrackedCrashSignatures($filter: IssueFilter!, $after: String) {
+      issues(first: 100, after: $after, filter: $filter) {
+        nodes { id description state { name type } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }`,
+      {
+        filter: {
+          team: { key: { eq: "ENG" } },
+          description: { startsWith: signatureLine("") },
+        },
+        after,
+      },
+      TrackedPage
+    );
+
+    for (const { id, description, state } of page.issues.nodes) {
+      const signature = signatureOf(description);
+
+      if (signature === null || id !== crashIssueUuid(signature)) continue;
+
+      // A duplicate's state can be typed canceled too, but its root may still be open.
+      const canceled = state.type === "canceled" && state.name.toLowerCase() !== "duplicate";
+      tracked.push({ signature, canceled });
+    }
+
+    after = nextCursor(page.issues.pageInfo, seen);
+  } while (after);
+
+  return tracked;
 }
 
 /** Resolves the canonical ENG issue via shared `canonicalIssue` and loads cron details + comments. */
@@ -321,6 +387,7 @@ export async function updateCrashComment(input: UpdateCrashCommentInput) {
 
 export const linearCrashTracker = (): CrashIssueTracker => ({
   eng,
+  signatures: trackedSignatures,
   findCanonical: findCanonicalCrashIssue,
   create: createCrashIssue,
   reopen: reopenCrashIssue,
