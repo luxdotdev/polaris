@@ -7,6 +7,7 @@ import type { ReadModel, SessionRecord } from "../store/model.ts";
 import type { SessionEffect } from "./session.inputs.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { logRedactedError } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime, LiveHarness, SignalResult } from "./runtime.ts";
 import { subagentTurnRefusal } from "./sessionGrantPolicy.ts";
 import type { TurnToRun } from "./supervisor.ts";
@@ -290,7 +291,7 @@ export const deferredUserTurns = (
         while ((next = takeDeferredTurn(queues, input.sessionId, queue)) !== undefined)
           refusal = yield* process(next, refusal).pipe(
             Effect.catchCause((cause) =>
-              Effect.logError("delivering a queued prompt failed", cause).pipe(Effect.as(refusal))
+              logRedactedError("delivering a queued prompt failed")(cause).pipe(Effect.as(refusal))
             )
           );
       }).pipe(

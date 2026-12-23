@@ -1,7 +1,8 @@
-import { Effect, Inspectable, Result } from "effect";
+import { Cause, Effect, Inspectable, Result } from "effect";
 import type { SessionId, TurnId } from "@polaris/protocol";
 import { HarnessError, type TurnInput, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import { workingTurn } from "../store/model.ts";
+import { logRedactedError } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime, LiveHarness } from "./runtime.ts";
 import { subagentTurnRefusal } from "./sessionGrantPolicy.ts";
 import type { TurnToRun } from "./supervisor.ts";
@@ -74,8 +75,8 @@ export const sendPrompt = Effect.fnUntraced(function* (
     const definitive = error.notSubmitted === true;
 
     yield* failDelivery(rt, target, error.message, () => current(definitive), !definitive).pipe(
-      Effect.catchTag("ServiceError", (cause) =>
-        Effect.logError(`recording failed delivery to ${sessionId} failed`, cause)
+      Effect.catchTag("ServiceError", (error) =>
+        logRedactedError(`recording failed delivery to ${sessionId} failed`)(Cause.fail(error))
       )
     );
   }

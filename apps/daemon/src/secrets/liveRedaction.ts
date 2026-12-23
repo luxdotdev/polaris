@@ -2,7 +2,7 @@
  * The Host's live Secret Request redaction, for writers outside the Engine (the Send Log). Each
  * secret store registers itself for its scope; every registered one applies.
  */
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { heldTail, REDACTED, type TextRedaction } from "./redaction.ts";
 
 const sources = new Set<() => TextRedaction | null>();
@@ -46,3 +46,17 @@ export const cutRedacted = (text: string): string => {
 
   return tail === 0 ? redacted : `${redacted.slice(0, redacted.length - tail)}${REDACTED}`;
 };
+
+const shownCause = (cause: Cause.Cause<unknown>) => {
+  const text = Cause.pretty(cause);
+
+  return liveRedaction()?.text(text) ?? text;
+};
+
+/** Logs a failure whose cause may quote a Harness's words, without any live secret (ADR 0089). */
+export const logRedactedError = (message: string) => (cause: Cause.Cause<unknown>) =>
+  Effect.suspend(() => Effect.logError(message, shownCause(cause)));
+
+/** {@link logRedactedError} at the warning level. */
+export const logRedactedWarning = (message: string) => (cause: Cause.Cause<unknown>) =>
+  Effect.suspend(() => Effect.logWarning(message, shownCause(cause)));
