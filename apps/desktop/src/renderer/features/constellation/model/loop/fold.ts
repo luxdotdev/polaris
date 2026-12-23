@@ -18,6 +18,7 @@ const LOOP_TAGS = [
   "LoopExited",
   "LoopStopped",
   "LoopCapRaised",
+  "LoopTightened",
   "LoopRecheckRequested",
   "LoopEnded",
   "LoopHandedUp",
@@ -133,6 +134,7 @@ const applied = (loop: LoopData, event: LoopEvent): Partial<LoopData> =>
       LoopExited: () => ({}),
       LoopStopped: () => ({}),
       LoopCapRaised: (e) => ({ cap: e.cap }),
+      LoopTightened: (e) => ({ until: e.until }),
       LoopRecheckRequested: (e) => ({
         rounds: patchRound(loop, e.round, { reading: null, met: null, checkedAt: null }),
       }),
@@ -141,14 +143,16 @@ const applied = (loop: LoopData, event: LoopEvent): Partial<LoopData> =>
     })
   );
 
-/** A raised cap is the Task's own definition from then on. */
-const raised = (tasks: ReadonlyArray<TaskData>, event: LoopEvent) =>
-  !Predicate.isTagged(event, "LoopCapRaised")
+/** A raised cap or a tightened condition is the Task's own definition from then on. */
+const redefined = (
+  tasks: ReadonlyArray<TaskData>,
+  event: LoopEvent,
+  { until, cap }: LoopData
+): ReadonlyArray<TaskData> =>
+  !Predicate.isTagged(event, "LoopCapRaised") && !Predicate.isTagged(event, "LoopTightened")
     ? tasks
     : tasks.map((t) =>
-        t.id === event.taskId && t.loop != null
-          ? { ...t, loop: { until: t.loop.until, cap: event.cap } }
-          : t
+        t.id === event.taskId && t.loop != null ? { ...t, loop: { until, cap } } : t
       );
 
 /** Folds one Loop event into its graph; an event for an unknown Loop changes nothing. */
@@ -170,7 +174,7 @@ export const foldLoop = (c: ConstellationData, event: LoopEvent): ConstellationD
 
   return {
     ...c,
-    tasks: raised(c.tasks, event),
+    tasks: redefined(c.tasks, event, next),
     loops: loopsOf(c).map((l) => (l.taskId === loop.taskId ? next : l)),
   };
 };

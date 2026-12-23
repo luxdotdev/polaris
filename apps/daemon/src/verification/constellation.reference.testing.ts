@@ -1,5 +1,6 @@
 import {
   ConstellationEvent,
+  ExitCondition,
   LEAD_QUESTION_ATTEMPT_ID,
   type AttemptState,
   type TaskState,
@@ -27,14 +28,23 @@ export interface RefTask {
   canceled: boolean;
   /** A Loop's Round cap; null for a Task that is not a Loop. */
   cap: number | null;
+  /** A count Loop's bar; null for any other Task. */
+  bar: RefBar | null;
   /** The one Round a fix Task belongs to; null for a fixed child. */
   round: number | null;
+}
+
+/** What a count Loop allows: at most `atMost` open records of `severity` or worse. */
+export interface RefBar {
+  severity: "critical" | "high" | "medium" | "low";
+  atMost: number;
 }
 
 /** A Loop's Round counter (ADR 0122) and what each Round's check found. */
 export interface RefLoop {
   taskId: string;
   cap: number;
+  bar: RefBar | null;
   round: number;
   status: "running" | "exited" | "capped" | "unchecked" | "ended";
   verdicts: Map<number, "met" | "unmet" | "unrun">;
@@ -349,6 +359,11 @@ const recordLeadReceipt = (ref: Reference, event: Delivery) => {
   if (end !== undefined) end.reply = true;
 };
 
+const refBar = (until: ExitCondition | undefined): RefBar | null =>
+  until !== undefined && ExitCondition.guards.Count(until)
+    ? { severity: until.of.severity, atMost: until.atMost }
+    : null;
+
 const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
   id: task.id,
   deps: task.deps,
@@ -357,6 +372,7 @@ const refTask = (task: import("@polaris/protocol").Task): RefTask => ({
   revision: task.revision,
   canceled: task.canceled,
   cap: task.loop?.cap ?? null,
+  bar: refBar(task.loop?.until),
   round: task.round,
 });
 
@@ -696,6 +712,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       LoopExited: (e) => foldReferenceLoop(ref, e),
       LoopStopped: (e) => foldReferenceLoop(ref, e),
       LoopCapRaised: (e) => foldReferenceLoop(ref, e),
+      LoopTightened: (e) => foldReferenceLoop(ref, e),
       LoopRecheckRequested: (e) => foldReferenceLoop(ref, e),
       LoopEnded: (e) => foldReferenceLoop(ref, e),
       LoopHandedUp: (e) => foldReferenceLoop(ref, e),
@@ -723,6 +740,7 @@ export const observeReference = (ref: Reference) => ({
   loops: [...ref.loops.values()].map((loop) => ({
     taskId: loop.taskId,
     cap: loop.cap,
+    bar: loop.bar,
     round: loop.round,
     status: loop.status,
     handedUp: loop.handedUp,
@@ -743,6 +761,7 @@ export const observeFold = (record: ConstellationRecord) => ({
   loops: record.graph.loops.map((loop) => ({
     taskId: String(loop.taskId),
     cap: loop.cap,
+    bar: refBar(loop.until),
     round: loop.round,
     status: loop.status,
     handedUp: loop.handedUpAt !== null,

@@ -515,6 +515,7 @@ const eventLine = (
     LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId)),
     LoopStopped: loopEventLine,
     LoopCapRaised: loopEventLine,
+    LoopTightened: loopEventLine,
     LoopRecheckRequested: loopEventLine,
     LoopEnded: loopEventLine,
     LoopHandedUp: loopEventLine,

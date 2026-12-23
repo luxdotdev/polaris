@@ -61,6 +61,7 @@ stateDiagram-v2
     running --> unchecked: LoopStopped (check not run)
     capped --> running: RaiseCap (starts the next Round)
     unchecked --> running: Recheck
+    running --> running: Tighten (also capped, unchecked: the status stays)
     running --> ended: End
     capped --> ended: End
     unchecked --> ended: End
@@ -72,7 +73,7 @@ stateDiagram-v2
 |---|---|
 | `loop/model.ts` | Pure reads of the fold: the Loop a Task sits in, a Round's Attempts, whether a Round is complete and its check due, what a reading means for a condition. |
 | `loop/plan.ts` | What a plan may do: one Loop per subtree with at least one Task, a definition and members that stay once Rounds began, and the Round a fix Task belongs to. |
-| `loop/decide.ts` | The check's outcome (exit, next Round, stop) and the `Loop` command: End, RaiseCap, Recheck (Lead or user) and HandUp (Lead). |
+| `loop/decide.ts` | The check's outcome (exit, next Round, stop) and the `Loop` command: End, RaiseCap, Tighten, Recheck (Lead or user) and HandUp (Lead). |
 | `loop/check.ts`, `loop/process.ts`, `loop/summary.ts` | Reading a condition on this Host: the command in the Loop's checkout, its process tree and deadline, or a count. |
 | `loop/runner.ts`, `loop/host.ts` | The Daemon's side: delivery calls `refresh` on every graph event; it first settles every recorded run nothing will read (`loopCheckSettled`), then one check runs per Loop: a command run is recorded (`loopCheckStarted`), then its held process (`loopCheckSpawned`), and its reading is committed through the journal (`loopChecked`). |
 
@@ -85,6 +86,8 @@ stateDiagram-v2
 - `Checks`: every check on the Round's accepted Claims passed, with at least one known outcome. Read from the fold in the commit of the Accept that completes the Round, so it needs no Daemon run.
 
 A Task under a Loop that counts Vulnerabilities runs on this Host only: a Dispatch or SendBack to another Host is refused (`E-LOOP-HOST`, ENG-1350), since the count reads this Host's store. An ended Loop refuses nothing.
+
+**Tighten** (ENG-1255) replaces a started Loop's count with a stricter one: a lower Severity, a lower `atMost` or both, and neither higher (`tighter` in `loop/model.ts`); anything else is refused (`E-LOOP-LOOSER`), a command or the checks included, since their strictness can't be compared. It is taken while the Loop is running, capped or unchecked and leaves the status and Round alone; the Task's own definition follows, so a later plan edit keeps it. A Round already checked keeps its reading. A count in flight when the Loop is tightened is thrown away and taken again, because the runner commits a count only on the graph it read. `LoopTightened` requires the `constellation.loop-tighten` capability; a Client without it shows the earlier condition until it next loads the graph.
 
 **A reading is of one Round state.** Every `LoopChecked` carries its basis: the Round's accepted Attempts and, for a command, the checkout head it ran at. The decider refuses a reading whose Attempts are not the Round's as it stands (`E-LOOP-CHECK`), so a fix Task accepted while a command runs makes that run read nothing, and the runner runs it again on the new state. The head is read before and after the run; a run whose head moved is thrown away and run again, twice at most, then recorded as not run.
 

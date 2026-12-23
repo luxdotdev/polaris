@@ -121,6 +121,7 @@ const loopEvents = (
           ? [E.LoopRoundStarted.make({ ...base, revision: base.revision + 1, round: round + 1 })]
           : []),
       ],
+      Tighten: ({ until }) => [E.LoopTightened.make({ ...base, round, until, by: "user" })],
       Recheck: () => [E.LoopRecheckRequested.make({ ...base, round, by: "user" })],
       HandUp: ({ reason }) => [E.LoopHandedUp.make({ ...base, round, reason })],
     })

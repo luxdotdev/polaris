@@ -34,6 +34,8 @@ export const Capability = Schema.Literals([
   "constellation.prose-checks",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
+  /** The `LoopTightened` event: a started Loop's count condition became stricter (ENG-1255). */
+  "constellation.loop-tighten",
   /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
   "constellation.retarget",
   /** `OperatorMessageHeld` and `OperatorMessageRouted`: a message held for a Task's next Attempt. */

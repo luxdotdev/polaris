@@ -18,7 +18,9 @@ A Loop is a Parent with an exit condition and a Round cap. Each Round gives the 
 Attempts; the graph's edges never change and never point backwards. The exit condition is generic but
 deterministic, a check the Daemon runs itself after each Round and never a judgement: a command
 that exits 0, a count reaching a bound (no open Vulnerability at High or above), or the checks on
-the Round's Claims. The Lead may end the Loop early, and the Lead or the user may raise the cap. Fix Tasks the Lead maps inside a Loop
+the Round's Claims. The Lead may end the Loop early, and the Lead or the user may raise the cap or
+tighten a count condition for the checks still to come (ENG-1255). It is never loosened: a Loop that exits always met at
+least the bar it was planned with, and a looser one is a new Loop. Fix Tasks the Lead maps inside a Loop
 belong to one Round.
 
 ## Considered Options

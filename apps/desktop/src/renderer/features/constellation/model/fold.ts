@@ -449,6 +449,7 @@ const stepFor = (event: Event, at: string): Step =>
       LoopExited: loopStep,
       LoopStopped: loopStep,
       LoopCapRaised: loopStep,
+      LoopTightened: loopStep,
       LoopRecheckRequested: loopStep,
       LoopEnded: loopStep,
       LoopHandedUp: loopStep,

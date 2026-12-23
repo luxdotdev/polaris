@@ -712,6 +712,9 @@ export const foldConstellation = (
     LoopCapRaised: (e) => {
       graph = foldLoop(graph, e);
     },
+    LoopTightened: (e) => {
+      graph = foldLoop(graph, e);
+    },
     LoopRecheckRequested: (e) => {
       graph = foldLoop(graph, e);
     },
