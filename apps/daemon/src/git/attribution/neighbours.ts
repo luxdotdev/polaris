@@ -4,6 +4,7 @@
  */
 import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
+import { dotGitsAbove } from "../git.ts";
 
 /** The part of a `SessionRecord` this reads; `turns` are the latest ones only. */
 export interface SessionTurns {
@@ -75,9 +76,12 @@ const apart = (worktrees: WorktreePaths, a: SessionTurns, b: SessionTurns): bool
   return worktree !== undefined && !isWithin(worktree.path, outside.session.cwd);
 };
 
+/** The `.git` that decides a directory's checkout; undefined outside any. */
+const checkoutOf = (dir: string) => dotGitsAbove(dir).at(-1);
+
 /**
  * The sessions whose Turns may overlap `window` in `viewer`'s checkout, by directory: its own, one
- * inside it or around it. Its Polaris Subagents come too; a Reviewer's session writes nothing.
+ * inside it or around it, or another folder of the same checkout. Its Polaris Subagents come too; a Reviewer's session writes nothing.
  */
 export const neighbours = (
   sessions: Sessions,
@@ -86,14 +90,22 @@ export const neighbours = (
   window: Window
 ): ReadonlyArray<SessionTurns> => {
   const { id, cwd } = viewer.session;
-  let here: string | null = null;
+  let here: { readonly path: string; readonly checkout: string | undefined } | null = null;
 
   const near = (other: string) => {
     if (other === cwd) return true;
-    here ??= realPathOrNull(cwd) ?? cwd;
-    const there = realPathOrNull(other);
 
-    return there !== null && (isWithin(here, there) || isWithin(there, here));
+    if (here === null) {
+      const path = realPathOrNull(cwd) ?? cwd;
+      here = { path, checkout: checkoutOf(path) };
+    }
+
+    // A folder removed since still held a session's work.
+    const there = realPathOrNull(other) ?? other;
+
+    if (isWithin(here.path, there) || isWithin(there, here.path)) return true;
+
+    return here.checkout !== undefined && here.checkout === checkoutOf(there);
   };
 
   return [...sessions.values()].filter(

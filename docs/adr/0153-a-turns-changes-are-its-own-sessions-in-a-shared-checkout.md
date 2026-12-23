@@ -26,8 +26,8 @@ the Risk Summary and the Remote MCP read that pair, so what is committed and rev
 shown. The rule is a pure function (`verdicts.ts`) over the evidence.
 
 **Only when someone else was there.** If no other session's Turn overlapped in the same checkout
-(nested folders and symlinks included), the old code runs and the diff is byte for byte what it
-was. Overlap is read from the model in memory. A Turn that turns out to have run alone among
+(any folder of it, removed since or not, and symlinks included), the old code runs and the diff is
+byte for byte what it was. Overlap is read from the model in memory. A Turn that turns out to have run alone among
 others' read-only Turns owns everything between its checkpoints.
 
 **Each changed file is one of these:**
@@ -97,7 +97,8 @@ answer names the pair, so Review expands context from the trees it diffed.
 - When only names are recorded, another's file-tool edit wins the file. This session's command may
   have changed it too; the file is then in the list, under the other session's title.
 - A Harness Subagent that outlived its Turn is found from the session's last three earlier Turns,
-  and only while the session has a Turn that overlaps.
+  and only while the session has a Turn that overlaps. Otherwise its files are taken for the session's
+  that did, in a Teammate's diff and feed too.
 - An older Client shows everything while Accept commits only the session's part.
 - What a Turn shows can change after it ended, when another session's evidence arrives. A Risk
   Summary's key names the part it covered, so the Review then starts a new one.

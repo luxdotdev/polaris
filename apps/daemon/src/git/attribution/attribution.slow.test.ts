@@ -229,6 +229,32 @@ describe("two sessions in one checkout", () => {
     expect(Object.keys((await mine.panel()).files)).toEqual(["src/pears.ts"]);
   });
 
+  it("sessions in sibling folders share their checkout, one folder removed since included", async () => {
+    const checkout = await SharedCheckout.make({ ...FILES, "docs/guide.md": lines("guide") });
+    open.push(checkout);
+
+    const mine = await (
+      await checkout.session("Pears", { cwd: join(checkout.root, "src") })
+    ).start();
+
+    const theirs = await (
+      await checkout.session("Plums", { cwd: join(checkout.root, "docs") })
+    ).start();
+
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
+
+    const seen = async () => ({
+      own: Object.keys((await mine.panel()).files),
+      teammate: (await mine.diff("turn", false, TEAMMATE)).text.includes("plum"),
+    });
+
+    expect(await seen()).toEqual({ own: ["src/pears.ts"], teammate: false });
+
+    await theirs.command(() => checkout.remove("docs"));
+    expect(await seen()).toEqual({ own: ["src/pears.ts"], teammate: false });
+  });
+
   it("Turns still running are told apart against the working tree", async () => {
     const { mine, theirs } = await two();
     await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });

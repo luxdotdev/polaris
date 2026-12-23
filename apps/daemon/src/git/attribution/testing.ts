@@ -396,7 +396,7 @@ export class SharedCheckout {
   }
 
   remove(path: string): void {
-    rmSync(join(this.root, path));
+    rmSync(join(this.root, path), { recursive: true });
   }
 
   read(path: string): string {
