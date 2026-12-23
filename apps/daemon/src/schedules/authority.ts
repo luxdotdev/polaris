@@ -196,15 +196,17 @@ const targetText = (target: ScheduleTarget) =>
     ? "Sends a Turn to this session"
     : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}`;
 
-/** What the Grant Approval shows: when, in which Workspace, what it starts, and the message. */
+/**
+ * What the Grant Approval shows: when, in which Workspace, what it starts, and the whole
+ * message, never cut: it fires later with no one watching.
+ */
 export const scheduleDescription = (
   model: ReadModel,
   fields: Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target">
 ) => {
-  const message = fields.message.length > 600 ? `${fields.message.slice(0, 600)}…` : fields.message;
   const workspace = model.workspaces.get(fields.workspaceId)?.name ?? fields.workspaceId;
 
-  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(fields.target)}\n${message}`;
+  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(fields.target)}\n${fields.message}`;
 };
 
 const refuse = (rpc: string, reason: string) => new NotGranted({ what: rpc, needed: null, reason });
