@@ -136,18 +136,18 @@ test("the bundle has the logs and a Turns CSV, and no planted secret, token or h
 
   const [header, ...rows] = text("turns.csv").trim().split("\r\n");
   expect(header).toBe(
-    "session_id,harness,turn,status,started_at,ended_at,duration_ms,interrupt_requested_at,interrupt_acknowledged_at,interrupt_ms,failure"
+    "session_id,harness,turn,status,started_at,ended_at,duration_ms,interrupt_requested_at,interrupt_unconfirmed_at,interrupt_acknowledged_at,interrupt_ms,failure"
   );
   expect(bundle.turns).toBe(2);
 
   const row = (sessionId: string) => rows.find((line) => line.startsWith(sessionId))!.split(",");
   const stoppedRow = row(stopped);
   expect(stoppedRow.slice(1, 4)).toEqual(["claude", "1", "interrupted"]);
-  expect(stoppedRow[8]).toBe(stoppedRow[5]);
-  expect(stoppedRow[8]).not.toBe("");
+  expect(stoppedRow[9]).toBe(stoppedRow[5]);
+  expect(stoppedRow[9]).not.toBe("");
 
   const failedRow = row(failed);
   expect(failedRow[3]).toBe("failed");
-  expect(failedRow[8]).toBe("");
-  expect(failedRow.slice(10).join(",")).toContain("401 from api");
+  expect(failedRow[9]).toBe("");
+  expect(failedRow.slice(11).join(",")).toContain("401 from api");
 });

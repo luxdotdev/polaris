@@ -1,8 +1,7 @@
-import { dlopen, FFIType } from "bun:ffi";
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { sep } from "node:path";
 import { LanguageError } from "@polaris/protocol";
-import { hostPlatform, libcPath } from "../../platform/index.ts";
+import { hasOpenat, openAt } from "../../platform/openat.ts";
 
 const failure = () =>
   new LanguageError({
@@ -11,42 +10,17 @@ const failure = () =>
     retryable: false,
   });
 
-function libraryPath() {
-  const { os } = hostPlatform();
-
-  if (os !== "darwin" && os !== "linux")
+function openChild(directory: number, name: string, isDirectory: boolean) {
+  if (!hasOpenat())
     throw new LanguageError({
       reason: "unsupported-platform",
       message: "Host media requires descriptor-relative file access",
       retryable: false,
     });
 
-  return libcPath();
-}
+  const fd = openAt(directory, name, isDirectory);
 
-// openat has three fixed arguments; its variadic mode is unused without O_CREAT.
-const load = () =>
-  dlopen(libraryPath(), {
-    openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-  });
-
-let library: ReturnType<typeof load> | undefined;
-
-function openAt(directory: number, name: string, isDirectory: boolean) {
-  library ??= load();
-  const encoded = Buffer.from(`${name}\0`);
-  const closeOnExec = process.platform === "darwin" ? 0x01000000 : 0x80000;
-
-  const flags =
-    constants.O_RDONLY |
-    constants.O_NOFOLLOW |
-    constants.O_NONBLOCK |
-    closeOnExec |
-    (isDirectory ? constants.O_DIRECTORY : 0);
-
-  const fd = library.symbols.openat(directory, encoded, flags);
-
-  if (fd < 0) throw failure();
+  if (fd === null) throw failure();
 
   return fd;
 }
@@ -71,7 +45,7 @@ export function openPinned(root: string, canonical: string) {
 
   try {
     for (const [index, part] of parts.entries()) {
-      const child = openAt(parent, part, index < parts.length - 1);
+      const child = openChild(parent, part, index < parts.length - 1);
       descriptors.add(child);
 
       if (index + 1 === rootDepth) rootFd = child;

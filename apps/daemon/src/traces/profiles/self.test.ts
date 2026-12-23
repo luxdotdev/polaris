@@ -523,6 +523,29 @@ test("ENG-1407/V-123: a self-profile is refused until a minute after the last on
   }
 });
 
+test("ENG-1407: a wall clock that steps back doesn't lengthen the wait", async () => {
+  const root = newTempDir("self-cooldown-clock-", { short: true });
+  const wall = Date.now;
+  let steppedBackMs = 0;
+
+  try {
+    Date.now = () => wall() - steppedBackMs;
+
+    const self = selfProfiler(makeFakeRecord(root).record, {
+      createSession: () => makeFakeSession().session,
+      cooldownMs: 0,
+      secondMs: 0,
+    });
+
+    expect((await Effect.runPromise(self(TEST_SESSION, 1))).status).toBe("completed");
+    steppedBackMs = 3_600_000;
+    expect((await Effect.runPromise(self(TEST_SESSION, 1))).status).toBe("completed");
+  } finally {
+    Date.now = wall;
+    await removeTempDirSettled(root);
+  }
+});
+
 test("ENG-1407/V-123: a recording that failed after the profiler ran also starts the wait", async () => {
   const root = newTempDir("self-cooldown-failed-", { short: true });
 

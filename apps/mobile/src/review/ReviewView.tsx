@@ -7,14 +7,7 @@
 import type { RiskFinding, RiskSummary, VerdictReason } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  ScrollView,
-  type ScrollViewInstance,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FileDiffScreen } from "../diff/index.ts";
 import { grouped } from "../home/model/format.ts";
@@ -44,6 +37,7 @@ import {
 import { Files } from "./ReviewView/Files.tsx";
 import { Findings } from "./ReviewView/Findings.tsx";
 import { Hero } from "./ReviewView/Hero.tsx";
+import { ReviewFrame } from "./ReviewView/Frame.tsx";
 import { screenPadding } from "./ReviewView/padding.ts";
 import { SeverityPager } from "./ReviewView/Pager.tsx";
 import { usePager } from "./ReviewView/usePager.ts";
@@ -60,6 +54,8 @@ export interface ReviewViewProps {
   readonly summary: RiskSummary | null;
   readonly accept: AcceptState;
   readonly colourblind: boolean;
+  /** How far down the window the review starts, so the keyboard's overlap is measured from there. */
+  readonly windowTop?: number;
   readonly notice: string | null;
   /** Findings already sent to the agent from this screen. */
   readonly sent: ReadonlySet<string>;
@@ -210,66 +206,72 @@ export const ReviewView = (props: ReviewViewProps) => {
   const read = count === null ? "read" : `read ${count} ${count === 1 ? "file" : "files"}`;
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={[styles.screen, screenPadding(insets)]}>
-      <Header props={props} counts={section.counts} />
-      <View style={styles.body}>
-        <ScrollView
-          ref={scroll}
-          contentContainerStyle={styles.content}
-          onScroll={pager.onScroll}
-          scrollEventThrottle={16}
-        >
-          <View onLayout={(e) => pager.onHeroTop(e.nativeEvent.layout.y)}>
-            <Hero
-              summary={props.summary}
-              fileCount={count}
-              counts={counts}
-              positions={pager.positions}
-              onPage={pager.onPage}
-              onWalkthrough={() => overlays.walkthrough(walkthroughRun(props.summary))}
-              onReadoutLayout={pager.onReadoutBottom}
+    <ReviewFrame
+      windowTop={props.windowTop ?? 0}
+      style={[styles.screen, screenPadding(insets)]}
+      header={<Header props={props} counts={section.counts} />}
+      body={
+        <View style={styles.body}>
+          <ScrollView
+            ref={scroll}
+            contentContainerStyle={styles.content}
+            onScroll={pager.onScroll}
+            scrollEventThrottle={16}
+          >
+            <View onLayout={(e) => pager.onHeroTop(e.nativeEvent.layout.y)}>
+              <Hero
+                summary={props.summary}
+                fileCount={count}
+                counts={counts}
+                positions={pager.positions}
+                onPage={pager.onPage}
+                onWalkthrough={() => overlays.walkthrough(walkthroughRun(props.summary))}
+                onReadoutLayout={pager.onReadoutBottom}
+              />
+            </View>
+            {section.problem === null ? null : (
+              <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.problem}>
+                {section.problem}
+              </Text>
+            )}
+            {findings.length === 0 ? null : <Kicker text={`Findings · ${findings.length}`} />}
+            <Findings
+              findings={findings}
+              files={files}
+              expanded={pager.expanded}
+              palette={palette}
+              actions={actions}
+              onExpand={pager.onExpand}
+              onPlace={pager.onPlace}
             />
-          </View>
-          {section.problem === null ? null : (
-            <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.problem}>
-              {section.problem}
-            </Text>
-          )}
-          {findings.length === 0 ? null : <Kicker text={`Findings · ${findings.length}`} />}
-          <Findings
-            findings={findings}
-            files={files}
-            expanded={pager.expanded}
-            palette={palette}
-            actions={actions}
-            onExpand={pager.onExpand}
-            onPlace={pager.onPlace}
-          />
-          {files.length === 0 ? null : <Kicker text={`Files · ${files.length}`} />}
-          <Files files={files} palette={palette} onOpen={overlays.setFile} />
-        </ScrollView>
-        {pager.pinned ? (
-          <View style={styles.pinned}>
-            <SeverityPager
-              compact
-              counts={counts}
-              positions={pager.positions}
-              onPage={pager.onPage}
-            />
-          </View>
-        ) : null}
-      </View>
-      <ActionBar
-        accept={props.accept}
-        turnNumber={props.turnNumber}
-        criticals={openCriticals(all).length}
-        bottomInset={insets.bottom}
-        sideInsets={{ left: insets.left, right: insets.right }}
-        notice={props.notice}
-        onAccept={accept.accept}
-        reply={props.reply}
-        onReply={props.onReply}
-      />
+            {files.length === 0 ? null : <Kicker text={`Files · ${files.length}`} />}
+            <Files files={files} palette={palette} onOpen={overlays.setFile} />
+          </ScrollView>
+          {pager.pinned ? (
+            <View style={styles.pinned}>
+              <SeverityPager
+                compact
+                counts={counts}
+                positions={pager.positions}
+                onPage={pager.onPage}
+              />
+            </View>
+          ) : null}
+        </View>
+      }
+      bar={
+        <ActionBar
+          accept={props.accept}
+          turnNumber={props.turnNumber}
+          criticals={openCriticals(all).length}
+          bottomInset={insets.bottom}
+          notice={props.notice}
+          onAccept={accept.accept}
+          reply={props.reply}
+          onReply={props.onReply}
+        />
+      }
+    >
       {overlay.file === null ? null : (
         <View style={StyleSheet.absoluteFill}>
           <FileDiffScreen
@@ -314,7 +316,7 @@ export const ReviewView = (props: ReviewViewProps) => {
           criticals.forEach(askToFix);
         }}
       />
-    </KeyboardAvoidingView>
+    </ReviewFrame>
   );
 };
 

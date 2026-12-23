@@ -7,7 +7,7 @@ import {
   readRecord,
   RecordType,
   RelayInitiator,
-  type RelaySession,
+  RelaySession,
 } from "@polaris/protocol/relay/party";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { openSession, relaySessionTransport, type SessionSocket } from "./session.ts";
@@ -214,6 +214,19 @@ describe("relay sessions sharing one socket", () => {
     expect(failed).toBe("the Host did not answer the handshake");
     expect(relay.recycled).toEqual(["the relay stopped answering"]);
     expect(await workEnded).toBe(true);
+  });
+
+  test("closing a session wipes its transport keys (V-11)", async () => {
+    const { connect } = await setup();
+    const session = await connect();
+    const wiped = spyOn(RelaySession.prototype, "dispose");
+
+    try {
+      await session.close();
+      expect(wiped).toHaveBeenCalledTimes(1);
+    } finally {
+      wiped.mockRestore();
+    }
   });
 
   test("a handshake the Host never answers is wiped: the reply to its init, arriving late, opens nothing", async () => {

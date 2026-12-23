@@ -140,6 +140,60 @@ export const scheduleLimitRefusal = (
     : null;
 };
 
+const pausedByUser = (schedule: Schedule) =>
+  schedule.state === "paused" && schedule.pauseReason === "user";
+
+/** The action that may get around the user's pause: a cancel, or a change with its edit. */
+export type Replacing =
+  | { readonly cancelling: Schedule }
+  | { readonly changing: Schedule; readonly edit: ScheduleChange };
+
+const alters = <K extends "message" | "rule" | "zone" | "target">(
+  schedule: Pick<Schedule, K>,
+  edit: ScheduleChange,
+  key: K
+) => edit[key] !== undefined && JSON.stringify(edit[key]) !== JSON.stringify(schedule[key]);
+
+/** The edit could make `schedule` do a paused one's work: another message, time or target, or a done one reopened. */
+const couldReplace = (schedule: Schedule, edit: ScheduleChange) =>
+  (["message", "rule", "zone", "target"] as const).some((key) => alters(schedule, edit, key)) ||
+  (schedule.state === "done" &&
+    (edit.rule !== undefined || edit.zone !== undefined || edit.endsAt !== undefined));
+
+/**
+ * The user-paused Schedules an agent's action would get around, so the user answers it each time
+ * (V-508): the one it cancels, or, for a create or a change that could replace one, any other
+ * that shares a session with its Starter chain.
+ */
+const userPausedFor = (
+  model: ReadModel,
+  schedules: Iterable<Schedule>,
+  by: Actor,
+  action?: Replacing
+): ReadonlyArray<Schedule> => {
+  if (by.kind !== "agentSession") return [];
+
+  if (action !== undefined && "cancelling" in action)
+    return pausedByUser(action.cancelling) ? [action.cancelling] : [];
+
+  if (action !== undefined && !couldReplace(action.changing, action.edit)) return [];
+  const chain = starterChain(model, by.sessionId);
+
+  return [...schedules].filter(
+    (s) => s.id !== action?.changing.id && pausedByUser(s) && s.chain.some((id) => chain.has(id))
+  );
+};
+
+const replacing = (
+  schedule: Schedule,
+  action: ScheduleAction,
+  edit: ScheduleChange = {}
+): Replacing | null => {
+  if (action === "cancel") return { cancelling: schedule };
+
+  return action === "change" ? { changing: schedule, edit } : null;
+};
+
 /** Made by the caller, a session that started it, or a session it started. */
 const madeInChainOf = (model: ReadModel, schedule: Schedule, caller: SessionId) => {
   const maker = schedule.chain[0];
@@ -201,10 +255,12 @@ const exceedsRefusal = (
 const ruleText = (rule: ScheduleRule, zone: string) =>
   Predicate.isTagged(rule, "Once") ? `Once at ${rule.at}` : `${rule.expression} (${zone})`;
 
-const targetText = (target: ScheduleTarget) =>
+const targetText = (model: ReadModel, target: ScheduleTarget, caller?: SessionId) =>
   Predicate.isTagged(target, "OwnSession")
-    ? "Sends a Turn to this session"
-    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}${target.start.daybreak === true ? " · Daybreak" : ""}`;
+    ? caller === undefined || target.sessionId === caller
+      ? "Sends a Turn to this session"
+      : `Sends a Turn to ${model.sessions.get(target.sessionId)?.session.title || target.sessionId}`
+    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}${startsWithDaybreak(target) ? " · Daybreak" : ""}`;
 
 /**
  * What the Grant Approval shows: when, in which Workspace, what it starts, and the whole
@@ -212,12 +268,19 @@ const targetText = (target: ScheduleTarget) =>
  */
 export const scheduleDescription = (
   model: ReadModel,
-  fields: Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target">
+  fields: Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target">,
+  caller?: SessionId
 ) => {
   const workspace = model.workspaces.get(fields.workspaceId)?.name ?? fields.workspaceId;
 
-  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(fields.target)}\n${fields.message}`;
+  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(model, fields.target, caller)}\n${fields.message}`;
 };
+
+/** Leads the Approval of a create or change that asks because the user paused another Schedule. */
+const pausedNote = (paused: ReadonlyArray<Schedule>, what: string) =>
+  paused.length === 0
+    ? ""
+    : `You paused ${paused.map((s) => s.shortId).join(", ")}, made by this session or one it is linked to, so ${what} asks you first.\n`;
 
 const refuse = (rpc: string, reason: string) => new NotGranted({ what: rpc, needed: null, reason });
 
@@ -520,9 +583,11 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     const limited = yield* limitFor(model, [...starterChain(model, before.session.id)]);
 
     if (limited !== null) return yield* limited;
+    const paused = userPausedFor(model, deps.schedulesOf(model), by);
     yield* deps.authorizeSessionAction(before.session.id, {
       rpc,
-      detail: scheduleDescription(model, input),
+      detail: `${pausedNote(paused, "a new schedule")}${scheduleDescription(model, input)}`,
+      ask: paused.length > 0,
     });
 
     // The Approval may have waited: settle the owner on the session as it is now.
@@ -545,14 +610,14 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     schedule: Schedule,
     action: ScheduleAction,
     by: Actor,
-    options: { readonly change?: ScheduleChange } = {}
+    options: { readonly change?: ScheduleChange; readonly model?: ReadModel } = {}
   ) {
     const rpc = `schedules.${action}`;
 
     if (by.kind === "user") return;
     const unknown = new ScheduleUnknown({ id: schedule.id });
 
-    const { model, session } = yield* agentCaller(by, rpc).pipe(
+    const { model, session } = yield* agentCaller(by, rpc, options.model).pipe(
       Effect.catchTag("NotFound", () => Effect.fail(unknown))
     );
 
@@ -569,17 +634,33 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
       if (limited !== null) return yield* limited;
     }
 
-    if (action === "pause" || action === "cancel") return;
+    const replaces = replacing(schedule, action, options.change);
+
+    const paused =
+      replaces === null ? [] : userPausedFor(model, deps.schedulesOf(model), by, replaces);
+
+    if (!SENDS.has(action) && paused.length === 0) return;
+
+    const described = scheduleDescription(
+      model,
+      {
+        workspaceId: schedule.workspaceId,
+        message: options.change?.message ?? schedule.message,
+        rule: options.change?.rule ?? schedule.rule,
+        zone: options.change?.zone ?? schedule.zone,
+        target: options.change?.target ?? schedule.target,
+      },
+      session.id
+    );
+
     yield* deps
       .authorizeSessionAction(session.id, {
         rpc,
-        detail: scheduleDescription(model, {
-          workspaceId: schedule.workspaceId,
-          message: options.change?.message ?? schedule.message,
-          rule: options.change?.rule ?? schedule.rule,
-          zone: options.change?.zone ?? schedule.zone,
-          target: options.change?.target ?? schedule.target,
-        }),
+        detail:
+          action === "cancel"
+            ? `Cancels ${schedule.shortId}\n${described}`
+            : `${pausedNote(paused, `changing ${schedule.shortId}`)}${described}`,
+        ask: paused.length > 0,
       })
       .pipe(Effect.catchTag("NotFound", () => Effect.fail(unknown)));
   });
@@ -609,6 +690,8 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     admit,
     authorize,
     refusedAtCommit,
+    userPaused: (model: ReadModel, by: Actor, action?: Replacing) =>
+      userPausedFor(model, deps.schedulesOf(model), by, action).map((s) => s.id),
     sees: (schedule: Schedule, by: Actor, model: ReadModel) => scheduleVisible(model, schedule, by),
     check: (schedule: Schedule, model: ReadModel) => fireRefusal(model, schedule),
     /** Inside the commit: a create or resume that would pass the limit writes nothing. */

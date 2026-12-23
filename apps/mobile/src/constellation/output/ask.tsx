@@ -3,24 +3,19 @@
  * you does: Answer, the field, "Send to {task}". Opening the worker's session is secondary.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { useState } from "react";
+import { useEffect, useRef } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
+import { useKept } from "../../duo/kept.ts";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { AnswerQuestion } from "./answer.ts";
-import {
-  ANSWERED,
-  askKey,
-  askSlotView,
-  beginAnswer,
-  type ClosedAsk,
-  type Held,
-  settleSend,
-  startSend,
-} from "./askState.ts";
+import { ANSWERED, askKey, askSlotView, type ClosedAsk, type Held } from "./askState.ts";
+import { answering, heldAnswers } from "./askStore.ts";
 import type { Ask } from "./model.ts";
 
 export interface AskSlotProps {
+  /** The Task's key across Hosts (`taskKey`), which keeps its answer while the row is folded. */
+  readonly slot: string;
   /** The live question, or null once it closed. */
   readonly ask: Ask | null;
   readonly taskId: string;
@@ -123,7 +118,7 @@ const ClosedBlock = ({
   );
 };
 
-interface AskBlockProps extends Omit<AskSlotProps, "ask"> {
+interface AskBlockProps extends Omit<AskSlotProps, "ask" | "slot"> {
   readonly ask: Ask;
   readonly held: Held | null;
   readonly onBegin: () => void;
@@ -173,35 +168,35 @@ const AskBlock = ({
   );
 };
 
+const answers = answering(heldAnswers);
+
 /**
  * A row's question to the user. The answer is held by the question's identity: when the live
  * question changes or closes, the old one says what became of the answer, and the next starts clean.
  */
-export const AskSlot = (props: AskSlotProps) => {
+export const AskSlot = ({ slot, ...props }: AskSlotProps) => {
   const { ask, onAnswer } = props;
-  const [held, setHeld] = useState<Held | null>(null);
-  const view = askSlotView(held, ask);
+  const [all] = useKept(heldAnswers);
+  const view = askSlotView(all.get(slot) ?? null, ask);
+  const live = useRef(ask);
 
-  const send = async () => {
-    const next = startSend(held, ask);
-
-    if (next === null || onAnswer === null) return;
-    setHeld(next);
-    const error = await onAnswer(next.ask, next.text);
-
-    setHeld((h) => settleSend(h, askKey(next.ask), error));
-  };
+  useEffect(() => {
+    live.current = ask;
+  }, [ask]);
+  useEffect(() => () => answers.folded(slot, live.current), [slot]);
 
   const field = {
-    onText: (text: string) => setHeld((h) => (h === null ? h : { ...h, text })),
-    onSend: () => void send(),
-    onCancel: () => setHeld(null),
+    onText: (text: string) => answers.type(slot, text),
+    onSend: () => {
+      if (onAnswer !== null) void answers.send(slot, ask, onAnswer);
+    },
+    onCancel: () => answers.drop(slot),
   };
 
   return (
     <>
       {view.closed === null ? null : (
-        <ClosedBlock closed={view.closed} onDismiss={() => setHeld(null)} />
+        <ClosedBlock closed={view.closed} onDismiss={() => answers.drop(slot)} />
       )}
       {view.live === null ? null : (
         <AskBlock
@@ -209,7 +204,7 @@ export const AskSlot = (props: AskSlotProps) => {
           {...props}
           ask={view.live.ask}
           held={view.live.held}
-          onBegin={() => view.live && setHeld(beginAnswer(view.live.ask))}
+          onBegin={() => view.live && answers.begin(slot, view.live.ask)}
           field={field}
         />
       )}

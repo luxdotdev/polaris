@@ -10,7 +10,7 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { Deferred, Effect, type Layer, Predicate } from "effect";
-import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { registerLiveRedaction } from "../secrets/liveRedaction.ts";
 import { sessionRedaction } from "../secrets/sessionRedaction.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -314,5 +314,60 @@ test("a live secret the user types into a shell command is redacted where it is 
   const payloads = db.query<{ payload: string }, []>("SELECT payload FROM events").all();
   db.close();
   expect(payloads.length).toBeGreaterThan(0);
+  expect(payloads.map(({ payload }) => payload).join("\n")).not.toContain(value);
+});
+
+test("a Harness that refuses a shell Turn in its own words leaves no live secret in the log (V-507)", async () => {
+  const value = "tskey-auth-k3y-never-logged";
+  const sessionId = SessionId.make("s-shell-refused");
+  const filename = join(tempDir(), "state.sqlite");
+  const fake = makeFakeDriver("claude", { shellCommand: true, onTurn: completesTurns() });
+
+  const driver = {
+    ...fake,
+    driver: {
+      ...fake.driver,
+      open: (options: Parameters<typeof fake.driver.open>[0]) =>
+        Effect.map(fake.driver.open(options), (port) => ({
+          ...port,
+          sendTurn: (input: Parameters<typeof port.sendTurn>[0]) =>
+            input.shellCommand == null
+              ? port.sendTurn(input)
+              : Effect.fail(
+                  new HarnessError({
+                    harness: "claude",
+                    message: `could not write "${input.shellCommand.command}"`,
+                  })
+                ),
+        })),
+    },
+  };
+
+  await run(
+    engineLayer({ filename, fakes: makeFakes(), drivers: [driver] }),
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* startSession("claude", sessionId);
+        yield* registerLiveRedaction(() => sessionRedaction([value]));
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({ sessionId, command: `echo ${value}` })
+        );
+
+        const model = yield* waitFor(
+          (m) => m.sessions.get(sessionId)?.session.state === "failed",
+          SHELL_RUN_MS,
+          "the refused Turn"
+        );
+
+        expect(model.sessions.get(sessionId)!.session.lastError).toBe(
+          'could not write "echo [secret]"'
+        );
+      })
+    )
+  );
+
+  const db = new Database(filename, { readonly: true });
+  const payloads = db.query<{ payload: string }, []>("SELECT payload FROM events").all();
+  db.close();
   expect(payloads.map(({ payload }) => payload).join("\n")).not.toContain(value);
 });

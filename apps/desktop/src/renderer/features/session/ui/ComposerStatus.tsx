@@ -29,15 +29,16 @@ import { SubagentMoon } from "./subagentRow.tsx";
 const MOONS_SHOWN = 3;
 
 // As the composer narrows, Send stays put: "· nearly full" goes first (the strip says it),
-// then the permission chip keeps its glyph, then the Subagents chip its count.
+// then the permission chip keeps its glyph. The Subagents word goes by the room left instead.
 const NEARLY_FULL_WORDS = "hidden @min-[600px]/composer:inline";
 
 const PERMISSION_WORDS = "hidden @min-[500px]/composer:inline";
 
-const SUBAGENT_WORDS = "hidden @min-[440px]/composer:inline";
+// Sized by its content while there's room; needs none, so what stands beside it stays whole.
+const GIVES_WAY = "grid grid-cols-[minmax(0,max-content)]";
 
 // "Draft saved" is the first to go; "Draft not saved" stays, since it's worth knowing.
-const DRAFT_SAVED_WORDS = "hidden @min-[680px]/composer:inline";
+const DRAFT_SAVED_WORDS = "hidden @min-[680px]/composer:grid";
 
 /** Says whether the Host holds the composer's text; nothing for an empty composer. */
 export const draftCaption = (draft: string, status: DraftStatus | null): string | null => {
@@ -51,14 +52,21 @@ export const draftCaption = (draft: string, status: DraftStatus | null): string 
 const DraftCaption = ({ text }: { readonly text: string | null }) =>
   text === null ? null : (
     <span
-      data-testid="composer-draft-status"
-      title={text === "Draft saved" ? "Your other devices see this draft" : text}
       className={cn(
-        "text-caption min-w-0 truncate",
-        text === "Draft saved" ? cn("text-text-faint", DRAFT_SAVED_WORDS) : "text-text-subtle"
+        GIVES_WAY,
+        text === "Draft saved" ? cn("shrink-[1000000000000]", DRAFT_SAVED_WORDS) : "shrink"
       )}
     >
-      {text}
+      <span
+        data-testid="composer-draft-status"
+        title={text === "Draft saved" ? "Your other devices see this draft" : text}
+        className={cn(
+          "text-caption truncate",
+          text === "Draft saved" ? "text-text-faint" : "text-text-subtle"
+        )}
+      >
+        {text}
+      </span>
     </span>
   );
 
@@ -78,37 +86,52 @@ const Subagents = ({
   const noun = roster.running === 1 ? " subagent" : " subagents";
 
   return (
+    // One line shows: when the word doesn't fit it wraps below, out of view (ENG-1788).
     <span
       data-testid="composer-subagents"
-      className={cn(CHIP, "pr-gap gap-[7px] bg-transparent pl-1 hover:bg-transparent")}
+      className={cn(
+        CHIP,
+        "group/subagents pr-gap shrink-[1000000] flex-wrap content-start justify-end overflow-clip bg-transparent pl-1 hover:bg-transparent"
+      )}
     >
-      <span className="flex">
-        {moons.map((m, i) => (
-          <button
-            key={m.id}
-            type="button"
-            aria-label={`Open ${m.agent}: ${m.task}`}
-            data-testid="composer-moon"
-            onClick={() => onOpen(m.id)}
-            className={cn("flex cursor-default rounded-full", i > 0 && "-ml-1.5")}
-          >
-            <SubagentMoon index={m.index} working harness={m.harness ?? harness} />
-          </button>
-        ))}
+      <span className="flex h-full shrink-0 items-center gap-[7px]">
+        <span className="flex">
+          {moons.map((m, i) => (
+            <button
+              key={m.id}
+              type="button"
+              aria-label={`Open ${m.agent}: ${m.task}`}
+              data-testid="composer-moon"
+              onClick={() => onOpen(m.id)}
+              className={cn("flex cursor-default rounded-full", i > 0 && "-ml-1.5")}
+            >
+              <SubagentMoon index={m.index} working harness={m.harness ?? harness} />
+            </button>
+          ))}
+        </span>
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          // The word can be out of view; the name keeps it.
+          aria-label={`${roster.running}${noun}`}
+          title="Preview subagents in Output"
+          data-testid="composer-subagents-list"
+          onClick={onList}
+          // `after` carries the click over the word beside it; the chip clips the rest.
+          className="text-caption text-text-subtle hover:text-text-default tabular relative cursor-default whitespace-nowrap after:absolute after:-inset-y-2 after:left-0 after:w-40"
+        >
+          {roster.running}
+        </button>
       </span>
-      <button
-        type="button"
-        aria-haspopup="listbox"
-        // The words hide as the composer narrows; the name keeps them.
-        aria-label={`${roster.running}${noun}`}
-        title="Preview subagents in Output"
-        data-testid="composer-subagents-list"
-        onClick={onList}
-        className="text-caption text-text-subtle hover:text-text-default tabular cursor-default whitespace-nowrap"
+      <span
+        aria-hidden="true"
+        className={cn(
+          GIVES_WAY,
+          "text-caption text-text-subtle group-has-[[aria-haspopup]:hover]/subagents:text-text-default h-full content-center whitespace-pre"
+        )}
       >
-        {roster.running}
-        <span className={SUBAGENT_WORDS}>{noun}</span>
-      </button>
+        {noun}
+      </span>
     </span>
   );
 };
@@ -199,7 +222,7 @@ const Permission = ({
           className={cn(CHIP, "px-row-x text-text-default gap-[7px]")}
         >
           <PermissionGlyph mode={current} />
-          <span className={cn("text-caption font-medium", PERMISSION_WORDS)}>
+          <span className={cn("text-caption font-medium whitespace-nowrap", PERMISSION_WORDS)}>
             {permissionLabel(current)}
           </span>
           <svg

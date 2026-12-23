@@ -6,6 +6,7 @@ import {
   mapFinalWatchNotify,
   mapWatchTurn,
   mapFirstTurn,
+  mapSettledQuestion,
   mapGraphEvent,
   mapResourceEvent,
   quintText,
@@ -232,6 +233,19 @@ const attachFinalWatchNotify = (
   }
 };
 
+const attachSettledQuestion = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
+  requestId: string,
+  host: string
+) => {
+  for (const group of groups.values()) {
+    const settled = mapSettledQuestion(group, requestId, host);
+
+    if (settled.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...settled]);
+  }
+};
+
 const mapBatchEvents = (
   groups: Map<string, ReplayGroup>,
   batch: ConstellationTrace["batches"][number],
@@ -259,6 +273,11 @@ const mapBatchEvents = (
     } else if (DomainEvent.guards.TurnEnded(event)) {
       attachLeadTurn(mapped, groups, event, batch.hostId);
       attachWatchTurn(mapped, groups, event.turn, batch.hostId, false);
+    } else if (
+      DomainEvent.guards.ApprovalResolved(event) ||
+      DomainEvent.guards.ApprovalWithdrawn(event)
+    ) {
+      attachSettledQuestion(mapped, groups, event.requestId, batch.hostId);
     } else if (DomainEvent.guards.SessionNotified(event)) {
       attachFinalWatchNotify(mapped, groups, event, batch.hostId);
     } else if (resourceEvent(event)) {

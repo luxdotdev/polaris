@@ -20,6 +20,7 @@ const HOSTS = [
   "ScrollView",
   "Switch",
   "ActivityIndicator",
+  "KeyboardAvoidingView",
 ] as const;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.

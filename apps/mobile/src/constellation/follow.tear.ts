@@ -1,6 +1,6 @@
 /**
  * The constellation watch (17-8) under interleavings: status and lead reads answered out of order
- * or after their subscription closed, reconnects, another constellation opened, and unmounting.
+ * or after their subscription closed, reads that run out of time and retry (ENG-1681), reconnects, another constellation opened, and unmounting.
  */
 import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
 import { Option } from "effect";
@@ -27,6 +27,13 @@ interface App {
   stale: (() => void) | null;
   /** Which subscription asked each status read. */
   readonly statusAskedBy: number[];
+  /** Status reads whose time ran out: a late reply to one changes nothing. */
+  readonly expired: Set<number>;
+  /** The open subscription's last read ran out, and nothing fresh has come since. */
+  behind: boolean;
+  wrongBehind: string | null;
+  /** A retry fired while behind and asked the Host nothing. */
+  stuck: boolean;
   /** The open subscription has had its Snapshot: only its own values may show now. */
   heard: boolean;
   staleShown: string | null;
@@ -48,6 +55,9 @@ type Act =
   | { readonly op: "snapshot" }
   | { readonly op: "status"; readonly index: number }
   | { readonly op: "lead"; readonly index: number }
+  /** Every status read in flight runs out of time. */
+  | { readonly op: "expire" }
+  | { readonly op: "retry" }
   /** A new connection; `overlap` leaves the old subscription's cleanup for a later `cleanup`. */
   | { readonly op: "reconnect"; readonly overlap: boolean }
   | { readonly op: "cleanup" }
@@ -60,6 +70,9 @@ interface Snap {
   readonly pendingLeads: ReadonlyArray<number>;
   readonly otherShown: string | null;
   readonly staleShown: string | null;
+  readonly wrongBehind: string | null;
+  readonly stuck: boolean;
+  readonly reading: boolean;
   readonly stalePending: boolean;
   readonly changedAfterUnmount: boolean;
   readonly lead: number | null;
@@ -73,9 +86,29 @@ const subscribe = (app: App, overlap = false) => {
   } else app.close?.();
   app.subscription += 1;
   app.heard = false;
+  app.behind = false;
+  const { subscription } = app;
   const ask = app.store.open({ hostId: "mac", constellationId: app.opened, epoch: app.epoch });
 
-  app.close = follow(app.host.client, ask, app.store.step, app.host.later);
+  app.close = follow(app.host.client, ask, app.store.step, app.host.later, (stop, ms) => {
+    app.statusAskedBy.push(subscription);
+
+    return app.host.deadline(stop, ms);
+  });
+};
+
+/** The open subscription's status read still waiting on the Host. */
+const inFlight = (app: App): boolean =>
+  app.statusAskedBy.some(
+    (by, i) =>
+      by === app.subscription && app.host.statusReads[i]?.answered === false && !app.expired.has(i)
+  );
+
+const expire = (app: App) => {
+  if (inFlight(app)) app.behind = true;
+
+  for (const [i, read] of app.host.statusReads.entries()) if (!read.answered) app.expired.add(i);
+  app.host.expire();
 };
 
 const record = (app: App) => {
@@ -105,6 +138,10 @@ const open = (): App => {
     close: null,
     stale: null,
     statusAskedBy: [],
+    expired: new Set(),
+    behind: false,
+    wrongBehind: null,
+    stuck: false,
     heard: false,
     staleShown: null,
     asker: null,
@@ -123,14 +160,18 @@ const open = (): App => {
   return app;
 };
 
+const answerStatus = (app: App, index: number) => {
+  const read = app.host.statusReads[index];
+
+  app.asker = app.statusAskedBy[index] ?? null;
+
+  if (app.asker === app.subscription && !app.expired.has(index)) app.behind = false;
+
+  answer(read, sourceNamed(`${read?.for}/${app.statusAskedBy[index]}/status${index}`));
+};
+
 const run = (app: App, a: Act) => {
-  if (a.op === "status") {
-    const read = app.host.statusReads[a.index];
-
-    app.asker = app.statusAskedBy[a.index] ?? null;
-
-    return answer(read, sourceNamed(`${read?.for}/${app.statusAskedBy[a.index]}/status${a.index}`));
-  }
+  if (a.op === "status") return answerStatus(app, a.index);
 
   if (a.op === "lead") {
     if (app.unmounted === null && app.leadAskedBy[a.index] === app.subscription)
@@ -139,11 +180,16 @@ const run = (app: App, a: Act) => {
     return answer(app.host.leadReads[a.index], leadSnapshot(`lead${a.index}`));
   }
 
+  if (a.op === "expire") return expire(app);
+
+  if (a.op === "retry") return app.host.fire();
+
   if (app.unmounted !== null) return;
 
   if (a.op === "snapshot") {
     app.sent += 1;
     app.heard = true;
+    app.behind = false;
 
     return app.host.snapshot(sourceNamed(`${app.opened}/${app.subscription}/snapshot${app.sent}`));
   }
@@ -176,14 +222,15 @@ const leadIndex = (app: App): number | null => {
 
 const observe = (app: App): Snap => {
   const lead = leadIndex(app);
+  const says = Option.getOrNull(app.store.get().feed.value)?.behind ?? false;
+
+  if (app.unmounted === null && app.heard && says !== app.behind)
+    app.wrongBehind = `the feed says behind: ${says}, the Host's reads say ${app.behind}`;
 
   // Reads asked during the step that just ran came from the subscription open now.
   while (app.leadAskedBy.length < app.host.leadReads.length)
     app.leadAskedBy.push(app.asker ?? app.subscription);
   app.asker = null;
-
-  while (app.statusAskedBy.length < app.host.statusReads.length)
-    app.statusAskedBy.push(app.subscription);
   const newer = app.landable.filter((i) => lead !== null && i > lead);
 
   return {
@@ -192,6 +239,9 @@ const observe = (app: App): Snap => {
     pendingLeads: app.host.leadReads.flatMap((r, i) => (r.answered ? [] : [i])),
     otherShown: app.otherShown,
     staleShown: app.staleShown,
+    wrongBehind: app.wrongBehind,
+    stuck: app.stuck,
+    reading: inFlight(app),
     stalePending: app.stale !== null,
     changedAfterUnmount: app.changedAfterUnmount,
     lead,
@@ -204,6 +254,9 @@ const watchHost = host<App, Act, null, Snap>({
   act: async (app, a) => {
     run(app, a);
     await settle();
+
+    if (a.op === "retry" && app.unmounted === null && app.behind && !inFlight(app))
+      app.stuck = true;
 
     // The burst's re-read, so each snapshot's status read is asked within the step.
     if (a.op === "snapshot") {
@@ -234,6 +287,9 @@ export default test<Act, undefined, { watch: typeof watchHost }>({
 
     if (s.unmounted) return list;
     list.push(choice<Act>({ op: "snapshot" }, 3));
+    list.push(choice<Act>({ op: "retry" }, 2));
+
+    if (s.reading) list.push(choice<Act>({ op: "expire" }, 3));
     list.push(choice<Act>({ op: "reconnect", overlap: false }));
     list.push(choice<Act>({ op: "reconnect", overlap: true }));
     list.push(choice<Act>({ op: "open", opened: "A" }));
@@ -257,6 +313,8 @@ export default test<Act, undefined, { watch: typeof watchHost }>({
     );
     assert(s.otherShown === null, "only-the-open-constellation-shows", s.otherShown ?? "");
     assert(s.staleShown === null, "closed-subscription-never-lands", s.staleShown ?? "");
+    assert(s.wrongBehind === null, "delayed-means-unanswered", s.wrongBehind ?? "");
+    assert(!s.stuck, "behind-keeps-retrying", "a retry asked the Host nothing");
     assert(
       s.lead === s.newestLead,
       "older-lead-never-replaces-newer",

@@ -39,6 +39,7 @@ export interface SelfProfilerDeps {
   readonly maxBytes?: number;
   readonly maxNodes?: number;
   readonly cooldownMs?: number;
+  /** Milliseconds that never step back, unlike the wall clock. */
   readonly now?: () => number;
   readonly developerMode?: DeveloperModeState["Service"];
   readonly pollMs?: number;
@@ -292,7 +293,7 @@ export const selfProfiler = (
   const secondMs = deps.secondMs ?? 1_000;
   const maxNodes = deps.maxNodes ?? MAX_PROFILE_NODES;
   const cooldownMs = deps.cooldownMs ?? SELF_COOLDOWN_MS;
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? (() => performance.now());
   let endedAt: number | null = null;
 
   const acquireSlot = Effect.acquireRelease(

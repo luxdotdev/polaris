@@ -13,6 +13,8 @@ import {
   DaemonRpcs,
   HarnessAvailability,
   HostHarnesses,
+  Model,
+  ModelId,
   PersonId,
   type RemoteAgentRouteStatus,
   RemoteAgentRpcs,
@@ -28,6 +30,7 @@ import {
   makeFakes,
 } from "../engine/testing.ts";
 import { Availability } from "../harness/availability/Availability.ts";
+import { HarnessModelLists } from "../harness/HarnessRpcs.ts";
 import {
   DeviceSocket,
   handshake,
@@ -41,6 +44,7 @@ import { HostSecrets } from "../secrets/index.ts";
 import { type FakeIssuer, type JwtClaims, startFakeIssuer } from "../shares/issuer.testing.ts";
 import { startServer } from "../transport/server.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+import { HarnessRegistry } from "../services.ts";
 import { RemoteAgentServing } from "./serve.ts";
 
 const GATEWAY = "https://mcp.example.test";
@@ -96,12 +100,24 @@ const codex = new HarnessAvailability({
 
 const harnesses = new HostHarnesses({ harnesses: [codex], checkedAt: new Date().toISOString() });
 
+const model = Model.make({
+  id: ModelId.make("gpt-fixture"),
+  name: "Fixture",
+  description: null,
+  efforts: [],
+  defaultEffort: null,
+  isDefault: true,
+});
+
 /** The Engine with a fake Harness and one Workspace, behind the gateway's server. */
 const handlersIn = (root: string) => {
+  const fake = makeFakeDriver("codex", { onTurn: completesTurns() });
+  const driver = { ...fake.driver, listModels: Effect.succeed([model]) };
+
   const engine = engineLayer({
     filename: join(root, "events.sqlite"),
     fakes: makeFakes(),
-    drivers: [makeFakeDriver("codex", { onTurn: completesTurns() })],
+    drivers: [{ ...fake, driver }],
   });
 
   const workspace = Layer.effectDiscard(
@@ -120,6 +136,13 @@ const handlersIn = (root: string) => {
   });
 
   return Layer.merge(RemoteAgentServing, workspace).pipe(
+    Layer.provide(HarnessModelLists.layer),
+    Layer.provide(
+      Layer.succeed(HarnessRegistry)({
+        get: () => Effect.succeed(driver),
+        all: Effect.succeed([driver]),
+      })
+    ),
     Layer.provide(Layer.merge(engine, availability))
   );
 };
@@ -233,6 +256,10 @@ test("a gateway with a valid token delegates and reads a session; other people a
 
         const summary = yield* link.client["remoteAgent.summary"]({ token: yield* token() });
         expect(summary.workspaces).toEqual([{ name: "Polaris" }]);
+        // Nothing had listed this Host's Models before the gateway asked.
+        expect(summary.harnesses).toEqual([
+          { kind: "codex", isDefault: true, models: ["gpt-fixture"] },
+        ]);
 
         const started = yield* link.client["remoteAgent.call"]({
           token: yield* token(),

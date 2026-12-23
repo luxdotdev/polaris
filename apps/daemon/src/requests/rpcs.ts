@@ -284,7 +284,8 @@ export const watchSnapshot = (
             watches.set(
               dir,
               subscribeDirectoryChanges(dir, (path) => {
-                if (mayHoldRequests(path)) Queue.offerUnsafe(ticks, undefined);
+                // The folder's own path stands for a dropped change, dot in its name or not.
+                if (path === dir || mayHoldRequests(path)) Queue.offerUnsafe(ticks, undefined);
               })
             );
       };
@@ -302,8 +303,11 @@ export const watchSnapshot = (
       const tree = search.watch(root).pipe(
         Stream.mapError(unavailable),
         Stream.filter((batch) =>
-          batch.some((change) =>
-            change.kind !== "modified" ? mayHoldRequests(change.path) : relevant(change.path)
+          batch.some(
+            (change) =>
+              // The tree watch names only the root when it lost events (ENG-1748).
+              change.path === root ||
+              (change.kind !== "modified" ? mayHoldRequests(change.path) : relevant(change.path))
           )
         ),
         Stream.as(undefined)

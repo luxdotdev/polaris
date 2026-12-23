@@ -151,12 +151,15 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
 ) {
   const harnesses = (yield* ports.harnesses()).filter((harness) => harness.ready);
 
-  const withModels = yield* Effect.forEach(harnesses, (harness, index) =>
-    Effect.map(ports.models(harness.kind, false), (models) => ({
-      kind: harness.kind,
-      isDefault: index === 0,
-      models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),
-    }))
+  const withModels = yield* Effect.forEach(
+    harnesses,
+    (harness, index) =>
+      Effect.map(ports.models(harness.kind, false), (models) => ({
+        kind: harness.kind,
+        isDefault: index === 0,
+        models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),
+      })),
+    { concurrency: "unbounded" }
   );
 
   const model = yield* ports.store.model;

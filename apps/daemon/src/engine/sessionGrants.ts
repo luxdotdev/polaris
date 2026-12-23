@@ -106,7 +106,11 @@ export class SessionGrants extends Context.Service<
               title: `Allow this session to ${Match.value(needed).pipe(
                 Match.when("settings", () => "change settings"),
                 Match.when("start", () => "start a session"),
-                Match.when("schedule", () => "make or change a schedule"),
+                Match.when("schedule", () =>
+                  input.rpc === "schedules.cancel"
+                    ? "cancel a schedule you paused"
+                    : "make or change a schedule"
+                ),
                 Match.orElse(() => "send or stop a turn")
               )}?`,
               detail: input.detail ?? grantActionDescription(model, input),
@@ -118,8 +122,9 @@ export class SessionGrants extends Context.Service<
                 action: what,
                 targetSessionId: target,
                 rememberable:
-                  needed !== "turn" ||
-                  (target !== null && inStarterChain(model, sessionId, target)),
+                  input.ask !== true &&
+                  (needed !== "turn" ||
+                    (target !== null && inStarterChain(model, sessionId, target))),
               },
             });
 

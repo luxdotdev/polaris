@@ -1,6 +1,6 @@
 import "../../test/dom.testing.ts";
-import { TurnDetail, TurnId, TurnPage } from "@polaris/protocol";
-import { act, cleanup, render } from "@testing-library/react";
+import { TurnDetail, TurnId, TurnPage, WorkspaceId } from "@polaris/protocol";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../routes/commands.ts";
@@ -11,6 +11,9 @@ import { emptySessionModel, withOlderTurns } from "../../store/sessionModel.ts";
 import { type AppState, type Connection, initialState, sessionKey } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
+import { OriginsCard } from "../editor/origins/Card.tsx";
+import type { Lookup } from "../editor/origins/data.ts";
+import { bindOriginNavigation, openOriginSession } from "../editor/origins/navigate.ts";
 import { type Row } from "./model/conversation.ts";
 import { olderPages, useOlderTurns } from "./older.ts";
 import {
@@ -155,4 +158,58 @@ test("a refused page reports the load failure, not an absent source turn", async
   await act(async () => requestTurn(target));
   expect(failures).toEqual(["load-failed"]);
   expect(turnRequests.getState().pending).toBeNull();
+});
+
+test("a session row in the Origins card opens its session and pages back to the Turn", async () => {
+  const bridge = installFakeBridge();
+
+  bridge.answerOk(
+    "session.turns",
+    TurnPage.make({ turns: [detail(source, 0)], sequence: seq(2), hasMore: false })
+  );
+  const { revealed } = mount(3);
+  const opened: string[] = [];
+  const unbind = bindOriginNavigation((to) => opened.push(sessionKey(to.hostKey, to.sessionId)));
+
+  const hosts: ReturnType<Lookup["hosts"]> = [
+    {
+      hostKey,
+      label: "This Mac",
+      answer: {
+        kind: "answered",
+        lines: [{ line: 1, origins: [{ sessionId, turnIds: [source] }] }],
+        sessions: [
+          {
+            sessionId,
+            workspaceId: WorkspaceId.make("w"),
+            title: "Parser work",
+            harness: "claude",
+            sessionState: "idle",
+            archived: false,
+            celestial: null,
+            turns: [{ turnId: source, number: 1, time: 0, prompt: "Fix the parser" }],
+          },
+        ],
+      },
+    },
+  ];
+
+  const card = render(
+    <OriginsCard
+      line={1}
+      fileName="a.ts"
+      commit={null}
+      lookup={{ hosts: () => hosts, subscribe: () => noop }}
+      now={0}
+      onOpenSession={openOriginSession}
+      onOpenCommit={noop}
+      onClose={noop}
+    />
+  );
+
+  await act(async () => void fireEvent.click(card.getByRole("button", { name: /Parser work/ })));
+  unbind();
+
+  expect(opened).toEqual([key]);
+  expect(revealed).toEqual([source]);
 });

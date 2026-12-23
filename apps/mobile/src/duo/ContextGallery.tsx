@@ -67,8 +67,10 @@ export const ContextGallery = () => {
       <View style={[styles.second, { paddingRight: insets.right, paddingTop: insets.top }]}>
         <ContextView
           key={data}
+          folded
+          connection="connected"
+          hostName={null}
           context={context}
-          connecting={false}
           files={files}
           rows={rows}
           failure={data === "failed" ? "Couldn't send: lucas-mac-studio is reconnecting." : null}

@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
-import { HostId, SessionId, TurnId, Timestamp } from "../ids.ts";
+import { HostId, RequestId, SessionId, TurnId, Timestamp } from "../ids.ts";
 import { optionalNullable } from "../models.ts";
 import {
   AttemptWaiting,
@@ -254,6 +254,8 @@ export const constellationEventFields = {
     detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
     /** An internal correction for choices the Navigator put in Turn text. */
     navigatorReask: Schema.optionalKey(Schema.Literal(true)),
+    /** The Lead's Harness question this relays; it wakes the Navigator only while that is pending. */
+    harnessRequestId: Schema.optionalKey(RequestId),
     amend: Schema.optionalKey(Schema.Literal(true)),
   },
   WorkerInputDelivered: {

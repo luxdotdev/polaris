@@ -21,6 +21,9 @@ import { type ConstellationSource, constellationView } from "../model.ts";
 import { paperConstellation } from "../output/paper.testing.ts";
 import type { Followed } from "../feed.ts";
 import { observeFeed } from "../follow.testing.ts";
+import { initialFeed, reduceFeed } from "./index.ts";
+
+type Feed = typeof initialFeed;
 
 const now = Date.parse("2026-12-15T12:00:00Z");
 
@@ -342,6 +345,19 @@ test("a trailing read at an older graph revision cannot restore an approved Clai
   } finally {
     close();
   }
+});
+
+test("an answer at an older graph revision still ends the wait: the Host is answering (ENG-1681)", () => {
+  const read = (state: Feed, source: ConstellationSource | null) =>
+    reduceFeed(reduceFeed(state, { kind: "start" }), { kind: "status", source });
+
+  const shown = reduceFeed(initialFeed, { kind: "item", item: snapshot(approved) });
+  const unanswered = read(shown, null);
+  expect(unanswered.behind).toBe(true);
+
+  const answered = read(unanswered, original);
+  expect(answered.behind).toBe(false);
+  expect(answered.source).toEqual(shown.source);
 });
 
 for (const handover of [false, true]) {

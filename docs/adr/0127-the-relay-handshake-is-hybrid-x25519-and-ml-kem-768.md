@@ -164,7 +164,11 @@ noble's and are kept. A Host that gets an `ek` failing them answers nothing (`ma
 - `noise-handshake` replaces `ck` and `k` on every MixKey without clearing the old buffers, so
   `hfs.ts` does each X25519 itself and mixes through `mixKeyNormal`, zeroing the input and the
   HKDF output the mix replaced, and the halves Split leaves beside the two session keys. Out
-  of reach without patching the library: HKDF's extracted key and HMAC's pads.
+  of reach without patching the library: HKDF's extracted key. HMAC zeroes its own pads, and the
+  Mobile App's `sodium-universal` shim zeroes the joined copy it hashes them from (ENG-1256).
+- The two transport keys live as long as their session: `RelaySession.dispose()` zeroes them and
+  refuses further records. The Daemon, the gateway and the device's session transport each call
+  it when the session ends, whoever ended it, and on a session that only answered a link request.
 - `vendor.d.ts` declares `noise-handshake/symmetric-state`. `THIRD_PARTY_NOTICES.md` and
   `bun run licenses:check` take the new dependency.
 - `polaris selftest` gains an ML-KEM line next to `libsodium: ok`.

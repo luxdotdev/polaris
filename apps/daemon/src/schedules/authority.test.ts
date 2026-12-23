@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
-import { ScheduleAuthority, ScheduleTarget, Starter, WorkspaceId } from "@polaris/protocol";
+import {
+  ScheduleAuthority,
+  ScheduleTarget,
+  SessionId,
+  Starter,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
 import { scheduleDescription, scheduleTargetRefusal } from "./authority.ts";
 import { waitForModel } from "./events.testing.ts";
+import { patchSchedule } from "./fold.ts";
 import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import {
@@ -188,6 +195,61 @@ test("without Daybreak an agent can't send its chain's Daybreak Schedule, nor it
       expect(s.policy.check(schedule, off)).toMatchObject({ reason: "revoked" });
     })
   ));
+
+for (const [name, state, change] of [
+  ["changing", "active", { message: "Later" }],
+  ["reopening", "done", { endsAt: null }],
+] as const)
+  test(`while the user's pause stands, ${name} a Daybreak Schedule asks the user, and without Daybreak is refused unasked`, () =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* setup();
+        yield* allowStarts(s);
+        const plain = yield* s.store.model;
+        const { start } = newSession();
+        const daybreak = { model: "gpt-6-sol", daybreak: true };
+        const target = ScheduleTarget.cases.NewSession.make({ start: { ...start, ...daybreak } });
+
+        const admitting = yield* Effect.forkChild(
+          s.policy.admit(input(s.workspace), agent(root), plain)
+        );
+
+        yield* s.respond(root, true, "session");
+        const owner = yield* Fiber.join(admitting);
+        const schedule = scheduleOf(owner, s.workspace, target, state);
+
+        const paused = patchSchedule(scheduleOf(owner, s.workspace, newSession(), "paused"), {
+          pauseReason: "user",
+        });
+
+        s.book.push(schedule, paused);
+        const now = yield* s.store.model;
+
+        /** The refusal's reason, or the Approval it opened instead. */
+        const outcome = (on: boolean) =>
+          Effect.raceFirst(
+            Effect.map(
+              Effect.result(
+                s.policy.authorize(schedule, "change", agent(root), {
+                  change,
+                  model: patched(now, root, { ...daybreak, daybreak: on }),
+                })
+              ),
+              (result) =>
+                Result.isFailure(result) && "reason" in result.failure ? result.failure.reason : ""
+            ),
+            Effect.map(
+              waitForModel((m) => (m.sessions.get(root)?.pending.size ?? 0) > 0),
+              (m) => [...m.sessions.get(root)!.pending.values()][0]!.detail
+            )
+          );
+
+        expect(yield* outcome(false)).toContain("which this session runs without");
+        expect((yield* s.store.model).sessions.get(root)?.pending.size).toBe(0);
+        // The remembered Grant isn't enough while the pause stands.
+        expect(yield* outcome(true)).toStartWith(`You paused ${paused.shortId},`);
+      })
+    ));
 
 test("a firing is refused once the creator's Grants are revoked or its chain is gone", () =>
   run(
@@ -395,5 +457,55 @@ test("an agent sees and changes only its Starter chain's Schedules, unless it ho
       const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
       const usersRefused = yield* Effect.result(s.policy.authorize(users, "cancel", agent(other)));
       expect(Result.isFailure(usersRefused) && usersRefused.failure._tag).toBe("NotGranted");
+    })
+  ));
+
+test("the user's pause asks across the maker's linked sessions, and of anyone who cancels it", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const sibling = SessionId.make("sibling");
+      yield* s.start(sibling, root);
+      yield* s.start(other);
+      yield* waitForModel((m) =>
+        [child, sibling, other].every((id) => m.sessions.get(id)?.session.state === "working")
+      );
+
+      const own = (id: SessionId) =>
+        input(s.workspace, ScheduleTarget.cases.OwnSession.make({ sessionId: id }));
+
+      // The Workspace holds the Grant, so nothing below asks for want of it.
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(own(child), agent(child), yield* s.store.model)
+      );
+
+      yield* s.respond(child, true, "workspace");
+
+      const paused = patchSchedule(
+        scheduleOf(yield* Fiber.join(admitting), s.workspace, own(child).target, "paused"),
+        { pauseReason: "user" }
+      );
+
+      s.book.push(paused);
+      const model = yield* s.store.model;
+
+      for (const id of [root, child, sibling]) {
+        const asking = yield* Effect.forkChild(s.policy.admit(own(id), agent(id), model));
+        expect((yield* s.respond(id, true)).detail).toContain(`You paused ${paused.shortId}`);
+        yield* Fiber.join(asking);
+      }
+
+      // Another chain's create doesn't ask, but its cancel of the paused one does.
+      expect((yield* s.policy.admit(own(other), agent(other), model)).chain).toEqual([other]);
+
+      const cancelling = yield* Effect.forkChild(
+        Effect.result(s.policy.authorize(paused, "cancel", agent(other)))
+      );
+
+      const request = yield* s.respond(other, false);
+      expect(request.detail).not.toContain("this session");
+      expect(Result.isFailure(yield* Fiber.join(cancelling))).toBe(true);
+      yield* s.policy.authorize(paused, "pause", agent(other));
     })
   ));

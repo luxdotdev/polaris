@@ -117,6 +117,7 @@ export class DeviceSession implements ByteTransport {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
+    this.session.dispose();
     Queue.endUnsafe(this.queue);
     this.sink.ended(this);
   }
