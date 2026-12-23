@@ -67,8 +67,10 @@ Expo Router (ADR 0145): `src/app/` holds only route files, and every file there 
   sheets, `DuoShell`, the Link-first gate of a release build). Its first screen is `(tabs)`, the
   system tab bar (`NativeTabs`): Sessions, Review and Settings, each its own stack under a large
   title (`src/navigation/TabStack.tsx`), with Hosts on the Settings tab's stack so the tab bar
-  stays. The thread, New agent session, the constellation, a Turn's review, Link and Product
-  telemetry are pushed over the tabs and keep their own headers for now. Sessions has the system's
+  stays. Devices and Product telemetry are pushed over the tabs under the system's header too
+  (`SETTINGS_PAGES` in `presentation.ts`; `LargeTitlePage` is their list over the horizon). The
+  thread, New agent session, the constellation, a Turn's review and Link are pushed over the tabs
+  with chrome of their own. Sessions has the system's
   search and the New agent session button in its header.
 - **The adapter.** Screens still push a `Route` (`src/navigation/route.ts`). `href.ts` turns a
   Route into its path and the router's focused segments back into the Route on top, which
