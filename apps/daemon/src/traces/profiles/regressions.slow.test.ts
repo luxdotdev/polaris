@@ -168,6 +168,8 @@ test("P4-3: finished recordings are not evicted for bytes an active recording ho
   const root = newTempDir("rp4-ret-", { short: true });
   const checkout = "/checkout";
 
+  const now = Date.UTC(2026, 0, 9);
+
   const recording = (id: string, status: Profile["status"], ageMs: number) =>
     Profile.make({
       id: ProfileId.make(id),
@@ -175,7 +177,7 @@ test("P4-3: finished recordings are not evicted for bytes an active recording ho
       runtime: "node",
       pid: 4242,
       turn: null,
-      startedAt: Timestamp.make(new Date(Date.now() - ageMs).toISOString()),
+      startedAt: Timestamp.make(new Date(now - ageMs).toISOString()),
       durationMs: status === "completed" ? 10 : 0,
       path: null,
       status,
@@ -189,7 +191,7 @@ test("P4-3: finished recordings are not evicted for bytes an active recording ho
       active,
       maxBytes: 4000,
       maxAgeMs: 7 * 86400_000,
-      now: Date.now(),
+      now,
       operation,
       id,
       ...(profile === undefined ? undefined : { profile }),
@@ -448,7 +450,8 @@ for (const binary of ["node", "bun"])
           script,
           `
 const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
-require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify(child.pid));
+require("node:fs").writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, JSON.stringify(child.pid));
+require("node:fs").renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)});
 setInterval(()=>{},1000);
 `
         );
@@ -469,7 +472,7 @@ setInterval(()=>{},1000);
           expect(isRunning(descendant)).toBe(true);
           await runtime.dispose();
           expect(isRunning(original.pid)).toBe(false);
-          await until(() => !isRunning(descendant!), 5000);
+          await until(() => !isRunning(descendant!));
           expect(isRunning(descendant)).toBe(false);
 
           const directory = await profileDirectory(

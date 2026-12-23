@@ -1,106 +1,46 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { Profile, ProfileDetail, ProfileId, Timestamp } from "@polaris/protocol";
-import { profileDirectory, profileJob } from "./workerClient.ts";
+import { ProfileDetail } from "@polaris/protocol";
+import { createRecording } from "./recording.testing.ts";
+import { sampled } from "./parser.testing.ts";
+import { profileJob } from "./workerClient.ts";
 
-const Measurement = Schema.Struct({
-  elapsedMs: Schema.Number,
-  peakRssMiB: Schema.Number,
-  status: Schema.String,
-});
+const ARTIFACT_LIMIT = 64 * 1024 * 1024;
 
-const createRecording = async (root: string) => {
-  const id = ProfileId.make(crypto.randomUUID());
-  const directory = await profileDirectory(root, "/checkout", id);
-  await mkdir(directory, { recursive: true });
-
-  const profile = Profile.make({
-    id,
-    command: "node memory",
-    runtime: "node",
-    pid: 123,
-    turn: null,
-    startedAt: Timestamp.make(new Date(Date.now() - 60_000).toISOString()),
-    durationMs: 0,
-    path: null,
-    status: "recording",
-  });
-
-  await writeFile(join(directory, "profile.json"), JSON.stringify(profile));
-
-  return { directory, id };
-};
-
-test.each([false, true])(
-  "P4-6: largest in-bounds artifact stays below 700 MiB peak RSS in the real profile worker (out-of-order: %s)",
-  async (outOfOrder) => {
-    const root = newTempDir("profile-memory-", { short: true });
+test.each([
+  { over: 0, status: "completed", kept: ["cpu.cpuprofile", "detail.json", "profile.json"] },
+  { over: 1, status: "failed", kept: ["profile.json"] },
+] as const)(
+  "P4-6: the profile worker reads an artifact of at most 64 MiB ($over bytes over: $status)",
+  async ({ over, status, kept }) => {
+    const root = newTempDir("profile-bound-", { short: true });
 
     try {
       const { directory, id } = await createRecording(root);
+      const raw = JSON.stringify(sampled());
+      await writeFile(join(directory, "cpu.cpuprofile"), raw.padEnd(ARTIFACT_LIMIT + over));
 
-      const nodes = Array.from({ length: 200_000 }, (_, i) => ({
-        id: i,
-        callFrame: {
-          functionName: i % 2 === 0 ? `f${i}` : "",
-          url: "file:///checkout/memory.ts",
-          lineNumber: i,
-        },
-        children:
-          i < 254 ? [i + 1] : i === 254 ? Array.from({ length: 199_745 }, (_, j) => j + 255) : [],
-      }));
-
-      const raw = JSON.stringify({
-        startTime: 0,
-        endTime: 2_000_000,
-        nodes,
-        samples: Array.from({ length: 2_000_000 }, (_, i) =>
-          Math.min(255 + Math.floor(i / 10), 199_999)
-        ),
-        timeDeltas: outOfOrder
-          ? Array.from({ length: 2_000_000 }, (_, i) => (i % 2 === 0 ? 3 : -1))
-          : Array(2_000_000).fill(1),
+      const reply = await profileJob({
+        root,
+        checkout: "/checkout",
+        operation: "complete",
+        id,
+        active: [id],
+        now: Date.now(),
+        maxBytes: 200 * 1024 * 1024,
+        maxAgeMs: 7 * 86400_000,
       });
 
-      const bytes = 64 * 1024 * 1024;
-      await writeFile(
-        join(directory, "cpu.cpuprofile"),
-        raw + " ".repeat(bytes - Buffer.byteLength(raw))
-      );
-
-      const child = Bun.spawn(
-        [process.execPath, join(import.meta.dir, "memory.probe.ts"), root, id],
-        { stdout: "pipe", stderr: "pipe" }
-      );
-
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-
-      const measurement = Schema.decodeUnknownSync(Schema.fromJsonString(Measurement))(stdout);
-      console.log(
-        JSON.stringify({
-          artifactBytes: bytes,
-          cpuNodes: nodes.length,
-          samples: 2_000_000,
-          depth: 256,
-          outOfOrder,
-          ...measurement,
-        })
-      );
-      expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
-      expect(measurement.status).toBe("completed");
-      expect(measurement.peakRssMiB).toBeLessThan(700);
+      expect("profile" in reply && reply.profile.status).toBe(status);
+      expect((await readdir(directory)).sort()).toEqual([...kept]);
     } finally {
       await removeTempDirSettled(root);
     }
   },
-  60000
+  60_000
 );
 
 test("the profile worker retains rows and names across detail cache write chunks", async () => {

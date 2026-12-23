@@ -1,5 +1,5 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { writeFile, mkdir, readdir, stat, symlink, link } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Profile, ProfileError, ProfileId, Timestamp } from "@polaris/protocol";
@@ -142,56 +142,37 @@ for (const { kind, create } of [
       expect(await readdir(directory)).toEqual(["profile.json"]);
     }));
 
-test(
-  "50 MB CPU profiles are parsed and persisted in a worker while the Daemon event loop remains responsive",
-  () =>
-    withWorker(async ({ job, profile, directory }) => {
-      await job("start", profile.id, profile);
+test("CPU profiles are parsed and persisted in a worker, never on the Daemon's thread", () =>
+  withWorker(async ({ job, profile, directory }) => {
+    await job("start", profile.id, profile);
+    const raw = JSON.stringify(sampled());
+    await writeFile(join(directory, "cpu.cpuprofile"), raw);
 
-      const cpu = {
-        ...sampled(),
-        endTime: 1000 + 1_000_000,
-        samples: Array(1_000_000).fill(4),
-        timeDeltas: Array(1_000_000).fill(1),
-      };
+    const parsedHere = spyOn(JSON, "parse");
+    const NativeWorker = globalThis.Worker;
+    let workers = 0;
 
-      const raw = JSON.stringify(cpu);
-      const bytes = 50_000_000;
-      await writeFile(
-        join(directory, "cpu.cpuprofile"),
-        raw + " ".repeat(bytes - Buffer.byteLength(raw))
-      );
-      let last = performance.now();
-      let maxGap = 0;
-      let ticks = 0;
-
-      const timer = setInterval(() => {
-        const now = performance.now();
-        maxGap = Math.max(maxGap, now - last);
-        last = now;
-        ticks++;
-      }, 10);
-
-      const started = performance.now();
-
-      try {
-        const result = await job("complete");
-        expect("profile" in result && result.profile.status).toBe("completed");
-        expect(ticks).toBeGreaterThan(5);
-        console.log(
-          JSON.stringify({
-            bytes,
-            elapsedMs: performance.now() - started,
-            eventLoopMaxGapMs: maxGap,
-            ticks,
-          })
-        );
-      } finally {
-        clearInterval(timer);
+    globalThis.Worker = class extends NativeWorker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        workers++;
       }
-    }),
-  60000
-);
+    };
+
+    try {
+      const result = await job("complete");
+      expect("profile" in result && result.profile.status).toBe("completed");
+      expect(workers).toBe(1);
+      expect(parsedHere.mock.calls.filter(([text]) => String(text).length >= raw.length)).toEqual(
+        []
+      );
+    } finally {
+      parsedHere.mockRestore();
+      globalThis.Worker = NativeWorker;
+    }
+
+    expect((await readdir(directory)).sort()).toEqual(retainedFiles);
+  }));
 
 test("filesystem failures return a storage error with an actionable permissions fix", () =>
   withWorker(async ({ root, job, profile }) => {

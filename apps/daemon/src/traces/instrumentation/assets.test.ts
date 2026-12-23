@@ -1,6 +1,6 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { materializeInstrumentation } from "./assets.ts";
 import { instrumentationPlugin } from "./build.ts";
@@ -16,16 +16,19 @@ test("partial extracted assets are repaired and only the newest three builds rem
     await materializeInstrumentation(assets, home);
     expect(await readFile(register, "utf8")).toBe(assets["register.mjs"]);
     expect(await readFile(join(dirname(register), "sdk.cjs"), "utf8")).toBe(assets["sdk.cjs"]);
+    // Builds are kept by when they were last used, so the test sets those times.
+    const usedAt = (path: string, seconds: number) => utimes(dirname(path), seconds, seconds);
+    await usedAt(register, 1);
     const paths = [];
 
     for (let version = 0; version < 4; version++) {
-      paths.push(
-        await materializeInstrumentation(
-          { "register.mjs": `export const version = ${version};` },
-          home
-        )
+      const path = await materializeInstrumentation(
+        { "register.mjs": `export const version = ${version};` },
+        home
       );
-      await Bun.sleep(10);
+
+      paths.push(path);
+      await usedAt(path, 2 + version);
     }
 
     expect(await Bun.file(register).exists()).toBe(false);

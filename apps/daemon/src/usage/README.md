@@ -166,7 +166,8 @@ The script builds a fresh index from this Host's real logs. It compares per-day 
 ## Tests
 
 - `indexer.test.ts`: fixture logs for every rule above, plus incremental passes (a line without its newline yet, truncation, a huge Codex line).
-- `nonBlocking.test.ts`: a session stream (real engine and event store, a fake Harness streaming a delta every 10 ms) keeps delivering while the first pass runs over ~220 MB. Deltas arrive at most ~45 ms late, where the same pass without yields and write slices holds them ~300 ms. `usage.query` answers from a partial index, marked `indexing`, and the end marker comes with every response indexed.
+- `nonBlocking.test.ts`: index writes commit a few milliseconds at a time with a turn of the event loop between them, and a held first pass delays neither a session stream nor `usage.query`.
+- `nonBlocking.nightly.test.ts`: a session stream (real engine and event store, a fake Harness streaming a delta every 10 ms) keeps delivering while the first pass runs over ~220 MB. Deltas arrive at most ~45 ms late, where the same pass without yields and write slices holds them ~300 ms. `usage.query` answers from a partial index, marked `indexing`, and the end marker comes with every response indexed.
 - `UsageIndex.test.ts`: the service through its RPCs:
   - It opens nothing until asked, and a watch for Plan Limits alone reads no logs.
   - The Polaris / outside split and the filters.
