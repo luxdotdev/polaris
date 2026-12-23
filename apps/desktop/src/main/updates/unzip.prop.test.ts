@@ -144,10 +144,15 @@ test.skipIf(process.platform === "win32")(
   }
 );
 
+/** Outside the folder as a zip names it: from the root with "/", on Windows too. */
+const absolute = join(home, "out.txt")
+  .replace(/^[A-Za-z]:/, "")
+  .replaceAll("\\", "/");
+
 test.each([
   ["climbs", [{ name: "../out.txt", data: "x" }], "outside its folder"],
   ["climbs from within", [{ name: "a/../../out.txt", data: "x" }], "outside its folder"],
-  ["is absolute", [{ name: join(home, "out.txt"), data: "x" }], "outside its folder"],
+  ["is absolute", [{ name: absolute, data: "x" }], "outside its folder"],
   ["is a device", [{ name: "null", data: "", mode: 0o020666 }], "not a file"],
   [
     "is listed twice",
