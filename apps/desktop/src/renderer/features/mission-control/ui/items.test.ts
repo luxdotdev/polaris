@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   AgentSession,
   ConstellationId,
@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
+import { reviewRoute } from "../../../routes/review.ts";
 import type { MissionItem } from "../model/types.ts";
 import { request } from "../../needs-you/model/inbox.testing.ts";
 import { rankQuery } from "../model/ranking.ts";
@@ -17,6 +18,11 @@ import { type OpenActions, openItem } from "./open.ts";
 import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { editingStore } from "../../schedule/data/editing.ts";
 import { fixtureSchedule } from "../../schedule/preview/fixtures.ts";
+
+afterEach(() => {
+  reviewRoute.setState({ subject: null });
+  editingStore.setState({ byWorkspace: {} });
+});
 
 const hosts = [hostView("local"), hostView("studio")];
 
@@ -245,7 +251,12 @@ describe("opening a row", () => {
       "selectSession",
       { hostKey: "local", sessionId: SessionId.make("s1") },
     ]);
-    expect(calls.some(([name, arg]) => name === "setMode" && arg === "review")).toBe(true);
+    expect(calls.slice(1)).toEqual([["setMode", "review"]]);
+    expect(reviewRoute.getState().subject).toEqual({
+      kind: "session",
+      hostKey: "local",
+      sessionId: SessionId.make("s1"),
+    });
   });
 });
 

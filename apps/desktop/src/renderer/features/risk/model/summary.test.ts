@@ -166,7 +166,7 @@ describe("labels", () => {
       summary({
         note: "Rules only: no Reviewer is available",
         layers: {
-          rules: { status: "completed", note: null },
+          rules: { status: "completed", note: " " },
           agent: { status: "skipped", note: "Rules only: no Reviewer is available" },
         },
       })

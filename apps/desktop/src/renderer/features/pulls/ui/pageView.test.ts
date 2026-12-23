@@ -78,9 +78,11 @@ test("the sign-in notice sits over rows exactly when nobody is signed in", () =>
   forEveryCombination(DOMAINS, (input) => {
     const { page } = pageFor(input);
     const notice = PullPage.$is("Rows")(page) ? page.accountNotice : null;
-    const signedOut = input.github === "signed-out" || input.github === "no-keychain";
 
-    expect(notice !== null).toBe(input.total > 0 && signedOut);
+    const missing =
+      input.github === "signed-out" || input.github === "no-keychain" ? input.github : null;
+
+    expect(notice).toBe(input.total > 0 ? missing : null);
   });
 });
 

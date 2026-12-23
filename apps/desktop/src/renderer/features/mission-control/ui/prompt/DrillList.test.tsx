@@ -73,7 +73,8 @@ describe("the drill-in's list", () => {
   test("sets the id lane, so C9 and C10 start their titles at one place", () => {
     show(view());
 
-    expect(screen().getByRole("listbox").style.getPropertyValue("--id-lane")).toMatch(/^\d+ch$/);
+    // The fixture's longest ids are three characters.
+    expect(screen().getByRole("listbox").style.getPropertyValue("--id-lane")).toBe("3ch");
   });
 
   test("pressing a waiting line, or a row that takes no focus, keeps focus in the prompt", () => {
@@ -120,8 +121,13 @@ describe("the drill-in's list", () => {
   test("a capped Loop shows no End loop or Raise cap: they act only in the tab", () => {
     show(view());
 
-    expect(screen().queryByRole("button", { name: "End loop" })).toBeNull();
-    expect(screen().queryByRole("button", { name: "Raise cap" })).toBeNull();
+    const names = screen()
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+
+    // Names, not nodes: a failure on a node prints the whole tree and hangs the run.
+    expect(names).not.toContain("End loop");
+    expect(names).not.toContain("Raise cap");
   });
 
   test("the footer inside a Lead drops the prefix hints, which don't apply there", () => {

@@ -86,6 +86,20 @@ const account = (id: number, login: string) => ({
   signedOutAt: null,
 });
 
+const session = (id: string, patch: Partial<SessionInfo> = {}): SessionInfo => ({
+  hostKey: "studio",
+  id: SessionId.make(id),
+  title: `Session ${id}`,
+  harness: "claude",
+  state: "idle",
+  turnCount: 24,
+  acceptedThroughIndex: 20,
+  userTurns: null,
+  updatedAt: "2026-10-01T11:48:00Z",
+  workspaceName: "polaris",
+  ...patch,
+});
+
 describe("listModel", () => {
   test("groups in order, with the caption Paper R3 shows", () => {
     const model = listModel(
@@ -161,29 +175,22 @@ describe("listModel", () => {
     const model = listModel(
       input({
         list: list({ requested: [row("a", { repo: "Acme/Widgets" })] }),
-        riskOf: (key) =>
-          key === "pull:acme/widgets#88" ? { kind: "found", severity: "high", count: 1 } : NOT_RUN,
+        sessions: [session("s1")],
+        riskOf: (key) => {
+          if (key === "pull:acme/widgets#88") return { kind: "found", severity: "high", count: 1 };
+
+          return key === "session:studio:s1" ? { kind: "running" } : NOT_RUN;
+        },
       })
     );
 
-    expect(model.groups[0]?.rows[0]?.risk).toEqual({ kind: "found", severity: "high", count: 1 });
+    expect(model.groups.map((g) => g.rows[0]?.risk)).toEqual([
+      { kind: "found", severity: "high", count: 1 },
+      { kind: "running" },
+    ]);
   });
 
   test("Agent sessions ready sit after review requested, only for all accounts", () => {
-    const session = (id: string, patch: Partial<SessionInfo> = {}): SessionInfo => ({
-      hostKey: "studio",
-      id: SessionId.make(id),
-      title: `Session ${id}`,
-      harness: "claude",
-      state: "idle",
-      turnCount: 24,
-      acceptedThroughIndex: 20,
-      userTurns: null,
-      updatedAt: "2026-10-01T11:48:00Z",
-      workspaceName: "polaris",
-      ...patch,
-    });
-
     const sessions = [
       session("s1"),
       session("s2", { state: "working" }),

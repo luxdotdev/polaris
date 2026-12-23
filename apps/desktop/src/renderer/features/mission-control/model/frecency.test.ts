@@ -55,13 +55,17 @@ describe("frecency", () => {
     expect(many.a?.length).toBe(VISITS_PER_ID);
     expect(many.a?.[0]).toBe(NOW + 5);
 
-    const crowded = visits(
-      Array.from({ length: MAX_IDS + 1 }, (_, n) => [`id${n}`, NOW + n] as const)
-    );
+    // The first id is visited again, so the second is the least recent.
+    const crowded = visits([
+      ...Array.from({ length: MAX_IDS }, (_, n) => [`id${n}`, NOW + n] as const),
+      ["id0", NOW + MAX_IDS],
+      ["late", NOW + MAX_IDS + 1],
+    ]);
 
     expect(Object.keys(crowded).length).toBe(MAX_IDS);
-    expect(crowded.id0).toBeUndefined();
-    expect(crowded[`id${MAX_IDS}`]).toEqual([NOW + MAX_IDS]);
+    expect(crowded.id1).toBeUndefined();
+    expect(crowded.id0).toEqual([NOW, NOW + MAX_IDS]);
+    expect(crowded.late).toEqual([NOW + MAX_IDS + 1]);
   });
 
   test("a stored log round-trips; anything unreadable is empty", () => {

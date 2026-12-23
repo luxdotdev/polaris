@@ -67,10 +67,14 @@ describe("the Lead row", () => {
   });
 
   test("every worker's session is left to its Lead, the Lead's own never", () => {
-    const record = fixtureRecord();
+    // The Lead runs a Gate itself, so its own session is among the Attempts'.
+    const gate = attempt({ taskId: "G1", state: "working", minutes: 5, session: LEAD });
+    const record = fixtureRecord({ attempts: [gate] });
+    const { attempts, leadSessionId } = record.constellation;
     const workers = workerSessionIds([record]);
+    const others = attempts.filter((a) => a.sessionId !== leadSessionId);
 
-    expect(workers.has(record.constellation.leadSessionId)).toBe(false);
-    expect(record.constellation.attempts.every((a) => workers.has(a.sessionId))).toBe(true);
+    expect(others).toHaveLength(attempts.length - 1);
+    expect(workers).toEqual(new Set(others.map((a) => a.sessionId)));
   });
 });

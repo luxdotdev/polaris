@@ -56,7 +56,7 @@ describe("buildSections", () => {
       session(`w${n}`, { state: "working", updatedAt: iso(n * HOUR) })
     );
 
-    const [section] = build(working);
+    const [section] = build(working.toReversed());
 
     expect(section?.items.length).toBe(5);
     expect(section?.overflow).toBe(3);
@@ -227,7 +227,7 @@ describe("stableMergeSections", () => {
     const asking = (n: number, patch: Partial<SessionItem> = {}) =>
       session(`n${n}`, { needsYou: "approval", updatedAt: iso(n * HOUR), ...patch });
 
-    const before = build([1, 2, 3, 4, 5, 6].map((n) => asking(n)));
+    const before = build([6, 5, 4, 3, 2, 1].map((n) => asking(n)));
 
     const after = build([
       ...[1, 2, 3, 4, 5, 7].map((n) => asking(n)),

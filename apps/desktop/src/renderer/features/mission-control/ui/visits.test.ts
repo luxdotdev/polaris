@@ -1,11 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import "../../../test/dom.testing.ts";
+import { cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, test } from "bun:test";
 import { type Command, SessionId, WorkspaceId } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { Commands } from "../../../commands.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { INTENTIONAL_VISIT_MS } from "../model/frecency.ts";
-import { createVisitTracker, noteRecent, type ViewedSession, viewedSession } from "./visits.ts";
+import {
+  createVisitTracker,
+  noteRecent,
+  useVisits,
+  type ViewedSession,
+  viewedSession,
+} from "./visits.ts";
+
+afterEach(cleanup);
 
 const withUnseen = (model: HostModel, id: string, since: string): HostModel => {
   const entry = model.sessions.get(id);
@@ -168,10 +178,15 @@ describe("visits survive unusable storage", () => {
     Object.defineProperty(globalThis, "localStorage", { value: refusing, configurable: true });
 
     try {
-      expect(() => noteRecent("session:current:unseen", 1, true)).not.toThrow();
+      noteRecent("session:current:unseen", 1, true);
     } finally {
       if (original === undefined) Reflect.deleteProperty(globalThis, "localStorage");
       else Object.defineProperty(globalThis, "localStorage", original);
     }
+
+    const { log, recent } = renderHook(() => useVisits()).result.current;
+
+    expect(recent[0]).toBe("session:current:unseen");
+    expect(log["session:current:unseen"]).toContain(1);
   });
 });
