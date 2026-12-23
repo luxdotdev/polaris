@@ -38,7 +38,7 @@ export const FLOAT_KEY =
   "This table's key is a floating-point value, so its rows can't be matched exactly";
 
 export const NO_KEY_ORDER =
-  "This Host's Daemon doesn't say the key's order; upgrade it to edit this table";
+  "This host's daemon doesn't say the key's order; upgrade it to edit this table";
 
 const FLOAT = /^(?:real|float[48]?|double(?: precision)?)\b/i;
 

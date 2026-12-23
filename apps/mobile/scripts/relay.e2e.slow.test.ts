@@ -117,7 +117,7 @@ test("a linked device connects with Client power, and its feed resumes across a 
   const { device, hosts } = await linkFresh();
   const [linked] = hosts;
 
-  if (linked === undefined) throw new Error("the link named no Host");
+  if (linked === undefined) throw new Error("the link named no host");
 
   const connection = openHostConnection({
     hostId: linked.hostId,
@@ -181,7 +181,7 @@ test("after Unlink on the phone, the Host refuses its old key", async () => {
   const { device, hosts } = await linkFresh();
   const [linked] = hosts;
 
-  if (linked === undefined) throw new Error("the link named no Host");
+  if (linked === undefined) throw new Error("the link named no host");
 
   const open = (relayDevice: RelayDevice) =>
     openHostConnection({
@@ -229,7 +229,7 @@ test.each([
     const { device, hosts } = await linkFresh();
     const [linked] = hosts;
 
-    if (linked === undefined) throw new Error("the link named no Host");
+    if (linked === undefined) throw new Error("the link named no host");
     const path = silentPath(relay.url);
 
     const connection = openHostConnection({

@@ -16,7 +16,7 @@ const loadOf = (
 
   return "schemas" in result.value
     ? { status: "ready", value: result.value }
-    : { status: "failed", message: "The Host answered with a table, not a schema" };
+    : { status: "failed", message: "The host answered with a table, not a schema" };
 };
 
 /** What a schema read is of: the source and where it points, so a new database is a new read. */

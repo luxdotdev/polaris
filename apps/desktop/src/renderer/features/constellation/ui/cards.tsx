@@ -84,7 +84,7 @@ export const BriefCard = ({
         <ConstellationMark size={14} />
         <span className="text-label text-text-strong shrink-0">Brief from {leadTitle}</span>
         <span className="text-caption text-text-subtle min-w-0 truncate">
-          · Task {task.id}
+          · task {task.id}
           {area === "" ? "" : ` · ${area}`}
         </span>
         <span className="flex-1" />

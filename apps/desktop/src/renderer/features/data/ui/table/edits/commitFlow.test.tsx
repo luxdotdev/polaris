@@ -260,7 +260,7 @@ test("03-4: a commit whose call to the Host rejects says so, and Discard and Com
   editCell(0, 1, "INV-9999");
   await commit();
   expect(screen.getByTestId("data-commit-error").textContent).toContain(
-    "Polaris couldn't reach the Host: IPC channel closed"
+    "Polaris couldn't reach the host: IPC channel closed"
   );
   expect(screen.getByTestId("data-discard").hasAttribute("disabled")).toBe(false);
   expect(screen.getByTestId("data-commit").hasAttribute("disabled")).toBe(false);

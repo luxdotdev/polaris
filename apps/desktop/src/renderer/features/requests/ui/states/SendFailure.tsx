@@ -59,7 +59,7 @@ const explanation = (
         </>
       );
     case "denied":
-      return `Agents can’t send to this origin: its Origin Approval was denied on ${host}. Sends you make yourself never need one.`;
+      return `Agents can’t send to this origin: its origin approval was denied on ${host}. Sends you make yourself never need one.`;
     case "failed":
       return send.errorMessage ?? `The send failed on ${host} before any response came.`;
   }

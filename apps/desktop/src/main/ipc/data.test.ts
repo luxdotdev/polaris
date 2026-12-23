@@ -30,7 +30,7 @@ test("F3: Data IPC retains the renderer's error code and fix and scrubs both tex
 test("F3/F12: unsupported Data names an upgrade and ordinary Host failures retain their code", () => {
   expect(toDataIpcError(new Unsupported({ capability: "data" }))).toEqual({
     code: "Unsupported",
-    message: "Data is unavailable on this Host. Upgrade the Daemon to use Data.",
+    message: "Data is unavailable on this host. Upgrade the daemon to use Data.",
   });
   expect(toDataIpcError(new NotFound({ what: "Host", id: "offline" }))).toEqual({
     code: "NotFound",

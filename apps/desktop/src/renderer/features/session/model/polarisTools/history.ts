@@ -43,7 +43,7 @@ const sessionRow = (line: string): HistoryRow | null => {
 
   return {
     session: titled(id, title),
-    heading: [harness, state, count(Number(turns), "Turn"), ...here].join(" · "),
+    heading: [harness, state, count(Number(turns), "turn"), ...here].join(" · "),
     text: null,
   };
 };
@@ -126,7 +126,7 @@ export const readHistory = (
   { session, turns = 2, since }: typeof ReadHistoryInput.Type,
   result: ToolResult | null
 ): Built => {
-  const which = since === undefined ? `last ${count(turns, "Turn")}` : `Turns from ${since}`;
+  const which = since === undefined ? `last ${count(turns, "turn")}` : `Turns from ${since}`;
   const parsed = result === null ? [] : transcriptTurns(result.body);
   const named = session === undefined ? undefined : namedSession(session, result);
 

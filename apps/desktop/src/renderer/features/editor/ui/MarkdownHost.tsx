@@ -172,7 +172,7 @@ export const MarkdownBuffer = ({
   if (document === null)
     return (
       <p role="status" className="text-text-subtle p-panel">
-        Preview unavailable: the Host or checkout is no longer registered.
+        Preview unavailable: the host or checkout is no longer registered.
       </p>
     );
 

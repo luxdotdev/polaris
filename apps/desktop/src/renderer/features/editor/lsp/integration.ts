@@ -798,7 +798,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
     if (api === undefined)
       throw new P.LanguageError({
         reason: "not-connected",
-        message: "Language tooling is unavailable on this Host.",
+        message: "Language tooling is unavailable on this host.",
         retryable: true,
       });
     await refreshHostTools(api, entry.input.file.hostKey, documentLanguageId(entry.language));

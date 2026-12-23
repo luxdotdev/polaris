@@ -15,7 +15,7 @@ export interface CommentTarget {
 }
 
 const posts = createActionStore<null, string>({
-  defect: (cause) => (cause instanceof Error ? cause.message : "The Comment wasn't sent"),
+  defect: (cause) => (cause instanceof Error ? cause.message : "The comment wasn't sent"),
 });
 
 /** A target's Comment by its anchor, never its quote: two messages may quote the same words. */
@@ -101,7 +101,7 @@ export interface BatchFailure {
 }
 
 const sends = createActionStore<null, BatchFailure>({
-  defect: () => ({ message: "The Comments weren't sent", ids: [] }),
+  defect: () => ({ message: "The comments weren't sent", ids: [] }),
 });
 
 /** Sends `ids` as one Turn, once at a time per session. */

@@ -194,7 +194,7 @@ describe("Add data source", () => {
     await submit();
 
     expect(within(form()).getByRole("alert").textContent).toBe(
-      "The Host couldn't save it under that name. Use only a–z, 0–9, “.”, “_” or “-”, starting with a letter or digit, and check the host and database."
+      "The host couldn't save it under that name. Use only a–z, 0–9, “.”, “_” or “-”, starting with a letter or digit, and check the host and database."
     );
   });
 
