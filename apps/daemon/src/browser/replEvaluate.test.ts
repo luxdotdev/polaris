@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { EVAL_MARKER } from "../harness/browser/allowlist.ts";
 import { ReplEvaluate } from "./replEvaluate.ts";
 
 const evaluate = (
@@ -8,7 +9,12 @@ const evaluate = (
   id,
   method: "Runtime.evaluate",
   sessionId: "tab",
-  params: { expression: "Promise.resolve(42)", awaitPromise: true, returnByValue: true, ...params },
+  params: {
+    expression: `${EVAL_MARKER}Promise.resolve(42)`,
+    awaitPromise: true,
+    returnByValue: true,
+    ...params,
+  },
 });
 
 test("a script ending in a promise is finished with the agent's awaitPromise and returnByValue", () => {
@@ -96,5 +102,15 @@ test("a primitive answer needs no follow-up; other commands and agent-set replMo
   const navigate = { id: 3, method: "Page.navigate", params: { url: "http://localhost/" } };
   expect(repl.outgoing(navigate)).toBe(navigate);
   const reply = { id: 2, result: { result: { objectId: "o" } } };
+  expect(repl.incoming(reply)).toEqual({ toAgent: reply, toDesktop: [] });
+});
+
+test("an evaluate the eval tool didn't send is left as it is, and so is its answer", () => {
+  const repl = new ReplEvaluate();
+  const internal = evaluate(4, {});
+  const unmarked = { ...internal, params: { ...internal.params, expression: "document.title" } };
+  expect(repl.outgoing(unmarked)).toBe(unmarked);
+
+  const reply = { id: 4, sessionId: "tab", result: { result: { objectId: "o" } } };
   expect(repl.incoming(reply)).toEqual({ toAgent: reply, toDesktop: [] });
 });

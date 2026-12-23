@@ -28,6 +28,7 @@ const low = (resetsAt: string): Limit => ({
 
 const view = (limits: ReadonlyArray<Limit>) => ({
   limits,
+  plans: [],
   hostKey: "studio",
   harness: "claude",
   model: "opus",

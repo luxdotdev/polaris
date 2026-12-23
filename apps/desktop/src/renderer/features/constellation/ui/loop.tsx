@@ -32,6 +32,7 @@ import {
 } from "../model/index.ts";
 import { TaskGlyph } from "./glyphs.tsx";
 import { IdLane, LaneSpacer } from "./lane.tsx";
+import { useApp } from "../../../shell/hooks.ts";
 import { useActsAsLead } from "./viewer.ts";
 import { depthIndent, Rail } from "./rail.tsx";
 
@@ -295,13 +296,35 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
   </div>
 );
 
+/** The other Constellation whose Lead dismissed it, by name while this Client knows it. */
+const DismissedBy = ({ constellationId }: { readonly constellationId: string }) => {
+  const name = useApp((s) => {
+    for (const host of Object.values(s.constellations)) {
+      const known = [...host.listed.values()].find((c) => c.id === constellationId);
+
+      if (known !== undefined) return known.name;
+    }
+
+    return null;
+  });
+
+  return (
+    <span className="text-text-subtle max-w-[40%] shrink-0 truncate" title={name ?? undefined}>
+      {name === null ? "· by another constellation's lead" : `· by the lead of ${name}`}
+    </span>
+  );
+};
+
 /** What the Lead dismissed to reach the count (ADR 0146), in the lane under the reading. */
 const LeadDismissed = ({ list }: { readonly list: LeadDismissedList }) => (
   <div className="flex min-w-0 gap-3">
     <LaneSpacer />
     <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5" data-testid="loop-lead-dismissed">
       <span className="text-caption text-text-subtle">
-        Dismissed by the lead ·{" "}
+        {list.entries.some((e) => e.by !== undefined)
+          ? "Dismissed by leads"
+          : "Dismissed by the lead"}{" "}
+        ·{" "}
         <span className="tabular" data-testid="loop-lead-dismissed-count">
           {list.entries.length + list.more}
         </span>
@@ -317,13 +340,27 @@ const LeadDismissed = ({ list }: { readonly list: LeadDismissedList }) => (
           <span className="text-text-subtle min-w-0 truncate" title={e.note}>
             {e.note}
           </span>
+          {e.by === undefined ? null : <DismissedBy constellationId={e.by} />}
           {e.reopened ? <span className="text-text-subtle shrink-0">· reopened by you</span> : null}
         </span>
       ))}
       {list.more > 0 ? (
-        <span className="text-caption text-text-subtle">
-          and <span className="tabular">{list.more}</span> more · the full list is in
-          Vulnerabilities
+        <span
+          className="text-caption text-text-subtle flex flex-wrap items-center gap-x-1.5"
+          data-testid="loop-lead-dismissed-more"
+        >
+          <span>
+            and <span className="tabular">{list.more}</span> more
+          </span>
+          {list.leftOut.bySeverity.map((s) => (
+            <SeverityCount key={s.severity} severity={s.severity} count={s.count} />
+          ))}
+          {list.leftOut.unknown === 0 || list.leftOut.bySeverity.length === 0 ? null : (
+            <span>
+              <span className="tabular">{list.leftOut.unknown}</span> of unknown severity
+            </span>
+          )}
+          <span>· the full list is in Vulnerabilities</span>
         </span>
       ) : null}
     </div>

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
+import { ForkView } from "./forkSource.ts";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import type { SheetHost } from "./model.ts";
 import { startViewOf } from "./startView.ts";
@@ -16,6 +17,7 @@ const host = (state: ConnectionState = "connected"): SheetHost => ({
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
 });
 
@@ -45,7 +47,8 @@ const blocker = (
   load: HarnessLoad,
   harness: string | null,
   staging = false,
-  workspace: { readonly missing: boolean } | null = null
+  workspace: { readonly missing: boolean } | null = null,
+  fork: ForkView = ForkView.Off()
 ) => {
   const choice = { load, harness, awaitingModel: false };
 
@@ -55,7 +58,8 @@ const blocker = (
     host: on,
     workspace,
     choice,
-    why: sendBlocker(on, workspace, "Fix the relay", choice, staging, view),
+    why: sendBlocker(on, workspace, "Fix the relay", choice, staging, view, fork),
+    fork,
   });
 };
 
@@ -93,6 +97,21 @@ describe("a blocked Send says why beside the composer", () => {
     ]).toEqual([
       { kind: "workspace", line: "Folder not found · background work paused" },
       { kind: "host", line: "mac-studio is offline" },
+    ]);
+  });
+
+  test("a fork in a workspace whose folder is gone names the folder before its own reason", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+    const fork = ForkView.ChooseSession();
+
+    expect([
+      blocker(host(), ready, "claude", false, { missing: true }, fork),
+      blocker(host("offline"), ready, "claude", false, { missing: true }, fork),
+      blocker(host(), ready, "claude", false, { missing: false }, fork),
+    ]).toEqual([
+      { kind: "workspace", line: "Folder not found · background work paused" },
+      { kind: "host", line: "mac-studio is offline" },
+      { kind: "fork", line: "Choose a turn to fork" },
     ]);
   });
 

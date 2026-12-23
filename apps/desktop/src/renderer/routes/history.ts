@@ -10,6 +10,8 @@ export interface SessionPage {
   readonly kind: "session";
   readonly hostKey: string;
   readonly sessionId: SessionId;
+  /** Shown while archived, so Back returns to it; one archived since it was shown is skipped. */
+  readonly archived: boolean;
 }
 
 /** Review, on a subject or on the pull request list (null). */
@@ -48,9 +50,16 @@ const pageKey = (page: Page) =>
 export const samePage = (a: Page | undefined, b: Page | undefined) =>
   a !== undefined && b !== undefined && pageKey(a) === pageKey(b);
 
-/** Showing `page`: the forward pages go, as in a browser; the page already current changes nothing. */
+const readsArchived = (page: Page) => page.kind === "session" && page.archived;
+
+/** Showing `page`: the forward pages go, as in a browser; the page already current only updates. */
 export const visit = (history: PageHistory, page: Page): PageHistory => {
-  if (samePage(history.pages[history.index], page)) return history;
+  const current = history.pages[history.index];
+
+  if (current !== undefined && samePage(current, page))
+    return readsArchived(current) === readsArchived(page)
+      ? history
+      : { ...history, pages: history.pages.with(history.index, page) };
 
   const pages = [...history.pages.slice(0, history.index + 1), page].slice(-HISTORY_LIMIT);
 
@@ -82,7 +91,7 @@ export interface BackForward {
 export interface PagesInput {
   /** The page on the stage; undefined while it shows something else (new session, Settings, Edit). */
   readonly shown: () => Page | undefined;
-  /** False for a session that is gone or archived. */
+  /** False for a session that is gone, or archived since it was shown. */
   readonly live: (page: Page) => boolean;
   readonly open: (page: Page) => void;
 }

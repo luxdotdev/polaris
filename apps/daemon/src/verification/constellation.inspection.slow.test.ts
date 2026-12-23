@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   AttemptCause,
   AttemptId,
@@ -23,7 +21,6 @@ import {
   B,
   C,
   CID,
-  HOST,
   LEAD,
   ctx,
   draft,
@@ -44,6 +41,7 @@ import {
   type Reference,
 } from "./constellation.reference.testing.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { traceBatch, writeTrace } from "./constellationTrace.testing.ts";
 
 const X = TaskId.make("X");
 
@@ -75,6 +73,8 @@ const refused = (code: string): Expected => ({
 });
 
 interface Step {
+  /** Decided by the Daemon's journal, not a command. */
+  readonly journaled?: true;
   readonly decide: (record: ConstellationRecord) => {
     readonly events: ReadonlyArray<DomainEvent>;
     readonly rejection: { readonly findings: ReadonlyArray<{ readonly code: string }> } | null;
@@ -278,6 +278,7 @@ const lost = (ref: Reference, taskId: TaskId): Step => {
   const attempt = latest(ref, taskId);
 
   return {
+    journaled: true,
     decide: (record) =>
       decideConstellationJournal(
         record,
@@ -444,7 +445,7 @@ const run = (operations: ReadonlyArray<number>) => {
   const ref = emptyReference();
   foldReference(ref, first.events);
   const seen: Seen = new Map();
-  const batches = [{ hostId: String(HOST), events: first.events }];
+  const batches = [traceBatch(first.events)];
   const routes: Array<string> = [];
 
   for (const [index, op] of operations.entries()) {
@@ -466,7 +467,7 @@ const run = (operations: ReadonlyArray<number>) => {
     record = foldDecision(record, decision.events);
     foldReference(ref, decision.events);
 
-    if (decision.events.length > 0) batches.push({ hostId: HOST, events: decision.events });
+    if (decision.events.length > 0) batches.push(traceBatch(decision.events, !input.journaled));
 
     expect(observeFold(record), label).toEqual(observeReference(ref));
     expect(heard(decision.events), label).toEqual(
@@ -481,13 +482,7 @@ const run = (operations: ReadonlyArray<number>) => {
       routes.push(acted.inspection.state);
   }
 
-  if (process.env.POLARIS_TRACE_DIR !== undefined) {
-    mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
-    writeFileSync(
-      join(process.env.POLARIS_TRACE_DIR, `constellation-inspection-${traceIndex++}.json`),
-      JSON.stringify({ version: 1, ownerHostId: HOST, batches })
-    );
-  }
+  writeTrace(`constellation-inspection-${traceIndex++}`, batches);
 
   return new Set(routes);
 };

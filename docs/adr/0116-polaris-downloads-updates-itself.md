@@ -51,7 +51,12 @@ from the internet.
   folder counting at least one 4 KiB block, and an entry that unpacks past its own listed size
   stops at that chunk, which is never written. Only plain files, folders and symlinks are taken,
   by relative paths that never climb; a name used twice is refused, and symlinks are made last,
-  so nothing is written through one. Encrypted and zip64 archives are refused. `ditto`'s
+  so nothing is written through one. Encrypted and zip64 archives are refused. **The file must
+  hold exactly what it lists**, because Squirrel unpacks the same zip with `ditto`, which goes by
+  each entry's own header and not by the listing (V-503): an entry whose own name, method, flags
+  or sizes differ from its listing is refused, and so is any byte between the entries, before the
+  listing or inside an entry past the end of its data. Sizes written after the data, as `ditto`
+  writes them for deflated files, are allowed when they repeat the listed ones. `ditto`'s
   `._name` files are left out when `name` is listed: they hold extended attributes, which it
   would set on `name`. They count towards the limits all the same. The feed names no size or hash for the zip, so the size is the server's
   `Content-Length`. Windows: the package's size and SHA-1 must equal the RELEASES entry fetched
@@ -121,5 +126,5 @@ from the internet.
 - If Squirrel ever ended operations out of order, an unnamed event would be tied to the wrong
   one; the newer handover would then time out instead of failing at once.
 - A Release zip must stay one Polaris's own unpacker reads: stored or deflated entries, no zip64
-  (under 4 GiB and 65,535 entries).
+  (under 4 GiB and 65,535 entries), nothing in the file but its entries and listing.
 - A stable Windows build signed with Authenticode later should add that check beside the hashes.

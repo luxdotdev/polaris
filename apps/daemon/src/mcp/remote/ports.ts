@@ -26,8 +26,10 @@ export interface RemotePorts {
   readonly dispatch: Engine["Service"]["dispatch"];
   /** Every Harness this Host knows, in the order the Host lists them. */
   readonly harnesses: () => import("effect").Effect.Effect<ReadonlyArray<RemoteHarness>>;
-  /** A Harness's Model ids as cached here; empty when none were listed yet. */
-  /** `ask`: list them from the Harness when none are cached, which may start its program. */
+  /**
+   * A Harness's Model ids from the Host's shared listing, which may start its program when none
+   * are cached; empty when it gives none in time. `ask`: worth the longer wait.
+   */
   readonly models: (
     harness: HarnessKind,
     ask: boolean

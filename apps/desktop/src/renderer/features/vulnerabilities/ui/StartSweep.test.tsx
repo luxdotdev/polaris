@@ -6,7 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, test } from "bun:test";
 import type { Watch } from "../data/api.ts";
 import { type FixtureApi, fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
-import { fixtureSweeps } from "../preview/records.ts";
+import { fixtureSweeps, fixtureVulnerabilities } from "../preview/records.ts";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { updateView } from "../model/store.ts";
@@ -331,4 +331,62 @@ test("a Sweep copying a session that runs with Daybreak shows it and starts with
 
   expect(command?._tag).toBe("StartSession");
   expect(command !== undefined && "daybreak" in command ? command.daybreak : null).toBe(true);
+});
+
+const pickerLabel = () => screen.getByTestId("model-picker").getAttribute("aria-label");
+
+test("an untouched default holds while agents run and sweeps arrive", async () => {
+  const api = fixtureVulnerabilitiesApi({
+    vulnerabilities: fixtureVulnerabilities(Date.now()),
+    sweeps: [],
+  });
+
+  const watchers: Array<Watch<VulnerabilityFeedItem>> = [];
+
+  const { store } = mount({
+    ...api,
+    watch: (at, checkout, on) => (watchers.push(on), api.watch(at, checkout, on)),
+  } satisfies FixtureApi);
+
+  bridgeWithModels();
+  fireEvent.click(await screen.findByTestId("vulnerabilities-start-sweep"));
+  await screen.findByTestId("start-sweep");
+  const opened = pickerLabel();
+  const model = store.getState().hostModels[AT.hostKey];
+  const [id, entry] = [...(model?.sessions ?? [])][0] ?? [];
+
+  if (model === undefined || id === undefined || entry === undefined) throw new Error("no session");
+
+  // The other runners' turn to be newest: one on a Model the form didn't open on.
+  act(() =>
+    store.setState((s) => ({
+      hostModels: {
+        ...s.hostModels,
+        [AT.hostKey]: {
+          ...model,
+          sessions: new Map(model.sessions).set(id, {
+            ...entry,
+            session: {
+              ...entry.session,
+              harness: "claude",
+              model: "mythos-5.2",
+              updatedAt: "2027-01-01T00:00:00.000Z",
+            },
+          }),
+        },
+      },
+    }))
+  );
+  expect(pickerLabel()).toBe(opened);
+
+  act(() => {
+    const item = VulnerabilityFeedItem.cases.Changed.make({
+      vulnerabilities: [],
+      // The last of these ran on the Harness the form opened on.
+      sweeps: fixtureSweeps(Date.now()).slice(0, 5),
+    });
+
+    for (const on of watchers) on.next(item);
+  });
+  expect(pickerLabel()).toBe(opened);
 });

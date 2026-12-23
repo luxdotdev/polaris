@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -192,3 +201,82 @@ test.skipIf(process.platform === "win32")(
     }
   }
 );
+
+const loadOnly = { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+
+test.each([
+  ["a new session", "initialize", null, scenario.initialize],
+  ["a resume", "session/list", "saved-cursor", scenario.initialize],
+  ["a load", "session/list", "saved-cursor", loadOnly],
+] as const)(
+  "Muse trust removed while startup is pending stops %s",
+  async (_, method, resumeCursor, initialize) => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "muse-trust-")));
+    const home = scratchMuseConfig(cwd);
+
+    const fake = fakeBinary({
+      ...scenario,
+      initialize,
+      listedSessions: [{ cwd, sessionId: "saved-cursor" }],
+      removeOn: { method, file: home.trustFile },
+    });
+
+    home.trust(cwd);
+
+    try {
+      const refusal = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeAcpDriver({ harness: MUSE, binaryPath: () => fake.binary });
+
+            return yield* Effect.flip(driver.open({ ...options, cwd, resumeCursor }));
+          })
+        )
+      );
+
+      expect(refusal.message).toBe(notTrusted);
+      expect(fake.methods()).toContain(method);
+
+      for (const started of ["session/new", "session/resume", "session/load"])
+        expect(fake.methods()).not.toContain(started);
+    } finally {
+      home.restore();
+      fake.remove();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+);
+
+test("Muse does not load a saved session it can't place in this folder", async () => {
+  const fake = fakeBinary({
+    ...scenario,
+    initialize: loadOnly,
+    listedSessions: [{ cwd: process.cwd(), sessionId: "foreign-cursor" }],
+  });
+
+  const config = scratchMuseConfig(fake.dir);
+
+  config.trust(fake.dir);
+
+  try {
+    const refusal = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const driver = yield* makeAcpDriver({ harness: MUSE, binaryPath: () => fake.binary });
+
+          return yield* Effect.flip(
+            driver.open({ ...options, cwd: fake.dir, resumeCursor: "foreign-cursor" })
+          );
+        })
+      )
+    );
+
+    expect(refusal.message).toContain(
+      "could not verify that this saved session belongs to this folder"
+    );
+    expect(fake.methods()).not.toContain("session/load");
+  } finally {
+    config.restore();
+    fake.remove();
+  }
+});

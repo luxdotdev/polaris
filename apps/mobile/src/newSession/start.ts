@@ -10,6 +10,7 @@ import {
 } from "@polaris/protocol";
 import type { AttachmentId } from "@polaris/protocol";
 import { MISSING_WORKSPACE } from "../home/model/format.ts";
+import { forkBlocker, ForkView } from "./forkSource.ts";
 import type { SheetHost, StartChoices, Target } from "./model.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
 import type { ModelView } from "./selection/index.ts";
@@ -51,7 +52,8 @@ export const sendBlocker = (
   prompt: string,
   choice: Choice,
   staging: boolean,
-  view: StartView
+  view: StartView,
+  fork: ForkView = ForkView.Off()
 ): string | null => {
   if (folderGone(host, workspace) && !StartView.$is("Starting")(view)) return MISSING_WORKSPACE;
 
@@ -62,14 +64,15 @@ export const sendBlocker = (
     CheckFailed: ({ message }) => `Couldn't check harnesses: ${message}`,
     NotReady: () => "No harness is ready on this host",
     Starting: () => "Starting…",
-    Ready: () => harnessBlocker(choice),
+    Ready: () => forkBlocker(fork, choice.harness) ?? harnessBlocker(choice),
   });
 
   if (reason !== null) return reason;
 
   if (staging) return "Attaching files…";
 
-  return prompt.trim() === "" ? "" : null;
+  // A fork may start without a prompt, as on the Desktop App.
+  return prompt.trim() === "" && ForkView.$is("Off")(fork) ? "" : null;
 };
 
 export type Blocker =
@@ -83,6 +86,8 @@ export type Blocker =
   | { readonly kind: "none-ready"; readonly line: string }
   /** The Host's Harnesses couldn't be checked (refused or timed out): the reason, with Check again. */
   | { readonly kind: "failed"; readonly line: string }
+  /** "Fork a turn" has no Turn yet: its row under the cards says so while the keyboard is down. */
+  | { readonly kind: "fork"; readonly line: string }
   | { readonly kind: "line"; readonly line: string };
 
 /** What sits beside the composer while Send is off; null when it can send or the prompt is empty. */
@@ -91,8 +96,9 @@ export const blockerOf = (input: {
   readonly workspace: Place;
   readonly choice: Choice;
   readonly why: string | null;
+  readonly fork?: ForkView;
 }): Blocker | null => {
-  const { host, workspace, choice, why } = input;
+  const { host, workspace, choice, why, fork = ForkView.Off() } = input;
 
   if (why === null || why === "") return null;
 
@@ -106,6 +112,9 @@ export const blockerOf = (input: {
 
   if (choice.harness === null)
     return { kind: "none-ready", line: `No harness is ready on ${host?.hostName ?? "this host"}` };
+
+  if (forkBlocker(fork, choice.harness) !== null)
+    return { kind: ForkView.$is("Ready")(fork) ? "line" : "fork", line: why };
 
   const option = choice.load.options.find((o) => o.kind === choice.harness);
 

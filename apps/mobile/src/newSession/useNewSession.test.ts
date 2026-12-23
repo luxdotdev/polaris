@@ -296,7 +296,14 @@ describe("the selection holds through reconnects and late answers (RVF4b)", () =
       throw new Error("No connection to late");
     };
 
-    const first: NewSessionApi = { availability: gone, models: gone, dispatch: gone };
+    const first: NewSessionApi = {
+      availability: gone,
+      models: gone,
+      dispatch: gone,
+      followTurns: gone,
+      saveDraft: gone,
+    };
+
     const fake = fakeApi({ availability: async () => READY });
     let hosts: ReadonlyArray<SheetHost> = [];
     let api = first;

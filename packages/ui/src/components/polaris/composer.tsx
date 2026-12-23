@@ -49,7 +49,7 @@ export function HarnessPicker({
       aria-label={`${harnessHue(harness).name}, ${model}`}
       className={cn(
         CHIP,
-        "min-w-0 shrink gap-[7px] pr-row-x pl-gap",
+        "group/model min-w-0 shrink overflow-clip gap-[7px] pr-row-x pl-gap [&>svg]:shrink-0",
         working && "border-[color-mix(in_oklab,var(--harness)_30%,transparent)]",
         className
       )}
@@ -63,20 +63,24 @@ export function HarnessPicker({
       )}
       <span
         className={cn(
-          "text-caption shrink-0 font-medium",
+          "text-caption min-w-0 truncate font-medium",
           working ? "text-(--harness-text)" : "text-text-default"
         )}
       >
         {harnessHue(harness).handle}
       </span>
       {/* A model id the Harness invents can run long; it truncates before the status chips go. */}
-      <span className="text-caption text-text-subtle min-w-0 truncate" title={model}>
+      <span className={CHIP_MODEL} title={model}>
         {model}
       </span>
       {suffix}
     </button>
   );
 }
+
+/** Brightens with the chip: subtle text is under 4.5:1 on the hover fill (ENG-1411). */
+const CHIP_MODEL =
+  "text-caption text-text-subtle group-hover/model:text-text-default group-data-[state=open]/model:text-text-default min-w-0 shrink-[1000000] truncate";
 
 /** The footer's 30px pill: the model chip, the context ring, the permission mode. */
 export const CHIP =
@@ -394,10 +398,12 @@ export function Composer({
           {picker ?? <HarnessPicker harness={harness} model={model} working={isWorking} />}
           {tools}
         </div>
-        {/* Status chips collapse by container width; past that the model label truncates, not them. */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+        {/* All that can give way here does before the model chip truncates; the rest keeps its size. */}
+        <div className="flex flex-auto shrink-[1000000] items-center justify-end gap-1.5">
           {branch === undefined ? null : (
-            <span className="text-micro text-text-subtle truncate font-mono">{branch}</span>
+            <span className="text-micro text-text-subtle grid grid-cols-[minmax(0,max-content)] font-mono">
+              <span className="truncate">{branch}</span>
+            </span>
           )}
           {status}
         </div>

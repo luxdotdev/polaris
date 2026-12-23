@@ -95,6 +95,8 @@ export { stoppedWithoutClaiming } from "./stopped.ts";
 export {
   type DigestFold,
   digestFold,
+  digestShows,
+  digestStalls,
   digestStarted,
   STEERED_DIGEST_OPENING,
   steeredDigest,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { joinPath, pathBaseName, pathWithin, tildePath } from "./hostPath.ts";
+import { expandHome, joinPath, pathBaseName, pathWithin, tildePath } from "./hostPath.ts";
 
 const WIN_HOME = "C:\\Users\\lucas";
 
@@ -16,6 +16,16 @@ describe("paths as a Windows Host spells them", () => {
     expect(joinPath("C:\\code\\p", "src/a.ts")).toBe("C:\\code\\p\\src\\a.ts");
     expect(joinPath("C:\\", "code")).toBe("C:\\code");
     expect(pathWithin("C:\\code\\p\\src\\a.ts", "C:\\code\\p")).toBe("src\\a.ts");
+  });
+
+  test.each([
+    ["~/out/a.csv", WIN_HOME, "C:\\Users\\lucas\\out\\a.csv"],
+    ["~/out/a.csv", "/home/ada", "/home/ada/out/a.csv"],
+    ["~", "/home/ada", "/home/ada"],
+    ["~ada/a.csv", "/home/ada", "~ada/a.csv"],
+    ["~/a.csv", null, "~/a.csv"],
+  ])("%s under the home %p is %s", (path, home, full) => {
+    expect(expandHome(path, home)).toBe(full);
   });
 
   test("the last segment ignores trailing separators of either kind", () => {

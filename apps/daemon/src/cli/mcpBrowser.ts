@@ -1,5 +1,5 @@
 /** `polaris mcp-browser <binary>`: the same Browser policy for every Harness (ADR 0092). */
-import { BROWSER_TOOLS } from "../harness/browser/allowlist.ts";
+import { BROWSER_TOOLS, EVAL_MARKER } from "../harness/browser/allowlist.ts";
 import { type BridgeIO, stdio } from "./mcpBridge.ts";
 import { type Connect, type Connection, connect } from "./mcpGateway/connection.ts";
 import {
@@ -89,6 +89,16 @@ const refusal = (params: JsonObject) => {
   return null;
 };
 
+/** `params` as the backend gets them: an eval's script says it is the agent's own. */
+const marked = (params: JsonObject): JsonObject => {
+  if (params.name !== "agent_browser_eval" || !isObject(params.arguments)) return params;
+  const script = stringOf(params.arguments.script);
+
+  return script === null
+    ? params
+    : { ...params, arguments: { ...params.arguments, script: `${EVAL_MARKER}${script}` } };
+};
+
 const proxy = (server: Connection, write: (body: JsonObject) => void) => {
   const pending = new Map<RpcId, AbortController>();
 
@@ -108,7 +118,8 @@ const proxy = (server: Connection, write: (body: JsonObject) => void) => {
     pending.set(id, controller);
 
     try {
-      const result = await server.request(method, params, controller.signal);
+      const sent = method === "tools/call" ? marked(params) : params;
+      const result = await server.request(method, sent, controller.signal);
       write({ id, result: response(method, result) });
     } catch (error) {
       if (!controller.signal.aborted)

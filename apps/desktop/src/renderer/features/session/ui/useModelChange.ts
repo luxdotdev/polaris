@@ -47,6 +47,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
     canFork: canFork(host),
     turnInFlight: model.turns.at(-1)?.turn.status === "working",
     hasFinishedTurn: lastDone !== undefined,
+    archived: session.state === "archived",
   });
 
   const fork = (harness: string, choice: ModelChoice | null) => {

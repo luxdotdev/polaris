@@ -240,9 +240,10 @@ Every connection starts with a `hello` message. It presents the pairing's token 
 | Transport | Used for | Runtimes |
 | --- | --- | --- |
 | The daemon's socket | Pairings with `url: null` | Node.js and Bun |
-| The gateway, over a WebSocket | Pairings with a `ws://` or `wss://` `url` | Node.js, Bun, browsers and web views |
+| The gateway, over a WebSocket | Pairings with a `wss://` `url`, or a `ws://` one to the same machine | Node.js, Bun, browsers and web views |
 
 - The socket is at `$POLARIS_HOME/daemon.sock`. Without `POLARIS_HOME`, that is `~/.polaris/daemon.sock`.
+- A pairing with a `ws://` `url` to another machine is refused with `InvalidPairing`, whether you pass a string or an object. It would send the token unencrypted.
 - Over Tailscale, a host's gateway is at `wss://<host>.<tailnet>.ts.net/polaris/rpc`.
 - In a browser, the package loads its browser build. The browser build has only the gateway. A socket pairing fails there with `HostUnreachable`.
 

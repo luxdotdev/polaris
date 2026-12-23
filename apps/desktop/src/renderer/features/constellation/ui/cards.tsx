@@ -13,6 +13,7 @@ import {
   type ConstellationRecord,
   type Digest,
   type DigestFold,
+  digestStalls,
   type Facts,
   LANE_MAX,
   laneWidth,
@@ -285,6 +286,26 @@ const lineOf = (r: ConstellationRecord, n: NotificationData, facts: Facts): Dige
   );
 };
 
+/** The digest's rows: its notifications, then what its stall audit found, in `text-subtle`. */
+const linesOf = (
+  r: ConstellationRecord,
+  digest: Digest,
+  facts: Facts
+): ReadonlyArray<DigestLine> => [
+  ...digest.items.map((n) => lineOf(r, n, facts)),
+  ...digestStalls(r, digest).map(({ key, taskId, text }): DigestLine => ({
+    key,
+    task: r.constellation.tasks.find((t) => t.id === taskId) ?? null,
+    glyph: "waiting",
+    tone: "text-text-subtle",
+    body: <span className="text-text-subtle">{text}</span>,
+  })),
+];
+
+/** "3 updates": every row of the card, the stall audit's too. */
+const updates = (record: ConstellationRecord, digest: Digest) =>
+  pluralize(digest.items.length + digestStalls(record, digest).length, "update");
+
 export interface DigestCardProps {
   readonly record: ConstellationRecord;
   readonly digest: Digest;
@@ -302,7 +323,7 @@ const FoldedDigest = ({ record, digest, onToggle, fold }: DigestCardProps) => (
     type="button"
     onClick={onToggle ?? undefined}
     aria-expanded={false}
-    aria-label={`Turn ${fold?.number ?? ""}: ${pluralize(digest.items.length, "update")} from ${record.constellation.name}`}
+    aria-label={`Turn ${fold?.number ?? ""}: ${updates(record, digest)} from ${record.constellation.name}`}
     className={cn(
       CARD,
       "hover:bg-fill-hover flex h-10 w-full cursor-default items-center gap-2 px-3.5 text-left"
@@ -316,9 +337,7 @@ const FoldedDigest = ({ record, digest, onToggle, fold }: DigestCardProps) => (
         Turn {fold.number}
       </span>
     )}
-    <span className="text-label text-text-strong shrink-0">
-      {pluralize(digest.items.length, "update")}
-    </span>
+    <span className="text-label text-text-strong shrink-0">{updates(record, digest)}</span>
     <span className="text-body text-text-subtle min-w-0 flex-1 truncate">{fold?.reply ?? ""}</span>
     <span className="text-caption text-text-subtle tabular shrink-0">{clock(digest.at)}</span>
     <ChevronRightIcon size={10} className="text-text-faint shrink-0" />
@@ -331,7 +350,7 @@ export const DigestCard = (props: DigestCardProps) => {
 
   if (folded) return <FoldedDigest {...props} />;
 
-  const lines = digest.items.map((n) => lineOf(record, n, facts));
+  const lines = linesOf(record, digest, facts);
   const ids = lines.flatMap((l) => (l.task === null ? [] : [l.task.id]));
 
   const title = (
@@ -339,7 +358,7 @@ export const DigestCard = (props: DigestCardProps) => {
       {record.constellation.name}
       <span className="text-text-subtle font-normal">
         {" "}
-        · {pluralize(digest.items.length, "update")} sent to the lead
+        · {updates(record, digest)} sent to the lead
       </span>
     </>
   );

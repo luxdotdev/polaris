@@ -3,14 +3,15 @@ import {
   DISMISSAL_REASON_LABELS,
   ExitCondition,
   type LeadDismissedEntry,
+  leftOutOf,
   type Loop,
   LoopReading,
   type LoopRound,
   type VulnerabilityStatus,
   type NotificationItem,
-  type Severity,
   SEVERITY_RANK,
   severityCounts,
+  type SeverityTally,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
@@ -174,22 +175,14 @@ const byText = (entry: ListedDismissal) =>
 const dismissedRow = (entry: ListedDismissal) =>
   `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${byText(entry)}${reopenedText(entry)}): ${noteText(entry)}`;
 
-type SeverityCount = { readonly severity: Severity; readonly count: number };
-
 /** "1 Critical, 4 Low": what a cut list left out, from `all` (every one) less those `shown`. */
 const leftOutText = (
   shown: ReadonlyArray<ListedDismissal>,
-  all: ReadonlyArray<SeverityCount>,
+  all: ReadonlyArray<SeverityTally>,
   more: number
 ) => {
-  const counted = all.flatMap(({ severity, count }) => {
-    const left = count - shown.filter((row) => row.severity === severity).length;
-
-    return left > 0 ? [{ severity, count: left }] : [];
-  });
-
-  const unknown = more - counted.reduce((sum, { count }) => sum + count, 0);
-  const parts = counted.map(({ severity, count }) => `${count} ${title(severity)}`);
+  const { bySeverity, unknown } = leftOutOf(shown, all, more);
+  const parts = bySeverity.map(({ severity, count }) => `${count} ${title(severity)}`);
 
   return [...parts, ...(unknown > 0 ? [`${unknown} not counted by Severity`] : [])].join(", ");
 };
@@ -201,7 +194,7 @@ const leftOutText = (
 const dismissedLines = (
   rows: ReadonlyArray<ListedDismissal>,
   total: number,
-  bySeverity: ReadonlyArray<SeverityCount>,
+  bySeverity: ReadonlyArray<SeverityTally>,
   indent: string
 ): ReadonlyArray<string> => {
   if (total === 0) return [];

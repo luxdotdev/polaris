@@ -182,6 +182,7 @@ describe("ensureDaemon", () => {
           platform,
           version: "1.0.0",
           sha256: builds[0]!.sha256,
+          delivery: Delivery.Upload(),
           reason: "first-install",
         }),
       })

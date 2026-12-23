@@ -9,10 +9,7 @@ import { Effect } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { SessionRecord } from "../../store/model.ts";
-import { watchMessageExcerpt } from "../delivery/watchContent.ts";
-
-const HARNESS_QUESTION_NOTE =
-  "The Lead is waiting on its Harness's own question. The user got no notification, and only the user can answer it, in the Lead's transcript. Use `message_user` (kind `decision`) to send the user there; a message to the Lead arrives only after its Turn.";
+import { HARNESS_QUESTION_NOTE, watchMessageExcerpt } from "../delivery/watchContent.ts";
 
 const leadOf = ({ graph }: ConstellationRecord) =>
   navigatedLead(graph, graph.settings.navigator === true);
@@ -73,6 +70,7 @@ export const relayHarnessQuestions = Effect.fnUntraced(function* (record: Conste
             by: "lead",
             target: MessageTarget.cases.Navigator.make({}),
             text: watchMessageExcerpt(`${HARNESS_QUESTION_NOTE}\n\n${questionText(request)}`),
+            harnessRequestId: request.id,
           }),
         ]);
       },

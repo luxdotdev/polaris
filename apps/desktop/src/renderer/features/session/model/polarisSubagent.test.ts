@@ -109,7 +109,7 @@ describe("a Polaris Subagent among a Turn's Subagents (ADR 0143)", () => {
       view("c0", { prompt: "Review the parser split", status: "completed" }, [
         TurnItem.cases.AssistantMessage.make({ id: "m0", text: "First pass done" }),
       ]),
-      view("c1", { prompt: "Check the error paths too", status: "completed" }, [
+      view("c1", { index: 1, prompt: "Check the error paths too", status: "completed" }, [
         TurnItem.cases.AssistantMessage.make({ id: "m1", text: "Error paths are fine." }),
       ]),
     ];
@@ -129,6 +129,46 @@ describe("a Polaris Subagent among a Turn's Subagents (ADR 0143)", () => {
       ["message", "First pass done"],
       ["user", "Check the error paths too"],
     ]);
+  });
+});
+
+describe("its task when only its recent Turns are loaded (ENG-1428)", () => {
+  const reported = TurnTrigger.cases.SubagentsReported.make({
+    reports: [{ sessionId: child, turnId: TurnId.make("x0"), name: "opus" }],
+  });
+
+  const cardOf = (...turns: ReadonlyArray<TurnView>) => {
+    const card = polarisCard({ subagent: subagent(polaris), items: [], live: new Map() }, turns);
+
+    return {
+      task: card.task,
+      messages: card.entries.flatMap((e) =>
+        e.kind === "item" && e.item.kind === "user" ? [e.item.text] : []
+      ),
+    };
+  };
+
+  test("the task is the roster's, and the first loaded Turn's prompt a message", () => {
+    expect(cardOf(view("c7", { index: 7, prompt: "Now fix the typos" }))).toEqual({
+      task: "Review the parser split",
+      messages: ["Now fix the typos"],
+    });
+  });
+
+  test("a first loaded Turn the user didn't send is neither the task nor a message", () => {
+    const turn = view("c7", { index: 7, prompt: "<report from opus>", trigger: reported });
+
+    expect(cardOf(turn)).toEqual({ task: "Review the parser split", messages: [] });
+  });
+
+  test("Turn 0 is the task wherever it sits among the loaded Turns", () => {
+    const later = view("c1", { index: 1, prompt: "Now fix the typos" });
+    const first = view("c0", { index: 0, prompt: "Review parser.ts for missed errors" });
+
+    expect(cardOf(later, first)).toEqual({
+      task: "Review parser.ts for missed errors",
+      messages: ["Now fix the typos"],
+    });
   });
 });
 

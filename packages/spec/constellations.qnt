@@ -75,6 +75,8 @@ module constellations {
     | LeadTurnReopened(int)
     | LeadReplyInput(int)
     | NavigatorMessaged
+    // The Lead's Harness question was answered or withdrawn; the flags say which snapshots had named it.
+    | NavigatorSignalWithdrawn({ prepared: bool, retried: bool })
     | LeadProseCandidate(int)
     | LeadProseChecked(int)
     | NavigatorProseQuestion(int)
@@ -264,6 +266,9 @@ module constellations {
         ceilingTurns: v.ceilingTurns.exclude(Set(id)), proseCandidates: v.proseCandidates.exclude(Set(id)),
         reopened: v.reopened.union(Set(id)), retryTurns: v.retryTurns.exclude(Set(id)) } else v
     | NavigatorMessaged => { ...v, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
+    | NavigatorSignalWithdrawn(p) => { ...v, navSignal: v.navSignal - 1,
+        steer: if (p.prepared) { ...v.steer, signals: v.steer.signals - 1 } else v.steer,
+        retrySignals: if (p.retried) v.retrySignals - 1 else v.retrySignals }
     | LeadProseCandidate(id) => { ...v, proseCandidates: v.proseCandidates.union(Set(id)) }
     | LeadProseChecked(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)) }
     | NavigatorProseQuestion(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
@@ -1037,6 +1042,12 @@ module constellations {
       { ...nav, launched: nav.launched.append(nav.launch), launch: -1 } else nav)
   action watch = watchAt(0)
   action messageNavigator = commit(OWNER, if (view.navigator >= 0 and constellationOpen(view.state)) [NavigatorMessaged] else [])
+  // Signals are counted, not named: a withdrawn one must be one the snapshot named, or one it did not.
+  pure def withdrawable(v: View, prepared: bool, retried: bool): bool = v.navSignal > 0
+    and (if (prepared) v.steer.signals > 0 else v.navSignal > v.steer.signals)
+    and (if (retried) v.retrySignals > 0 else v.navSignal > v.retrySignals)
+  action withdrawQuestion(prepared: bool, retried: bool): bool = commit(OWNER, if (withdrawable(view, prepared, retried))
+    [NavigatorSignalWithdrawn({ prepared: prepared, retried: retried })] else [])
   action watchCeiling = watchAt(DIGEST_CEILING)
   action prepareWatchSteer(id: int, turn: int, at: int): bool =
     if (nav.ready and ownerAvailable and not(nav.away) and view.navigator >= 0 and view.steer.key.id < 0
@@ -1111,7 +1122,7 @@ module constellations {
       holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
       note(t, s), note(t, USER),
-      attachNavigator(s), leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      attachNavigator(s), leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, withdrawQuestion(view.steer.signals > 0, view.retrySignals > 0), navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, s), answer(id, USER), escalate(id, s),
@@ -1265,7 +1276,7 @@ module constellations {
     any {
       plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
       attachNavigator(s), start(t, s, latest(view, t)),
-      leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      leadTurnEnd(id), leadTurnEndKind(id, 0, false, "rider"), watchDeliveryStep, watchCeiling, messageNavigator, withdrawQuestion(view.steer.signals > 0, view.retrySignals > 0), navigatorAvailability(true), navigatorAvailability(false),
       prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
       settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, view.navigator), answer(id, USER), escalate(id, view.navigator),
@@ -1628,6 +1639,7 @@ module constellations {
         before.navigator >= 0 and before.unwatched.union(before.watched).union(before.proseCandidates).contains(id) }
     | LeadReplyInput(_) => foldEvents(log.slice(0, i)).navigator >= 0
     | NavigatorMessaged => { val before = foldEvents(log.slice(0, i)); before.navigator >= 0 and constellationOpen(before.state) }
+    | NavigatorSignalWithdrawn(p) => withdrawable(foldEvents(log.slice(0, i)), p.prepared, p.retried)
     | LeadProseCandidate(_) => foldEvents(log.slice(0, i)).navigator >= 0
     | LeadProseChecked(id) => foldEvents(log.slice(0, i)).proseCandidates.contains(id)
     | NavigatorProseQuestion(id) => { val before = foldEvents(log.slice(0, i));

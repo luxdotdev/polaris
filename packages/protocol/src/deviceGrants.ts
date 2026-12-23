@@ -428,7 +428,8 @@ export const DEVICE_COMMANDS = {
   Interrupt: "device",
   StopBackgroundTasks: "local",
   BackgroundCommand: "local",
-  StopSubagent: "local",
+  // ENG-1427: the phone interrupts a Turn, so it may stop one Subagent of it.
+  StopSubagent: "device",
   // ENG-494: the phone's Needs You menus pick up an Interrupted Turn or resend a Failed one.
   Continue: "device",
   Retry: "device",
@@ -440,7 +441,8 @@ export const DEVICE_COMMANDS = {
   SetPermissionMode: "device",
   SetSessionStartLimit: "local",
   SetModel: "device",
-  ForkSession: "local",
+  // ENG-546: a fork starts at the parent's permission mode, as a start on the phone may.
+  ForkSession: "device",
   ArchiveSession: isDeviceArchive,
   UnarchiveSession: "device",
   OpenInTerminal: "local",

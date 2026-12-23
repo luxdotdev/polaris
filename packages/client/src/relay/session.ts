@@ -204,6 +204,7 @@ const sessionTransport = (
       if (!open) return;
       open = false;
       unlisten();
+      session.dispose();
 
       if (error === null) Queue.endUnsafe(queue);
       else Queue.failCauseUnsafe(queue, Cause.fail(error));

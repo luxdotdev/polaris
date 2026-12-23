@@ -8,6 +8,7 @@ import {
   Revision,
   Sequence,
   SessionId,
+  StallAudit,
   TurnId,
 } from "@polaris/protocol";
 import { feedValue } from "@polaris/view-state";
@@ -38,7 +39,7 @@ const snapshot = ConstellationStreamItem.cases.Snapshot.make({
 test("a feed from another Host or Constellation reads as connecting; an idle row keeps its last", () => {
   const store = watchStore("c1");
   const ask = store.open({ hostId: "A", constellationId: "c1", epoch: 1 });
-  const value = { source, lead: null, ledger: initialFeed.ledger, asOf: null };
+  const value = { source, lead: null, ledger: initialFeed.ledger, asOf: null, behind: false };
   store.step(ask, (f) => feedValue(f, value));
 
   const shown = (host: string | undefined, id: string) =>
@@ -174,6 +175,7 @@ test("the Snapshot's digests outlive the status read, and LeadNotified adds one 
           leadSessionId: SessionId.make("lead"),
           items: ["n2"],
           turnId: TurnId.make("t2"),
+          audit: new StallAudit({ key: "k", working: [], gates: [], lead: true }),
         })
       ),
     ],
@@ -197,4 +199,5 @@ test("the Snapshot's digests outlive the status read, and LeadNotified adds one 
     ["t1", ["n1"], "2026-12-15T11:41:00.000Z"],
     ["t2", ["n2"], "2026-12-15T11:51:00.000Z"],
   ]);
+  expect(ledger.digests.map((d) => d.audit?.lead ?? null)).toEqual([null, true]);
 });

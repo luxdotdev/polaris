@@ -1,8 +1,9 @@
 /** A Lead's digest Turn folded to one line: its number and what the Lead said back. */
+import { type StallLine, stallLines } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { turnNumber } from "../../session/model/turnGroups.ts";
-import type { Digest } from "./types.ts";
+import type { ConstellationRecord, Digest } from "./types.ts";
 
 export interface DigestFold {
   /** One-based, as the conversation numbers Turns. */
@@ -10,6 +11,16 @@ export interface DigestFold {
   /** The first line of the Lead's last message in the Turn; null before it replies. */
   readonly reply: string | null;
 }
+
+/** The digest's stall audit as its card lists it. */
+export const digestStalls = (
+  record: ConstellationRecord,
+  digest: Digest
+): ReadonlyArray<StallLine> => stallLines(digest.audit, record.constellation.attempts);
+
+/** The card has a row to show; a digest without one keeps its prompt or steer as written. */
+export const digestShows = (record: ConstellationRecord, digest: Digest) =>
+  digest.items.length > 0 || digestStalls(record, digest).length > 0;
 
 /** `view` folded, numbered among the Lead's listed `views` as the conversation numbers it. */
 export const digestFold = (views: ReadonlyArray<TurnView>, view: TurnView): DigestFold => {
@@ -32,7 +43,8 @@ export const STEERED_DIGEST_OPENING = "This update arrived during your Turn.";
 
 /**
  * The steered digest a landed steer carried, or null when the user wrote it. Several in one
- * Turn pair up in order: the n-th digest steer with the n-th steered digest.
+ * Turn pair up in order: the n-th digest steer with the n-th steered digest. A steer whose
+ * digest hasn't arrived yet stays a steer.
  */
 export const steeredDigest = (
   digests: ReadonlyArray<Digest>,
@@ -52,5 +64,5 @@ export const steeredDigest = (
     .filter((d) => d.steered === true && d.turnId === view.turn.id)
     .toSorted((a, b) => a.at.localeCompare(b.at));
 
-  return landed[n] ?? landed.at(-1) ?? null;
+  return landed[n] ?? null;
 };

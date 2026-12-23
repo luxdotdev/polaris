@@ -19,7 +19,7 @@ const failed = (text: string) => ({ isError: true, content: [{ type: "text", tex
 
 type ToolResult = Awaited<ReturnType<Client["callTool"]>> | ReturnType<typeof failed>;
 
-const callOver = async (url: string, call: BenchMcpCall): Promise<ToolResult> => {
+const callOver = async (url: string, call: BenchMcpCall, id: string): Promise<ToolResult> => {
   // Loaded on the first call, so a bench Turn without MCP calls never pays for the SDK client.
   const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
@@ -32,9 +32,12 @@ const callOver = async (url: string, call: BenchMcpCall): Promise<ToolResult> =>
     // SAFETY: SDK Transport differs from StreamableHTTPClientTransport only in optional sessionId.
     await client.connect(new StreamableHTTPClientTransport(new URL(url)) as Transport);
 
-    return await client.callTool({ name: call.tool, arguments: call.arguments }, undefined, {
-      timeout: CALL_TIMEOUT_MS,
-    });
+    return await client.callTool(
+      // Claude Code names the call's item, so tools that check who called can find it.
+      { name: call.tool, arguments: call.arguments, _meta: { "claudecode/toolUseId": id } },
+      undefined,
+      { timeout: CALL_TIMEOUT_MS }
+    );
   } finally {
     await client.close();
   }
@@ -48,11 +51,14 @@ export const runMcpCall = Effect.fnUntraced(function* (
   call: BenchMcpCall,
   n: number
 ) {
+  const id = `${turnId}-mcp-${n}`;
+
   const item = (output: ToolResult | null) =>
     TurnItem.cases.ToolCall.make({
-      id: `${turnId}-mcp-${n}`,
+      id,
       name: `mcp__polaris__${call.tool}`,
       input: call.arguments,
+      mcp: { server: "polaris", tool: call.tool },
       output,
       status: output === null ? "running" : "completed",
     });
@@ -62,7 +68,7 @@ export const runMcpCall = Effect.fnUntraced(function* (
   const output =
     url === undefined
       ? failed("No Polaris MCP is attached to this session.")
-      : yield* Effect.tryPromise(() => callOver(url, call)).pipe(
+      : yield* Effect.tryPromise(() => callOver(url, call, id)).pipe(
           Effect.catch((error) => Effect.succeed(failed(String(error))))
         );
 

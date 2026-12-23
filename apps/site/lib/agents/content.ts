@@ -116,6 +116,7 @@ const developerLinks = [
   `- [Polaris MCP reference](${docMarkdownUrl("mcp-reference")}): every tool the Polaris MCP gives an agent session.`,
   `- [Polaris SDK](${docMarkdownUrl("sdk")}): build extensions on \`${sdkPackage}\`.`,
   `- [OpenAPI description](${site.origin}/openapi.json): this site's HTTP endpoints (update checks, downloads, docs as Markdown). Catalog: ${site.origin}/.well-known/api-catalog.`,
+  `- [Docs MCP Server](${site.origin}/docs/mcp): the docs as a public, read-only MCP server (streamable HTTP). Server card: ${site.origin}/docs/mcp/server-card. AI Catalog: ${site.origin}/.well-known/ai-catalog.json.`,
   "",
 ];
 

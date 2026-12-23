@@ -4,6 +4,8 @@ import { DECORATION } from "../theme/reasons.ts";
 
 const CONTEXT_GALLERY = "duo/ContextGallery.tsx";
 
+const CONTEXT_GATE = "duo/ContextGate.tsx";
+
 const CONTEXT_PANE = "duo/ContextPane.tsx";
 
 const DUO_SHELL = "duo/DuoShell.tsx";
@@ -14,6 +16,7 @@ const MONITOR_SKY = "duo/MonitorSky.tsx";
 
 export const DUO_PAIRS: ReadonlyArray<ColourPair> = [
   ...onAnySurface(CONTEXT_GALLERY, "text", "text", ["textSubtle"]),
+  ...onAnySurface(CONTEXT_GATE, "text", "text", ["textSubtle"]),
   ...onAnySurface(CONTEXT_PANE, "text", "text", [
     "severityCriticalText",
     "severityHighText",

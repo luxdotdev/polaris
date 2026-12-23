@@ -12,7 +12,7 @@ import type { TaskRow } from "./task.ts";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-const IDS = ["S1", "S2", "S3", "S4", "S5"] as const;
+const IDS = ["S1", "S2", "S3", "S4", "S5", "S6"] as const;
 
 const record = startedRecord(
   constellationOf({
@@ -41,6 +41,10 @@ const WORKERS = new Map<string, WorkerFacts>(
     // A restart just reacquired its slot.
     S2: { ...notStarted, slotHeldSince: ago(0.1) },
     S3: { ...notStarted, activity: { kind: "slot", host: null, since: ago(3) } },
+    S6: {
+      ...notStarted,
+      activity: { kind: "slot", host: "devbox", since: ago(3), underLoad: true },
+    },
     S4: { ...NO_FACTS, activeTurn: false, firstTurn: true, quietSince: ago(5) },
     S5: { ...notStarted, slotHeldSince: ago(0.1) },
   })
@@ -83,6 +87,7 @@ describe("ENG-264: a worker row says where its startup is", () => {
   test("waiting for a slot, after its first turn, and setup still running stay distinct", () => {
     expect(row("S3")?.look.word).toBe("waiting · 3m");
     expect(row("S3")?.line).toMatchObject({ kind: "liveness", activity: "waiting for a slot" });
+    expect(row("S6")?.line).toMatchObject({ activity: "waiting on load on devbox" });
     expect(row("S4")?.line).toMatchObject({ kind: "liveness", idle: true });
     expect(row("S4")?.look.word).toBe("waiting · 5m");
     expect(row("S5")?.look.word).toBe("setting up");

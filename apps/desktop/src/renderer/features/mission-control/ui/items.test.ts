@@ -15,6 +15,7 @@ import { rankQuery } from "../model/ranking.ts";
 import { rowMeta } from "./copy.ts";
 import { missionItems } from "./items.ts";
 import { type OpenActions, openItem } from "./open.ts";
+import { scopedResults } from "./prompt/prefix.ts";
 import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { editingStore } from "../../schedule/data/editing.ts";
 import { fixtureSchedule } from "../../schedule/preview/fixtures.ts";
@@ -130,7 +131,7 @@ const recorder = () => {
     selectHost: record("selectHost"),
     setMode: record("setMode"),
     openSettings: record("openSettings"),
-    setPaletteOpen: record("setPaletteOpen"),
+    setPaletteOpen: (open, query) => void calls.push(["setPaletteOpen", { open, query }]),
     startNewSession: record("startNewSession"),
     openSchedules: (hostKey, workspaceId) =>
       void calls.push(["openSchedules", { hostKey, workspaceId }]),
@@ -240,6 +241,16 @@ describe("opening a row", () => {
     openItem(byTitle("studio"), false, context);
 
     expect(calls).toEqual([["selectHost", "studio"]]);
+  });
+
+  test("the `>` row hands the query typed after it to the Command Palette", () => {
+    const { calls, context } = recorder();
+    const [row] = scopedResults(items, "commands", "restart");
+
+    if (row === undefined) throw new Error("no Command Palette row");
+    openItem(row, false, context);
+
+    expect(calls).toEqual([["setPaletteOpen", { open: true, query: "restart" }]]);
   });
 
   test("⌘↵ on a session selects it and opens its Turns in Review", () => {

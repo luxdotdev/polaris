@@ -1,16 +1,20 @@
 import "../../../test/dom.testing.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { WorkspaceId } from "@polaris/protocol";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { png } from "../../../../shared/raster/fixtures.testing.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
+import { explorerKey, explorerOf, resetExplorers } from "../../editor/explorer/data/store.ts";
 import { LOCAL, mountApp, REMOTE, withInfo } from "../../save-copy/fixtures.testing.tsx";
 import { resetSaveCopy } from "../../save-copy/store.ts";
 import Streamed from "./markdown/Streamed.tsx";
 import { TurnMenu } from "./turnMenu.tsx";
 import { drained } from "../drain.testing.ts";
+
+const WORKSPACE = WorkspaceId.make("w");
 
 const WINDOWS = withInfo(hostView("win"), ["files.read"], "win32-x64");
 
@@ -27,13 +31,14 @@ beforeEach(() => {
 
 afterEach(() => {
   resetSaveCopy();
+  resetExplorers();
   cleanup();
   standInBridge(null);
 });
 
 const reply = (hostKey: string, root: string, windows: boolean, text: string) =>
   mountApp(
-    <EditorPlaceProvider value={{ hostKey, root, windows }}>
+    <EditorPlaceProvider value={{ hostKey, root, windows, workspaceId: WORKSPACE }}>
       <TurnMenu
         hostKey={hostKey}
         sessionId="s-1"
@@ -90,6 +95,29 @@ describe("Save a copy from a transcript link", () => {
 
     expect(labels).toContain("Open in Editor");
     expect(labels).not.toContain("Save a copy to this Mac…");
+  });
+});
+
+describe("Copy path and Reveal in file tree from a transcript link (ENG-1676)", () => {
+  test.each([
+    ["a Windows drive path", "win", "D:\\repo", true, "C:/temp/sales.csv", "C:\\temp\\sales.csv"],
+    ["a Windows relative path", "win", "D:\\repo", true, "out/../a.txt", "D:\\repo\\a.txt"],
+    ["a path under a POSIX home", "pi", "/srv/repo", false, "~/out.csv", "/home/sam/out.csv"],
+    ["a POSIX relative path", "pi", "/srv/repo", false, "out/a.txt", "/srv/repo/out/a.txt"],
+  ])("%s is the Host's own absolute path", async (_, hostKey, root, windows, link, path) => {
+    reply(hostKey, root, windows, `Wrote [the export](${link}).`);
+
+    await menuOnLink();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" })));
+
+    expect(bridge.sent("clipboard.write").map((input) => input.text)).toEqual([path]);
+
+    await menuOnLink();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in file tree" }))
+    );
+
+    expect(explorerOf(explorerKey(hostKey, "w")).reveal).toBe(path);
   });
 });
 

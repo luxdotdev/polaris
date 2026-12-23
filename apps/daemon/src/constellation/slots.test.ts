@@ -180,6 +180,22 @@ test("while load holds the cap back, status names the slots granted, the configu
   );
 });
 
+test("a waiter the configured cap has room for waits on load; one past it waits for a slot (ENG-1251)", () => {
+  const { build, sessions, host } = world();
+  const load = { average: 87, cores: 12, restoreBelow: 10.2 };
+  const loaded = { default: 4, working: 2, waiting: 1, effective: 1, load };
+  const room: HostSlots = { ...host, workerCap: { ...loaded, cap: 3 } };
+  const full: HostSlots = { ...host, workerCap: { ...loaded, cap: 2 } };
+
+  expect(statusOutline(build, sessions, room)).toContain("  Worker: waiting on load 10m (1 of 1)");
+  expect(statusSince(build, [], build.graph.revision, sessions, room)).toContain(
+    "B (waiting on load 10m)"
+  );
+  expect(statusOutline(build, sessions, full)).toContain(
+    "  Worker: waiting for a slot 10m (1 of 1)"
+  );
+});
+
 test("a slot another Constellation holds shows that one's name only to a reader who may have it", () => {
   const { build, sessions, host } = world();
   const text = statusOutline(build, sessions, host, { workerText: (_, hasText) => !hasText });

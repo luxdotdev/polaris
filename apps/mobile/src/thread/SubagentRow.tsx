@@ -1,18 +1,26 @@
 /**
- * A Subagent under the Turn that started it, read-only (ADR 0143): its moon in its own Harness's
- * hue, name and job, model and Harness, state, and its report, a few lines until its own button
- * opens it, so links in the report stay links.
+ * A Subagent under the Turn that started it (ADR 0143): its moon in its own Harness's hue, name and
+ * job, model and Harness, state, Open on a Polaris Subagent's own thread, Stop while it works, and
+ * its report, a few lines until its own button opens it, so links in the report stay links.
  */
 import type { HarnessKind } from "@polaris/protocol";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Celestial, subagentMoon } from "../celestial";
 import { currentModel, modelLabel } from "../composer/modelSheet.ts";
-import { modelsFor } from "../composer/modelNames.ts";
+import { modelsFor, stopsSubagentsFor, subscribeStopsSubagents } from "../composer/modelNames.ts";
 import { harnessName } from "../home/model/format.ts";
 import { Markdown, MarkdownLine } from "../markdown/index.ts";
+import type { MenuAction } from "../menus/model.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import {
+  stopPending,
+  type StopTarget,
+  StopView,
+  stopViewOf,
+  subscribeStops,
+} from "./subagentStop.ts";
 import { subagentRowStyles } from "./subagentRowStyles.ts";
 import type { SubagentLine } from "./subagents.ts";
 
@@ -33,11 +41,123 @@ const placeOf = (line: SubagentLine, hostId: string, harness: HarnessKind | null
     .join(" · ");
 };
 
+/** The parent as the row's actions need it. */
+interface Parent {
+  readonly sessionId: string;
+  readonly harness: HarnessKind;
+  readonly stopsSubagents: boolean;
+}
+
+interface ActionsProps {
+  readonly line: SubagentLine;
+  readonly hostId: string;
+  readonly parent: Parent;
+  readonly teammate: boolean;
+  readonly away: boolean;
+  readonly onAction: (action: MenuAction) => void;
+}
+
+const Action = ({
+  label,
+  spoken,
+  disabled,
+  onPress,
+}: {
+  readonly label: string;
+  readonly spoken: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) => {
+  const styles = useStyles();
+
+  return (
+    <Pressable
+      style={styles.toggle}
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={spoken}
+      accessibilityState={{ disabled }}
+    >
+      <Text
+        style={[styles.toggleText, disabled ? null : styles.live]}
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+};
+
+/** Open its own thread, where the composer messages it, and Stop while it works. */
+export const SubagentActions = ({
+  line,
+  hostId,
+  parent,
+  teammate,
+  away,
+  onAction,
+}: ActionsProps) => {
+  const styles = useStyles();
+  const { session, name } = line;
+
+  const target: StopTarget = {
+    hostId,
+    sessionId: parent.sessionId,
+    subagentId: line.id,
+    child: session,
+  };
+
+  const pending = useSyncExternalStore(subscribeStops, () => stopPending(target));
+
+  const listed = useSyncExternalStore(subscribeStopsSubagents, () =>
+    stopsSubagentsFor(hostId, parent.harness)
+  );
+
+  const stop = stopViewOf({
+    status: line.status,
+    polaris: session !== null,
+    harnessStops: parent.stopsSubagents && listed,
+    teammate,
+    away,
+    pending,
+  });
+
+  const opens = session !== null && !teammate;
+
+  if (!opens && StopView.$is("None")(stop)) return null;
+
+  return (
+    <View style={styles.actions}>
+      {opens ? (
+        <Action
+          label="Open"
+          spoken={`Open ${name}`}
+          disabled={false}
+          onPress={() => onAction({ kind: "open-session", hostId, sessionId: session })}
+        />
+      ) : null}
+      {StopView.$is("None")(stop) ? null : (
+        <Action
+          label={StopView.$is("Stopping")(stop) ? "Stopping…" : "Stop"}
+          spoken={`Stop ${name}`}
+          disabled={!StopView.$is("Ready")(stop)}
+          onPress={() => onAction({ kind: "stop-subagent", ...target })}
+        />
+      )}
+    </View>
+  );
+};
+
 export const SubagentRow = ({
   line,
   hostId,
   parentHarness,
   away = false,
+  parent,
+  teammate = false,
+  onAction,
 }: {
   readonly line: SubagentLine;
   readonly hostId: string;
@@ -45,6 +165,11 @@ export const SubagentRow = ({
   readonly parentHarness: HarnessKind | undefined;
   /** The Host is away: its last known Working is stale, so the moon holds still. */
   readonly away?: boolean;
+  /** With `onAction`, the row offers Open and Stop; without, it only shows. */
+  readonly parent?: Parent | undefined;
+  /** A Teammate watches: the Host takes neither from a Share. */
+  readonly teammate?: boolean;
+  readonly onAction?: ((action: MenuAction) => void) | undefined;
 }) => {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
@@ -82,6 +207,16 @@ export const SubagentRow = ({
         <Text style={styles.place} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           {place}
         </Text>
+      )}
+      {parent === undefined || onAction === undefined ? null : (
+        <SubagentActions
+          line={line}
+          hostId={hostId}
+          parent={parent}
+          teammate={teammate}
+          away={away}
+          onAction={onAction}
+        />
       )}
       {line.report === null ? null : (
         <View style={styles.report}>

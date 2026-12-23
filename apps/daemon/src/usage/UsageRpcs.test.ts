@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   applyPlanLimitChange,
   type Capability,
+  PlanEvidence,
   PlanLimit,
   UsageReport,
   UsageStreamItem,
@@ -355,3 +356,101 @@ test.each([false, true])("only opted-in Clients receive exact window removals: %
     })
   )
 );
+
+const evidenceClient = (holds: boolean, streamed = true) =>
+  client(
+    () => holds,
+    [
+      "usage.plan-limit-sources",
+      "usage.plan-limit-removals",
+      ...(streamed ? (["usage.plan-evidence"] as const) : []),
+    ]
+  );
+
+const namedPlan = (account: string | null, plan: string, observedAt = "2026-12-07T10:00:00Z") =>
+  PlanEvidence.make({ provider: "claude", account, plan, observedAt });
+
+/** What a new watch gets first: everything known, up to a last reading reported to end it. */
+const knownTo = (from: Rpc.ServerClient) =>
+  Effect.gen(function* () {
+    const handler = yield* watch;
+
+    return yield* framesFrom(handler, from).pipe(
+      Stream.takeUntil((frame) => UsageStreamItem.guards.PlanLimitChanged(frame)),
+      Stream.runCollect
+    );
+  });
+
+const plansIn = (frames: Iterable<UsageStreamItem>) =>
+  [...frames].flatMap((frame) =>
+    UsageStreamItem.guards.PlanEvidenceChanged(frame) ? [frame.evidence] : []
+  );
+
+const accountless = PlanLimit.make({ ...limit, account: null, source: "harness" });
+
+test("plan evidence with no window reaches a new watch before the readings, only once announced", () =>
+  run(
+    Effect.gen(function* () {
+      const sink = yield* PlanLimitSink;
+      yield* sink.reportSnapshot([], undefined, [namedPlan(null, "ultra")]);
+      yield* sink.report(accountless);
+
+      expect(plansIn(yield* knownTo(evidenceClient(true)))).toEqual([namedPlan(null, "ultra")]);
+      expect(plansIn(yield* knownTo(evidenceClient(true, false)))).toEqual([]);
+    })
+  ));
+
+test("without user access, a plan named for one account is held back rather than sent unattributed", () =>
+  run(
+    Effect.gen(function* () {
+      const sink = yield* PlanLimitSink;
+      yield* sink.reportSnapshot([], undefined, [
+        namedPlan("synthetic-account-hash", "ultra"),
+        namedPlan(null, "max"),
+      ]);
+      yield* sink.report(accountless);
+
+      expect(plansIn(yield* knownTo(evidenceClient(false)))).toEqual([namedPlan(null, "max")]);
+      expect(plansIn(yield* knownTo(evidenceClient(true)))).toHaveLength(2);
+    })
+  ));
+
+test("a live watch gets newer plan evidence ahead of its reply's readings, and never older", () =>
+  run(
+    Effect.gen(function* () {
+      const sink = yield* PlanLimitSink;
+      yield* sink.report(accountless);
+      const handler = yield* watch;
+
+      const frames = yield* framesFrom(handler, evidenceClient(true)).pipe(
+        Stream.tap((frame) =>
+          UsageStreamItem.guards.PlanLimitChanged(frame) && frame.limit.usedPercent === 18
+            ? Effect.gen(function* () {
+                yield* sink.reportSnapshot([], undefined, [namedPlan(null, "ultra")]);
+                yield* sink.reportSnapshot([], undefined, [
+                  namedPlan(null, "max", "2026-12-07T09:00:00Z"),
+                ]);
+                yield* sink.reportSnapshot(
+                  [
+                    PlanLimit.make({
+                      ...accountless,
+                      observedAt: "2026-12-07T11:00:00Z",
+                      usedPercent: 19,
+                    }),
+                  ],
+                  undefined,
+                  [namedPlan(null, "pro", "2026-12-07T11:00:00Z")]
+                );
+              })
+            : Effect.void
+        ),
+        Stream.takeUntil(
+          (frame) =>
+            UsageStreamItem.guards.PlanLimitChanged(frame) && frame.limit.usedPercent === 19
+        ),
+        Stream.runCollect
+      );
+
+      expect(plansIn(frames).map((evidence) => evidence.plan)).toEqual(["ultra", "pro"]);
+    })
+  ));

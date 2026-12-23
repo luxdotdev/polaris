@@ -17,6 +17,30 @@ test("only Hosts that answered count as revoked; a hung or offline Host doesn't 
   expect([...revoked]).toEqual(["studio"]);
 });
 
+test("a Host that revokes just after the wait is reported late, once; one that then fails is not (V-348)", async () => {
+  const slow = Promise.withResolvers<void>();
+  const failing = Promise.withResolvers<void>();
+  const late: Array<string> = [];
+
+  const revoked = await revokeOnHosts(
+    [
+      host("prompt", () => Promise.resolve()),
+      host("slow", () => slow.promise),
+      host("failing", () => failing.promise),
+    ],
+    5,
+    (hostId) => late.push(hostId)
+  );
+
+  expect([...revoked]).toEqual(["prompt"]);
+  expect(late).toEqual([]);
+  failing.reject(new Error("closed"));
+  slow.resolve();
+  await Promise.allSettled([slow.promise, failing.promise]);
+  await Promise.resolve();
+  expect(late).toEqual(["slow"]);
+});
+
 test("unlinking one Host revokes only it; the others stay linked and keep trusting", async () => {
   const asked: Array<string> = [];
 

@@ -6,7 +6,7 @@ import { Predicate } from "effect";
 import type { SessionEntry } from "../../store/hostModel.ts";
 import type { SessionData } from "../../store/plain.ts";
 import { type AppState, hostKeyOf, sessionKey } from "../../store/store.ts";
-import { slotHeldOf, slotWaitOf } from "../../store/hostResources.ts";
+import { slotHeldOf, slotQueueOf } from "../../store/hostResources.ts";
 import type { TurnView } from "../../store/sessionModel.ts";
 import {
   type Activity,
@@ -107,12 +107,18 @@ export const observedOver = (
   };
 };
 
+/** How many first waiters load alone holds back, per Host key (`useLoadHeld`). */
+export type LoadHeld = ReadonlyMap<string, number>;
+
+export const NONE_HELD: LoadHeld = new Map();
+
 export const workerFactsFrom = (
   state: AppState,
   c: ConstellationData,
   attempt: AttemptData,
   signals: Signals,
-  observed: ProjectionData["liveness"] = null
+  observed: ProjectionData["liveness"] = null,
+  loadHeld: LoadHeld = NONE_HELD
 ): WorkerFacts => {
   const hostKey = hostKeyOf(state.hosts, attempt.hostId);
   const host = state.hosts.find((h) => h.key === hostKey);
@@ -127,7 +133,7 @@ export const workerFactsFrom = (
   const lastTurn = open?.turns.at(-1);
   const status = host?.status.state;
 
-  const slotSince = hostModel === undefined ? null : slotWaitOf(hostModel.resources, attempt);
+  const slot = hostModel === undefined ? null : slotQueueOf(hostModel.resources, attempt);
   const remoteHost = attempt.hostId === c.hostId ? null : (host?.label ?? attempt.hostId);
 
   const derived: WorkerFacts = {
@@ -137,9 +143,14 @@ export const workerFactsFrom = (
     hostAway: status === "reconnecting" || status === "offline" ? AWAY[status] : null,
     // A worker waiting for a slot isn't running anything yet.
     activity:
-      slotSince === null
+      slot === null
         ? activityOf(lastTurn)
-        : { kind: "slot", host: remoteHost, since: slotSince },
+        : {
+            kind: "slot",
+            host: remoteHost,
+            since: slot.since,
+            underLoad: hostKey !== null && slot.place < (loadHeld.get(hostKey) ?? 0),
+          },
     slotHeldSince: hostModel === undefined ? null : slotHeldOf(hostModel.resources, attempt),
     // An open feed that shows the brief's Turn knows it started; otherwise only the Daemon does.
     firstTurn: open?.turns.some((t) => t.turn.id === `${attempt.id}:start`) === true ? true : null,

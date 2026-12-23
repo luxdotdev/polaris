@@ -36,6 +36,7 @@ import {
   segments,
   type TaskRow,
 } from "../model/index.ts";
+import { useLoadHeld } from "../loadHeld.tsx";
 import { type KeyAction, railKey } from "../model/keys.ts";
 import {
   draftAbout,
@@ -369,7 +370,8 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const ui = useLeadUi(actions.key);
 
   useViewConstellation(actions.key, c.id);
-  const facts = useFacts(record);
+  const load = useLoadHeld(record);
+  const facts = useFacts(record, load.held);
   const picking = usePicking(hostKey, c.leadSessionId, viewer);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -514,6 +516,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col"
       data-testid="constellation-tab"
     >
+      {load.probes}
       <Header
         record={record}
         segments={strip}

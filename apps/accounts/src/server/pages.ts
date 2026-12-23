@@ -5,6 +5,7 @@ import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { withPendingGitHubSignIn } from "../signIn/github.ts";
 import { finishPending, signInRequestOf, startPending } from "../signIn/index.ts";
+import { CLIENT_ID } from "../webApp/tokens.ts";
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -63,16 +64,32 @@ const FAILED_PATH = "/sign-in/failed";
 /** Better Auth's code when the GitHub provider gave no user: GitHub was unavailable (`auth/github.ts`). */
 const GITHUB_UNAVAILABLE = "unable_to_get_user_info";
 
-/** A link that repeats the request a failed sign-in started from; only ever one on this server. */
+/**
+ * Where Try again may lead. Anyone can write the query, so only paths that start a sign-in, and
+ * never with a device's code or an agent's request a stranger could have put there (V-505).
+ */
+const retryOf = (url: URL) => {
+  switch (url.pathname) {
+    case "/sign-in":
+      return url.href;
+    case "/api/auth/oauth2/authorize":
+      return url.searchParams.get("client_id") === CLIENT_ID ? url.href : undefined;
+    case "/account/sign-in":
+    case "/device":
+    case "/remote-agents":
+      return url.origin + url.pathname;
+    default:
+      return undefined;
+  }
+};
+
 const tryAgain = (config: AccountsConfig, again: string | null) => {
   if (again === null || !URL.canParse(again, config.origin)) return undefined;
 
   const url = new URL(again, config.origin);
+  const retry = url.origin === config.origin ? retryOf(url) : undefined;
 
-  // Absolute, so a path that begins with `//` can't read as another host.
-  return url.origin === config.origin
-    ? `<p><a href="${escape(url.href)}">Try again</a></p>`
-    : undefined;
+  return retry === undefined ? undefined : `<p><a href="${escape(retry)}">Try again</a></p>`;
 };
 
 /** `/sign-in/failed`: where Better Auth sends a browser whose GitHub sign-in didn't finish. */
@@ -83,7 +100,8 @@ const failedPage = (config: AccountsConfig, query: URLSearchParams) => {
     ? "GitHub didn't answer, so you aren't signed in."
     : "GitHub didn't sign you in.";
 
-  const next = tryAgain(config, query.get("again")) ?? "<p>Start again from Polaris.</p>";
+  const next =
+    tryAgain(config, query.get("again")) ?? "<p>Start again from where you were signing in.</p>";
 
   return html("Can't sign in", `<p>${what}</p>${next}`, unavailable ? 502 : 400);
 };

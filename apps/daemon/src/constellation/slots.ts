@@ -4,6 +4,7 @@ import {
   type ConstellationId,
   type HostId,
   type HostResourcesSnapshot,
+  loadHeldWaiters,
   type ResourceLease,
   type SessionId,
   type SweepAgreement,
@@ -28,6 +29,8 @@ export interface SlotSource {
   readonly now: number;
   /** The Daemon's liveness per Attempt (the Desktop App's `firstTurn`); else the Session fold. */
   readonly liveness?: ReadonlyMap<AttemptId, WorkerLiveness>;
+  /** The Daemon's worker cap now (`HostResources.get`); `effective` while load holds it back. */
+  readonly workerCap?: HostResourcesSnapshot["workerCap"] | undefined;
 }
 
 /** The Host facts a Lead needs to tell a stuck worker from a queued one. */
@@ -38,8 +41,6 @@ export interface HostSlots extends SlotSource {
   readonly providerRetries?: ReadonlyMap<AttemptId, number>;
   /** What the Workspace's paired Sweeps agree on (`sweeps/status.ts`); absent when not read. */
   readonly agreements?: ReadonlyArray<SweepAgreement>;
-  /** The Daemon's worker cap now (`HostResources.get`); `effective` while load holds it back. */
-  readonly workerCap?: HostResourcesSnapshot["workerCap"] | undefined;
 }
 
 const workerLeases = (resources: ResourcesModel): ReadonlyArray<ResourceLease> =>
@@ -68,9 +69,14 @@ export const slotOf = (
   const lease = workerLeases(host.resources).find(isFor(attempt));
 
   if (lease !== undefined) return { kind: "held", since: lease.acquiredAt };
-  const waiter = workerWaiters(host.resources).find(isFor(attempt));
+  const waiters = workerWaiters(host.resources);
+  const place = waiters.findIndex(isFor(attempt));
+  const waiter = waiters[place];
 
-  return waiter === undefined ? null : { kind: "queued", since: waiter.queuedAt };
+  if (waiter === undefined) return null;
+  const held = host.workerCap === undefined ? 0 : loadHeldWaiters(host.workerCap);
+
+  return { kind: "queued", since: waiter.queuedAt, underLoad: place < held };
 };
 
 /** A working Attempt's phase through the shared `workerPhase`, as the Desktop App reads it. */
@@ -147,7 +153,7 @@ export const phaseText = (
     case "setup-failed":
       return "setup failed";
     case "waiting-for-slot":
-      return aged("waiting for a slot", phase.since);
+      return aged(phase.underLoad ? "waiting on load" : "waiting for a slot", phase.since);
     case "starting":
       return aged("starting", phase.since);
     case "stalled":

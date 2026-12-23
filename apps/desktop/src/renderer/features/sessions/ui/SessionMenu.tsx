@@ -130,11 +130,13 @@ export const SessionMenu = ({ hostKey, entry, onRename, children, ...slot }: Ses
           requestFork(hostKey, session.id);
         },
       },
-    hasCapability(host, "session.pin") && {
-      kind: "item",
-      label: pinned ? "Unpin" : "Pin",
-      onSelect: pin,
-    },
+    // Pinned lists live sessions only.
+    !archived &&
+      hasCapability(host, "session.pin") && {
+        kind: "item",
+        label: pinned ? "Unpin" : "Pin",
+        onSelect: pin,
+      },
     MENU_SEPARATOR_ENTRY,
     { kind: "label", text: "Move" },
     { kind: "item", label: archived ? "Unarchive" : "Archive", onSelect: archive },

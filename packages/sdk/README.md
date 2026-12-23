@@ -88,6 +88,18 @@ backoff and carries on from where it was. A Host that was never reached fails th
 it shows such a Host disconnected with `error` set and keeps retrying it with the same backoff.
 Pass `reconnect: false` to end feeds on the first drop instead.
 
+### What a live view can miss
+
+Feeds fold the Host's events the way the Daemon does, with these limits:
+
+- **Streaming text.** Deltas are live only. Text streamed while you were disconnected can't be
+  replayed; it appears when its item completes.
+- **Host feed.** It doesn't carry context usage (`contextUsage`), compactions (`lastCompaction`)
+  or items. Those fields, and `updatedAt` for them, are as of the last Snapshot; use
+  `subscribeSession` to follow them.
+- **Reply preview.** A working Turn's `replyPreview` doesn't change as items complete; it arrives
+  when the Turn ends.
+
 ## Voice
 
 `transcribe` sends microphone audio to the Host, which relays it to its speech-to-text provider
@@ -151,8 +163,9 @@ Every `hello` presents the pairing's token and the protocol versions the SDK spe
 (`SUPPORTED_PROTOCOL`).
 
 A pairing with a `url` (`ws://127.0.0.1:7477/polaris/rpc` on the Host itself,
-`wss://<host>.<tailnet>.ts.net/polaris/rpc` over Tailscale) uses the gateway; a pairing string
-with `ws://` to any other machine is refused, since it would send the token unencrypted. One without uses
+`wss://<host>.<tailnet>.ts.net/polaris/rpc` over Tailscale) uses the gateway; a pairing
+with `ws://` to any other machine, string or object, is refused with `InvalidPairing`, since it
+would send the token unencrypted. One without uses
 `$POLARIS_HOME/daemon.sock` (`~/.polaris/daemon.sock`). Several pairings for one Host (say, the
 socket and the gateway) are tried in order. In a browser the package resolves to its browser
 build, which has the gateway only. `createPolarisWith` and `openPolarisWith` take a transport of

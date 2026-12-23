@@ -1,8 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 import * as celestialCells from "@polaris/ui/celestial";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { SessionId } from "@polaris/protocol";
+import { rememberStopsSubagents } from "../composer/modelNames.ts";
+import { mount } from "../hookHarness.testing.ts";
 import { type MobileColours, themes } from "../theme/appearance.ts";
+import type { MenuAction } from "../menus/model.ts";
 import type { SubagentLine } from "./subagents.ts";
 import { subagentRowStyles } from "./subagentRowStyles.ts";
 
@@ -17,8 +20,6 @@ const Celestial = (): null => null;
 const Markdown = (): null => null;
 
 const MarkdownLine = (): null => null;
-
-void mock.module("react", () => fakeReact);
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
@@ -54,12 +55,14 @@ void mock.module("../theme/index.ts", () => ({
   useTheme: () => ({ colours: themes.midnight }),
 }));
 
-const { SubagentRow } = await import("./SubagentRow.tsx");
+const { SubagentActions, SubagentRow } = await import("./SubagentRow.tsx");
 
 interface Props {
   readonly children?: ReactNode;
   readonly working?: boolean;
   readonly onPress?: () => void;
+  readonly disabled?: boolean;
+  readonly label?: string;
   readonly accessibilityRole?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
 }
@@ -89,6 +92,7 @@ const line = (fields: Partial<SubagentLine> = {}): SubagentLine => ({
   title: "Audit the tokenizer",
   model: null,
   harness: "codex",
+  session: null,
   status: "completed",
   state: "done",
   report: "See [the spec](https://example.com/spec) for the trailing `\\r`.",
@@ -142,6 +146,83 @@ describe("a Subagent's row", () => {
   );
 });
 
+const CHILD = SessionId.make("child");
+
+const working = (session: SessionId | null) =>
+  line({ status: "working", state: "working", report: null, session });
+
+/** The row's buttons as mounted under a parent on `hostId`, and what pressing them asks for. */
+const actionsOf = (
+  subagent: SubagentLine,
+  hostId: string,
+  fields: { readonly away?: boolean; readonly teammate?: boolean } = {}
+) => {
+  const asked: Array<MenuAction> = [];
+
+  const row = mount(() =>
+    elements(
+      SubagentActions({
+        line: subagent,
+        hostId,
+        parent: { sessionId: "s1", harness: "claude", stopsSubagents: true },
+        teammate: fields.teammate ?? false,
+        away: fields.away ?? false,
+        onAction: (action) => void asked.push(action),
+      })
+    )
+  );
+
+  const buttons = () =>
+    row.current().flatMap(({ props }) => (props.label === undefined ? [] : [props]));
+
+  return {
+    asked,
+    labels: () => buttons().map((b) => (b.disabled === true ? `${b.label} (off)` : b.label)),
+    press: (label: string) =>
+      buttons()
+        .find((b) => b.label === label)
+        ?.onPress?.(),
+  };
+};
+
+describe("Open and Stop on a Subagent", () => {
+  test("a Polaris Subagent opens its own thread and stops there", () => {
+    const row = actionsOf(working(CHILD), "h-polaris");
+
+    expect(row.labels()).toEqual(["Open", "Stop"]);
+    row.press("Open");
+    row.press("Stop");
+
+    expect(row.asked).toEqual([
+      { kind: "open-session", hostId: "h-polaris", sessionId: CHILD },
+      {
+        kind: "stop-subagent",
+        hostId: "h-polaris",
+        sessionId: "s1",
+        subagentId: "sa-1",
+        child: CHILD,
+      },
+    ]);
+  });
+
+  test("a Harness's Subagent has Stop once its Harness says it can, on the row already drawn", () => {
+    const row = actionsOf(working(null), "h-harness");
+
+    expect(row.labels()).toEqual([]);
+    rememberStopsSubagents("h-harness", "claude", true);
+    expect(row.labels()).toEqual(["Stop"]);
+  });
+
+  test("finished it only opens; away Stop is off; a Teammate gets neither", () => {
+    expect(actionsOf(line({ session: CHILD }), "h1").labels()).toEqual(["Open"]);
+    expect(actionsOf(working(CHILD), "h1", { away: true }).labels()).toEqual([
+      "Open",
+      "Stop (off)",
+    ]);
+    expect(actionsOf(working(CHILD), "h1", { teammate: true }).labels()).toEqual([]);
+  });
+});
+
 const channel = (value: number) => {
   const normalized = value / 255;
 
@@ -172,6 +253,7 @@ describe("a Subagent row's labels on its well", () => {
       styles.place,
       styles.title,
       styles.toggleText,
+      styles.live,
     ])
       expect(contrast(label.color, styles.well.backgroundColor)).toBeGreaterThanOrEqual(4.5);
   });

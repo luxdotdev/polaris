@@ -3,7 +3,8 @@
  * `#hosts/current`, `#hosts/failures`, `#hosts/live`, where Update walks a
  * fake host through checking, copying and switching, and `#hosts/wsl`, a
  * Windows PC with WSL Hosts and distros to add, and `#hosts/task`, Windows installs held by
- * a sign-in task another Polaris home holds, and `#hosts/states`, the redesigned list and host
+ * a sign-in task another Polaris home holds, `#hosts/approval`, first installs awaiting approval by
+ * how the build gets there, and `#hosts/states`, the redesigned list and host
  * page with live stats and Restart daemon. Nothing is installed.
  */
 import { HostInfo, POLARIS_CLOUD_RELAY_URL } from "@polaris/protocol";

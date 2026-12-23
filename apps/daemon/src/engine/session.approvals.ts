@@ -65,7 +65,7 @@ export const decisionRefusal = (
       !request.grant.rememberable &&
       (decision.remember || decision.grantScope !== undefined)
     )
-      return "an action outside the Starter chain needs approval each time";
+      return "this action needs approval each time";
   }
 
   if (

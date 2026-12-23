@@ -5,8 +5,9 @@
  * outside a field opens as a new Request.
  */
 import type { SessionId } from "@polaris/protocol";
-import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import { Horizon, PixelHourglassIcon } from "@polaris/ui";
 import { type ClipboardEvent, useMemo, useState } from "react";
+import { ModeNotice } from "../../../shell/ModeFrame.tsx";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useSelection } from "../../../shell/hooks.ts";
 import { useRequestsSnapshot, useVariables } from "../data/hooks.tsx";
@@ -26,25 +27,10 @@ import { useHostFacts } from "./states/HostAway.tsx";
 import { NothingOpen, useNewRequestCommand } from "./states/NothingOpen.tsx";
 import { RequestsPanel, requestsPanelOf, snapshotKindOf } from "./states/panel.ts";
 import { RequestsStatusBar } from "./StatusBar.tsx";
+import { RequestsUnsupported } from "./Unsupported.tsx";
 import { UrlBar } from "./UrlBar.tsx";
 import { isCurl, useRequestActions, useRequestCommands } from "./useRequestActions.tsx";
 import { useOpenRequest } from "./useOpenRequest.ts";
-
-const Centered = ({
-  testId,
-  icon,
-  title,
-  fact,
-}: {
-  testId: string;
-  icon: React.ReactNode;
-  title: string;
-  fact: string;
-}) => (
-  <div className="grid flex-1 place-items-center" data-testid={testId}>
-    <EmptyState icon={icon} title={title} fact={fact} />
-  </div>
-);
 
 /** Fields take their own paste; elsewhere a curl command opens as a Request. */
 const typingIn = (target: EventTarget) =>
@@ -183,15 +169,7 @@ const Workbench = (slot: RequestsSlotProps) => {
 const Shown = ({ at, workspaceId }: { at: RequestsSessionKey; workspaceId: string }) => {
   const unavailable = useRequestsUnavailable(at.hostKey);
 
-  if (unavailable !== null)
-    return (
-      <Centered
-        testId="requests-unsupported"
-        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-        title={unavailable}
-        fact="Upgrade the daemon in Settings → Hosts to send requests from this checkout"
-      />
-    );
+  if (unavailable !== null) return <RequestsUnsupported title={unavailable} />;
 
   return <Workbench at={at} hostKey={at.hostKey} workspaceId={workspaceId} />;
 };
@@ -204,7 +182,7 @@ export const RequestsMode = () => {
       <TopBar />
       <main className="flex min-h-0 flex-1 flex-col">
         {hostKey === null || workspaceId === null || sessionId === null ? (
-          <Centered
+          <ModeNotice
             testId="requests-no-session"
             icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
             title="No agent session to send requests from"

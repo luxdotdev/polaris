@@ -64,3 +64,38 @@ describe("Muse text on the Working composer chip", () => {
     }
   });
 });
+
+/** The token a `CHIP_MODEL` text class names in one state; hover and open fall back to rest's. */
+const modelToken = (prefix: string) => {
+  const classes = /const CHIP_MODEL =\s*"([^"]*)"/.exec(composer)?.[1]?.split(" ") ?? [];
+  const group = prefix === "" ? "" : `group-${prefix.slice(0, -1)}/model:`;
+
+  const named = (start: string) =>
+    classes.find((name) => name.startsWith(`${start}text-text-`))?.slice(start.length);
+
+  return named(group) ?? named("");
+};
+
+const MODEL_TOKENS = {
+  "text-text-subtle": "textSubtle",
+  "text-text-default": "textDefault",
+} as const;
+
+describe("the model name on the composer chip", () => {
+  test.each([
+    ["Moonlit", moonlit],
+    ["Midnight", midnight],
+  ])("clears 4.5:1 in rest and hover/open in %s", (_theme, tokens) => {
+    for (const state of ["", "hover:", "data-[state=open]:"]) {
+      // SAFETY: an unmapped class gives undefined, which `contrast` below throws on.
+      const token = MODEL_TOKENS[modelToken(state) as keyof typeof MODEL_TOKENS];
+
+      // The composer sits on `raised`, a step lighter than `surfaceRaised` in Moonlit.
+      for (const surface of [tokens.surfaceRaised, tokens.raised]) {
+        const chip = composite("#ffffff", surface, chipOverlay(state));
+
+        expect(contrast(tokens[token], chip)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});

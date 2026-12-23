@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
-import { createLinkedHosts, unlinkLinked } from "./linked.ts";
+import { createLinkedHosts, restoreLinked, unlinkLinked } from "./linked.ts";
 import type { unlinkFrom } from "./unlink.ts";
 
 interface Host {
   readonly hostId: string;
+}
+
+/** The ids the Keychain marks as revoked. */
+interface Marks {
+  marked: ReadonlyArray<string>;
 }
 
 const hostsOf = (...ids: ReadonlyArray<string>): ReadonlyArray<Host> =>
@@ -15,6 +20,7 @@ const ids = (hosts: ReadonlyArray<Host>) => hosts.map((host) => host.hostId);
 const setup = (...linkedIds: ReadonlyArray<string>) => {
   const writes: Array<ReadonlyArray<string> | "forgotten"> = [];
   const refusing = { writes: 0 };
+  const keychain: Marks = { marked: [] };
 
   // A locked Keychain refuses the next `refusing.writes` writes.
   const write = async (entry: ReadonlyArray<string> | "forgotten") => {
@@ -26,12 +32,28 @@ const setup = (...linkedIds: ReadonlyArray<string>) => {
     writes.push(entry);
   };
 
-  const linked = createLinkedHosts<Host>({
-    keep: (hosts) => write(ids(hosts)),
-    forget: () => write("forgotten"),
-  });
+  const start = () =>
+    createLinkedHosts<Host>({
+      keep: (hosts) => write(ids(hosts)),
+      forget: () => write("forgotten"),
+      mark: async (hostIds) => {
+        keychain.marked = hostIds;
+      },
+    });
+
+  const linked = start();
 
   linked.loaded(hostsOf(...linkedIds));
+
+  /** The app launched again on what the Keychain holds. */
+  const relaunch = async (...stored: ReadonlyArray<string>) => {
+    const next = start();
+
+    await restoreLinked(next, hostsOf(...stored), new Set(keychain.marked));
+
+    return next;
+  };
+
   const answers = new Map<string, PromiseWithResolvers<boolean>>();
 
   const revoke: typeof unlinkFrom<Host> = async (hosts, _connections, targets) => {
@@ -59,7 +81,7 @@ const setup = (...linkedIds: ReadonlyArray<string>) => {
 
   const answer = (id: string, revoked: boolean) => answers.get(id)?.resolve(revoked);
 
-  return { linked, writes, refusing, answers, unlink, answer };
+  return { linked, writes, refusing, keychain, answers, relaunch, unlink, answer };
 };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -218,4 +240,121 @@ test("a refused write that kept other Hosts puts the dropped one back for a retr
   expect(answers.size).toBe(0);
   expect(again.none).toBe(false);
   expect(writes).toEqual([["b"]]);
+});
+
+/** Unlinks `target` while the Keychain refuses the write that would drop it. */
+const refusedUnlink = async (phone: ReturnType<typeof setup>, target: string) => {
+  phone.refusing.writes = 1;
+  const pending = phone.unlink(target);
+
+  await tick();
+  phone.answer(target, true);
+  await pending.catch(() => undefined);
+};
+
+test("a relaunch after a refused forget finishes it without asking the Host again (V-347, V-349)", async () => {
+  const phone = setup("a");
+
+  await refusedUnlink(phone, "a");
+  phone.answers.clear();
+  const relaunched = await phone.relaunch("a");
+
+  expect(ids(relaunched.current())).toEqual([]);
+  expect(phone.writes).toEqual(["forgotten"]);
+  expect(phone.answers.size).toBe(0);
+  expect(phone.keychain.marked).toEqual([]);
+});
+
+test("a relaunch whose Keychain still refuses lists the Host as revoked, for Unlink to write again", async () => {
+  const phone = setup("a", "b");
+
+  await refusedUnlink(phone, "a");
+  phone.refusing.writes = 1;
+  const relaunched = await phone.relaunch("a", "b");
+
+  expect(ids(relaunched.current()).sort()).toEqual(["a", "b"]);
+  expect([...relaunched.revokedUnwritten()]).toEqual(["a"]);
+  expect(phone.keychain.marked).toEqual(["a"]);
+});
+
+test("a Host linked again after a refused unlink stays linked at the next launch", async () => {
+  const phone = setup("a");
+
+  await refusedUnlink(phone, "a");
+  await phone.linked.add(hostsOf("a"), async () => {});
+  const relaunched = await phone.relaunch("a");
+
+  expect(ids(relaunched.current())).toEqual(["a"]);
+  expect(phone.writes).toEqual([]);
+});
+
+test("the keys count as being forgotten until the write lands; refused, the Host is back in the same step", async () => {
+  const phone = setup("a");
+  const seen: Array<readonly [hosts: number, forgetting: boolean]> = [];
+
+  phone.linked.subscribe(() =>
+    seen.push([phone.linked.current().length, phone.linked.forgetting()])
+  );
+  await refusedUnlink(phone, "a");
+
+  expect(seen).toEqual([
+    [0, true],
+    [1, false],
+  ]);
+});
+
+test("a Host that revokes after the wait is dropped then, and the keys forgotten with the last (V-348)", async () => {
+  const phone = setup("a");
+  const late = Promise.withResolvers<{ readonly none: boolean }>();
+  let revokedLate = (_hostId: string) => {};
+
+  const silent: typeof unlinkFrom<Host> = async (hosts, _connections, _targets, _wait, onLate) => {
+    if (onLate !== undefined) revokedLate = onLate;
+
+    return { revoked: new Set(), kept: hosts, stillTrusting: hosts };
+  };
+
+  const first = await unlinkLinked(phone.linked, [], new Set(["a"]), silent, late.resolve);
+
+  expect(ids(first.stillTrusting)).toEqual(["a"]);
+  expect(ids(phone.linked.current())).toEqual(["a"]);
+  revokedLate("a");
+
+  expect((await late.promise).none).toBe(true);
+  expect(ids(phone.linked.current())).toEqual([]);
+  expect(phone.writes).toEqual(["forgotten"]);
+});
+
+test("a link refused while an unlink waits to write is not written by that unlink", async () => {
+  const { linked, writes, unlink, answer } = setup("b", "c");
+  const save = Promise.withResolvers<void>();
+  const linking = linked.add(hostsOf("a"), () => save.promise).catch(() => undefined);
+  const unlinking = unlink("b");
+
+  await tick();
+  answer("b", true);
+  await tick();
+  save.reject(new Error("locked"));
+  await Promise.all([linking, unlinking]);
+
+  expect(ids(linked.current())).toEqual(["c"]);
+  expect(writes).toEqual([["c"]]);
+});
+
+test("a refused unlink, then a refused link to the same Host, leaves the Host listed as linked", async () => {
+  const phone = setup("a", "b");
+
+  phone.refusing.writes = 1;
+  // The link starts while the drop's write is still on its way.
+  const unlinking = phone.linked.drop(new Set(["a"]), 0).catch(() => undefined);
+
+  const linking = phone.linked
+    .add(hostsOf("a"), () => Promise.reject(new Error("locked")))
+    .catch(() => undefined);
+
+  await Promise.all([unlinking, linking]);
+
+  // The Keychain still holds it, and the Host trusts this iPhone again.
+  expect(ids(phone.linked.current()).sort()).toEqual(["a", "b"]);
+  expect([...phone.linked.revokedUnwritten()]).toEqual([]);
 });

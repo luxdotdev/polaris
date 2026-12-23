@@ -3,7 +3,7 @@
  * else `random` when an object literal passed to `host(...)` declares a top-level `scheduler` key.
  */
 
-const SCHEDULE_DIRECTIVE = /^\s*\/\/\s*tear-schedules:\s*(.+)$/m;
+const SCHEDULE_DIRECTIVE = /^\/\/\s*tear-schedules:\s*(.+)$/;
 
 const REGEX_PRECEDER = /[(,=:[!&|?{};+\-*%<>~^]/;
 
@@ -16,6 +16,8 @@ interface Masker {
   /** Brace depth per open template substitution, innermost last. */
   readonly templates: Array<number>;
   braces: number;
+  /** Comments that open their line, where a directive counts. */
+  readonly ownLine: Array<string>;
 }
 
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
@@ -83,6 +85,9 @@ const skipComment = (m: Masker): boolean => {
   const end = next === "/" ? m.src.indexOf("\n", m.i) : m.src.indexOf("*/", m.i + 2) + 2;
   const stop = end <= 1 || end === -1 ? m.src.length : end;
 
+  if (m.out.slice(m.out.lastIndexOf("\n") + 1).trim() === "")
+    m.ownLine.push(m.src.slice(m.i, stop).trimEnd());
+
   m.out += blank(m.src.slice(m.i, stop));
   m.i = stop;
 
@@ -121,13 +126,15 @@ const stepCode = (m: Masker): void => {
 };
 
 /** Blanks comments and the contents of strings, templates and regexes, keeping offsets. */
-export const maskSource = (src: string): string => {
-  const m: Masker = { src, out: "", i: 0, templates: [], braces: 0 };
+const scan = (src: string): Masker => {
+  const m: Masker = { src, out: "", i: 0, templates: [], braces: 0, ownLine: [] };
 
   while (m.i < src.length) stepCode(m);
 
-  return m.out;
+  return m;
 };
+
+export const maskSource = (src: string): string => scan(src).out;
 
 const skipTypeArgs = (code: string, from: number): number => {
   let i = from;
@@ -151,15 +158,20 @@ const CLOSERS = ")]}";
 
 const METHOD_PREFIX = /^(?:(?:async|get|set|static)\s+|\*\s*)*/;
 
-const SCHEDULER_KEY = /^scheduler\s*[:(,}<]$/;
+const SCHEDULER_KEY = /^(?:scheduler|(["'])scheduler\1|\[\s*(["'])scheduler\2\s*\])\s*[:(,}<]$/;
 
-const isSchedulerKey = (code: string, from: number, to: number): boolean =>
-  from >= 0 && SCHEDULER_KEY.test(code.slice(from, to).trim().replace(METHOD_PREFIX, ""));
+/** Finds the key in the mask, then reads it from `source`: the mask blanks a quoted name. */
+const isSchedulerKey = (source: string, code: string, from: number, to: number): boolean => {
+  if (from < 0) return false;
+  const start = from + code.slice(from, to).search(/\S/);
+
+  return SCHEDULER_KEY.test(source.slice(start, to).trim().replace(METHOD_PREFIX, ""));
+};
 
 const KEY_END = ",:(<}";
 
 /** Whether the property list starting at `start` (just after `{`) has a top-level `scheduler`. */
-const objectHasScheduler = (code: string, start: number): boolean => {
+const objectHasScheduler = (source: string, code: string, start: number): boolean => {
   let depth = 0;
   let keyStart = start;
 
@@ -167,7 +179,7 @@ const objectHasScheduler = (code: string, start: number): boolean => {
     const ch = code[i]!;
 
     if (depth === 0 && KEY_END.includes(ch)) {
-      if (isSchedulerKey(code, keyStart, i + 1)) return true;
+      if (isSchedulerKey(source, code, keyStart, i + 1)) return true;
       keyStart = ch === "," ? i + 1 : -1;
     }
 
@@ -194,7 +206,7 @@ export const hostDeclaresScheduler = (source: string): boolean => {
 
     while (/\s/.test(code[i] ?? "")) i += 1;
 
-    if (code[i] === "{" && objectHasScheduler(code, i + 1)) return true;
+    if (code[i] === "{" && objectHasScheduler(source, code, i + 1)) return true;
   }
 
   return false;
@@ -202,7 +214,9 @@ export const hostDeclaresScheduler = (source: string): boolean => {
 
 /** Schedules a `*.tear.ts` file requests in addition to its plain pass. */
 export const schedulesForSource = (source: string): ReadonlyArray<string> => {
-  const directive = SCHEDULE_DIRECTIVE.exec(source)?.[1]?.trim();
+  const directive = scan(source)
+    .ownLine.map((comment) => SCHEDULE_DIRECTIVE.exec(comment)?.[1]?.trim())
+    .find((value) => value !== undefined);
 
   if (directive !== undefined) {
     const tokens = directive.split(/[\s,]+/).filter(Boolean);

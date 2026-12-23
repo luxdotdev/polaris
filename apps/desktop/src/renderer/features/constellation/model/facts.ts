@@ -12,7 +12,13 @@ export type Activity =
   | { readonly kind: "command"; readonly text: string; readonly since: string }
   | { readonly kind: "tool"; readonly text: string; readonly since: string }
   /** Queued for a worker slot on its Host (`__workers`, over the Host's cap). */
-  | { readonly kind: "slot"; readonly host: string | null; readonly since: string }
+  | {
+      readonly kind: "slot";
+      readonly host: string | null;
+      readonly since: string;
+      /** Load, not a full cap, keeps the slot from it (`loadHeldWaiters`). */
+      readonly underLoad?: boolean;
+    }
   | {
       readonly kind: "lease";
       readonly resource: string;

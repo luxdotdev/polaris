@@ -154,20 +154,34 @@ test("when GitHub stays down the page says so, and Try again finishes the same s
   expect(exchanged.status).toBe(200);
 });
 
-test("the failure page never links to another site", async () => {
-  for (const again of [
-    "https://evil.example/",
-    "//evil.example",
-    "/\\evil.example",
-    "javascript:0",
-  ]) {
-    const url = new URL(`${accounts.origin}/sign-in/failed`);
-    url.searchParams.set("again", again);
-    expect(await (await fetch(url)).text()).not.toContain("<a ");
-  }
-
-  // A path that would read as another host if the link weren't absolute.
+/** Where the failure page's Try again leads for `again`, or undefined without one. */
+const retryFrom = async (again: string) => {
   const url = new URL(`${accounts.origin}/sign-in/failed`);
-  url.searchParams.set("again", "/.//evil.example");
-  expect(tryAgainLink(await (await fetch(url)).text())).toBe(`${accounts.origin}//evil.example`);
+  url.searchParams.set("again", again);
+
+  return tryAgainLink(await (await fetch(url)).text());
+};
+
+test.each([
+  "https://evil.example/",
+  "https://evil.example/sign-in",
+  "//evil.example/sign-in",
+  "/\\evil.example",
+  "/.//evil.example",
+  "javascript:0",
+  "/oauth/sign-in?client_id=https://evil.example",
+  "/oauth/consent?client_id=https://evil.example",
+  "/api/auth/oauth2/authorize?client_id=https://evil.example",
+  "/account",
+])("the failure page never links to %s", async (again) => {
+  expect(await retryFrom(again)).toBeUndefined();
+});
+
+test("Try again keeps the Web App's request, and drops a device code someone put in the link", async () => {
+  const web = "/api/auth/oauth2/authorize?client_id=polaris-web-app&state=s";
+
+  expect(await retryFrom(web)).toBe(accounts.origin + web);
+  expect(await retryFrom("/device?user_code=ABCD-EFGH")).toBe(`${accounts.origin}/device`);
+  expect(await retryFrom("/remote-agents")).toBe(`${accounts.origin}/remote-agents`);
+  expect(await retryFrom("/account/sign-in")).toBe(`${accounts.origin}/account/sign-in`);
 });

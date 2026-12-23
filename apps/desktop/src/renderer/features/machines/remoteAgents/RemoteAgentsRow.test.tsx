@@ -7,6 +7,7 @@ import {
   BASE as base,
   NOW,
   ON as on,
+  UNREAD as unread,
 } from "./preview/fixtures.ts";
 import { RemoteAgentsRow } from "./RemoteAgentsRow.tsx";
 
@@ -129,6 +130,14 @@ describe("the remote agents row in each state", () => {
 
     expect(html).not.toContain(">Revoke<");
     expect(html).toContain("Sign in as octocat to revoke");
+  });
+
+  test("with the account server out of reach, no agent reads as revoked", () => {
+    const html = render({ view: unread });
+
+    expect(html.match(/Can&#x27;t check its access right now/g)).toHaveLength(2);
+    expect(html).not.toContain("Revoked");
+    expect(html).not.toContain(">Revoke<");
   });
 
   test("on with no agents yet, it says where to point one", () => {

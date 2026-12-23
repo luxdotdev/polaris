@@ -315,11 +315,16 @@ export const ThreadScreen = ({
 
   const harness = fold?.session.harness ?? null;
   const planet = fold?.session.celestial ?? null;
+  const capabilities = connection?.status().capabilities ?? [];
+  const forks = capabilities.includes("session.fork");
+  const stopsSubagents = capabilities.includes("session.stop-subagent");
 
   const rowSession = useMemo(
     (): RowSession | undefined =>
-      harness === null ? undefined : { hostId, sessionId, body: sessionCelestial(planet), harness },
-    [hostId, sessionId, planet, harness]
+      harness === null
+        ? undefined
+        : { hostId, sessionId, body: sessionCelestial(planet), harness, forks, stopsSubagents },
+    [hostId, sessionId, planet, harness, forks, stopsSubagents]
   );
 
   const toggle = useCallback(

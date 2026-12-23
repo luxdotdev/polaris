@@ -100,14 +100,21 @@ rows with no menu.
 page over the horizon, whose first send creates the session. The kicker, "What should happen next?"
 and "Runs on {Host} in {path}, in place." (each part opens the workspace sheet, recent workspaces
 first), the composer with the Harness · Model chip and the permission-mode chip, then up to three
-Harness cards, side by side in a wide column and compact rows in a narrow one. Keyboard up, the
+Harness cards and Fork a turn, side by side in a wide column (four go two to a row) and compact rows
+in a narrow one. Keyboard up, the
 heading, cards and horizon give way to a compact title (MR-4c). It reads Home's followed feeds
 (`useFollowedHosts`) and calls the Host's `DaemonRpcs` through its `HostConnection`, following the
 Desktop App's new-session rules: the last used workspace with its Host, the most recently used ready
 Harness and that Harness's last Model, the Models' shortlist, in place unless New worktree is on (a
 branch from the prompt and the session's id). The workspace sheet (MX-AQ) lists recent workspaces,
 then workspaces by Host with Connection State and round trip, then New worktree; the model chip opens
-the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR). Drafts stay on
+the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR).
+Fork a turn (ENG-1668, where the Host announces `session.fork`) puts a Session and a Turn row under
+the cards, each opening a sheet: the workspace's sessions with a Turn, then that session's finished
+Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
+Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
+opens the fork with it in the composer (`sendFork.ts`). The fork keeps its session's permission mode
+and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
 where the Host announces `session.plan-mode`, and sends `supervised` where it doesn't
@@ -135,7 +142,7 @@ pulling them in, rebuild the development client (`bun run --cwd apps/mobile ios`
 
 ## The constellation view
 
-`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event; `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
+`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
 
 ## Widgets
 
@@ -310,8 +317,9 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
   thread in a tall one. The Constellation tab ports the Desktop App's (header, strip, rows, loops,
   gates, the claim inline with Accept and Send back through the verdict outbox); a worker's opens
   on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
-  the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review opens the
-  session's review. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
+  the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review holds the
+  latest ended turn's review in the pane (`output/OutputReview.tsx`), following the Risk Summary the
+  Host already has for that turn (`turnSummary.ts`); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
 - A constellation is its Lead's thread (MR-2a): once its screen names the Lead's agent session
   (`useLeadThread`), `frontOf` arranges it as that thread, with its Output or as the laptop.
 - Any other screen unfolded keeps the first pane (`aside`).
@@ -361,6 +369,14 @@ opaquely; the Notification Service Extension opens it.
 Unlinking this iPhone asks each Host to drop its registration (`devices.unregisterPush`, up to
 3 s) before the connections close, and rotates the push key, so a Host that missed it can't be
 read here.
+
+An unlink survives the app closing (ENG-1630, `src/relay/linked.ts` and `linkStore.ts`). A Host
+that revoked this iPhone is marked in the Keychain (`polaris.relay.revoked`: Host ids only,
+writable while the phone is locked) until its entry is gone, and the next launch finishes a marked
+unlink without asking the Host. With the last Host, both keys go before the Host list, so Hosts
+without keys mean a forget cut short, which the next launch also finishes. A Host that answers
+after the 5 s wait is dropped when it does; one whose answer never arrives stays listed as still
+trusting.
 
 ### The widget hook
 

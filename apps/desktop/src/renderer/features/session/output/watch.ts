@@ -29,8 +29,10 @@ interface Watch {
   closeGit: (() => void) | null;
   settle: ReturnType<typeof setTimeout> | null;
   retry: ReturnType<typeof setTimeout> | null;
-  /** Failed opens in a row, for the retry's backoff. */
+  /** Failed opens and checks in a row, for the retry's backoff. */
   attempt: number;
+  /** Moves when the feeds stop, so a check still in flight is dropped. */
+  turn: number;
   linger: ReturnType<typeof setTimeout> | null;
 }
 
@@ -42,8 +44,8 @@ interface Watch {
 export const counts = (path: string) =>
   !(path.includes("/.git/") || path.startsWith(".git/")) || path.endsWith(".git/logs/HEAD");
 
-/** 0.5 s, doubling, at most 8 s: a new Worktree appears within a second or two. */
-export const retryDelay = (attempt: number) => Math.min(8000, 500 * 2 ** attempt);
+/** 0.5 s, doubling, at most 30 s: quick for a new Worktree, rare for a deleted one. */
+export const retryDelay = (attempt: number) => Math.min(30_000, 500 * 2 ** attempt);
 
 const ticks = createStore<Readonly<Record<string, number>>>(() => ({}));
 
@@ -66,6 +68,7 @@ const stopFeeds = (watch: Watch) => {
   const closeGit = watch.closeGit;
   watch.close = null;
   watch.closeGit = null;
+  watch.turn++;
 
   if (watch.settle !== null) clearTimeout(watch.settle);
 
@@ -96,6 +99,31 @@ const openGit = (key: string, watch: Watch, hostKey: string, root: string) => {
   watch.closeGit = close;
 };
 
+/**
+ * Reopens once `root` is a folder again. Every open bumps the tick and refetches, so a
+ * missing one is only asked for with `files.stat` (ENG-1331).
+ */
+const retryLater = (key: string, watch: Watch, hostKey: string, root: string) => {
+  watch.retry = setTimeout(() => {
+    watch.retry = null;
+
+    if (watch.missing || watch.users === 0 || watch.close !== null) return;
+    watch.attempt++;
+    const turn = watch.turn;
+
+    void polaris()
+      .request("files.stat", { hostKey, path: root })
+      .then((result) => {
+        if (watch.turn !== turn || watch.close !== null) return;
+
+        // A Client that may not stat can't tell: it reopens, as the feed itself may be allowed.
+        if (result.ok ? result.value.kind === "directory" : feedRefused(result.error))
+          open(key, watch, hostKey, root);
+        else retryLater(key, watch, hostKey, root);
+      });
+  }, retryDelay(watch.attempt));
+};
+
 const open = (key: string, watch: Watch, hostKey: string, root: string) => {
   stopFeeds(watch);
   openGit(key, watch, hostKey, root);
@@ -112,19 +140,13 @@ const open = (key: string, watch: Watch, hostKey: string, root: string) => {
           schedule(key, watch);
       },
       // Ending with its connection, the epoch effect below reopens it. An error
-      // (the Worktree isn't there yet) retries, and the reopen refetches.
+      // (the Worktree isn't there, or not yet) retries.
       end: (error) => {
         if (watch.close !== close) return;
         watch.close = null;
 
         if (error === null || feedRefused(error) || watch.users === 0) return;
-        watch.retry = setTimeout(() => {
-          watch.retry = null;
-
-          if (watch.missing || watch.users === 0 || watch.close !== null) return;
-          watch.attempt++;
-          open(key, watch, hostKey, root);
-        }, retryDelay(watch.attempt));
+        retryLater(key, watch, hostKey, root);
       },
     }
   );
@@ -175,6 +197,7 @@ const makeWatch = (app: AppStore, hostKey: string, root: string, epoch: number, 
     settle: null,
     retry: null,
     attempt: 0,
+    turn: 0,
     linger: null,
   };
 

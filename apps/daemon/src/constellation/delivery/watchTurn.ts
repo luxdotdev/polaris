@@ -135,7 +135,8 @@ const capture = Effect.fnUntraced(function* (
       fresh !== undefined &&
       watchRecipient(fresh) === navigatorId &&
       fresh.graph.revision === record.graph.revision &&
-      fresh.watch?.pending === state.pending,
+      fresh.watch?.pending === state.pending &&
+      fresh.watch.signals === state.signals,
   };
 });
 

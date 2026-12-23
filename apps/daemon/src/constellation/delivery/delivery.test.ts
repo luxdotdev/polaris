@@ -361,6 +361,8 @@ test("a Lead left idle with a delivered Claim unreviewed gets one stall audit pe
       const record = (yield* store.model).constellations.get(CID)!;
       expect(record.lastAudit).not.toBeNull();
       expect(record.digests[1]!.items).toHaveLength(0);
+      // The digest says what stalled, so a Client needn't read it out of the prompt (ENG-1684).
+      expect(record.digests.map((d) => d.audit?.lead ?? null)).toEqual([null, true]);
       // The same stalled state is noted once: another silent end starts no third Turn.
       yield* finishObserved(LEAD);
       expect(yield* delivery.pendingTimers).toBe(0);

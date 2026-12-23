@@ -3,6 +3,7 @@ import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement, useCallback } from "react";
 import { type EditorLocation, openInEditor } from "../../routes/editor.ts";
 import { useConnection, useNavigation } from "../../shell/hooks.ts";
+import { expandHome } from "../../../shared/hostPath.ts";
 import { commandShortcut } from "../../../shared/keymap.ts";
 import { hasClientCapability } from "../bridge.ts";
 
@@ -20,18 +21,21 @@ export const useOpenInEditor = (): OpenInEditor => {
       const app = store.getState();
       const selection = navigation.current();
 
+      const host = app.hosts.find((h) => h.key === location.hostKey);
+      const path = expandHome(location.path, host?.status.host?.homeDir ?? null);
+
       const opened = openInEditor(
         { app, actions: navigation.actions, selected: selection },
-        location
+        { ...location, path }
       );
 
       if (!opened && (app.hostModels[location.hostKey]?.workspaces.size ?? 0) === 0) {
-        const host = app.hosts.find((h) => h.key === location.hostKey)?.label ?? "this host";
+        const label = host?.label ?? "this host";
 
         showToast({
           source: "starlight",
           icon: createElement(PixelFailedIcon, { size: 16 }),
-          title: `No workspace on ${host}`,
+          title: `No workspace on ${label}`,
           message: `Add a workspace on this host (${commandShortcut("workspace.add")}) to edit it.`,
         });
       }

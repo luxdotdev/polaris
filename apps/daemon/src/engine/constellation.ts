@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { createMachine, isUnhandled, transition, types } from "xstate";
+import { boundAgentText } from "../constellation/agentText.ts";
 import { claim, currentAttempt, dispatch, review } from "../constellation/attempts.ts";
 import { blockAttempt } from "../constellation/blocked.ts";
 import { finding, GraphDecision, refusal } from "../constellation/decision.ts";
@@ -561,5 +562,3 @@ export const decideConstellation = (
 
   return { events: [...d.events, ...resources], rejection: null };
 };
-
-import { boundAgentText } from "../constellation/agentText.ts";

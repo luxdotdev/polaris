@@ -25,20 +25,27 @@ export interface HostResources {
 /** The reserved resource whose leases are the Host's worker slots (C1-M). */
 export const WORKER_SLOTS = "__workers";
 
+/** Where a worker's Attempt stands in the slot queue here, first is 0; null when it isn't in it. */
+export const slotQueueOf = (
+  state: HostResources,
+  attempt: { readonly id: string; readonly sessionId: string }
+): { readonly since: string; readonly place: number } | null => {
+  const waiters = [...state.queued.values()].filter((q) => q.resource === WORKER_SLOTS);
+
+  const place = waiters.findIndex(
+    (q) => q.attemptId === attempt.id || (q.attemptId === null && q.sessionId === attempt.sessionId)
+  );
+
+  const waiter = waiters[place];
+
+  return waiter === undefined ? null : { since: waiter.since, place };
+};
+
 /** Since when a worker's Attempt has waited for a slot on this Host; null when it isn't. */
 export const slotWaitOf = (
   state: HostResources,
   attempt: { readonly id: string; readonly sessionId: string }
-): string | null => {
-  for (const q of state.queued.values()) {
-    if (q.resource !== WORKER_SLOTS) continue;
-
-    if (q.attemptId === attempt.id || (q.attemptId === null && q.sessionId === attempt.sessionId))
-      return q.since;
-  }
-
-  return null;
-};
+): string | null => slotQueueOf(state, attempt)?.since ?? null;
 
 /** Since when a worker's Attempt has held a slot on this Host; null when it doesn't. */
 export const slotHeldOf = (

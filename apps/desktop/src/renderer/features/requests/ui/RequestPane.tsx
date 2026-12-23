@@ -242,6 +242,15 @@ export const RequestPane = (props: RequestPaneProps) => {
         onName={(name) => edit({ name })}
         onCopyCurl={props.onCopyCurl}
       />
+      {open.draft.incomplete === true && open.saved === undefined ? (
+        <p
+          className="text-caption text-text-subtle px-panel pb-2.5"
+          data-testid="requests-incomplete"
+        >
+          Incomplete: rebuilt from a span, which keeps no body and may leave out headers. It can
+          fail where the original didn’t.
+        </p>
+      ) : null}
       <Tabs at={at} tab={tab} draft={open.draft} />
       <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <TabBody tab={tab} draft={open.draft} edit={edit} />

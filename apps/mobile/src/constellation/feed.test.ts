@@ -21,6 +21,7 @@ const followedA: Followed = {
   lead: null,
   ledger: initialFeed.ledger,
   asOf: null,
+  behind: false,
 };
 
 /** A's watch after what its subscription saw. */
@@ -87,4 +88,28 @@ test.each([
 test("a brief reconnect stays quiet until it has held", () => {
   expect(shownConnection("reconnecting", false)).toBe("connected");
   expect(shownConnection("reconnecting", true)).toBe("reconnecting");
+});
+
+test("a graph behind its Host says so, unless the Host is away or the graph's time says more (ENG-1681)", () => {
+  const w = watchOpen(watchStart(A), A);
+
+  const staleIn = (
+    asOf: string | null,
+    behind: boolean,
+    connection: "connected" | "offline"
+  ): string | null => {
+    const shown = constellationShownOf(
+      { ...w, feed: feedValue(w.feed, { ...followedA, asOf, behind }) },
+      A,
+      connection,
+      "mac-studio.local"
+    );
+
+    return ConstellationShown.$is("Live")(shown) ? shown.stale : null;
+  };
+
+  expect(staleIn(null, false, "connected")).toBeNull();
+  expect(staleIn(null, true, "connected")).toBe("Updates delayed · Polaris keeps trying");
+  expect(staleIn("9:41", true, "connected")).toBe("As of 9:41");
+  expect(staleIn(null, true, "offline")).toBe("mac-studio offline");
 });

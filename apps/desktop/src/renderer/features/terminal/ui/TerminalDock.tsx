@@ -20,7 +20,14 @@ import {
   toggleTerminal,
 } from "../actions.ts";
 import { endedLine } from "../model/launch.ts";
-import { activeTab, clampHeight, type Drawer, type TerminalTab } from "../model/tabs.ts";
+import {
+  activeTab,
+  clampHeight,
+  type Drawer,
+  showsInEdit,
+  showsInOutput,
+  type TerminalTab,
+} from "../model/tabs.ts";
 import { loaded } from "../loaded.ts";
 import { drawerKey, useDrawer } from "../store.ts";
 import { useToggleTarget } from "../toggleKey.ts";
@@ -249,7 +256,7 @@ export const useTerminalDock = (hostKey: string, workspaceId: string, tuckable =
   const homeDir = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir);
   const dock = useRef<HTMLDivElement>(null);
   const cwd = workspace?.path ?? null;
-  const shown = drawer.open && drawer.tabs.length > 0 && !(tuckable && drawer.tucked === true);
+  const shown = tuckable ? showsInOutput(drawer) : showsInEdit(drawer);
   const title = workspace?.name ?? "Terminal";
 
   const toggle = () => {

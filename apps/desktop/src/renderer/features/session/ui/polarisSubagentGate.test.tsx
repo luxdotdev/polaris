@@ -242,13 +242,14 @@ test("a Turn its Harness started shows only its items, and a message the user se
         view(
           "c1",
           {
+            index: 1,
             prompt: continuation,
             status: "completed",
             trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
           },
           { items: [TurnItem.cases.AssistantMessage.make({ id: "m1", text: "The lint passed" })] }
         ),
-        view("c2", { prompt: "Now the lexer", status: "completed" }),
+        view("c2", { index: 2, prompt: "Now the lexer", status: "completed" }),
       ],
       { ...own0(), state: "idle" }
     ),

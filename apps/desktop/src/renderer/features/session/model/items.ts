@@ -82,6 +82,8 @@ export type ItemView =
   | (Base & {
       readonly kind: "command";
       readonly command: string;
+      /** The directory it ran in, which paths in its output are relative to. */
+      readonly cwd?: string | undefined;
       readonly output: string;
       /** While it streams: the "\n"s in all its output, with what the live cap dropped. */
       readonly outputNewlines?: number | undefined;
@@ -358,6 +360,7 @@ const fromItem = (item: TurnItem, live: boolean): ItemView =>
         id: i.id,
         live,
         command: i.command,
+        cwd: i.cwd,
         output: i.output,
         exitCode: i.exitCode,
         status: i.status,

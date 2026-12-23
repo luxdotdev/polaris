@@ -6,6 +6,8 @@ const CONSTELLATION_TAB = "constellation/output/ConstellationTab.tsx";
 
 const OUTPUT_PANE = "constellation/output/OutputPane.tsx";
 
+const REVIEW_GATE = "constellation/output/ReviewGate.tsx";
+
 const ASK = "constellation/output/ask.tsx";
 
 const ROWS = "constellation/output/rows.tsx";
@@ -32,7 +34,8 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
   ...onFillAnywhere(CONSTELLATION_TAB, "the chip's dot", "exempt", ["needsYou"], "needsYouFill", {
     reason: BESIDE_WORDS,
   }),
-  ...onAnySurface(OUTPUT_PANE, "text", "text", ["textSubtle", "textStrong", "textDefault"]),
+  ...onAnySurface(OUTPUT_PANE, "text", "text", ["textSubtle", "textStrong"]),
+  ...onAnySurface(REVIEW_GATE, "text", "text", ["textSubtle", "textDefault"]),
   ...onAnySurface(ASK, "text", "text", [
     "failedText",
     "needsYouText",
@@ -54,5 +57,5 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
     "textDefault",
     "textStrong",
   ]),
-  ...onAnySurface(ROWS, "a done task's id", "text", ["acceptedText"]),
+  ...onAnySurface(ROWS, "a done task's id, a met condition", "text", ["acceptedText"]),
 ];
