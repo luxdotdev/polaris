@@ -121,7 +121,8 @@ test.skipIf(process.platform === "win32")(
 
     try {
       expire();
-      expect(await output).toBe("");
+      // Settled by the limit itself: no exit or close event can arrive before this race is decided.
+      expect(await Promise.race([output, Promise.resolve("still waiting")])).toBe("");
       expect(limits).toEqual([200]);
       // Still running, so the answer did not wait for it.
       expect(process.kill(pid, 0)).toBe(true);
