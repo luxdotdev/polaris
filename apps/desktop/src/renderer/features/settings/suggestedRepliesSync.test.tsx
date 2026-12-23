@@ -1,5 +1,5 @@
 import "../../test/dom.testing.ts";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   ResolvedSuggestedReplyFallback,
@@ -22,6 +22,8 @@ import {
   SUGGESTED_REPLIES_CAPABILITY,
   SuggestedRepliesPublisher,
 } from "./suggestedRepliesSync.ts";
+import { drained } from "../session/drain.testing.ts";
+import { standInBridge } from "../bridge.ts";
 
 let fake: FakeBridge;
 
@@ -46,7 +48,11 @@ beforeEach(() => {
   });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+  settingsStore.setState({ sessions: DEFAULT_SESSION_PREFS, version: "" });
+});
 
 const host = (key: string, capabilities: ReadonlyArray<Capability>, epoch = 1): HostView => {
   const base = hostView(key);
@@ -99,7 +105,8 @@ test("turning it on writes to every connected Host that has suggested replies", 
 
   act(() => setUser(ON));
 
-  await waitFor(() => expect(stored).toEqual({ studio: ON, pi: ON }));
+  await act(drained);
+  expect(stored).toEqual({ studio: ON, pi: ON });
 });
 
 test("a Host connecting later gets the user's value, and a reconnect re-checks it", async () => {
@@ -111,14 +118,17 @@ test("a Host connecting later gets the user's value, and a reconnect re-checks i
   setUser(picked);
   const setHosts = publish([capable("studio")]);
 
-  await waitFor(() => expect(stored.studio).toEqual(picked));
+  await act(drained);
+  expect(stored.studio).toEqual(picked);
   setHosts([capable("studio"), capable("pi")]);
-  await waitFor(() => expect(stored.pi).toEqual(picked));
+  await act(drained);
+  expect(stored.pi).toEqual(picked);
 
   // The pi's Daemon lost it; its reconnect (a new epoch) writes it again.
   delete stored.pi;
   setHosts([capable("studio"), capable("pi", 2)]);
-  await waitFor(() => expect(stored.pi).toEqual(picked));
+  await act(drained);
+  expect(stored).toEqual({ studio: picked, pi: picked });
 });
 
 test("a Host whose value already matches is read, not written", async () => {
@@ -126,7 +136,8 @@ test("a Host whose value already matches is read, not written", async () => {
   setUser(ON);
   publish([capable("studio")]);
 
-  await waitFor(() => expect(fake.sent("sessions.suggestedReplies")).toHaveLength(1));
+  await act(drained);
+  expect(fake.sent("sessions.suggestedReplies")).toHaveLength(1);
   expect(fake.sent("sessions.setSuggestedReplies")).toEqual([]);
 });
 
@@ -134,7 +145,8 @@ test("a Host without the capability is skipped silently", async () => {
   setUser(ON);
   publish([host("old", ["sessions.visuals"]), capable("studio")]);
 
-  await waitFor(() => expect(stored.studio).toEqual(ON));
+  await act(drained);
+  expect(stored.studio).toEqual(ON);
 
   const asked = [
     ...fake.sent("sessions.suggestedReplies"),

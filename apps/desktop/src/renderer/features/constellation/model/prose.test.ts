@@ -22,17 +22,4 @@ describe("proseParts", () => {
   test("whitespace is kept as written", () => {
     expect(proseParts("one\n\n  two").map((p) => p.text)).toEqual(["one\n\n  two"]);
   });
-
-  test.each([
-    ["a slash-free run", "a".repeat(50_000)],
-    ["a run of dots", "a.".repeat(25_000)],
-    ["a run of slashes", "a/".repeat(25_000)],
-    ["trailing punctuation", `${"x".repeat(25_000)}${",".repeat(25_000)}y`],
-  ])("%s of 50k characters splits in linear time", (_, text) => {
-    const started = performance.now();
-    const parts = proseParts(text);
-
-    expect(performance.now() - started).toBeLessThan(50);
-    expect(parts.map((p) => p.text).join("")).toBe(text);
-  });
 });

@@ -2,6 +2,7 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
+import { drained } from "../../session/drain.testing.ts";
 import { type Bucket, usageSummary } from "../model/usage.ts";
 import { UsageChart } from "./UsageChart.tsx";
 
@@ -38,7 +39,7 @@ const summary = usageSummary({
 /** Focus the chart and let the tooltip's layer place itself. */
 const focusTip = async (view: ReturnType<typeof render>) => {
   fireEvent.focus(view.getByTestId("usage-chart"));
-  await act(() => Bun.sleep(1));
+  await act(drained);
 
   return view.getByTestId("usage-tooltip");
 };

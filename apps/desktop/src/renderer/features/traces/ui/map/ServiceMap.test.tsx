@@ -167,14 +167,20 @@ test("finding P6-7: a trace that grows while open keeps the user's pan and zoom"
   const { rerender } = render(<Map detail={detail} />);
   const layer = screen.getByTestId("service-map-layer");
 
+  const opened = layer.style.transform;
+
   fireEvent.keyDown(canvas(), { key: "ArrowLeft" });
-  fireEvent.keyDown(canvas(), { key: "=" });
   const panned = layer.style.transform;
+
+  fireEvent.keyDown(canvas(), { key: "=" });
+  const zoomed = layer.style.transform;
+
+  expect(new Set([opened, panned, zoomed]).size).toBe(3);
 
   // The exporter's next batch: useTrace reads the trace again, a new detail with the same spans.
   rerender(<Map detail={{ ...detail, spans: [...detail.spans] }} />);
 
-  expect(layer.style.transform).toBe(panned);
+  expect(layer.style.transform).toBe(zoomed);
 });
 
 test("finding P6-8: a run no Turn is known to have launched isn't 'Started by the agent'", () => {

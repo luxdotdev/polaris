@@ -158,5 +158,6 @@ test("the ruler reads the shown window, each tick distinct however far zoomed in
   ]);
   const fine = rulerTicks({ from: 41_200, to: 41_200.358 }, TOTAL, 782).map((t) => t.label);
 
+  expect(fine).toHaveLength(6);
   expect(new Set(fine).size).toBe(fine.length);
 });

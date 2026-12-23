@@ -56,6 +56,7 @@ test("finding 19: a long name keeps its whole name as the title, bidi controls n
   const shown = screen.getByTitle(name);
 
   expect(shown.textContent).not.toContain("‮");
+  expect(shown.textContent).toContain("GET /invoices/⟨RLO⟩exe.overdue/");
 });
 
 test("finding 19: past twelve levels the indent stops growing and says how deep", () => {

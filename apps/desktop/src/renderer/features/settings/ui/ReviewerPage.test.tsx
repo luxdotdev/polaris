@@ -98,6 +98,11 @@ test("an offline host dims and says Offline", async () => {
   const pi = card.getAllByTestId("reviewer-host").find((r) => r.dataset["host"] === "pi");
 
   expect(pi?.textContent).toContain("Offline");
+  expect(
+    pi
+      ?.querySelector("[data-slot=settings-host-row]")
+      ?.classList.contains("opacity-(--opacity-dimmed)")
+  ).toBe(true);
   expect(fake.sent("review.reviewerSettings")).toEqual([{ hostKey: "mac", workspaceId: null }]);
 });
 

@@ -108,20 +108,6 @@ const expectedLookup = (c: Case, name: string): SourceLookup => {
 };
 
 describe("sourceLookupOf (03-5)", () => {
-  test("Listed exactly when a list was read and has the name; Unlisted exactly when none could be", () => {
-    forEveryCombination({ view: VIEWS, name: ["app", "gone", ""] }, ({ view: c, name }) => {
-      const lookup = sourceLookupOf(c.view, name);
-
-      expect(SourceLookup.$is("Listed")(lookup)).toBe(
-        c.list?.some((s) => s.name === name) === true
-      );
-      expect(SourceLookup.$is("Unlisted")(lookup)).toBe(c.list === null && c.failed);
-      expect(SourceLookup.$is("Gone")(lookup)).toBe(
-        c.list !== null && name !== "" && !c.list.some((s) => s.name === name)
-      );
-    });
-  });
-
   test("every variant and its payload, both ways: a Host away with nothing read is never Looking", () => {
     forEveryCombination({ view: VIEWS, name: ["app", "gone", ""] }, ({ view: c, name }) => {
       expect(sourceLookupOf(c.view, name)).toEqual(expectedLookup(c, name));

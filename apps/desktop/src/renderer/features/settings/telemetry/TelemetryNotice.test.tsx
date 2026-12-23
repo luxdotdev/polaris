@@ -5,8 +5,16 @@ import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { settingsStore } from "../store.ts";
 import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
-import { fakeDaemons, host, liveDaemons, mountWith, useChoice } from "./fixtures.testing.tsx";
+import {
+  fakeDaemons,
+  host,
+  liveDaemons,
+  mountWith,
+  resetChoice,
+  useChoice,
+} from "./fixtures.testing.tsx";
 import { TelemetryNotice } from "./TelemetryNotice.tsx";
+import { resetTelemetry } from "./data.ts";
 
 let fake: FakeBridge;
 
@@ -18,6 +26,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetTelemetry();
+  resetChoice();
 });
 
 /** The notice beside a composer stand-in, as the session panel lays them out. */

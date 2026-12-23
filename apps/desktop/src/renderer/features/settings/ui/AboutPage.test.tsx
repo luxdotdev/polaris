@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../../shared/api.ts";
@@ -17,6 +17,7 @@ import { developerModes } from "../developerModeSync.ts";
 import { settingsStore } from "../store.ts";
 import { resetCommandInstall } from "../../command-install/store.ts";
 import { AboutPage } from "./AboutPage.tsx";
+import { drained } from "../../session/drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -208,7 +209,8 @@ test("the Channel row matches the Channel, and choosing Nightly asks main to swi
   expect(channel.getByRole("radio", { name: "Stable" }).getAttribute("aria-checked")).toBe("true");
 
   fireEvent.click(channel.getByRole("radio", { name: "Nightly" }));
-  await waitFor(() => expect(updatesStore.getState().view?.channel).toBe("nightly"));
+  await act(drained);
+  expect(updatesStore.getState().view?.channel).toBe("nightly");
   expect(requests).toEqual([{ method: "updates.setChannel", input: { channel: "nightly" } }]);
   expect(screen.getByText("Nightly channel")).not.toBeNull();
 });

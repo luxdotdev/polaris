@@ -144,6 +144,7 @@ describe("the Web App access row", () => {
     });
 
     expect(stateLine(p)).toBe("Couldn't turn on");
+    expect(noteOf(p)).toBe("Add a passkey to @rvale in Account Settings first.");
   });
 });
 

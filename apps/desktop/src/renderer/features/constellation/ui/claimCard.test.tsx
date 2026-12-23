@@ -8,7 +8,13 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
-import { installConstellationClient, type Outcome, type ReviewInput } from "../client.ts";
+import { dismissToast } from "@polaris/ui";
+import {
+  installConstellationClient,
+  ipcConstellationClient,
+  type Outcome,
+  type ReviewInput,
+} from "../client.ts";
 import { merged } from "../model/fold.ts";
 import {
   type AttemptData,
@@ -32,6 +38,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   claimReviews.clear();
+  installConstellationClient(ipcConstellationClient);
+  dismissToast();
 });
 
 const appStore = createStore<AppState>(() => initialState);
@@ -309,7 +317,41 @@ describe("02-4 · Claim card review form (ENG-1523)", () => {
     expect(within(container).queryByText("b4-unique-base") !== null).toBe(true);
   });
 
-  test("Send back and Accept ignore a second click while in flight and disable Cancel", async () => {
+  test("Accept ignores a second click while in flight and disables Cancel", async () => {
+    const { sent, pending } = installDeferredReview();
+    const { record, task, attempt } = fixture({ paused: true });
+
+    const { container } = render(
+      <ControlledCard
+        record={record}
+        task={task}
+        attempt={attempt}
+        handed={false}
+        paused
+        initialReview="accept"
+      />
+    );
+
+    const accept = within(container).getByRole("button", { name: "Accept B1" });
+
+    fireEvent.click(accept);
+    fireEvent.click(accept);
+
+    expect(sent).toHaveLength(1);
+    expect(accept.hasAttribute("disabled")).toBe(true);
+    expect(within(container).getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(
+      true
+    );
+
+    await act(async () => {
+      pending[0]?.({ ok: true, summary: "accepted" });
+      await Promise.resolve();
+    });
+
+    expect(within(container).queryByRole("button", { name: "Accept B1" }) === null).toBe(true);
+  });
+
+  test("Send back ignores a second click while in flight and disables Cancel", async () => {
     const { sent, pending } = installDeferredReview();
     const { record, task, attempt } = fixture({ paused: true });
 

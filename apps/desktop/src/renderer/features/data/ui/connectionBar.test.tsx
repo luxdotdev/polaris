@@ -2,6 +2,7 @@ import { DataSource } from "@polaris/protocol";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { Schema } from "effect";
+import { drained } from "../../session/drain.testing.ts";
 import type { DataApi } from "../data/api.ts";
 import { openSqlTab, openTable } from "../model/store.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
@@ -165,7 +166,8 @@ describe("the connection bar", () => {
     const field = inputOf(page().getByTestId("data-label-field"));
 
     type(field, "pro");
-    await waitFor(() => landed);
+    await landed;
+    await act(() => drained());
 
     expect(field.value).toBe("pro");
   });

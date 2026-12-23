@@ -5,6 +5,7 @@ import "../../../app/slots.tsx";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type ApprovalRequest, SessionId, TurnId, Sequence } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
@@ -15,6 +16,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { approve } from "../../needs-you/respond.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_DATA_TARGET, FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../preview/scene.ts";
 import { approvalAnswers } from "./answer.ts";
@@ -129,6 +131,7 @@ afterEach(() => {
   standInBridge(null);
   clearDecisions();
   denyStore.setState({}, true);
+  dismissToast();
 });
 
 const Settler = () => {
@@ -239,10 +242,7 @@ test("approving one session's request answers another's for the same target, onc
   );
 });
 
-test.each([
-  ["after the user revoked the target on the Host", "r-after-revoke"],
-  ["from another Daemon now reached under the same Host entry", "r-replacement-daemon"],
-])("a request the Host raises later is left to the user: %s (V-380, V-383)", async (_case, id) => {
+test("a request the Host raises after a revoke, or from another Daemon, is left to the user (V-380, V-383)", async () => {
   const { ids, first, store } = twoAsking();
 
   await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
@@ -253,12 +253,12 @@ test.each([
 
   // The Host only asks again when it holds no rule for the target any more.
   const again = fixtureDataApproval(ids[1], TurnId.make("turn-6"), undefined, {
-    id,
+    id: "r-raised-again",
     dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
   });
 
   raise(store, ids[1], again);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered()).toHaveLength(2);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, again)).value).toBe("open");
@@ -278,7 +278,7 @@ test("a grant answers only what was pending when the Host took it, even before i
 
   // `second` keeps the grant alive; `later` arrived after it, so it isn't covered.
   raise(store, ids[0], later);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], second.sessionId]);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
@@ -310,7 +310,7 @@ test("a request raised after a revoke while the Approve is in flight is left to 
   await act(async () => {
     for (const reply of replies.splice(0)) reply();
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], ids[1]]);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
@@ -324,7 +324,7 @@ test("an Approve the Host ignored, its request answered already, grants nothing 
   expect(await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first })).toBe(
     false
   );
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered()).toEqual([[ids[0], ALLOW]]);
   expect(decisionStore.getState().grants).toEqual([]);
@@ -339,7 +339,7 @@ test("a refused Approve grants nothing, so no other request is answered for it",
   expect(await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first })).toBe(
     false
   );
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered()).toEqual([[ids[0], ALLOW]]);
   expect(decisionStore.getState().grants).toEqual([]);
@@ -383,8 +383,9 @@ test("a Host that doesn't withdraw on revoke gets no answer for the user: each a
   const { ids, first, second } = twoAsking(false);
 
   await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
+  expect(decisionStore.getState().grants).toHaveLength(1);
   expect(answered()).toEqual([[ids[0], ALLOW]]);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
 });
@@ -398,14 +399,14 @@ test("a revoke withdrew a covered request before the Approve's ack: nothing answ
   raise(store, ids[1], null);
   await act(async () => replies.shift()?.(1));
   await approving;
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(drained);
 
   expect(answered()).toEqual([[ids[0], ALLOW]]);
 });
 
 test("an answer sent for the user before the withdrawal showed is refused once, never resent (V-383)", async () => {
   const replies = holdAcks();
-  const { ids, first, second } = twoAsking();
+  const { ids, first, second, store } = twoAsking();
   const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
 
   await act(async () => replies.shift()?.(1));
@@ -413,7 +414,9 @@ test("an answer sent for the user before the withdrawal showed is refused once, 
   await waitFor(() => expect(answered()).toHaveLength(2));
   // The revoke withdrew `second` first, so the Host records nothing for this answer.
   await act(async () => replies.shift()?.(null));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Another change here runs the settler again, with `second` still covered by the grant.
+  raise(store, ids[0], null);
+  await act(drained);
 
   expect(answered()).toEqual([
     [ids[0], ALLOW],

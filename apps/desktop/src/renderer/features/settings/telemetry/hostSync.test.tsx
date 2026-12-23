@@ -7,10 +7,19 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { DEV_APP, fakeApp, host, liveDaemons, mountWith, useChoice } from "./fixtures.testing.tsx";
+import {
+  DEV_APP,
+  fakeApp,
+  host,
+  liveDaemons,
+  mountWith,
+  resetChoice,
+  useChoice,
+} from "./fixtures.testing.tsx";
 import { resetTelemetry } from "./data.ts";
 import { ProductTelemetryPublisher, resetPushed } from "./hostSync.ts";
 import { TelemetryPage } from "./TelemetryPage.tsx";
+import { drained } from "../../session/drain.testing.ts";
 
 let fake: FakeBridge;
 
@@ -23,6 +32,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   resetTelemetry();
+  resetChoice();
 });
 
 const DISMISSED = "2026-12-09T10:00:00.000Z";
@@ -35,7 +45,7 @@ const ALL_OFF: ProductTelemetrySettings = {
   noticeDismissedAt: DISMISSED,
 };
 
-const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+const settle = () => act(drained);
 
 test("a Host the phone turned off stays off when a stale Desktop App reconnects", async () => {
   useChoice(fake, { noticeDismissedAt: DISMISSED });
@@ -44,6 +54,7 @@ test("a Host the phone turned off stays off when a stale Desktop App reconnects"
   await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
   await settle();
 
+  expect(fake.sent("telemetry.hostSetting")).not.toEqual([]);
   expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
   expect(hosts.studio).toEqual(ALL_OFF);
 });
@@ -88,7 +99,7 @@ test("a switch applies just that tier to each Host's own latest value", async ()
   expect(hosts.vm?.noticeDismissedAt).not.toBeNull();
 });
 
-test("a Host whose read or write failed is reconciled again on the next change", async () => {
+test("a Host whose write failed is reconciled again on the next change", async () => {
   useChoice(fake, ALL_OFF);
   liveDaemons(fake, {});
   fake.refuse("telemetry.setHostSetting", { code: "Busy", message: "try later" });
@@ -145,6 +156,7 @@ test("a Host whose setting can't be read is never written, not even with a user 
   await act(async () => fireEvent.click(sent.getByRole("switch", { name: "CPU profiles" })));
   await settle();
 
+  expect(fake.sent("telemetry.hostSetting")).not.toEqual([]);
   expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
 });
 
@@ -157,4 +169,19 @@ test("when a Host's status can't be read its hold isn't released past tiers this
   await settle();
 
   expect(hosts.studio).toEqual(DEFAULT_PRODUCT_TELEMETRY_SETTINGS);
+});
+
+test("a Host whose setting couldn't be read on connect is read again on the next change", async () => {
+  useChoice(fake, ALL_OFF);
+  const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
+  fake.refuse("telemetry.hostSetting", { code: "Timeout", message: "no answer" });
+  const view = await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await settle();
+  expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
+
+  fake.answerOk("telemetry.hostSetting", DEFAULT_PRODUCT_TELEMETRY_SETTINGS);
+  act(() => view.store.setState((s) => ({ hosts: [...s.hosts] })));
+  await settle();
+
+  expect(hosts.studio).toEqual(ALL_OFF);
 });

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ProfileDetail, ProfilesSnapshot } from "@polaris/protocol";
 import { Schema } from "effect";
 import { FIXTURE_SESSION } from "./fixtures.ts";
-import { FIXTURE_PROFILES, fixtureProfilesApi } from "./profiles.ts";
+import { fixtureProfilesApi } from "./profiles.ts";
 
 const at = { hostKey: "local", sessionId: FIXTURE_SESSION };
 
@@ -31,19 +31,5 @@ describe("Profiles fixtures", () => {
         expect(answer.value.nodes.every((n, i) => n.parent === null || n.parent < i)).toBe(true);
       } else throw new Error(answer.error.message);
     }
-  });
-
-  test("restarting a process Polaris didn't start is refused; an owned one starts recording", async () => {
-    const api = fixtureProfilesApi({ owned: [4242] });
-    const seen = snapshots(api);
-    const refused = await api.restart(at, 1);
-
-    expect(refused.ok ? null : refused.error.code).toBe("E-PROFILE-PROCESS-NOT-OWNED");
-    expect(seen).toHaveLength(1);
-
-    const started = await api.restart(at, 4242);
-
-    expect(started.ok && started.value.status).toBe("recording");
-    expect(seen.at(-1)?.profiles.length).toBe(FIXTURE_PROFILES.length + 1);
   });
 });

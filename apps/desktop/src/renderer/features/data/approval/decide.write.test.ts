@@ -2,14 +2,16 @@
 import "../../../test/dom.testing.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type ApprovalDecision, Sequence } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { Predicate } from "effect";
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { decide } from "../../needs-you/respond.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
-import { answerWrite, forgetAnswer } from "../write/answer.ts";
+import { answers, answerWrite } from "../write/answer.ts";
 import { mountWrite, seeWrites } from "../write/seen.testing.tsx";
 import { cleanup } from "@testing-library/react";
 import { clearDecisions } from "./decide.ts";
@@ -45,6 +47,8 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   clearDecisions();
+  answers.clear();
+  dismissToast();
 });
 
 const sent = () =>
@@ -53,8 +57,6 @@ const sent = () =>
     .flatMap(({ command }) =>
       Predicate.isTagged(command, "RespondToApproval") ? [command.decision._tag] : []
     );
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const DENY = Decisions.Deny({ reason: "do not run" });
 
@@ -86,13 +88,12 @@ test.each([
   const one = first(request, a);
   const two = second(request, b);
 
-  await tick();
+  await drained();
   expect(sent()).toEqual([a._tag]);
   replies.shift()?.(true);
   await Promise.all([one, two]);
 
   expect(sent()).toEqual([a._tag]);
-  forgetAnswer(hostApprovalKey("local", request));
 });
 
 test("once the first answer is refused, the user's next one is sent", async () => {
@@ -101,15 +102,14 @@ test("once the first answer is refused, the user's next one is sent", async () =
   mountWrite("local", request);
   const one = fromElsewhere(request, ALLOW);
 
-  await tick();
+  await drained();
   replies.shift()?.(false);
   expect(await one).toBe(false);
 
   const two = fromCard(request, DENY);
 
-  await tick();
+  await drained();
   expect(sent()).toEqual(["Allow", "Deny"]);
   replies.shift()?.(true);
   await two;
-  forgetAnswer(hostApprovalKey("local", request));
 });

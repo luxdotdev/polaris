@@ -13,6 +13,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { autoArchives } from "./archiveMachine.ts";
 import { ArchiveCard } from "./AutoArchive.tsx";
+import { drained } from "../../session/drain.testing.ts";
 
 let fake: FakeBridge;
 
@@ -78,7 +79,7 @@ const choose = async (label: string) => {
   });
 };
 
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+const settle = () => act(drained);
 
 describe("Archive dormant sessions, one Host's row (13-6)", () => {
   test("a refused read says so and offers Retry, not a Loading… select for good", async () => {
@@ -195,7 +196,9 @@ describe("Archive dormant sessions across a reconnect and quick saves (13-6)", (
     setHost(host("reconnecting"));
     setHost(host("connected", 2));
     await settle();
+    expect(fake.sent("sessions.autoArchive")).toHaveLength(1);
     await daemon.settle(0, true);
+    expect(fake.sent("sessions.autoArchive")).toHaveLength(2);
 
     expect(select().textContent).toBe("After 14 days");
   });

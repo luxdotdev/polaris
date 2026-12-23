@@ -5,6 +5,7 @@ import type { SignInView } from "../../../../shared/github.ts";
 import { setClientPlatform } from "../../../../shared/platform.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { AddGitHubAccount } from "./AddGitHubAccount.tsx";
+import { standInBridge } from "../../bridge.ts";
 
 let fake: FakeBridge;
 
@@ -15,6 +16,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  standInBridge(null);
   setClientPlatform(null);
 });
 

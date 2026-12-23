@@ -121,7 +121,10 @@ beforeEach(() =>
   })
 );
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  trustStore.setState(trustStore.getInitialState(), true);
+});
 
 test("lists each shown workspace with its host and Trust decision", async () => {
   const { api } = fakeApi({ polaris: "trusted", site: "declined" });

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ProfileDetail } from "@polaris/protocol";
 import { eachVisibleFrame, flameLayout } from "../../model/profile/flame.ts";
@@ -7,9 +7,9 @@ import { FIXTURE_CHECKOUT } from "../../preview/fixtures.ts";
 import { fixtureProfilesApi, LEDGER_PROFILE } from "../../preview/profiles.ts";
 import { readFileSync } from "node:fs";
 import { drawFlame, frameShades, type Palette } from "./flameDraw.ts";
-import { AT, mountProfiles } from "./profiles.testing.tsx";
+import { AT, mountProfiles, resetProfilesTest } from "./profiles.testing.tsx";
 
-afterEach(cleanup);
+afterEach(resetProfilesTest);
 
 const ledgerDetail = async (): Promise<ProfileDetail> => {
   const got = await fixtureProfilesApi().get(AT, LEDGER_PROFILE.id);
@@ -61,11 +61,26 @@ test("dragging the whole recording never shows time before it started", async ()
   fireEvent.keyDown(chart, { key: "0" });
   expect(profileSelection(AT).window).toEqual({ from: 0, to: 12_400 });
 
-  fireEvent.pointerDown(chart, { clientX: 100, pointerId: 1 });
-  fireEvent.pointerMove(chart, { clientX: 140, pointerId: 1 });
-  fireEvent.pointerUp(chart, { clientX: 140, pointerId: 1 });
+  const dragRight = () => {
+    fireEvent.pointerDown(chart, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(chart, { clientX: 140, pointerId: 1 });
+    fireEvent.pointerUp(chart, { clientX: 140, pointerId: 1 });
+  };
 
+  dragRight();
   expect(profileSelection(AT).window).toEqual({ from: 0, to: 12_400 });
+
+  // Zoomed in, the same drag does move the window, and still not before the start.
+  fireEvent.keyDown(chart, { key: "+" });
+  const zoomed = profileSelection(AT).window?.from ?? 0;
+
+  dragRight();
+  const dragged = profileSelection(AT).window?.from ?? zoomed;
+
+  expect(dragged).toBeLessThan(zoomed);
+  expect(dragged).toBeGreaterThanOrEqual(0);
+  fireEvent.keyDown(chart, { key: "0" });
+
   // Showing all of it, Escape has no zoom to clear and leaves the window alone.
   fireEvent.keyDown(chart, { key: "Escape" });
   expect(profileSelection(AT).window).toEqual({ from: 0, to: 12_400 });

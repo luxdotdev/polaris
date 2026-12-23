@@ -312,6 +312,6 @@ describe("meters count down", () => {
 describe("phrases", () => {
   test("resets", () => {
     expect(resetPhrase("2026-09-30T15:30:00Z", NOW)).toBe("in 30m");
-    expect(resetPhrase("2026-10-05T09:00:00Z", NOW)).toMatch(/^[A-Z][a-z]{2} \d\d:\d\d$/);
+    expect(resetPhrase("2026-10-05T09:00:00Z", NOW)).toBe("Mon 09:00");
   });
 });

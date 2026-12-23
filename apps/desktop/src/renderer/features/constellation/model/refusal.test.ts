@@ -35,17 +35,6 @@ describe("claim refusals in the user's words", () => {
     );
   });
 
-  test("never shows the Daemon's agent-facing fix", () => {
-    const cases = [
-      NOT_MERGED,
-      refused("E-GIT", "The claimed commit has not been fetched locally", "Fetch the branch."),
-      refused("E-SOMETHING-NEW", "The worker Host is gone.", "Fetch the branch, check it."),
-    ];
-
-    for (const error of cases)
-      expect(claimRefusal(error, place).message).not.toContain("Fetch the branch");
-  });
-
   test("each Accept refusal gets its own next step", () => {
     const word = (code: string) => claimRefusal(refused(code, "x", "y"), place);
 

@@ -10,13 +10,14 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../../shared/sessionPrefs.ts";
 import { settingsStore } from "../store.ts";
 import type { HostResourcesSnapshot, WorkerCap } from "../model/resources.ts";
-import { type ResourcesClient, setResourcesClient } from "../resources.ts";
+import { resetResourcesClient, type ResourcesClient, setResourcesClient } from "../resources.ts";
 import { ConstellationsPage, INSPECTOR_HARNESSES } from "./ConstellationsPage.tsx";
 import { harnessOptions } from "./ReviewerChoice.tsx";
 
 afterEach(() => {
   cleanup();
   settingsStore.setState({ sessions: DEFAULT_SESSION_PREFS });
+  resetResourcesClient();
 });
 
 const snapshot = (workerCap: WorkerCap): HostResourcesSnapshot => ({

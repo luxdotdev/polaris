@@ -83,12 +83,13 @@ const Harness = ({
 };
 
 test.each(CLIENTS)(
-  "a capped Loop offers End, Raise cap and Check again only in the Desktop App (%s)",
+  "a capped Loop offers End and Raise cap only in the Desktop App (%s)",
   (client) => {
     actAs(client);
     render(<Harness record={loopCappedRecord()} ended={[]} />);
 
-    expect(screen.queryByRole("button", { name: "End loop" }) === null).toBe(client === "Web App");
+    for (const name of ["End loop", "Raise cap"])
+      expect(screen.queryByRole("button", { name }) === null, name).toBe(client === "Web App");
   }
 );
 

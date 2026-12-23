@@ -41,7 +41,10 @@ const account = (id: number, login: string, extra: Partial<GitHubAccountView> = 
 });
 
 const view = (extra: Partial<GitHubAccountsView> = {}): GitHubAccountsView => ({
-  accounts: [account(1, "lucasdoell"), account(2, "lucas-work", { state: "signed-out" })],
+  accounts: [
+    account(1, "lucasdoell"),
+    account(2, "lucas-work", { state: "signed-out", host: "ghe.acme.test" }),
+  ],
   signIn: null,
   owners: { "work-org": 2 },
   workspaces: {},
@@ -121,7 +124,7 @@ test("a signed-out account offers Sign in again on its own server, and Add accou
     fireEvent.click(accounts.getByRole("button", { name: "Add account" }));
   });
 
-  expect(fake.sent("github.signIn.start")).toEqual([{ host: "github.com" }, {}]);
+  expect(fake.sent("github.signIn.start")).toEqual([{ host: "ghe.acme.test" }, {}]);
 });
 
 test("without a token store, Add account is off and the footer says why", () => {

@@ -22,7 +22,8 @@ const read = (taskId: string | null): LogbookLog => {
 describe("mergePage", () => {
   test("a page delivered twice adds its entries once, in sequence order", () => {
     const page = fixturePage(null);
-    const log = mergePage(mergePage(emptyLog, page), page);
+    const later = page.entries.slice(Math.ceil(page.entries.length / 2));
+    const log = mergePage(mergePage(emptyLog, { ...page, entries: later }), page);
 
     expect(log.entries).toHaveLength(page.entries.length);
     expect(log.entries.map((e) => e.sequence)).toEqual(

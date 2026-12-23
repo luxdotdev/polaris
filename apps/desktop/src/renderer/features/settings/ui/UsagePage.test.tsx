@@ -10,6 +10,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { resetLive } from "../../harness/live.ts";
 import { codexBarStore } from "../codexBar.ts";
 import type { Limit } from "../model/planLimits.ts";
 import { UsagePage } from "./UsagePage.tsx";
@@ -53,7 +54,6 @@ const PER_HOST = new Map([
 let bridge: FakeBridge;
 
 beforeEach(() => {
-  codexBarStore.setState({}, true);
   bridge = installFakeBridge();
 
   bridge.answer("usage.query", ({ hostKey }) => {
@@ -68,6 +68,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  codexBarStore.setState({}, true);
+  resetLive();
 });
 
 const mount = async (hosts: ReadonlyArray<HostView>) => {
@@ -459,7 +461,6 @@ describe("plan limits for many providers", () => {
     const flip = () =>
       act(async () => {
         fireEvent.click(screen.getByRole("switch", { name: /Read limits from CodexBar/ }));
-        await Bun.sleep(0);
       });
 
     await send([reading("claude"), own]);

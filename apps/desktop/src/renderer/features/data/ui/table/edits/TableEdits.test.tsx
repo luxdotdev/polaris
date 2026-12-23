@@ -6,7 +6,7 @@ import { NO_KEY } from "../../../grid/editors.ts";
 import { cellOf, displayOf } from "../../../grid/value.ts";
 import { openTable } from "../../../model/store.ts";
 import { fixtureDataApi } from "../../../preview/fixtureApi.ts";
-import { FIXTURE_INVOICES, FIXTURE_SOURCES } from "../../../preview/fixtures.ts";
+import { FIXTURE_INVOICES, FIXTURE_SESSIONS, FIXTURE_SOURCES } from "../../../preview/fixtures.ts";
 import {
   cell,
   editCell,
@@ -21,7 +21,7 @@ import {
   recording,
   tabOn,
 } from "./edits.testing.tsx";
-import { editsStore } from "./store.ts";
+import { editsOf, editsStore } from "./store.ts";
 
 installGridHarness();
 
@@ -230,6 +230,10 @@ test("staged edits survive leaving the tab and belong to their agent session", a
   await loaded();
   expect(footer()).toContain("1 change staged · 1 row");
   expect(cell(0, 1).dataset["staged"]).toBe("true");
+
+  const other = { ...at, sessionId: FIXTURE_SESSIONS.backfill.id };
+
+  expect(editsOf(other, tabOn("app").id).staged.cells.size).toBe(0);
 });
 
 test("closing a tab with staged edits asks first; Discard and close drops them with the tab", async () => {

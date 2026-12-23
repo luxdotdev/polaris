@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ReviewAction } from "@polaris/protocol";
-import { tidyEntries } from "@polaris/ui";
-import { installConstellationClient, type Outcome, type ReviewInput } from "../client.ts";
+import { dismissToast, tidyEntries } from "@polaris/ui";
+import {
+  installConstellationClient,
+  ipcConstellationClient,
+  type Outcome,
+  type ReviewInput,
+} from "../client.ts";
 import { merged } from "../model/fold.ts";
 import { buildRail, plainFacts, type TaskRow } from "../model/index.ts";
 import { c1Record, handedUpAttempts } from "../preview/graph.ts";
@@ -20,6 +25,8 @@ const APPROVED = "2026-10-01T12:00:00Z";
 // The review store lives for the whole run: an Approve taken here mustn't greet the next file.
 afterEach(() => {
   claimReviews.clear();
+  installConstellationClient(ipcConstellationClient);
+  dismissToast();
 });
 
 const handed = (approved: boolean) =>

@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import type { ReactNode } from "react";
 import type { DataApi } from "../../data/api.ts";
 import { DataLayer } from "../../data/hooks.tsx";
+import { drained } from "../../../session/drain.testing.ts";
 import { refreshSources } from "../../model/refresh.ts";
 import { fixtureDataApi } from "../../preview/fixtureApi.ts";
 import { FIXTURE_SOURCES } from "../../preview/fixtures.ts";
@@ -61,12 +62,18 @@ const tablesOf = (trees: ReadonlyMap<string, { status: string; value?: SchemaTre
     : tree?.status;
 };
 
-const mount = (api: DataApi, sources: ReadonlyArray<DataSource>) => {
+const soon = () => 1;
+
+const mount = (
+  api: DataApi,
+  sources: ReadonlyArray<DataSource>,
+  retryMs: (failures: number) => number = soon
+) => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <DataLayer api={api}>{children}</DataLayer>
   );
 
-  return renderHook(({ list }) => useSchemaTrees(DATA_AT, list, { retryMs: () => 1 }), {
+  return renderHook(({ list }) => useSchemaTrees(DATA_AT, list, { retryMs }), {
     wrapper,
     initialProps: { list: sources },
   });
@@ -110,11 +117,18 @@ test("a failed read is tried again on its own", async () => {
 
 test("retries stop after four, until the next refresh", async () => {
   const { api, calls } = describing(["fail"]);
-  const { result } = mount(api, [app]);
+  const asked: Array<number> = [];
+
+  const { result } = mount(api, [app], (failures) => {
+    asked.push(failures);
+
+    return 1;
+  });
 
   await waitFor(() => expect(calls).toHaveLength(5));
-  // Give a fifth retry the time it would take, with the 1ms backoff.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  // The fifth failure lands; a fifth retry would ask for its delay as it does.
+  await act(() => drained());
+  expect(asked).toEqual([1, 2, 3, 4]);
   expect([calls.length, tablesOf(result.current)]).toEqual([5, "failed"]);
   refresh();
   await waitFor(() => expect(calls).toHaveLength(6));

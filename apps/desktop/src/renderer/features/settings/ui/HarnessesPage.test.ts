@@ -16,6 +16,7 @@ import { polaris, standInBridge } from "../../bridge.ts";
 import { harnessGroups, type ProbedHost } from "../model/harnesses.ts";
 import { connectSettings, settingsStore } from "../store.ts";
 import { HarnessesPage, installedSomewhere, readiness, signInKinds } from "./HarnessesPage.tsx";
+import { drained } from "../../session/drain.testing.ts";
 
 let disconnect: (() => void) | null = null;
 
@@ -211,7 +212,7 @@ test("a saved retired Daybreak Blue default reads as GPT-6-Sol with Daybreak", a
   });
 
   await act(async () => {
-    await Bun.sleep(10);
+    await drained();
   });
 
   const codex = within(page.getByLabelText("Codex"));

@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Predicate } from "effect";
 import type { ProfilesApi } from "../../data/profilesApi.ts";
 import { selectTrace } from "../../model/store.ts";
-import { ERROR_TRACE } from "../../preview/fixtures.ts";
+import { BIG_TRACE, ERROR_TRACE } from "../../preview/fixtures.ts";
 import { fixtureProfilesApi } from "../../preview/profiles.ts";
 import {
   AT,
@@ -13,13 +13,11 @@ import {
   LEDGER_PID,
   mountProfiles,
   openProfilesTab,
+  resetProfilesTest,
 } from "../profile/profiles.testing.tsx";
-import { profileActionsViewOf, resetAttaches } from "./attach.ts";
+import { profileActionsViewOf } from "./attach.ts";
 
-afterEach(() => {
-  cleanup();
-  resetAttaches();
-});
+afterEach(resetProfilesTest);
 
 const restartButton = async () => {
   await screen.findByTestId("waterfall");
@@ -180,6 +178,15 @@ test("Profile for 5 s and Restart wait for Connected, exclude each other, and sh
     })
   );
   expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+  // The attach's refusal belongs to ledger-api: it goes with its trace and comes back with it.
+  act(() => selectTrace(AT, ERROR_TRACE.id));
+  await waitFor(() =>
+    expect(screen.getByTestId("profiles-restart").textContent).toContain("ledger-tests")
+  );
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  act(() => selectTrace(AT, BIG_TRACE.id));
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
 
   // Clicking Restart (which also fails because owned is empty) leaves at most one alert.
   fireEvent.click(screen.getByTestId("profiles-restart"));

@@ -178,6 +178,10 @@ export const useChoice = (fake: FakeBridge, over: Partial<ProductTelemetrySettin
   });
 };
 
+/** Puts back what `useChoice` set. */
+export const resetChoice = () =>
+  settingsStore.setState({ version: "", productTelemetry: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
+
 export const mountWith = async (hosts: ReadonlyArray<HostView>, children: ReactNode) => {
   const store = createStore<AppState>(() => ({ ...initialState, hosts: [...hosts] }));
 
