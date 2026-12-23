@@ -165,7 +165,9 @@ export const openThread = (
   let state = initial;
   let continuity: ContinuityState | null = null;
   let readRequested = -1;
+  /** The Turn count the last follow-up went at, and the last send: each clears only its own. */
   let followUpTurns: number | null = null;
+  let sendTurns: number | null = null;
   let findingsKey: string | null = null;
   /** A follow-up taken off the queue until it succeeds or is back on it. */
   let followingUp = false;
@@ -292,7 +294,7 @@ export const openThread = (
     // One follow-up at a time: a second would share the slot and resolve with the first's answer.
     if (next === undefined || followingUp || !readyForFollowUp(fold)) return;
 
-    if (followUpTurns !== null && fold.session.turnCount <= followUpTurns) return;
+    if (fold.session.turnCount <= Math.max(followUpTurns ?? -1, sendTurns ?? -1)) return;
     followUpTurns = fold.session.turnCount;
     followingUp = true;
     set({ queued: state.queued.slice(1) });
@@ -410,10 +412,10 @@ export const openThread = (
   /** Dispatches once the Host is live (the source waits for it); one slot per send, for its id. */
   const dispatchSend = async (entry: Pick<OutgoingSend, "id" | "command">) => {
     // A follow-up queued meanwhile waits for this Turn, not the one before it.
-    followUpTurns = outbox.baselineOf(entry.id);
+    sendTurns = outbox.baselineOf(entry.id);
     const failure = await dispatch(`send:${entry.id}`, entry.command, outbox.commandIdOf(entry.id));
 
-    if (failure !== null) followUpTurns = null;
+    if (failure !== null) sendTurns = null;
 
     outbox.step(
       entry.id,

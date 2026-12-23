@@ -32,6 +32,9 @@ const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Ef
     )
   );
 
+const prompts = (host: FakeHost) =>
+  host.commands.map((c) => (Predicate.isTagged(c, "SendTurn") ? c.prompt : c._tag));
+
 describe("a send the Host applied before its answer was lost (20-6)", () => {
   /** Sends "run the tests" and loses its answer after the Host applied it. */
   const lose = (host: FakeHost, thread: ThreadController) =>
@@ -44,9 +47,6 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
 
       return (yield* until(thread, (s) => s.sends[0]?.status === "failed")).sends[0]!;
     });
-
-  const prompts = (host: FakeHost) =>
-    host.commands.map((c) => (Predicate.isTagged(c, "SendTurn") ? c.prompt : c._tag));
 
   /** The next message goes as a Turn, not held as a follow-up. */
   const nextIsSent = (host: FakeHost, thread: ThreadController) =>
@@ -202,6 +202,81 @@ describe("a follow-up whose answer was lost (20-6)", () => {
         yield* until(thread, (s) => s.queued.length === 0 && host.commandIds.length === 2);
 
         expect(host.commandIds[1]).toBe(host.commandIds[0]);
+      })
+    ));
+});
+
+describe("a follow-up and a send on their way together (ENG-1740)", () => {
+  /** The Turn in flight ends with `queued` waiting; the first is on its way, its answer held. */
+  const followUpOnItsWay = (host: FakeHost, thread: ThreadController, queued: string[]) =>
+    Effect.gen(function* () {
+      yield* host.push(
+        snapshot([{ turn: turn(0, { status: "working", endedAt: null }) }], { state: "working" })
+      );
+      yield* until(thread, (s) => s.fold !== null);
+
+      for (const text of queued) {
+        thread.type(text);
+        thread.queue();
+      }
+
+      host.holdDispatches();
+      yield* host.push(ended(2, turn(0)));
+      yield* host.push(stateChanged(3, "idle"));
+      yield* until(thread, (s) => s.queued.length === queued.length - 1);
+    });
+
+  /** The session's feed says something while idle: a follow-up free to go would go now. */
+  const idleEvent = (host: FakeHost, thread: ThreadController, sequence: number) =>
+    Effect.andThen(
+      host.push(stateChanged(sequence, "idle")),
+      until(thread, (s) => (s.fold?.sequence ?? 0) >= sequence)
+    );
+
+  const turnRuns = (host: FakeHost, prompt: string) =>
+    Effect.andThen(
+      host.push(started(5, turn(1, { prompt, status: "working", endedAt: null }))),
+      host.push(ended(6, turn(1, { prompt })))
+    );
+
+  test("a follow-up whose answer is lost waits for the sent message's Turn to go again", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        host.dropNextAnswer();
+        yield* followUpOnItsWay(host, thread, ["then lint"]);
+        thread.type("run the tests");
+        yield* Effect.promise(() => thread.submit());
+        yield* host.releaseDispatches();
+        yield* until(thread, (s) => s.queued.length === 1 && s.sends[0]?.status === "sent");
+        yield* idleEvent(host, thread, 4);
+
+        expect(thread.get().queued.map((held) => held.text)).toEqual(["then lint"]);
+
+        yield* turnRuns(host, "run the tests");
+        yield* until(thread, (s) => s.queued.length === 0 && host.commands.length === 3);
+        expect(prompts(host)).toEqual(["then lint", "run the tests", "then lint"]);
+        expect(host.commandIds[2]).toBe(host.commandIds[0]);
+      })
+    ));
+
+  test("a refused send leaves the next follow-up waiting for the Turn of the one before it", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* followUpOnItsWay(host, thread, ["then lint", "then push"]);
+        host.refuseNext("busy");
+        thread.type("run the tests");
+        yield* Effect.promise(() => thread.submit());
+        yield* until(thread, (s) => s.sends[0]?.status === "failed");
+        yield* host.releaseDispatches();
+        // Answered after the follow-up, so the follow-up's own answer has landed too.
+        yield* Effect.promise(() => thread.interrupt());
+        yield* idleEvent(host, thread, 4);
+
+        expect(thread.get().queued.map((held) => held.text)).toEqual(["then push"]);
+
+        yield* turnRuns(host, "then lint");
+        yield* until(thread, (s) => s.queued.length === 0 && host.commands.length === 3);
+        expect(prompts(host)).toEqual(["then lint", "Interrupt", "then push"]);
       })
     ));
 });
