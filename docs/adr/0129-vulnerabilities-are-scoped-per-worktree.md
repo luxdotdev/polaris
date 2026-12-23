@@ -46,7 +46,7 @@ Count journals the dependency's head and these additional base/head pairs with t
 
 A follow-up's Attempt base already holds the change it follows, so the base alone would present
 that change as pre-existing. The Loop therefore also pins the accepted changes its dependencies
-rest on (ENG-1348): those of their own dependencies and child Tasks, earlier accepted Attempts of
+rest on (ENG-1348): those of their own dependencies (a parent's included) and child Tasks, earlier accepted Attempts of
 the same Tasks, and any accepted Attempt whose merged commit one of these started from. They join
 the additional pairs the Count journals. A follow-up that starts from a later commit and does not
 declare the dependency is not recognized; its Lead should declare it. If dependencies

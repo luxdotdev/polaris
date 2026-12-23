@@ -6,6 +6,7 @@ import {
   ExitCondition,
   PlanOperation,
   SessionId,
+  TaskId,
 } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { attemptData } from "../constellation/data.ts";
@@ -278,10 +279,11 @@ const followed = Effect.fnUntraced(function* (
   root: string,
   outside: string,
   original: string,
-  reviews: NonNullable<Parameters<typeof firstRound>[2]>
+  reviews: NonNullable<Parameters<typeof firstRound>[2]>,
+  parents?: Parameters<typeof firstRound>[3]
 ) {
   const until = ExitCondition.cases.Count.make({ of: atMedium, atMost: 0 });
-  const { events, record } = firstRound(until, [], reviews);
+  const { events, record } = firstRound(until, [], reviews, parents);
   const worker = record.graph.attempts.find(({ taskId }) => taskId === C1)!;
   const followup = reviews.at(-1)!;
 
@@ -306,12 +308,16 @@ const followed = Effect.fnUntraced(function* (
   };
 });
 
+const PARENT = TaskId.make("P1");
+
 test.each([
-  { link: "depends on it", declared: true, moved: true },
-  { link: "starts from its commit without depending on it", declared: false, moved: false },
+  { link: "the follow-up depends on it", by: "task", moved: true },
+  { link: "the follow-up's parent depends on it", by: "parent", moved: true },
+  { link: "the Loop's parent depends on it", by: "loopParent", moved: true },
+  { link: "the follow-up only starts from its commit", by: "none", moved: false },
 ])(
-  "V-76: a Loop on a follow-up counts what the change under it added, when the follow-up $link",
-  ({ declared, moved }) =>
+  "V-76: a Loop on a follow-up counts what the change under it added, when $link",
+  ({ by, moved }) =>
     repo(async (root, outside, original) => {
       write(root, "values.ts", `${CODE}export const added = 42;\n`);
       const change = await commitAll(root, "Add a value");
@@ -326,10 +332,24 @@ test.each([
       const head = await commitAll(root, "Follow up elsewhere");
 
       const result = await Effect.runPromise(
-        followed(root, outside, original, [
-          { taskId: A, base: original, head: change, upstream: true },
-          { taskId: B, base, head, deps: declared ? [A] : [] },
-        ]).pipe(Effect.provide(world))
+        followed(
+          root,
+          outside,
+          original,
+          [
+            { taskId: A, base: original, head: change, upstream: true },
+            {
+              taskId: B,
+              base,
+              head,
+              deps: by === "task" ? [A] : [],
+              ...(by === "parent" && { parent: PARENT }),
+            },
+          ],
+          by === "parent" || by === "loopParent"
+            ? { tasks: [task(PARENT, [A])], ...(by === "loopParent" && { ofLoop: PARENT }) }
+            : undefined
+        ).pipe(Effect.provide(world))
       );
 
       expect(result).toEqual({ labels: [false, true], count: 1 });

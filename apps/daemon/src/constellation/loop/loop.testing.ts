@@ -25,7 +25,7 @@ import {
 } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { attemptData } from "../data.ts";
+import { attemptData, taskData } from "../data.ts";
 
 export const L = TaskId.make("L");
 
@@ -111,7 +111,11 @@ export const firstRound = (
     readonly deps?: ReadonlyArray<TaskId>;
     /** Accepted before the Loop, but not one of its dependencies. */
     readonly upstream?: boolean;
-  }> = []
+    readonly parent?: TaskId;
+  }> = [],
+  parents: { readonly tasks: ReadonlyArray<TaskDefinition>; readonly ofLoop?: TaskId } = {
+    tasks: [],
+  }
 ) => {
   const events: Array<DomainEvent> = [];
   let record: ConstellationRecord | undefined;
@@ -133,12 +137,17 @@ export const firstRound = (
       constellationId: CID,
       start: { name: "Build", workspaceId: WS, leadSessionId: LEAD },
       operations: [
-        ...reviews.map(({ taskId, deps = [] }) => task(taskId, [...deps])),
+        ...parents.tasks,
+        ...reviews.map(
+          ({ taskId, deps = [], parent = null }) =>
+            new TaskDefinition({ ...taskData(task(taskId, [...deps])), parent })
+        ),
         new TaskDefinition({
           id: L,
           title: "Loop",
           brief: "",
           kind: "task",
+          parent: parents.ofLoop ?? null,
           deps: reviews.flatMap(({ taskId, upstream }) => (upstream === true ? [] : [taskId])),
           loop: { until, cap: 3 },
         }),

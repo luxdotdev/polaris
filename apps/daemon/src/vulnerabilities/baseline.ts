@@ -1,5 +1,6 @@
 import type { Attempt, Constellation, LoopBasis, Task, TaskId } from "@polaris/protocol";
 import { descendants } from "../constellation/loop/model.ts";
+import { effectiveDeps } from "../constellation/parents.ts";
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
@@ -48,8 +49,8 @@ const externalReview = (graph: Constellation, dependencies: ReadonlySet<TaskId>)
 const accepted = (attempt: Attempt) => attempt.state === "accepted";
 
 /**
- * Outside Tasks whose accepted changes the review rests on: its dependencies, theirs and their
- * children, and any Task whose accepted commit one of these started from (ADR 0129).
+ * Outside Tasks whose accepted changes the review rests on: its dependencies, theirs (a parent's
+ * included) and their children, and any Task whose accepted commit one of these started from (ADR 0129).
  */
 const coveredTasks = (
   graph: Constellation,
@@ -66,7 +67,7 @@ const coveredTasks = (
     );
 
     const under = [
-      ...(graph.tasks.find((task) => task.id === id)?.deps ?? []),
+      ...effectiveDeps(graph.tasks, id),
       ...graph.tasks.filter(({ parent }) => parent === id).map((child) => child.id),
       ...graph.attempts
         .filter(
@@ -107,9 +108,13 @@ export const loopBaseline = (graph: Constellation, loop: TaskId) => {
   const dependencies = externalDependencies(task, under, internal);
   const review = externalReview(graph, dependencies);
 
+  const inherited = effectiveDeps(graph.tasks, loop).filter((id) => !internal.has(id));
+
   // Without one review there is no label to withhold, so nothing outside the Loop needs a pin.
   const covered =
-    review === undefined ? new Set<TaskId>() : coveredTasks(graph, dependencies, internal);
+    review === undefined
+      ? new Set<TaskId>()
+      : coveredTasks(graph, new Set([...dependencies, ...inherited]), internal);
 
   const attempts = graph.attempts.filter(
     (attempt) =>
