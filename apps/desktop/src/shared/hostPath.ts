@@ -69,3 +69,12 @@ export const tildePath = (path: string, home: string | null): string => {
 
   return rest === "" ? "~" : `~${separatorOf(home)}${rest}`;
 };
+
+/** A path under the Host's home (`~/…`) written out; any other path, or an unknown home, as is. */
+export const expandHome = (path: string, home: string | null): string => {
+  if (home === null || home === "") return path;
+
+  if (path === "~") return home;
+
+  return path.startsWith("~/") ? joinPath(home, path.slice(2)) : path;
+};

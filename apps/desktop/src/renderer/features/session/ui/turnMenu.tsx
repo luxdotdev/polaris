@@ -16,6 +16,7 @@ import {
   useCopyWrite,
 } from "@polaris/ui";
 import { type ReactElement, useState } from "react";
+import { expandHome } from "../../../../shared/hostPath.ts";
 import { resolvePath } from "../../../routes/editor.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { copyWithToast } from "../../../shell/menu/index.ts";
@@ -63,6 +64,8 @@ interface FileActions {
   readonly place: EditorPlace | null;
   /** The session's Host, for Save a copy when it's remote. */
   readonly host: ReturnType<typeof useHostView>;
+  /** The file's absolute path in its Host's own spelling, to copy and to reveal. */
+  readonly fullPath: (path: string) => string;
   readonly openInEditor: ReturnType<typeof useOpenInEditor>;
   readonly revealInTree: (path: string) => void;
   readonly onOpenDiff: () => void;
@@ -110,12 +113,12 @@ const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEn
     {
       kind: "item",
       label: "Copy path",
-      onSelect: () => copyWithToast(resolvePath(path, place.root), "path"),
+      onSelect: () => copyWithToast(files.fullPath(path), "path"),
     },
     editor && {
       kind: "item",
       label: "Reveal in file tree",
-      onSelect: () => files.revealInTree(path),
+      onSelect: () => files.revealInTree(files.fullPath(path)),
     },
     MENU_SEPARATOR_ENTRY,
   ];
@@ -134,7 +137,7 @@ const linkEntries = (subject: Subject, write: CopyWrite): ReadonlyArray<MenuEntr
         MENU_SEPARATOR_ENTRY,
       ];
 
-/** Reveal in file tree: Edit, its explorer opened down to the file. */
+/** Reveal in file tree: Edit, its explorer opened down to the file (an absolute path). */
 const useRevealInTree = (place: EditorPlace | null) => {
   const { setMode } = useShellActions();
 
@@ -143,7 +146,7 @@ const useRevealInTree = (place: EditorPlace | null) => {
     revealInExplorer({
       hostKey: place.hostKey,
       workspaceId: place.workspaceId,
-      path: resolvePath(path, place.root),
+      path,
     });
     setMode("edit");
   };
@@ -184,6 +187,8 @@ export const TurnMenu = ({
   const openInEditor = useOpenInEditor();
   const host = useHostView(place?.hostKey ?? hostKey);
   const revealInTree = useRevealInTree(place);
+  const home = host?.status.host?.homeDir ?? null;
+  const fullPath = (path: string) => resolvePath(expandHome(path, home), place?.root);
   const [selected, setSelected] = useState("");
   const [subject, setSubject] = useState<Subject>(NOTHING);
 
@@ -201,7 +206,7 @@ export const TurnMenu = ({
 
     return [
       ...linkEntries(at, write),
-      ...fileEntries(at, { place, host, openInEditor, revealInTree, onOpenDiff }),
+      ...fileEntries(at, { place, host, fullPath, openInEditor, revealInTree, onOpenDiff }),
       command !== null && copy(write, "Copy command", command.command, "command"),
       command !== null &&
         command.output !== "" &&
