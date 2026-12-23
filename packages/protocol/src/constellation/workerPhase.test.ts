@@ -42,7 +42,12 @@ test.each<[string, Partial<WorkerPhaseInput>, ReturnType<typeof workerPhase>]>([
   [
     "waiting for a slot",
     { slot: { kind: "queued", since: ago(3) } },
-    { kind: "waiting-for-slot", since: ago(3) },
+    { kind: "waiting-for-slot", since: ago(3), underLoad: false },
+  ],
+  [
+    "waiting on load",
+    { slot: { kind: "queued", since: ago(3), underLoad: true } },
+    { kind: "waiting-for-slot", since: ago(3), underLoad: true },
   ],
   [
     "a deferred setup running after the Attempt started",

@@ -52,8 +52,11 @@ its Attempts' states, and `resumeWorking` skips it, so its workers never count.
 cores (in proportion, restored below 0.85× the cores) and waiters recheck every
 5 s only while one is held back by load. Hosts with 8 cores or more keep a floor
 of a quarter of their cores (8 → 2, 12 → 3); smaller Hosts, a Pi 4 among them, go
-down to one. While shrunk, `get.workerCap` carries `effective` and `load`, which
-`status` and the Capacity card show next to the configured cap (ENG-1258).
+down to one. While shrunk, `get.workerCap` carries `effective` and `load` (with
+`restoreBelow`, the load average that gives the cap back), which `status` and the
+Capacity card show next to the configured cap (ENG-1258). The first waiters the
+configured cap would have started (`loadHeldWaiters`) read "waiting on load"; the
+rest still wait for a slot (ENG-1251).
 
 Pass `POLARIS_HOST_SOCKET`, `POLARIS_SESSION_ID`, and optionally `POLARIS_BINARY`
 to worker commands. `tooling/leases.ts` makes the bench and Desktop smoke entry

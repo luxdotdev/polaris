@@ -140,6 +140,10 @@ const BUILDERS = new Map<string, Builder>([
     (item) => (isUpdate("vulnerability_record", item) ? updateRow(item) : recordRow(item)),
   ],
   ["vulnerability_update", updateRow],
+  [
+    "vulnerability_dismiss",
+    vulnerabilities.viewed("vulnerability_dismiss", vulnerabilities.dismiss),
+  ],
   ["sweep_finish", vulnerabilities.viewed("sweep_finish", vulnerabilities.sweepFinish)],
   ["vulnerabilities", vulnerabilities.viewed("vulnerabilities", vulnerabilities.query)],
 ]);
@@ -168,6 +172,7 @@ const VULNERABILITY_TOOLS = new Set([
   "sweep_start",
   "vulnerability_record",
   "vulnerability_update",
+  "vulnerability_dismiss",
   "sweep_finish",
   "vulnerabilities",
 ]);

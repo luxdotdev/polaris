@@ -22,7 +22,7 @@ export const phaseOf = (
         : { status: setup.run.status, startedAt: setup.run.startedAt, endedAt: setup.run.endedAt },
     slot:
       slot !== null
-        ? { kind: "queued", since: slot.since }
+        ? { kind: "queued", since: slot.since, underLoad: slot.underLoad === true }
         : worker.slotHeldSince === null
           ? null
           : { kind: "held", since: worker.slotHeldSince },

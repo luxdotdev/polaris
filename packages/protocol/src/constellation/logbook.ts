@@ -107,6 +107,11 @@ export const LogbookEntry = Schema.TaggedUnion({
     verdict: InspectionVerdict,
     route: InspectionRoute,
     nextAttempt: Schema.NullOr(AttemptNumber),
+    /** The claimed head it read; null from an older Daemon. */
+    head: optionalNullable(Schema.String),
+    /** The Inspector's session's; null when the session is gone, or from an older Daemon. */
+    harness: optionalNullable(HarnessKind),
+    model: optionalNullable(ModelId),
   },
   /** An Attempt that settled without a Claim being accepted or sent back; `text` is the reason. */
   Lost: {

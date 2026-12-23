@@ -3,30 +3,13 @@
  * Attempts folded to their boundary and verdict. It keeps to the bottom while new entries land.
  */
 import { cn, Kbd } from "@polaris/ui";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Facts } from "../../model/facts.ts";
-import {
-  type AttemptMark,
-  type AttemptSection,
-  type EntryData,
-  entryCaption,
-  foldedByDefault,
-  type LogbookLog,
-  timelineOf,
-} from "../../model/logbook.ts";
+import { type AttemptMark, type LogbookLog, logRowsOf, timelineOf } from "../../model/logbook.ts";
 import type { TaskRow } from "../../model/index.ts";
 import { ConstellationMark, TaskGlyph } from "../glyphs.tsx";
 import { ID_TONE, TONE } from "../rows.tsx";
-import { Boundary, checksOf, EntryRow } from "./entries.tsx";
-
-const VERDICT = new Set<EntryData["_tag"]>(["Review", "Inspection", "Lost"]);
-
-/** A folded Attempt keeps the entry that settled it in view. */
-const shownWhenFolded = (section: AttemptSection) => {
-  const last = section.entries.at(-1);
-
-  return last !== undefined && VERDICT.has(last._tag) ? [last] : [];
-};
+import { LogRows } from "./LogRows.tsx";
 
 export const TaskHeader = ({
   row,
@@ -98,30 +81,6 @@ export const TaskHeader = ({
   );
 };
 
-/** Stays pinned to the newest entry unless the reader scrolled up. */
-const useStickToEnd = (count: number, taskId: string) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-
-  useLayoutEffect(() => {
-    pinned.current = true;
-  }, [taskId]);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-
-    if (el !== null && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [count, taskId]);
-
-  const onScroll = () => {
-    const el = ref.current;
-
-    if (el !== null) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-  };
-
-  return { ref, onScroll };
-};
-
 export const TaskLog = ({
   taskId,
   log,
@@ -131,16 +90,10 @@ export const TaskLog = ({
   readonly log: LogbookLog;
   readonly facts: Facts;
 }) => {
-  const timeline = timelineOf(log, taskId);
-  const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => logRowsOf(timelineOf(log, taskId), open), [log, taskId, open]);
 
-  const count =
-    timeline.before.length + timeline.sections.reduce((n, s) => n + s.entries.length, 0);
-
-  const { ref, onScroll } = useStickToEnd(count, taskId);
-  const current = timeline.sections.at(-1)?.attempt.attemptId ?? null;
-
-  if (count === 0 && timeline.sections.length === 0)
+  if (rows.length === 0)
     return (
       <div className="text-body text-text-subtle px-panel grid flex-1 place-items-center text-center">
         Nothing in {taskId}'s logbook yet. Its brief and every claim, review and note land here.
@@ -148,51 +101,13 @@ export const TaskLog = ({
     );
 
   return (
-    <div
-      ref={ref}
-      onScroll={onScroll}
-      role="log"
-      aria-label={`${taskId}'s logbook`}
-      className="pr-panel pl-gap flex min-h-0 grow flex-col overflow-y-auto overscroll-contain"
-      data-testid="logbook-entries"
-    >
-      <div className="grow" />
-      <div className="py-1.5">
-        {timeline.before.map((entry) => (
-          <EntryRow
-            key={entry.id}
-            entry={entry}
-            caption={entryCaption(entry, log)}
-            checks={checksOf(entry, facts)}
-            last={false}
-          />
-        ))}
-        {timeline.sections.map((section) => {
-          const id = section.attempt.attemptId;
-          const folded = !(open.get(id) ?? !foldedByDefault(timeline, id));
-          const shown = folded ? shownWhenFolded(section) : section.entries;
-
-          return (
-            <section key={id} aria-label={`Attempt ${section.attempt.number}`}>
-              <Boundary
-                attempt={section.attempt}
-                current={id === current}
-                hidden={section.entries.length - shown.length}
-                onShow={() => setOpen((m) => new Map(m).set(id, true))}
-              />
-              {shown.map((entry, n) => (
-                <EntryRow
-                  key={entry.id}
-                  entry={entry}
-                  caption={entryCaption(entry, log)}
-                  checks={checksOf(entry, facts)}
-                  last={n === shown.length - 1}
-                />
-              ))}
-            </section>
-          );
-        })}
-      </div>
-    </div>
+    <LogRows
+      key={taskId}
+      label={`${taskId}'s logbook`}
+      rows={rows}
+      log={log}
+      facts={facts}
+      onOpen={(id) => setOpen((ids) => new Set(ids).add(id))}
+    />
   );
 };

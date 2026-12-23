@@ -28,7 +28,12 @@ export interface WorkerPhaseInput {
   } | null;
   /** Its `__workers` request: queued since, or held (granted) since; null when neither is known. */
   readonly slot:
-    | { readonly kind: "queued"; readonly since: string }
+    | {
+        readonly kind: "queued";
+        readonly since: string;
+        /** Only load holds it back: the configured cap has a slot for it (`loadHeldWaiters`). */
+        readonly underLoad?: boolean;
+      }
     | { readonly kind: "held"; readonly since: string }
     | null;
   /** Its first Turn (`${attempt.id}:start`) has started; null when the Daemon doesn't say. */
@@ -45,7 +50,8 @@ export interface WorkerPhaseInput {
 export type WorkerPhase =
   | { readonly kind: "setup-running"; readonly since: string }
   | { readonly kind: "setup-failed" }
-  | { readonly kind: "waiting-for-slot"; readonly since: string }
+  /** `underLoad` when the Host's load, not a full cap, is what it waits on. */
+  | { readonly kind: "waiting-for-slot"; readonly since: string; readonly underLoad: boolean }
   /** No first Turn yet and still within the grace period; `afterTurn` while an older Turn runs. */
   | {
       readonly kind: "starting";
@@ -96,7 +102,12 @@ export const workerPhase = (input: WorkerPhaseInput): WorkerPhase => {
   if (setup?.status === "failed" && setup.startedAt >= input.startedAt)
     return { kind: "setup-failed" };
 
-  if (slot?.kind === "queued") return { kind: "waiting-for-slot", since: slot.since };
+  if (slot?.kind === "queued")
+    return {
+      kind: "waiting-for-slot",
+      since: slot.since,
+      underLoad: slot.underLoad === true,
+    };
 
   if (input.firstTurn === true) return afterFirstTurn(input);
 

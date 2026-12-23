@@ -241,6 +241,9 @@ const build = () => {
       verdict: "approve",
       route: "lead",
       nextAttempt: null,
+      head: "7a1d04b9e",
+      harness: "claude",
+      model: "opus 5.5",
       text: "The handover actions and their invariant match the brief, the diff stays inside the Area, and all three checks pass when re-run on the claimed head. One gap: the new scenario test isn't in the README mapping.",
     })
   );
@@ -270,6 +273,9 @@ const build = () => {
       verdict: "send_back",
       route: "sent_back",
       nextAttempt: 2,
+      head: "2b77e90c4",
+      harness: "claude",
+      model: "opus 5.5",
       text: "2b77e90: the validator rejects every trace with a handover in it; the spec needs the action first (B1).",
     })
   );
