@@ -38,58 +38,78 @@ const armed = async (gitDir: string, seen: () => boolean) => {
 };
 
 /**
- * Resolves once every change made in `dir` so far has been reported: a file git's state doesn't
- * include is written there, and a directory's watch reports changes in order.
+ * Follows `dir` beside the watch under test. The returned function writes a file git's state doesn't
+ * include: a directory's changes are reported in order, so once that one is, all earlier ones were.
+ * It gives `counted()` at that moment, and resolves after the recheck that ends each burst.
  */
-const caughtUp = async (dir: string) => {
-  let reported = false;
+const follow = (dir: string, counted: () => number) => {
+  let marks = 0;
+  let countAtMark: number | null = null;
+  let rechecked = false;
 
-  const stop = subscribeDirectoryChanges(dir, (path) => {
-    if (basename(path) === MARKER) reported = true;
-  });
+  cleanup.push(
+    subscribeDirectoryChanges(dir, (path) => {
+      if (basename(path).startsWith(MARKER)) {
+        countAtMark ??= counted();
+        rechecked = false;
+      } else if (path === dir) rechecked = countAtMark !== null;
+    })
+  );
 
-  await nativeWatchesLive();
+  return async () => {
+    countAtMark = null;
 
-  while (!reported) {
-    writeFileSync(join(dir, MARKER), `${Date.now()}\n`);
-    await Bun.sleep(20);
-  }
+    // Bun can drop a change read within 1 ms of another, so a mark is written again after 2 s.
+    for (let turn = 0; countAtMark === null; turn++) {
+      if (turn % 100 === 0) writeFileSync(join(dir, `${MARKER}-${marks++}`), "");
+      await Bun.sleep(20);
+    }
 
-  stop();
+    const count = countAtMark;
+
+    while (!rechecked) await Bun.sleep(5);
+
+    return count;
+  };
 };
 
 /** Watches `cwd` and counts changes, once it reports them and setup's own have stopped. */
 const watching = async (cwd: string) => {
   let count = 0;
   const dirs = await gitDirsOf(cwd);
-  const stop = watchGitState(dirs, () => count++);
-  cleanup.push(stop);
+  const logs = join(dirs.gitDir, "logs");
+  let release: (() => void) | null = watchGitState(dirs, () => count++);
+  const mark = follow(dirs.gitDir, () => count);
+  let markLogs: (() => Promise<number>) | null = null;
   // Changes since the last `next`: on Windows they arrive while the git call is still running.
   let seen = 0;
 
   const watch = {
-    count: () => count,
     /** Resolves once a change has arrived; none leaves the test here until it times out. */
     next: async () => {
       while (count === seen) await Bun.sleep(20);
       seen = count;
     },
-    /** Resolves once every change made so far is counted, and says whether there was one. */
-    settled: async () => {
-      const logs = join(dirs.gitDir, "logs");
-      await caughtUp(dirs.gitDir);
-
-      if (existsSync(logs)) await caughtUp(logs);
-      const arrived = count > seen;
+    /** Resolves once every change made so far has been counted. */
+    settle: async () => {
+      if (existsSync(logs)) markLogs ??= follow(logs, () => count);
+      // A watch that just opened makes the others recheck.
+      await nativeWatchesLive();
+      await markLogs?.();
+      await mark();
       seen = count;
-
-      return arrived;
+    },
+    /** How many changes were counted since `settle`, every one made so far included. */
+    sinceSettled: async () => (await mark()) - seen,
+    stop: () => {
+      release?.();
+      release = null;
     },
   };
 
+  cleanup.push(watch.stop);
   await armed(dirs.gitDir, () => count > 0);
-
-  await watch.settled();
+  await watch.settle();
 
   return watch;
 };
@@ -162,7 +182,7 @@ describe("watchGitState", () => {
 
     await gitStatus(root);
 
-    expect(await watch.settled()).toBe(false);
+    expect(await watch.sinceSettled()).toBe(0);
   });
 
   test("a linked worktree's git dir, outside its root, is watched", async () => {
@@ -208,13 +228,14 @@ describe("watchGitState", () => {
     cleanup.push(() => removeTempDir(root));
     const watch = await watching(root);
 
-    // The first commit creates .git/logs; settle its own events before the reflog moves.
+    // The first commit creates .git/logs. `settle` opens a watch right after it, for which macOS can
+    // drop that event: the recheck that follows must find the folder.
     write(root, "a.txt", "one\n");
     await gitText(root, ["add", "a.txt"]);
     await gitText(root, ["commit", "-qm", "first"]);
     await watch.next();
 
-    await watch.settled();
+    await watch.settle();
 
     // Only the reflog moves: a real commit also rewrites the index, which hides a dead logs watch.
     appendFileSync(join(root, ".git", "logs", "HEAD"), "moved\n");
@@ -225,12 +246,12 @@ describe("watchGitState", () => {
   test("stopping releases the watch", async () => {
     const root = await repo();
     const watch = await watching(root);
-    cleanup.pop()?.();
+    watch.stop();
 
     write(root, "a.txt", "two\n");
     await gitText(root, ["add", "a.txt"]);
 
-    expect(await watch.settled()).toBe(false);
+    expect(await watch.sinceSettled()).toBe(0);
   });
 });
 

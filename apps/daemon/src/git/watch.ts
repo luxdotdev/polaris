@@ -68,7 +68,8 @@ export const watchGitState = (dirs: GitDirs, changed: () => void): (() => void) 
   const own = subscribeDirectoryChanges(dirs.gitDir, (path) => {
     const name = basename(path);
 
-    if (name === "logs") armLogs();
+    // The directory itself stands for changes that were dropped: `logs` may be one of them.
+    if (name === "logs" || path === dirs.gitDir) armLogs();
 
     // No name (or a watcher error) reports the directory itself: count it.
     if (path === dirs.gitDir || STATE.has(name)) changed();
