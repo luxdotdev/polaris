@@ -16,13 +16,22 @@ export const CRASH_PROMPT_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MAX_BYTES = 64 * 1024;
 
-/** Per Host. A full week never loses a live entry to a newer crash. */
-const MAX_SHOWN = 256;
+/** Daemon prompts per Host per week, whatever signatures it reports (ENG-1698). */
+const MAX_PER_HOST = 3;
+
+/** The app's own crashes have their own entries and bytes, so no Host can crowd them out. */
+const MAX_APP_SHOWN = 64;
+
+const APP_RESERVED_BYTES = 8 * 1024;
+
+const Shown = Schema.Record(Schema.String, Schema.Number);
 
 const PromptState = Schema.Struct({
   optedOut: Schema.Boolean,
-  /** `<hostKey> <signature>` → when the prompt was last shown, in ms. */
-  shown: Schema.Record(Schema.String, Schema.Number),
+  /** Daemon crashes: `<hostKey> <signature>` → when the prompt was last shown, in ms. */
+  shown: Shown,
+  /** The Desktop App's own crashes: signature → the same. */
+  app: Schema.optional(Shown),
 });
 
 type PromptState = typeof PromptState.Type;
@@ -80,19 +89,47 @@ export const offerRendererCrash = (
   });
 };
 
-const admit = (shown: PromptState["shown"], notice: CrashNotice, now: number) => {
-  const live = Object.entries(shown).filter(([, at]) => now - at < CRASH_PROMPT_INTERVAL_MS);
+const liveOf = (shown: PromptState["shown"], now: number) =>
+  Object.entries(shown).filter(([, at]) => now - at < CRASH_PROMPT_INTERVAL_MS);
+
+const admitApp = (shown: PromptState["shown"], signature: string, now: number) => {
+  const live = liveOf(shown, now);
+
+  if (live.length >= MAX_APP_SHOWN || live.some(([entry]) => entry === signature)) return;
+
+  return Object.fromEntries([...live, [signature, now]]);
+};
+
+const admitDaemon = (shown: PromptState["shown"], notice: CrashNotice, now: number) => {
+  const live = liveOf(shown, now);
   const key = keyOf(notice);
 
   if (live.some(([entry]) => entry === key)) return;
 
-  if (
-    live.filter(([entry]) => entry.slice(0, entry.lastIndexOf(" ")) === notice.hostKey).length >=
-    MAX_SHOWN
-  )
-    return;
+  const ofHost = live.filter(
+    ([entry]) => entry.slice(0, entry.lastIndexOf(" ")) === notice.hostKey
+  );
 
-  return Object.fromEntries([...live, [key, now]]);
+  if (ofHost.length >= MAX_PER_HOST) return;
+
+  const next = Object.fromEntries([...live, [key, now]]);
+
+  return Buffer.byteLength(JSON.stringify(next)) > MAX_BYTES - APP_RESERVED_BYTES
+    ? undefined
+    : next;
+};
+
+/** The state with this prompt recorded; undefined when it mustn't show. */
+const admit = (state: PromptState, notice: CrashNotice, now: number): PromptState | undefined => {
+  if (notice.process === "client") {
+    const app = admitApp(state.app ?? {}, notice.signature, now);
+
+    return app && { ...state, app };
+  }
+
+  const shown = admitDaemon(state.shown, notice, now);
+
+  return shown && { ...state, shown };
 };
 
 export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts => {
@@ -130,9 +167,9 @@ export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts =
       const current = load();
 
       if (current.optedOut) return false;
-      const shown = admit(current.shown, notice, now());
+      const next = admit(current, notice, now());
 
-      if (!shown || !save({ ...current, shown })) return false;
+      if (!next || !save(next)) return false;
       options.show({
         hostLabel: notice.hostLabel,
         process: notice.process,
