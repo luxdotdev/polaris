@@ -544,23 +544,25 @@ test("long metadata keeps every answer within 16,000 characters, its short id an
 
       const created = yield* say(long, "schedule", { message, cron: "0 9 * * 1-5" });
 
+      expect(created.error).toBe(false);
       expect(created.text.length).toBeLessThanOrEqual(16_000);
       expect(created.text).toStartWith("Scheduled s1: Weekdays at 09:00 America/New_York");
       expect(created.text).toEndWith('Cancel with schedule {cancel: "s1"}.');
 
-      for (const input of [
-        { change: "s1", message: `${message}!` },
-        { pause: "s1" },
-        { resume: "s1" },
-        { run: "s1" },
-      ]) {
+      const cancel = 'Cancel with schedule {cancel: "s1"}.';
+
+      for (const [input, prefix, suffix] of [
+        [{ change: "s1", message: `${message}!` }, "Changed s1: Weekdays at 09:00", cancel],
+        [{ pause: "s1" }, "Paused s1:", 'resume it with schedule {resume: "s1"}.'],
+        [{ resume: "s1" }, "Resumed s1: Weekdays at 09:00", cancel],
+        [{ run: "s1" }, "Ran s1 now: started session fired-s1.", "Next: Dec 11 09:00."],
+      ] as const) {
         const said = yield* say(long, "schedule", input);
 
-        expect([input, said.text.length <= 16_000, said.text.includes("s1")]).toEqual([
-          input,
-          true,
-          true,
-        ]);
+        expect(said.error).toBe(false);
+        expect(said.text.length).toBeLessThanOrEqual(16_000);
+        expect(said.text).toStartWith(prefix);
+        expect(said.text).toEndWith(suffix);
       }
 
       const full = (yield* say(long, "schedules", { id: "s1" })).text;

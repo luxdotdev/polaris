@@ -259,17 +259,17 @@ test("a refusal with no graph behind it shows only its findings and fixes (ENG-1
   );
 });
 
-/** Every tool each role is offered, by name. */
-const everyTool = () => {
+/** Every tool each fixture role is offered, with shared names kept distinct. */
+const roleTools = () => {
   const fake = fakeCommands();
   attachSessionTools(fake.commands, everyServiceSessions());
 
-  return new Map(
-    [workerBinding, leadBinding, navigatorBinding].flatMap((binding) =>
-      constellationTools(binding, fake.commands).map((tool) => [tool.name, tool] as const)
-    )
+  return [workerBinding, leadBinding, navigatorBinding].flatMap((binding) =>
+    constellationTools(binding, fake.commands).map((tool) => ({ role: binding._tag, tool }))
   );
 };
+
+const everyTool = () => new Map(roleTools().map(({ tool }) => [tool.name, tool]));
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json);
 
@@ -296,19 +296,21 @@ const openObjects = (schema: Schema.Json, path: string): ReadonlyArray<string> =
   ];
 };
 
-test("every advertised input schema refuses the unknown fields decoding refuses (ENG-1236)", async () => {
-  const tools = everyTool();
-
+test("each fixture role advertises closed input schemas, and progress decoding refuses an extra field (ENG-1236)", async () => {
+  const tools = roleTools();
   const json = Schema.decodeUnknownSync(Schema.Json);
 
-  const open = [...tools.values()].flatMap((tool) => [
-    ...openObjects(json(tool.inputSchema), tool.name),
-    ...openObjects(json(tool.sdkInputSchema ?? null), `${tool.name}(sdk)`),
+  const open = tools.flatMap(({ role, tool }) => [
+    ...openObjects(json(tool.inputSchema), `${role}.${tool.name}`),
+    ...openObjects(json(tool.sdkInputSchema ?? null), `${role}.${tool.name}(sdk)`),
   ]);
 
   expect(open).toEqual([]);
 
-  const extra = await tools.get("progress")!.call({ note: "Ready", priority: "high" });
+  const progress = tools.find(({ tool }) => tool.name === "progress")!.tool;
+  const ready = { note: "Ready", completed: 1, total: 2 };
+  expect((await progress.call(ready)).isError).not.toBe(true);
+  const extra = await progress.call({ ...ready, priority: "high" });
 
   expect(extra.isError).toBe(true);
   expect(extra.content[0]?.text).toContain("priority");
@@ -334,8 +336,10 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
       { readOnlyHint: true, openWorldHint: false },
     ]);
 
-  for (const name of ["claim", "session_control", "notify", "request_secret", "schedule"])
+  for (const name of ["claim", "session_control", "notify", "request_secret", "schedule"]) {
+    expect(tools.has(name)).toBe(true);
     expect([name, tools.get(name)?.annotations?.readOnlyHint]).not.toEqual([name, true]);
+  }
 });
 
 const flatClaim = {
@@ -430,7 +434,11 @@ test("status emits JSON only when asked and every result ends in Next", async ()
   const tools = constellationTools(workerBinding, fakeCommands().commands);
   const plain = await invoke(tools, "status", {});
   const json = await invoke(tools, "status", { json: true, graph: true });
+  expect(plain.isError).not.toBe(true);
+  expect(json.isError).not.toBe(true);
+  expect(plain.content[0]?.text).toStartWith("Recorded.");
   expect(plain.content[0]?.text).not.toContain('"constellation"');
+  expect(plain.content[0]?.text).toEndWith("Next: Review the Claim.");
   expect(json.content[0]?.text).toContain('"constellation"');
   expect(json.content[0]?.text).toEndWith("Next: Review the Claim.");
 });
@@ -620,9 +628,12 @@ test("trace and span advertise the hex shape their ids decode with (ENG-1236)", 
     ),
   });
 
-  const span = Schema.decodeUnknownSync(Ids)(tools.get("span")!.inputSchema).properties;
+  const ids = Schema.decodeUnknownSync(Ids);
+  const trace = ids(tools.get("trace")!.inputSchema).properties;
+  const span = ids(tools.get("span")!.inputSchema).properties;
 
-  expect([span.trace?.pattern, span.span?.pattern]).toEqual([
+  expect([trace.id?.pattern, span.trace?.pattern, span.span?.pattern]).toEqual([
+    "^[0-9a-f]{8,32}$",
     "^[0-9a-f]{8,32}$",
     "^[0-9a-f]{8,16}$",
   ]);

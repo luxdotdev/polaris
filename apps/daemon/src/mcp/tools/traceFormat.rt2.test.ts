@@ -113,13 +113,13 @@ test("F5: 300 identical failing siblings push the critical path out of the summa
     expect(output.split("ECONNREFUSED").length - 1).toBeLessThan(10);
   }));
 
-test("F9: a child that starts before its parent (clock skew) renders a +- offset", () =>
+test("F9: clock-skewed spans show offsets from the earliest Span", () =>
   withStoredTools(async (f) => {
     await f.ingest([makeSpan(1, undefined, "R", 100, 0), makeSpan(2, 1, "skewed", 10, -5)]);
     const output = text(await f.tool("trace").call({ id: TRACE_ID, focus: "all" }));
 
-    expect(output).toContain("skewed");
-    expect(output).not.toContain("+-");
+    expect(output).toMatch(/^\+0 ms  10 ms +skewed  /m);
+    expect(output).toMatch(/^\+5 ms  100 ms +R  /m);
   }));
 
 test("F10: the repeated-sibling group is marked SLOW by its first member, not by the group", () =>

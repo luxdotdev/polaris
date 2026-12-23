@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
+  Command,
+  type CommandId,
   DomainEvent,
   type PermissionMode,
   type SessionId,
@@ -128,12 +130,12 @@ describe("a pair's worker of running paired Sweeps works alone", () => {
 });
 
 describe("sessions send and stop act once per requestId (ENG-1236)", () => {
-  /** Each call's text, and how many commands reached the Engine, which records each one's receipt. */
+  /** Each call's text and the commands the fake Engine durably accepted. */
   const retried = (inputs: ReadonlyArray<typeof Schema.Json.Type>) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        let dispatched = 0;
+        const accepted: Array<{ commandId: CommandId; command: Command }> = [];
 
         yield* store.commit({
           commandId: null,
@@ -141,9 +143,9 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
         });
 
         const engine: StartEngine = {
-          dispatch: ({ commandId }) =>
-            Effect.sync(() => dispatched++).pipe(
-              Effect.andThen(store.commit({ commandId, decide: () => Effect.succeed([]) })),
+          dispatch: ({ commandId, command }) =>
+            store.commit({ commandId, decide: () => Effect.succeed([]) }).pipe(
+              Effect.tap(() => Effect.sync(() => void accepted.push({ commandId, command }))),
               Effect.orDie,
               Effect.as({ sequence: null })
             ),
@@ -158,15 +160,19 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
           ).pipe(Effect.map((result) => result.content.map((part) => part.text).join("\n")))
         );
 
-        return { texts, dispatched };
+        const receipts = yield* Effect.forEach(accepted, ({ commandId }) =>
+          store.hasCommandReceipt(commandId)
+        );
+
+        return { texts, accepted, receipts };
       }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
 
   test("a retry with the same requestId sends nothing again and says so", async () => {
     const send = { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r1" };
-    const { texts, dispatched } = await retried([send, send]);
+    const { texts, accepted } = await retried([send, send]);
 
-    expect(dispatched).toBe(1);
+    expect(accepted).toHaveLength(1);
     // The first answer says what happened and the call to make next (ENG-1237, M18).
     expect(texts[0]).toMatch(
       new RegExp(
@@ -177,12 +183,30 @@ describe("sessions send and stop act once per requestId (ENG-1236)", () => {
   });
 
   test("another requestId, or a stop, acts on its own", async () => {
-    const { dispatched } = await retried([
+    const { accepted, receipts, texts } = await retried([
       { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r1" },
       { verb: "send", sessionId: ONE, prompt: "Finish up.", requestId: "r2" },
       { verb: "stop", sessionId: ONE, requestId: "r1" },
     ]);
 
-    expect(dispatched).toBe(3);
+    expect(texts.map((text) => text.split("\n")[0])).toEqual([
+      `Session ${ONE}: your message started a Turn.`,
+      `Session ${ONE}: your message started a Turn.`,
+      `Session ${ONE}: stop sent; its Turn ends.`,
+    ]);
+
+    const send = Command.cases.SendTurn.make({
+      sessionId: ONE,
+      prompt: "Finish up.",
+      attachments: [],
+    });
+
+    expect(accepted.map(({ command }) => command)).toEqual([
+      send,
+      send,
+      Command.cases.Interrupt.make({ sessionId: ONE }),
+    ]);
+    expect(new Set(accepted.map(({ commandId }) => commandId)).size).toBe(3);
+    expect(receipts).toEqual([true, true, true]);
   });
 });

@@ -22,8 +22,8 @@ test("trace_compare defaults to the last hour against the hour before it", () =>
     const result = await f.tool("trace_compare").call({});
 
     expect(result.structuredContent).toMatchObject({
-      a: { spans: 2 },
-      b: { spans: 2, until: null },
+      a: { since: "2090-12-05T10:00:00.000Z", until: "2090-12-05T11:00:00.000Z", spans: 2 },
+      b: { since: "2090-12-05T11:00:00.000Z", until: null, spans: 2 },
       appeared: 1,
       disappeared: 1,
       changed: 1,

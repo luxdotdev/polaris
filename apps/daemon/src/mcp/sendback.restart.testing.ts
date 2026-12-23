@@ -1,12 +1,12 @@
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { connectRpc, socketTransport } from "@polaris/client";
-import { localEndpoint } from "@polaris/protocol/endpoint";
 import { DomainEvent, SessionStreamItem, type Attempt, type Turn } from "@polaris/protocol";
 import { Effect, Option, Redacted, Stream } from "effect";
 import { HOST } from "../engine/constellation.testing.ts";
 import { WORKERS_RESOURCE } from "../resources/model.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { withTestDaemon } from "./daemon.testing.ts";
 
 const withJournal = <A, E>(file: string, effect: Effect.Effect<A, E, EventStore>) =>
   Effect.runPromise(effect.pipe(Effect.provide(EventStore.layerSqlite(file))));
@@ -73,7 +73,6 @@ export const restartForRetry = async (
 
   writeFileSync(join(root, "host-id"), `${HOST}\n`);
 
-  const socket = localEndpoint(root);
   const db = join(root, "state.sqlite");
 
   const after = checkJournal
@@ -83,39 +82,8 @@ export const restartForRetry = async (
       )
     : undefined;
 
-  const daemon = Bun.spawn(
-    [process.execPath, resolve(import.meta.dir, "../main.ts"), "serve", "--foreground"],
-    {
-      env: {
-        ...process.env,
-        POLARIS_HOME: root,
-        POLARIS_HOST_SOCKET: socket,
-        POLARIS_BENCH_HARNESS: "1",
-        POLARIS_SESSION_ID: undefined,
-        POLARIS_BINARY: undefined,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    }
-  );
-
-  let turn: Turn;
-
-  try {
-    const reader = daemon.stdout.getReader();
-    let logs = "";
-
-    while (!logs.includes("Daemon listening on")) {
-      const chunk = await reader.read();
-
-      if (chunk.done)
-        throw new Error(`Daemon stopped: ${logs}\n${await new Response(daemon.stderr).text()}`);
-      logs += new TextDecoder().decode(chunk.value);
-    }
-
-    reader.releaseLock();
-
-    turn = await Effect.runPromise(
+  const turn = await withTestDaemon(root, (socket) =>
+    Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const transport = yield* socketTransport(socket);
@@ -155,12 +123,9 @@ export const restartForRetry = async (
 
           return Option.getOrThrow(found)!;
         })
-      ).pipe(Effect.timeout(10000))
-    );
-  } finally {
-    daemon.kill("SIGTERM");
-    await daemon.exited;
-  }
+      ).pipe(Effect.timeout("15 seconds"))
+    )
+  );
 
   if (after !== undefined) await withJournal(db, verifyLease(after, attempt, turn));
 

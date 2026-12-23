@@ -14,23 +14,44 @@ type Json = typeof Schema.Json.Type;
 
 const NON_FINITE = ["Infinity", "-Infinity", "NaN"];
 
-const decodeEnum = Schema.decodeUnknownOption(Schema.Struct({ enum: Schema.Array(Schema.Json) }));
+const decodeBranch = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    enum: Schema.optionalKey(Schema.Array(Schema.Json)),
+    const: Schema.optionalKey(Schema.Json),
+  })
+);
 
-const decodeAnyOf = Schema.decodeUnknownOption(Schema.Struct({ anyOf: Schema.Array(Schema.Json) }));
+const decodeUnion = Schema.decodeUnknownOption(
+  Schema.Struct({
+    anyOf: Schema.optionalKey(Schema.Array(Schema.Json)),
+    oneOf: Schema.optionalKey(Schema.Array(Schema.Json)),
+  })
+);
 
 const decodeChildren = Schema.decodeUnknownOption(
   Schema.Union([Schema.Array(Schema.Json), Schema.Record(Schema.String, Schema.Json)])
 );
 
-const isNonFiniteEnum = (node: Json) =>
-  Option.match(decodeEnum(node), {
-    onNone: () => false,
-    onSome: (found) => NON_FINITE.every((value) => found.enum.includes(value)),
-  });
+const numeric = (node: Json) =>
+  Option.exists(decodeBranch(node), ({ type }) =>
+    [type].flat().some((type) => type === "number" || type === "integer")
+  );
 
-/** JSON pointers to each anyOf that offers a number or the strings Infinity, -Infinity and NaN. */
+const offersNonFinite = (node: Json) =>
+  Option.exists(decodeBranch(node), (branch) =>
+    NON_FINITE.some((value) => branch.const === value || branch.enum?.includes(value) === true)
+  );
+
+const numericUnion = (branches: ReadonlyArray<Json> | undefined) =>
+  branches?.some(numeric) === true && branches.some(offersNonFinite);
+
+/** JSON pointers to numeric unions that also offer a non-finite string. */
 const nonFiniteUnions = (node: Json, path = ""): ReadonlyArray<string> => {
-  const own = Option.exists(decodeAnyOf(node), ({ anyOf }) => anyOf.some(isNonFiniteEnum))
+  const own = Option.exists(
+    decodeUnion(node),
+    ({ anyOf, oneOf }) => numericUnion(anyOf) || numericUnion(oneOf)
+  )
     ? [path]
     : [];
 
@@ -48,6 +69,11 @@ const bindings = [
   McpBinding.cases.Plain.make({
     sessionId: SessionId.make("plain-1"),
     constellationId: ConstellationId.make("c2"),
+    workspaceId: WorkspaceId.make("w1"),
+  }),
+  McpBinding.cases.Navigator.make({
+    sessionId: SessionId.make("navigator-1"),
+    constellationId: ConstellationId.make("c1"),
     workspaceId: WorkspaceId.make("w1"),
   }),
   McpBinding.cases.Inspector.make({
@@ -71,14 +97,19 @@ const polarisSchemas = async () => {
     bindings.map((binding) => availableConstellationTools(binding, commands))
   );
 
-  return catalogs
-    .flat()
-    .flatMap((tool) => [
-      [`polaris/${tool.name}`, tool.inputSchema] as const,
+  return catalogs.flatMap((tools, index) => {
+    const role = bindings[index]!._tag;
+    expect(tools.length, `${role} catalog`).toBeGreaterThan(0);
+
+    if (role === "Navigator") expect(tools.map((tool) => tool.name)).toContain("message_lead");
+
+    return tools.flatMap((tool) => [
+      [`polaris/${role}/${tool.name}`, tool.inputSchema] as const,
       ...(tool.sdkInputSchema === undefined
         ? []
-        : [[`polaris/${tool.name} (sdk)`, tool.sdkInputSchema] as const]),
+        : [[`polaris/${role}/${tool.name} (sdk)`, tool.sdkInputSchema] as const]),
     ]);
+  });
 };
 
 test("no MCP tool input schema offers Infinity or NaN as strings", async () => {

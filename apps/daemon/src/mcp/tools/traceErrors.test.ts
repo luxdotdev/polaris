@@ -41,7 +41,7 @@ test("trace_errors groups error spans by fingerprint with an example, counts, fi
     ]);
     await f.ingest([
       failed(
-        makeSpan(4, undefined, "data.query", 5, -1 * MINUTE, trace(4)),
+        makeSpan(4, undefined, "data.query", 5, -MINUTE - 1, trace(4)),
         `syntax error at or near "'User'"`
       ),
     ]);

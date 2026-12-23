@@ -7,15 +7,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   Command,
+  DomainEvent,
   SessionId,
   SessionPlacement,
   ShareTarget,
+  type TurnId,
   type Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Layer } from "effect";
 import { CheckpointsLive } from "../../git/Checkpoints.ts";
 import { gitText } from "../../git/git.ts";
 import { makeRepo } from "../../git/testing.ts";
+import { committedEvent } from "../../constellation/events.testing.ts";
 import { ONE, sweepingEvents } from "../../constellation/sweeps/testing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import {
@@ -25,12 +28,11 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir,
-  waitFor,
+  waitForModel,
 } from "../../engine/testing.ts";
 import { Origins, OriginsConfig } from "../../origins/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
-import { turnKey } from "../../store/origins.ts";
 import { sessionOriginTools, sessionTools } from "../sessions/index.ts";
 import { historyTools } from "./history.ts";
 import type { BoundTool } from "./shared.ts";
@@ -51,7 +53,7 @@ const AGENT = SessionId.make("s-agent-writer");
 
 const READER = SessionId.make("s-reader");
 
-const layer = (repo: string) => {
+const layer = (repo: string, indexed: Deferred.Deferred<TurnId>) => {
   const claude = makeFakeDriver("claude", {
     onTurn: (input) => {
       if (input.prompt === PROMPT) {
@@ -68,6 +70,20 @@ const layer = (repo: string) => {
     fakes: makeFakes(),
     drivers: [claude],
     checkpoints: CheckpointsLive,
+    wrapStore: (store) => ({
+      ...store,
+      origins: {
+        ...store.origins,
+        record: (turn) =>
+          store.origins
+            .record(turn)
+            .pipe(
+              Effect.tap(() =>
+                turn.sessionId === AGENT ? Deferred.succeed(indexed, turn.turnId) : Effect.void
+              )
+            ),
+      },
+    }),
   });
 
   return Layer.provideMerge(Origins.layer, engine).pipe(
@@ -94,14 +110,22 @@ const commitAll = (repo: string, message: string) =>
 const registerWorkspace = (repo: string) =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+
+    const model = yield* waitForModel(
+      (m) => [...m.workspaces.values()].some((w) => w.path === repo),
+      "the Origins Workspace is registered"
+    );
 
     return [...model.workspaces.values()].find((w) => w.path === repo)!;
   });
 
-/** Runs `prompt` as the session's first Turn and waits until Origins has fingerprinted it. */
+/** Runs `prompt` as the Agent Session's first Turn and returns its committed completion. */
 const firstTurn = (workspace: Workspace, sessionId: SessionId, prompt: string) =>
   Effect.gen(function* () {
+    const ended = yield* committedEvent(
+      (event) => DomainEvent.guards.TurnEnded(event) && event.turn.sessionId === sessionId
+    );
+
     yield* dispatch(
       Command.cases.StartSession.make({
         sessionId,
@@ -116,23 +140,26 @@ const firstTurn = (workspace: Workspace, sessionId: SessionId, prompt: string) =
       })
     );
 
-    const model = yield* waitFor(
-      (m) => m.sessions.get(sessionId)?.session.state === "idle",
-      5000,
-      "the Turn ends"
-    );
+    const event = yield* ended;
 
-    const turnId = model.sessions.get(sessionId)!.turns[0]!.id;
-    const store = yield* EventStore;
+    if (!DomainEvent.guards.TurnEnded(event))
+      return yield* Effect.die(new Error("Expected TurnEnded"));
+    expect(event.turn.status).toBe("completed");
 
-    for (let i = 0; i < 1000; i++) {
-      if ((yield* store.origins.indexedTurns([sessionId])).has(turnKey(sessionId, turnId)))
-        return turnId;
-      yield* Effect.sleep("10 millis");
-    }
+    return event.turn.id;
+  }).pipe(Effect.scoped);
 
-    return yield* Effect.die(new Error(`${turnId} was never fingerprinted`));
-  });
+const runOrigins = <A, E>(
+  repo: string,
+  run: (indexed: Deferred.Deferred<TurnId>) => Effect.Effect<A, E, Origins | Engine | EventStore>
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const indexed = yield* Deferred.make<TurnId>();
+
+      return yield* run(indexed).pipe(Effect.provide(layer(repo, indexed)));
+    }).pipe(Effect.timeout("25 seconds"))
+  );
 
 /** The reader's catalog as the Daemon serves it: the call's text and whether it was an error. */
 const toolsFor = (caller: SessionId) =>
@@ -158,10 +185,11 @@ const toolsFor = (caller: SessionId) =>
 test("origins names the session and Turn behind agent lines, committed or not, and read_history opens that Turn", async () => {
   const repo = await makeRepo();
 
-  await Effect.runPromise(
+  await runOrigins(repo, (indexed) =>
     Effect.gen(function* () {
       const workspace = yield* registerWorkspace(repo);
       const turnId = yield* firstTurn(workspace, AGENT, PROMPT);
+      expect(yield* Deferred.await(indexed)).toBe(turnId);
       yield* firstTurn(workspace, READER, "What does computeTotal do?");
       const call = yield* toolsFor(READER);
 
@@ -222,17 +250,18 @@ test("origins names the session and Turn behind agent lines, committed or not, a
         expect(hidden.text).not.toContain(turnId);
         expect(hidden.text).not.toContain(PROMPT);
       }
-    }).pipe(Effect.provide(layer(repo)))
+    })
   );
 }, 30_000);
 
 test("origins holds another session's Turns from a pair's worker of running paired Sweeps", async () => {
   const repo = await makeRepo();
 
-  await Effect.runPromise(
+  await runOrigins(repo, (indexed) =>
     Effect.gen(function* () {
       const workspace = yield* registerWorkspace(repo);
       const turnId = yield* firstTurn(workspace, AGENT, PROMPT);
+      expect(yield* Deferred.await(indexed)).toBe(turnId);
       yield* firstTurn(workspace, ONE, "Sweep src for security flaws");
       const sha = yield* commitAll(repo, "Add computeTotal");
       const call = yield* toolsFor(ONE);
@@ -258,14 +287,14 @@ test("origins holds another session's Turns from a pair's worker of running pair
         expect(held.text).not.toContain(turnId);
         expect(held.text).not.toContain(PROMPT);
       }
-    }).pipe(Effect.provide(layer(repo)))
+    })
   );
 }, 30_000);
 
 test("origins refuses a path outside the checkout and input that names neither or both", async () => {
   const repo = await makeRepo();
 
-  await Effect.runPromise(
+  await runOrigins(repo, () =>
     Effect.gen(function* () {
       const workspace = yield* registerWorkspace(repo);
       yield* firstTurn(workspace, READER, "hello there");
@@ -283,6 +312,6 @@ test("origins refuses a path outside the checkout and input that names neither o
 
       const backwards = yield* call("origins", { path: "a.ts", lines: "9-3" });
       expect(backwards.text).toContain("lines must be a range from 1");
-    }).pipe(Effect.provide(layer(repo)))
+    })
   );
 }, 30_000);

@@ -80,6 +80,7 @@ describe("request_secret acts once per requestId (ENG-1236)", () => {
   /** Cards answered with `answers` in turn, each held open until `release`; catalogs built per call. */
   const cards = (answers: ReadonlyArray<SecretOutcome>) => {
     const gate = Deferred.makeUnsafe<void>();
+    const firstOpened = Deferred.makeUnsafe<void>();
     const opened: Array<SecretRequestInput["call"]> = [];
 
     const sessions = sessionTools(
@@ -89,6 +90,7 @@ describe("request_secret acts once per requestId (ENG-1236)", () => {
       (_id, input) =>
         Effect.suspend(() => {
           opened.push(input.call);
+          Deferred.doneUnsafe(firstOpened, Effect.void);
           const answer = answers[opened.length - 1] ?? SecretOutcome.Declined();
 
           return Deferred.await(gate).pipe(Effect.as(answer));
@@ -104,7 +106,12 @@ describe("request_secret acts once per requestId (ENG-1236)", () => {
         .find((tool) => tool.name === "request_secret")!
         .call(input);
 
-    return { call, opened, release: () => Effect.runSync(Deferred.succeed(gate, undefined)) };
+    return {
+      call,
+      opened,
+      firstOpened: Deferred.await(firstOpened),
+      release: () => Effect.runSync(Deferred.succeed(gate, undefined)),
+    };
   };
 
   const SAVED = SecretOutcome.Saved({ file: "/k" });
@@ -113,22 +120,29 @@ describe("request_secret acts once per requestId (ENG-1236)", () => {
     result.content[0]?.text.split("\n")[0];
 
   test("a retry from a fresh catalog while the card is open waits on it", async () => {
-    const card = cards([SAVED, SAVED]);
+    // A timeout isn't cached: a retry that misses the open card sees the distinct second answer.
+    const card = cards([SecretOutcome.TimedOut(), SAVED]);
+    const input = { ...INPUT, requestId: "key-1", timeoutSeconds: 30 };
+    const original = card.call(input);
+    const calls = [original];
 
-    const calls = [
-      card.call({ ...INPUT, requestId: "key-1" }),
-      card.call({ ...INPUT, requestId: "key-1" }),
-    ];
+    try {
+      await Promise.race([
+        Effect.runPromise(card.firstOpened),
+        original.then(() => {
+          throw new Error("request_secret answered before opening its card");
+        }),
+      ]);
+      calls.push(card.call(input));
+      expect(card.opened).toHaveLength(1);
+    } finally {
+      card.release();
+      await Promise.allSettled(calls);
+    }
 
-    await Bun.sleep(5);
-    card.release();
-    const results = await Promise.all(calls);
-
+    const timeout = "No answer in 30 seconds; the request was withdrawn.";
+    expect((await Promise.all(calls)).map(first)).toEqual([timeout, timeout]);
     expect(card.opened).toHaveLength(1);
-    expect(results.map(first)).toEqual([
-      "Saved. The secret is in /k, readable by your commands for 24 hours.",
-      "Saved. The secret is in /k, readable by your commands for 24 hours.",
-    ]);
   });
 
   test("a retry after the user answered gets that answer and opens no card", async () => {

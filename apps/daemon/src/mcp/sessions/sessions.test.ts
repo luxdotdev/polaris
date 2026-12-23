@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { BackgroundTask, CommandId, DomainEvent, SessionId, TurnItem } from "@polaris/protocol";
-import { Effect, Fiber, Predicate } from "effect";
+import { Clock, Deferred, Effect, Fiber, Predicate, Queue } from "effect";
+import { TestClock } from "effect/testing";
 import { finish, send, session, signal, WORKER } from "../../constellation/delivery/testing.ts";
 import { EventStore, LiveItem } from "../../store/EventStore.ts";
 import {
@@ -156,24 +157,75 @@ test("a long transcript stays within its budget, newest Turn first to keep", asy
   expect(text).toContain("left out (too long)");
 });
 
+const startWait = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  task: string | null,
+  timeoutMs: number
+) {
+  const clock = yield* TestClock.make();
+  const timerStarted = yield* Deferred.make<void>();
+  const reads = yield* Queue.unbounded<ReadonlyArray<string>>();
+  const seen: Array<ReadonlyArray<string>> = [];
+
+  const observed = {
+    ...store,
+    model: store.model.pipe(
+      Effect.tap((model) => {
+        const ids = model.sessions.get(WORKER)?.session.backgroundTasks.map(({ id }) => id) ?? [];
+        seen.push(ids);
+
+        return Queue.offer(reads, ids);
+      })
+    ),
+  };
+
+  const waiting = yield* sessionTools(observed)
+    .waitForCommand(WORKER, { task, timeoutMs })
+    .pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: (duration) =>
+          Effect.gen(function* () {
+            const sleep = yield* Effect.forkChild(clock.sleep(duration), {
+              startImmediately: true,
+            });
+
+            yield* Deferred.succeed(timerStarted, undefined);
+            yield* Fiber.join(sleep);
+          }),
+      }),
+      Effect.forkScoped
+    );
+
+  yield* Deferred.await(timerStarted);
+
+  return { waiting, clock, reads, seen };
+});
+
+const withTasks = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const store = yield* created;
+    yield* send(WORKER);
+    yield* signal(WORKER, { type: "harness.opened" });
+
+    if (ids.length > 0) yield* tasks(...ids);
+
+    return store;
+  });
+
 test("waiting returns when the watched background command finishes, with its output", async () => {
   const outcome = await run(
-    Effect.gen(function* () {
-      const store = yield* created;
-      yield* send(WORKER);
-      yield* signal(WORKER, { type: "harness.opened" });
-      yield* tasks("c1", "c2");
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* withTasks(["c1", "c2"]);
+        const { waiting, reads } = yield* startWait(store, "c1", 5_000);
+        expect(yield* Queue.take(reads)).toEqual(["c1", "c2"]);
+        yield* item(WORKER, command("c1", "12 pass"));
+        yield* tasks("c2");
 
-      const waiting = yield* Effect.forkChild(
-        sessionTools(store).waitForCommand(WORKER, { task: "c1", timeoutMs: 5_000 })
-      );
-
-      yield* Effect.sleep(20);
-      yield* item(WORKER, command("c1", "12 pass"));
-      yield* tasks("c2");
-
-      return yield* Fiber.join(waiting);
-    })
+        return yield* Fiber.join(waiting);
+      })
+    )
   );
 
   const finished = WaitOutcome.$is("Finished")(outcome) ? outcome.finished : [];
@@ -183,62 +235,51 @@ test("waiting returns when the watched background command finishes, with its out
 
 test("waiting for a command skips Deltas and unrelated Session events", () =>
   run(
-    Effect.gen(function* () {
-      const store = yield* created;
-      yield* send(WORKER);
-      yield* signal(WORKER, { type: "harness.opened" });
-      yield* tasks("c1");
-      const turnId = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!.id;
-      let reads = 0;
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* withTasks(["c1"]);
+        const turnId = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!.id;
+        const { waiting, seen } = yield* startWait(store, "c1", 1_000);
 
-      const waiting = yield* Effect.forkChild(
-        sessionTools({
-          ...store,
-          model: Effect.tap(store.model, () => Effect.sync(() => reads++)),
-        }).waitForCommand(WORKER, { task: "c1", timeoutMs: 1000 })
-      );
+        for (let n = 0; n < 64; n++)
+          yield* store.publishEphemeral(
+            LiveItem.Delta({
+              sessionId: WORKER,
+              turnId,
+              itemId: "streaming-message",
+              field: "text",
+              text: "delta",
+              subagentId: null,
+            })
+          );
 
-      yield* Effect.sleep(10);
-
-      for (let n = 0; n < 64; n++)
-        yield* store.publishEphemeral(
-          LiveItem.Delta({
-            sessionId: WORKER,
-            turnId,
-            itemId: "streaming-message",
-            field: "text",
-            text: "delta",
-            subagentId: null,
-          })
-        );
-
-      yield* item(WORKER, command("c1", "12 pass"));
-      yield* Effect.sleep(10);
-      expect(reads).toBe(1);
-      yield* tasks();
-      const result = yield* Fiber.join(waiting);
-      expect(
-        WaitOutcome.$is("Finished")(result) ? result.finished.map((entry) => entry.task.id) : []
-      ).toEqual(["c1"]);
-    })
+        yield* item(WORKER, command("c1", "12 pass"));
+        yield* tasks();
+        const result = yield* Fiber.join(waiting);
+        expect(
+          WaitOutcome.$is("Finished")(result) ? result.finished.map((entry) => entry.task.id) : []
+        ).toEqual(["c1"]);
+        // Initial snapshot, the task-change wakeup, then final state and output lookup.
+        expect(seen).toEqual([["c1"], [], [], []]);
+      })
+    )
   ));
 
 test("waiting times out with what still runs, and is idle when nothing runs", async () => {
   const [running, idle, missing] = await run(
-    Effect.gen(function* () {
-      const store = yield* created;
-      yield* send(WORKER);
-      yield* signal(WORKER, { type: "harness.opened" });
-      const tools = sessionTools(store);
-      const none = yield* tools.waitForCommand(WORKER, { task: null, timeoutMs: 10 });
-      yield* tasks("c1");
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* withTasks([]);
+        const tools = sessionTools(store);
+        const idle = yield* tools.waitForCommand(WORKER, { task: null, timeoutMs: 10 });
+        yield* tasks("c1");
+        const missing = yield* tools.waitForCommand(WORKER, { task: "gone", timeoutMs: 10 });
+        const { waiting, clock } = yield* startWait(store, null, 30);
+        yield* clock.adjust(30);
 
-      return [
-        yield* tools.waitForCommand(WORKER, { task: null, timeoutMs: 30 }),
-        none,
-        yield* tools.waitForCommand(WORKER, { task: "gone", timeoutMs: 10 }),
-      ] as const;
-    })
+        return [yield* Fiber.join(waiting), idle, missing] as const;
+      })
+    )
   );
 
   expect(running).toEqual(
@@ -253,22 +294,19 @@ test("waiting times out with what still runs, and is idle when nothing runs", as
 
 test("a timed-out wait keeps the commands that finished during it, with their output", async () => {
   const outcome = await run(
-    Effect.gen(function* () {
-      const store = yield* created;
-      yield* send(WORKER);
-      yield* signal(WORKER, { type: "harness.opened" });
-      yield* tasks("c1", "c2");
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* withTasks(["c1", "c2"]);
+        const { waiting, clock, reads } = yield* startWait(store, null, 150);
+        expect(yield* Queue.take(reads)).toEqual(["c1", "c2"]);
+        yield* item(WORKER, command("c1", "12 pass"));
+        yield* tasks("c2");
+        expect(yield* Queue.take(reads)).toEqual(["c2"]);
+        yield* clock.adjust(150);
 
-      const waiting = yield* Effect.forkChild(
-        sessionTools(store).waitForCommand(WORKER, { task: null, timeoutMs: 150 })
-      );
-
-      yield* Effect.sleep(20);
-      yield* item(WORKER, command("c1", "12 pass"));
-      yield* tasks("c2");
-
-      return yield* Fiber.join(waiting);
-    })
+        return yield* Fiber.join(waiting);
+      })
+    )
   );
 
   const { running, finished } = WaitOutcome.$is("Running")(outcome)

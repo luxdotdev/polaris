@@ -7,13 +7,13 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Option, Result } from "effect";
-import { waitFor, waitUntil } from "../../engine/testing.ts";
+import { waitFor } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { call, dispatch, parent, setup, started, task, text } from "./subagents.testing.ts";
 
 test("busy sends queue once, a finished Subagent wakes on send, and MCP stop ends its current Turn", () => {
-  const { composition, start } = setup();
+  const { composition, start } = setup({ inMemory: true });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -23,7 +23,7 @@ test("busy sends queue once, a finished Subagent wakes on send, and MCP stop end
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const harness = antigravity.latest(sessionId)!;
 
         const send = {
@@ -41,7 +41,7 @@ test("busy sends queue once, a finished Subagent wakes on send, and MCP stop end
             error: null,
           })
         );
-        yield* waitUntil(() => harness.turns.length === 2);
+        yield* antigravity.awaitTurn(() => harness.turns.length === 2);
         expect(harness.turns[1]?.prompt).toBe(send.send.message);
         harness.emit(
           HarnessEvent.TurnEnded({
@@ -54,7 +54,9 @@ test("busy sends queue once, a finished Subagent wakes on send, and MCP stop end
         expect(
           text(yield* call(client, { send: { to: "neon", message: "Wake up again" } }))
         ).toContain("Sent to neon");
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns[0]?.prompt === "Wake up again");
+        yield* antigravity.awaitTurn(
+          () => antigravity.latest(sessionId)?.turns[0]?.prompt === "Wake up again"
+        );
         expect(text(yield* call(client, { stop: { to: "neon" } }))).toContain("Stopping neon");
 
         const model = yield* waitFor(
@@ -72,7 +74,7 @@ test("busy sends queue once, a finished Subagent wakes on send, and MCP stop end
 });
 
 test("interrupting the parent's Turn leaves the child running; archiving the parent stops it and clears its queue", () => {
-  const { composition, start } = setup();
+  const { composition, start } = setup({ inMemory: true });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -82,7 +84,7 @@ test("interrupting the parent's Turn leaves the child running; archiving the par
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         yield* call(client, { send: { to: "neon", message: "Queued work" } });
         yield* dispatch(Command.cases.Interrupt.make({ sessionId: parent }));
 
@@ -124,7 +126,7 @@ const setMode = (sessionId: SessionId, permissionMode: PermissionMode) =>
   dispatch(Command.cases.SetPermissionMode.make({ sessionId, permissionMode }));
 
 test("tightening atomically caps a working Subagent and its next send runs at the lower mode", () => {
-  const { composition, start } = setup({ mode: "full-access" });
+  const { composition, start } = setup({ inMemory: true, mode: "full-access" });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -134,7 +136,7 @@ test("tightening atomically caps a working Subagent and its next send runs at th
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const running = antigravity.latest(sessionId)!;
         expect(running.options.permissionMode).toBe("full-access");
 
@@ -177,7 +179,7 @@ test("tightening atomically caps a working Subagent and its next send runs at th
         expect(
           text(yield* call(client, { send: { to: "neon", message: "Review the result" } }))
         ).toContain("Sent to neon");
-        yield* waitUntil(
+        yield* antigravity.awaitTurn(
           () => antigravity.latest(sessionId)?.turns[0]?.prompt === "Review the result"
         );
         expect(antigravity.latest(sessionId)?.options.permissionMode).toBe("supervised");
@@ -187,7 +189,7 @@ test("tightening atomically caps a working Subagent and its next send runs at th
 });
 
 test("parent and user sends refuse a dormant Subagent with a stale permission mode", () => {
-  const { composition, start } = setup();
+  const { composition, start } = setup({ inMemory: true });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -197,7 +199,7 @@ test("parent and user sends refuse a dormant Subagent with a stale permission mo
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const running = antigravity.latest(sessionId)!;
         running.emit(
           HarnessEvent.TurnEnded({
@@ -245,7 +247,7 @@ test("parent and user sends refuse a dormant Subagent with a stale permission mo
 });
 
 test("the same Cursor Harness starts in plan when supervised is unavailable", () => {
-  const { composition, start } = setup({ mode: "supervised" });
+  const { composition, start } = setup({ inMemory: true, mode: "supervised" });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -258,7 +260,7 @@ test("the same Cursor Harness starts in plan when supervised is unavailable", ()
 
         expect(result.isError).toBe(false);
         const { sessionId } = started(result.structuredContent).started[0];
-        yield* waitUntil(() => cursor.latest(sessionId)?.turns.length === 1);
+        yield* cursor.awaitTurn(() => cursor.latest(sessionId)?.turns.length === 1);
         expect(cursor.latest(sessionId)?.options.permissionMode).toBe("plan");
         expect(cursor.latest(sessionId)?.turns[0]?.prompt).toBe("Read the build");
       })
@@ -267,7 +269,7 @@ test("the same Cursor Harness starts in plan when supervised is unavailable", ()
 });
 
 test("MCP refuses a follow-up in an unsupported capped mode before recording a Turn", () => {
-  const { composition, start } = setup({ mode: "full-access" });
+  const { composition, start } = setup({ inMemory: true, mode: "full-access" });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -279,7 +281,7 @@ test("MCP refuses a follow-up in an unsupported capped mode before recording a T
         });
 
         const { name, sessionId } = started(result.structuredContent).started[0];
-        yield* waitUntil(() => cursor.latest(sessionId)?.turns.length === 1);
+        yield* cursor.awaitTurn(() => cursor.latest(sessionId)?.turns.length === 1);
         yield* setMode(parent, "supervised");
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
 
@@ -294,7 +296,9 @@ test("MCP refuses a follow-up in an unsupported capped mode before recording a T
 
         yield* setMode(sessionId, "plan");
         expect(text(yield* call(client, args))).toContain(`Sent to ${name}.`);
-        yield* waitUntil(() => cursor.latest(sessionId)?.turns[0]?.prompt === args.send.message);
+        yield* cursor.awaitTurn(
+          () => cursor.latest(sessionId)?.turns[0]?.prompt === args.send.message
+        );
         expect(cursor.latest(sessionId)?.options.permissionMode).toBe("plan");
       })
     ).pipe(Effect.provide(composition))
@@ -303,6 +307,7 @@ test("MCP refuses a follow-up in an unsupported capped mode before recording a T
 
 test("MCP suggests a supported mode up to the parent's cap without raising the Subagent", () => {
   const { composition, start } = setup({
+    inMemory: true,
     mode: "supervised",
     antigravityRefusedModes: { plan: "This Harness does not support plan" },
   });
@@ -313,7 +318,7 @@ test("MCP suggests a supported mode up to the parent's cap without raising the S
         const { client, antigravity } = yield* start;
         const result = yield* call(client, { start: [task] });
         const { name, sessionId } = started(result.structuredContent).started[0];
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         yield* setMode(parent, "plan");
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
         yield* setMode(parent, "supervised");
@@ -332,7 +337,7 @@ test("MCP suggests a supported mode up to the parent's cap without raising the S
 
         yield* setMode(sessionId, "supervised");
         expect(text(yield* call(client, args))).toContain(`Sent to ${name}.`);
-        yield* waitUntil(
+        yield* antigravity.awaitTurn(
           () => antigravity.latest(sessionId)?.turns[0]?.prompt === args.send.message
         );
       })
@@ -344,6 +349,7 @@ test("a Subagent whose Harness cannot enforce the cap stops and cannot run again
   const refusal = "This Harness does not support plan";
 
   const { composition, start } = setup({
+    inMemory: true,
     mode: "full-access",
     antigravityRefusedModes: { plan: refusal },
   });
@@ -356,7 +362,7 @@ test("a Subagent whose Harness cannot enforce the cap stops and cannot run again
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const running = antigravity.latest(sessionId)!;
 
         yield* setMode(parent, "plan");
@@ -376,7 +382,7 @@ test("a Subagent whose Harness cannot enforce the cap stops and cannot run again
 });
 
 test("an archived Subagent is capped upon unarchiving, before it can start a Turn", () => {
-  const { composition, start } = setup({ mode: "full-access" });
+  const { composition, start } = setup({ inMemory: true, mode: "full-access" });
 
   return Effect.runPromise(
     Effect.scoped(
@@ -386,7 +392,7 @@ test("an archived Subagent is capped upon unarchiving, before it can start a Tur
         const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
           .started[0];
 
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity.awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1);
         const running = antigravity.latest(sessionId)!;
         running.emit(
           HarnessEvent.TurnEnded({

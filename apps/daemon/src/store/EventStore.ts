@@ -78,6 +78,7 @@ import {
   writeEvent,
   writeProjection,
 } from "./projection.ts";
+import { DrainFixture } from "./drainFixture.ts";
 import { subagentReportReads } from "./subagentReports.ts";
 
 export { type EphemeralItem, LiveItem } from "./hub.ts";
@@ -531,6 +532,7 @@ const groupCommit = ({
     /** A drain is scheduled or running; later commits queue for it. */
     let writing = false;
     const context = yield* Effect.context<never>();
+    const drainFixture = yield* DrainFixture;
 
     const findReceipt = (batch: Batch, commandId: CommandId) =>
       Effect.suspend(() => {
@@ -818,11 +820,15 @@ const groupCommit = ({
 
     /** Writes batches until nothing is queued. */
     const drain = Effect.gen(function* () {
+      if (drainFixture?.beforeTake !== undefined) yield* drainFixture.beforeTake;
+
       while (queued.length > 0) {
         const taken = queued;
         queued = [];
         yield* writeTaken(taken);
       }
+
+      if (drainFixture?.afterEmpty !== undefined) yield* drainFixture.afterEmpty;
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {

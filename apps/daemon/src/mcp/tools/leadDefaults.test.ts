@@ -405,15 +405,20 @@ const replacedUpTo = () => {
   let record = claimed();
   const seen = record.graph.revision;
 
-  for (let n = 2; record.graph.attempts[0]!.revision < seen; n++)
-    record = claimed(record, report("polaris/A", `head-${n}`));
+  const gap = seen - record.graph.attempts[0]!.revision;
+  expect(gap).toBeGreaterThan(0);
 
-  return { record, seen, head: record.graph.attempts[0]!.claim!.head };
+  for (let n = 0; n < gap; n++) record = claimed(record, report("polaris/A", `head-${n + 2}`));
+
+  const attempt = record.graph.attempts[0]!;
+  expect(attempt.revision).toBe(seen);
+  expect(record.graph.revision).toBeGreaterThan(seen);
+
+  return { record, seen, head: attempt.claim!.head };
 };
 
 test("a default Accept is refused when its revision may predate a replacement Claim (ENG-1235)", async () => {
   const { record, seen } = replacedUpTo();
-  expect(record.graph.attempts[0]!.revision).toBe(seen);
   const { commands, sent } = graphCommands(record);
 
   const { result, text } = await call(commands, "review", {

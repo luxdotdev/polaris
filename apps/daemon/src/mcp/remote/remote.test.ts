@@ -520,6 +520,11 @@ test("the summary lists the agent's own sessions first, with the Host's harnesse
       const other = yield* call("delegate", { ...delegated, prompt: "Theirs" }, otherCaller);
       const own = yield* call("delegate", { ...delegated, prompt: "Mine" });
 
+      if (own.session === null || other.session === null)
+        throw new Error("Missing summary fixtures");
+      const ownName = own.session.name;
+      const otherName = other.session.name;
+
       const model = ports.store.model.pipe(
         Effect.map((current) => ({
           ...current,
@@ -530,7 +535,7 @@ test("the summary lists the agent's own sessions first, with the Host's harnesse
                 ...row,
                 session: Object.assign(new AgentSession(row.session), {
                   updatedAt:
-                    sessionName(row.session) === own.session?.name
+                    sessionName(row.session) === ownName
                       ? "2026-01-01T00:00:00.000Z"
                       : "2026-01-02T00:00:00.000Z",
                 }),
@@ -549,8 +554,8 @@ test("the summary lists the agent's own sessions first, with the Host's harnesse
       expect(summary.workspaces).toEqual([{ name: "Polaris" }]);
       expect(summary.harnesses).toEqual([{ kind: "codex", isDefault: true, models: ["gpt-5.5"] }]);
       expect(summary.sessions.map(({ name, yours }) => ({ name, yours }))).toEqual([
-        { name: own.session?.name, yours: true },
-        { name: other.session?.name, yours: false },
+        { name: ownName, yours: true },
+        { name: otherName, yours: false },
       ]);
     })
   );

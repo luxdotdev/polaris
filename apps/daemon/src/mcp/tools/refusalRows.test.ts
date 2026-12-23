@@ -83,7 +83,7 @@ describe("a worker can't propose paired Sweeps (ENG-1293, repro a)", () => {
     test(`a Pair whose of carries ${name} is refused when proposed, in rows of its own`, () => {
       const record = dispatched();
 
-      const findings = refusal(
+      const { events, rejection } = decideConstellation(
         record,
         C.WorkerPropose.make({
           constellationId: CID,
@@ -93,9 +93,10 @@ describe("a worker can't propose paired Sweeps (ENG-1293, repro a)", () => {
         asWorker(record)
       );
 
+      const findings = rejection?.findings ?? [];
       expect(findings.map((f) => f.code)).toEqual(["E-SWEEP-PROPOSAL"]);
       expect(authoredRows(findings)).toEqual([]);
-      expect(record.proposals.size).toBe(0);
+      expect(events).toEqual([]);
     });
 
   test("a recorded swept proposal the Lead accepts is refused in rows of its own", () => {

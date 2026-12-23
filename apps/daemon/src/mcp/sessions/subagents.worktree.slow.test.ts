@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { git, initRepo } from "../../constellation/cleanup/repo.testing.ts";
-import { tempDir, waitUntil } from "../../engine/testing.ts";
+import { tempDir } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { call, parent, setup, started, task } from "./subagents.testing.ts";
 
@@ -21,7 +21,9 @@ test("a new Subagent Worktree starts from the parent checkout's current HEAD", (
 
         const result = yield* call(client, { start: [{ ...task, worktree: true }] });
         const { sessionId } = started(result.structuredContent).started[0];
-        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* antigravity
+          .awaitTurn(() => antigravity.latest(sessionId)?.turns.length === 1)
+          .pipe(Effect.timeout("10 seconds"));
         const childCheckout = (yield* store.model).sessions.get(sessionId)!.session.cwd;
         expect(childCheckout).not.toBe(parentCheckout);
         expect(git(childCheckout, "rev-parse", "HEAD")).toBe(head);

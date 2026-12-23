@@ -22,21 +22,24 @@ const input = {
 for (const binding of bindings) {
   test(`${binding._tag} execute binds identity, waits for approval and returns the committed result`, async () => {
     let approved = false;
-    let received: unknown;
+    const attempts: Array<unknown> = [];
+    const approvals: Array<unknown> = [];
 
     const execute = toolsWithData(
       {
         execute: (value) =>
           Effect.suspend(() => {
-            received = value;
+            attempts.push(value);
 
             return approved ? Effect.succeed(result) : Effect.fail(required);
           }),
-        awaitApproval: () => {
-          approved = true;
+        awaitApproval: (id, _timeout, sessionId) =>
+          Effect.sync(() => {
+            approvals.push({ id, sessionId });
+            approved = true;
 
-          return Effect.succeed({ status: "approved" });
-        },
+            return { status: "approved" as const };
+          }),
       },
       binding
     )("execute");
@@ -44,7 +47,11 @@ for (const binding of bindings) {
     expect(execute.annotations?.readOnlyHint).toBe(false);
     expect(execute.annotations?.destructiveHint).toBe(true);
     const answer = await execute.call(input);
-    expect(received).toEqual({ ...input, sessionId: binding.sessionId });
+    expect(approvals).toEqual([{ id: required.approvalId, sessionId: binding.sessionId }]);
+    expect(attempts).toEqual([
+      { ...input, sessionId: binding.sessionId },
+      { ...input, sessionId: binding.sessionId },
+    ]);
     expect(answer.structuredContent).toEqual({ queryId: "write-query", affected: 1, elapsedMs: 2 });
     const forged = await execute.call({ ...input, sessionId: "other" });
     expect(forged.structuredContent?.code).toBe("E-INPUT");

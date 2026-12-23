@@ -9,7 +9,7 @@ import {
   TurnItem,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { finish, send } from "../../constellation/delivery/testing.ts";
 import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
 import { AT, CID, LEAD, planned } from "../../engine/constellation.testing.ts";
@@ -648,9 +648,32 @@ test("queued control admission observes preceding committed Share membership", (
         decide: () => Effect.succeed([]),
       });
 
-      const [, refused] = yield* Effect.all([membership, Effect.flip(control)], {
-        concurrency: "unbounded",
-      });
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+
+      const blocker = yield* Effect.forkChild(
+        store.commit({
+          commandId: null,
+          decide: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as([])
+            ),
+        })
+      );
+
+      const [changed, checked] = yield* Effect.gen(function* () {
+        yield* Deferred.await(entered);
+        // An immediate child enqueues synchronously and then suspends on its commit result.
+        const changed = yield* Effect.forkChild(membership, { startImmediately: true });
+        const checked = yield* Effect.forkChild(Effect.flip(control), { startImmediately: true });
+
+        return [changed, checked] as const;
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+
+      yield* Fiber.join(blocker);
+      yield* Fiber.join(changed);
+      const refused = yield* Fiber.join(checked);
 
       expect(refused).toMatchObject({ id: NEIGHBOUR });
       expect(yield* store.hasCommandReceipt(commandId)).toBe(false);

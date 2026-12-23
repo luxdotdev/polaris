@@ -279,13 +279,20 @@ for (const operation of ["query", "execute"] as const)
         return approvalId === required.approvalId ? Effect.succeed(result) : Effect.fail(required);
       });
 
+    const budgets: Array<number> = [];
+
     const data = {
       sources: () => Effect.succeed({ checkout: "/tmp", sources: [] }),
       credentials: () => Effect.succeed([]),
       describe: () => Effect.fail(required),
       query: () => run(),
       execute: () => Effect.fail(required),
-      awaitApproval: () => Effect.succeed({ status: "approved" as const }),
+      awaitApproval: (_id: RequestId, timeoutMs: number) =>
+        Effect.sync(() => {
+          budgets.push(timeoutMs);
+
+          return { status: "approved" as const };
+        }),
     };
 
     const call = withDataApproval(
@@ -300,6 +307,11 @@ for (const operation of ["query", "execute"] as const)
 
     await Effect.runPromise(
       Effect.gen(function* () {
+        const immediate = yield* call;
+        expect(immediate.structuredContent).toEqual({ queryId: result.queryId });
+        expect(attempts).toEqual([undefined, required.approvalId]);
+        attempts.length = 0;
+
         yield* TestClock.setTime(25_000);
         const onTime = yield* call;
         expect(onTime.structuredContent).toEqual({ queryId: result.queryId });
@@ -311,6 +323,7 @@ for (const operation of ["query", "execute"] as const)
         expect(late.structuredContent).toEqual({ approved: true });
         expect(late.content[0]!.text).toContain(`call ${operation} again`);
         expect(attempts).toEqual([undefined, required.approvalId, undefined]);
+        expect(budgets).toEqual([55_000, 30_000, 29_999]);
       }).pipe(Effect.provide(TestClock.layer()))
     );
   });

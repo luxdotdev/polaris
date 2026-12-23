@@ -57,9 +57,9 @@ interface Recent {
 }
 
 /** One per tool catalog owner (a Daemon's commands); holds recent implicit ids. */
-export const idempotency = (now: () => number = Date.now) => {
+export const idempotency = (now: () => number = Date.now, onJoin?: () => void) => {
   const recent = new Map<string, Recent>();
-  const outcomes = callOutcomes(now, RETRY_WINDOW_MS, KEPT);
+  const outcomes = callOutcomes(now, RETRY_WINDOW_MS, KEPT, onJoin);
 
   const prune = (at: number) => {
     for (const [key, entry] of recent)

@@ -17,6 +17,7 @@ import { FX } from "../../harness/acp/harnesses.ts";
 import { fxProviderFailure, retryClock } from "../../harness/acp/testing/fxFailure.ts";
 import { fakeBinary } from "../../harness/acp/testing/harness.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { McpBinding } from "../binding.ts";
 import { mcpHttp } from "../http.ts";
 import { McpTokens } from "../tokens.ts";
@@ -116,11 +117,16 @@ test("the Constellation status Attempt line counts a committed fake-ACP retry", 
             yield* signal(WORKER, { type: "turn.send", turn });
             yield* engine.runCommittedTurn(turn, turn.prompt);
 
+            const committed = (state: ReadModel) =>
+              state.sessions.get(WORKER)?.turns.find(({ id }) => id === turn.id);
+
             const model = yield* waitFor(
-              (state) => state.sessions.get(WORKER)?.turns.at(-1)?.endedAt != null
+              (state) => committed(state)?.endedAt != null,
+              15_000,
+              `fake ACP Turn ${turn.id} to end in ${WORKER}`
             );
 
-            expect(model.sessions.get(WORKER)?.turns.at(-1)?.status).toBe("completed");
+            expect(committed(model)?.status).toBe("completed");
 
             const { origin } = yield* mcpHttp(yield* Constellations);
 
@@ -139,4 +145,4 @@ test("the Constellation status Attempt line counts a committed fake-ACP retry", 
   } finally {
     fake.remove();
   }
-});
+}, 30_000);

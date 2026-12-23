@@ -55,7 +55,8 @@ interface Ports {
 const localMemory = new WeakMap<ConstellationCommands, Ports>();
 
 export const attachMemoryFromContext = Effect.fnUntraced(function* (
-  commands: ConstellationCommands
+  commands: ConstellationCommands,
+  onRetryJoin?: () => void
 ) {
   localMemory.delete(commands);
   const store = yield* Effect.serviceOption(SharedMemory);
@@ -75,7 +76,7 @@ export const attachMemoryFromContext = Effect.fnUntraced(function* (
       model: events.value.model,
       eligibility: eligibility.value,
       ask: engine.value.askUser,
-      ids: idempotency(),
+      ids: idempotency(undefined, onRetryJoin),
     });
 });
 

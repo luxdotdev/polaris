@@ -204,20 +204,36 @@ test("a rejected call is forgotten, so trying again acts", async () => {
     revision: 1,
   });
 
-  const tools = constellationTools(workerBinding, {
+  const commands: typeof fake.commands = {
     ...fake.commands,
     command: (binding, id, command) => {
       ids.push(id);
 
       return reject ? Effect.fail(busy) : fake.commands.command(binding, id, command);
     },
-  });
+  };
 
-  expect((await call(tools, "progress", { note: "n" })).isError).toBe(true);
+  // The catalog captures Date.now at construction; no override is installed while calls run.
+  const descriptor = Object.getOwnPropertyDescriptor(Date, "now")!;
+
+  const tools = (() => {
+    Object.defineProperty(Date, "now", { ...descriptor, value: () => 0 });
+
+    try {
+      return constellationTools(workerBinding, commands);
+    } finally {
+      Object.defineProperty(Date, "now", descriptor);
+    }
+  })();
+
+  const refused = await call(tools, "progress", { note: "n" });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0]?.text).toContain("E-BUSY");
   reject = false;
-  await call(tools, "progress", { note: "n" });
-  await call(tools, "progress", { note: "n" });
+  expect((await call(tools, "progress", { note: "n" })).isError).not.toBe(true);
+  expect((await call(tools, "progress", { note: "n" })).isError).not.toBe(true);
 
+  expect(ids).toHaveLength(3);
   expect(ids[1]).not.toBe(ids[0]);
   expect(ids[2]).toBe(ids[1]);
 });
