@@ -11,12 +11,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { LocalLeaseRefused, takeWindowsLock, type WindowsLocks } from "./leases.ts";
 
 const cli = join(import.meta.dir, "leases.ts");
 
 const windows = process.platform === "win32";
 
-/** The local lease is a flock on macOS and Linux; Windows refuses it. */
+/** For what only a flock or a POSIX shell can show; the rest runs on Windows too. */
 const posix = test.skipIf(windows);
 
 const dirs: string[] = [];
@@ -38,13 +40,13 @@ afterEach(() => {
 });
 
 /** Outside Polaris: no Host socket, and the lock in a fresh temp dir. */
-const local = () => {
+const local = (socket?: string) => {
   const dir = mkdtempSync(join(tmpdir(), "lease-"));
   dirs.push(dir);
 
   const env = {
     ...process.env,
-    POLARIS_HOST_SOCKET: undefined,
+    POLARIS_HOST_SOCKET: socket,
     POLARIS_LEASE_HELD: undefined,
     POLARIS_LEASE_LOCK_DIR: dir,
   };
@@ -84,7 +86,7 @@ const local = () => {
     return pid;
   };
 
-  return { dir, run, holding, commandPid };
+  return { dir, env, run, holding, commandPid };
 };
 
 /** Returns as soon as `predicate` holds; 10 s is only a hang guard. */
@@ -100,10 +102,14 @@ const saysWaiting = async (child: Bun.Subprocess<"ignore", "ignore", "pipe">) =>
   expect(said).toContain("waiting on");
 };
 
-posix("the command's exit code comes back and the next run gets the lock", async () => {
+test("the command's exit code comes back and the next run gets the lock", async () => {
   const { run } = local();
-  expect(await run("heavy", "--", "sh", "-c", "exit 7").exited).toBe(7);
-  expect(await run("heavy", "--", "true").exited).toBe(0);
+
+  const exits = (code: number) =>
+    run("heavy", "--", process.execPath, "-e", `process.exit(${code})`).exited;
+
+  expect(await exits(7)).toBe(7);
+  expect(await exits(0)).toBe(0);
 });
 
 posix("a killed wrapper's command keeps the lock until it exits", async () => {
@@ -169,18 +175,131 @@ posix.each([
   expect(readFileSync(join(dir, "victim"), "utf8")).toBe("keep");
 });
 
-test.if(windows)("Windows refuses the local lease and says what to do instead", async () => {
-  const { dir, run } = local();
+const HOLD = `const fs = require("node:fs"), at = process.argv[1];
+fs.writeFileSync(at + ".pid.tmp", String(process.pid));
+fs.renameSync(at + ".pid.tmp", at + ".pid");
+while (!fs.existsSync(at + ".stop")) await Bun.sleep(20);`;
 
-  const child = run(
-    "heavy",
-    "--",
-    process.execPath,
-    "-e",
-    `require("node:fs").writeFileSync(${JSON.stringify(join(dir, "ran"))}, "")`
+/** Exits 9 when the process with the given pid still runs. */
+const AFTER = `let alive = true;
+try { process.kill(Number(process.argv[1]), 0); } catch { alive = false; }
+process.exit(alive ? 9 : 0);`;
+
+// On Windows a run with the Host socket takes the same lock as one without (ENG-1325, ENG-1743).
+test.each(windows ? [undefined, "\\\\.\\pipe\\polaris-lease-test"] : [undefined])(
+  "after a wrapper is killed, no run starts while its command lives, and the next one then does (Host socket: %p)",
+  async (socket) => {
+    const { dir, run, commandPid } = local();
+    const holder = run("heavy", "--", process.execPath, "-e", HOLD, join(dir, "first"));
+    const pid = await commandPid("first");
+    const { env } = local(socket);
+
+    const contend = () => {
+      const child = Bun.spawn(
+        [process.execPath, cli, "heavy", "--", process.execPath, "-e", AFTER, String(pid)],
+        { env: { ...env, POLARIS_LEASE_LOCK_DIR: dir }, stdout: "ignore", stderr: "pipe" }
+      );
+
+      children.push(child);
+
+      return child;
+    };
+
+    const early = contend();
+    await saysWaiting(early);
+    holder.kill("SIGKILL");
+    await holder.exited;
+
+    // Asks only after the wrapper's exit; it waits, or runs because Windows ended the command too.
+    const late = contend();
+    await late.stderr.getReader().read();
+
+    writeFileSync(join(dir, "first.stop"), "");
+    expect(await Promise.all([early.exited, late.exited])).toEqual([0, 0]);
+  },
+  30_000
+);
+
+/** Windows with the lock file open elsewhere for the first `busy` tries, or refusing with `error`. */
+const fakeWindows = (busy: number, error = 32) => {
+  const open = new Set<bigint>();
+  let tries = 0;
+
+  const locks: WindowsLocks = {
+    openAlone: () => {
+      if (tries++ < busy) return { refused: error };
+      open.add(7n);
+
+      return { handle: 7n };
+    },
+    close: (handle) => {
+      if (!open.delete(handle)) throw new Error("closed a handle that isn't open");
+    },
+  };
+
+  return { locks, open };
+};
+
+test("the Windows lock waits out a sharing violation, and releasing it twice closes it once", async () => {
+  const { locks, open } = fakeWindows(2);
+  const lock = await takeWindowsLock("heavy.lock", locks);
+  expect([...open]).toEqual([7n]);
+  lock.release();
+  lock.release();
+  expect(open.size).toBe(0);
+});
+
+test("the Windows lock refuses any other error instead of waiting forever", async () => {
+  const failure = await takeWindowsLock("heavy.lock", fakeWindows(1, 5).locks).then(
+    () => null,
+    (error: Error) => error
   );
 
-  expect(await child.exited).toBe(1);
-  expect(await new Response(child.stderr).text()).toContain("Windows has no local lease yet");
-  expect(existsSync(join(dir, "ran"))).toBe(false);
+  expect(failure).toBeInstanceOf(LocalLeaseRefused);
+  expect(failure?.message).toContain("Win32 error 5");
+});
+
+const smoke = join(import.meta.dir, "../apps/desktop/scripts/smoke.ts");
+
+// Playwright's Electron launcher doesn't connect under Bun, so the smokes run under Node (ENG-1554).
+posix("the Desktop smoke loads under Node and waits for its lease", async () => {
+  const { dir, env, run } = local();
+
+  const holder = run(
+    "smoke",
+    "--",
+    "sh",
+    "-c",
+    `touch "${dir}/held"; while [ ! -f "${dir}/stop" ]; do sleep 0.02; done`
+  );
+
+  await until(() => existsSync(join(dir, "held")), "the holder to take the smoke lease");
+  const waiter = Bun.spawn(["node", smoke], { env, stdout: "ignore", stderr: "pipe" });
+  children.push(waiter);
+  await saysWaiting(waiter);
+
+  // Stopped while it waits: the smoke itself must never start here.
+  waiter.kill("SIGTERM");
+  expect(await waiter.exited).toBe(143);
+  writeFileSync(join(dir, "stop"), "");
+  expect(await holder.exited).toBe(0);
+});
+
+test("a script under Node runs once, holding its lease, and its exit code comes back", async () => {
+  const { dir, env } = local();
+  const script = join(dir, "script.ts");
+  writeFileSync(
+    script,
+    `import { appendFileSync } from "node:fs";
+import { takeScriptLease } from ${JSON.stringify(pathToFileURL(cli).href)};
+await takeScriptLease("bench");
+appendFileSync(${JSON.stringify(join(dir, "ran"))}, [process.env.POLARIS_LEASE_HELD, process.versions.bun, process.argv[2]].join() + ";");
+process.exit(5);
+`
+  );
+
+  const child = Bun.spawn(["node", script, "arg"], { env, stdout: "ignore", stderr: "ignore" });
+  children.push(child);
+  expect(await child.exited).toBe(5);
+  expect(readFileSync(join(dir, "ran"), "utf8")).toBe("bench,,arg;");
 });
