@@ -12,7 +12,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
-import { type HomeHost, type SessionRow, unreachableOf } from "../../home/model/home.ts";
+import {
+  type HomeHost,
+  missingWorkspaces,
+  type SessionRow,
+  unreachableOf,
+} from "../../home/model/home.ts";
 import { UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
 import { Horizon } from "../../horizon/index.tsx";
 import { useTabFoot } from "../../horizon/tab.tsx";
@@ -142,6 +147,8 @@ export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
     [ready.rows]
   );
 
+  const missing = useMemo(() => missingWorkspaces(hosts), [hosts]);
+
   const shown = workspace !== null && workspaces.includes(workspace) ? workspace : null;
 
   const queue = useMemo(
@@ -173,6 +180,7 @@ export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
       queue={empty === null ? queue : null}
       hostCount={hosts.length}
       workspaces={workspaces}
+      missing={missing}
       selected={shown}
       onSelect={setWorkspace}
       onHosts={onHosts}

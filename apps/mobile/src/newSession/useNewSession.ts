@@ -114,7 +114,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const attachments = useAttachments(stageTarget);
   const voice = useVoiceInput({ connection, text: draft.text, onText: draft.setText });
   const view = startViewOf({ ...check, busy });
-  const why = sendBlocker(host, draft.text, choice, attachments.staging, view);
+  const why = sendBlocker(host, workspace, draft.text, choice, attachments.staging, view);
   const gitRepo = workspace?.isGitRepo ?? false;
 
   const send = async () => {
@@ -176,7 +176,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     attachments,
     voice,
     why,
-    blocker: busy ? null : blockerOf({ host, choice, why }),
+    blocker: busy ? null : blockerOf({ host, workspace, choice, why }),
     busy,
     error,
     send,

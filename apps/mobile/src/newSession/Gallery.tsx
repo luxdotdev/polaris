@@ -52,7 +52,7 @@ const STATE = __DEV__ ? launchArgument("polarisDevNewSession", Schema.is(Gallery
 
 export const newSessionGalleryOn = (): boolean => STATE !== null;
 
-const workspace = (id: string, path: string, isGitRepo = true) =>
+const workspace = (id: string, path: string, isGitRepo = true, missing = false) =>
   Workspace.make({
     id: WorkspaceId.make(id),
     path,
@@ -60,6 +60,7 @@ const workspace = (id: string, path: string, isGitRepo = true) =>
     isGitRepo,
     worktreeRoot: `${path}.worktrees`,
     hidden: false,
+    missing,
     registeredAt: Timestamp.make("2026-10-01T00:00:00Z"),
   });
 
@@ -127,7 +128,9 @@ const WORST: ReadonlyArray<SheetHost> = [
       ...Array.from({ length: 14 }, (_, i) =>
         workspace(
           `ws-${i}`,
-          `/Users/aleksandra.wisniewska-kowalczyk/code/service-${i}-${"x".repeat(i)}`
+          `/Users/aleksandra.wisniewska-kowalczyk/code/service-${i}-${"x".repeat(i)}`,
+          true,
+          i === 0
         )
       ),
     ],

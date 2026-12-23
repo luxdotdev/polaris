@@ -125,6 +125,22 @@ describe("workspaces", () => {
     expect(home.sections.working).toEqual([]);
   });
 
+  test("a chip says its folder is missing only when no Host can find it", () => {
+    const home = buildHome(
+      [
+        host("studio", [
+          snapshot({ workspaces: [workspace("w1", "gone", true), workspace("w2", "moved", true)] }),
+        ]),
+        host("rpi", [
+          snapshot({ workspaces: [workspace("w3", "moved"), workspace("w4", "here")] }),
+        ]),
+      ],
+      null
+    );
+
+    expect(home.chips.filter((chip) => chip.missing).map((chip) => chip.label)).toEqual(["gone"]);
+  });
+
   test("chips list every workspace once across Hosts, most recently active first", () => {
     const names = Array.from({ length: 12 }, (_, n) => `ws-${String(n).padStart(2, "0")}`);
 

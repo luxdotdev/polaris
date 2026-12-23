@@ -64,7 +64,7 @@ const LONG_ERROR =
 
 const studioWorkspaces = [
   workspace("w1", "polaris"),
-  workspace("w2", "northwind-industries-customer-portal-monorepo"),
+  workspace("w2", "northwind-industries-customer-portal-monorepo", true),
   workspace("w3", "a"),
   workspace("w4", "设计系统组件库"),
   workspace("w5", "مشروع-الواجهة"),

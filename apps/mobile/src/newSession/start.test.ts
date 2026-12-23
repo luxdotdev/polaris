@@ -40,15 +40,22 @@ const loaded = (options: ReadonlyArray<HarnessOption>): HarnessLoad => ({
   notReady: [signIn],
 });
 
-const blocker = (on: SheetHost, load: HarnessLoad, harness: string | null, staging = false) => {
+const blocker = (
+  on: SheetHost,
+  load: HarnessLoad,
+  harness: string | null,
+  staging = false,
+  workspace: { readonly missing: boolean } | null = null
+) => {
   const choice = { load, harness, awaitingModel: false };
 
   const view = startViewOf({ host: on, load, loadedFor: on.hostId, harness, busy: false });
 
   return blockerOf({
     host: on,
+    workspace,
     choice,
-    why: sendBlocker(on, "Fix the relay", choice, staging, view),
+    why: sendBlocker(on, workspace, "Fix the relay", choice, staging, view),
   });
 };
 
@@ -76,6 +83,19 @@ describe("a blocked Send says why beside the composer", () => {
     expect(blocker(host(state), ready, "claude")).toEqual({ kind: "host", line });
   });
 
+  test("nothing starts in a workspace whose folder is gone, unless its Host is away too", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+    const gone = { missing: true };
+
+    expect([
+      blocker(host(), ready, "claude", false, gone),
+      blocker(host("offline"), ready, "claude", false, gone),
+    ]).toEqual([
+      { kind: "workspace", line: "Folder not found · background work paused" },
+      { kind: "host", line: "mac-studio is offline" },
+    ]);
+  });
+
   test("every other reason Send is off is shown as a line; a failed check offers Check again", () => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
 
@@ -96,9 +116,9 @@ describe("a blocked Send says why beside the composer", () => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
     const choice = { load: ready, harness: "claude", awaitingModel: false };
     const view = startViewOf({ host: host(), ...choice, loadedFor: host().hostId, busy: false });
-    const why = sendBlocker(host(), "  ", choice, false, view);
+    const why = sendBlocker(host(), null, "  ", choice, false, view);
 
     expect(why).toBe("");
-    expect(blockerOf({ host: host(), choice, why })).toBeNull();
+    expect(blockerOf({ host: host(), workspace: null, choice, why })).toBeNull();
   });
 });

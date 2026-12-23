@@ -25,7 +25,7 @@ export const NOW = Date.parse(AT);
 
 export const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-export const workspace = (id: string, name = id) =>
+export const workspace = (id: string, name = id, missing = false) =>
   new Workspace({
     id: WorkspaceId.make(id),
     path: `/code/${name}`,
@@ -33,6 +33,7 @@ export const workspace = (id: string, name = id) =>
     isGitRepo: true,
     worktreeRoot: `/code/${name}.worktrees`,
     hidden: false,
+    missing,
     registeredAt: AT,
   });
 
