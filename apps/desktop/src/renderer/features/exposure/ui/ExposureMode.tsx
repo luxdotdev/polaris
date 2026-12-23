@@ -7,7 +7,7 @@ import { type ExposureService, type Vulnerability } from "@polaris/protocol";
 import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import { type AwayState, ResourceView } from "@polaris/view-state";
 import { Option } from "effect";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useState } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
 import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
@@ -131,9 +131,12 @@ const useActions = (at: ExposureAt) => {
   };
 };
 
-/** ⌘↵ probes the open Service, as its primary says. */
+/**
+ * ⌘↵ probes the open Service, as its primary says. A layout effect, so the key listens as soon as
+ * the primary shows enabled: a passive one runs later, and a press in between was lost.
+ */
 const useProbeKey = (run: (() => void) | null) => {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (run === null) return undefined;
 
     const onKey = (e: KeyboardEvent) => {
