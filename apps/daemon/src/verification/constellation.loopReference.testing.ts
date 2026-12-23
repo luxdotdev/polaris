@@ -2,9 +2,9 @@
  * The Loop half of the independent reference fold (ADR 0122). It keeps a Round counter per
  * Loop and throws when the log does something a Loop may not, without the decider's helpers.
  */
-import { type ConstellationEvent, LoopReading } from "@polaris/protocol";
+import { type ConstellationEvent, ExitCondition, LoopReading } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
-import type { Reference, RefLoop } from "./constellation.reference.testing.ts";
+import type { RefBar, Reference, RefLoop } from "./constellation.reference.testing.ts";
 
 type LoopEvent = Extract<ConstellationEvent, { _tag: `Loop${string}` }>;
 
@@ -77,13 +77,17 @@ export const syncReferenceLoops = (ref: Reference) => {
       ref.loops.set(task.id, {
         taskId: task.id,
         cap: task.cap,
+        bar: task.bar,
         round: 1,
         status: "running",
         verdicts: new Map(),
         runs: new Map(),
         handedUp: false,
       });
-    else old.cap = task.cap;
+    else {
+      old.cap = task.cap;
+      old.bar = task.bar;
+    }
   }
 };
 
@@ -214,6 +218,33 @@ const capRaised = (
   if (loop.status === "running") loop.handedUp = false;
 };
 
+const WORST_FIRST = ["critical", "high", "medium", "low"] as const;
+
+/** Stricter: counts at least the Severities it did, allows no more, and is not the same bar. */
+export const referenceTighter = (now: RefBar | null, next: RefBar) => {
+  if (now === null) return false;
+  const [from, to] = [now, next].map((bar) => WORST_FIRST.indexOf(bar.severity));
+
+  return to! >= from! && next.atMost <= now.atMost && JSON.stringify(now) !== JSON.stringify(next);
+};
+
+const tightened = (
+  ref: Reference,
+  loop: RefLoop,
+  e: Extract<LoopEvent, { _tag: "LoopTightened" }>
+) => {
+  if (!ExitCondition.guards.Count(e.until)) return fail("a Loop was tightened to no count");
+  const bar = { severity: e.until.of.severity, atMost: e.until.atMost };
+
+  if (loop.status === "exited" || loop.status === "ended") fail("a closed Loop was tightened");
+
+  if (!referenceTighter(loop.bar, bar)) fail("a Loop's exit condition was loosened");
+  loop.bar = bar;
+  const task = ref.tasks.get(e.taskId);
+
+  if (task !== undefined) task.bar = bar;
+};
+
 const exited = (loop: RefLoop, e: Extract<LoopEvent, { _tag: "LoopExited" }>) => {
   if (loop.status !== "running" || loop.verdicts.get(e.round) !== "met")
     fail("a Loop exited without a met check");
@@ -256,6 +287,7 @@ export const foldReferenceLoop = (ref: Reference, e: LoopEvent) => {
       LoopExited: (event) => exited(loop, event),
       LoopStopped: (event) => stopped(loop, event),
       LoopCapRaised: (event) => capRaised(ref, loop, event),
+      LoopTightened: (event) => tightened(ref, loop, event),
       LoopRecheckRequested: (event) => rechecked(loop, event),
       LoopEnded: () => ended(loop),
       LoopHandedUp: () => handedUp(loop),

@@ -6,7 +6,11 @@ import type { Turn } from "../../../protocol/src/domain.ts";
 import type { DomainEvent } from "../../../protocol/src/events.ts";
 import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
-import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
+import {
+  type ExitCondition,
+  LEAD_QUESTION_ATTEMPT_ID,
+} from "../../../protocol/src/constellation/domain.ts";
+import { SEVERITY_RANK } from "../../../protocol/src/review.ts";
 import {
   isLeadKickoffAction,
   isWatchNews,
@@ -426,10 +430,7 @@ const taskDeclaration = (
 
 interface LoopTask {
   readonly id: string;
-  readonly loop?:
-    | { readonly cap: number; readonly until: { readonly _tag: string } }
-    | null
-    | undefined;
+  readonly loop?: { readonly cap: number; readonly until: ExitCondition } | null | undefined;
   readonly round?: number | null | undefined;
 }
 
@@ -440,6 +441,12 @@ const basisOf = (
 ) =>
   `basis: Set(${basis.attempts.map((id) => g.attemptId(id)).join(", ")}), tip: ${basis.head === null ? -1 : g.heads.id(basis.head)}`;
 
+/** A count condition as the spec's `Bar`; the other kinds have none, so theirs is never read. */
+const barOf = (until: ExitCondition) =>
+  Predicate.isTagged(until, "Count")
+    ? `{ severity: ${SEVERITY_RANK[until.of.severity]}, atMost: ${until.atMost} }`
+    : "{ severity: 0, atMost: 0 }";
+
 /** The spec's `LoopDeclared` or `LoopDropped` when a Task's Loop changed, else nothing. */
 const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
   const id = g.tasks.id(task.id);
@@ -447,13 +454,14 @@ const loopDeclaration = (g: ReplayGroup, task: LoopTask): Array<string> => {
   if (task.loop == null) return g.loops.delete(task.id) ? [`LoopDropped(${id})`] : [];
   const auto = Predicate.isTagged(task.loop.until, "Checks");
   const command = Predicate.isTagged(task.loop.until, "Command");
-  const declared = `${task.loop.cap}:${auto}:${command}`;
+  const bar = barOf(task.loop.until);
+  const declared = `${task.loop.cap}|${auto}:${command}|${bar}`;
 
   if (g.loops.get(task.id) === declared) return [];
   g.loops.set(task.id, declared);
 
   return [
-    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command} })`,
+    `LoopDeclared({ task: ${id}, cap: ${task.loop.cap}, auto: ${auto}, command: ${command}, bar: ${bar} })`,
   ];
 };
 
@@ -792,10 +800,19 @@ export const mapGraphEvent = (
         ),
       LoopCapRaised: ({ taskId, cap }) => {
         // The fold rewrites the Task's cap, so a later edit carries it: it is not a new declaration.
-        const [, ...kind] = (g.loops.get(taskId) ?? "").split(":");
-        g.loops.set(taskId, [cap, ...kind].join(":"));
+        const [, ...kept] = (g.loops.get(taskId) ?? "").split("|");
+        g.loops.set(taskId, [cap, ...kept].join("|"));
 
         return record(`LoopCapRaised({ task: ${g.tasks.id(taskId)}, cap: ${cap} })`);
+      },
+      LoopTightened: (e) => {
+        const [cap, kind] = (g.loops.get(e.taskId) ?? "").split("|");
+        const bar = barOf(e.until);
+        g.loops.set(e.taskId, [cap, kind, bar].join("|"));
+
+        return record(
+          `LoopTightened({ task: ${g.tasks.id(e.taskId)}, round: ${e.round}, bar: ${bar} })`
+        );
       },
       LoopRecheckRequested: (e) => record(`LoopRecheckRequested(${loopOf(g, e)})`),
       LoopEnded: (e) => record(`LoopEnded(${loopOf(g, e)})`),

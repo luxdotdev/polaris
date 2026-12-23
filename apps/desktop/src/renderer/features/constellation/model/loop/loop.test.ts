@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   Attempt,
   type AttemptState,
+  CountSource,
   DomainEvent,
   ExitCondition,
   Loop,
@@ -189,6 +190,21 @@ describe("the Loop fold", () => {
     const raised = fold(capped, [E.LoopCapRaised.make({ ...base(capped, 5), cap: 6, by: "user" })]);
 
     expect(raised.constellation.loops?.[0]).toMatchObject({ status: "capped", cap: 6, round: 5 });
+  });
+
+  test("a tightened count is the Loop's and its Task's condition; the cap and status stay", () => {
+    const capped = loopCappedRecord();
+
+    const until = ExitCondition.cases.Count.make({
+      of: CountSource.cases.OpenVulnerabilities.make({ severity: "medium" }),
+      atMost: 0,
+    });
+
+    const cap = capped.constellation.loops?.[0]?.cap ?? 0;
+    const next = fold(capped, [E.LoopTightened.make({ ...base(capped, 5), until, by: "lead" })]);
+
+    expect(next.constellation.loops?.[0]).toMatchObject({ status: "capped", cap, until });
+    expect(next.constellation.tasks.find((t) => t.id === "L1")?.loop).toEqual({ until, cap });
   });
 
   test("a plan that declares a Loop opens its Round 1", () => {

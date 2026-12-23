@@ -12,10 +12,12 @@ import {
   writePrivateFile,
 } from "../platform/windowsNative.ts";
 import { SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
-import { Duration, Effect, Exit, Redacted, Schema, Semaphore } from "effect";
+import { Duration, Effect, Exit, Option, Redacted, Schema, Semaphore } from "effect";
+import { rewriteCallOutput } from "../cli/mcpGateway/callFrames.ts";
 import {
   type Json,
   REDACTED,
+  redactDeep,
   redactValid,
   type StreamRedactor,
   streamRedactor,
@@ -57,6 +59,33 @@ const decodeItem = Schema.decodeUnknownSync(TurnItem);
 
 const decodesAsItem = (candidate: Json) =>
   Exit.isSuccess(Schema.decodeUnknownExit(TurnItem)(candidate));
+
+const decodeCalls = Schema.decodeUnknownOption(
+  Schema.Struct({ calls: Schema.NonEmptyArray(Schema.Struct({ tool: Schema.String })) })
+);
+
+const decodeJson = Schema.decodeUnknownOption(Schema.Json);
+
+const same = (a: Json, b: Json) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * `redacted`, with a gateway `call` result's frames kept readable: each text block of `item`
+ * redacted on its own and the lengths rewritten. Kept only if `text` finds nothing more in it.
+ */
+const reframed = (item: TurnItem, redacted: TurnItem, text: (s: string) => string) => {
+  if (!TurnItem.guards.ToolCall(item) || !TurnItem.guards.ToolCall(redacted)) return redacted;
+
+  const calls = decodeCalls(item.input);
+  const output = decodeJson(item.output);
+
+  if (Option.isNone(calls) || Option.isNone(output)) return redacted;
+  const tools = calls.value.calls.map(({ tool }) => tool);
+  const framed = rewriteCallOutput(tools, output.value, text);
+
+  return framed === null || !same(redactDeep(framed, text), framed)
+    ? redacted
+    : TurnItem.cases.ToolCall.make({ ...redacted, output: framed });
+};
 
 const failed = (message: string) => (cause: unknown) =>
   new SessionSecretError({
@@ -282,7 +311,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       const plain = JSON.parse(JSON.stringify(item)) as Json;
       const redacted = redactValid(plain, text, decodesAsItem);
 
-      return JSON.stringify(redacted) === JSON.stringify(plain) ? item : decodeItem(redacted);
+      return same(redacted, plain) ? item : reframed(item, decodeItem(redacted), text);
     },
     redactText: (text) => redaction()?.text(text) ?? text,
     deltas: streamRedactor(redaction),

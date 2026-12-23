@@ -56,6 +56,15 @@ const was = (previous: LoopReading | null | undefined) => {
   return before === null ? "" : ` · was ${before}`;
 };
 
+/** Counts taken at different Severities (a tightened Loop) are not set against each other. */
+const sameBar = (
+  breakdown: Extract<LoopReading, { _tag: "Count" }>["breakdown"],
+  previous: LoopReading | null | undefined
+) =>
+  previous == null ||
+  !LoopReading.guards.Count(previous) ||
+  previous.breakdown.length === breakdown.length;
+
 /** What the condition last read, with the Round before it: "12 errors · was 31". */
 export const readingText = (reading: LoopReading, previous?: LoopReading | null) =>
   LoopReading.match(reading, {
@@ -69,7 +78,7 @@ export const readingText = (reading: LoopReading, previous?: LoopReading | null)
         return `not counted: ${summary == null ? "no reading" : frameInline(summary)}`;
       const parts = breakdown.filter((b) => b.count > 0).map((b) => `${b.count} ${b.severity}`);
 
-      return `${count} open${parts.length === 0 ? "" : ` (${parts.join(", ")})`}${was(previous)}`;
+      return `${count} open${parts.length === 0 ? "" : ` (${parts.join(", ")})`}${sameBar(breakdown, previous) ? was(previous) : ""}`;
     },
     Checks: ({ checks, failed }) => {
       if (checks === 0) return "no checks reported";
@@ -360,6 +369,8 @@ export const loopEventLine = (e: LoopEvent, loop?: Loop): string =>
       LoopStopped: (x) =>
         `${x.taskId}: stopped after round ${x.round} (${x.cause === "cap" ? "cap reached" : "check did not run"}).`,
       LoopCapRaised: (x) => `${x.taskId}: cap raised to ${x.cap} by ${who(x)}.`,
+      LoopTightened: (x) =>
+        `${x.taskId}: exit condition tightened by ${who(x)} in round ${x.round}: ${conditionText(x.until)}.`,
       LoopRecheckRequested: (x) => `${x.taskId}: recheck of round ${x.round} asked by ${who(x)}.`,
       LoopEnded: (x) => `${x.taskId}: ended by ${who(x)} in round ${x.round}.`,
       LoopHandedUp: (x) => `${x.taskId}: handed up to the user.`,

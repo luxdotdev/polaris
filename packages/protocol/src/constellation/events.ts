@@ -38,6 +38,7 @@ import {
   Task,
   TaskDefinition,
   TaskId,
+  ExitCondition,
 } from "./domain.ts";
 import { InspectionRoute, InspectionVerdict, LogbookNoteAuthor } from "./logbook.ts";
 
@@ -372,6 +373,11 @@ export const constellationEventFields = {
    */
   LoopStopped: { ...loop, cause: LoopStop },
   LoopCapRaised: { ...graph, taskId: TaskId, cap: RoundNumber, at: Timestamp, ...loopActor },
+  /**
+   * The Loop's count condition became the stricter `until` during `round` (ENG-1255): every later
+   * check reads it, and a reading taken before stands.
+   */
+  LoopTightened: { ...loop, until: ExitCondition, ...loopActor },
   /** A Loop stopped on its check runs again: the Daemon checks `round` once more. */
   LoopRecheckRequested: { ...loop, ...loopActor },
   /** Ended early: no new Round starts, and running Attempts finish. */

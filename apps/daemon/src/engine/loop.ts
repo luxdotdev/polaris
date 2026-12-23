@@ -20,6 +20,8 @@ export const loopMachine = createMachine({
       /** The Daemon could not run the check. */
       Uncheck: none,
       RaiseCap: none,
+      /** The exit condition became stricter; the status stays. */
+      Tighten: none,
       Recheck: none,
       End: none,
       HandUp: none,
@@ -34,12 +36,14 @@ export const loopMachine = createMachine({
         Cap: () => ({ target: "capped" }),
         Uncheck: () => ({ target: "unchecked" }),
         RaiseCap: () => ({}),
+        Tighten: () => ({}),
         End: () => ({ target: "ended" }),
       },
     },
     capped: {
       on: {
         RaiseCap: () => ({ target: "running" }),
+        Tighten: () => ({}),
         End: () => ({ target: "ended" }),
         HandUp: () => ({}),
       },
@@ -48,6 +52,7 @@ export const loopMachine = createMachine({
       on: {
         Recheck: () => ({ target: "running" }),
         RaiseCap: () => ({}),
+        Tighten: () => ({}),
         End: () => ({ target: "ended" }),
         HandUp: () => ({}),
       },

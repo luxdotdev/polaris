@@ -392,7 +392,7 @@ export const leadTools = (
   ),
   define(
     "loop",
-    "Act on a Loop by its Task id: { _tag: End, reason? } stops it starting rounds, { _tag: RaiseCap, cap } lets a capped Loop run more rounds, { _tag: Recheck } reads the exit condition again after a check that did not run, { _tag: HandUp, reason } gives a stopped Loop to the user.",
+    "Act on a Loop by its Task id: { _tag: End, reason? } stops it starting rounds, { _tag: RaiseCap, cap } lets a capped Loop run more rounds, { _tag: Tighten, until } makes a started Loop's Count stricter (lower severity or atMost, never looser) for the checks still to come, { _tag: Recheck } reads the exit condition again after a check that did not run, { _tag: HandUp, reason } gives a stopped Loop to the user.",
     Schema.Struct({ task: TaskId, action: C.Loop.fields.action }),
     (input) =>
       submit(

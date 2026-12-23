@@ -83,7 +83,7 @@ Worker preparation validates inherited Claude `auto` permissions against the
 running binary's model metadata before registering a new Session or committing
 an Attempt. Unsupported or unverified capabilities return
 `E-HARNESS-PERMISSIONS` with a model/mode repair through the dispatch result and
-Client error. The probe sends no Turn and persists no Claude Session; setup and
+Client error; a check that timed out returns it with advice to retry the same dispatch. The probe sends no Turn and persists no Claude Session; setup and
 slot acquisition follow it. Existing placements validate their own Session
 selection. The live driver also guards resume, model changes and SDK fallback.
 

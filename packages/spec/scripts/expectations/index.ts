@@ -98,6 +98,8 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
       "witnessLoopRunUnspawned",
     ],
   },
+  // Only a count Loop tightens; in `loopStep` it would crowd out the command runs (ENG-1255).
+  { step: "tightenStep", witnesses: ["witnessLoopTightened", "witnessLoopRound"] },
 ];
 
 /** The `unseen` instance (ADR 0140): Clients also mark sessions seen. */

@@ -365,6 +365,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     LoopExited: () => none,
     LoopStopped: () => none,
     LoopCapRaised: () => none,
+    LoopTightened: () => none,
     LoopRecheckRequested: () => none,
     LoopEnded: () => none,
     LoopHandedUp: () => none,
