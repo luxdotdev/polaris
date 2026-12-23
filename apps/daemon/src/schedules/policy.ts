@@ -24,6 +24,7 @@ import {
   type FireRefusal,
   scheduleAuthorityOf,
   readAgentLimit,
+  type Replacing,
   type ScheduleAction,
 } from "./authority.ts";
 import type { ScheduleChange } from "./service.ts";
@@ -46,12 +47,12 @@ export class ScheduleAuthorityPolicy extends Context.Service<
       by: Actor,
       model: ReadModel
     ) => Effect.Effect<Admitted, NotGranted | ScheduleLimit | NotFound>;
-    /** Before change, pause, resume, cancel and run now. */
+    /** Before change, pause, resume, cancel and run now; read from `model` when given. */
     readonly authorize: (
       schedule: Schedule,
       action: ScheduleAction,
       by: Actor,
-      options?: { readonly change?: ScheduleChange }
+      options?: { readonly change?: ScheduleChange; readonly model?: ReadModel }
     ) => Effect.Effect<void, ScheduleUnknown | NotGranted | ScheduleLimit>;
     /** Inside the commit of a change, resume or run now: `authorize`'s rules, read again. */
     readonly refusedAtCommit: (
@@ -62,13 +63,13 @@ export class ScheduleAuthorityPolicy extends Context.Service<
       change?: ScheduleChange
     ) => NotGranted | null;
     /**
-     * The user-paused Schedules a create, or the cancel of `cancelling`, asks the user about.
+     * The user-paused Schedules a create, or `action`, asks the user about.
      * Read when asking and again inside the commit: one paused since then asks again.
      */
     readonly userPaused: (
       model: ReadModel,
       by: Actor,
-      cancelling?: Schedule
+      action?: Replacing
     ) => ReadonlyArray<ScheduleId>;
     /** Whether `by` may see `schedule`; one it may not is `ScheduleUnknown` to it. */
     readonly sees: (schedule: Schedule, by: Actor, model: ReadModel) => boolean;

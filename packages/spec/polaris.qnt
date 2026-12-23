@@ -3054,8 +3054,8 @@ module schedules {
   }
   def userPaused: bool = s.state == "paused" and s.pausedBy == "user"
   /**
-   * While the user's pause stands, an agent's cancel of it, and any create in its maker's chain,
-   * commits only when the user allowed that very call (`asked`), a remembered Grant or not (V-508).
+   * While the user's pause stands, an agent's cancel of it, and any create, or change that could make
+   * another Schedule do its work, in its maker's chain commits only when the user allowed that very call (`asked`), a remembered Grant or not (V-508).
    */
   def mayReplace(by: str, asked: bool): bool = by == "user" or asked or not(userPaused)
   def replacing(by: str, asked: bool): State =
@@ -3069,6 +3069,14 @@ module schedules {
   action createAnother(cmd: str, by: str, asked: bool): bool = all {
     by == "other" or mayReplace(by, asked),
     request(cmd, if (by == "other") s else replacing(by, asked)),
+  }
+  /**
+   * A change of another Schedule; `alters` when it gives it another message, time, zone or target,
+   * or reopens a done one. Any other change replaces nothing and asks no more than before.
+   */
+  action changeAnother(cmd: str, by: str, asked: bool, alters: bool): bool = all {
+    by == "other" or not(alters) or mayReplace(by, asked),
+    request(cmd, if (by == "other" or not(alters)) s else replacing(by, asked)),
   }
   /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
   action runNow(cmd: str, refusedByPolicy: bool, by: str): bool = {
@@ -3142,7 +3150,11 @@ module schedules {
     nondet cmd = CMDS.oneOf()
     nondet by = CALLERS.oneOf()
     nondet asked = Set(true, false).oneOf()
-    any { pause(cmd, by), resume(cmd, by), cancel(cmd, by, asked), createAnother(cmd, by, asked), replay(cmd) },
+    nondet alters = Set(true, false).oneOf()
+    any {
+      pause(cmd, by), resume(cmd, by), cancel(cmd, by, asked), createAnother(cmd, by, asked),
+      changeAnother(cmd, by, asked, alters), replay(cmd),
+    },
     s' = s,
   }
 
@@ -3173,7 +3185,7 @@ module schedules {
     and (s.ownSession implies not(s.sentBy.contains("chain")))
   /** Only the user lifts the user's pause (V-328). */
   val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
-  /** No agent cancels what the user paused, or makes another beside it, unless the user allowed it (V-508). */
+  /** No agent cancels what the user paused, or makes or turns another into it, unless the user allowed it (V-508). */
   val userPauseIsNotReplaced = not(s.replacedUnasked)
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
     and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce and oneOutcome and trueReceipt
@@ -3280,6 +3292,14 @@ module schedules {
     .then(cancel("b", "other", false)).fail()
   run theChainCantCreateBesideTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
     .then(createAnother("b", "chain", false)).fail()
+  run theMakerCantChangeAnotherIntoTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", false, true)).fail()
+  run anApprovedChangeOfAnotherCommitsTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", true, true)).expect(s.state == "paused" and safety)
+  run aChangeThatReplacesNothingAsksNothingTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", false, false)).expect(s.state == "paused" and safety)
+  run noChangeAsksOnceTheUserResumesTest = start(false).then(pause("a", "user")).then(resume("b", "user"))
+    .then(changeAnother("c", "maker", false, true)).expect(s.state == "active" and safety)
   run anApprovedReplacementCommitsTest = start(false).then(pause("a", "user"))
     .then(createAnother("b", "maker", true)).then(cancel("c", "maker", true))
     .expect(s.state == "cancelled" and safety)

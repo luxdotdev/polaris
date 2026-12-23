@@ -61,7 +61,7 @@
     ]
   },
   "agents-and-the-schedule-grant": {
-    "hash": "8ed70c4a731c453d",
+    "hash": "af19fd330e8b2b4a",
     "questions": [
       "can an agent set up its own reminders",
       "let claude schedule things for itself",

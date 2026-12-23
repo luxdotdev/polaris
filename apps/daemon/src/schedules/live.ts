@@ -212,7 +212,7 @@ const make = Effect.gen(function* () {
     schedule: Schedule,
     action: Exclude<ScheduleAction, "resume">,
     by: Actor,
-    options?: { readonly change?: ScheduleChange }
+    options?: { readonly change?: ScheduleChange; readonly model?: ReadModel }
   ) =>
     policy
       .authorize(schedule, action, by, options)
@@ -500,7 +500,8 @@ const make = Effect.gen(function* () {
     return result.made;
   });
 
-  const change = Effect.fnUntraced(function* (
+  /** Asks where the policy says to, then commits; null when the user paused another one since. */
+  const askAndChange = Effect.fnUntraced(function* (
     ref: ScheduleRef,
     edit: ScheduleChange,
     by: Actor,
@@ -509,7 +510,9 @@ const make = Effect.gen(function* () {
     const before = yield* find(ref, by);
 
     if (yield* replayed(request)) return before;
-    yield* allowed(before, "change", by, { change: edit });
+    const seen = yield* store.model;
+    yield* allowed(before, "change", by, { change: edit, model: seen });
+    const asked = policy.userPaused(seen, by, { changing: before, edit });
 
     if (edit.target !== undefined && edit.target !== before.target) {
       const target = targetRefusal(edit.target, by, "schedules.change");
@@ -530,7 +533,7 @@ const make = Effect.gen(function* () {
 
     if (refusal !== null) return yield* refusal;
 
-    const written = yield* write<ScheduleUnknown | ScheduleTimeInvalid | NotGranted>(
+    const written = yield* write<ScheduleUnknown | ScheduleTimeInvalid | NotGranted | typeof STALE>(
       request,
       (model, refuse) => {
         const current = bookOf(model).schedules.get(before.id);
@@ -539,6 +542,9 @@ const make = Effect.gen(function* () {
         const denied = policy.refusedAtCommit(model, current, "change", by, edit);
 
         if (denied !== null) return refuse(denied);
+
+        if (pausedSince(asked, policy.userPaused(model, by, { changing: current, edit })))
+          return refuse(STALE);
         const next = timed ? nextAfter(current, at, fields) : null;
 
         // An active Schedule always has a next firing, the floor after its last one applied.
@@ -572,10 +578,22 @@ const make = Effect.gen(function* () {
       }
     );
 
-    if (written.refused !== undefined) return yield* written.refused;
+    const { model, refused } = written;
 
-    return yield* scheduleIn(written.model, before.id, ref);
+    if (refused !== undefined) return "kind" in refused ? null : yield* refused;
+
+    return yield* scheduleIn(model, before.id, ref);
   });
+
+  const change: Schedules["Service"]["change"] = Effect.fnUntraced(
+    function* (ref, edit, by, request) {
+      let changed = yield* askAndChange(ref, edit, by, request);
+
+      while (changed === null) changed = yield* askAndChange(ref, edit, by, request);
+
+      return changed;
+    }
+  );
 
   const pause = Effect.fnUntraced(function* (ref: ScheduleRef, by: Actor, request: CommandId) {
     const before = yield* find(ref, by);
@@ -654,8 +672,8 @@ const make = Effect.gen(function* () {
         if (current === undefined) return [];
 
         return pausedSince(
-          policy.userPaused(model, by, before),
-          policy.userPaused(model, by, current)
+          policy.userPaused(model, by, { cancelling: before }),
+          policy.userPaused(model, by, { cancelling: current })
         )
           ? refuse(STALE)
           : [cancellation(current)];

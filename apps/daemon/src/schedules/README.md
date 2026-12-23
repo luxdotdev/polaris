@@ -74,9 +74,10 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   Schedule is its session's: the rest of the chain may only pause or cancel it
   (`OTHER_SESSION_REFUSAL`), and no change points a Schedule into another session. A Schedule the user
   paused (or paused again after an agent or a failure did) is resumed or run only by the user, checked
-  again inside the commit (`refusedAtCommit`). An agent's cancel of it, and any create in
-  its maker's Starter chain while it stays paused, asks the user even with the `schedule` Grant
-  remembered (`SessionAction.ask`), and asks again when the pause is newer than the answer
+  again inside the commit (`refusedAtCommit`). While it stays paused, an agent's cancel of
+  it, any create in its maker's Starter chain, and any change there that gives another Schedule a
+  different message, rule, zone or target, or reopens a done one, asks the user even with the
+  `schedule` Grant remembered (`SessionAction.ask`), and asks again when the pause is newer than the answer
   (`userPaused`, read again inside the commit; V-508). Paused Schedules count against the agent limit.
   A firing's sessions carry the maker's chain (`Starter.Schedule.chain`) and share one running
   budget per chain. `withheld.ts` refuses a pair of running paired Sweeps and an Inspector.
