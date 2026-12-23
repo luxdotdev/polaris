@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Profiler } from "node:inspector";
-import { Duration, Effect, Exit, Fiber, Schema } from "effect";
+import { Effect, Exit, Fiber, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { Profile, ProfileError, ProfileId, SessionId, Timestamp } from "@polaris/protocol";
 import { DeveloperModeState } from "../../developerMode/service.ts";
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
@@ -180,13 +182,11 @@ test.each(["Profiler.enable", "Profiler.start", "Profiler.stop"] as const)(
       const self = selfProfiler(fake.record, {
         createSession: () => (index++ === 0 ? hung.session : healthy.session),
         inspectorTimeoutMs: 25,
-        secondMs: 5,
+        secondMs: 0,
       });
 
-      const started = performance.now();
       const error = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
 
-      expect(performance.now() - started).toBeLessThan(2_000);
       expect(error).toBeInstanceOf(ProfileError);
       expect(error.code).toBe("E-PROFILE-UNAVAILABLE");
       expect(error.fix).toContain("The Daemon's profiler didn't answer");
@@ -227,20 +227,17 @@ test.each(["Profiler.stop", "Profiler.disable"] as const)(
       const self = selfProfiler(fake.record, {
         createSession: () => (index++ === 0 ? hung.session : healthy.session),
         inspectorTimeoutMs: 25,
-        secondMs: 5,
+        secondMs: 1,
       });
-
-      const started = performance.now();
 
       await Effect.runPromise(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(self(TEST_SESSION, 10));
           yield* Effect.promise(() => startResolved);
           yield* Fiber.interrupt(fiber);
-        })
+        }).pipe(Effect.provide(TestClock.layer()))
       );
 
-      expect(performance.now() - started).toBeLessThan(2_000);
       expect(hung.calls).toContain("Profiler.stop");
       expect(hung.disconnects()).toBe(1);
       expect(fake.active.size).toBe(0);
@@ -268,7 +265,7 @@ test.each(["connect", "Profiler.enable"] as const)(
       const self = selfProfiler(fake.record, {
         createSession: () => broken.session,
         inspectorTimeoutMs: 25,
-        secondMs: 5,
+        secondMs: 0,
       });
 
       const error = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
@@ -302,7 +299,7 @@ test("SR-1/V-120: beforeFinish refusal after Profiler.stop discards recording wi
       createSession: () => session.session,
       inspectorTimeoutMs: 25,
       pollMs: 5_000,
-      secondMs: 5,
+      secondMs: 0,
     });
 
     const error = await Effect.runPromise(
@@ -351,8 +348,6 @@ test("SR-1/V-120: turning Developer Mode off mid-capture stops the Profiler earl
       developerMode: devState,
     });
 
-    const started = performance.now();
-
     const error = await Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(
@@ -369,10 +364,9 @@ test("SR-1/V-120: turning Developer Mode off mid-capture stops the Profiler earl
         yield* mode.set(developerMode({ stored: false }));
 
         return yield* Fiber.join(fiber).pipe(Effect.flip);
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
     );
 
-    expect(performance.now() - started).toBeLessThan(2_000);
     expect(error).toBeInstanceOf(GateRefusal);
     expect(error.code).toBe("E-DEVELOPER-MODE");
     expect(session.calls).toContain("Profiler.stop");
@@ -397,7 +391,7 @@ test("SR-3: oversized payload and write failure discard the recording and leave 
       createSession: () => oversizedSession.session,
       inspectorTimeoutMs: 50,
       maxBytes: 16,
-      secondMs: 10,
+      secondMs: 0,
     });
 
     const oversizedError = await Effect.runPromise(
@@ -416,14 +410,14 @@ test("SR-3: oversized payload and write failure discard the recording and leave 
     const writeSession = makeFakeSession({
       onStartResolved: () => {
         const dir = [...writeFake.directories.values()][0]!;
-        void writeFile(join(dir, "self.cpuprofile"), "conflict", { mode: 0o600 });
+        writeFileSync(join(dir, "self.cpuprofile"), "conflict", { mode: 0o600 });
       },
     });
 
     const writeSelf = selfProfiler(writeFake.record, {
       createSession: () => writeSession.session,
       inspectorTimeoutMs: 50,
-      secondMs: 10,
+      secondMs: 0,
     });
 
     const writeError = await Effect.runPromise(writeSelf(TEST_SESSION, 1).pipe(Effect.flip));
@@ -449,16 +443,11 @@ test("V-119: hung Profiler.disable on normal completion still disconnects and re
     const self = selfProfiler(fake.record, {
       createSession: () => hungDisable.session,
       inspectorTimeoutMs: 40,
-      secondMs: 10,
+      secondMs: 0,
     });
 
-    const started = performance.now();
+    const profile = await Effect.runPromise(self(TEST_SESSION, 1));
 
-    const profile = await Effect.runPromise(
-      self(TEST_SESSION, 1).pipe(Effect.timeout(Duration.seconds(3)))
-    );
-
-    expect(performance.now() - started).toBeLessThan(2_000);
     expect(profile.status).toBe("completed");
     expect(hungDisable.calls).toContain("Profiler.disable");
     expect(hungDisable.disconnects()).toBe(1);

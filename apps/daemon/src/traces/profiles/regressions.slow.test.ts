@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { Profile, ProfileId, Timestamp } from "@polaris/protocol";
 import { TEST_SESSION } from "../testing.ts";
 import { Profiles } from "./index.ts";
@@ -52,31 +52,49 @@ for (const binary of ["node", "bun"])
     30000
   );
 
-// P4-2: the completion job of a finished process is rejected when 32 jobs are queued, the
-// recording becomes "failed" and its artifact is never parsed, though it is still on disk.
-test("P4-2: a process that exits while the profile queue is full still completes its recording", async () => {
-  const seen = new Set<string>();
-  let hold = false;
-  let release!: () => void;
+const waitForSignal = async <A>(event: Promise<A>, name: string) => {
+  let guard: ReturnType<typeof setTimeout> | undefined;
 
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  try {
+    return await Promise.race([
+      event,
+      new Promise<never>((_, reject) => {
+        guard = setTimeout(() => reject(new Error(`Did not see ${name}`)), 15_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(guard);
+  }
+};
+
+const exerciseFullQueue = async (shutdown: boolean) => {
+  const blocked = Promise.withResolvers<void>();
+  const completionWaiting = Promise.withResolvers<void>();
+  const closing = Promise.withResolvers<void>();
+  const parsed = Promise.withResolvers<void>();
 
   const worker: typeof profileJob = async (job, changed) => {
-    if (hold && job.operation === "list") await gate;
+    if (job.operation === "list") {
+      await blocked.promise;
 
-    return profileJob(job, changed);
+      return { profiles: [] };
+    }
+
+    const reply = profileJob(job, changed);
+
+    return job.operation === "complete" ? reply.finally(parsed.resolve) : reply;
   };
 
   await withProfiles(
     async ({ root, runtime }) => {
-      const flag = join(root, "go");
-      const script = join(root, "waits.js");
-
+      const flag = join(root, "exit");
+      const script = join(root, "waits.cjs");
       await writeFile(
         script,
-        `${cpuWork} const fs=require("fs"); const t=setInterval(()=>{ if (fs.existsSync(${JSON.stringify(flag)})) clearInterval(t) }, 20);`
+        `const fs = require("node:fs");
+const watcher = fs.watch(${JSON.stringify(root)}, check);
+function check() { if (fs.existsSync(${JSON.stringify(flag)})) watcher.close(); }
+check();`
       );
       const profiles = await runtime.runPromise(Profiles);
 
@@ -85,36 +103,64 @@ test("P4-2: a process that exits while the profile queue is full still completes
       );
 
       expect(original.status).toBe("recording");
-      hold = true;
 
-      // Reads such as Traces (⌘5) watch snapshots or list calls fill the shared queue.
-      let refusals = 0;
-
+      // Hold the first list job; the real service queues the next 31 and refuses the last.
       const reads = Array.from({ length: 33 }, () =>
-        runtime.runPromise(profiles.list(TEST_SESSION)).catch(() => {
-          refusals++;
-
-          return [];
-        })
+        runtime.runPromise(Effect.result(profiles.list(TEST_SESSION)))
       );
 
+      let disposed: Promise<void> | undefined;
+
       try {
-        await until(() => refusals > 0);
+        const refused = await waitForSignal(Promise.race(reads), "queue refusal");
+        expect(Result.isFailure(refused) && refused.failure.code).toBe("E-PROFILE-UNAVAILABLE");
         await writeFile(flag, "");
-        await until(() => !isRunning(original.pid));
-        await until(() => seen.has("completion-waiting"));
+        await waitForSignal(
+          completionWaiting.promise,
+          "exited child's completion waiting for space"
+        );
+
+        if (shutdown) {
+          disposed = runtime.dispose();
+          await waitForSignal(closing.promise, "shutdown starting");
+        }
       } finally {
-        release();
+        blocked.resolve();
+        await Promise.allSettled(reads);
       }
 
-      await Promise.all(reads);
+      if (disposed === undefined) await waitForSignal(parsed.promise, "profile worker finishing");
+      else await disposed;
 
-      const detail = await runtime.runPromise(profiles.get(TEST_SESSION, original.id));
-      expect(detail.profile.status).toBe("completed");
+      // A get/list would repair an orphan and could mask a missing completion job.
+      const directory = await profileDirectory(
+        join(root, "profiles"),
+        await realpath(root),
+        original.id
+      );
+
+      const saved = Schema.decodeUnknownSync(Schema.fromJsonString(Profile))(
+        await readFile(join(directory, "profile.json"), "utf8")
+      );
+
+      expect(saved.status).toBe("completed");
+      expect(existsSync(join(directory, "detail.json"))).toBe(true);
     },
-    { worker, observe: (moment) => seen.add(moment) }
+    {
+      worker,
+      observe: (moment) => {
+        if (moment === "completion-waiting") completionWaiting.resolve();
+        else closing.resolve();
+      },
+    }
   );
-}, 30000);
+};
+
+test(
+  "P4-2: a process that exits while the profile queue is full still completes its recording",
+  () => exerciseFullQueue(false),
+  30000
+);
 
 // P4-3: retention counts an in-flight recording's bytes but can never evict it, so every
 // finished recording in the checkout is deleted while one large recording is active.
@@ -384,78 +430,11 @@ test("P4-4: parsing a finished command does not consume a live recording slot", 
   );
 }, 30000);
 
-test("P4-2: shutdown drains an exited child's completion waiting for queue space", async () => {
-  const seen = new Set<string>();
-  let hold = false;
-  let release!: () => void;
-
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  const worker: typeof profileJob = async (job, changed) => {
-    if (hold && job.operation === "list") await gate;
-
-    return profileJob(job, changed);
-  };
-
-  await withProfiles(
-    async ({ root, runtime }) => {
-      const flag = join(root, "exit");
-      const script = join(root, "waits.js");
-      await writeFile(
-        script,
-        `${cpuWork} const fs=require("fs"); const t=setInterval(()=>{ if(fs.existsSync(${JSON.stringify(flag)})) clearInterval(t) },20);`
-      );
-      const profiles = await runtime.runPromise(Profiles);
-
-      const original = await runtime.runPromise(
-        profiles.capture(TEST_SESSION, ["node", script], 0.01)
-      );
-
-      hold = true;
-      let refusals = 0;
-
-      const reads = Array.from({ length: 33 }, () =>
-        runtime.runPromise(profiles.list(TEST_SESSION)).catch(() => {
-          refusals++;
-
-          return [];
-        })
-      );
-
-      let shutdown: Promise<void> | undefined;
-
-      try {
-        await until(() => refusals > 0);
-        await writeFile(flag, "");
-        await until(() => !isRunning(original.pid));
-        await until(() => seen.has("completion-waiting"));
-        shutdown = runtime.dispose();
-        await until(() => seen.has("closing"));
-      } finally {
-        release();
-      }
-
-      await Promise.all(reads);
-      await shutdown;
-
-      const directory = await profileDirectory(
-        join(root, "profiles"),
-        await realpath(root),
-        original.id
-      );
-
-      const saved = Schema.decodeUnknownSync(Schema.fromJsonString(Profile))(
-        await readFile(join(directory, "profile.json"), "utf8")
-      );
-
-      expect(saved.status).toBe("completed");
-      expect(existsSync(join(directory, "detail.json"))).toBe(true);
-    },
-    { worker, observe: (moment) => seen.add(moment) }
-  );
-}, 30000);
+test(
+  "P4-2: shutdown drains an exited child's completion waiting for queue space",
+  () => exerciseFullQueue(true),
+  30000
+);
 
 // Windows cooperative exit must keep the Job Object's descendant cleanup after its parent exits.
 for (const binary of ["node", "bun"])
