@@ -183,6 +183,7 @@ test.each(["Profiler.enable", "Profiler.start", "Profiler.stop"] as const)(
         createSession: () => (index++ === 0 ? hung.session : healthy.session),
         inspectorTimeoutMs: 25,
         secondMs: 0,
+        cooldownMs: 0,
       });
 
       const error = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
@@ -351,7 +352,7 @@ test("SR-1/V-120: turning Developer Mode off mid-capture stops the Profiler earl
     const error = await Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(
-          self(TEST_SESSION, 15, {
+          self(TEST_SESSION, 10, {
             beforeFinish: Effect.flatMap(devState.current, (current) =>
               current.effective
                 ? Effect.void
@@ -452,6 +453,128 @@ test("V-119: hung Profiler.disable on normal completion still disconnects and re
     expect(hungDisable.calls).toContain("Profiler.disable");
     expect(hungDisable.disconnects()).toBe(1);
     expect(fake.active.size).toBe(0);
+  } finally {
+    await removeTempDirSettled(root);
+  }
+});
+
+test("ENG-1407/V-123: a self-profile over 10 seconds is refused before the profiler starts", async () => {
+  const root = newTempDir("self-cap-", { short: true });
+
+  try {
+    const fake = makeFakeRecord(root);
+    const session = makeFakeSession();
+    const self = selfProfiler(fake.record, { createSession: () => session.session, secondMs: 0 });
+
+    const error = await Effect.runPromise(self(TEST_SESSION, 11).pipe(Effect.flip));
+
+    expect(error.code).toBe("E-PROFILE-INVALID");
+    expect(error.message).toBe("A Daemon self-profile records for 1 to 10 seconds.");
+    expect(session.calls).toEqual([]);
+    expect((await Effect.runPromise(self(TEST_SESSION, 10))).status).toBe("completed");
+  } finally {
+    await removeTempDirSettled(root);
+  }
+});
+
+test("ENG-1407/V-123: a self-profile is refused until a minute after the last one ended", async () => {
+  const root = newTempDir("self-cooldown-", { short: true });
+
+  try {
+    const fake = makeFakeRecord(root);
+    const sessions: Array<ReturnType<typeof makeFakeSession>> = [];
+    let now = 1_000_000;
+
+    const self = selfProfiler(fake.record, {
+      createSession: () => {
+        // The recording ends half a second after it began.
+        now += 500;
+        sessions.push(makeFakeSession());
+
+        return sessions.at(-1)!.session;
+      },
+      now: () => now,
+      secondMs: 0,
+    });
+
+    const record = () => Effect.runPromise(self(TEST_SESSION, 1));
+
+    expect((await record()).status).toBe("completed");
+
+    now += 100;
+    const early = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
+    expect(early.code).toBe("E-PROFILE-BUSY");
+    expect(early.message).toBe("A Daemon self-profile ended less than a minute ago.");
+    expect(early.fix).toBe("Wait 60 seconds, then retry.");
+
+    now += 58_900;
+    expect((await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip))).fix).toBe(
+      "Wait 1 second, then retry."
+    );
+    // A refused call records nothing and doesn't push the wait out.
+    expect(sessions).toHaveLength(1);
+    expect(fake.discarded).toEqual([]);
+
+    now += 1_000;
+    expect((await record()).status).toBe("completed");
+    expect(sessions).toHaveLength(2);
+  } finally {
+    await removeTempDirSettled(root);
+  }
+});
+
+test("ENG-1407/V-123: a recording that failed after the profiler ran also starts the wait", async () => {
+  const root = newTempDir("self-cooldown-failed-", { short: true });
+
+  try {
+    const fake = makeFakeRecord(root);
+
+    const self = selfProfiler(fake.record, {
+      createSession: () => makeFakeSession({ failOn: "Profiler.stop" }).session,
+      now: () => 0,
+      secondMs: 0,
+    });
+
+    const failed = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
+    expect(failed.code).toBe("E-PROFILE-UNAVAILABLE");
+    expect((await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip))).code).toBe(
+      "E-PROFILE-BUSY"
+    );
+  } finally {
+    await removeTempDirSettled(root);
+  }
+});
+
+test("ENG-1407/V-123: a profile with too many nodes is refused before it is serialized", async () => {
+  const root = newTempDir("self-nodes-", { short: true });
+
+  try {
+    const fake = makeFakeRecord(root);
+    let serialized = false;
+
+    const profile = {
+      ...sampleProfile(),
+      nodes: [...sampleProfile().nodes, ...sampleProfile().nodes],
+      toJSON: () => {
+        serialized = true;
+
+        return {};
+      },
+    };
+
+    const self = selfProfiler(fake.record, {
+      createSession: () => makeFakeSession({ profile }).session,
+      maxNodes: 1,
+      secondMs: 0,
+    });
+
+    const error = await Effect.runPromise(self(TEST_SESSION, 1).pipe(Effect.flip));
+
+    expect(error.code).toBe("E-PROFILE-INVALID");
+    expect(error.fix).toBe("Record for fewer seconds and retry.");
+    expect(serialized).toBe(false);
+    expect(fake.discarded).toHaveLength(1);
+    expect(await readdir(root)).toEqual([]);
   } finally {
     await removeTempDirSettled(root);
   }

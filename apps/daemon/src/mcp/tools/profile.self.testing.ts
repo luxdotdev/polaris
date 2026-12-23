@@ -9,7 +9,7 @@ import type { InspectorSession } from "../../traces/profiles/self.ts";
 
 export const GUARD = "15 seconds";
 
-export const CAPTURE_SECONDS = 20;
+export const CAPTURE_SECONDS = 9;
 
 const cpuProfile: Profiler.Profile = {
   nodes: [
