@@ -960,10 +960,11 @@ Acts on a loop by its task id. See [Loops](/docs/loops).
 | --- | --- | --- |
 | `End` | `reason?` | Stops the loop from starting more rounds. |
 | `RaiseCap` | `cap` | Lets a capped loop run more rounds. The new cap must be higher. |
+| `Tighten` | `until` | Makes a started loop's vulnerability count stricter for the checks still to come: a lower severity, a lower `atMost`, or both. |
 | `Recheck` | none | Reads the exit condition again after a check that did not run. |
 | `HandUp` | `reason?` | Gives a stopped loop to the user. |
 
-Errors: `E-LOOP-UNKNOWN` (the task is not a loop), `E-LOOP-STATE` (the loop's state does not allow the action), `E-LOOP-CAP` (the cap is not higher), `E-LOOP-RUN` (an earlier run of the check is not confirmed ended).
+Errors: `E-LOOP-UNKNOWN` (the task is not a loop), `E-LOOP-STATE` (the loop's state does not allow the action), `E-LOOP-CAP` (the cap is not higher), `E-LOOP-LOOSER` (the new condition is not a stricter count), `E-LOOP-RUN` (an earlier run of the check is not confirmed ended).
 
 ### Loops in a plan
 

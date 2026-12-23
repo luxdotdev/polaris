@@ -400,6 +400,7 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       LoopExited: () => unchanged,
       LoopStopped: () => unchanged,
       LoopCapRaised: () => unchanged,
+      LoopTightened: () => unchanged,
       LoopRecheckRequested: () => unchanged,
       LoopEnded: () => unchanged,
       LoopHandedUp: () => unchanged,

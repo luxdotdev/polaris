@@ -285,7 +285,7 @@ _Avoid_: Job, step, ticket
 A Task that contains Tasks, nested to any depth. A Parent is a container with at least one non-canceled child; its state rolls up from its children, and it never carries an Attempt or acts as a Gate.
 
 **Loop**:
-A Parent whose children run again, Round after Round, until its exit condition holds or its Round cap is reached. An exit condition is any deterministic check the Daemon runs itself after each Round, never a judgement: a command that exits 0 (lint passes), a count reaching a bound (no open Vulnerability at High or above), or the checks on the Round's Claims. The Daemon checks it, the Lead may end the Loop early, and the Lead or the user may raise the cap. Each Round gives its children new Attempts, so the Constellation stays acyclic.
+A Parent whose children run again, Round after Round, until its exit condition holds or its Round cap is reached. An exit condition is any deterministic check the Daemon runs itself after each Round, never a judgement: a command that exits 0 (lint passes), a count reaching a bound (no open Vulnerability at High or above), or the checks on the Round's Claims. The Daemon checks it, the Lead may end the Loop early, and the Lead or the user may raise the cap or tighten a count (never loosen it). Each Round gives its children new Attempts, so the Constellation stays acyclic.
 _Avoid_: Cycle, iteration, retry
 
 **Round**:

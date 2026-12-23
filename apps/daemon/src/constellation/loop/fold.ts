@@ -26,6 +26,7 @@ export type LoopEvent = Extract<
       | "LoopExited"
       | "LoopStopped"
       | "LoopCapRaised"
+      | "LoopTightened"
       | "LoopRecheckRequested"
       | "LoopEnded"
       | "LoopHandedUp";
@@ -90,6 +91,7 @@ const input = (event: LoopEvent): LoopInput | null =>
       LoopExited: (): LoopInput => ({ type: "Exit" }),
       LoopStopped: (e): LoopInput => ({ type: e.cause === "cap" ? "Cap" : "Uncheck" }),
       LoopCapRaised: (): LoopInput => ({ type: "RaiseCap" }),
+      LoopTightened: (): LoopInput => ({ type: "Tighten" }),
       LoopRecheckRequested: (): LoopInput => ({ type: "Recheck" }),
       LoopEnded: (): LoopInput => ({ type: "End" }),
       LoopHandedUp: (): LoopInput => ({ type: "HandUp" }),
@@ -153,6 +155,7 @@ const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
       LoopExited: () => ({}),
       LoopStopped: () => ({}),
       LoopCapRaised: (e) => ({ cap: e.cap }),
+      LoopTightened: (e) => ({ until: e.until }),
       LoopRecheckRequested: (e) => ({
         rounds: patchRound(loop, e.round, { reading: null, met: null, checkedAt: null }),
       }),
@@ -161,15 +164,19 @@ const applied = (loop: Loop, event: LoopEvent): Partial<typeof Loop.Type> =>
     })
   );
 
-/** A raised cap is the Task's own definition from then on, so a later edit keeps it. */
-const raised = (tasks: ReadonlyArray<Task>, event: LoopEvent) =>
-  !Predicate.isTagged(event, "LoopCapRaised")
+/** A raised cap or a tightened condition is the Task's own definition from then on. */
+const redefined = (
+  tasks: ReadonlyArray<Task>,
+  event: LoopEvent,
+  { until, cap }: Loop
+): ReadonlyArray<Task> =>
+  !Predicate.isTagged(event, "LoopCapRaised") && !Predicate.isTagged(event, "LoopTightened")
     ? tasks
     : tasks.map((task) =>
         task.id === event.taskId && task.loop !== null
           ? new Task({
               ...declaredTaskData(task),
-              loop: { until: task.loop.until, cap: event.cap },
+              loop: { until, cap },
               revision: task.revision,
               canceled: task.canceled,
             })
@@ -197,7 +204,7 @@ export const foldLoop = (graph: Constellation, event: LoopEvent): Constellation 
 
   return new Constellation({
     ...graphData(graph),
-    tasks: raised(graph.tasks, event),
+    tasks: redefined(graph.tasks, event, next),
     loops: graph.loops.map((l) => (l.taskId === next.taskId ? next : l)),
   });
 };

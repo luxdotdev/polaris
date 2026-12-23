@@ -12,7 +12,10 @@ module constellations {
   // `command`: the Daemon runs a command to read it. `run`: the recorded, unread run of the Round
   // (-1: none), started on the accepted Attempts `runOn` at the checkout head `runHead`; `runs` numbers them.
   // `spawned`: the run's process is recorded too. A run is recorded first, with nothing spawned.
-  type Loop = { cap: int, round: int, status: str, checked: bool, handed: bool, auto: bool,
+  // `bar`: what a count condition allows, at most `atMost` open records of Severity rank `severity`
+  // (0 is Critical, a higher rank counts more records) or worse; nothing reads it for the other kinds.
+  type Bar = { severity: int, atMost: int }
+  type Loop = { cap: int, bar: Bar, round: int, status: str, checked: bool, handed: bool, auto: bool,
     command: bool, runId: int, runs: int, runOn: Set[int], runHead: int, spawned: bool }
   type Delivery = { id: int, lead: int }
   type Recovery = { attempt: int, interruption: int }
@@ -84,7 +87,7 @@ module constellations {
     | FinalWatchNotified(int)
     | QuestionEscalated(int)
     | QuestionAnswered({ id: int, by: str })
-    | LoopDeclared({ task: int, cap: int, auto: bool, command: bool })
+    | LoopDeclared({ task: int, cap: int, auto: bool, command: bool, bar: Bar })
     | LoopDropped(int)
     // `basis`, `head`: the Round's accepted Attempts and the checkout head the reading is of (-1: none).
     | LoopChecked({ task: int, round: int, met: bool, ran: bool, runId: int, basis: Set[int], tip: int })
@@ -97,6 +100,7 @@ module constellations {
     | LoopExited({ task: int, round: int })
     | LoopStopped({ task: int, round: int, cause: str })
     | LoopCapRaised({ task: int, cap: int })
+    | LoopTightened({ task: int, round: int, bar: Bar })
     | LoopRecheckRequested({ task: int, round: int })
     | LoopEnded({ task: int, round: int })
     | LoopHandedUp({ task: int, round: int })
@@ -128,7 +132,7 @@ module constellations {
     holds: int -> Hold,
   }
   type PlanOp = Add({ task: int, deps: Set[int], parent: int, gate: bool })
-    | MakeLoop({ task: int, cap: int, auto: bool, command: bool })
+    | MakeLoop({ task: int, cap: int, auto: bool, command: bool, bar: Bar })
     | Edit({ task: int, deps: Set[int], parent: int, gate: bool, revision: int })
     | Cancel({ task: int, revision: int })
   type Remote = { attempt: int, sha: int }
@@ -284,8 +288,8 @@ module constellations {
     | QuestionAnswered(p) => { ...v, answers: v.answers.put(p.id, p.by), routed: v.routed.exclude(Set(p.id)), finalQuestions: v.finalQuestions.exclude(Set(p.id)) }
     // Loops (ADR 0122): no Loop event touches a Task's deps or parent, so Rounds never change an edge.
     | LoopDeclared(p) => { ...v, loops: v.loops.put(p.task,
-        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, auto: p.auto, command: p.command }
-        else { cap: p.cap, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
+        if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, bar: p.bar, auto: p.auto, command: p.command }
+        else { cap: p.cap, bar: p.bar, round: 1, status: "running", checked: false, handed: false, auto: p.auto,
           command: p.command, runId: -1, runs: 0, runOn: Set(), runHead: -1, spawned: false }) }
     | LoopDropped(t) => { ...v, loops: v.loops.keys().exclude(Set(t)).mapBy(l => v.loops.get(l)) }
     // A run is read once: the reading that names it clears it. A reading that names no run (the
@@ -301,6 +305,7 @@ module constellations {
     | LoopStopped(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), status: if (p.cause == "cap") "capped" else "unchecked" }),
         navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | LoopCapRaised(p) => setLoop(v, p.task, { ...v.loops.get(p.task), cap: p.cap })
+    | LoopTightened(p) => setLoop(v, p.task, { ...v.loops.get(p.task), bar: p.bar })
     | LoopRecheckRequested(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "running", checked: false, handed: false })
     | LoopEnded(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "ended", handed: false })
     | LoopHandedUp(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), handed: true }), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
@@ -575,6 +580,13 @@ module constellations {
     else if (v.loops.get(l).status == "capped")
       [LoopCapRaised({ task: l, cap: cap }), LoopRoundStarted({ task: l, round: v.loops.get(l).round + 1 }), loopNote(v)]
     else [LoopCapRaised({ task: l, cap: cap })]
+  // Stricter: it counts every record the old bar did, allows no more of them, and is another bar.
+  pure def tighter(now: Bar, bar: Bar): bool =
+    bar.severity >= now.severity and bar.atMost <= now.atMost and bar != now
+  // Only a count's bar can be compared, and it only ever tightens. The Round and status stay.
+  pure def tightenEvents(v: View, l: int, bar: Bar): List[EventKind] =
+    if (not(open(v, l)) or v.loops.get(l).auto or v.loops.get(l).command or not(tighter(v.loops.get(l).bar, bar))) []
+    else [LoopTightened({ task: l, round: v.loops.get(l).round, bar: bar })]
   // An ended Loop reads as a plain Parent, so what waits on it may become ready.
   pure def endLoopEvents(v: View, l: int): List[EventKind] = if (not(open(v, l))) []
     else [LoopEnded({ task: l, round: v.loops.get(l).round })].concat(
@@ -866,6 +878,7 @@ module constellations {
     else held.concat(checkEvents(held.foldl(view, (acc, e) => apply(acc, e)), l, met, true, now.runId, now.runOn, now.runHead))
   })
   action raiseCap(l: int, cap: int): bool = commit(OWNER, raiseCapEvents(view, l, cap))
+  action tighten(l: int, bar: Bar): bool = commit(OWNER, tightenEvents(view, l, bar))
   action endLoop(l: int): bool = commit(OWNER, endLoopEvents(view, l))
   action recheck(l: int): bool = commit(OWNER, recheckEvents(view, l))
   action handUpLoop(l: int, caller: int): bool = commit(OWNER, handUpLoopEvents(view, l, caller))
@@ -1159,7 +1172,7 @@ module constellations {
     nondet cap = Set(1, 2).oneOf()
     any {
       plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
-        MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto) })]),
+        MakeLoop({ task: 0, cap: cap, auto: auto, command: not(auto), bar: { severity: 1, atMost: 1 } })]),
       setState("running"), start(t, s, latest(view, t)), claim(a, rev, 42, false, true),
       acceptChecked(a, rev, 42, met), checkedRun(0, tip, met), recheck(0),
       // One option among the others, so a Round still reaches its cap as often: a check that did
@@ -1180,6 +1193,23 @@ module constellations {
       all { isLoop(view, 0), view.loops.get(0).runId >= 0, not(view.loops.get(0).spawned), any { settleRun(0, met), endLoop(0) } },
       // A restart's sweep: the run of a Loop no check will read again.
       all { isLoop(view, 0), view.loops.get(0).runId >= 0, view.loops.get(0).status == "ended", settleRun(0, met) },
+    }
+  }
+  // A count Loop whose bar is tightened, or refused a looser one, between its Rounds (ENG-1255).
+  action tightenStep = {
+    nondet s = SESSIONS.oneOf()
+    val a = view.attempts.length() - 1
+    val rev = if (a >= 0) view.attempts[a].revision else 1
+    nondet met = Set(true, false).oneOf()
+    nondet severity = Set(0, 1, 2).oneOf()
+    nondet atMost = Set(0, 1, 2).oneOf()
+    any {
+      plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), Add({ task: 1, deps: Set(), parent: 0, gate: false }),
+        MakeLoop({ task: 0, cap: 2, auto: false, command: false, bar: { severity: 1, atMost: 1 } })]),
+      setState("running"), start(1, s, latest(view, 1)), claim(a, rev, 42, false, true),
+      acceptChecked(a, rev, 42, met), checkLoop(0, met, true), checkLoop(0, false, false), recheck(0),
+      all { isLoop(view, 0), tighten(0, { severity: severity, atMost: atMost }) },
+      all { isLoop(view, 0), view.loops.get(0).round > 1, endLoop(0) },
     }
   }
 
@@ -1698,6 +1728,7 @@ module constellations {
     | LoopExited(_) => true
     | LoopStopped(_) => true
     | LoopCapRaised(_) => true
+    | LoopTightened(_) => true
     | LoopRecheckRequested(_) => true
     | LoopEnded(_) => true
     | LoopHandedUp(_) => true
@@ -1778,6 +1809,9 @@ module constellations {
       | LoopDeclared(p) => before.tasks.get(p.task).declared and not(loopStarted(before, p.task)) and p.cap >= 1
       | LoopDropped(t) => isLoop(before, t) and not(loopStarted(before, t))
       | LoopCapRaised(p) => open(before, p.task) and p.cap > before.loops.get(p.task).cap
+      | LoopTightened(p) => open(before, p.task) and p.round == before.loops.get(p.task).round
+        and not(before.loops.get(p.task).auto) and not(before.loops.get(p.task).command)
+        and tighter(before.loops.get(p.task).bar, p.bar)
       | LoopRecheckRequested(p) => open(before, p.task) and before.loops.get(p.task).status == "unchecked"
         and before.loops.get(p.task).runId < 0
       | LoopEnded(p) => open(before, p.task)
@@ -1851,6 +1885,7 @@ module constellations {
     | LoopRoundStarted(p) => (match log[i - 1].kind { | LoopCapRaised(q) => q.task == p.task | _ => false })
     | _ => false
   }))
+  val witnessLoopTightened = log.indices().exists(i => match log[i].kind { | LoopTightened(_) => true | _ => false })
   val witnessLoopHandedUp = view.loops.keys().exists(l => view.loops.get(l).handed)
   // A run was replaced by another: a restart, or a Round that changed under a run.
   val witnessLoopRunReplaced = log.indices().exists(i => match log[i].kind { | LoopCheckStarted(p) => p.replaces >= 0 | _ => false })

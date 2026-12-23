@@ -92,6 +92,7 @@ export const LoopInput = Schema.Struct({
     Schema.TaggedUnion({
       End: { reason: opt(Schema.NullOr(Str)) },
       RaiseCap: { cap: opt(Schema.Number) },
+      Tighten: { until: opt(Until) },
       Recheck: {},
       HandUp: { reason: opt(Schema.NullOr(Str)) },
     })

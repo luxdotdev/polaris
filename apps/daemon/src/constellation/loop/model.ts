@@ -5,10 +5,11 @@
 import {
   type Attempt,
   type Constellation,
-  type ExitCondition,
+  ExitCondition,
   type Loop,
   type LoopBasis,
   LoopReading,
+  SEVERITY_RANK,
   type Task,
   type TaskId,
 } from "@polaris/protocol";
@@ -147,6 +148,17 @@ export const metBy = (until: ExitCondition, reading: LoopReading) =>
     Checks: ({ checks, failed }) =>
       Predicate.isTagged(until, "Checks") && checks > 0 && failed.length === 0,
   });
+
+/**
+ * Whether `next` is stricter than `now`: every reading that meets it meets `now` too, and it is
+ * not the same bar. Only counts compare; a command's or the checks' strictness can't be told.
+ */
+export const tighter = (now: ExitCondition, next: ExitCondition) => {
+  if (!ExitCondition.guards.Count(now) || !ExitCondition.guards.Count(next)) return false;
+  const wider = SEVERITY_RANK[next.of.severity] - SEVERITY_RANK[now.of.severity];
+
+  return wider >= 0 && next.atMost <= now.atMost && (wider > 0 || next.atMost < now.atMost);
+};
 
 /** The checks on the Round's accepted Claims: receipts with a known outcome, and which failed. */
 export const checksReading = (attempts: ReadonlyArray<Attempt>) => {

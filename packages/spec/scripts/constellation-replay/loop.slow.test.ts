@@ -8,6 +8,7 @@ import {
   ConstellationId,
   ConstellationNotification,
   ConstellationSettings,
+  CountSource,
   ExitCondition,
   LoopReading,
   NotificationItem,
@@ -39,10 +40,21 @@ const A = TaskId.make("A");
 
 const command = "bun run lint";
 
+const lint = ExitCondition.cases.Command.make({ command });
+
+const count = (severity: "high" | "medium", atMost: number) =>
+  ExitCondition.cases.Count.make({
+    of: CountSource.cases.OpenVulnerabilities.make({ severity }),
+    atMost,
+  });
+
+const tightened = (until: ExitCondition) =>
+  batch([E.LoopTightened.make({ ...round(1), until, by: "lead" })]);
+
 const round = (n: number) => ({ ...graph, taskId: L, round: n, at: time });
 
 /** Loop L over Task A, running, with Round cap `cap`. */
-const started = (cap: number) => [
+const started = (cap: number, until: ExitCondition = lint) => [
   E.ConstellationStarted.make({
     ...graph,
     constellation: new Constellation({
@@ -68,7 +80,7 @@ const started = (cap: number) => [
       title: "L",
       brief: "",
       kind: "task",
-      loop: { until: ExitCondition.cases.Command.make({ command }), cap },
+      loop: { until, cap },
       revision: 1,
       canceled: false,
     }),
@@ -403,6 +415,29 @@ test("a command reading replays only as the recorded run of the Round as it stan
     [
       "a run recorded before the Round's Task is accepted",
       trace([batch(started(2)), batch(attempt("a1", 1, null).slice(0, 3)), ...run(1, "a1")]),
+      false,
+    ],
+  ]);
+});
+
+test("a count Loop's tightened bar replays; a looser one, or a command's, is refused", async () => {
+  const high = [batch(started(2, count("high", 1)))];
+
+  await expectVerdicts([
+    [
+      "a count tightened twice",
+      trace([...high, tightened(count("medium", 1)), tightened(count("medium", 0))]),
+      true,
+    ],
+    [
+      "a count loosened to what it was",
+      trace([...high, tightened(count("medium", 1)), tightened(count("high", 1))]),
+      false,
+    ],
+    ["a wider count with a higher bound", trace([...high, tightened(count("medium", 2))]), false],
+    [
+      "a command Loop given a count",
+      trace([batch(started(2)), tightened(count("high", 0))]),
       false,
     ],
   ]);

@@ -625,13 +625,15 @@
     ]
   },
   "loop": {
-    "hash": "47eca76fa2853920",
+    "hash": "91e6bcc6f7f12b35",
     "questions": [
       "how do I stop further automated repair rounds?",
       "can I increase a loop cap after it stops?",
       "how do I retry an exit check that never ran?",
       "what does E-LOOP-RUN mean?",
-      "how do I hand a stopped loop to the user?"
+      "how do I hand a stopped loop to the user?",
+      "raise the bar on a loop that already started",
+      "why was my new loop condition refused as looser"
     ]
   },
   "loops-in-a-plan": {

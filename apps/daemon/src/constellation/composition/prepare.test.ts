@@ -25,6 +25,7 @@ const REFUSALS: Array<{
   readonly mode: "auto" | "supervised";
   readonly model: string;
   readonly message: string;
+  readonly timedOut?: true;
 }> = [
   {
     harness: "claude",
@@ -37,6 +38,13 @@ const REFUSALS: Array<{
     mode: "supervised",
     model: "composer-2",
     message: "Cursor CLI applies edits without asking: pick auto-edits, auto, full access or plan.",
+  },
+  {
+    harness: "claude",
+    mode: "auto",
+    model: "sonnet",
+    message: "Checking Claude's auto permission mode timed out.",
+    timedOut: true,
   },
 ];
 
@@ -53,7 +61,11 @@ test.each(REFUSALS)(
         expect(requested.model).toBe(refused.model);
 
         return Effect.fail(
-          new HarnessError({ harness: refused.harness, message: refused.message })
+          new HarnessError({
+            harness: refused.harness,
+            message: refused.message,
+            timedOut: refused.timedOut,
+          })
         );
       },
     };
@@ -118,6 +130,10 @@ test.each(REFUSALS)(
           expect(result.failure.findings[0]?.message).toBe(refused.message);
           // The fix names no one Harness's terms.
           expect(result.failure.findings[0]?.fix).not.toMatch(/claude|auto\b/i);
+          // A timeout refused neither the mode nor the model: the same dispatch is worth retrying.
+          expect(result.failure.findings[0]?.fix).toMatch(
+            refused.timedOut ? /^Retry the same dispatch/ : /^Pick a permission mode and model/
+          );
         }
 
         const model = yield* store.model;
