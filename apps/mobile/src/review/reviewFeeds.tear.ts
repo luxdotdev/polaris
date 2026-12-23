@@ -31,6 +31,8 @@ interface DiffCall {
 interface Watch {
   readonly turn: string;
   emitted: number;
+  /** Emitted while the Host was live: going away stops the watch, so nothing it says after counts. */
+  heard: boolean;
   ended: boolean;
   next: PromiseWithResolvers<Stream.Stream<RiskSummary, Failure>>;
 }
@@ -80,7 +82,7 @@ interface Snap {
   readonly latestWatch: {
     readonly index: number;
     readonly answered: boolean;
-    readonly emitted: boolean;
+    readonly heard: boolean;
   } | null;
   /** The first watch made for the reviewed Turn since it last changed. */
   readonly watchSince: number;
@@ -156,6 +158,7 @@ const open = (): App => {
         const watch: Watch = {
           turn: turnId,
           emitted: 0,
+          heard: false,
           ended: false,
           next: Promise.withResolvers(),
         };
@@ -209,6 +212,7 @@ const emit = (app: App, index: number) => {
   const next = Promise.withResolvers<Stream.Stream<RiskSummary, Failure>>();
 
   watch.emitted += 1;
+  watch.heard ||= !app.away;
   watch.next.resolve(
     Stream.concat(Stream.make(value), Stream.unwrap(Effect.promise(() => next.promise)))
   );
@@ -314,8 +318,8 @@ const observe = (app: App): Snap => {
         ? null
         : {
             index: latestWatch.index,
-            answered: (latestWatch.item?.emitted ?? 0) > 0 || latestWatch.item?.ended === true,
-            emitted: (latestWatch.item?.emitted ?? 0) > 0,
+            answered: latestWatch.item?.heard === true || latestWatch.item?.ended === true,
+            heard: latestWatch.item?.heard === true,
           },
     watchSince: app.watchSince,
     ...kept,
@@ -369,7 +373,7 @@ const checkLatest = (s: Snap) => {
     `shows w${s.risk.from}, made before ${s.reviewed} was opened`
   );
 
-  if (s.latestWatch?.emitted === true)
+  if (s.latestWatch?.heard === true)
     assert(
       s.risk.from === s.latestWatch.index,
       "superseded-risk-never-shows",

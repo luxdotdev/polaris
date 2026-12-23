@@ -111,6 +111,7 @@ const yieldTick = (): Promise<void> => new Promise((resolve) => setTimeout(resol
 /** Dispatches held or the Host away, maybe by an action in the same round: nothing more answers. */
 const quiet = (h: ThreadHarness) => h.dispatchesHeld || h.away;
 
+/** Read on every change: a refused retry in the same round replaces the lost answer's error. */
 const recordDroppedFollowUps = (h: ThreadHarness, s: ThreadState): void => {
   if (s.error !== lostAnswer("test-host")) return;
   const byText = hostIdsByText(h);
@@ -134,8 +135,6 @@ const recordPostStep = (h: ThreadHarness): void => {
   for (const e of s.steers)
     if (e.status === "failed" && (e.error === MISSED_STEER || e.error === lostAnswer("test-host")))
       h.ambiguousOrMissed.add(e.text);
-
-  recordDroppedFollowUps(h, s);
 };
 
 const settleAll = async (h: ThreadHarness): Promise<void> => {
@@ -184,9 +183,11 @@ const openHarness = async (): Promise<ThreadHarness> => {
   };
 
   thread.subscribe(() => {
-    const ans = thread.get().answering;
+    const s = thread.get();
+    const ans = s.answering;
 
     if (new Set(ans).size < ans.length) h.duplicateAnsweringSeen = true;
+    recordDroppedFollowUps(h, s);
   });
 
   await Effect.runPromise(fake.push(snapshot([{ turn: turn(0) }])));
