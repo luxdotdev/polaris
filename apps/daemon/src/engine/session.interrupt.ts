@@ -24,12 +24,20 @@ export const INTERRUPT_UNCONFIRMED = "interrupt-unconfirmed";
 /** Dormant's reason when a forced Stop restarted the Harness server under the Turn. */
 export const INTERRUPT_FORCED = "interrupt-forced";
 
+const ANOTHER_TURN = "that Turn is no longer in flight";
+
 const FORCE_TOO_EARLY =
   "the Harness may still stop this Turn; force is for a Turn that didn't stop";
 
 /** What the Turn says when a forced Stop couldn't restart its Harness server (ENG-1181). */
 export const forceStopFailedMessage = (harness: HarnessKind) =>
   `Couldn't restart the ${harnessEntry(harness)?.name ?? harness} server, so this turn is still working. Stop that server yourself to end it.`;
+
+/** What an `Interrupt` command asks for: a forced Stop, and the Turn it names, if any. */
+export const stopScope = (command: { readonly force?: boolean; readonly turnId?: TurnId }) => ({
+  force: command.force ?? false,
+  turnId: command.turnId ?? null,
+});
 
 export const stopRequest = (turn: Turn, at: string) =>
   turn.interruptRequestedAt == null
@@ -42,16 +50,19 @@ export const stopRequest = (turn: Turn, at: string) =>
 
 /**
  * `Interrupt`: recorded once for the Turn in flight; again while it is pending, nothing.
- * `force` records nothing either, and is refused until the Stop went unconfirmed.
+ * `force` records nothing either, and is refused until the Stop went unconfirmed. An Interrupt
+ * that names a Turn is refused when another Turn is the one in flight (ENG-1685).
  */
 export const interruptRequested = (
   record: SessionRecord,
-  event: { readonly at: string; readonly force: boolean },
+  event: { readonly at: string; readonly force: boolean; readonly turnId?: TurnId | null },
   enq: Enqueue
 ) => {
   const turn = workingTurn(record);
 
   if (turn === undefined) return reject(enq, "there is no Turn in flight");
+
+  if (event.turnId != null && event.turnId !== turn.id) return reject(enq, ANOTHER_TURN);
 
   if (event.force)
     return turn.interruptUnconfirmedAt == null ? reject(enq, FORCE_TOO_EARLY) : HANDLED;

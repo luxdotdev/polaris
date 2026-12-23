@@ -177,6 +177,19 @@ describe("send, steer, queue", () => {
       })
     ));
 
+  test("Stop names the Turn on screen, so the Host can refuse it for a Turn that ended", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* host.push(snapshot([{ turn: working }], { state: "working" }));
+        yield* until(thread, (s) => s.fold !== null);
+        yield* Effect.promise(() => thread.interrupt());
+
+        expect(host.commands).toEqual([
+          Command.cases.Interrupt.make({ sessionId, turnId: working.id }),
+        ]);
+      })
+    ));
+
   test("a steer whose answer is lost names the host, never the transport's error", () =>
     withThread((host, thread) =>
       Effect.gen(function* () {

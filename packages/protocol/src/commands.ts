@@ -139,9 +139,16 @@ export const Command = Schema.TaggedUnion({
    * A Harness that doesn't end the Turn within a short grace is closed and the Turn ends
    * Interrupted, where closing stops its work; on a shared Harness server the Turn stays working
    * (`Turn.interruptUnconfirmedAt`). `force` is accepted only then: it restarts that server, which
-   * also ends every other session's Turn on it, and ends this Turn Interrupted.
+   * also ends every other session's Turn on it, and ends this Turn Interrupted. `turnId` names the
+   * Turn the Client means (ENG-1685): refused when another Turn is the one in flight, so a Stop
+   * sent from a stale view can't stop a Turn it never showed. Without it, the Turn in flight; a
+   * Daemon from before it ignores the field.
    */
-  Interrupt: { sessionId: SessionId, force: Schema.optionalKey(Schema.Boolean) },
+  Interrupt: {
+    sessionId: SessionId,
+    force: Schema.optionalKey(Schema.Boolean),
+    turnId: Schema.optionalKey(TurnId),
+  },
   /**
    * Stop background work that outlived its Turn (`AgentSession.backgroundTasks`): the
    * tasks named, or every one when null (capability `session.stop-background`).
