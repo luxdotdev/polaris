@@ -61,6 +61,15 @@ export class ScheduleAuthorityPolicy extends Context.Service<
       by: Actor,
       change?: ScheduleChange
     ) => NotGranted | null;
+    /**
+     * The user-paused Schedules a create, or the cancel of `cancelling`, asks the user about.
+     * Read when asking and again inside the commit: one paused since then asks again.
+     */
+    readonly userPaused: (
+      model: ReadModel,
+      by: Actor,
+      cancelling?: Schedule
+    ) => ReadonlyArray<ScheduleId>;
     /** Whether `by` may see `schedule`; one it may not is `ScheduleUnknown` to it. */
     readonly sees: (schedule: Schedule, by: Actor, model: ReadModel) => boolean;
     /** Before each firing, and again inside the commit that starts or queues its Turn. */
@@ -113,6 +122,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
         by.kind === "user" ? Effect.void : Effect.fail(agentRefused(`schedules.${action}`)),
       refusedAtCommit: (_model, _schedule, action, by) =>
         by.kind === "user" ? null : agentRefused(`schedules.${action}`),
+      userPaused: () => [],
       sees: (_schedule, by) => by.kind === "user",
       check: () => null,
       limitAtCommit: () => null,

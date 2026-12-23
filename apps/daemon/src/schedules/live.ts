@@ -89,6 +89,10 @@ const unchanged = (current: Schedule, { schedule, manual }: Firing) =>
   same(current.authority, schedule.authority) &&
   (manual || (current.state === "active" && current.nextFiringAt === schedule.nextFiringAt));
 
+/** The user paused one of `now` after `asked` was read, so no Approval covers it. */
+const pausedSince = (asked: ReadonlyArray<ScheduleId>, now: ReadonlyArray<ScheduleId>) =>
+  now.some((id) => !asked.includes(id));
+
 /** Why whoever asked for "run now" may not run it any more; the rule's own firings have no asker. */
 type DeniedNow = (model: ReadModel, current: Schedule) => NotGranted | null;
 
@@ -396,6 +400,65 @@ const make = Effect.gen(function* () {
 
   // ── Changes ─────────────────────────────────────────────────────────────
 
+  /** Asks where the policy says to, then commits; `again` when the user paused another one since. */
+  const admitAndCreate = Effect.fnUntraced(function* (
+    input: ScheduleCreateInput,
+    by: Actor,
+    request: CommandId,
+    seen: ReadModel,
+    { at, endsAt }: { readonly at: number; readonly endsAt: string | null }
+  ) {
+    const admitted: Admitted = yield* policy.admit(input, by, seen);
+    const asked = policy.userPaused(seen, by);
+
+    const written = yield* write<ScheduleLimit | NotFound | typeof STALE>(
+      request,
+      (current, refuse) => {
+        if (bookOf(current).schedules.has(input.scheduleId)) return [];
+
+        if (!current.workspaces.has(input.workspaceId))
+          return refuse(new NotFound({ what: "workspace", id: input.workspaceId }));
+
+        if (pausedSince(asked, policy.userPaused(current, by))) return refuse(STALE);
+        const limit = policy.limitAtCommit(current, admitted, "create");
+
+        if (limit !== null) return refuse(limit);
+
+        return [
+          DomainEvent.cases.ScheduleCreated.make({
+            schedule: new Schedule({
+              id: input.scheduleId,
+              shortId: ScheduleShortId.make(`s${bookOf(current).made + 1}`),
+              workspaceId: input.workspaceId,
+              message: input.message,
+              rule: input.rule,
+              zone: input.zone,
+              graceSeconds: graceOf(input),
+              endsAt,
+              target: input.target,
+              ...admitted,
+              chain: [...admitted.chain],
+              state: "active",
+              pauseReason: null,
+              nextFiringAt: iso(nextFrom({ rule: input.rule, zone: input.zone, endsAt }, at) ?? at),
+              lastFiring: null,
+              consecutiveFailures: 0,
+              createdAt: iso(at),
+            }),
+          }),
+        ];
+      }
+    );
+
+    const { model, refused } = written;
+
+    if (refused !== undefined) return "kind" in refused ? { again: model } : yield* refused;
+
+    return {
+      made: yield* scheduleIn(model, input.scheduleId, input.scheduleId).pipe(Effect.orDie),
+    };
+  });
+
   const create = Effect.fnUntraced(function* (
     input: ScheduleCreateInput,
     by: Actor,
@@ -428,45 +491,13 @@ const make = Effect.gen(function* () {
     const target = targetRefusal(input.target, by, "schedules.create");
 
     if (target !== null) return yield* target;
-    const admitted: Admitted = yield* policy.admit(input, by, model);
+    let result = yield* admitAndCreate(input, by, request, model, { at, endsAt });
 
-    const written = yield* write<ScheduleLimit | NotFound>(request, (current, refuse) => {
-      if (bookOf(current).schedules.has(input.scheduleId)) return [];
+    // Each round needs another pause by the user, so this ends.
+    while (result.again !== undefined)
+      result = yield* admitAndCreate(input, by, request, result.again, { at, endsAt });
 
-      if (!current.workspaces.has(input.workspaceId))
-        return refuse(new NotFound({ what: "workspace", id: input.workspaceId }));
-      const limit = policy.limitAtCommit(current, admitted, "create");
-
-      if (limit !== null) return refuse(limit);
-
-      return [
-        DomainEvent.cases.ScheduleCreated.make({
-          schedule: new Schedule({
-            id: input.scheduleId,
-            shortId: ScheduleShortId.make(`s${bookOf(current).made + 1}`),
-            workspaceId: input.workspaceId,
-            message: input.message,
-            rule: input.rule,
-            zone: input.zone,
-            graceSeconds: graceOf(input),
-            endsAt,
-            target: input.target,
-            ...admitted,
-            chain: [...admitted.chain],
-            state: "active",
-            pauseReason: null,
-            nextFiringAt: iso(nextFrom({ rule: input.rule, zone: input.zone, endsAt }, at) ?? at),
-            lastFiring: null,
-            consecutiveFailures: 0,
-            createdAt: iso(at),
-          }),
-        }),
-      ];
-    });
-
-    if (written.refused !== undefined) return yield* written.refused;
-
-    return yield* scheduleIn(written.model, input.scheduleId, input.scheduleId).pipe(Effect.orDie);
+    return result.made;
   });
 
   const change = Effect.fnUntraced(function* (
@@ -610,13 +641,28 @@ const make = Effect.gen(function* () {
   const cancel = Effect.fnUntraced(function* (ref: ScheduleRef, by: Actor, request: CommandId) {
     // Replayed first: a cancelled Schedule is gone, so a retry would not find it.
     if (yield* replayed(request)) return;
-    const before = yield* find(ref, by);
-    yield* allowed(before, "cancel", by);
-    yield* write(request, (model) => {
-      const current = bookOf(model).schedules.get(before.id);
+    let stale = true;
 
-      return current === undefined ? [] : [cancellation(current)];
-    });
+    // Asks again when the user paused it after an agent's cancel was let through (V-508).
+    while (stale) {
+      const before = yield* find(ref, by);
+      yield* allowed(before, "cancel", by);
+
+      const { refused } = yield* write<typeof STALE>(request, (model, refuse) => {
+        const current = bookOf(model).schedules.get(before.id);
+
+        if (current === undefined) return [];
+
+        return pausedSince(
+          policy.userPaused(model, by, before),
+          policy.userPaused(model, by, current)
+        )
+          ? refuse(STALE)
+          : [cancellation(current)];
+      });
+
+      stale = refused === STALE;
+    }
   });
 
   const runNow = Effect.fnUntraced(function* (ref: ScheduleRef, by: Actor, request: CommandId) {

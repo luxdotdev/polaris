@@ -71,6 +71,7 @@ export const permissivePolicy = (
         ),
       authorize: () => Effect.void,
       refusedAtCommit: () => null,
+      userPaused: () => [],
       sees: () => true,
       check,
       limitAtCommit: () => null,
