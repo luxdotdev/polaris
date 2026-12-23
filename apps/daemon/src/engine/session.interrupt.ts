@@ -2,7 +2,14 @@
  * Stop in the Session machine (README.md here): the request, its end with no Harness to ask,
  * and what happens when the Harness never answers.
  */
-import { DomainEvent, type Turn, type TurnId } from "@polaris/protocol";
+import {
+  DomainEvent,
+  harnessEntry,
+  type HarnessKind,
+  type Turn,
+  type TurnId,
+  TurnItem,
+} from "@polaris/protocol";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { endTurn, withdrawPending } from "./session.events.ts";
 import type { SessionInput } from "./session.inputs.ts";
@@ -19,6 +26,10 @@ export const INTERRUPT_FORCED = "interrupt-forced";
 
 const FORCE_TOO_EARLY =
   "the Harness may still stop this Turn; force is for a Turn that didn't stop";
+
+/** What the Turn says when a forced Stop couldn't restart its Harness server (ENG-1181). */
+export const forceStopFailedMessage = (harness: HarnessKind) =>
+  `Couldn't restart the ${harnessEntry(harness)?.name ?? harness} server, so this turn is still working. Stop that server yourself to end it.`;
 
 export const stopRequest = (turn: Turn, at: string) =>
   turn.interruptRequestedAt == null
@@ -145,4 +156,35 @@ export const interruptExpired = (
   const reason = turn.interruptUnconfirmedAt == null ? INTERRUPT_UNCONFIRMED : INTERRUPT_FORCED;
 
   return endHere(record, turn, event.at, enq, withState && reason, false, true);
+};
+
+/**
+ * A forced Stop that couldn't restart the Harness server: the Turn stays in flight, and says so
+ * in an Error item. A Turn that ended meanwhile, another Turn or a later Stop is left alone.
+ */
+export const forceStopFailed = (
+  record: SessionRecord,
+  event: Pick<Expired, "turnId" | "requestedAt">,
+  enq: Enqueue
+) => {
+  const turn = workingTurn(record);
+
+  if (
+    turn?.id !== event.turnId ||
+    turn.interruptRequestedAt !== event.requestedAt ||
+    turn.interruptUnconfirmedAt == null
+  )
+    return HANDLED;
+
+  return settle(enq, record, [
+    DomainEvent.cases.TurnItemCompleted.make({
+      sessionId: record.session.id,
+      turnId: turn.id,
+      subagentId: null,
+      item: TurnItem.cases.Error.make({
+        id: `force-stop:${turn.id}`,
+        message: forceStopFailedMessage(record.session.harness),
+      }),
+    }),
+  ]);
 };

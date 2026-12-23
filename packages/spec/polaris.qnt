@@ -145,6 +145,7 @@ module polaris {
     | HStopExpired // the Daemon: the grace after InterruptRequested ran out (`interruptDeadline`)
     | HStopStuck // the Daemon: the grace ran out on a server that closing wouldn't stop
     | HStopForced // the Daemon: a forced Stop restarted the server (`reactors.ts` `forceStop`)
+    | HStopForceFailed // the Daemon: a forced Stop couldn't restart the server; the Turn says so
     | HServerLost // the Daemon: another session's forced Stop restarted this one's server
 
   /**
@@ -477,6 +478,9 @@ module polaris {
       | HStopForced =>
         // The server was restarted under it: now the work is over, and the Turn ends.
         if (inFlight(v, turn) and v.stuck) endStoppedTurn(v) else []
+      | HStopForceFailed =>
+        // The server is still up: the Turn stays in flight and gains only an Error item.
+        if (inFlight(v, turn) and v.stuck) [ItemCompleted(turn)] else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
       | HServerLost => recovery(v, true)
     }
@@ -721,6 +725,7 @@ module polaris {
       | HStopExpired => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopStuck => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopForced => v.turn == "working" and v.stuck
+      | HStopForceFailed => v.turn == "working" and v.stuck
       | HServerLost => true
     },
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: turn })),
@@ -1083,7 +1088,7 @@ module polaris {
     REQUESTS.map(r => HRequest(r)).union(REQUESTS.map(r => HWithdraw(r))).union(REQUESTS.map(r => HExpire(r)))
       .union(Set(HItem, HTurnStarted, HUserTurnStarted, HTurnEnded, HTurnFailed))
       .union(if (USAGE_LIMITS) Set(HTurnLimited) else Set())
-      .union(if (INTERRUPTS) Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HServerLost) else Set())
+      .union(if (INTERRUPTS) Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HStopForceFailed, HServerLost) else Set())
 
   action step = any {
     nondet c = CLIENTS.oneOf()
@@ -1146,7 +1151,7 @@ module polaris {
       clientSends(c, id, Continue(s)),
     },
     nondet s = SESSIONS.oneOf()
-    nondet ev = Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced).oneOf()
+    nondet ev = Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HStopForceFailed).oneOf()
     harnessReports(s, ev),
   }
 

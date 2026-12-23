@@ -258,6 +258,10 @@ export const eventSchemas = {
       ...At,
     })
   ),
+  /** A forced Stop of `turnId` couldn't restart its Harness server: the Turn stays in flight. */
+  "turn.forceStopFailed": standard(
+    Schema.Struct({ turnId: TurnId, requestedAt: Schema.String, ...At })
+  ),
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),

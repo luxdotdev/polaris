@@ -981,6 +981,41 @@ module polaris_test {
       .expect(harness == Set() and safety)
 
   /**
+   * ENG-1181: a forced Stop whose restart fails. The command was already acknowledged, so the
+   * Daemon records an Error item on the Turn, which stays in flight until a restart works.
+   */
+  run aForcedStopThatCantRestartSaysSoOnTheTurnTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopStuck))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(clientSends("mac", "k3", ForceStop("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopForceFailed))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k3") == [Ok(0)],
+        log[6] == { seq: 7, session: "s1", cmd: "", kind: ItemCompleted(1) },
+        log.length() == 7,
+        viewOf(log, "s1").turn == "working",
+        viewOf(log, "s1").stuck,
+        viewOf(log, "s1").state == "needs-you",
+        viewOf(log, "s1").pending == Set("r1"),
+        harness == Set("s1"),
+        reactor == Set(),
+        safety,
+      })
+      .then(harnessReports("s1", HStopForced))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(viewOf(log, "s1").turn == "interrupted" and viewOf(log, "s1").state == "dormant" and safety)
+
+  /**
    * ENG-1131: the session beside a forced Stop loses its Harness with the server. Its Turn is
    * Interrupted by the recovery rule, so it Needs You: no Turn ends unnoticed, none continues.
    */
