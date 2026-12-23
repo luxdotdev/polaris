@@ -38,6 +38,14 @@ let hosts = 0;
 
 const NOW = new Date("2026-12-10T15:00:00Z");
 
+/** Runs what a render or a press started: the fake Host's answers, then what they set off. */
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+
+const press = async (target: HTMLElement) => {
+  fireEvent.click(target);
+  await settle();
+};
+
 /** The page on a Host with a ready Claude Code and Schedules; `rows` are in its Host model. */
 const mount = async (
   rows: ReadonlyArray<Schedule>,
@@ -169,9 +177,7 @@ const mount = async (
     </AppProvider>
   );
 
-  await act(async () => {
-    await Bun.sleep(20);
-  });
+  await settle();
 
   return { screen, bridge, navigation };
 };
@@ -186,22 +192,13 @@ test("Schedule stays disabled with a message until a time is set, then saves tha
   expect(send(screen).hasAttribute("disabled")).toBe(true);
   expect(screen.getByTestId("when").textContent).toBe("at a time you pick");
 
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("when"));
-    await Bun.sleep(10);
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Weekdays 9:00" }));
-    await Bun.sleep(10);
-  });
+  await press(screen.getByTestId("when"));
+  await press(screen.getByRole("button", { name: "Weekdays 9:00" }));
 
   expect(screen.getByTestId("when").textContent).toBe("every weekday at 9:00");
   expect(send(screen).hasAttribute("disabled")).toBe(false);
 
-  await act(async () => {
-    fireEvent.click(send(screen));
-    await Bun.sleep(10);
-  });
+  await press(send(screen));
 
   const [created] = bridge.sent("schedules.create");
 
@@ -220,6 +217,7 @@ test("with no Schedules in the Workspace there is no list", async () => {
 test("the list shows a paused row as paused, and a click loads the row to Save", async () => {
   const paused = fixtureSchedule(2, {
     message: "Rotate the staging certificates",
+    rule: ScheduleRule.cases.Cron.make({ expression: "0 9 * * 1-5" }),
     state: "paused",
     pauseReason: "requested",
     nextFiringAt: null,
@@ -236,27 +234,20 @@ test("the list shows a paused row as paused, and a click loads the row to Save",
 
   expect(pausedRow?.textContent).toContain("paused");
 
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: /Rotate the staging certificates/ }));
-    await Bun.sleep(10);
-  });
+  await press(screen.getByRole("button", { name: /Rotate the staging certificates/ }));
 
   expect(send(screen).textContent).toBe("Save");
   expect(screen.getByRole("textbox", { name: "Prompt" }).textContent).toContain(
     "Rotate the staging certificates"
   );
+  expect(screen.getByTestId("when").textContent).toBe("every weekday at 9:00");
+  expect(send(screen).hasAttribute("disabled")).toBe(false);
 });
 
 /** Picks the "Weekdays 9:00" preset in the When popover. */
 const setWeekdays = async (screen: Awaited<ReturnType<typeof mount>>["screen"]) => {
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("when"));
-    await Bun.sleep(10);
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Weekdays 9:00" }));
-    await Bun.sleep(10);
-  });
+  await press(screen.getByTestId("when"));
+  await press(screen.getByRole("button", { name: "Weekdays 9:00" }));
 };
 
 const agentMade = () =>
@@ -276,19 +267,13 @@ test("an agent's schedule into its own session opens that session and never load
 
   expect(row.textContent).toContain("into Release checklist");
 
-  await act(async () => {
-    fireEvent.click(row);
-    await Bun.sleep(10);
-  });
+  await press(row);
 
   expect(navigation.store.getState().sessionId).toBe(SessionId.make("release"));
   expect(send(screen).textContent).toBe("Schedule");
 
   await setWeekdays(screen);
-  await act(async () => {
-    fireEvent.click(send(screen));
-    await Bun.sleep(10);
-  });
+  await press(send(screen));
 
   expect(bridge.sent("schedules.change")).toEqual([]);
   expect(bridge.sent("schedules.create")).toHaveLength(1);
@@ -318,10 +303,7 @@ test("editing names itself, and New schedule leaves it for a blank one", async (
   expect(screen.getByText("Editing schedule · webapp")).not.toBeNull();
   expect(send(screen).textContent).toBe("Save");
 
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("schedule-new"));
-    await Bun.sleep(10);
-  });
+  await press(screen.getByTestId("schedule-new"));
 
   expect(screen.getByText("New schedule · webapp")).not.toBeNull();
   expect(send(screen).textContent).toBe("Schedule");
@@ -340,20 +322,12 @@ test("a saved Daybreak default starts a Schedule on GPT-6-Sol without it, and sa
   );
 
   await setWeekdays(screen);
-  await act(async () => {
-    fireEvent.click(chip);
-    await Bun.sleep(10);
-  });
+  await press(chip);
   expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
-  await act(async () => {
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await Bun.sleep(10);
-  });
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await settle();
 
-  await act(async () => {
-    fireEvent.click(send(screen));
-    await Bun.sleep(10);
-  });
+  await press(send(screen));
 
   const [created] = bridge.sent("schedules.create");
 

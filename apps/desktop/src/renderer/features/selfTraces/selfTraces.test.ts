@@ -17,6 +17,11 @@ import {
   createRendererSelfTraces,
 } from "./index.ts";
 
+/** A console of our own: Self-Traces wrap the one they are given for as long as they are on. */
+const quietConsole = (): LogConsole => ({ warn: () => undefined, error: () => undefined });
+
+const connected: Array<(event: AppEvent) => void> = [];
+
 const fakeApi = (enabled: boolean) => {
   const batches: Array<ReadonlyArray<SelfSpan>> = [];
   const requests: Array<{ method: string; options: RequestOptions | undefined }> = [];
@@ -40,6 +45,7 @@ const fakeApi = (enabled: boolean) => {
     selfSpans: (spans) => void batches.push(spans),
     onAppEvent: (listener) => {
       onEvent = listener;
+      connected.push(listener);
 
       return () => undefined;
     },
@@ -53,7 +59,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const command = Commands.Continue({ sessionId: SessionId.make("s-1") });
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  // Off, so the process's console is no longer wrapped for the next test or file.
+  for (const send of connected.splice(0)) send({ kind: "self-traces", enabled: false });
+  standInBridge(null);
+});
 
 describe("renderer Self-Traces", () => {
   test("a dispatched command carries its Span's trace, and the Span reaches main, while on", async () => {
@@ -93,6 +103,7 @@ describe("renderer Self-Traces", () => {
 
     const local = createRendererSelfTraces({
       bridge: () => fake.api,
+      console: quietConsole(),
       setTimeout: (run) => {
         timers.add(run);
 
@@ -119,17 +130,21 @@ describe("renderer Self-Traces", () => {
 
     local.setEnabled(false);
     fake.emit({ kind: "self-traces", enabled: false });
-    local.flush();
 
     expect(timers.size).toBe(0);
     expect(traces.enabled()).toBe(false);
     expect(local.start("off")).toBeNull();
+
+    // On again: what was unsent when it went off is gone, not sent late.
+    local.setEnabled(true);
+    local.flush();
+
     expect(fake.batches).toHaveLength(0);
   });
 
   test("a console warning in the window becomes a polaris.log Span only while on", () => {
     const fake = fakeApi(true);
-    const target: LogConsole = { warn: () => undefined, error: () => undefined };
+    const target = quietConsole();
     const local = createRendererSelfTraces({ bridge: () => fake.api, console: target });
 
     target.warn("before");
@@ -153,7 +168,7 @@ describe("renderer Self-Traces", () => {
 
   test("a warning during an action is an event on its Span; once it ends, a polaris.log Span", () => {
     const fake = fakeApi(true);
-    const target: LogConsole = { warn: () => undefined, error: () => undefined };
+    const target = quietConsole();
     const timers: Array<() => void> = [];
     let actions: ActionTraces | null = null;
 
@@ -190,7 +205,7 @@ describe("renderer Self-Traces", () => {
 
   test("a child Span stays in its parent's Trace", () => {
     const fake = fakeApi(true);
-    const local = createRendererSelfTraces({ bridge: () => fake.api });
+    const local = createRendererSelfTraces({ bridge: () => fake.api, console: quietConsole() });
 
     local.setEnabled(true);
     local
