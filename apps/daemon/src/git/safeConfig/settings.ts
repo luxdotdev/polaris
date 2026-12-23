@@ -95,6 +95,18 @@ export const parseListing = (listing: string): ReadonlyArray<Entry> => {
 
 export type Pair = readonly [string, string];
 
+/** The last of the settings a listing runs with: git prints the environment's after every file's. */
+const LAST_SETTING = [...FIXED, ...HOST_SETTINGS].at(-1);
+
+/** Whether git's listing got past every config file; a repository can't give an entry this scope. */
+export const isWhole = (entries: ReadonlyArray<Entry>): boolean =>
+  entries.some(
+    (e) =>
+      e.scope === "command" &&
+      e.key === LAST_SETTING?.[0].toLowerCase() &&
+      e.value === LAST_SETTING[1]
+  );
+
 const driverOverride = ({ key, value }: Entry): ReadonlyArray<Pair> =>
   DRIVER.test(key) && !KNOWN_DRIVERS.has(value) ? [[key, ""]] : [];
 

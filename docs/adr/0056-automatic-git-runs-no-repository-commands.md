@@ -118,6 +118,13 @@ is plain, and only while nothing that decided it changed:
   each adds only a command-line entry no override reads, so a checkpoint's `-c` calls share
   the listing of plain ones instead of keeping a second copy that misses in step with it.
 
+A listing counts only when it reaches the last setting Polaris adds through `GIT_CONFIG_COUNT`:
+git prints those, in the `command` scope no file can claim, after every config file. Without that
+check a listing whose output was lost or cut short while git exited 0 passed for a repository
+that names no commands: the call ran its filters, and the cache kept the short listing for the
+calls after it (ENG-909). A short listing is read once more, then the call is refused. It costs
+no extra git.
+
 Any difference, or anything uncertain, lists again. With the cache the git bench is at
 parity with main (status 34 → 36 ms, a checkpoint 75 → 72 ms, 5 runs); the peak RSS of the
 Daemon and its gits is ~10% higher. Hashing instead of stat costs ~0.3 ms a call and two
