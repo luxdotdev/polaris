@@ -37,6 +37,8 @@ import { actorOf as connectionActorOf } from "../transport/actor.ts";
 import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
+import { reservedReceiptNamespace } from "../store/receipts.ts";
+import { opaqueAgentCommand } from "./agentCommandId.ts";
 import { Engine } from "./Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";
@@ -112,7 +114,13 @@ export const dispatchForClient = (
     if (refusal !== null) return yield* refusal;
     const connectionActor = connectionActorOf(client);
 
-    return yield* engine.dispatch({
+    // A reserved id stays as sent, so the Engine refuses it.
+    const committed =
+      connectionActor.kind === "agentSession" && reservedReceiptNamespace(commandId) === undefined
+        ? opaqueAgentCommand(connectionActor.sessionId, { commandId, command })
+        : { commandId, command };
+
+    const sent = engine.dispatch({
       agentSessionId:
         connectionActor.kind === "agentSession" ? connectionActor.sessionId : undefined,
       agentAuthorized: authorized && connectionActor.kind === "agentSession",
@@ -123,8 +131,7 @@ export const dispatchForClient = (
         Context.getOrUndefined(client.annotations, ClientName) === "polaris-cli"
           ? Starter.cases.Cli.make({})
           : Starter.cases.User.make({}),
-      commandId,
-      command,
+      ...committed,
       deviceLabel: Context.getOrUndefined(client.annotations, DeviceLabel) ?? UNKNOWN_DEVICE,
       actor: share?.actor ?? actorOf(client),
       extensionGrant: share?.grant ?? pairingOf(client)?.grant ?? null,
@@ -139,6 +146,11 @@ export const dispatchForClient = (
               hasMemoryOwnerAuthority(client.annotations)
           : undefined,
     });
+
+    // The caller knows its command by the id it sent.
+    return yield* Effect.catchTag(sent, "CommandRejected", ({ reason }) =>
+      Effect.fail(new CommandRejected({ commandId, reason }))
+    );
   });
 
 const DispatchHandler = ExtensionDaemonRpcs.toLayerHandler(
