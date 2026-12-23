@@ -28,7 +28,7 @@ export const NEW_SESSION_PAIRS: ReadonlyArray<ColourPair> = [
   ...onAnySurface(WHERE_LINE, "a link's underline", "exempt", ["textFaint"], {
     reason: DECORATION,
   }),
-  ...onAnySurface(WORKSPACE_SHEET, "text", "text", ["textSubtle", "textStrong"]),
+  ...onAnySurface(WORKSPACE_SHEET, "text", "text", ["textSubtle", "textStrong", "needsYouText"]),
   ...pairsOf(WORKSPACE_SHEET, "the worktree switch, on", "symbol", ["ground"], ["textDefault"]),
   ...pairsOf(
     WORKSPACE_SHEET,
