@@ -9,6 +9,7 @@ import {
   AttemptId,
   ConstellationNotification,
   Revision,
+  StallAudit,
   TaskDefinition,
   TaskProjection,
 } from "./domain.ts";
@@ -55,7 +56,42 @@ export class ConstellationDigest extends Schema.Class<ConstellationDigest>("Cons
   items: Schema.Array(ConstellationNotification),
   /** Absent from older Daemons and Client folds: read absent as false. */
   steered: Schema.optionalKey(Schema.Boolean),
+  /** The stall audit it carried, null when none; absent from an older Daemon, which can't say. */
+  audit: Schema.optionalKey(Schema.NullOr(StallAudit)),
 }) {}
+
+/** One line of a digest's stall audit as Clients show it; `taskId` null is about the Lead. */
+export interface StallLine {
+  readonly key: string;
+  readonly taskId: string | null;
+  readonly text: string;
+}
+
+/** A digest's stall audit, a line per Task, in the order the Lead reads them. */
+export const stallLines = (
+  audit: typeof StallAudit.Encoded | null | undefined,
+  attempts: ReadonlyArray<{ readonly id: string; readonly taskId: string }>
+): ReadonlyArray<StallLine> =>
+  audit == null
+    ? []
+    : [
+        ...(audit.slots ?? []).map((id) => ({
+          key: `slot:${id}`,
+          taskId: attempts.find((a) => a.id === id)?.taskId ?? id,
+          text: "stalled · holds a slot, no turn yet",
+        })),
+        ...audit.working.map((id) => ({
+          key: `working:${id}`,
+          taskId: id,
+          text: "waiting, not working",
+        })),
+        ...audit.gates.map((id) => ({
+          key: `gate:${id}`,
+          taskId: id,
+          text: "ready, not dispatched",
+        })),
+        ...(audit.lead ? [{ key: "lead", taskId: null, text: "nothing in flight" }] : []),
+      ];
 
 /** A handover (LeadChanged) and the graph as it stood at the switch (C9's structured part). */
 export class ConstellationHandover extends Schema.Class<ConstellationHandover>(

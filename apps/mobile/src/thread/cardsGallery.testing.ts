@@ -14,6 +14,7 @@ import {
   Revision,
   Task,
   SessionId,
+  StallAudit,
   TaskId,
   type Turn,
   TurnId,
@@ -73,11 +74,19 @@ const NOTES = {
   ),
 };
 
+const STALLED = new StallAudit({
+  key: "gallery",
+  working: [TaskId.make("A3")],
+  gates: [],
+  lead: true,
+});
+
 const digest = (
   turnId: string,
   minutes: number,
   items: ReadonlyArray<ConstellationNotification>,
-  steered = false
+  steered = false,
+  audit: StallAudit | null = null
 ) =>
   new ConstellationDigest({
     turnId: TurnId.make(turnId),
@@ -86,6 +95,7 @@ const digest = (
     at: iso(minutes),
     items,
     steered,
+    audit,
   });
 
 export const leadData = (): GalleryData => ({
@@ -203,7 +213,7 @@ export const leadCards = (): GivenConstellation => {
 
   const digests = [
     digest("t-0", 1, [NOTES.approved], true),
-    digest("t-1", 20, [NOTES.claimed, NOTES.blocked, NOTES.failed]),
+    digest("t-1", 20, [NOTES.claimed, NOTES.blocked, NOTES.failed], false, STALLED),
   ];
 
   return {

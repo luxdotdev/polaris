@@ -342,7 +342,7 @@ const stepFor = (event: Event, at: string): Step =>
             notifications: new Map(r.notifications).set(notification.id, notification),
           })
         ),
-      LeadNotified: ({ items, turnId, leadSessionId, revision, steered }) =>
+      LeadNotified: ({ items, turnId, leadSessionId, revision, steered, audit }) =>
         compose(
           (r) => ({
             ...r,
@@ -354,6 +354,7 @@ const stepFor = (event: Event, at: string): Step =>
                 leadSessionId,
                 revision,
                 at,
+                audit,
                 items: items.flatMap((id) => {
                   const n = r.notifications.get(id);
 

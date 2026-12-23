@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   DEFAULT_PRODUCT_TELEMETRY_SETTINGS as DEFAULTS,
@@ -69,6 +70,7 @@ const fixture = () => {
 test("a tier withdrawn before the sender has loaded is removed from the queue without a tick", async () => {
   const { queuePath, settings, options } = fixture();
   reportQueue(queuePath).enqueue(draft("2026-12-01T11:00:00Z"), start);
+  const { size } = statSync(queuePath);
 
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -79,8 +81,9 @@ test("a tier withdrawn before the sender has loaded is removed from the queue wi
         settings.set(PRODUCT_TELEMETRY_SETTING_KEY, { ...allOn, crashReports: false });
         settings.set(PRODUCT_TELEMETRY_SETTING_KEY, allOn);
 
+        // By size: on Windows, the file can't be replaced while a poll has it open to read.
         yield* Effect.promise(async () => {
-          while ((await Bun.file(queuePath).text()).includes("timeout")) await Bun.sleep(1);
+          while (statSync(queuePath).size === size) await Bun.sleep(1);
         });
       }).pipe(Effect.provide(daemonTelemetryLayer(options)));
     }).pipe(Effect.provide(TestClock.layer()))

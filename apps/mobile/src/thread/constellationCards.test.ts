@@ -1,3 +1,4 @@
+import { AttemptId, StallAudit, TaskId } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { paperConstellation } from "../constellation/output/paper.testing.ts";
 import { type DigestLedger, ledgerFrom } from "../constellation/useConstellation.ts";
@@ -63,47 +64,65 @@ describe("a Lead's transcript", () => {
     expect(cards.steers.get("t3:i2")?.count).toBe("1 update sent to the lead");
   });
 
-  const leadTurn = (id: string, prompt: string): CardTurn => ({
-    id,
-    index: 4,
-    startedAt: "2026-12-15T11:41:00.000Z",
-    prompt,
+  const stalled = new StallAudit({
+    key: "stalled",
+    working: [TaskId.make("C3")],
+    gates: [TaskId.make("G1")],
+    lead: true,
+    slots: [AttemptId.make("B3-a2")],
   });
 
-  const STALL = "Stalled: C3 is working with no active Turn and no queued input.";
+  const STALLED = [
+    ["B3", "waiting", "stalled · holds a slot, no turn yet"],
+    ["C3", "waiting", "waiting, not working"],
+    ["G1", "waiting", "ready, not dispatched"],
+    [null, "waiting", "nothing in flight"],
+  ];
 
-  test("an audit-only or mixed digest keeps its prompt as written", () => {
+  test("a stall audit's lines follow the digest's notifications, or stand alone (ENG-1684)", () => {
     const digests = [
-      digestOf("audit", []),
-      digestOf("mixed", [settledC3]),
-      digestOf("t1", [blockedB3]),
+      digestOf("audit", [], false, stalled),
+      digestOf("mixed", [settledC3], false, stalled),
     ];
 
-    const turns = [
-      leadTurn("audit", `Polaris · Hosts\n${STALL}\nNext: review Claims.`),
-      leadTurn("mixed", `Polaris · Hosts\nC3: claimed\n${STALL}\nNext: review Claims.`),
-      leadTurn("t1", "Polaris · Hosts\nB3: blocked by A3\nNext: review Claims."),
-    ];
+    const cards = transcriptCards(source, ledger(digests), { role: "lead" }, [], []);
+    const [alone, mixed] = ["audit", "mixed"].map((id) => digestIn(cards.prompts.get(id)));
 
-    const cards = transcriptCards(source, ledger(digests), { role: "lead" }, turns, []);
-
-    expect([...cards.prompts.keys()]).toEqual(["t1"]);
+    expect(alone?.count).toBe("4 updates sent to the lead");
+    expect(alone === undefined ? [] : text(alone)).toEqual(STALLED);
+    expect(mixed?.count).toBe("5 updates sent to the lead");
+    expect(mixed === undefined ? [] : text(mixed)).toEqual([
+      ["C3", "review", "claimed 4c19e2a"],
+      ...STALLED,
+    ]);
   });
 
-  test("a steered digest with a stall audit stays its steer", () => {
-    const steers = [
-      { key: "t3:i1", turnId: "t3", text: `${STEERED_DIGEST_OPENING}\nC3: claimed\n${STALL}` },
-    ];
+  test("a digest with nothing to list keeps its prompt, or its steer", () => {
+    const steers = [{ key: "t3:i1", turnId: "t3", text: `${STEERED_DIGEST_OPENING}\nStalled.` }];
 
     const cards = transcriptCards(
       source,
-      ledger([digestOf("t3", [settledC3], true)]),
+      ledger([digestOf("t1", []), digestOf("t3", [], true)]),
       { role: "lead" },
       [],
       steers
     );
 
-    expect(cards.steers.size).toBe(0);
+    expect([cards.prompts.size, cards.steers.size]).toEqual([0, 0]);
+  });
+
+  test("a steered digest's stall audit is on the card in its steer's place", () => {
+    const steers = [{ key: "t3:i1", turnId: "t3", text: `${STEERED_DIGEST_OPENING}\nStalled.` }];
+
+    const cards = transcriptCards(
+      source,
+      ledger([digestOf("t3", [], true, stalled)]),
+      { role: "lead" },
+      [],
+      steers
+    );
+
+    expect(cards.steers.get("t3:i1")?.lines.map((l) => l.taskId)).toEqual(["B3", "C3", "G1", null]);
   });
 
   test("each digest steer takes its own digest; one whose digest hasn't arrived stays", () => {
