@@ -40,6 +40,9 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ],
   ["V-249", '<login user="bob" password\n=\n"hunter2"/>', ["hunter2"]],
   ["V-249", '<login user="bob" password\n=\n"hunter2">x</login>', ["hunter2"]],
+  ["V-249", '<login password=\n"a>hunter2"/>', ["hunter2"]],
+  ["V-249", '<login password=\n"a>hunter2">x</login>', ["hunter2"]],
+  ["V-249", '<param name="password" value\n=\n"hunter2"/>', ["hunter2"]],
   [
     "V-249",
     '<credentials password\n="hunter2" type="x">hunter3</credentials>',

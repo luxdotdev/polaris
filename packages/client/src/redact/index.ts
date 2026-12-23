@@ -11,6 +11,7 @@ import {
   bearer,
   bearerCredential,
   bearerKey,
+  namesSecret,
   call,
   callCredential,
   netrcCredential,
@@ -26,7 +27,7 @@ import {
 import { sensitive, vendorToken } from "./keys.ts";
 import { numbered } from "./numbered.ts";
 import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, marker, pemEnd, type Range } from "./scan.ts";
+import { forgetLine, lineEnd, marker, pemEnd, type Range, valueEnd } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -89,10 +90,25 @@ let attributeTokens: Tokens | undefined;
 const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(["'])[^]*?(?:\3|(?=>?$))/g;
 
 // A quoted attribute may break lines around `=` or in its value, which the key rule does not read.
-const hideNamedAttributes = (attributes: string): string =>
-  attributes.replace(quotedAttribute, (whole: string, name: string, equals: string) =>
-    sensitive(name) ? `${name}${equals}${marker}` : whole
+const hideNamedAttributes = (attributes: string): string => {
+  const valueToo = namesSecret(attributes);
+
+  return attributes.replace(quotedAttribute, (whole: string, name: string, equals: string) =>
+    sensitive(name) || (valueToo && /^value$/i.test(name)) ? `${name}${equals}${marker}` : whole
   );
+};
+
+const closedValue = /(["'])[^]*?\1/g;
+
+// A `>` inside a quoted value cut the attributes short: where that value really ends.
+const cutValueEnd = (text: string, attributes: string, end: number): number => {
+  const quote = /["']/.exec(attributes.replace(closedValue, ""))?.[0];
+
+  if (quote === undefined) return end;
+  const close = text.indexOf(quote, end);
+
+  return close === -1 ? lineEnd(text, end) : close + 1;
+};
 
 // The outer scan is mid-match on its own pattern, so attributes are read with a second one.
 const redactAttributes = (attributes: string): string => {
@@ -105,16 +121,17 @@ const redactAttributes = (attributes: string): string => {
 };
 
 // Any element: the key rule reads an attribute on one line, so only line-broken ones need this.
-const brokenAttributes = (attributes: string | undefined, offset: number): Range | undefined => {
+const brokenAttributes = (
+  text: string,
+  attributes: string | undefined,
+  offset: number
+): Range | undefined => {
   if (attributes === undefined || !/[\r\n]/.test(attributes)) return;
 
   if (hideNamedAttributes(attributes) === attributes) return;
+  const end = cutValueEnd(text, attributes, offset + attributes.length);
 
-  return {
-    start: offset,
-    end: offset + attributes.length,
-    replacement: redactAttributes(attributes),
-  };
+  return { start: offset, end, replacement: redactAttributes(attributes) };
 };
 
 // Either the word or what follows `=` may be the secret, so the word goes with the key rule's value.
@@ -132,7 +149,9 @@ const keyedBearer = (text: string, offset: number): Range | undefined => {
     separator: "=",
   });
 
-  return { start: word.start, end: Math.max(word.end, value?.end ?? word.end) };
+  const plain = valueEnd(text, word.end, "assign");
+
+  return { start: word.start, end: Math.max(plain, value?.end ?? word.end) };
 };
 
 // An element's content is hidden and its attributes are scanned, not skipped (V-249).
@@ -144,7 +163,7 @@ const elementRange = (
 ): Range | undefined => {
   const range = xmlCredential(text, name, attributes, offset);
 
-  if (range === undefined) return brokenAttributes(attributes, offset);
+  if (range === undefined) return brokenAttributes(text, attributes, offset);
 
   if (range.start <= offset + 1) return range;
   const opening = text.slice(offset, range.start);

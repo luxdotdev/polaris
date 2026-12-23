@@ -57,6 +57,13 @@ const valueAttribute = /(?:^|\s)value\s*=/i;
 
 const nameAttribute = /(?:^|\s)(?:name|key)\s*=\s*(?:"([^"]{1,128})"|'([^']{1,128})')/i;
 
+/** `name="password"` or `key='token'` among the attributes: its `value` sibling is the secret. */
+export const namesSecret = (attributes: string): boolean => {
+  const named = nameAttribute.exec(attributes);
+
+  return named !== null && sensitive(named[1] ?? named[2] ?? "");
+};
+
 // `<param name="password">x</param>`: an element named by its attribute, with no `value` beside it.
 const namedByAttribute = (attributes: string): boolean => {
   if (valueAttribute.test(attributes)) return false;
