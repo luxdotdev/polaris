@@ -7,7 +7,7 @@
 import { dlopen, ptr, read } from "bun:ffi";
 import { renameSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { currentUserSid } from "../transport/windowsPipe/win32.ts";
+import { callWithLastError, currentUserSid } from "../transport/windowsPipe/win32.ts";
 import {
   environmentBlock,
   type Listener,
@@ -87,7 +87,8 @@ const nt = () => (lib ??= open()).ntdll.symbols;
 
 const wide = (value: string): Buffer => Buffer.from(`${value}\0`, "utf16le");
 
-const failed = (call: string) => new Error(`${call} failed (Win32 error ${k32().GetLastError()})`);
+const failed = (call: string, error = k32().GetLastError()) =>
+  new Error(`${call} failed (Win32 error ${error})`);
 
 const readWide = (address: bigint): string => {
   let out = "";
@@ -315,10 +316,16 @@ const ERROR_ALREADY_EXISTS = 183;
 /** Creates `path` owned by the user and open to them alone; false if it already exists. */
 export const createPrivateDirectory = (path: string): boolean =>
   withAttributes(privateSddl(thisUserSid(), "directory"), false, (attributes) => {
-    if (k32().CreateDirectoryW(wide(path), attributes)) return true;
+    const { result, error } = callWithLastError(
+      () => k32().CreateDirectoryW(wide(path), attributes),
+      (created) => created === 0,
+      () => k32().GetLastError()
+    );
 
-    if (k32().GetLastError() === ERROR_ALREADY_EXISTS) return false;
-    throw failed("CreateDirectoryW");
+    if (result) return true;
+
+    if (error === ERROR_ALREADY_EXISTS) return false;
+    throw failed("CreateDirectoryW", error);
   });
 
 const GENERIC_READ = 0x8000_0000;
