@@ -89,7 +89,7 @@ const candidateLiterals = (query: string): ReadonlyArray<RequiredLiteral> =>
  * more than MAX_CANDIDATES or the search ran out of time (not selective).
  */
 const filesContaining = (
-  finder: FileFinder,
+  finder: Pick<FileFinder, "grep">,
   literal: RequiredLiteral,
   budgetMs: number
 ): Array<string> | null => {
@@ -117,7 +117,7 @@ const filesContaining = (
  * the time budget, or a query fff's parser might read differently with a
  * glob in front.
  */
-export const narrowRegexGrep = (finder: FileFinder, query: string): Plan => {
+export const narrowRegexGrep = (finder: Pick<FileFinder, "grep">, query: string): Plan => {
   const tokens = query.trim().split(/\s+/);
 
   if (tokens.some(mayBeConstraint) || /﻿/.test(query)) return { full: true };

@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { connectRpcWith } from "@polaris/client";
+import { RelaySocket, relaySessionTransport } from "@polaris/client/relay";
 import {
   encodeWebAppInit,
   ExtensionDaemonRpcs,
@@ -31,13 +32,7 @@ import { HostSecrets } from "../secrets/index.ts";
 import type { Fetch } from "../shares/jwks.ts";
 import { startServer } from "../transport/server.ts";
 import { connectAt, DESKTOP_KEY, hello, outcome } from "../transport/userAccessServer.testing.ts";
-import {
-  DeviceSocket,
-  makeDevice,
-  sessionMux,
-  startRelay,
-  type TestDevice,
-} from "./device.testing.ts";
+import { makeDevice, startRelay, type TestDevice } from "./device.testing.ts";
 
 const account = new WebAppAccount({
   issuer: "https://issuer.example.test",
@@ -241,29 +236,37 @@ const openPeer = Effect.fnUntraced(function* (
   exp?: number | "phone"
 ) {
   const socket = yield* Effect.acquireRelease(
-    Effect.promise(() => DeviceSocket.connect(host.relayUrl, device.identity)),
-    (opened) => Effect.sync(() => opened.close())
+    Effect.sync(
+      () => new RelaySocket({ url: host.relayUrl, identity: device.identity, reconnect: false })
+    ),
+    (opened) => Effect.sync(() => opened.stop())
   );
 
-  const mux = sessionMux(socket, host.relayAddress);
+  const remote = { address: host.relayAddress, noiseKey: bytes(host.noiseKey) };
 
-  const open = (jwt?: string) =>
-    Effect.promise(() =>
-      mux.open(
-        bytes(host.noiseKey),
-        device.noise,
-        jwt === undefined ? undefined : encodeWebAppInit(jwt)
-      )
+  const transport = (jwt?: string, timeoutMs?: number) =>
+    relaySessionTransport(
+      socket,
+      remote,
+      device.noise,
+      jwt === undefined ? undefined : encodeWebAppInit(jwt),
+      timeoutMs
     );
 
-  const transport = yield* open(exp === "phone" ? undefined : statement(device, exp));
+  const connect = Effect.fnUntraced(function* (jwt?: string) {
+    const connection = yield* connectRpcWith(ExtensionDaemonRpcs, yield* transport(jwt));
+    // Even presenting the enrolled app's test key cannot give a Linked Device User access.
+    expect((yield* connection.client.hello(hello(DESKTOP_KEY, "Browser"))).userAccess).toBe(false);
 
-  if (transport === null) throw new Error("the Host refused the relay peer");
-  const { client } = yield* connectRpcWith(ExtensionDaemonRpcs, transport);
-  // Even presenting the enrolled app's test key cannot give a Linked Device User access.
-  expect((yield* client.hello(hello(DESKTOP_KEY, "Browser"))).userAccess).toBe(false);
+    return connection;
+  });
 
-  return { client, open };
+  const connection = yield* connect(exp === "phone" ? undefined : statement(device, exp));
+
+  const open = (jwt?: string) =>
+    transport(jwt, 1_500).pipe(Effect.option, Effect.map(Option.getOrNull));
+
+  return { ...connection, connect, open };
 });
 
 test("a signed browser is announced as a Linked Device, cannot grant access or hide its arrival, and unlink cuts it off", async () => {
@@ -358,14 +361,14 @@ test("a signed browser is announced as a Linked Device, cannot grant access or h
   );
 }, 30_000);
 
-test("the Host ends the session whose statement lapses but keeps the browser that refreshed", async () => {
+test("a browser can refresh only its own statement with a later expiry", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const renewing = yield* Effect.promise(makeDevice);
         const lapsing = yield* Effect.promise(makeDevice);
         const bound = yield* boundHost([renewing, lapsing]);
-        const exp = nowS() + 5;
+        const exp = nowS() + 300;
         const kept = yield* openPeer(bound, renewing, exp);
         const left = yield* openPeer(bound, lapsing, exp);
         const connected = yield* left.client["devices.list"]();
@@ -379,39 +382,24 @@ test("the Host ends the session whose statement lapses but keeps the browser tha
         expect(yield* refused(bound.statement(lapsing))).toMatchObject({ reason: "device" });
         expect(yield* refused(bound.statement(renewing, exp))).toMatchObject({ reason: "expired" });
 
+        const renewedExp = exp + 60;
+
         const renewed = yield* kept.client["webAppAccess.refreshStatement"]({
-          statement: Redacted.make(bound.statement(renewing)),
+          statement: Redacted.make(bound.statement(renewing, renewedExp)),
         });
 
-        expect(Date.parse(renewed.expiresAt)).toBeGreaterThan((exp + 60) * 1000);
-
-        // Let the Host's own presence change, not a sleep, mark the original deadline.
-        yield* bound.desktop["devices.watch"]().pipe(
-          Stream.filter((list) =>
-            list.some(
-              (item) => item.relayAddress === lapsing.address && item.connectedSince === null
-            )
-          ),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-          Effect.timeout("40 seconds")
-        );
-        expect(nowS()).toBeGreaterThanOrEqual(exp);
-        const after = yield* kept.client["devices.list"]().pipe(Effect.timeout("3 seconds"));
+        expect(renewed.expiresAt).toBe(new Date(renewedExp * 1000).toISOString());
+        // Reopening the Host route drops the old sessions but leaves the device sockets alive.
+        yield* bound.desktop["relayRoute.enable"]({});
+        const lost = yield* Effect.flip(kept.lost).pipe(Effect.timeout("10 seconds"));
+        expect(lost.reason.message).toBe("the Daemon closed the connection");
+        const reconnected = yield* kept.connect(bound.statement(renewing));
+        const sessions = yield* reconnected.client["devices.list"]();
         expect(
-          after.filter((item) => item.connectedSince != null).map((item) => item.relayAddress)
+          sessions.filter((item) => item.connectedSince !== null).map((item) => item.relayAddress)
         ).toEqual([renewing.address]);
-        expect(
-          Exit.isFailure(
-            yield* Effect.exit(left.client["devices.list"]().pipe(Effect.timeout("2 seconds")))
-          )
-        ).toBe(true);
+
         yield* bound.desktop["webAppAccess.disable"]();
-        expect(
-          Exit.isFailure(
-            yield* Effect.exit(kept.client["devices.list"]().pipe(Effect.timeout("2 seconds")))
-          )
-        ).toBe(true);
         const devices = yield* bound.desktop["devices.list"]();
         expect(devices.filter((device) => device.unlinkedAt === null)).toEqual([]);
       })

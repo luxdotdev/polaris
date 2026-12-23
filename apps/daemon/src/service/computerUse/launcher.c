@@ -184,9 +184,10 @@ static int supervise(pid_t child, int control) {
   EV_SET(&changes[count++], child, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   EV_SET(&changes[count++], control, EVFILT_READ, EV_ADD, 0, 0, NULL);
 
-  /* ESRCH: the tool was gone before the queue watched it, so waitpid has its status. */
-  if (kevent(queue, changes, count, NULL, 0, NULL) < 0 && errno != ESRCH)
-    fail(EXIT_SYSTEM, "kevent");
+  if (kevent(queue, changes, count, NULL, 0, NULL) < 0) {
+    if (errno != ESRCH) fail(EXIT_SYSTEM, "kevent");
+    goto reap;
+  }
 
   for (;;) {
     if (waitpid(child, &status, WNOHANG) == child) return exit_code_of(status);
@@ -196,6 +197,7 @@ static int supervise(pid_t child, int control) {
       fail(EXIT_SYSTEM, "kevent");
     }
 
+    if (event.filter == EVFILT_PROC) break;
     if (event.filter == EVFILT_SIGNAL) kill(child, (int)event.ident);
 
     if (event.filter == EVFILT_READ) {
@@ -209,6 +211,13 @@ static int supervise(pid_t child, int control) {
       }
     }
   }
+
+reap:
+  /* NOTE_EXIT and ESRCH can precede the child's waitable state; there's no next exit event. */
+  while (waitpid(child, &status, 0) < 0) {
+    if (errno != EINTR) fail(EXIT_SYSTEM, "waitpid");
+  }
+  return exit_code_of(status);
 }
 
 struct request {
