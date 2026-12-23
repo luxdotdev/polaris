@@ -13,6 +13,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { openings } from "../useOpenFolder.ts";
 import { OpenFolderDialog } from "./OpenFolderDialog.tsx";
 
@@ -115,7 +116,7 @@ const mount = async (folders: ReadonlyArray<FileEntry> = []) => {
   const settle = async (run: () => void = () => undefined) => {
     await act(async () => {
       run();
-      await Bun.sleep(5);
+      await drained();
     });
   };
 

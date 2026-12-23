@@ -13,6 +13,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AvailabilityReport } from "../model/options.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
@@ -151,7 +152,7 @@ const mount = async (first: HarnessKind, model: string | null = null) => {
   const settle = async (run: () => void) => {
     await act(async () => {
       run();
-      await Bun.sleep(5);
+      await drained();
     });
   };
 

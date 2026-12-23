@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { HostId, HostInfo, SessionId, WorkspaceId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../shared/api.ts";
 import type { DeepLink } from "../../shared/deepLink.ts";
+import { backToRealTimers } from "../features/session/timers.testing.ts";
 import { type AppState, initialState } from "../store/store.ts";
-import { onDeepLinkEvent } from "./deepLink.ts";
+import { DEEP_LINK_WAIT_MS, onDeepLinkEvent } from "./deepLink.ts";
 import { hostView } from "./fixtures.testing.ts";
 import type { SessionTarget, WorkspaceTarget } from "./navigation.ts";
 
@@ -54,7 +55,14 @@ const session = (hostId: string, id: string): DeepLink => ({
   sessionId: SessionId.make(id),
 });
 
-const nextTick = () => new Promise((resolve) => setTimeout(resolve, 5));
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(backToRealTimers);
+
+/** The whole wait for a Host passes. */
+const waitOut = () => jest.advanceTimersByTime(DEEP_LINK_WAIT_MS);
 
 describe("onDeepLinkEvent", () => {
   test("opens a session or a Workspace on the Host with that hostId", () => {
@@ -81,11 +89,11 @@ describe("onDeepLinkEvent", () => {
     expect(h.opened).toEqual([{ session: { hostKey: "pi", sessionId: "s1" } }]);
   });
 
-  test("gives up on a Host that never connects", async () => {
+  test("gives up on a Host that never connects", () => {
     const h = harness([]);
 
-    onDeepLinkEvent(session("h-gone", "s1"), h.app, h.actions, 1);
-    await nextTick();
+    onDeepLinkEvent(session("h-gone", "s1"), h.app, h.actions);
+    waitOut();
     h.app.setState({ hosts: [connected("late", "h-gone")] });
     expect(h.opened).toEqual([]);
     expect(h.messages).toEqual(["Connect the host to open this link"]);
@@ -114,12 +122,12 @@ describe("onDeepLinkEvent", () => {
     expect(h.opened).toEqual([{ docs: { slug: "install", hostKey: "pi" } }]);
   });
 
-  test("docs wait for startup and visibly explain when no Host connects", async () => {
+  test("docs wait for startup and visibly explain when no Host connects", () => {
     const h = harness([]);
     const link: DeepLink = { target: "docs", slug: "install" };
 
-    onDeepLinkEvent(link, h.app, h.actions, 1);
-    await nextTick();
+    onDeepLinkEvent(link, h.app, h.actions);
+    waitOut();
     expect(h.messages).toEqual(["Connect a host to ask about the docs"]);
     h.app.setState({ hosts: [connected("local", "h-local")] });
     expect(h.opened).toEqual([]);
@@ -130,12 +138,12 @@ describe("onDeepLinkEvent", () => {
     expect(h.opened).toEqual([{ docs: { slug: "install", hostKey: "local" } }]);
   });
 
-  test("a cached Host identity while offline still waits", async () => {
+  test("a cached Host identity while offline still waits", () => {
     const host = connected("pi", "h-pi");
     const h = harness([{ ...host, status: { ...host.status, state: "offline" } }]);
 
-    onDeepLinkEvent(session("h-pi", "s1"), h.app, h.actions, 1);
-    await nextTick();
+    onDeepLinkEvent(session("h-pi", "s1"), h.app, h.actions);
+    waitOut();
     expect(h.opened).toEqual([]);
     expect(h.messages).toEqual(["Connect the host to open this link"]);
   });

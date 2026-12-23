@@ -11,6 +11,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { polaris, standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { createOnboarding, OnboardingProvider } from "../index.ts";
 import type { Availability } from "../model.ts";
 import { Welcome } from "./Welcome.tsx";
@@ -118,14 +119,14 @@ const mount = async (hosts: ReadonlyArray<HostView>, sshHosts: ReadonlyArray<str
   const answer = async (result: Result<Availability>, index = asks.length - 1) => {
     await act(async () => {
       asks[index]?.resolve(result);
-      await Bun.sleep(1);
+      await drained();
     });
   };
 
   const setHosts = async (next: ReadonlyArray<HostView>) => {
     await act(async () => {
       store.setState({ hosts: [...next] });
-      await Bun.sleep(1);
+      await drained();
     });
   };
 

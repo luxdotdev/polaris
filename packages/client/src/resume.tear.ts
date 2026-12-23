@@ -181,6 +181,7 @@ class ResumeApp {
     return Effect.sync(() => {
       this.tearingDownRuns += 1;
     }).pipe(
+      // oxlint-disable-next-line polaris/no-fixed-sleep -- on the scheduler's virtual clock: no real time passes
       Effect.andThen(Effect.sleep("1 millis")),
       Effect.andThen(
         Effect.sync(() => {

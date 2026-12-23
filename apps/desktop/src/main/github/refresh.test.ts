@@ -149,11 +149,9 @@ describe("a signed-out account whose refresh token still works", () => {
         yield* second.requestsHeld(1);
         const removal = yield* Effect.forkChild(gh.removeAccount(1001), { startImmediately: true });
 
-        // A removal that didn't wait for the refresh ends here; one that does waits for `release`.
-        yield* Effect.raceFirst(
-          Fiber.await(removal),
-          Effect.promise(() => Bun.sleep(50))
-        );
+        // An account with no refresh in flight, removed after it, is gone; this one still waits.
+        yield* gh.removeAccount(1002);
+        expect(removal.pollUnsafe()).toBeUndefined();
         second.network.hold = null;
         release();
         yield* Fiber.join(removal);

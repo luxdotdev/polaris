@@ -164,7 +164,17 @@ test(
 test(
   "actual ordered acknowledgments/results/restart snapshots map to P1 language trace",
   async () => {
-    const f = await fixture();
+    const slowSent = Promise.withResolvers<void>();
+
+    const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+      ...port,
+      write: async (bytes) => {
+        await port.write(bytes);
+
+        if (new TextDecoder().decode(bytes).includes('"slow":true')) slowSent.resolve();
+      },
+    }));
+
     const events: (typeof LanguageTrace.Type)["events"][number][] = [];
 
     try {
@@ -239,7 +249,8 @@ test(
           (error: LanguageError) => Schema.is(LanguageError)(error) && error.reason === "cancelled"
         );
 
-      await Bun.sleep(10);
+      // The server has the request, so the cancel below is of one in flight.
+      await slowSent.promise;
       events.push({
         event: LanguageTraceEvent.cases.Request.make({
           context: 0,

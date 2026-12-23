@@ -5,7 +5,7 @@
 import { launchDaemon, type TestDaemon } from "@polaris/sdk/testing";
 import { SessionId, SessionStreamItem, WorkspaceId } from "@polaris/protocol";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Predicate, Stream } from "effect";
 import { startDevBridge, type DevBridgeServer } from "./devBridge.ts";
 import { attachmentStore, stagedIds, stagePicked } from "../src/composer/attach.ts";
 import { startDictation } from "../src/composer/voice.ts";
@@ -64,22 +64,23 @@ afterAll(async () => {
 
 const NOTES = new TextEncoder().encode("Resume from the last acknowledged frame.\n");
 
-const firstTurn = async (sessionId: SessionId) => {
-  for (let i = 0; i < 100; i++) {
-    const turn = await connection.run((client) =>
-      client.subscribeSession({ sessionId, afterSequence: null, turnLimit: null }).pipe(
-        Stream.filter(SessionStreamItem.guards.Snapshot),
-        Stream.runHead,
-        Effect.map((snapshot) => Option.getOrThrow(snapshot).turns[0]?.turn ?? null)
-      )
-    );
+/** The session's first Turn: in its snapshot, or as it starts. */
+const firstTurn = (sessionId: SessionId) =>
+  connection.run((client) =>
+    client.subscribeSession({ sessionId, afterSequence: null, turnLimit: null }).pipe(
+      Stream.map((item) => {
+        if (SessionStreamItem.guards.Snapshot(item)) return item.turns[0]?.turn ?? null;
 
-    if (turn !== null) return turn;
-    await Bun.sleep(100);
-  }
+        if (!SessionStreamItem.guards.Event(item)) return null;
+        const { event } = item.envelope;
 
-  throw new Error("the session never began a Turn");
-};
+        return Predicate.isTagged(event, "TurnStarted") ? event.turn : null;
+      }),
+      Stream.filter(Predicate.isNotNull),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow)
+    )
+  );
 
 test("a picked file stages on the Host and Start carries it into the first Turn", async () => {
   const target = { connection, workspaceId, sessionId: null };

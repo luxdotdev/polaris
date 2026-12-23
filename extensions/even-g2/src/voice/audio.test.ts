@@ -3,21 +3,20 @@ import { audioFeed } from "./audio.ts";
 
 test("keeps frames pushed before reading, waits for more, and ends when told", async () => {
   const feed = audioFeed();
-  const read: Array<number> = [];
+  const reader = feed[Symbol.asyncIterator]();
 
   feed.push(new Uint8Array([1]));
+  expect((await reader.next()).value).toEqual(new Uint8Array([1]));
 
-  const reading = (async () => {
-    for await (const frame of feed) read.push(frame[0] ?? -1);
-  })();
+  // Asked before the next frame is pushed, so it waits for it.
+  const waiting = reader.next();
 
-  await Bun.sleep(5);
   feed.push(new Uint8Array([2]));
   feed.end();
   feed.push(new Uint8Array([3]));
-  await reading;
 
-  expect(read).toEqual([1, 2]);
+  expect((await waiting).value).toEqual(new Uint8Array([2]));
+  expect((await reader.next()).done).toBe(true);
 });
 
 test("bounds queued bytes and discards the partial recording on overflow", async () => {
