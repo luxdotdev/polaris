@@ -331,7 +331,11 @@ describe("nightly build", () => {
       Object.entries(nightly.jobs)
         .filter(([, job]) => holdsSecrets(job))
         .map(([name]) => name)
-    ).toEqual(["release"]);
+    ).toEqual(["release", "ci-red"]);
+    expect(JSON.stringify(nightly.jobs["ci-red"]).match(/secrets\.\w+/g)).toEqual([
+      "secrets.LINEAR_CLIENT_ID",
+      "secrets.LINEAR_CLIENT_SECRET",
+    ]);
 
     const declared = Schema.decodeUnknownSync(
       Schema.Struct({
@@ -352,6 +356,16 @@ describe("nightly build", () => {
 
       expect(used).toEqual(APPLE_SECRETS);
     }
+  });
+
+  test("a failed, cancelled or runnerless job of any kind is reported, from main only", () => {
+    const { "ci-red": report, ...reported } = nightly.jobs;
+
+    expect(report?.needs).toEqual(Object.keys(reported));
+    expect(report?.if).toBe("${{ always() && github.ref == 'refs/heads/main' }}");
+    expect(report?.steps?.at(-1)?.run).toBe(
+      'bun tooling/ci/ciRed.ts --workflow "Nightly build" --ignore ci-red --no-runner-is-red'
+    );
   });
 
   test("before anything is signed, metadata checks the nightly tag still names the commit, built on main", () => {

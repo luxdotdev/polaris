@@ -151,6 +151,9 @@ What replaces the reviewer:
   secrets by name, never `inherit`, and `release.yml` declares each, required but for the optional
   `MACOS_SIGNING_IDENTITY`. Only the jobs in
   the `nightly` environment read them, and that environment supplies their values.
+- `ci-red` reports the run's failed and cancelled jobs in Linear (ENG-984). It holds only the Linear
+  app's credentials and reads; since nothing re-runs this workflow, it also reports a job no runner
+  acquired, which ADR 0097 leaves unreported elsewhere.
 - Tags pushed with the workflow token start no workflow, so a nightly tag never runs `release.yml`
   as a stable release; one pushed by hand fails `metadata`.
 

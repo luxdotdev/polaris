@@ -49,11 +49,20 @@ const RECOVERED = "Recovered:";
 /** What a check reports when no runner acquired its job: no result, so neither red nor green. */
 export const NO_RUNNER = "no_runner";
 
+/** The same job where no re-run is coming: `noRunnerIsRed` makes it red, in these words. */
+const UNACQUIRED = "got no runner";
+
+/** Checks of a workflow nothing re-runs (Nightly build): a job without a runner is a failure there. */
+export const noRunnerIsRed = (checks: ReadonlyArray<Check>): ReadonlyArray<Check> =>
+  checks.map((check) =>
+    check.conclusion === NO_RUNNER ? { ...check, conclusion: UNACQUIRED } : check
+  );
+
 /** Attempts a run gets: the first, and one re-run of jobs no runner acquired. */
 export const MAX_ATTEMPTS = 2;
 
 /** A job cancelled inside a run that wasn't: a job timeout or a lost runner. */
-const RED = new Set(["failure", "timed_out", "cancelled"]);
+const RED = new Set(["failure", "timed_out", "cancelled", UNACQUIRED]);
 
 const PASSED = new Set(["success", "skipped"]);
 
@@ -63,6 +72,8 @@ export const MAX_TESTS = 30;
 export const titleOf = (workflow: string, check: string) => `${TITLE_PREFIX}${workflow} / ${check}`;
 
 const testsSection = (check: Check): string => {
+  if (check.conclusion === UNACQUIRED) return "It never started, so it has no log. Re-run the job.";
+
   if (check.failingTests.length === 0)
     return "No failing test was named in the log; the job's log has the failure.";
 
