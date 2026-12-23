@@ -1,5 +1,5 @@
 ---
-status: accepted (ENG-1648, ENG-1649)
+status: accepted (ENG-1648, ENG-1649, ENG-1654)
 ---
 
 # Daybreak is a session option on a Model that takes it
@@ -83,6 +83,10 @@ Wherever a Model, effort and service tier travel, `daybreak` travels too. Absent
 | `HarnessSelection` (`suggested`, Constellation defaults, the Navigator Lead) | `daybreak?: boolean` | off |
 | `SweepPair`, `TaskSweep.Pair`, `SweepPairing` | `daybreak?: boolean` | off |
 | A Linked Device's `StartSession` | `daybreak?: boolean` | off |
+| `ScheduleStartOptions` | `daybreak?: boolean` | off |
+| `ReviewerChoice`, `ReviewerRun`, `Walkthrough` | `daybreak?: boolean` | off |
+| `WalkthroughSettings` | `daybreak?: boolean` | the Reviewer's, for the same Harness and no Model of its own; else off |
+| `SuggestedReplyFallback` | `daybreak?: boolean` | off |
 
 Only Codex takes it. On another Harness the Daemon refuses `daybreak: true`, as it refuses
 a service tier there; it never drops the option and runs the Turn without it.
@@ -143,6 +147,24 @@ Decoders ignore keys they don't know, so an older Daemon would drop `daybreak: t
 the Turn without the program. A Daemon advertises `session.daybreak` once it honours the
 field, and a Client offers Daybreak only to a Daemon that does. Against an older Daemon a
 Client keeps offering the alias's row while it lasts.
+
+### Saved picks: Schedules, the Reviewer and Suggested Replies (ENG-1654)
+
+These are picks a Host saves and runs later, so the choice is read again each time:
+
+- A retired Blue id saved in one maps forward when it is read (`normalizedPick`): a Schedule in
+  its fold and its row, a Reviewer choice as it resolves, a fallback as its setting loads.
+- A Schedule that names Daybreak Red, or Daybreak off Codex, is refused when it is made or
+  changed. The Reviewer's settings are saved as given and its session's start is refused.
+- An agent's Schedule starts a session with Daybreak only when the agent's own session has it,
+  and the Grant Approval names it.
+- A Suggested Reply is a one-shot request, not a Turn of a session. It asks for
+  `cyberAccessProgram: "daybreakBlue"` the same way, and checks the Model's row first, because a
+  Model without Daybreak fails only after about 20 s. A fallback that can't run (Red, off Codex,
+  a Model without Daybreak) hands over to the next one, as any failing fallback does.
+
+A Daemon advertises `session.daybreak-choices` for these: one with only `session.daybreak` drops
+the field from them.
 
 ## Compatibility
 

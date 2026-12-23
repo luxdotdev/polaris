@@ -80,6 +80,27 @@ export const normalizeDaybreak = (pick: {
 };
 
 /**
+ * A saved pick with a retired Blue id mapped forward; anything else is returned as it is. A Red
+ * id stays intact, so whatever runs the pick refuses it.
+ */
+export const normalizedPick = <
+  T extends { readonly model?: ModelId | null; readonly daybreak?: boolean },
+>(
+  choice: T
+) => {
+  const result = normalizeDaybreak({ model: choice.model ?? null, daybreak: choice.daybreak });
+
+  if (
+    Result.isFailure(result) ||
+    result.success.model === null ||
+    result.success.model === choice.model
+  )
+    return choice;
+
+  return { ...choice, model: result.success.model, daybreak: true };
+};
+
+/**
  * The account's Daybreak from its Models: granted when any takes it, not granted when the
  * Harness reports Daybreak and none does, unknown when no Model reports it.
  */

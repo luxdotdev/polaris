@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ScheduleAuthority, ScheduleTarget, Starter, WorkspaceId } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
+import { scheduleDescription, scheduleTargetRefusal } from "./authority.ts";
 import { waitForModel } from "./events.testing.ts";
 import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
@@ -106,6 +107,34 @@ test("a Schedule may not exceed its creator's Workspace, Harness, permission mod
       );
       expect(yield* refusal(ScheduleTarget.cases.OwnSession.make({ sessionId: child }))).toContain(
         "own session"
+      );
+    })
+  ));
+
+test("an agent schedules a session with Daybreak only from a session that has it, and the Approval says so", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const plain = yield* s.store.model;
+      const { start } = newSession();
+
+      const target = ScheduleTarget.cases.NewSession.make({
+        start: { ...start, model: "gpt-6-sol", daybreak: true },
+      });
+
+      const refusal = (daybreak: boolean) =>
+        scheduleTargetRefusal(
+          patched(plain, root, { model: "gpt-6-sol", daybreak }),
+          patched(plain, root, { model: "gpt-6-sol", daybreak }).sessions.get(root)!.session,
+          s.workspace,
+          target
+        );
+
+      expect(refusal(false)).toContain("without Daybreak");
+      expect(refusal(true)).toBeNull();
+      expect(scheduleDescription(plain, input(s.workspace, target))).toContain(
+        "Model: gpt-6-sol · Daybreak"
       );
     })
   ));

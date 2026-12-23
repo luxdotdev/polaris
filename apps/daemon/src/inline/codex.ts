@@ -2,6 +2,7 @@ import { InlineError, type InlinePatch } from "@polaris/protocol";
 import { Effect, Option, Predicate, Queue, Schema, type Scope } from "effect";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { connectStdio, type RpcConnection, type Incoming } from "../harness/codex/RpcConnection.ts";
+import { requireDaybreak } from "../harness/codex/models.ts";
 import type { InlineBackend, Progress } from "./backend.ts";
 import type { StructuredJob } from "./structured.ts";
 import { decodePatchText, harnessPrompt, instructions, patchJsonSchema } from "./patch.ts";
@@ -13,6 +14,8 @@ const Config = Schema.Struct({
 });
 
 const Thread = Schema.Struct({
+  /** The Model it runs, also when the job names none. */
+  model: Schema.optionalKey(Schema.String),
   thread: Schema.Struct({ id: Schema.String }),
   sandbox: Schema.Struct({
     type: Schema.Literal("readOnly"),
@@ -150,7 +153,7 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   const conn = yield* connect;
   yield* conn.request("initialize", {
     clientInfo: { name: "polaris", title: "Polaris", version: "0.0.0" },
-    capabilities: { experimentalApi: false, requestAttestation: false },
+    capabilities: { experimentalApi: job.daybreak === true, requestAttestation: false },
   });
 
   yield* conn.notify("initialized");
@@ -224,6 +227,10 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
   let turnId: string | null = null;
 
   yield* alive;
+
+  // Refused here: on a Model without Daybreak, Codex accepts the Turn and retries for 20 s.
+  if (job.daybreak === true) yield* requireDaybreak(conn, job.model ?? thread.model ?? null);
+
   yield* Effect.addFinalizer(() =>
     turnId === null
       ? Effect.void
@@ -241,10 +248,13 @@ export const codexStructured = Effect.fn("harness.codex.structured")(function* (
     input: [{ type: "text", text: job.prompt, text_elements: [] }],
   };
 
+  const programmed =
+    job.daybreak === true ? { ...turnStart, cyberAccessProgram: "daybreakBlue" } : turnStart;
+
   const turn = yield* Schema.decodeUnknownEffect(Turn)(
     yield* conn.request(
       "turn/start",
-      job.schema === undefined ? turnStart : { ...turnStart, outputSchema: job.schema }
+      job.schema === undefined ? programmed : { ...programmed, outputSchema: job.schema }
     )
   ).pipe(
     Effect.mapError(

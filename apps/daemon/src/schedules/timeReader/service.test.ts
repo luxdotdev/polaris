@@ -34,12 +34,16 @@ const unreadable = ScheduleTimeReading.cases.Unreadable.make({});
  * decodes it; any other model fails as a signed-out Harness does.
  */
 const fakeBackend = (answers: ReadonlyMap<string, Schema.Json>) => {
-  const asked: Array<{ readonly model: string; readonly prompt: string }> = [];
+  const asked: Array<{
+    readonly model: string;
+    readonly prompt: string;
+    readonly daybreak: boolean;
+  }> = [];
 
   const backend: TimeBackend = (harness, job) => {
     const model = `${harness}:${job.model}`;
     const answer = answers.get(model);
-    asked.push({ model, prompt: job.prompt });
+    asked.push({ model, prompt: job.prompt, daybreak: job.daybreak === true });
 
     return answer === undefined
       ? Effect.fail(new HarnessError({ harness, message: "signed out" }))
@@ -196,6 +200,16 @@ test("fallback order: the Setting's choice, then Suggested Reply's picks, skippi
 
   expect(asked.map((a) => a.model)).toEqual(["claude:claude-sonnet-5-5", CODEX, CLAUDE]);
   expect(result.rule).toEqual(ScheduleRule.cases.Once.make({ at: "2026-12-11T13:00:00.000Z" }));
+});
+
+test("a choice saved with a retired Daybreak id is asked as gpt-6-sol with Daybreak", async () => {
+  const { backend, asked } = fakeBackend(
+    new Map([["codex:gpt-6-sol", '{"kind":"none","at":null,"cron":null}']])
+  );
+
+  const choice = { harness: "codex", model: "daybreak-blue", effort: null } as const;
+  expect(await read("when it rains", { backend, choice })).toEqual(unreadable);
+  expect(asked).toMatchObject([{ model: "codex:gpt-6-sol", daybreak: true }]);
 });
 
 test("fallback order: a Harness that isn't ready is never asked", async () => {

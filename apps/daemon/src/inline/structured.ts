@@ -8,6 +8,8 @@ export interface StructuredJob {
   readonly schema: typeof Schema.Json.Type;
   readonly model: string | null;
   readonly effort: string | null;
+  /** Codex's Daybreak Blue (ADR 0147); absent is off. */
+  readonly daybreak?: boolean;
   /** Claude Code's `Read` tool; without it the Harness sees only the prompt. */
   readonly read: boolean;
 }

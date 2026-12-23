@@ -36,6 +36,7 @@ import { Engine } from "../engine/Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { Actor } from "../transport/actor.ts";
+import { daybreakTargetRefusal } from "./daybreak.ts";
 import { type DueOccurrence, dueOccurrence, nextAfter, nextFrom } from "./due.ts";
 import { isScheduleEvent } from "./eventTags.ts";
 import {
@@ -51,7 +52,7 @@ import {
   type Settled,
   STALE,
 } from "./firing.ts";
-import { emptySchedules, patchSchedule, scheduleIdOf } from "./fold.ts";
+import { emptySchedules, forwardTarget, patchSchedule, scheduleIdOf } from "./fold.ts";
 import { handedOff, settlerFor, pendingFirings } from "./handoff.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
@@ -110,16 +111,17 @@ const graceOf = (input: ScheduleCreateInput) => {
   return Predicate.isTagged(input.rule, "Once") ? null : SCHEDULE_RECURRING_GRACE_SECONDS;
 };
 
-/** An agent may send a Schedule only into its own session. */
+/** An agent may send a Schedule only into its own session; Daybreak only to a Model that has it. */
 const targetRefusal = (target: Schedule["target"], by: Actor, what: string) =>
-  Predicate.isTagged(target, "OwnSession") &&
+  daybreakTargetRefusal(target, what) ??
+  (Predicate.isTagged(target, "OwnSession") &&
   !(by.kind === "agentSession" && by.sessionId === target.sessionId)
     ? new NotGranted({
         what,
         needed: null,
         reason: "A Schedule can send a Turn only into the session of the agent that makes it.",
       })
-    : null;
+    : null);
 
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -397,10 +399,11 @@ const make = Effect.gen(function* () {
   // ── Changes ─────────────────────────────────────────────────────────────
 
   const create = Effect.fnUntraced(function* (
-    input: ScheduleCreateInput,
+    asked: ScheduleCreateInput,
     by: Actor,
     request: CommandId
   ) {
+    const input = { ...asked, target: forwardTarget(asked.target) };
     const model = yield* store.model;
     const existing = bookOf(model).schedules.get(input.scheduleId);
 
@@ -471,10 +474,13 @@ const make = Effect.gen(function* () {
 
   const change = Effect.fnUntraced(function* (
     ref: ScheduleRef,
-    edit: ScheduleChange,
+    asked: ScheduleChange,
     by: Actor,
     request: CommandId
   ) {
+    const edit =
+      asked.target === undefined ? asked : { ...asked, target: forwardTarget(asked.target) };
+
     const before = yield* find(ref, by);
 
     if (yield* replayed(request)) return before;

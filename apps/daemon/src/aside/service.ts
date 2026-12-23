@@ -269,7 +269,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
         return yield* runner(
           by.harness,
-          { instructions, prompt, model: by.model, effort: by.effort },
+          { instructions, prompt, model: by.model, effort: by.effort, daybreak: by.daybreak },
           dir,
           (text) =>
             Effect.suspend(() => {

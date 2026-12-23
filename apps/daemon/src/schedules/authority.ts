@@ -91,6 +91,9 @@ const newSessionRefusal = (
   if (start.model !== creator.model)
     return `This session runs ${creator.model ?? "the Harness default model"}; its Schedules start sessions on the same model.`;
 
+  if (start.daybreak === true && !creator.daybreak)
+    return "This session runs without Daybreak; only the user can schedule a session with it.";
+
   if (modeRank(start.permissionMode) > modeRank(creator.permissionMode))
     return `This session runs in ${creator.permissionMode}; only the user can schedule a session in ${start.permissionMode}.`;
 
@@ -194,7 +197,7 @@ const ruleText = (rule: ScheduleRule, zone: string) =>
 const targetText = (target: ScheduleTarget) =>
   Predicate.isTagged(target, "OwnSession")
     ? "Sends a Turn to this session"
-    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}`;
+    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}${target.start.daybreak === true ? " · Daybreak" : ""}`;
 
 /**
  * What the Grant Approval shows: when, in which Workspace, what it starts, and the whole

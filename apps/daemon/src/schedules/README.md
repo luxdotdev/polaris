@@ -24,6 +24,7 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 | `handoff.ts` | A firing between its Turn's admission and its outcome: `ScheduleHandedOff`, settling a pending handoff from the Engine's delivery receipts (`engine/scheduleDelivery.ts`) and the Turn, without any dispatch path on boot. |
 | `policy.ts` | `ScheduleAuthorityPolicy`, the seam the scheduler asks: `layer` is D2's Grant policy (`authority.ts`); `layerDefault` serves the user alone and refuses every agent. |
 | `authority.ts` | D2's Grant policy: admit, authorize, visibility, the fire-time check and the agent limit. |
+| `daybreak.ts` | Refuses a Schedule whose every firing would be: Daybreak Red, or Daybreak off Codex (ADR 0147). `fold.ts` maps a retired Blue id forward. |
 | `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. |
 | `timeReader/` | The live reader, `scheduleTimeReaderLive()`: common words in code, the rest by one small model with Suggested Reply's fallbacks (see its README). `scheduleHandlersLive` in `rpc.ts` serves it; `transport/serve.ts` mounts that. |
 | `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services; `transport/serve.ts` mounts it over `SchedulesLive`. |

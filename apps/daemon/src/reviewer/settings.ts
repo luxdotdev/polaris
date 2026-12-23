@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   AUTO_REVIEWERS,
   type HostHarnesses,
+  normalizedPick,
   ResolvedReviewer,
   ReviewerChoice,
   ReviewerSettings,
@@ -40,6 +41,9 @@ export const saveSettings = (path: string, settings: ReviewerSettings) =>
 const isReady = (harnesses: HostHarnesses, choice: ReviewerChoice): boolean =>
   harnesses.harnesses.some((h) => h.harness === choice.harness && h.status === "ready");
 
+/** A saved choice with a retired Daybreak id mapped forward (ADR 0147). */
+const saved = (choice: ReviewerChoice) => ReviewerChoice.make(normalizedPick(choice));
+
 /** The Reviewer for `workspaceId` (or the Host default for null) given what is ready. */
 export const resolveReviewer = (
   settings: ReviewerSettings,
@@ -49,11 +53,15 @@ export const resolveReviewer = (
   const override = workspaceId === null ? undefined : settings.workspaces[workspaceId];
 
   if (override !== undefined) {
-    return ResolvedReviewer.make({ choice: override, source: "workspace", note: null });
+    return ResolvedReviewer.make({ choice: saved(override), source: "workspace", note: null });
   }
 
   if (settings.default !== null) {
-    return ResolvedReviewer.make({ choice: settings.default, source: "settings", note: null });
+    return ResolvedReviewer.make({
+      choice: saved(settings.default),
+      source: "settings",
+      note: null,
+    });
   }
 
   const auto = AUTO_REVIEWERS.find((choice) => isReady(harnesses, choice)) ?? null;

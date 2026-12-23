@@ -95,16 +95,20 @@ export class ScheduleHostTime extends Context.Reference<HostTime>("polaris/mcp/S
 }) {}
 
 /** A worktree session's firings work in that worktree; any other's in the Workspace directory. */
-const startOf = (session: AgentSession): ScheduleStartOptions => ({
-  harness: session.harness,
-  model: session.model,
-  effort: session.effort ?? null,
-  permissionMode: session.permissionMode,
-  placement:
-    session.worktreeId === null
-      ? SchedulePlacement.cases.InPlace.make({})
-      : SchedulePlacement.cases.ExistingWorktree.make({ path: session.cwd }),
-});
+const startOf = (session: AgentSession): ScheduleStartOptions => {
+  const start = {
+    harness: session.harness,
+    model: session.model,
+    effort: session.effort ?? null,
+    permissionMode: session.permissionMode,
+    placement:
+      session.worktreeId === null
+        ? SchedulePlacement.cases.InPlace.make({})
+        : SchedulePlacement.cases.ExistingWorktree.make({ path: session.cwd }),
+  };
+
+  return session.daybreak ? { ...start, daybreak: true } : start;
+};
 
 /** The Daemon's adapter: the caller and the Host's Workspaces as the store holds them now. */
 export const sessionScheduleTools = (

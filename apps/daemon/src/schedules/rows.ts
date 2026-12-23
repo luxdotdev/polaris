@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
 import { json } from "../store/json.ts";
 import type { ScheduleEvent } from "./eventTags.ts";
-import { type ScheduleBook, scheduleIdOf } from "./fold.ts";
+import { replayedSchedule, type ScheduleBook, scheduleIdOf } from "./fold.ts";
 
 const ScheduleJson = json(Schedule);
 
@@ -36,7 +36,7 @@ export const loadScheduleBook = (sql: SqlClient.SqlClient) =>
     const [created] = yield* sql<{ made: number }>`
       SELECT COUNT(*) AS made FROM events WHERE event_type = 'ScheduleCreated'`;
 
-    const schedules = rows.map((row) => ScheduleJson.decode(row.data));
+    const schedules = rows.map((row) => replayedSchedule(ScheduleJson.decode(row.data)));
     const highest = Math.max(0, ...schedules.map((s) => numberOf(s.shortId)));
 
     return {

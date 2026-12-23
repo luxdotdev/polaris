@@ -22,7 +22,8 @@ The Daemon builds it on top of `Engine.layer` (`transport/serve.ts`); tests use 
   (Claude Code, Codex) and hasn't reached a Plan Limit. They are tried in order within the one
   timeout: a fallback that fails, as a signed-out Codex does, hands over to the next. Readiness
   comes from `Availability.get("when-stale")`, so a sign-in or install after the Daemon started
-  counts within a minute.
+  counts within a minute. A choice with Daybreak runs with it on Codex, and is passed over
+  elsewhere (`runnableOf`, ADR 0147).
 - **What**: up to 30 of the user's past typed prompts from their other sessions, newest first
   and cut to 280 characters (`pastMessages`), so the reply matches how they write; then the
   last 3 ended Turns' user messages (prompt and steers) and final agent text,

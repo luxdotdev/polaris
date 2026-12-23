@@ -17,7 +17,7 @@ import {
   Command,
   SessionPlacement,
 } from "@polaris/protocol";
-import { Duration, Effect, Option, Predicate, Result, Stream } from "effect";
+import { Duration, Effect, Option, Predicate, Result, Stream, Struct } from "effect";
 import { Engine } from "../engine/Engine.ts";
 import { finalReply } from "../engine/fork.ts";
 import { ServiceError } from "../services.ts";
@@ -218,6 +218,7 @@ export const startReviewerSession = (options: StartReviewer) =>
           permissionMode: "supervised",
           model: options.choice.model,
           effort: options.choice.effort,
+          ...Struct.pick(options.choice, ["daybreak"]),
           prompt: options.prompt,
           attachments: [],
           origin: options.origin ?? "reviewer",

@@ -3,6 +3,7 @@ import {
   Command,
   CommandId,
   DomainEvent,
+  normalizedPick,
   ReviewerChoice,
   type ReviewerSettings,
   type RiskSummary,
@@ -10,7 +11,7 @@ import {
   type SessionId,
   Walkthrough,
 } from "@polaris/protocol";
-import { Cause, Clock, Effect, Result } from "effect";
+import { Cause, Clock, Effect, Result, Struct } from "effect";
 import { interruptibleGitPromise } from "../git/interrupt.ts";
 import { Engine } from "../engine/Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -34,12 +35,22 @@ export const walkthroughChoice = (
 
   if (harness === undefined) return null;
 
-  return ReviewerChoice.make({
+  // Daybreak goes with the Model: the Reviewer's comes along only with the Reviewer's own Model.
+  const inherits = separate?.model == null && harness === reviewer?.harness;
+  const daybreak = separate?.daybreak ?? (inherits ? reviewer?.daybreak : undefined);
+
+  const choice = {
     harness,
     model: separate?.model ?? reviewer?.model ?? null,
     effort: separate?.effort ?? reviewer?.effort ?? null,
-  });
+  };
+
+  return ReviewerChoice.make(
+    normalizedPick(daybreak === undefined ? choice : { ...choice, daybreak })
+  );
 };
+
+const NO_CHOICE: Pick<ReviewerChoice, "daybreak"> = {};
 
 export const initialWalkthrough = (
   head: string,
@@ -67,6 +78,7 @@ export const initialWalkthrough = (
     harness: choice?.harness ?? null,
     model: choice?.model ?? null,
     effort: choice?.effort ?? null,
+    ...Struct.pick(choice ?? NO_CHOICE, ["daybreak"]),
     sessionId: null,
     lines: options.lines,
     tokensEstimate: null,
@@ -119,6 +131,7 @@ const changed = (value: Walkthrough, change: Partial<Walkthrough>) =>
     harness: value.harness,
     model: value.model,
     effort: value.effort,
+    ...Struct.pick(value, ["daybreak"]),
     sessionId: value.sessionId,
     lines: value.lines,
     tokensEstimate: value.tokensEstimate,
@@ -170,7 +183,14 @@ const runOne = (
 
     if (active.has(key)) return;
     active.add(key);
-    const choice = { harness: initial.harness, model: initial.model, effort: initial.effort };
+
+    const choice = {
+      harness: initial.harness,
+      model: initial.model,
+      effort: initial.effort,
+      ...Struct.pick(initial, ["daybreak"]),
+    };
+
     const store = yield* EventStore;
     const engine = yield* Engine;
     const started = yield* Clock.currentTimeMillis;

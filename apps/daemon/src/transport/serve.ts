@@ -426,6 +426,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.recall-steer",
   "session.fork",
   "session.daybreak",
+  "session.daybreak-choices",
   "session.terminal-handoff",
   "session.terminal-command",
   "workspace.setup",

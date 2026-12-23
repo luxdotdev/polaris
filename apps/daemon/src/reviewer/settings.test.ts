@@ -89,6 +89,28 @@ describe("which Reviewer runs", () => {
     expect(resolveReviewer(settings, null, ready).source).toBe("settings");
   });
 
+  test("a choice keeps its Daybreak, and a retired Blue id saved before it becomes gpt-6-sol with it", () => {
+    const ready = host({ codex: "ready" });
+
+    const legacy = ReviewerChoice.make({
+      harness: "codex",
+      model: "daybreak-blue",
+      effort: "high",
+    });
+
+    const on = ReviewerChoice.make({
+      harness: "codex",
+      model: "gpt-6-sol",
+      effort: "high",
+      daybreak: true,
+    });
+
+    const settings = ReviewerSettings.make({ default: legacy, workspaces: { [ws]: on } });
+
+    expect(resolveReviewer(settings, null, ready).choice).toEqual(on);
+    expect(resolveReviewer(settings, ws, ready).choice).toEqual(on);
+  });
+
   test("settings persist across loads and later changes to the legacy file are ignored", async () => {
     const dir = tempDir();
     cleanup.push(dir);
