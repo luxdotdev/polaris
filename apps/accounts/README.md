@@ -231,7 +231,8 @@ here, which signs the tokens with the statements' keys.
   deletes the Account. The browser session merely expiring leaves it. A spent token's row stays
   until its own 30 days are over, so replaying it still ends every refresh token that agent holds
   for the person; each token request then removes up to 100 rows (and 100 client assertions) that
-  expired over an hour ago.
+  expired over an hour ago. The newest one an agent got in a browser session stays as long as that
+  session does, so signing the session out still finds and removes an agent idle for 30 days.
 - **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).

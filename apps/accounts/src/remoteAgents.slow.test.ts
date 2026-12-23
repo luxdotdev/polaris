@@ -10,10 +10,11 @@ import {
   GATEWAY_REGISTRATION_SCOPE,
   RemoteAgentTokenClaims,
 } from "@polaris/protocol";
-import { isNotNull, lt } from "drizzle-orm";
+import { eq, isNotNull, lt } from "drizzle-orm";
 import { Schema } from "effect";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { oauthClientAssertion, oauthRefreshToken } from "./db/oauth.ts";
+import { user as userTable } from "./db/schema.ts";
 import { challengeOf } from "./signIn/index.ts";
 import type { FakeGitHubUser } from "./testing/fakeGitHub.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "./testing/harness.ts";
@@ -467,6 +468,44 @@ test("signing out everywhere removes the person's Remote Agents", async () => {
 
   expect(out.status).toBe(200);
   expect((await refresh(tokens.refresh_token ?? "")).status).toBe(400);
+});
+
+test("signing out removes an agent whose refresh token expired and was swept", async () => {
+  const { db } = accounts;
+  const user: FakeGitHubUser = { ...ada, id: 511, login: "idler" };
+  const browser = browserFor(user);
+  const tokens = await connectClaude(browser);
+  await refresh(tokens.refresh_token ?? "");
+
+  const mine = eq(
+    oauthRefreshToken.userId,
+    db.select({ id: userTable.id }).from(userTable).where(eq(userTable.login, "idler"))
+  );
+
+  // The agent then sits idle for its refresh token's 30 days.
+  await db
+    .update(oauthRefreshToken)
+    .set({ expiresAt: hoursFromNow(-2) })
+    .where(mine);
+  await connectClaude(browserFor({ ...grace, id: 512, login: "passer-by" }));
+  // Of the spent token's row and its successor's, the sweep leaves the one sign-out needs.
+  expect(await db.$count(oauthRefreshToken, mine)).toBe(1);
+
+  const out = await fetch(`${accounts.origin}/api/auth/sign-out`, {
+    method: "POST",
+    headers: {
+      cookie: browser.jar.header(),
+      origin: accounts.origin,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+
+  expect(out.status).toBe(200);
+  expect(await db.$count(oauthRefreshToken, mine)).toBe(0);
+  expect((await connectClaude(browserFor(user))).consentPage).toContain(
+    "Connect Claude to Polaris?"
+  );
 });
 
 test("a registration token is for one configured gateway, and no gateway admits it", async () => {
