@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   AttemptCause,
   AttemptId,
@@ -22,16 +20,7 @@ import { Predicate } from "effect";
 import fc from "fast-check";
 import { decideConstellationJournal } from "../constellation/journal.ts";
 import { decideConstellation } from "../engine/constellation.ts";
-import {
-  C,
-  CID,
-  HOST,
-  LEAD,
-  WS,
-  ctx,
-  draft,
-  foldDecision,
-} from "../engine/constellation.testing.ts";
+import { C, CID, LEAD, WS, ctx, draft, foldDecision } from "../engine/constellation.testing.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
 import {
   referenceLoop,
@@ -51,6 +40,7 @@ import {
   type RefLoop,
 } from "./constellation.reference.testing.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { traceBatch, writeTrace } from "./constellationTrace.testing.ts";
 
 const L = TaskId.make("L");
 
@@ -80,6 +70,8 @@ interface Expected {
 }
 
 interface Step {
+  /** Decided by the Daemon's journal, not a command. */
+  readonly journaled?: true;
   readonly decide: (record: ConstellationRecord) => Decision;
   /** Null: a Task step, whose guard the reference fold and the comparison cover. */
   readonly expected: Expected | null;
@@ -256,6 +248,7 @@ const check = (
       : skew === undefined && (!ran || referenceRun(ref, loop) !== null);
 
   return {
+    journaled: true,
     decide: (record) =>
       decideConstellationJournal(
         record,
@@ -286,6 +279,7 @@ const start = (ref: Reference, kind: Kind, index: number, skew?: Skew, spawn = t
   const run = { taskId: L, round: loop.round, runId: `run-${index}` };
 
   return {
+    journaled: true,
     decide: (record) => {
       const recorded = decideConstellationJournal(
         record,
@@ -463,6 +457,7 @@ const settle = (ref: Reference): Step => {
   const run = loop.runs.get(loop.round);
 
   return {
+    journaled: true,
     decide: (record) =>
       decideConstellationJournal(
         record,
@@ -594,17 +589,6 @@ const reached = (record: ConstellationRecord, ref: Reference, seen: Set<string>)
   if (loop.round > 1 && referenceLoop(ref, C1)?.taskId === L) seen.add("round");
 };
 
-const writeTrace = (
-  batches: ReadonlyArray<{ hostId: string; events: ReadonlyArray<DomainEvent> }>
-) => {
-  if (process.env.POLARIS_TRACE_DIR === undefined) return;
-  mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
-  writeFileSync(
-    join(process.env.POLARIS_TRACE_DIR, `constellation-loop-${traceIndex++}.json`),
-    JSON.stringify({ version: 1, ownerHostId: HOST, batches })
-  );
-};
-
 const UNTIL: Record<Kind, ExitCondition> = {
   command: ExitCondition.cases.Command.make({ command: COMMAND }),
   checks: ExitCondition.cases.Checks.make({}),
@@ -635,7 +619,7 @@ const run = (operations: ReadonlyArray<number>, kind: Kind, cap = 2) => {
   let record: ConstellationRecord = foldDecision(undefined, first.events);
   const ref = emptyReference();
   foldReference(ref, first.events);
-  const batches = [{ hostId: String(HOST), events: first.events }];
+  const batches = [traceBatch(first.events)];
   const seen = new Set<string>();
 
   for (const [index, op] of operations.entries()) {
@@ -653,7 +637,7 @@ const run = (operations: ReadonlyArray<number>, kind: Kind, cap = 2) => {
     // The reference throws when the log does something a Loop may not.
     foldReference(ref, decision.events);
 
-    if (decision.events.length > 0) batches.push({ hostId: HOST, events: decision.events });
+    if (decision.events.length > 0) batches.push(traceBatch(decision.events, !input.journaled));
 
     holds(record, ref, kind, label);
     followed(input.expected, ref.loops.get(L)!, decision.events, label);
@@ -663,7 +647,7 @@ const run = (operations: ReadonlyArray<number>, kind: Kind, cap = 2) => {
     reached(record, ref, seen);
   }
 
-  writeTrace(batches);
+  writeTrace(`constellation-loop-${traceIndex++}`, batches);
 
   return seen;
 };

@@ -55,7 +55,7 @@ const RETRY = draft(A, "a2", WORKER, AttemptCause.cases.SentBack.make({ ref: ATT
 const recording = (
   conflict: boolean,
   beforeSendBack: Effect.Effect<void> = Effect.void,
-  relay?: { attempt: Attempt; check: RecordedCheck }
+  relay?: { attempt: Attempt; check: RecordedCheck; atPreflight?: boolean }
 ) => {
   const prepared: Array<ConstellationCommand> = [];
   const merged: Array<string> = [];
@@ -95,7 +95,8 @@ const recording = (
     },
     relayedChecks: (attempt) =>
       Effect.succeed(
-        relay?.attempt.id === attempt.id &&
+        relay?.atPreflight !== false &&
+          relay?.attempt.id === attempt.id &&
           relay.attempt.hostId === attempt.hostId &&
           relay.attempt.sessionId === attempt.sessionId
           ? [relay.check]
@@ -446,7 +447,8 @@ test("a granted approval after the Constellation completed merges nothing", asyn
   expect(refused.findings).not.toEqual([]);
 });
 
-test("a granted approval of a remote worker's Claim weighs the receipts its Host relayed, then merges", async () => {
+/** A remote worker's Claim whose one receipt is in no Turn of this Host. */
+const remoteEvidence = () => {
   const remote = new ToolCallReference({
     hostId: REMOTE.hostId,
     sessionId: REMOTE.sessionId,
@@ -476,12 +478,14 @@ test("a granted approval of a remote worker's Claim weighs the receipts its Host
     summary: "Implemented the task.",
   });
 
-  // The item is in no Turn of this Host: only the worker Host's outbox vouches for it.
-  const runtime = recording(false, Effect.void, {
-    attempt: REMOTE,
-    check: { reference: remote, item },
-  });
+  return { claim, check: { reference: remote, item } };
+};
 
+test("a granted approval of a remote worker's Claim weighs the receipts its Host relayed, then merges", async () => {
+  const { claim, check } = remoteEvidence();
+
+  // The item is in no Turn of this Host: only the worker Host's outbox vouches for it.
+  const runtime = recording(false, Effect.void, { attempt: REMOTE, check });
   const w = world(":memory:", { runtime: runtime.layer });
 
   const [attempt] = await w.run(
@@ -494,4 +498,24 @@ test("a granted approval of a remote worker's Claim weighs the receipts its Host
 
   expect(runtime.merged).toEqual(["head"]);
   expect(attempt).toMatchObject({ state: "accepted", evidence: "verified" });
+});
+
+test("a granted approval of a remote worker's Claim with nothing relayed prepares no merge", async () => {
+  const { claim, check } = remoteEvidence();
+
+  // The Accept's preparation would answer with the check: only the preflight can stop the merge.
+  const runtime = recording(false, Effect.void, { attempt: REMOTE, check, atPreflight: false });
+  const w = world(":memory:", { runtime: runtime.layer });
+
+  const [attempt] = await w.run(
+    Effect.gen(function* () {
+      yield* approve(yield* held(true, claim));
+
+      return yield* attempts;
+    })
+  );
+
+  expect(runtime.prepared.filter(Predicate.isTagged("Review"))).toEqual([]);
+  expect(runtime.merged).toEqual([]);
+  expect(attempt?.state).not.toBe("accepted");
 });
