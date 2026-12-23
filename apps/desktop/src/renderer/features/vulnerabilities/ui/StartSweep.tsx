@@ -11,18 +11,17 @@ import {
 } from "@polaris/protocol";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@polaris/ui";
 import { Match } from "effect";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Commands, newSessionId, Placement } from "../../../commands.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import {
-  defaultHarness,
   HarnessChip,
   type HarnessOption,
-  lastUsedOf,
   type ModelChoice,
   AvailabilityCheck,
   NoHarnessChip,
   useAvailability,
+  useHeldDefault,
 } from "../../harness/index.ts";
 import { send } from "../../session/dispatch.ts";
 import { hasCapability, useHost } from "../../session/hooks.ts";
@@ -32,7 +31,13 @@ import { withSavedModels } from "../../settings/index.ts";
 import { useHostSessionDefaults } from "../../settings/store.ts";
 import { sweepPrompt, WHOLE_WORKSPACE } from "../model/coverage.ts";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
-import { runnerChoices, type SweepRunner, sweepRunner } from "../model/start.ts";
+import {
+  defaultRunner,
+  type RunnerChoice,
+  runnerChoices,
+  type SweepRunner,
+  sweepRunner,
+} from "../model/start.ts";
 import {
   forgetSettledSweepStart,
   resetSweepStart,
@@ -46,30 +51,45 @@ import { KICKER } from "./bits.tsx";
 
 type Models = Readonly<Partial<Record<string, ModelChoice | null>>>;
 
-const useRunnerChoices = (at: VulnerabilitiesAt) => {
+interface Runners {
+  /** The sweeps the default is chosen against: one arriving doesn't move it either. */
+  readonly sweeps: ReadonlyArray<Sweep>;
+  readonly choices: ReadonlyArray<RunnerChoice>;
+  /** The Host's default Harness for a Sweep when this Workspace has no session yet. */
+  readonly fallback: HarnessKind | null;
+}
+
+/**
+ * The runners and fallback a form opens on, held from the first that can start a Sweep, as
+ * `useHeldDefault` holds them: agents working here never move an untouched default (ENG-1729).
+ */
+const useHeldRunners = (
+  at: VulnerabilitiesAt,
+  options: ReadonlyArray<HarnessOption>,
+  sweeps: ReadonlyArray<Sweep>
+): Runners => {
   const model = useApp((s) => s.hostModels[at.hostKey]);
+  const key = `${at.hostKey} ${at.workspaceId}`;
+  const [held, setHeld] = useState<(Runners & { readonly key: string }) | null>(null);
+  const { harness: fallback } = useHeldDefault(at.hostKey, options);
 
-  return useMemo(
-    () =>
-      model === undefined
-        ? []
-        : runnerChoices(
-            [...model.sessions.values()].map((e) => e.session),
-            at.workspaceId,
-            new Set([...model.reviewCheckouts.values()].map((c) => c.path))
-          ),
-    [model, at.workspaceId]
-  );
-};
+  if (held?.key === key) return held;
 
-/** The Host's default Harness for a Sweep when this Workspace has no session yet. */
-const useFallbackHarness = (hostKey: string, options: ReadonlyArray<HarnessOption>) => {
-  const sessions = useApp((s) => s.hostModels[hostKey]?.sessions);
+  const choices =
+    model === undefined
+      ? []
+      : runnerChoices(
+          [...model.sessions.values()].map((e) => e.session),
+          at.workspaceId,
+          new Set([...model.reviewCheckouts.values()].map((c) => c.path))
+        );
 
-  return defaultHarness(
-    options,
-    lastUsedOf([...(sessions?.values() ?? [])].map(({ session }) => session))
-  );
+  const next = { key, sweeps, choices, fallback };
+
+  if (model !== undefined && (defaultRunner(choices, sweeps) !== null || fallback !== null))
+    setHeld(next);
+
+  return next;
 };
 
 /** The mode a Sweep starts in: its template session's, else what a new session would get. */
@@ -136,11 +156,10 @@ export const StartSweepForm = ({
   /** The Host is away: nothing can start until it is back. */
   readonly disabled?: boolean;
 }) => {
-  const choices = useRunnerChoices(at);
   const { startNewSessionIn } = useShellActions();
   const host = useHost(at.hostKey);
   const { options, check } = useAvailability(at.hostKey);
-  const fallback = useFallbackHarness(at.hostKey, options);
+  const held = useHeldRunners(at, options, sweeps);
   const defaults = useHostSessionDefaults(at.hostKey);
   const [scope, setScope] = useState(initialScope);
   const [harness, setHarness] = useState<HarnessKind | null>(null);
@@ -148,14 +167,14 @@ export const StartSweepForm = ({
   const start = useSweepStart(at);
 
   const runner = sweepRunner({
-    choices,
-    sweeps,
+    choices: held.choices,
+    sweeps: held.sweeps,
     picked: harness,
     models,
     saved: withSavedModels<Models>({}, defaults, {
       daybreak: hasCapability(host, "session.daybreak"),
     }),
-    fallback,
+    fallback: held.fallback,
   });
 
   const permissionMode = usePermissionMode(at.hostKey, runner, options);

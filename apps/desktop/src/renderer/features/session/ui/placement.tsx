@@ -101,6 +101,8 @@ export const PermissionChip = ({
   <DropdownMenu>
     <DropdownMenuTrigger
       className="h-tree-row rounded-control border-text-strong/8 text-caption text-text-subtle hover:bg-fill-hover inline-flex cursor-default items-center gap-1.5 border px-2.5 font-medium"
+      // The words alone ("Auto") don't say what the menu sets.
+      aria-label={`Permissions: ${permissionLabel(value)}`}
       data-testid="permission-mode"
     >
       {permissionLabel(value)}
