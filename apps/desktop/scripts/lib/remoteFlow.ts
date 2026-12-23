@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { type Page } from "playwright-core";
 import { hostPlatform } from "../../src/main/machines/fakeHost.testing.ts";
 import { scriptedElectron as electron, APP_DIR, electronBinary, sizeWindow } from "./electron.ts";
-import { FAKE_ALIAS, prepareFakeHost } from "./machineFlow.ts";
+import { FAKE_ALIAS, prepareFakeHost, waitForMachine } from "./machineFlow.ts";
 import { approveAll, FIRST_TURN, initRepo } from "./sessionFlow.ts";
 
 export interface RemoteFlowInput {
@@ -98,10 +98,13 @@ export const remoteFlow = async ({ step, show, shots }: RemoteFlowInput) => {
     const page = await app.firstWindow();
 
     await sizeWindow(app, 1280, 800);
+    await page.locator(`[data-host="${FAKE_ALIAS}"]`).first().waitFor();
+    // Unlike a locator, a timeout here names the Host's Connection State and its failure.
+    await waitForMachine(page, { state: "connected" }, 60_000);
     await page
       .locator(`[data-host="${FAKE_ALIAS}"][data-connection="connected"]`)
       .first()
-      .waitFor({ timeout: 60_000 });
+      .waitFor({ timeout: 10_000 });
     step("fresh app, only the remote Host, connected");
     await page.getByTestId("host-stage").waitFor({ timeout: 10_000 });
     await shoot(page, "stage");
