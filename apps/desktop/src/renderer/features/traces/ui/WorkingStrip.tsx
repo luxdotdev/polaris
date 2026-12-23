@@ -158,7 +158,12 @@ const Strip = ({
           · {doing}
         </span>
       )}
-      <span className="text-caption text-text-subtle tabular shrink-0">{facts.join(" · ")}</span>
+      <span
+        className="text-caption text-text-subtle tabular min-w-0 shrink-[1000] truncate"
+        title={facts.join(" · ")}
+      >
+        {facts.join(" · ")}
+      </span>
       <span className="flex-1" />
       <FollowToggle at={at} />
     </div>
