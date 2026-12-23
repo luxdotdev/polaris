@@ -25,6 +25,15 @@ test.each([
   'echo "$(make & echo ok)"',
   "# don't wait\n(sleep 5; make) &\n# can't",
   "Start-Process make",
+  "sudo -u build tmux new -d make",
+  "if ! tmux new -d make; then echo no; fi",
+  "timeout -k 5 60 screen -dmS build make",
+  "~/bin/tmux new -d make",
+  "su build -c 'make &'",
+  "python3 <<EOF\nprint(\"don't\")\nEOF\n(sleep 5; make) &\necho 'started'",
+  "bash <<'EOF'\nmake &\nEOF",
+  "echo $'it\\'s' ; make & echo 'ok'",
+  "echo don't; make &",
 ])("%p can leave something running", (command) => {
   expect(leavesRunning(command)).toBe(true);
 });
@@ -46,6 +55,9 @@ test.each([
   "bun test screen at batch",
   "bun test src/tmux.test.ts",
   "cat nohup.out",
+  "sudo -u build make at screen",
+  "python3 <<EOF\nprint(1 & 2)\nEOF",
+  "git commit -m \"$(cat <<'EOF'\nPears & plums, don't ask\nEOF\n)\"",
   "bash -c 'bun test && echo ok'",
   "",
 ])("%p ends with itself", (command) => {

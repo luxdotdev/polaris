@@ -3,30 +3,83 @@
  * writes come later, where no snapshot sees them. A script that detaches by itself isn't seen. Pure.
  */
 
+/** A here-document: the rest of its first line, then its text. */
+const HEREDOC = /(?<!<)<<-?[ \t]*(["']?)([\w.-]+)\1([^\n]*)\n([^]*?)\n?[ \t]*\2(?![^\s;&|)"'`])/g;
+
 /** A line continued, an escape, a comment, or a quoted stretch: none is an operator. */
 const NOT_SYNTAX = /\\\r?\n|\\.|(?<![^\s;&|(])#[^\n]*|'[^']*'|"(?:\\[^]|[^"\\])*"/g;
 
 /** A lone `&`: not `&&`, nor part of a redirection or pipe (`2>&1`, `&>`, `<&3`, `|&`). */
 const BACKGROUND = /(?<![&|<>])&(?![&>])/;
 
-/** Programs that only ever detach, wherever they stand (`timeout 5 nohup …`). */
+/** Programs that only ever detach, wherever they stand (`find -exec nohup …`). */
 const DETACHES =
   /(?<![^\s;&|(`/])(?:nohup|setsid|disown|daemonize|systemd-run|start-stop-daemon|start-process|start-job)(?![^\s;&|)`])/i;
 
-/** Common words too, so only as the command run, behind a wrapper or a variable at most. */
-const RUNS_ELSEWHERE =
-  /(?:^|[\n;&|({`])[^\S\n]*(?:(?:then|do|else|sudo|env|exec|time|command|\w+=[^\s;&|]*)\s+)*(?:[\w./-]*\/)?(?:at|batch|screen|tmux|coproc)(?![^\s;&|)`])/;
-
-/** Shells that run a quoted argument as a command. */
+/** Shells that run a quoted argument, or their input, as a command. */
 const RUNS_TEXT =
-  /(?<![\w-])(?:(?:ba|da|z|k|fi)?sh(?:\.exe)?\s(?:[^\n;&|]*\s)?-\w*c|eval|ssh)(?!\S)/;
+  /(?<![\w-])(?:(?:(?:ba|da|z|k|fi)?sh|su)(?:\.exe)?\s(?:[^\n;&|]*\s)?-\w*c|eval|ssh)(?!\S)/;
+
+const SHELL = /(?<![\w.-])(?:(?:ba|da|z|k|fi)?sh|ssh|su)(?!\S)/;
 
 const SUBSTITUTION = /`|\$\(/;
 
+/** Common words too, so these count only as the command run. */
+const RUNS_ELSEWHERE = new Set(["at", "batch", "screen", "tmux", "coproc"]);
+
+const KEYWORDS = new Set(["then", "do", "else", "if", "elif", "while", "until", "!"]);
+
+/** Commands that run the command after their own options. */
+const WRAPPERS = new Set(["sudo", "env", "exec", "time", "command", "timeout", "nice", "xargs"]);
+
+/** Whether the command `words` runs, behind any wrappers, hands work to another process. */
+const runsElsewhere = (words: ReadonlyArray<string>): boolean => {
+  let wrapped = false;
+  let option = false;
+
+  for (const word of words) {
+    const name = word.slice(word.lastIndexOf("/") + 1);
+
+    if (RUNS_ELSEWHERE.has(name)) return true;
+    const wrapper = WRAPPERS.has(name);
+
+    // An option may take the next word as its value; `timeout` takes a number.
+    const passes =
+      wrapper ||
+      KEYWORDS.has(word) ||
+      /^\w+=/.test(word) ||
+      (wrapped && (option || /^[-\d]/.test(word)));
+
+    if (!passes) return false;
+    wrapped ||= wrapper;
+    option = word.startsWith("-");
+  }
+
+  return false;
+};
+
+const detaches = (text: string) =>
+  BACKGROUND.test(text) ||
+  DETACHES.test(text) ||
+  text.split(/[\n;&|(){}`]/).some((one) => runsElsewhere(one.trim().split(/\s+/)));
+
 export const leavesRunning = (command: string): boolean => {
+  const run: Array<string> = [];
+
+  const withoutDocuments = command.replace(
+    HEREDOC,
+    (_whole, _quote: string, _end: string, rest: string, body: string, at: number) => {
+      const line = command.slice(command.lastIndexOf("\n", at) + 1, at) + rest;
+
+      if (SHELL.test(line)) run.push(body);
+
+      return ` ${rest}\n`;
+    }
+  );
+
   const quoted: Array<string> = [];
 
-  const plain = command.replace(NOT_SYNTAX, (text) => {
+  const plain = withoutDocuments.replace(NOT_SYNTAX, (text) => {
     if (text.startsWith("#")) return "";
 
     if (text.startsWith("\\")) return /[\r\n]/.test(text) ? " " : "_";
@@ -35,12 +88,14 @@ export const leavesRunning = (command: string): boolean => {
     return "_";
   });
 
-  if (BACKGROUND.test(plain) || DETACHES.test(plain) || RUNS_ELSEWHERE.test(plain)) return true;
+  // A quote read wrongly (`$'it\'s'`, one left open) may hide an operator: the text counts as it is.
+  const misread = /['"]/.test(plain) || withoutDocuments.includes("$'");
+
+  if (detaches(plain) || (misread && detaches(withoutDocuments))) return true;
   const runsText = RUNS_TEXT.test(plain);
 
-  return quoted.some(
-    (text) =>
-      (runsText || (text.startsWith('"') && SUBSTITUTION.test(text))) &&
-      leavesRunning(text.slice(1, -1))
-  );
+  for (const text of quoted)
+    if (runsText || (text.startsWith('"') && SUBSTITUTION.test(text))) run.push(text.slice(1, -1));
+
+  return run.some(leavesRunning);
 };
