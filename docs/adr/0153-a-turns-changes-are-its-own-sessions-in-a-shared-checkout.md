@@ -51,8 +51,31 @@ Reviewer's and walkthrough's sessions, and sessions in another Worktree, are lef
 
 **What is left out is always said.** The answer's `otherChanges` lists those files (500 at most,
 then a count). The Changes tab and Review show one line, "3 other files changed during this turn",
-that opens the list; a file with nobody's evidence reads "Not recorded by a session". A Teammate's
-Share covers one session, so they are told only how many, and a mark names no session.
+that opens the list; a file with nobody's evidence reads "Not recorded by a session".
+
+**A Teammate reads only what is the shared session's alone.** Their Share covers one session, so
+for them the Daemon decides more strictly than for the owner, on every request made through a Share:
+
+- The diff of a Turn or a run of Turns is always attributed, whatever the request says. An older
+  Client gets the session's part too, though it can't say that something was left out. When there
+  is nothing to attribute with, the diff is refused, never answered whole.
+- A file another session also changed is left out, whether or not the edits could be told apart: a
+  mark would carry the other's lines, and a proven part has them as context. The rule is
+  `ownFiles.ts`, over the same verdicts. It also leaves out a file this session's command or Turn
+  may have moved the other's text into: one that adds a line the other had put in a file both
+  touched and that is now gone, or any such file when those lines aren't known.
+- What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
+- The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's
+  session feed and history leave them out of a command whose Turn overlapped another session's. A
+  Subagent's command counts as running until now, since it may outlive its Turn.
+
+The Risk Summary, the walkthrough, `git.show`, Accept's plan and the Remote MCP read the same pair of
+trees, but no Share reaches them (`SHARE_RPCS`).
+
+**Who counts as there.** A session that only read and talked leaves the other alone. A command that
+changed nothing while it ran wrote nothing, unless its text can leave something running (`&`,
+`nohup`, `setsid`, `disown`, `at`, a detached `tmux` or `screen`; `leavesRunning.ts`). Counting every
+such command would let a session that only ran tests hide a Codex session's shell changes.
 
 **Accept commits this session's part, or refuses.** A marked file is refused with its name and the
 other session's, unless HEAD already holds it as the Turn left it: committing it would commit work
@@ -61,7 +84,7 @@ other's uncommitted lines is refused too. Both are checked before the first comm
 says so before the user confirms. Reverting later Turns keeps its own refusal.
 
 **Older versions.** A Client asks with `attributed: true` on the `Turn` and `Turns` specs. An older
-Daemon ignores the field and answers with everything. An older Client doesn't send it and gets
+Daemon ignores the field and answers with everything. An owner's older Client doesn't send it and gets
 everything, since it couldn't say what was left out. No capability is needed. `trees` in the
 answer names the pair, so Review expands context from the trees it diffed.
 
@@ -79,13 +102,24 @@ answer names the pair, so Review expands context from the trees it diffed.
 - What a Turn shows can change after it ended, when another session's evidence arrives. A Risk
   Summary's key names the part it covered, so the Review then starts a new one.
 - Origins still credits a Turn with every line its checkpoints added.
+- A file another session wrote without evidence (Codex's shell, a write not yet recorded) while this
+  session's command ran, or in a file this session also edited, is credited to this session,
+  unmarked. A Teammate reads it as the session's.
+- A script that detaches by itself isn't seen in its command's text, and what outlives its session's
+  Turn is no evidence of that session in a later one.
+- What was in the tree before the Turn is its starting point, whoever wrote it. A Teammate sees
+  another session's earlier lines as context around this session's edits, and as removed lines where
+  this session deleted them.
+- What the shared session itself read, printed or copied is its transcript and its work: a
+  command's output, a file tool's patch, a file it made from another's text while that text stayed
+  where it was. So is a Comment that quotes the owner's diff. A Share shows them.
 
 ## Rejected
 
 - **A Worktree for every session.** It answers the same complaint, but the user chose to share a
   checkout, and Worktrees already exist for those who want them.
 - **Hiding a file both changed, or splitting it by guess.** A wrong guess hides this session's
-  work. A mark is honest.
+  work from its owner. A mark is honest. For a Teammate privacy comes first, so there it is hidden.
 - **Attributing in each Client.** The Desktop App, the Mobile App, Accept and the Reviewer would
   disagree.
 - **Watching the file system for who writes.** It needs privileges on each platform, wakes an idle
