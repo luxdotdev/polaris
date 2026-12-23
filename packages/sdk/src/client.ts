@@ -32,7 +32,7 @@ import {
   type Reconnect,
   resilientFeed,
 } from "./link.ts";
-import { decodePairing, type InvalidPairing, type ParsedPairing } from "./pairing.ts";
+import { checkPairing, decodePairing, type InvalidPairing, type ParsedPairing } from "./pairing.ts";
 import { applySessionItem, sessionView, type SessionView } from "./sessionView.ts";
 import { SDK_VERSION } from "./version.ts";
 import { type TranscribeError, type Transcript, transcribeOn } from "./voice.ts";
@@ -192,8 +192,9 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
   options: PolarisOptions,
   openTransport: OpenTransport
 ): Effect.fn.Return<Polaris, InvalidPairing, Scope.Scope> {
+  // Copied, so what was checked is what every later connection uses.
   const pairings = yield* Effect.forEach(options.pairings, (pairing) =>
-    Predicate.isString(pairing) ? decodePairing(pairing) : Effect.succeed(pairing)
+    Predicate.isString(pairing) ? decodePairing(pairing) : checkPairing({ ...pairing })
   );
 
   const hosts = mergeHosts(pairings);

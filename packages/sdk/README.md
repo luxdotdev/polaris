@@ -151,8 +151,9 @@ Every `hello` presents the pairing's token and the protocol versions the SDK spe
 (`SUPPORTED_PROTOCOL`).
 
 A pairing with a `url` (`ws://127.0.0.1:7477/polaris/rpc` on the Host itself,
-`wss://<host>.<tailnet>.ts.net/polaris/rpc` over Tailscale) uses the gateway; a pairing string
-with `ws://` to any other machine is refused, since it would send the token unencrypted. One without uses
+`wss://<host>.<tailnet>.ts.net/polaris/rpc` over Tailscale) uses the gateway; a pairing
+with `ws://` to any other machine, string or object, is refused with `InvalidPairing`, since it
+would send the token unencrypted. One without uses
 `$POLARIS_HOME/daemon.sock` (`~/.polaris/daemon.sock`). Several pairings for one Host (say, the
 socket and the gateway) are tried in order. In a browser the package resolves to its browser
 build, which has the gateway only. `createPolarisWith` and `openPolarisWith` take a transport of

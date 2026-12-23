@@ -31,13 +31,22 @@ const DEFLATED = 8;
 
 const ENCRYPTED = 1;
 
+/** The entry's checksum and sizes follow its data, as ditto writes them for deflated files. */
+const DESCRIBED = 8;
+
+const DESCRIPTOR_BYTES = 16;
+
 type Kind = "file" | "folder" | "link";
 
 interface Entry {
   readonly path: string;
+  readonly name: Uint8Array;
+  readonly flags: number;
+  readonly method: number;
+  /** The checksum, packed size and unpacked size as the zip writes them, for comparing copies. */
+  readonly sums: Buffer;
   readonly kind: Kind;
   readonly executable: boolean;
-  readonly deflated: boolean;
   readonly packed: number;
   /** The unpacked size the zip lists; writing stops as soon as an entry passes it. */
   readonly size: number;
@@ -72,12 +81,11 @@ const findListing = async (file: FileHandle, bytes: number) => {
     const closes = at + END_BYTES + tail.readUInt16LE(at + 20) === length;
 
     if (!closes || tail.readUInt32LE(at) !== 0x06054b50) continue;
+    const listing = { size: tail.readUInt32LE(at + 12), at: tail.readUInt32LE(at + 16) };
 
-    return {
-      count: tail.readUInt16LE(at + 10),
-      size: tail.readUInt32LE(at + 12),
-      at: tail.readUInt32LE(at + 16),
-    };
+    if (listing.at + listing.size !== bytes - length + at) refuse("has bytes it does not list");
+
+    return { ...listing, count: tail.readUInt16LE(at + 10) };
   }
 
   return refuse("has no end record");
@@ -114,24 +122,89 @@ const entryAt = (listing: Buffer, at: number) => {
     refuse("has a damaged listing");
   const nameEnd = at + LISTED_BYTES + listing.readUInt16LE(at + 28);
   const method = listing.readUInt16LE(at + 10);
+  const flags = listing.readUInt16LE(at + 8);
   const mode = listing.readUInt32LE(at + 38) >>> 16;
   const name = listing.subarray(at + LISTED_BYTES, nameEnd);
 
-  if ((listing.readUInt16LE(at + 8) & ENCRYPTED) !== 0) refuse("is encrypted");
+  if ((flags & ENCRYPTED) !== 0) refuse("is encrypted");
 
   if (method !== STORED && method !== DEFLATED) refuse("uses an unknown compression");
 
   const entry: Entry = {
     path: insidePath(name),
+    name,
+    flags,
+    method,
+    sums: listing.subarray(at + 16, at + 28),
     kind: kindOf(mode, name),
     executable: (mode & 0o111) !== 0,
-    deflated: method === DEFLATED,
     packed: listing.readUInt32LE(at + 20),
     size: listing.readUInt32LE(at + 24),
     at: listing.readUInt32LE(at + 42),
   };
 
   return { entry, next: nameEnd + listing.readUInt16LE(at + 30) + listing.readUInt16LE(at + 32) };
+};
+
+/** Whether the sizes after an entry's data, in the form ditto writes, repeat the listed ones. */
+const describedAt = async (file: FileHandle, at: number, entry: Entry) => {
+  const descriptor = await readAt(file, at, DESCRIPTOR_BYTES);
+
+  return descriptor.readUInt32LE(0) === 0x08074b50 && descriptor.subarray(4).equals(entry.sums);
+};
+
+/** Holds an entry's own header to the listing, and gives where its data starts and the entry ends. */
+const placeOf = async (file: FileHandle, entry: Entry) => {
+  const header = await readAt(file, entry.at, LOCAL_BYTES);
+
+  if (header.readUInt32LE(0) !== 0x04034b50) refuse("has a damaged entry");
+  const nameBytes = header.readUInt16LE(26);
+  const name = await readAt(file, entry.at + LOCAL_BYTES, nameBytes);
+  const sums = header.subarray(14, 26);
+  const described = (entry.flags & DESCRIBED) !== 0;
+
+  const same =
+    header.readUInt16LE(6) === entry.flags &&
+    header.readUInt16LE(8) === entry.method &&
+    name.equals(entry.name) &&
+    (sums.equals(entry.sums) || (described && sums.every((byte) => byte === 0)));
+
+  // Stored data with its size only after it has no end a reader going through the file could find.
+  if (!same || (described && entry.method === STORED))
+    refuse("holds an entry that differs from its listing");
+  const data = entry.at + LOCAL_BYTES + nameBytes + header.readUInt16LE(28);
+  const end = data + entry.packed;
+
+  if (described && !(await describedAt(file, end, entry)))
+    refuse("holds an entry that differs from its listing");
+
+  return { data, end: described ? end + DESCRIPTOR_BYTES : end };
+};
+
+/**
+ * Where each entry's data starts. Squirrel's ditto unpacks what it meets going through the file,
+ * not what is listed, so the entries must fill it from its first byte to the listing (ADR 0116).
+ */
+const placeEntries = async (
+  file: FileHandle,
+  entries: ReadonlyArray<Entry>,
+  listingAt: number,
+  signal: AbortSignal
+) => {
+  const places = new Map<Entry, number>();
+  let at = 0;
+
+  for (const entry of entries.toSorted((a, b) => a.at - b.at)) {
+    signal.throwIfAborted();
+
+    if (entry.at !== at) refuse("has bytes it does not list");
+    const { data, end } = await placeOf(file, entry);
+
+    places.set(entry, data);
+    at = end;
+  }
+
+  return at === listingAt ? places : refuse("has bytes it does not list");
 };
 
 /** Every entry the zip lists. A zip64 one is refused: its placeholder sizes fit no real file. */
@@ -150,7 +223,9 @@ const listEntries = async (file: FileHandle, bytes: number) => {
     offset = next;
   }
 
-  return entries;
+  if (offset !== size) refuse("has bytes it does not list");
+
+  return { entries, listingAt: at };
 };
 
 /**
@@ -199,12 +274,15 @@ const pastAsar = <A>(call: () => Promise<A>): Promise<A> => {
   }
 };
 
-/** The entry's packed bytes, read by position from the descriptor. */
-async function* packedBytes(file: FileHandle, entry: Entry, signal: AbortSignal) {
-  const header = await readAt(file, entry.at, LOCAL_BYTES);
+interface Zip {
+  readonly file: FileHandle;
+  /** Where each entry's data starts. */
+  readonly places: ReadonlyMap<Entry, number>;
+}
 
-  if (header.readUInt32LE(0) !== 0x04034b50) refuse("has a damaged entry");
-  let at = entry.at + LOCAL_BYTES + header.readUInt16LE(26) + header.readUInt16LE(28);
+/** The entry's packed bytes, read by position from the descriptor. */
+async function* packedBytes({ file, places }: Zip, entry: Entry, signal: AbortSignal) {
+  let at = places.get(entry) ?? refuse("has a damaged entry");
   const end = at + entry.packed;
 
   while (at < end) {
@@ -218,7 +296,7 @@ async function* packedBytes(file: FileHandle, entry: Entry, signal: AbortSignal)
 
 /** Unpacks one entry into `write`. A chunk that would pass the listed size is never written. */
 const unpackEntry = async (
-  file: FileHandle,
+  zip: Zip,
   entry: Entry,
   write: (chunk: Uint8Array) => Promise<void>,
   signal: AbortSignal
@@ -234,34 +312,34 @@ const unpackEntry = async (
     }
   };
 
-  const packed = packedBytes(file, entry, signal);
+  const packed = packedBytes(zip, entry, signal);
 
-  if (entry.deflated)
-    await pipeline(packed, createInflateRaw({ chunkSize: READ_BYTES }), sink, { signal });
-  else await pipeline(packed, sink, { signal });
+  if (entry.method === DEFLATED) {
+    const inflate = createInflateRaw({ chunkSize: READ_BYTES });
+
+    await pipeline(packed, inflate, sink, { signal });
+
+    // Past the end of its deflated data, ditto would take what follows for another entry.
+    if (inflate.bytesWritten !== entry.packed) refuse("has bytes it does not list");
+  } else await pipeline(packed, sink, { signal });
 
   if (written !== entry.size) refuse("unpacks to less than it lists");
 };
 
-const writeFileEntry = async (
-  file: FileHandle,
-  entry: Entry,
-  into: string,
-  signal: AbortSignal
-) => {
+const writeFileEntry = async (zip: Zip, entry: Entry, into: string, signal: AbortSignal) => {
   // `wx`: a second entry of the same name is refused, whatever its case.
   const out = await pastAsar(() =>
     open(join(into, entry.path), "wx", entry.executable ? 0o755 : 0o644)
   );
 
   try {
-    await unpackEntry(file, entry, (chunk) => out.appendFile(chunk), signal);
+    await unpackEntry(zip, entry, (chunk) => out.appendFile(chunk), signal);
   } finally {
     await out.close();
   }
 };
 
-const writeLink = async (file: FileHandle, entry: Entry, into: string, signal: AbortSignal) => {
+const writeLink = async (zip: Zip, entry: Entry, into: string, signal: AbortSignal) => {
   if (entry.size > MAX_PATH_BYTES) refuse("holds a link with an endless target");
   const target: Array<Uint8Array> = [];
 
@@ -269,7 +347,7 @@ const writeLink = async (file: FileHandle, entry: Entry, into: string, signal: A
     target.push(chunk);
   };
 
-  await unpackEntry(file, entry, keep, signal);
+  await unpackEntry(zip, entry, keep, signal);
   await pastAsar(() => symlink(utf8.decode(Buffer.concat(target)), join(into, entry.path)));
 };
 
@@ -283,11 +361,12 @@ export interface UnzipInput {
 }
 
 /**
- * Unpacks the zip or throws. Its listing must fit `limit` before anything is written, and no
- * entry may pass its listed size, so a listing that lies never takes more disk than it states.
+ * Unpacks the zip or throws. The file must hold exactly what it lists, and the listing must fit
+ * `limit` before anything is written. No entry may pass its listed size, so a listing that lies
+ * never takes more disk than it states.
  */
 export const unzip = async ({ file, into, limit, signal }: UnzipInput) => {
-  const entries = await listEntries(file, (await file.stat()).size);
+  const { entries, listingAt } = await listEntries(file, (await file.stat()).size);
   const attributes = attributesIn(entries);
   const folders = foldersOf(entries);
 
@@ -298,6 +377,8 @@ export const unzip = async ({ file, into, limit, signal }: UnzipInput) => {
 
   if (disk > limit) refuse("unpacks to more than the limit");
 
+  const zip: Zip = { file, places: await placeEntries(file, entries, listingAt, signal) };
+
   for (const folder of folders) {
     signal.throwIfAborted();
     await pastAsar(() => mkdir(join(into, folder), { recursive: true }));
@@ -305,10 +386,10 @@ export const unzip = async ({ file, into, limit, signal }: UnzipInput) => {
 
   for (const entry of entries)
     // Not written, but held to its listed size: Squirrel unpacks this same zip with ditto.
-    if (attributes.has(entry)) await unpackEntry(file, entry, () => Promise.resolve(), signal);
-    else if (entry.kind === "file") await writeFileEntry(file, entry, into, signal);
+    if (attributes.has(entry) || entry.kind === "folder")
+      await unpackEntry(zip, entry, () => Promise.resolve(), signal);
+    else if (entry.kind === "file") await writeFileEntry(zip, entry, into, signal);
 
   // Links come last, so nothing is ever written through one.
-  for (const entry of entries)
-    if (entry.kind === "link") await writeLink(file, entry, into, signal);
+  for (const entry of entries) if (entry.kind === "link") await writeLink(zip, entry, into, signal);
 };
