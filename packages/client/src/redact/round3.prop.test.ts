@@ -28,6 +28,23 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ["V-248", "Bearer dXNlcjpwYXNz==|x", ["dXNlcjpwYXNz"]],
   ["V-248", "Bearer abcdefgh1=hunter2", ["abcdefgh1"]],
   ["V-248", "Bearer password==hunter2", ["hunter2"]],
+  ["V-248", "Basic dXNlcjpwYXNzPw==<br>", ["dXNlcjpwYXNzPw"]],
+  ["V-248", "Basic dXNlcjpwYXNzPw=.next", ["dXNlcjpwYXNzPw"]],
+  [
+    "V-249",
+    '<credentials password\n="hunter2" type="x">hunter3</credentials>',
+    ["hunter2", "hunter3"],
+  ],
+  [
+    "V-249",
+    '<credentials password=\n"hunter2" type="x">hunter3</credentials>',
+    ["hunter2", "hunter3"],
+  ],
+  [
+    "V-249",
+    '<credentials password="hun\nter2" type="x">hunter3</credentials>',
+    ["hun", "ter2", "hunter3"],
+  ],
   [
     "V-249",
     '<password url="https://bob:hunter2@h.example/">hunter3</password>',
@@ -126,7 +143,7 @@ propTest(
 test.each<readonly [string, string]>([
   ["bearer abcdefghi", "[redacted]"],
   ['{"status":"BASIC abcdefghi","n":1}', '{"status":"[redacted]","n":1}'],
-  ["Bearer password=hunter2 ok", "Bearer password=[redacted]"],
+  ["Bearer password=hunter2 ok", "Bearer [redacted]"],
   ['<password type="text">hunter2</password>', '<password type="text">[redacted]</password>'],
   ['<password value="hunter2"/>', "<password [redacted]/>"],
   [

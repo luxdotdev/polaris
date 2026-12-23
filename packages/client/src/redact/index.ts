@@ -84,9 +84,18 @@ export type Tokens = ReturnType<typeof tokensWith>;
 
 let attributeTokens: Tokens | undefined;
 
+const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(?:"[^"]*"|'[^']*')/g;
+
+// A quoted attribute may break lines around `=` or in its value, which the key rule does not read.
+const hideNamedAttributes = (attributes: string): string =>
+  attributes.replace(quotedAttribute, (whole: string, name: string, equals: string) =>
+    sensitive(name) ? `${name}${equals}${marker}` : whole
+  );
+
 // The outer scan is mid-match on its own pattern, so attributes are read with a second one.
 const redactAttributes = (attributes: string): string => {
-  const redacted = redactWith(attributes, attributeTokens ?? tokensWith(key.source));
+  const hidden = hideNamedAttributes(attributes);
+  const redacted = redactWith(hidden, attributeTokens ?? tokensWith(key.source));
 
   attributeTokens = redacted.tokens;
 

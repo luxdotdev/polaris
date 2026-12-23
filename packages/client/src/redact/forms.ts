@@ -136,8 +136,8 @@ export const bearerCredential = (text: string, match: RegExpExecArray, offset: n
 
   if (text.startsWith(marker, start)) return credential(text, start, valueEnd(text, start, "word"));
 
-  // `Bearer password=x`: the word is a sensitive key and its value follows; the key rule reads it.
-  if (keyAhead(text, start, end)) return;
+  // `Bearer password=x` or a padded token with text glued on: either may be the secret, so both go.
+  if (keyAhead(text, start, end)) return credential(text, start, valueEnd(text, end, "assign"));
 
   return looksLikeCredential(match[0], text.slice(start, end)) ||
     wholeValue(text, match.index, start, end)
