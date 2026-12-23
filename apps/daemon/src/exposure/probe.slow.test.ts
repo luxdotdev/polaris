@@ -1,15 +1,16 @@
 // Real loopback HTTP through the real send engine, Origin Approvals and EventStore (ADR 0098).
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ApprovalDecision, ConstellationId, WorkspaceId, type RequestId } from "@polaris/protocol";
-import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
+import { Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect";
 import { started } from "../data/approvals.testing.ts";
 import { decideSession } from "../engine/session.ts";
-import { FileSearchLive } from "../files/FileSearch.ts";
+import { FileSearch, FileSearchLive } from "../files/FileSearch.ts";
+import type { FileChange } from "../files/search/types.ts";
 import { McpBinding } from "../mcp/binding.ts";
 import { mcpHttp } from "../mcp/http.ts";
 import { fakeCommands } from "../mcp/testing.ts";
@@ -91,7 +92,15 @@ const run = (
     unknown,
     Exposure | EventStore | RequestSends | OriginApprovals | Scope.Scope
   >,
-  { gate = true, settleMs = 50 }: { readonly gate?: boolean; readonly settleMs?: number } = {}
+  {
+    gate = true,
+    settleMs = 50,
+    search = FileSearchLive(),
+  }: {
+    readonly gate?: boolean;
+    readonly settleMs?: number;
+    readonly search?: Layer.Layer<FileSearch>;
+  } = {}
 ) =>
   runWithSends(
     fixture,
@@ -99,7 +108,7 @@ const run = (
     Effect.gen(function* () {
       if (gate) yield* registerOriginGate;
       yield* program;
-    }).pipe(Effect.provide(exposureLayer({ settleMs }).pipe(Layer.provide(FileSearchLive()))))
+    }).pipe(Effect.provide(exposureLayer({ settleMs }).pipe(Layer.provide(search))))
   );
 
 const outcomes = (service: {
@@ -479,6 +488,58 @@ test("a watch still holding the old origin doesn't erase the new origin's probe"
       );
     });
   }));
+
+for (const source of ["tree", "root folder"] as const)
+  test(`a change the ${source} watch reports only as the checkout's root is scanned (ENG-1748)`, () =>
+    withTraceFixture((fixture) => {
+      checkout(fixture, "http://localhost:4000");
+      const root = realpathSync(fixture.root);
+      const tree = Effect.runSync(Queue.unbounded<ReadonlyArray<FileChange>>());
+
+      // A tree watch that says only what the test tells it to.
+      const search = Layer.succeed(FileSearch, {
+        searchPaths: () => Effect.succeed([]),
+        grep: () => Effect.succeed([]),
+        watchIndexedFile: () => Effect.void,
+        watch: () => Stream.fromQueue(tree),
+        backendOf: () => Effect.succeed(null),
+      });
+
+      return run(
+        fixture,
+        nodeOwner,
+        Effect.gen(function* () {
+          const exposure = yield* Exposure;
+          const seen: Array<ReadonlyArray<string>> = [];
+
+          yield* exposure.watch(fixture.root, ENV).pipe(
+            Stream.runForEach((snapshot) =>
+              Effect.sync(() => seen.push(snapshot.services[0]!.routes.map((route) => route.path)))
+            ),
+            Effect.forkScoped
+          );
+          yield* Effect.promise(() => waitFor(() => seen.length === 1));
+          // No watch covers src/: only a report naming the root can say it changed.
+          writeFileSync(
+            join(fixture.root, "src/server.ts"),
+            `${SERVER}app.get("/status", (req, res) => res.send("up"));\n`
+          );
+
+          // A root folder write is reported as the folder once it settles; the tree says so itself.
+          for (let turn = 0; seen.length === 1; turn++) {
+            if (turn % 50 === 0) {
+              if (source === "tree") yield* Queue.offer(tree, [{ path: root, kind: "modified" }]);
+              else writeFileSync(join(fixture.root, "notes.txt"), String(turn));
+            }
+
+            yield* Effect.sleep("20 millis");
+          }
+
+          expect(seen.at(-1)).toContain("/status");
+        }),
+        { search }
+      );
+    }));
 
 const waitFor = async (ready: () => boolean) => {
   while (!ready()) await Bun.sleep(10);
