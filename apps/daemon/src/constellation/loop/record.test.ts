@@ -373,12 +373,15 @@ describe("a restart signals only while the recorded root is still that process",
   });
 
   test.each([
-    ["gone", { kind: "gone" }, "orphaned"],
-    ["another process", { kind: "alive", started: "later" }, "orphaned"],
-    ["unreadable", { kind: "unreadable" }, "unreadable"],
+    ["gone", "with descendants", { kind: "gone" }, "orphaned"],
+    ["another process", "with descendants", { kind: "alive", started: "later" }, "orphaned"],
+    ["unreadable", "with descendants", { kind: "unreadable" }, "unreadable"],
+    ["gone", "alone", { kind: "gone" }, "orphaned"],
+    ["another process", "alone", { kind: "alive", started: "later" }, "orphaned"],
+    ["unreadable", "alone", { kind: "unreadable" }, "unreadable"],
   ] as const)(
-    "a root that is %s once the Host's processes were scanned gets no signal",
-    async (_, after, outcome) => {
+    "a root that is %s once the Host's processes were scanned, %s, gets no signal",
+    async (_, family, after, outcome) => {
       const signalled: Array<string> = [];
       const root: Root = { now: OWN };
       const scanned = host(root, signalled);
@@ -387,7 +390,7 @@ describe("a restart signals only while the recorded root is still that process",
         ...scanned,
         // The scan takes seconds on a busy Host: the root changes while it runs.
         scan: async (tracked) => {
-          await scanned.scan(tracked);
+          if (family === "with descendants") await scanned.scan(tracked);
           root.now = after;
         },
       };

@@ -14,7 +14,7 @@ test("the Commit box's parts agree, and one note shows at a time (04-8)", () => 
   forEveryCombination(
     {
       message: ["", "Fix"],
-      staged: [0, 2],
+      staged: [0, 1, 2],
       unstaged: [0, 1],
       run: ["idle", "running", "failed"],
       suggestion: SUGGESTIONS,
