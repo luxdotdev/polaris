@@ -1,5 +1,5 @@
 /**
- * Shared world builder and fresh-id normalizer for `noninterference.prop.test.ts` (ADR 0146).
+ * Shared world builder and fresh-id normalizer for `noninterference.prop.slow.test.ts` (ADR 0146).
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -128,7 +128,7 @@
     "apps/daemon/src/exposure/routes/source.test.ts": {
       "polaris/no-stopwatch-assertion": 1
     },
-    "apps/daemon/src/exposure/scan/extractor.test.ts": {
+    "apps/daemon/src/exposure/scan/extractor.slow.test.ts": {
       "polaris/no-stopwatch-assertion": 4
     },
     "apps/daemon/src/exposure/scan/extractor.ts": {
