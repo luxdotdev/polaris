@@ -51,7 +51,9 @@ const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
   const gate = useGate();
   const loaded = relay.loaded && shared.loaded;
   const sharing = shared.accounts.length > 0 || shared.accepted.length > 0;
-  const mustLink = !__DEV__ && relay.hosts.length === 0 && !sharing;
+  // A refused Keychain delete brings the last Host back, so the gate waits for it (V-347).
+  const unlinked = relay.hosts.length === 0 && !relay.forgetting;
+  const mustLink = !__DEV__ && unlinked && !sharing;
 
   useEffect(() => {
     if (stepGate({ type: "stores", loaded, mustLink })) openRoute({ screen: "tabs" });

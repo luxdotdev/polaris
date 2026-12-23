@@ -32,11 +32,12 @@ import {
   forgetLink,
   keepHosts,
   loadHosts,
-  loadSecrets,
+  loadLink,
+  markRevoked,
   saveLink,
   secretsForLinking,
 } from "./store.ts";
-import { createLinkedHosts, unlinkLinked } from "./linked.ts";
+import { createLinkedHosts, restoreLinked, type Unlinking, unlinkLinked } from "./linked.ts";
 import { relayTransport } from "./transport.ts";
 
 /** Shown to the Host in its Linked Devices; iOS gives apps no user-set device name. */
@@ -53,6 +54,8 @@ export interface Relay {
   /** This device's relay identity and address; null before its first link. */
   readonly keys: DeviceKeys | null;
   readonly hosts: ReadonlyArray<LinkedHost>;
+  /** The last Host's unlink is still forgetting the keys; refused, the Host comes back. */
+  readonly forgetting: boolean;
   readonly routeOf: (hostId: string) => "relay" | null;
   readonly link: (text: string) => Promise<LinkOutcome>;
   /**
@@ -88,10 +91,11 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
   const [keys, setKeys] = useState<DeviceKeys | null>(null);
 
   const [linked] = useState(() =>
-    createLinkedHosts<LinkedHost>({ keep: keepHosts, forget: forgetLink })
+    createLinkedHosts<LinkedHost>({ keep: keepHosts, forget: forgetLink, mark: markRevoked })
   );
 
   const hosts = useSyncExternalStore(linked.subscribe, linked.current);
+  const forgetting = useSyncExternalStore(linked.subscribe, linked.forgetting);
 
   registryRef.current = registry;
 
@@ -99,15 +103,20 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
     let stopped = false;
 
     void (async () => {
-      const secrets = await loadSecrets();
-      const stored = secrets === null ? [] : await loadHosts();
+      const { secrets, hosts: stored, revoked } = await loadLink();
 
-      if (secrets !== null && !stopped) {
+      if (stopped) return;
+      await restoreLinked(linked, stored, revoked);
+      // Finishing an unlink from every Host forgot the keys too.
+      const forgotten = stored.length > 0 && linked.current().length === 0;
+
+      if (secrets !== null && !forgotten) {
         const opened = await deviceKeys(secrets);
+
+        if (stopped) return;
         device.current = makeRelayDevice(opened);
         setKeys(opened);
-        linked.loaded(stored);
-        connectAll(registryRef.current, device.current, stored);
+        connectAll(registryRef.current, device.current, linked.current());
       }
 
       if (!stopped) setLoaded(true);
@@ -157,22 +166,25 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
   // Reads the list as it is when each unlink settles, so overlapping unlinks never undo each other.
   const unlinkSome = useCallback(
     async (targets: ReadonlySet<string>) => {
-      const open = device.current;
       const connections = registryRef.current.hosts.filter((h) => targets.has(h.hostId));
-      const { revoked, stillTrusting, none } = await unlinkLinked(linked, connections, targets);
 
-      // Only these connections: a Host linked again meanwhile has a new one.
-      for (const host of connections)
-        if (revoked.has(host.hostId) && registryRef.current.hosts.includes(host))
-          registryRef.current.removeHost(host.hostId);
+      const disconnect = ({ revoked, none }: Omit<Unlinking<LinkedHost>, "stillTrusting">) => {
+        // Only these connections: a Host linked again meanwhile has a new one.
+        for (const host of connections)
+          if (revoked.has(host.hostId) && registryRef.current.hosts.includes(host))
+            registryRef.current.removeHost(host.hostId);
 
-      if (none) {
+        if (!none) return;
+        device.current?.close();
         device.current = null;
         setKeys(null);
-        open?.close();
-      }
+      };
 
-      return stillTrusting;
+      const unlinked = await unlinkLinked(linked, connections, targets, undefined, disconnect);
+
+      disconnect(unlinked);
+
+      return unlinked.stillTrusting;
     },
     [linked]
   );
@@ -198,13 +210,14 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       loaded,
       keys,
       hosts,
+      forgetting,
       routeOf: (hostId) => (hosts.some((host) => host.hostId === hostId) ? "relay" : null),
       link,
       unlink,
       unlinkHost,
       device: sharingDevice,
     }),
-    [loaded, keys, hosts, link, unlink, unlinkHost, sharingDevice]
+    [loaded, keys, hosts, forgetting, link, unlink, unlinkHost, sharingDevice]
   );
 
   return <RelayContext.Provider value={value}>{children}</RelayContext.Provider>;

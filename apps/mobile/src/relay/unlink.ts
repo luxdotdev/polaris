@@ -12,23 +12,39 @@ export const REVOKE_WAIT_MS = 5_000;
 
 export type RevokingHost = Pick<HostConnection, "hostId" | "run">;
 
-/** The ids of the Hosts that revoked this device; the rest still accept its key. */
+/**
+ * The ids of the Hosts that revoked this device in time; the rest count as still accepting its
+ * key. One that answers after `waitMs` did revoke it: `onLate` hears of it then (V-348).
+ */
 export const revokeOnHosts = async (
   hosts: ReadonlyArray<RevokingHost>,
-  waitMs = REVOKE_WAIT_MS
+  waitMs = REVOKE_WAIT_MS,
+  onLate: (hostId: string) => void = () => {}
 ): Promise<ReadonlySet<string>> => {
   const answers = await Promise.all(
-    hosts.map((host) =>
-      Promise.race([
-        host
-          .run((client) => Effect.asVoid(client["devices.unlinkSelf"]()))
-          .then(
-            () => host.hostId,
-            () => null
-          ),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs)),
-      ])
-    )
+    hosts.map((host) => {
+      let late = false;
+
+      const answer = host
+        .run((client) => Effect.asVoid(client["devices.unlinkSelf"]()))
+        .then(
+          () => {
+            if (late) onLate(host.hostId);
+
+            return host.hostId;
+          },
+          () => null
+        );
+
+      const timeout = new Promise<null>((resolve) =>
+        setTimeout(() => {
+          late = true;
+          resolve(null);
+        }, waitMs)
+      );
+
+      return Promise.race([answer, timeout]);
+    })
   );
 
   return new Set(answers.flatMap((id) => (id === null ? [] : [id])));
@@ -48,7 +64,8 @@ export const unlinkFrom = async <H extends { readonly hostId: string }>(
   hosts: ReadonlyArray<H>,
   connections: ReadonlyArray<RevokingHost>,
   targets: ReadonlySet<string>,
-  waitMs = { revoke: REVOKE_WAIT_MS, unregister: UNREGISTER_WAIT_MS }
+  waitMs = { revoke: REVOKE_WAIT_MS, unregister: UNREGISTER_WAIT_MS },
+  onLate?: (hostId: string) => void
 ): Promise<Unlinked<H>> => {
   const open = connections.filter(
     (connection) =>
@@ -60,7 +77,7 @@ export const unlinkFrom = async <H extends { readonly hostId: string }>(
     unregisterPush(open, waitMs.unregister),
     unregisterLiveActivity(open, waitMs.unregister),
   ]);
-  const revoked = await revokeOnHosts(open, waitMs.revoke);
+  const revoked = await revokeOnHosts(open, waitMs.revoke, onLate);
 
   return {
     revoked,

@@ -358,6 +358,14 @@ Unlinking this iPhone asks each Host to drop its registration (`devices.unregist
 3 s) before the connections close, and rotates the push key, so a Host that missed it can't be
 read here.
 
+An unlink survives the app closing (ENG-1630, `src/relay/linked.ts` and `linkStore.ts`). A Host
+that revoked this iPhone is marked in the Keychain (`polaris.relay.revoked`: Host ids only,
+writable while the phone is locked) until its entry is gone, and the next launch finishes a marked
+unlink without asking the Host. With the last Host, both keys go before the Host list, so Hosts
+without keys mean a forget cut short, which the next launch also finishes. A Host that answers
+after the 5 s wait is dropped when it does; one whose answer never arrives stays listed as still
+trusting.
+
 ### The widget hook
 
 Each push the extension opens is added to the App Group `group.dev.lux.polaris`, UserDefaults
