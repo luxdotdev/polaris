@@ -537,6 +537,7 @@ const make = Effect.gen(function* () {
     stopIdleChildHarness,
     findTurn,
     scheduleDeliveries: yield* PubSub.unbounded<TurnId>(),
+    confirmingDeliveries: new Set<TurnId>(),
   };
 
   return runtime;
@@ -617,6 +618,8 @@ export class EngineRuntime extends Context.Service<
     ) => Effect.Effect<Turn | null, ServiceError>;
     /** A Schedule's Turn handed to its Harness (`scheduleDelivery.ts`). */
     readonly scheduleDeliveries: PubSub.PubSub<TurnId>;
+    /** Schedules' Turns whose Harness took the prompt and whose receipt is still being written. */
+    readonly confirmingDeliveries: Set<TurnId>;
   }
 >()("polaris/daemon/engine/EngineRuntime") {
   static readonly layer = Layer.effect(EngineRuntime, make);

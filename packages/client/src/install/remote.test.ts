@@ -422,6 +422,54 @@ const hostFetchOnly = (builds: ReadonlyArray<DaemonBuild>, env: Record<string, s
     ).pipe(Effect.flip, Effect.provide(localSsh({ env })))
   );
 
+/**
+ * A `wget` that is one of the three Hosts have, on an internet where the site redirects to
+ * `to[0]`, that to `to[1]`, and the last address serves `FAKE_ARCHIVE`. Like the real ones,
+ * GNU's exits 8 on a redirect it may not follow and otherwise follows any, and BusyBox's
+ * refuses an option it doesn't know. Every address asked is recorded.
+ */
+const fakeWget = (kind: "GNU Wget 1.25.0" | "GNU Wget2 2.2.0" | "BusyBox", to: string[]) => {
+  const bin = join(dist, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "wget"),
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then ${kind === "BusyBox" ? "echo unrecognized >&2; exit 1" : `echo "${kind} built on linux-gnu."; exit 0`}; fi
+follow=1; https=0
+for a; do case "$a" in
+  --max-redirect=0) follow=0 ;;
+  --https-enforce=hard) https=1 ;;
+  --*) echo "unrecognized option: $a" >&2; exit 1 ;;
+esac; last="$a"; done
+${kind === "BusyBox" ? `[ "$follow$https" = 10 ] || exit 1` : ""}
+while :; do
+  echo "$last" >> "$FAKE_LOG"
+  next=""
+  case "$last" in
+    https://polaris.test/*) next="${to[0] ?? ""}" ;;
+    ${to.map((from, i) => `"${from}") next="${to[i + 1] ?? ""}" ;;`).join("\n    ")}
+  esac
+  [ -n "$next" ] || { cat "$FAKE_ARCHIVE"; exit 0; }
+  if [ $follow = 0 ]; then
+    printf '  HTTP/1.1 302 Found\\r\\n  Location: %s\\r\\n0 redirections exceeded.\\n' "$next" >&2
+    exit 8
+  fi
+  case "$https$next" in 1http:*) exit 5 ;; esac
+  last="$next"
+done
+`
+  );
+  chmodSync(join(bin, "wget"), 0o755);
+
+  return { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: join(dist, "wget.log") };
+};
+
+const wgetFetch = (builds: ReadonlyArray<DaemonBuild>, env: Record<string, string>) =>
+  applyPlan(
+    "h",
+    InstallPlan.Install({ build: builds[0]!, delivery: Delivery.HostFetch({ tool: "wget" }) })
+  ).pipe(Effect.provide(localSsh({ env })));
+
 const fetchFrom = (bytes: Uint8Array, status = 200) => {
   const urls: string[] = [];
 
@@ -459,6 +507,43 @@ describe("release builds that aren't bundled", () => {
     );
     expect(progress[0]).toMatchObject({ stage: "downloading", via: "host" });
     expect(progress.some((p) => p.stage === "uploading")).toBe(false);
+  });
+
+  const STORAGE = ["https://github.test/archive", "https://storage.test/archive?sig=a&b=c"];
+
+  test.each(["GNU Wget 1.25.0", "GNU Wget2 2.2.0", "BusyBox"] as const)(
+    "a Host with %s follows the site's redirects over https and installs",
+    async (kind) => {
+      const { builds, archivePath } = writeRelease("2.0.0");
+      const env = { ...fakeWget(kind, STORAGE), FAKE_ARCHIVE: archivePath };
+
+      await Effect.runPromise(wgetFetch(builds, env));
+      expect(current()).toBe("2.0.0");
+      expect(readFileSync(env.FAKE_LOG, "utf8").trim().split("\n").slice(1)).toEqual(STORAGE);
+    }
+  );
+
+  test.each(["GNU Wget 1.25.0", "GNU Wget2 2.2.0"] as const)(
+    "a Host with %s never asks an http address a redirect names",
+    async (kind) => {
+      const { builds, archivePath } = writeRelease("2.0.0");
+      const plain = "http://storage.test/archive";
+      const env = { ...fakeWget(kind, [STORAGE[0]!, plain]), FAKE_ARCHIVE: archivePath };
+      const error = await Effect.runPromise(Effect.flip(wgetFetch(builds, env)));
+
+      expect(error).toBeInstanceOf(RemoteInstallError);
+      expect(readFileSync(env.FAKE_LOG, "utf8")).not.toContain(plain);
+      expect(existsSync(join(host, ".polaris/bin"))).toBe(false);
+    }
+  );
+
+  test("a wget sent in a circle gives up", async () => {
+    const { builds, archivePath } = writeRelease("2.0.0");
+    const circle = ["https://a.test/", "https://b.test/", "https://a.test/"];
+    const env = { ...fakeWget("GNU Wget 1.25.0", circle), FAKE_ARCHIVE: archivePath };
+    const error = await Effect.runPromise(Effect.flip(wgetFetch(builds, env)));
+
+    expect(error.message).toContain("too many redirects");
   });
 
   test("a corrupted Host download falls back to downloading here and uploading", async () => {

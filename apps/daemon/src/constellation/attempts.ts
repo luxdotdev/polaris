@@ -20,7 +20,7 @@ import { ask } from "./messages.ts";
 import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
 import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
-import { questionIdPattern } from "./plan.ts";
+import { validateQuestionId } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
 import {
@@ -659,12 +659,7 @@ const claimQuestions = (
   const freshQuestions = [];
 
   for (const question of command.claim.questions) {
-    if (!questionIdPattern.test(question.id))
-      d.reject(
-        "E-QUESTION-ID",
-        `Question id ${frameInline(question.id)} may contain only letters, digits, - and _`,
-        "Give each question an id such as q1."
-      );
+    validateQuestionId(d, question.id);
 
     const existing = d.record.questions.get(questionKey(attempt.id, question.id));
 
@@ -746,6 +741,13 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
       "E-CLAIM-UNCHANGED",
       "The current branch head is already in review",
       "Commit the additional work before claiming again, or review the existing Claim."
+    );
+
+  if (d.ctx.unfinishedSweep !== undefined)
+    d.reject(
+      "E-SWEEP-RUNNING",
+      `Sweep ${d.ctx.unfinishedSweep} is still running, so what ${attempt.taskId} covered is not recorded`,
+      "Call sweep_finish with what you checked and what you did not, then claim again."
     );
 
   const rejected = rejectedHead(d.record.graph, attempt, command.claim.head);

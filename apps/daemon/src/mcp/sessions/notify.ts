@@ -119,6 +119,8 @@ const suppressedAtCommit = new ServiceError({
 
 interface Notice {
   readonly id: CommandId;
+  /** The caller's id, when the notice is keyed by its Turn: a retry in a later Turn finds it. */
+  readonly requestId?: CommandId;
   readonly sessionId: SessionId;
   readonly turnId: TurnId | undefined;
   readonly input: NotifyInput;
@@ -130,6 +132,7 @@ const commitNotice = (store: EventStore["Service"], notice: Notice) =>
   store
     .commit({
       commandId: notice.id,
+      alsoReceipt: notice.requestId,
       decide: (latest) =>
         canNotify(latest, notice.sessionId) &&
         notifyTurn(latest, notice.sessionId)?.id === notice.turnId
@@ -180,6 +183,7 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
     if (turn !== undefined && finalWatchTriggered(turn.trigger)) {
       const outcome = yield* commitNotice(store, {
         id: CommandId.make(`navigator-final-notify:${turn.id}`),
+        requestId: id,
         sessionId,
         turnId: turn.id,
         input,

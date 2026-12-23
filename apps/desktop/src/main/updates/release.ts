@@ -10,6 +10,8 @@ export interface OfferedUpdate {
   readonly file: string;
   readonly bytes: number | null;
   readonly sha1: string | null;
+  /** The package's SHA-256, when the feed names it. */
+  readonly sha256: string | null;
   readonly name: string;
   readonly notes: string;
   readonly pubDate: string;
@@ -50,14 +52,25 @@ export const macRelease = (body: string): OfferedUpdate | null => {
         ...found,
         bytes: null,
         sha1: null,
+        sha256: null,
         name: release.value.name ?? `Polaris ${found.version}`,
         notes: release.value.notes ?? "",
         pubDate: release.value.pub_date ?? "",
       };
 };
 
-/** Squirrel.Windows RELEASES: `<sha1> <absolute nupkg url> <bytes>`, exactly one full package. */
-export const windowsRelease = (body: string): OfferedUpdate | null => {
+/** Carries the package's SHA-256 beside RELEASES, whose own line has room for a SHA-1 only. */
+const SHA256_HEADER = "X-Polaris-SHA256";
+
+/**
+ * Squirrel.Windows RELEASES: `<sha1> <absolute nupkg url> <bytes>`, exactly one full package.
+ * A SHA-256 that is named but malformed makes the answer unusable; it never falls back to SHA-1.
+ */
+export const windowsRelease = (body: string, headers: Headers): OfferedUpdate | null => {
+  const sha256 = headers.get(SHA256_HEADER)?.toLowerCase() ?? null;
+
+  if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) return null;
+
   const lines = body
     .replace(/^﻿/, "")
     .split(/\r?\n/)
@@ -75,6 +88,7 @@ export const windowsRelease = (body: string): OfferedUpdate | null => {
         ...found,
         bytes,
         sha1: (entry[1] ?? "").toLowerCase(),
+        sha256,
         name: `Polaris ${found.version}`,
         notes: "",
         pubDate: "",

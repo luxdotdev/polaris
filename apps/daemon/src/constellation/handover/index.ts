@@ -10,6 +10,7 @@ import {
 import { Effect, Predicate, Option } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { admitAttributedText } from "../../store/attributedText.ts";
 import { foldSession, patchSession } from "../../store/model.ts";
 import { McpTokens, revokeMcpBindings } from "../../mcp/index.ts";
 import { selectWorker } from "../../harness/constellation/worker.ts";
@@ -183,6 +184,8 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
           const to = SessionId.make(`${requestId}:lead`);
 
           if (model.sessions.has(to)) return [];
+          const shield = protect ?? withholdTransfer;
+          const named = yield* admitAttributedText(graph.nameSources, to, shield, true);
           const selection = selectWorker(request.selection, null, null, old.session);
 
           const session = patchSession(old.session, {
@@ -190,7 +193,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
             daybreak: selection.daybreak ?? false,
             ...leadStarter(graph.graph),
             id: to,
-            title: `${graph.graph.name} · Lead`,
+            title: `${named ? graph.graph.name : "Constellation"} · Lead`,
             state: "dormant",
             parentSessionId: null,
             forkedFromTurnId: null,
@@ -208,7 +211,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
 
           if (fresh === undefined || archive.rejection !== null) return [];
 
-          const header = yield* renderLocalText(to, protect ?? withholdTransfer, (allow) =>
+          const header = yield* renderLocalText(to, shield, (allow) =>
             [
               ...(graph.graph.navigatorSessionId == null ? [] : [NAVIGATED_LEAD_QUESTIONS]),
               handoverHeader(graph, to, summary, model.sessions, allow),

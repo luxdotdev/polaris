@@ -1,4 +1,5 @@
 import { checkedProse, promoteLateEnds } from "./leadTurns.ts";
+import { OwedSignals } from "./signals.ts";
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
@@ -94,6 +95,7 @@ export class ReplayGroup {
     snapshotRevision: number;
     signals: ReadonlyArray<number>;
   } | null = null;
+  readonly owedSignals = new OwedSignals();
   readonly recoveredSignals = new Set<number>();
   lead: string | null = null;
   navigator: string | null = null;
@@ -285,7 +287,7 @@ const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
   const proof =
     g.navigatorTurn === e.turnId &&
     prefix.snapshotRevision === e.revision - 1 &&
-    signals.size === prefix.signalRevisions.length &&
+    g.owedSignals.owes(prefix.signalRevisions) &&
     [...signals].every((rev) => rev <= prefix.snapshotRevision) &&
     new Set(prefix.turnEnds.map(({ turnId }) => turnId)).size === ends.length;
 
@@ -297,6 +299,7 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
 
   if (prefix === undefined) {
     g.recoveredSignals.clear();
+    g.owedSignals.cover();
 
     return "{ signals: -1, questions: Set(), recoveredSignals: 0, more: false }";
   }
@@ -309,6 +312,10 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
   )
     throw new Error("Invalid Watch signal coverage");
 
+  // A count no View ever holds: the spec then refuses a page naming a signal that is not owed.
+  const covered = g.owedSignals.owes(prefix.signalRevisions) ? selected.size : 1_000_000;
+  g.owedSignals.cover(prefix.signalRevisions);
+
   const recoveredSignals = [...selected].filter((revision) =>
     g.recoveredSignals.delete(revision)
   ).length;
@@ -317,7 +324,7 @@ const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
     g.notifications.id(g.questions.get(key) ?? key)
   );
 
-  return `{ signals: ${selected.size}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
+  return `{ signals: ${covered}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
 };
 
 const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
@@ -328,6 +335,8 @@ const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
 
     if (e.phase === "recovered")
       for (const revision of prepared.signals) g.recoveredSignals.add(revision);
+
+    if (e.phase === undefined) g.owedSignals.cover(prepared.signals);
     g.watchPreparation = null;
   }
 
@@ -478,6 +487,8 @@ export const mapGraphEvent = (
   )
     throw new Error("replay requires an earlier ConstellationStarted");
   g.isGraph = true;
+
+  g.owedSignals.observe(event, g.navigator !== null);
 
   if (isWatchNews(event)) g.newsRevision = event.revision;
 

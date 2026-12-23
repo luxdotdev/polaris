@@ -72,7 +72,10 @@ export const CapabilityAuthLive = Layer.effect(
         if (row === undefined)
           return yield* new Unauthorized({ message: "Unknown or revoked capability." });
 
-        return yield* Effect.provideService(handler, CurrentShare, { inviteId: row.id });
+        return yield* Effect.provideService(handler, CurrentShare, {
+          inviteId: row.id,
+          inviteeId: row.inviteeId,
+        });
       }),
     });
   })
@@ -84,6 +87,8 @@ const sameShare = Effect.fn(function* (inviteId: string) {
 
   if (share.inviteId !== inviteId)
     return yield* new Unauthorized({ message: "Unknown or revoked capability." });
+
+  return share;
 });
 
 const SignInHandlers = HttpApiBuilder.group(AccountsApi, "signIn", (handlers) =>
@@ -142,7 +147,7 @@ const InvitesHandlers = HttpApiBuilder.group(AccountsApi, "invites", (handlers) 
 const SharesHandlers = HttpApiBuilder.group(AccountsApi, "shares", (handlers) =>
   handlers
     .handleRaw("devices", ({ params }) =>
-      sameShare(params.inviteId).pipe(Effect.andThen(devicesResponse(params.inviteId)))
+      sameShare(params.inviteId).pipe(Effect.flatMap(devicesResponse))
     )
     .handle("revoke", ({ params }) =>
       sameShare(params.inviteId).pipe(

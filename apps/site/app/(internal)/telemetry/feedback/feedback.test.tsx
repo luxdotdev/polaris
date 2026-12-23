@@ -22,6 +22,8 @@ const { adminStore } = await import("../../../../lib/telemetry/adminStore");
 
 const { default: FeedbackPage, generateMetadata } = await import("./[id]/page");
 
+const { default: FeedbackIndexPage, generateMetadata: indexMetadata } = await import("./page");
+
 const { GET: downloadBundle } = await import("./[id]/bundle/route");
 
 const { bundleToken, BUNDLE_LINK_TTL_S } = await import("./_lib/link");
@@ -54,9 +56,22 @@ let objects = new Map<string, string>();
 
 let reads: string[] = [];
 
+let listingFails = false;
+
 async function fakeR2(input: RequestInfo | URL): Promise<Response> {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const prefix = `/${BUCKET}/`;
+  const listed = url.searchParams.get("prefix");
+
+  if (url.pathname === `/${BUCKET}` && listed !== null) {
+    reads.push(listed);
+
+    if (listingFails) return new Response(null, { status: 503 });
+
+    const keys = [...objects.keys()].filter((name) => name.startsWith(listed));
+
+    return new Response(keys.map((name) => `<Contents><Key>${name}</Key></Contents>`).join(""));
+  }
 
   if (!url.hostname.endsWith(".r2.cloudflarestorage.com") || !url.pathname.startsWith(prefix))
     throw new Error(`unexpected request to ${url.href}`);
@@ -74,9 +89,23 @@ async function fakeR2(input: RequestInfo | URL): Promise<Response> {
 
 const iso = (at: number) => new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+const dayOf = (daysAgo: number) => iso(Date.now() - daysAgo * DAY_MS).slice(0, 10);
+
 const BUNDLE_TEXT = JSON.stringify({ logs: ["synthetic log line"], version: "0.14.0" });
 
-function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
+const SENDER = {
+  kind: "account",
+  personId: "p_sender",
+  login: "sample-user",
+  name: "Sample User",
+  email: null,
+} as const;
+
+function seed(
+  receivedAgoDays: number,
+  withBundle: boolean,
+  overrides: Partial<(typeof FeedbackRecord)["Encoded"]> = {}
+): FeedbackRecord {
   const received = Date.now() - receivedAgoDays * DAY_MS;
   const receivedAt = iso(received);
   const id = `${receivedAt.slice(0, 10)}_0b6f3c1e-5d1a-4f6e-9a3b-${String(receivedAgoDays).padStart(12, "0")}`;
@@ -89,13 +118,7 @@ function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
     expiresAt: iso(received + 180 * DAY_MS),
     status: "filed",
     text: "The Review pane jumps to the top whenever a new Turn arrives.",
-    sender: {
-      kind: "account",
-      personId: "p_sender",
-      login: "sample-user",
-      name: "Sample User",
-      email: null,
-    },
+    sender: SENDER,
     context: {
       appVersion: "0.14.0",
       channel: "stable",
@@ -125,10 +148,11 @@ function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
       labels: ["Review"],
       filedAt: receivedAt,
     },
+    ...overrides,
   });
 
   objects.set(
-    `feedback/v1/${receivedAt.slice(0, 10).replaceAll("-", "/")}/${id}.json`,
+    `feedback/v1/${receivedAt.slice(0, 10).replaceAll("-", "/")}/${record.id}.json`,
     JSON.stringify(record)
   );
 
@@ -154,6 +178,7 @@ beforeEach(() => {
   globalThis.fetch = Object.assign(fakeR2, { preconnect: realFetch.preconnect });
   objects = new Map();
   reads = [];
+  listingFails = false;
   sessionCookie = undefined;
 });
 
@@ -238,6 +263,24 @@ describe("the Feedback page's gate", () => {
     );
   });
 
+  test("the proxy lets a lapsed admin's sign-out reach the route that clears the cookie", async () => {
+    const signOut = (method: string, cookie: string) =>
+      proxy(
+        new NextRequest("https://polaris.lux.dev/telemetry/sign-out", {
+          method,
+          headers: { cookie: `polaris_telemetry_session=${cookie}` },
+        })
+      );
+
+    const at = Date.now() - (SESSION_TTL_S + 60) * 1000;
+    const lapsed = sessionFor("p_admin", at);
+    expect((await signOut("POST", lapsed)).headers.get("x-middleware-next")).toBe("1");
+    expect((await signOut("GET", lapsed)).status).toBe(303);
+
+    const hidden = await signOut("POST", sessionFor("p_member", at));
+    expect(hidden.headers.get("x-middleware-rewrite")).toContain("/_not-found-telemetry");
+  });
+
   test("an unknown, malformed or past-180-days id is a 404 for an admin too", async () => {
     sessionCookie = sessionFor("p_admin");
     const old = seed(181, false);
@@ -245,6 +288,144 @@ describe("the Feedback page's gate", () => {
     for (const id of [old.id, "2026-12-15_unknown-record", "../../etc", "not-a-dated-id"]) {
       expect(await digestOf(render(id))).toContain(NOT_FOUND);
     }
+  });
+});
+
+describe("the Feedback index", () => {
+  const renderIndex = async () => renderToStaticMarkup(await FeedbackIndexPage());
+
+  const cells = (html: string) =>
+    [...html.matchAll(/<tr[^>]*>(<td.*?)<\/tr>/g)].map(([, row = ""]) =>
+      [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell = ""]) =>
+        cell.replaceAll(/<[^>]+>/g, "")
+      )
+    );
+
+  test("signed-out, non-admin and lapsed requests get a 404 and never list Feedback", async () => {
+    seed(1, false);
+    const lapsed = sessionFor("p_admin", Date.now() - (SESSION_TTL_S + 60) * 1000);
+
+    for (const cookie of [undefined, sessionFor("p_member"), lapsed]) {
+      sessionCookie = cookie;
+      expect(await digestOf(renderIndex())).toContain(NOT_FOUND);
+      expect(await digestOf(indexMetadata())).toContain(NOT_FOUND);
+    }
+
+    expect(reads).toEqual([]);
+  });
+
+  test("lists the last 30 days newest first with kind, area, Linear issue and age", async () => {
+    sessionCookie = sessionFor("p_admin");
+    seed(31, false, { text: "Too old to list" });
+
+    seed(12, false, {
+      text: "\n  Love the \u202Enew diff view  \nsecond line",
+      status: "classified",
+      classification: { kind: "Praise", severity: "low", spam: false, area: null },
+      issueDraft: null,
+      linear: null,
+    });
+
+    const filed = seed(3, false);
+
+    seed(1, false, {
+      text: "Buy followers",
+      status: "dropped-spam",
+      classification: { kind: "Other", severity: "low", spam: true, area: null },
+      issueDraft: null,
+      linear: null,
+    });
+
+    seed(0, false, {
+      text: "Just sent",
+      status: "received",
+      classification: null,
+      issueDraft: null,
+      linear: null,
+    });
+
+    const html = await renderIndex();
+    expect(cells(html)).toEqual([
+      ["Just sent", "Not classified", "None", "None", "Just now"],
+      ["Buy followers", "Spam", "None", "None", "1d ago"],
+      [filed.text, "Bug", "Review", "ENG-9001", "3d ago"],
+      ["Love the new diff view", "Praise", "None", "None", "12d ago"],
+    ]);
+    expect(html).toContain(`href="${feedbackAdminPath(filed.id)}"`);
+    expect(html).toContain('href="https://linear.app/example/issue/ENG-9001"');
+  });
+
+  test("one unreadable record is counted and doesn't hide the rest", async () => {
+    sessionCookie = sessionFor("p_admin");
+    seed(2, false);
+    const broken = seed(1, false);
+    const brokenKey = [...objects.keys()].find((name) => name.includes(broken.id)) ?? "";
+    objects.set(brokenKey, "{");
+
+    const html = await renderIndex();
+    expect(cells(html)).toHaveLength(1);
+    expect(html).toContain("1 couldn’t be read");
+  });
+
+  test("a long month shows the newest 100 and says how many there are", async () => {
+    sessionCookie = sessionFor("p_admin");
+
+    for (let i = 0; i < 101; i++) seed(5, false, { id: `${dayOf(5)}_extra-${i}` });
+    seed(1, false, { text: "Newest" });
+
+    const html = await renderIndex();
+    expect(cells(html)).toHaveLength(100);
+    expect(cells(html)[0]?.[0]).toBe("Newest");
+    expect(html).toContain("newest 100 of 102");
+  });
+
+  test("no Feedback, a failed read and missing storage each say which it is", async () => {
+    sessionCookie = sessionFor("p_admin");
+    expect(await renderIndex()).toContain("No feedback in the last 30 days.");
+
+    listingFails = true;
+    expect(await renderIndex()).toContain("Couldn’t read feedback storage.");
+
+    delete process.env.FEEDBACK_R2_BUCKET;
+    expect(await renderIndex()).toContain("Feedback storage isn’t configured.");
+  });
+});
+
+describe("the sender", () => {
+  const rows = (html: string) =>
+    new Map(
+      [...html.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(
+        ([, label = "", value = ""]) => [label, value] as const
+      )
+    );
+
+  test("a crafted Account name can't pass for another sender's login or email (ENG-1697)", async () => {
+    sessionCookie = sessionFor("p_admin");
+
+    const { id } = seed(1, false, {
+      sender: {
+        ...SENDER,
+        name: "Owner · @owner · \u202Emoc.elpmaxe\u2066@renwo\u200F",
+        email: "sample@example.test",
+      },
+    });
+
+    const shown = rows(await render(id));
+    expect(shown.get("From")).toBe("@sample-user");
+    expect(shown.get("Display name")).toBe("Owner · @owner · moc.elpmaxe@renwo");
+    expect(shown.get("Email")).toBe("sample@example.test");
+  });
+
+  test("a name of only direction controls is no name, and an anonymous sender has neither row", async () => {
+    sessionCookie = sessionFor("p_admin");
+    const blank = seed(1, false, { sender: { ...SENDER, name: "\u202E \u2069" } });
+    expect(rows(await render(blank.id)).get("Display name")).toBe("None");
+
+    const anonymous = seed(2, false, { sender: { kind: "anonymous" } });
+    const shown = rows(await render(anonymous.id));
+    expect(shown.get("From")).toBe("Anonymous");
+    expect(shown.has("Display name")).toBe(false);
+    expect(shown.has("Email")).toBe(false);
   });
 });
 

@@ -40,8 +40,6 @@ async fn serve(config: Config) -> Result<(), String> {
 
 fn run() -> Result<(), String> {
     let config = Env(|name: &str| std::env::var(name).ok()).config()?;
-    // The push client speaks TLS with ring; installing it twice is the only way this fails.
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
 
     runtime.map_err(|error| format!("runtime: {error}"))?.block_on(serve(config))

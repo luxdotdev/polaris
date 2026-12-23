@@ -129,6 +129,6 @@ export const observeWorkerHost = Effect.fn("Constellation.observeWorkerHost")(fu
   if (!offline) {
     const delivery = yield* Effect.serviceOption(ConstellationDelivery);
 
-    if (Option.isSome(delivery)) yield* delivery.value.flush();
+    if (Option.isSome(delivery)) yield* delivery.value.wake();
   }
 });

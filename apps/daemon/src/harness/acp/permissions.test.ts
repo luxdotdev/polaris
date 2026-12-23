@@ -4,12 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { agyPreApproved } from "./agyMcp.ts";
 import {
   FX,
   CURSOR,
   COPILOT,
   MUSE,
-  agyPreApproved,
   cursorPreApproved as preApproved,
   mcpTool,
 } from "./harnesses.ts";
@@ -298,5 +298,9 @@ test("a colliding fx name leaves the approval title and input intact", () => {
     new BrowserApprovals()
   );
 
-  expect(policy.describe()).toEqual({ title: browser, detail: JSON.stringify(rawInput) });
+  expect(policy.describe()).toEqual({
+    kind: "tool",
+    title: browser,
+    detail: JSON.stringify(rawInput),
+  });
 });

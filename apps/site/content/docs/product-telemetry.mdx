@@ -51,7 +51,7 @@ You can stop product telemetry globally from any client or lock it off per host 
 
 One setting covers every host you connect, the same way Developer Mode does. You can also change it from a linked Mobile App. Only you can change product telemetry; agent sessions and extensions cannot turn it on or off.
 
-Turning off <Ui>Usage metrics</Ui>, or turning off either Diagnostics switch, aborts any upload in flight and clears queued reports on each host immediately. A report that ingest has already received cannot be withdrawn.
+Turning off a switch aborts any upload in flight and immediately deletes what that switch covers from the queued reports on each host. Data from the switches you leave on stays queued; with all three off, the queue is deleted. A report that ingest has already received cannot be withdrawn.
 
 ### Per-host environment overrides and builds that never send
 

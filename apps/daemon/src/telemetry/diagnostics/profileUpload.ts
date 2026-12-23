@@ -21,7 +21,7 @@ import {
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
 import { Option, Schema } from "effect";
-import { postRegistration, type TelemetryFetch } from "@polaris/telemetry/send";
+import { registerInstallation, type TelemetryFetch } from "@polaris/telemetry/send";
 import type { CrashIdentityProvider } from "./crashSender.ts";
 import type { ScrubbedCpuProfile } from "./profileScrub.ts";
 
@@ -104,24 +104,6 @@ const readBoundedText = async (response: Response, maxBytes: number): Promise<st
   } finally {
     await reader.cancel().catch(ignoreCancelError);
   }
-};
-
-const ensureRegistered = async (
-  identity: CrashIdentityProvider,
-  keys: InstallationKeyPair,
-  request: TelemetryFetch,
-  registrationUrl: string,
-  now: () => number,
-  signal: AbortSignal
-): Promise<boolean> => {
-  if (identity.registered(keys.installationId)) return true;
-
-  const result = await postRegistration(request, registrationUrl, keys, signal, now);
-
-  if (signal.aborted || result.outcome !== "accepted") return false;
-  identity.markRegistered(keys.installationId);
-
-  return true;
 };
 
 type PresignOutcome =
@@ -221,38 +203,6 @@ const putCompressedProfile = async (
   }
 };
 
-const presignWithReauth = async (
-  input: {
-    readonly identity: CrashIdentityProvider;
-    readonly keys: InstallationKeyPair;
-    readonly request: TelemetryFetch;
-    readonly profileUrl: string;
-    readonly registrationUrl: string;
-    readonly body: string;
-    readonly now: () => number;
-    readonly canSend: () => boolean;
-  },
-  signal: AbortSignal
-): Promise<PresignOutcome> => {
-  const first = await requestPresign(input.request, input.profileUrl, input.body, signal);
-
-  if (first.kind !== "not-registered" || !input.canSend()) return first;
-  input.identity.forgetRegistration();
-
-  const registered = await ensureRegistered(
-    input.identity,
-    input.keys,
-    input.request,
-    input.registrationUrl,
-    input.now,
-    signal
-  );
-
-  if (!registered) return { kind: "failed", reason: "registration-failed" };
-
-  return requestPresign(input.request, input.profileUrl, input.body, signal);
-};
-
 const computeExpiry = (nowMs: number, ttlSeconds?: number): number | null => {
   const nowSec = Math.floor(nowMs / 1_000);
   const endOfUtcDay = (Math.floor(nowMs / 86_400_000) + 1) * 86_400 - 1;
@@ -340,57 +290,57 @@ export const uploadScrubbedCpuProfile = async (
     return { outcome: "too-large", byteLength: compressed.byteLength };
   }
 
-  const expiresAtUnixSeconds = computeExpiry(options.now(), options.ttlSeconds);
-
-  if (expiresAtUnixSeconds === null) return { outcome: "skipped", reason: "day-boundary" };
-
   const request = options.request ?? fetch;
   const profileUrl = options.profileUrl ?? TELEMETRY_PROFILE_UPLOAD_URL;
-  const registrationUrl = options.registrationUrl ?? TELEMETRY_REGISTER_URL;
   const keys = await options.identity.getOrCreate();
 
-  if (!canSend()) return { outcome: "aborted" };
-
-  if (
-    !(await ensureRegistered(options.identity, keys, request, registrationUrl, options.now, signal))
-  ) {
-    return canSend()
-      ? { outcome: "failed", reason: "registration-failed" }
-      : { outcome: "aborted" };
-  }
-
-  const { profileId, sha256Hex, body } = await buildSignedUploadBody(
-    keys,
-    compressed,
-    expiresAtUnixSeconds
-  );
-
-  if (!canSend()) return { outcome: "aborted" };
-
-  const presign = await presignWithReauth(
-    {
-      identity: options.identity,
-      keys,
+  const attempt = async (retry: boolean): Promise<ProfileUploadOutcome> => {
+    const registration = await registerInstallation(options.identity, keys, {
       request,
-      profileUrl,
-      registrationUrl,
-      body,
+      url: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
       now: options.now,
+      signal,
+    });
+
+    if (!canSend()) return { outcome: "aborted" };
+
+    if (registration.outcome !== "registered") {
+      return { outcome: "failed", reason: "registration-failed" };
+    }
+
+    // Registration can take minutes, so the short expiry starts only after it.
+    const expiresAtUnixSeconds = computeExpiry(options.now(), options.ttlSeconds);
+
+    if (expiresAtUnixSeconds === null) return { outcome: "skipped", reason: "day-boundary" };
+
+    const { profileId, sha256Hex, body } = await buildSignedUploadBody(
+      keys,
+      compressed,
+      expiresAtUnixSeconds
+    );
+
+    if (!canSend()) return { outcome: "aborted" };
+    const presign = await requestPresign(request, profileUrl, body, signal);
+
+    if (!canSend()) return { outcome: "aborted" };
+
+    if (presign.kind === "not-registered" && retry) {
+      options.identity.forgetRegistration();
+
+      return attempt(false);
+    }
+
+    return finishPut(
+      presign,
+      options.profileUrl !== undefined,
+      request,
+      compressed,
+      profileId,
+      sha256Hex,
       canSend,
-    },
-    signal
-  );
+      signal
+    );
+  };
 
-  if (!canSend()) return { outcome: "aborted" };
-
-  return finishPut(
-    presign,
-    options.profileUrl !== undefined,
-    request,
-    compressed,
-    profileId,
-    sha256Hex,
-    canSend,
-    signal
-  );
+  return attempt(true);
 };

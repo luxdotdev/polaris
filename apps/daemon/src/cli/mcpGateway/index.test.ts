@@ -289,6 +289,22 @@ test("a server qualifier alone doesn't make a multiword search use an old listin
   expect(mcp.lists()).toBe(2);
 });
 
+test("a partly typed qualified name is answered from the listing the gateway already has", async () => {
+  const mcp = daemon();
+  const gateway = start([{ name: "polaris", url: mcp.url }]);
+  await gateway.tool("search", { query: "" });
+
+  const partial = textOf(await gateway.tool("search", { query: "polaris.sta workflow" }));
+  expect(partial).toContain("polaris.status");
+  expect(mcp.lists()).toBe(1);
+
+  // No name starts with it, or it names no tool at all: the listing may be old.
+  mcp.addDispatch();
+  const added = textOf(await gateway.tool("search", { query: "polaris. polaris.disp" }));
+  expect(added).toContain("polaris.dispatch");
+  expect(mcp.lists()).toBe(2);
+});
+
 test("a warm HTTP refresh times out even when its cancellation response stalls", async () => {
   const disconnected = new Set<string>();
   const bothDisconnected = Promise.withResolvers<void>();

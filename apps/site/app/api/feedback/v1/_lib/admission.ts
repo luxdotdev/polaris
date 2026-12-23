@@ -17,22 +17,24 @@ export interface Admission {
 
 const hour = 3600_000;
 
-const budgets = {
-  challenge: { host: 40, network: 200, total: 1000 },
-  signed: { host: FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR, network: 100, total: 400 },
-  anonymous: {
-    host: FEEDBACK_ANONYMOUS_RATE_LIMIT_PER_HOUR,
-    network: 25,
-    total: FEEDBACK_ANONYMOUS_TOTAL_PER_HOUR,
-  },
+const attempts = {
+  challenge: { host: 40, network: 200 },
+  signed: { host: FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR, network: 100 },
+  anonymous: { host: FEEDBACK_ANONYMOUS_RATE_LIMIT_PER_HOUR, network: 25 },
 };
 
-const limited = () =>
+/** The deployment ceilings refill this often, so reaching one never closes Feedback for an hour. */
+const ceilingWindow = hour / 5;
+
+/** Requests with a verified proof admitted per `ceilingWindow`, across all sources (V-461). */
+const ceilings = { account: 80, anonymous: FEEDBACK_ANONYMOUS_TOTAL_PER_HOUR / 5 };
+
+const limited = (window = hour) =>
   failure(429, {
     code: "rate_limited",
     error: "Too many Feedback requests.",
-    fix: "Try again in an hour.",
-    retryAfterSeconds: 3600,
+    fix: window === hour ? "Try again in an hour." : "Try again in a few minutes.",
+    retryAfterSeconds: window / 1000,
   });
 
 const mac = (env: Admission, value: string) =>
@@ -40,24 +42,29 @@ const mac = (env: Admission, value: string) =>
 
 const prefix = (env: Admission) => `polaris:feedback:v1:${env.dry ? "dry" : "live"}`;
 
-async function within(env: Admission, key: string, budget: number) {
-  return (await env.limits.increment(`${prefix(env)}:${key}`, hour)).count <= budget;
+async function within(env: Admission, key: string, budget: number, window = hour) {
+  return (await env.limits.increment(`${prefix(env)}:${key}`, window)).count <= budget;
 }
 
-async function admit(env: Admission, request: Request, lane: keyof typeof budgets) {
+/** Charges the source, then its network once `valid` holds for the source's scope. */
+async function admit(
+  env: Admission,
+  request: Request,
+  lane: keyof typeof attempts,
+  valid: (scope: string) => boolean = () => true
+) {
   const source = sourceIdentity(request.headers, true);
 
   if (!source) return unavailable();
   const scope = mac(env, `source:${source.host}`);
   const network = mac(env, `network:${source.network}`);
-  const budget = budgets[lane];
+  const budget = attempts[lane];
 
-  if (
-    !(await within(env, `${lane}:host:${scope}`, budget.host)) ||
-    !(await within(env, `${lane}:network:${network}`, budget.network)) ||
-    !(await within(env, `${lane}:total`, budget.total))
-  )
-    return limited();
+  if (!(await within(env, `${lane}:host:${scope}`, budget.host))) return limited();
+
+  if (!valid(scope)) return badProof();
+
+  if (!(await within(env, `${lane}:network:${network}`, budget.network))) return limited();
 
   return scope;
 }
@@ -76,24 +83,35 @@ export async function issueChallenge(env: Admission, request: Request, now: () =
   return Response.json({ challenge }, { headers: { "cache-control": "no-store" } });
 }
 
-export async function begin(env: Admission, request: Request, now: () => number) {
-  const statement = request.headers.get("feedback-statement");
-  const scope = await admit(env, request, statement === null ? "anonymous" : "signed");
-
-  if (scope instanceof Response) return scope;
-  const challenge = request.headers.get("feedback-challenge") ?? "";
+/** The expiry of a challenge this deployment signed for `scope`, or null when it isn't valid now. */
+function challengeExpiry(env: Admission, scope: string, challenge: string, time: number) {
   const match = /^(\d{13}\.[0-9a-f]{32})\.([0-9a-f]{64})$/.exec(challenge);
 
-  if (!match?.[1] || !match[2]) return badProof();
+  if (!match?.[1] || !match[2]) return null;
   const expected = challengeMac(env, scope, match[1]);
 
-  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(match[2]))) return badProof();
+  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(match[2]))) return null;
   const issued = Number(challenge.slice(0, 13));
   const expires = issued + FEEDBACK_CHALLENGE_LIFETIME_MS;
+
+  return time < issued || time >= expires ? null : expires;
+}
+
+export async function begin(env: Admission, request: Request, now: () => number) {
+  const statement = request.headers.get("feedback-statement");
+  const challenge = request.headers.get("feedback-challenge") ?? "";
   const time = now();
+  let expires = 0;
 
-  if (time < issued || time >= expires) return badProof();
+  const scope = await admit(env, request, statement === null ? "anonymous" : "signed", (source) => {
+    expires = challengeExpiry(env, source, challenge, time) ?? 0;
 
+    return expires > 0;
+  });
+
+  if (scope instanceof Response) return scope;
+
+  /** Call only after the proof and any statement verify: this is what spends a deployment ceiling. */
   async function consume(kind: "feedback" | "diagnostics", sender: StoredFeedbackSender) {
     // Spend the stamp's entire challenge slot, even if another valid nonce exists for this input.
     const key = `${prefix(env)}:spent:${mac(env, `${kind}:${challenge}`)}`;
@@ -101,13 +119,18 @@ export async function begin(env: Admission, request: Request, now: () => number)
     if (now() >= expires || !(await env.limits.claim(key, FEEDBACK_CHALLENGE_LIFETIME_MS)))
       return badProof();
 
-    if (sender.kind === "anonymous") return scope;
-    const account = mac(env, `account:${sender.personId}`);
+    const account = sender.kind === "account" ? mac(env, `account:${sender.personId}`) : null;
 
-    if (!(await within(env, `account:${account}`, FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR)))
+    if (
+      account !== null &&
+      !(await within(env, `account:${account}`, FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR))
+    )
       return limited();
 
-    return account;
+    if (!(await within(env, `ceiling:${sender.kind}`, ceilings[sender.kind], ceilingWindow)))
+      return limited(ceilingWindow);
+
+    return account ?? scope;
   }
 
   return { statement, challenge, time, consume };

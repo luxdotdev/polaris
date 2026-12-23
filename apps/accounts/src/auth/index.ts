@@ -55,6 +55,8 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
       },
     },
     telemetry: { enabled: false },
+    // Its own error page is Better Auth's, and can be framed.
+    onAPIError: { errorURL: `${config.origin}/sign-in/failed` },
     session: {
       additionalFields: {
         clientKind: { type: "string", required: false, input: false },
@@ -73,7 +75,8 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
     account: { accountLinking: { enabled: false } },
     socialProviders: { github: githubProvider(config.github) },
     // A person's name, login and addresses come from GitHub only; the session JWT isn't a statement.
-    disabledPaths: ["/update-user", "/change-email", "/token"],
+    // `/list-sessions` answers with every session's token (V-162); `GET /v1/account` lists them without.
+    disabledPaths: ["/update-user", "/change-email", "/token", "/list-sessions"],
     plugins: [
       githubHost(config.github, db),
       pendingGitHubSignIn(db),

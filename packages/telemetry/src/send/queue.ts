@@ -1,14 +1,13 @@
 import { rmSync } from "node:fs";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import {
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
 } from "../constants.ts";
-import { RegistrationDifficulty } from "../identity/difficulty.ts";
-import { InstallationId, InstallationProofOfWork } from "../identity/wire.ts";
 import { HeartbeatTelemetryReport, HourlyTelemetryReport, UtcHour } from "../schema.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
+import { Registration } from "./registration.ts";
 
 const { installationId: hourlyId, ...hourlyFields } = HourlyTelemetryReport.fields;
 
@@ -28,20 +27,7 @@ export const QueuedReport = Schema.Union([QueuedHourlyReport, QueuedHeartbeatRep
 
 export type QueuedReport = typeof QueuedReport.Type;
 
-const decodeQueuedReport = Schema.decodeUnknownSync(QueuedReport, { onExcessProperty: "error" });
-
-const Registration = Schema.Struct({
-  installationId: InstallationId,
-  pow: Schema.optionalKey(
-    Schema.Struct({
-      ...InstallationProofOfWork.fields,
-      difficultyBits: RegistrationDifficulty,
-    })
-  ),
-  retryAt: Schema.optionalKey(Schema.Int),
-});
-
-type Registration = typeof Registration.Type;
+const decodeQueuedReport = Schema.decodeUnknownOption(QueuedReport, { onExcessProperty: "error" });
 
 const QueueState = Schema.Struct({
   registration: Schema.optionalKey(Registration),
@@ -113,6 +99,12 @@ export const reportQueue = (path: string) => {
     return state;
   };
 
+  const clear = () => {
+    saved = undefined;
+    rmSync(path, { force: true });
+    saved = empty;
+  };
+
   const read = (now: number) => {
     const state = load();
     const next = fit(state, now);
@@ -128,8 +120,12 @@ export const reportQueue = (path: string) => {
       persist(fit({ ...load(), registration }, now));
     },
     enqueue: (input: QueuedReport, now: number) => {
-      const report = decodeQueuedReport(input);
       const state = load();
+      const decoded = decodeQueuedReport(input);
+
+      // Retrying can't fix a Report outside the schema; only a failed write throws.
+      if (Option.isNone(decoded)) return false;
+      const report = decoded.value;
 
       if (
         expired(report, now) ||
@@ -175,10 +171,29 @@ export const reportQueue = (path: string) => {
         )
       );
     },
-    clear: () => {
-      saved = undefined;
-      rmSync(path, { force: true });
-      saved = empty;
+    /** Rewrite every saved Report through `keep`; a file that can't be read is deleted. */
+    restrict: (keep: (report: QueuedReport) => QueuedReport | undefined, now: number) => {
+      const readable = () => {
+        try {
+          return load();
+        } catch {
+          return empty;
+        }
+      };
+
+      const state = readable();
+
+      if (state === empty) return clear();
+      const last = state.last === null ? undefined : keep(state.last.report);
+
+      const next = {
+        ...state,
+        reports: state.reports.flatMap((report) => keep(report) ?? []),
+        last: state.last === null || last === undefined ? null : { ...state.last, report: last },
+      };
+
+      if (JSON.stringify(next) !== JSON.stringify(state)) persist(fit(next, now));
     },
+    clear,
   };
 };

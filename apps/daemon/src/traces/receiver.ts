@@ -13,7 +13,8 @@ async function listenerOwner(port: number): Promise<string | null> {
   try {
     const { listenerOwners } = await import("../data/listener.ts");
 
-    const owners = await listenerOwners({ hostname: "127.0.0.1", port });
+    // Daemon start waits for this name, so it gets less time than a locality check (ENG-805).
+    const owners = await listenerOwners({ hostname: "127.0.0.1", port }, 1000);
 
     return owners.length === 0
       ? null

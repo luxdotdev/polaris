@@ -285,6 +285,10 @@ test.each([
         expect(prompt).toContain("user handover note");
         expect(prompt.includes("lead handover note")).toBe(!fenceLead);
         expect(prompt.includes("Handover task description")).toBe(!fenceLead);
+        const { name } = (yield* store.model).constellations.get(CID)!.graph;
+        const title = (yield* store.model).sessions.get(incoming)?.session.title;
+        expect(prompt.includes(`Polaris handover · ${name} · `)).toBe(!fenceLead);
+        expect(title).toBe(fenceLead ? "Constellation · Lead" : `${name} · Lead`);
         expect(prompt).toContain("Claim head");
         expect(prompt).toContain("Question q1 · A · to lead · blocking");
         expect(prompt).toContain('"from":"a1","to":"a1"');

@@ -110,6 +110,10 @@ pub struct PushClient {
 
 impl PushClient {
     pub fn new(config: &PushConfig) -> Result<Self, String> {
+        // TLS from AWS-LC, for its post-quantum key exchange (README: Push). Only a provider
+        // already installed makes this fail, and this is the only one.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()

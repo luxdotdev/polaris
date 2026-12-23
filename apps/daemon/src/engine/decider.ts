@@ -59,6 +59,7 @@ import {
   type SubagentDispatch,
   type SubagentPairing,
 } from "./sessionGrantPolicy.ts";
+import type { PathProbe } from "./pathProbe.ts";
 import { userTurn } from "./session.turns.ts";
 import { stopScope } from "./session.interrupt.ts";
 import { reviewDeciders } from "./review.ts";
@@ -99,7 +100,7 @@ export interface DecideContext {
   /** Attachments of StartSession / SendTurn / Steer, resolved from the AttachmentStore. */
   readonly attachments: ReadonlyArray<Attachment>;
   /** For RegisterWorkspace: what is at `path`. */
-  readonly pathProbe: { readonly isDirectory: boolean; readonly isGitRepo: boolean } | null;
+  readonly pathProbe: PathProbe | null;
   /** For Steer: whether the session's Harness supports it. */
   readonly canSteer: boolean;
   /** For Steer: whether the session's Harness takes attachments in a steer. */
@@ -247,6 +248,8 @@ const registerWorkspace = (d: Deciding, command: CommandOf<"RegisterWorkspace">)
   const probe = d.ctx.pathProbe;
 
   if (probe === null || !probe.isDirectory) return d.reject(`${command.path} is not a directory`);
+
+  if (probe.gitRefusal !== undefined) return d.reject(probe.gitRefusal);
 
   for (const workspace of d.model.workspaces.values()) {
     if (workspace.path === command.path) return d.reject(`${command.path} is already registered`);

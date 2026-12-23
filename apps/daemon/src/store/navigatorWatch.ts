@@ -227,16 +227,23 @@ const dropCoveredProse = (watch: NavigatorWatch, pending: ReadonlyMap<TurnId, Pe
   return new Map([...watch.proseCandidates].filter(keep));
 };
 
+/** The same Turn end, though a late input receipt may since have made it a reply. */
+export const sameLeadEnd = (end: LeadTurnEnd, other: LeadTurnEnd | undefined) =>
+  end.endSequence === other?.endSequence;
+
 const coveredTurns = (watch: NavigatorWatch, intent: SteerIntent, recovered: boolean) => {
   const pending = new Map(watch.pending);
   const watched = new Set(watch.watched);
   const replies = new Map<TurnId, PendingLeadTurn>();
 
-  for (const [turnId, ended] of intent.turns) {
-    if (pending.get(turnId) !== ended) continue;
+  for (const [turnId, captured] of intent.turns) {
+    const ended = pending.get(turnId);
+
+    if (ended === undefined || !sameLeadEnd(captured, ended)) continue;
 
     if (recovered && ended.reply) replies.set(turnId, ended);
-    else {
+    // An accepted steer did not present this end as a reply, so it stays owed as one.
+    else if (ended.reply === captured.reply) {
       pending.delete(turnId);
       watched.add(turnId);
     }

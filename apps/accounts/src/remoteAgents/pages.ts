@@ -1,5 +1,6 @@
+import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { eq } from "drizzle-orm";
-import { Option, Schema } from "effect";
+import { Option, Redacted, Schema } from "effect";
 import { AUTH_BASE_PATH, type Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
@@ -152,6 +153,11 @@ const consentPage = async (
   url: URL
 ) => {
   if (request.method === "POST") return answerConsent(config, auth, request, url);
+
+  // The page states the query as fact, so only a query this server signed, and lately, is shown.
+  if (!(await verifyOAuthQueryParams(url.search.slice(1), Redacted.value(config.secret))))
+    return startAgain();
+
   const session = await auth.api.getSession({ headers: request.headers });
   const query = url.searchParams;
   const client = await clientOf(db, query.get("client_id") ?? "");

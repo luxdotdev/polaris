@@ -4,6 +4,9 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { admitAttributedText } from "../../store/attributedText.ts";
 import type { PendingInput } from "./messages.ts";
 import type { ProtectTransfer } from "../../store/EventStore.ts";
+import { loopNotificationLine } from "../loop/format.ts";
+import { loopNotificationSources } from "../taskSources.ts";
+import { constellationName } from "../statusPrivacy.ts";
 import { notificationLine } from "./format.ts";
 
 export const PRIVATE_RESULT_WITHHELD =
@@ -58,6 +61,7 @@ export const notificationState = (
     Match.tag("Question", ({ question }) => `${task}: question for ${question.to}.`),
     Match.tag("Proposal", () => `${task}: proposal pending.`),
     Match.tag("QuestionAnswered", () => `${task}: question answered.`),
+    Match.tag("Loop", (i) => loopNotificationLine(record, i, (_, hasText) => !hasText)),
     Match.orElse(() => `${task}: updated.`)
   );
 };
@@ -109,10 +113,26 @@ export const notificationSources = (
 
       return author === undefined ? undefined : settledSources(record, author, i.state);
     }),
-    Match.tag("Approved", "Stopped", "Loop", () => []),
+    Match.tag("Loop", (i) => loopNotificationSources(record, i)),
+    Match.tag("Approved", "Stopped", () => []),
     Match.exhaustive
   );
 };
+
+/** The name a Lead update opens with, admitted like the lines under it. */
+export const digestName = Effect.fnUntraced(function* (
+  record: ConstellationRecord,
+  protect: ProtectTransfer
+) {
+  const admitted = yield* admitAttributedText(
+    record.nameSources,
+    record.graph.leadSessionId,
+    protect,
+    true
+  );
+
+  return constellationName(record, () => admitted);
+});
 
 export const digestLines = Effect.fnUntraced(function* (
   record: ConstellationRecord,

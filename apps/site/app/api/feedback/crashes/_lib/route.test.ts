@@ -4,10 +4,11 @@ import { Schema } from "effect";
 import { eng } from "../../_lib/linear";
 import {
   CRASH_ROLLING_WINDOW_DAYS,
-  rollingCrashCountsApl,
+  rankedCrashCountsApl,
   rollingCrashDailyBreakdownsApl,
   rollingCrashDailyCountsApl,
   rollingCrashVersionsApl,
+  trackedCrashCountsApl,
 } from "./axiom";
 import { crashCommentUuid, crashIssueUuid } from "./format";
 import { crashCronRoute, createCrashCron, upstashOpenBudget } from "./runtime";
@@ -244,8 +245,23 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       );
     }
 
+    const totals = ["signature", "crashes", "affectedHosts", "establishedHosts"];
+    const seen = ["firstSeen", "lastSeen"];
+
+    if (body.apl.includes("| where signature in (")) {
+      const rows = [
+        [SIG_COMMENT, 8, 4, 4, `${DAY}T02:00:00Z`, `${DAY}T20:00:00Z`],
+        [SIG_REGRESS, 9, 3, 3, `${DAY}T03:00:00Z`, `${DAY}T21:00:00Z`],
+      ].filter(([signature]) => body.apl.includes(`"${signature}"`));
+
+      return tabular(
+        [...totals, ...seen],
+        [0, 1, 2, 3, 4, 5].map((column) => rows.map((row) => row[column]))
+      );
+    }
+
     return tabular(
-      ["signature", "crashes", "affectedHosts", "establishedHosts", "firstSeen", "lastSeen"],
+      [...totals, ...seen],
       [
         [SIG_OPEN, SIG_COMMENT, SIG_REGRESS, SIG_SINGLE_HOST],
         [12, 8, 9, 40],
@@ -349,6 +365,21 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
             nodes: [...ENG_LABELS.entries()].map(([name, id]) => ({ id, name })),
             pageInfo: { hasNextPage: false, endCursor: null },
           },
+        },
+      });
+    }
+
+    if (op.query.includes("TrackedCrashSignatures")) {
+      const [first, second] = [...canonicalNodes.values()];
+
+      // Feedback can plant the marker line, but not the cron's issue ID (V-446).
+      const planted = { ...first, id: "planted", description: `Crash Signature: ${SIG_OPEN}` };
+
+      return Response.json({
+        data: {
+          issues: op.variables.after
+            ? { nodes: [second], pageInfo: { hasNextPage: false, endCursor: null } }
+            : { nodes: [planted, first], pageInfo: { hasNextPage: true, endCursor: "tracked-p2" } },
         },
       });
     }
@@ -519,9 +550,10 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     });
 
     // Verify APL queries span the full 8-day rolling window, use dcount(host), and never touch frames.
-    expect(aplQueries).toHaveLength(4);
+    expect(aplQueries).toHaveLength(5);
     // Host-gating queries read 30 days of Reports; crash rows stay inside the 8-day window.
     expect(aplQueries.map((q) => [q.startTime, q.endTime])).toEqual([
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
@@ -532,7 +564,7 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       expect(apl).toContain("_time >= datetime(2026-12-08T00:00:00.000Z)");
     }
 
-    for (const { apl } of aplQueries.slice(0, 2)) {
+    for (const { apl } of aplQueries.slice(0, 3)) {
       expect(apl).toContain('["telemetry-reports"]');
       expect(apl).toContain("| extend established = host in (Established)");
       expect(apl).not.toContain("join");
@@ -545,7 +577,8 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     };
 
     for (const query of [
-      rollingCrashCountsApl("telemetry-crashes", "telemetry-reports", window),
+      rankedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, 3, 200),
+      trackedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, [SIG_COMMENT]),
       rollingCrashVersionsApl("telemetry-crashes", "telemetry-reports", window, [SIG_OPEN]),
       rollingCrashDailyCountsApl("telemetry-crashes", window, [SIG_OPEN]),
       rollingCrashDailyBreakdownsApl("telemetry-crashes", window, [SIG_OPEN]),

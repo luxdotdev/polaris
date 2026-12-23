@@ -3027,9 +3027,12 @@ module schedules {
     s' = { ...s, state: "paused", next: -1, pausedBy: "invalid" },
   }
 
-  /** Anyone who sees the Schedule may pause it; the user's pause is the user's to lift. */
+  /**
+   * Anyone who sees the Schedule may pause it; the user's pause is the user's to lift, and takes
+   * over a pause made for another reason.
+   */
   action pause(cmd: str, by: str): bool = all {
-    s.state == "active",
+    s.state == "active" or (by == "user" and s.state == "paused" and s.pausedBy != "user"),
     request(cmd, { ...s, state: "paused", next: -1, pausedBy: if (by == "user") "user" else "requested" }),
   }
   /** Only the user lifts the user's pause: resume and run now are refused to every agent. */
@@ -3242,6 +3245,10 @@ module schedules {
     .then(resume("b", "maker")).fail()
   run theMakerCantRunAUserPausedOneTest = start(false).then(pause("a", "user"))
     .then(runNow("b", false, "maker")).fail()
+  run theUsersPauseTakesOverTheMakersTest = start(false).then(pause("a", "maker"))
+    .then(pause("b", "user")).expect(s.pausedBy == "user").then(resume("c", "maker")).fail()
+  run theMakersPauseLeavesTheUsersTest = start(false).then(pause("a", "user"))
+    .then(pause("b", "maker")).fail()
   run theUserLiftsTheirPauseTest = start(false).then(pause("a", "user")).then(resume("b", "user"))
     .expect(s.state == "active" and s.pausedBy == "" and s.liftedBy == Set("user"))
   run theMakerLiftsItsOwnPauseTest = start(false).then(pause("a", "maker")).then(resume("b", "maker"))

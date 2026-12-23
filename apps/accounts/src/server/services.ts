@@ -17,6 +17,11 @@ export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
 export const store = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new StoreError({ cause }) });
 
+interface Waiting {
+  readonly signal: Deferred.Deferred<void>;
+  readonly stop: () => void;
+}
+
 /**
  * Wakes long-polls when a Share's devices change. In-process only: a long-poll on another
  * instance sees the change at its next recheck.
@@ -24,34 +29,44 @@ export const store = <A>(run: () => Promise<A>) =>
 export class ShareChanges extends Context.Service<
   ShareChanges,
   {
-    /** The signal for the next change to `inviteId`; take it before reading, then await it. */
-    readonly next: (inviteId: string) => Effect.Effect<Deferred.Deferred<void>>;
+    /**
+     * The signal for the next change to `inviteId`, or to `inviteeId`'s sessions (a sign-out drops
+     * their devices); take it before reading, then await it.
+     */
+    readonly next: (inviteId: string, inviteeId: string) => Effect.Effect<Deferred.Deferred<void>>;
     readonly changed: (inviteId: string) => Effect.Effect<void>;
   }
 >()("@polaris/accounts/ShareChanges") {
-  static readonly make = (): ShareChanges["Service"] => {
-    const waiting = new Map<string, Deferred.Deferred<void>>();
+  /** `people` dispatches an event named by a person's id when their sessions end. */
+  static readonly make = (people: EventTarget): ShareChanges["Service"] => {
+    const waiting = new Map<string, Waiting>();
+
+    const wake = (inviteId: string) => {
+      const entry = waiting.get(inviteId);
+
+      if (entry === undefined) return;
+      waiting.delete(inviteId);
+      entry.stop();
+      Deferred.doneUnsafe(entry.signal, Effect.void);
+    };
 
     return {
-      next: (inviteId) =>
+      next: (inviteId, inviteeId) =>
         Effect.sync(() => {
           const existing = waiting.get(inviteId);
 
-          if (existing !== undefined) return existing;
-          const created = Deferred.makeUnsafe<void>();
-          waiting.set(inviteId, created);
+          if (existing !== undefined) return existing.signal;
+          const signal = Deferred.makeUnsafe<void>();
+          const onEnded = () => wake(inviteId);
+          people.addEventListener(inviteeId, onEnded);
+          waiting.set(inviteId, {
+            signal,
+            stop: () => people.removeEventListener(inviteeId, onEnded),
+          });
 
-          return created;
+          return signal;
         }),
-      changed: (inviteId) =>
-        Effect.suspend(() => {
-          const signal = waiting.get(inviteId);
-          waiting.delete(inviteId);
-
-          return signal === undefined
-            ? Effect.void
-            : Deferred.succeed(signal, undefined).pipe(Effect.asVoid);
-        }),
+      changed: (inviteId) => Effect.sync(() => wake(inviteId)),
     };
   };
 }

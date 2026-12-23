@@ -27,9 +27,12 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
   user frames with `(external)`, strips extra fields (`deoptReason`), gzips (at most 16 MiB),
   signs `profileSigningBytes`, posts to `TELEMETRY_PROFILE_UPLOAD_URL`, and PUTs the exact gzip
   bytes and returned headers to the 120-second presigned R2 URL.
-- A successful R2 PUT leaves a pending pointer. The sender attaches it to the next hourly Report
-  and clears it after the Report is queued. With Usage Metrics off, the Report carries no Usage
+- A successful R2 PUT leaves a pending pointer. Once its UTC hour is over, the sender attaches it to
+  that hour's Report and clears it after the Report is saved in the queue. A pointer older than the
+  queue's seven days is dropped. With Usage Metrics off, the Report carries no Usage
   Metrics, just the pointer and required metadata.
+
+Budgets and their thresholds are `@polaris/telemetry/profileBudget`, shared with the Desktop App.
 
 ## Wiring
 

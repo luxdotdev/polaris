@@ -420,7 +420,7 @@ export const createAppUpdates = (input: UpdateInput) => {
       if (response.status === 204) return "current";
       const parse = platform === "win32" ? windowsRelease : macRelease;
 
-      return response.ok ? parse(await response.text()) : null;
+      return response.ok ? parse(await response.text(), response.headers) : null;
     } catch {
       return null;
     }

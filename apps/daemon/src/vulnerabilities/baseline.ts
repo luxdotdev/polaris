@@ -1,5 +1,6 @@
 import type { Attempt, Constellation, LoopBasis, Task, TaskId } from "@polaris/protocol";
 import { descendants } from "../constellation/loop/model.ts";
+import { effectiveDeps } from "../constellation/parents.ts";
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
@@ -17,18 +18,18 @@ const reviewed = (attempt: Attempt | undefined) => {
   return claim.commits.some((commit) => commit !== base) ? { base, head } : undefined;
 };
 
-const externalReview = (
-  graph: Constellation,
+const externalDependencies = (
   task: Task,
   under: ReadonlyArray<Task>,
   internal: ReadonlySet<TaskId>
-) => {
-  const dependencies = new Set(
+) =>
+  new Set(
     [task, ...under.filter((child) => child.round === null)]
       .flatMap(({ deps }) => deps)
       .filter((id) => !internal.has(id))
   );
 
+const externalReview = (graph: Constellation, dependencies: ReadonlySet<TaskId>) => {
   let pinned: AcceptedChange | undefined;
 
   for (const id of dependencies) {
@@ -45,18 +46,54 @@ const externalReview = (
   return pinned;
 };
 
-const acceptedInside = (graph: Constellation, loop: TaskId) => {
+const accepted = (attempt: Attempt) => attempt.state === "accepted";
+
+/**
+ * Outside Tasks whose accepted changes the review rests on: its dependencies, theirs (a parent's
+ * included) and their children, and any Task whose accepted commit one of these started from (ADR 0129).
+ */
+const coveredTasks = (
+  graph: Constellation,
+  dependencies: ReadonlySet<TaskId>,
+  internal: ReadonlySet<TaskId>
+) => {
+  const covered = new Set(dependencies);
+
+  for (const id of covered) {
+    const bases = new Set(
+      graph.attempts
+        .filter((attempt) => attempt.taskId === id && accepted(attempt))
+        .map(({ base }) => base)
+    );
+
+    const under = [
+      ...effectiveDeps(graph.tasks, id),
+      ...graph.tasks.filter(({ parent }) => parent === id).map((child) => child.id),
+      ...graph.attempts
+        .filter(
+          (attempt) =>
+            accepted(attempt) && attempt.mergedHead != null && bases.has(attempt.mergedHead)
+        )
+        .map(({ taskId }) => taskId),
+    ];
+
+    for (const task of under) if (!internal.has(task)) covered.add(task);
+  }
+
+  return covered;
+};
+
+const changesOf = (attempts: ReadonlyArray<Attempt>, review: AcceptedChange | undefined) => {
   const changes = new Map<string, AcceptedChange>();
   let complete = true;
 
-  for (const attempt of graph.attempts) {
-    if (attempt.state !== "accepted" || attempt.acceptedInLoop?.taskId !== loop) continue;
-    const { base, mergedHead: head, claim } = attempt;
-
+  for (const { base, mergedHead: head, claim } of attempts) {
     if (head == null || claim?.head !== head) complete = false;
 
     if (head != null && head !== base) changes.set(`${base}:${head}`, { base, head });
   }
+
+  if (review !== undefined) changes.delete(`${review.base}:${review.head}`);
 
   return { complete, acceptedChanges: [...changes.values()] };
 };
@@ -68,11 +105,23 @@ export const loopBaseline = (graph: Constellation, loop: TaskId) => {
   if (task?.loop == null) return undefined;
   const under = descendants(graph.tasks, loop);
   const internal = new Set([loop, ...under.map(({ id }) => id)]);
+  const dependencies = externalDependencies(task, under, internal);
+  const review = externalReview(graph, dependencies);
 
-  return {
-    review: externalReview(graph, task, under, internal),
-    ...acceptedInside(graph, loop),
-  };
+  const inherited = effectiveDeps(graph.tasks, loop).filter((id) => !internal.has(id));
+
+  // Without one review there is no label to withhold, so nothing outside the Loop needs a pin.
+  const covered =
+    review === undefined
+      ? new Set<TaskId>()
+      : coveredTasks(graph, new Set([...dependencies, ...inherited]), internal);
+
+  const attempts = graph.attempts.filter(
+    (attempt) =>
+      accepted(attempt) && (attempt.acceptedInLoop?.taskId === loop || covered.has(attempt.taskId))
+  );
+
+  return { review, ...changesOf(attempts, review) };
 };
 
 export const loopCountBasis = (

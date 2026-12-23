@@ -7,6 +7,7 @@ service carry each payload sealed to the device and can't read it.
 | File | What |
 |---|---|
 | `plan.ts` | Which Host stream items push: each new approval or question at once; each `SessionNotified` at once, as `notify` (an agent's `notify`, or Polaris's own when a Constellation needs the user); a finished Turn once its session stays Idle with no background tasks for 3 s (ADR 0073), except a Lead Turn Polaris started for a digest (`markDigestTurn`); a failed Turn says so ("Claude Code's turn failed"), and a Constellation's failed Attempt pushes as a `notify` on its Lead's session (`attemptFailed`, ENG-561). A Constellation worker (`AgentSession.worker`, which the Host stream's Snapshot also sets from the graphs) pushes only Needs You (ENG-586). Pure. |
+| `schedules.ts` | Schedule trouble (ENG-1517): folds the Host stream's Schedules and says which changes the user must hear of: a time skipped because the Host was off, a firing refused, and a pause Polaris made. A run skipped over a working session, a single failed start, and the user's or an agent's own pause stay quiet; a refusal that causes a pause is told once, by the pause. The copy is the Desktop App's (`features/schedule/model/alerts.ts`). The notifier loads it once the Host has a Schedule. Pure. |
 | `notifier.ts` | `PushNotifier`: follows the Engine's Host stream (`PushHostEvents`) only while some device is registered (a Linked Device or a Teammate's, `../shares/notifications.ts`), learns digest Turns and failed Attempts' Tasks from the store model (the Host stream leaves out `LeadNotified`, ENG-587, and `AttemptSettled` names no Task), runs the plan and its settle timer, and wakes each registered device, or holds a Needs You while the user is present. |
 | `hold.ts` | The Needs You held while the user is at a Desktop App, and which of them they answered there. Pure. |
 | `slice.ts` | Folds the Host stream into this Host's Live Activity slice (ADR 0088): the user's working sessions and the earliest start, the newest tool step, the oldest open approval or question. Pure. |
@@ -75,13 +76,23 @@ Snapshot re-plans what still needs the user: each user's session in Needs You ge
 Needs You ("Waiting for you to continue"), sent when the user next leaves a Desktop App and
 dropped once the session leaves Needs You (ENG-500).
 
+## Schedule trouble (ENG-1517)
+
+The Daemon finds a missed time as it starts, often before the notifier follows the Host stream
+and before the relay connects. So a notifier that follows from the Daemon's start also plans what
+the first Snapshot shows was recorded since then, and Schedule trouble the relay couldn't take is
+kept in memory (at most 20) and sent when it connects, unless the user is at a Desktop App by
+then. A pause for a Schedule that can't be evaluated carries no time, so one made at start isn't
+planned from the Snapshot. A tap opens the session an own-session Schedule sends to; a Schedule
+that starts new sessions names none (`sessionId: ""`), and the tap only opens the app.
+
 ## Cost
 
 No registration: no subscription, no timers. A registered Live Activity adds its own Host
 stream subscription and a 1 s timer only after a change. With one: a Host stream subscription in memory,
 and a timer only while a finished Turn settles. A live presence lease keeps one timer, at its
 lapse; each Desktop App renews it with one small RPC a minute. Each push is one `wake` on the existing relay
-socket; nothing is queued while it is down.
+socket; only Schedule trouble waits for it while it is down.
 
 ## Threat model
 

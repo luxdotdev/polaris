@@ -6,7 +6,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApprovalDecision, TurnId } from "@polaris/protocol";
+import { ApprovalDecision, TurnId, TurnItem } from "@polaris/protocol";
 import { FAKE_TITLE } from "../../cli/mcpGateway/testing/fakeServer.ts";
 import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
 import { mcpHttp } from "../../mcp/http.ts";
@@ -17,6 +17,7 @@ import { attachConstellation } from "../constellation/attachment.ts";
 import { BrowserMcp } from "../browser/index.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
+import { agyGatewayTool, agyPreApproved } from "./agyMcp.ts";
 import { ANTIGRAVITY } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { useCallerHome } from "./testing/callerHome.ts";
@@ -102,7 +103,8 @@ test.skipIf(agy === null)(
 
     const program = Effect.gen(function* () {
       const driver = yield* makeAcpDriver({
-        harness: ANTIGRAVITY,
+        // Its own state directory: a user's saved `mcp(*)` rule would stop agy asking at all.
+        harness: { ...ANTIGRAVITY, acpArgs: ["acp", "--gemini-dir", join(root, "gemini")] },
         binaryPath: () => agy,
         listCwd: root,
         bridgeDir: join(root, "bridge"),
@@ -154,25 +156,36 @@ test.skipIf(agy === null)(
     expect(statusCalls).toBeGreaterThan(0);
     expect(readFileSync(browserLog, "utf8")).toContain("tools/call get_title");
     expect(JSON.stringify(events.filter(HarnessEvent.$is("ItemCompleted")))).toContain(FAKE_TITLE);
+
+    // Each tool in the batch is its own item, named as on the other Harnesses.
+    const tools = events
+      .filter(HarnessEvent.$is("ItemCompleted"))
+      .map((event) => event.item)
+      .filter(TurnItem.guards.ToolCall);
+
+    const ran = new Set(tools.map((item) => item.name));
+
+    expect(
+      ["polaris.status", "polaris_browser.get_title", "polaris.progress"].filter((n) => !ran.has(n))
+    ).toEqual([]);
     expect(fake.calls.length).toBeGreaterThan(0);
     expect(fake.calls[0]?.command).toMatchObject({ attemptId: workerBinding.attemptId });
 
     const sent = traced(trace, "out");
-    // agy's auto still asks for MCP tools; Polaris allowed them itself.
+    // agy's auto still asks for MCP tools that aren't read-only; Polaris allowed them itself.
     const asked = traced(trace, "in").filter((m) => m.method === "session/request_permission");
     expect(asked.length).toBeGreaterThan(0);
 
-    // search and describe are pre-approved by agy's name for them; this call's targets aren't.
+    // search and describe are pre-approved when agy asks for them; this call's targets aren't.
     const verdicts = asked.map((m) => {
       const { toolCall } = Schema.decodeUnknownSync(Permission)(m.params);
+      const allowed = agyPreApproved(toolCall, new Set(["polaris"]));
 
-      return [toolCall.name, ANTIGRAVITY.preApproved?.(toolCall, new Set(["polaris"]))];
+      return [agyGatewayTool(toolCall)?.tool, allowed];
     });
 
-    expect(verdicts).toContainEqual(["mcp_polaris_call", false]);
-    expect(verdicts.filter(([name]) => name !== "mcp_polaris_call")).toEqual(
-      verdicts.filter(([name]) => name !== "mcp_polaris_call").map(([name]) => [name, true])
-    );
+    expect(verdicts).toContainEqual(["call", false]);
+    expect(verdicts.filter(([tool, allowed]) => allowed !== (tool !== "call"))).toEqual([]);
     expect(
       asked.map((m) => sent.find((r) => r.id === m.id && r.method === undefined)?.result)
     ).toEqual(asked.map(() => ({ outcome: { outcome: "selected", optionId: "allow" } })));

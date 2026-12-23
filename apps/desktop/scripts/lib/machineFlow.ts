@@ -79,6 +79,8 @@ export const prepareFakeHost = (root: string): FakeHost => {
     sha256,
     env: {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
+      // Else the app puts the login shell's PATH first, and its real ssh hides the stand-in.
+      POLARIS_USER_PATH: "off",
       POLARIS_DESKTOP_DAEMON_DIST: dist,
       POLARIS_DESKTOP_SSH_HOME: sshHome,
     },
@@ -97,7 +99,7 @@ export const prepareFakeHost = (root: string): FakeHost => {
 type Wanted = { readonly step?: string; readonly state?: string; readonly updateVersion?: string };
 
 /** Resolves with the machine once its install step and Connection State are as wanted. */
-const waitForMachine = (page: Page, wanted: Wanted, timeout: number) =>
+export const waitForMachine = (page: Page, wanted: Wanted, timeout: number) =>
   page.evaluate(
     ({ alias, wanted, timeout }) =>
       new Promise<MachineView>((resolve, reject) => {
