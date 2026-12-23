@@ -233,6 +233,7 @@ Each finding models the code before its fix. `bun run spec` requires a violation
 - `computerUse.model.slow.test.ts`: the real session machine (`decideSession`, two sessions) and the real app policy (`@polaris/protocol`'s `computerUsePolicy.ts`), under random uses, answers, Turn ends, new Turns and always-allowed removals, against an independent model of `computer-use.qnt` (see "Computer use" below).
 - `computerUseRequest.model.slow.test.ts`: the real session machine (`decideSession`, two sessions) under random requests, Not now and Allow answers, the Host turning Ready, Turn ends and new Turns, against an independent model of the approval half of `computer-use-request.qnt` (see "Computer use requests" below).
 - `turnQueue.model.slow.test.ts`: the real decider (`decide` for `SendTurn`, `CancelQueuedTurn` and `EditQueuedTurn`, `decideSession` for the Harness's Turn ends and exits) folded by the real `foldSession`, under random sends from the owner and two Teammates, cancels, edits, completed, interrupted and failed Turn ends (some after a Teammate lost access), resumes of a paused queue and Harness exits, against a reference that transcribes `turn-queue.qnt`'s `apply` (see "Queued Turns" below).
+- `shares.model.slow.test.ts`: the real `Shares` service and `decideTeammate` on a SQLite store, with a fake Account Server and a virtual clock and timer, under random creates, renewals, revokes, passing time (also inside the Host's own settle), device listings, connections, presented statements and restarts, against a reference of the Shares half of `shares.qnt` (see "Shares and Comments" below).
 - `findings.slow.test.ts`: the bugs below, as regression tests (a new finding that cannot be fixed at once goes there as `test.todo`).
 
 `POLARIS_PBT_RUNS` overrides the default of 100 runs for the store and 30 for the Engine (also used in PR CI). Nightly runs 500 with a random seed. `POLARIS_PBT_SEED` replaces the fixed default seed to replay a nightly failure; `POLARIS_PBT_STATS=1` prints what the runs reached.
@@ -992,7 +993,7 @@ leads a Constellation and session 2 is its Worker.
 | `createShare`, `renewShare`, `revokeShare` | `shares.create`, `shares.renew`, `shares.revoke` (`shares/service.ts`). The person is pinned when the Share is created (`personId`) and never changes. A Worker's session is refused as a target (`ShareRefused`: `worker`); a lifetime past `MAX_LIFETIME` is refused (`shareExpiry`, `SHARE_MAX_LIFETIME_MS`); a revoked Share is not renewed (`ended`) |
 | `live`, `covers`, `covering`, `decide`, `call` | `isShareLive`, and `shareGrants.ts` `shareCovers` and `decideShareAccess` over `SHARE_RPCS` / `SHARE_COMMANDS`: `NotShared` when no live Share of the person covers what the request touches, `NotGranted` when one covers it and none holds the Grant. The Daemon applies it in `shares/gate.ts` (`decideTeammate`), resolving what a request touches in `shares/targets.ts`, over the person's live Shares that list the connection's device (the model has one device per person, so it does not tell them apart). A `git.diff` must also name real Turns of the covered session (`diffTurnsOf`). The allowlist is by role (`holds`): a Commenter's Share holds `read` and `comment` (subscribe, diff, presence, the Comment Commands); a Contributor's also `turn` (`SendTurn`, `Steer`, `RecallSteer`, `Interrupt`, `Continue`, `Retry`, `SendFeedback`), `approve` (`RespondToApproval`) and `contributor`, the need of what no Grant names (`SetModel`, `SetPermissionMode`, `RenameSession`, `AcceptTurns`), refused to a Commenter as `NotShared` |
 | `hello`, `refresh`, `statements`, `admitted` | `hello`'s `accountStatement` and `account.refreshStatement` (`StatementRejected`); `vouched` stands for the statement verifying against the pinned issuer's keys (`shares/statement.ts`), naming the Share's person and binding this device (`shares/devices.ts`, `Shares.present`), and being valid now: not before `nbf`, not past `exp`, within the Host's clock-skew allowance. A statement lives `STATEMENT_LIFETIME_S`; the Host closes a connection whose statement lapsed, or whose person has no live Share left |
-| `tick` | The Host's clock: a Share expires (`Expired` in the share log) and a statement lapses (`shares/service.ts` `settle`, one timer while a Share is live) |
+| `tick` | The Host's clock: a Share expires (`Expired` in the share log) and a statement lapses (`shares/live.ts` `settle`, one timer while a Share is live) |
 | `addComment`, `editComment`, `setResolved` | `AddComment`, `EditComment`, `ResolveComment` / `ReopenComment` and their events `CommentAdded`, `CommentEdited`, `CommentResolved`, `CommentReopened` (`comments.ts`). All need the `comment` Grant (`COMMAND_GRANTS`, `SHARE_COMMANDS`); only its author edits a Comment, until it is sent; `mayResolveComment` is the author, the owner or a Contributor. An agent's Comment commands, recorded as the `AgentSession` Actor (ENG-1638), are not modelled: the people here are the owner and Teammates. Daemon: `engine/comments.ts` decides them, `store/comments.ts` folds them, the `comments` table keeps them |
 | `sendFeedback`, `Turn.carried`, `Comment.sentIn` | `SendFeedback.commentIds`, `Turn.commentIds` and `Comment.sentInTurnId`: one Turn whose Actor is the sender, needing `turn` from a Teammate. Unknown IDs, another session's and already sent ones are refused. Daemon: `engine/review.ts` `sendFeedback` with `carriedComments`; the fold of `TurnStarted` sets `sentInTurnId` |
 | `requestApproval`, `needsYou`, `covered`, `muted`, `pushed` | An `ApprovalRequested` and the pushes it causes (`push/notifier.ts`): the owner's Linked Devices (held while the owner is at a Desktop App, `push/hold.ts`, which the model leaves out) and, at once, each Contributor's devices that a live Share listing them covers with `approve` (`shares/notifications.ts` `teammatesFor`, registered over the Teammate's own connection with `devices.registerPush`), less everyone who muted the session (`isMuted`). `pushed` is a ghost: who the last Needs You went to, cleared by every other step |
@@ -1046,7 +1047,21 @@ sent into a working session does is `turn-queue.qnt` (Queued Turns, below). The 
 states what the Share allows. The owner's presence hold, a Teammate's several devices and the
 push's delivery are left out of the Needs You model.
 
-**Tested against real code by example, not by a model-based test.** Comments:
+**Model-tested against real code (ENG-951).** `verification/shares.model.slow.test.ts` runs the
+real Share service, store and gate decision against `shares.reference.testing.ts`, which
+transcribes `createShare`, `renewShare`, `revokeShare`, `tick`, `hello`, `refresh`, `decide` and
+`call`. After each step it compares who is admitted and connected, what their connection stands
+on, the gate's answer for each person, session and need, each Share's log, and that polls run,
+and the timer is set, only while a Share is live. The reference refines the spec in three ways:
+
+- A statement is held per Share that lists the device, not per person. `hello` succeeds when a
+  live Share lists the device with a statement that stands, and `covering` reads only those Shares.
+- The Daemon ends a connection sooner than `admitted`: when any Share of the person is revoked or
+  expires, or any Share that listed the device stops. The device may connect again at once
+  through what is left, so `connectionsAreVouched` still holds.
+- The share log and a restart, which the spec leaves out, are added.
+
+**Tested against real code by example.** Comments:
 `engine/Engine.comments.test.ts` runs the real Engine for `commentsKeepAuthor` (across a
 restart, and when someone else sends the Comment) and `sentWithOneTurn` (a resend is refused),
 and for who may edit and resolve. Shares: the Daemon serves `shares.*` and
@@ -1055,8 +1070,8 @@ and for who may edit and resolve. Shares: the Daemon serves `shares.*` and
 Account Server. Approvals: `engine/Engine.actor.test.ts` runs the real Engine for a Teammate's
 first answer, its Actor and name, the owner's late answer and a remembered Allow refused;
 `shares/notifications.test.ts` runs the real Share service and store for `needsYou` and `mute`;
-`push/hold.test.ts` runs the real notifier for the fan-out and the owner's mute. No model-based
-test or trace validation replays `shares.qnt` yet (ENG-951).
+`push/hold.test.ts` runs the real notifier for the fan-out and the owner's mute. These have no
+model-based test, and no trace validation replays `shares.qnt`.
 
 ## Queued Turns (ENG-941)
 

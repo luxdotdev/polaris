@@ -62,9 +62,11 @@ export const NO_TARGETS: ShareTargets = {
 };
 
 export interface SharesOptions {
-  /** For tests: the issuer's HTTP, the clock and the poll's timing. */
+  /** For tests: the issuer's HTTP, the clock and its timer, and the poll's timing. */
   readonly fetch?: Fetch | undefined;
   readonly now?: (() => number) | undefined;
+  /** Runs `run` once after `ms`; the answer cancels it. `setTimeout` unless given. */
+  readonly startTimer?: ((run: () => void, ms: number) => () => void) | undefined;
   readonly timing?: Partial<PollTiming> | undefined;
   readonly skewMs?: number | undefined;
 }
