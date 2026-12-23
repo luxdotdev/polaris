@@ -44,11 +44,11 @@ test("a file both had commands on is left out, though the other's is known by na
 });
 
 test("a file moved from one past the other's cut-short list may hold its text", () => {
-  const mine = writer({ "notes.md": command("plan"), "z.md": command() });
+  const mine = writer({ "a.md": command("plan"), "z.md": command() });
 
-  expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "notes.md": "plan" })).toEqual([]);
+  expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
   // Listed whole, theirs never held z.md.
-  expect(read(mine, writer({ "b.md": named }), { "notes.md": "plan" })).toEqual(["notes.md"]);
+  expect(read(mine, writer({ "b.md": named }), { "a.md": "plan" })).toEqual(["a.md"]);
 });
 
 test("when both lists are cut short, a moved file may be in neither", () => {
