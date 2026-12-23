@@ -293,7 +293,7 @@ describe("git.sync never prompts", () => {
     } finally {
       await server.stop(true);
     }
-  }, 15_000);
+  });
 
   posixTest("the fake ssh's $$ is an MSYS pid, not one Windows can probe (ENG-318)")(
     "closing the stream stops git midway: no Done, and the remote is untouched",

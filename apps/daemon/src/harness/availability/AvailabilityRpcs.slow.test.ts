@@ -122,7 +122,7 @@ test("a probe that times out cannot report success from partial stdout", async (
     stdout: "",
     failure: "timed out",
   });
-}, 15_000);
+});
 
 // A killed orphan can briefly be a zombie on POSIX; it can no longer do work.
 const isLive = (pid: number) => processStatus(pid)?.dead === false;

@@ -47,8 +47,7 @@ for (const stop of ["cancel", "write failure"]) {
             // Keep the first write paused until the blocked wire reader stops processing pongs.
             yield* connection.roundTrip.pipe(
               Effect.timeoutOption(1000),
-              Effect.repeat({ until: Option.isNone, schedule: Schedule.spaced(10) }),
-              Effect.timeout(30_000)
+              Effect.repeat({ until: Option.isNone, schedule: Schedule.spaced(10) })
             );
 
             if (stop === "cancel") {

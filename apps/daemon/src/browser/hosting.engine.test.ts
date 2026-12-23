@@ -124,5 +124,5 @@ describe("Browser hosting against the real Engine", () => {
 
     expect(outcome.tag).toBe("NotFound");
     expect(outcome.hostable).toBe(false);
-  }, 15_000);
+  });
 });

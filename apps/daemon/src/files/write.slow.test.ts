@@ -309,7 +309,7 @@ test("an open file's save read in the same burst as a sibling's still reaches it
       })
     )
   );
-}, 15_000);
+});
 
 test.each([".env", "~draft"])(
   "an open %s sees a save, then in-place edits and its deletion",

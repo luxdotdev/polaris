@@ -19,6 +19,7 @@ import {
   textOf,
 } from "./computerUse.testing.ts";
 import { waitFor } from "./testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 describe("headed input", () => {
   test("needs its own approval once per app per session, and is never always-allowed", async () => {
@@ -182,14 +183,16 @@ describe("one session per app", () => {
         yield* allowed(a, A, "snapshot", { app: "Dia" });
         yield* host.disable;
         const off = yield* Effect.promise(() => call(a, "snapshot", { app: "Dia" }));
-        yield* control.controlling(A).pipe(
-          Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: (held) => !held }),
-          Effect.timeoutOrElse({
-            duration: "10 seconds",
-            orElse: () =>
-              Effect.die(new Error("App control was not released after disabling computer use")),
-          })
+
+        const released = stillWaiting(
+          () => "App control to be released after disabling computer use"
         );
+
+        yield* control
+          .controlling(A)
+          .pipe(Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: (held) => !held }));
+
+        released();
         yield* host.enable;
         // Not "in use by": B is asked for the app like any first use.
         const { result, request } = yield* asking(b, B, "snapshot", { app: "Dia" });

@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   DomainEvent,
@@ -60,8 +60,6 @@ const limitOf = (harness: "claude" | "codex", status: "warning" | "reached") =>
     observedAt: at,
     plan: null,
   });
-
-setDefaultTimeout(15_000);
 
 interface Reads {
   settings: number;

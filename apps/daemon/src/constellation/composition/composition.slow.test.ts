@@ -119,10 +119,7 @@ const controlledHarness = Effect.gen(function* () {
   return {
     driver,
     awaitSend: (sessionId: SessionId) =>
-      Queue.take(sends).pipe(
-        Effect.repeat({ until: (sent) => sent === sessionId }),
-        Effect.timeout("10 seconds")
-      ),
+      Queue.take(sends).pipe(Effect.repeat({ until: (sent) => sent === sessionId })),
   };
 });
 

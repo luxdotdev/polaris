@@ -159,7 +159,7 @@ for await (const chunk of Bun.stdin.stream()) {
     arrived();
 
     expect(isAlive()).toBe(false);
-  }, 15_000);
+  });
 
   test("each Turn sends its Model, effort and explicit fast-mode routing on turn/start", async () => {
     const socketPath = join(tempDir(), "s.sock");

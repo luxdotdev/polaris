@@ -79,7 +79,7 @@ say({type:'result',subtype:'success',is_error:false,result:'Parsing files.'});
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   });
-}, 15_000);
+});
 
 test.each([
   [
@@ -135,4 +135,4 @@ setInterval(() => {}, 1000);
       })
     )
   );
-}, 15_000);
+});

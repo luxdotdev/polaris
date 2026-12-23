@@ -204,7 +204,7 @@ test("the token guards the socket and discovery, and discovery is scoped to the 
   ]);
   expect((await fetch(`${base}/json/version`, { method: "POST" })).status).toBe(405);
   expect((await fetch(base)).status).toBe(426);
-}, 15_000);
+});
 
 test("messages relay compact in both directions; the relay's own messages never reach the agent", async () => {
   const { url } = await Effect.runPromise(relay.issue(s1));
@@ -288,7 +288,7 @@ test("messages relay compact in both directions; the relay's own messages never 
   desktop.close();
   const closed = await agent.closed;
   expect(closed.code).toBe(1000);
-}, 15_000);
+});
 
 test("with no Desktop App the first command fails with the product copy and the socket closes", async () => {
   hosted.delete(s2);
@@ -304,7 +304,7 @@ test("with no Desktop App the first command fails with the product copy and the 
   ]);
   expect(closed.code).toBe(1011);
   expect(closed.reason).toBe(NO_DESKTOP_APP_MESSAGE);
-}, 15_000);
+});
 
 test("revoking closes the session's sockets, refuses its URL, and issues a fresh one", async () => {
   const { url } = await Effect.runPromise(relay.issue(s1));
@@ -317,7 +317,7 @@ test("revoking closes the session's sockets, refuses its URL, and issues a fresh
   const next = await Effect.runPromise(relay.issue(s1));
   expect(next.url).not.toBe(url);
   expect((await fetch(`${httpOf(next.url)}/json/version`)).status).toBe(200);
-}, 15_000);
+});
 
 test("only token hashes persist; a restarted store still authenticates an issued token", async () => {
   const path = join(tempDir("polaris-cdp-store-", { short: true }), "browser-cdp.sqlite");
@@ -341,7 +341,7 @@ test("only token hashes persist; a restarted store still authenticates an issued
   await once((store) => store.revoke(s1));
   expect(await once((store) => store.authenticate(s1, token))).toBe(false);
   expect(await once((store) => store.authenticate(s1, reissued))).toBe(false);
-}, 15_000);
+});
 
 test("a flooding agent is closed: too many commands held while the stream opens, or too many sockets", async () => {
   const { url } = await Effect.runPromise(relay.issue(s1));
@@ -380,7 +380,7 @@ test("a flooding agent is closed: too many commands held while the stream opens,
   const again = await connect(url);
   await until(() => desktops.get(s1)?.received.length === 1, "hello");
   again.socket.close();
-}, 15_000);
+});
 
 test("a token is issued and admitted only for a live session, and dies with the session", async () => {
   const s3 = SessionId.make("session-three");
@@ -408,7 +408,7 @@ test("a token is issued and admitted only for a live session, and dies with the 
   expect(admitted).toBe(false);
   const gone = await Effect.runPromise(Effect.flip(relay.issue(s3)));
   expect(gone.presence).toBe("archived");
-}, 15_000);
+});
 
 test("tokens of sessions archived while the Daemon was down die when it starts", async () => {
   const home = newTempDir("polaris-cdp-restart-", { short: true });
@@ -442,7 +442,7 @@ test("tokens of sessions archived while the Daemon was down die when it starts",
     expect(gone.presence).toBe("archived");
   });
   await removeTempDirSettled(home);
-}, 15_000);
+});
 
 test("a restart rotates a live session's token and keeps its remembered tabs", async () => {
   const home = newTempDir("polaris-cdp-rotate-", { short: true });
@@ -481,4 +481,4 @@ test("a restart rotates a live session's token and keeps its remembered tabs", a
   expect(await withStore((store) => store.authenticate(s5, rotated))).toBe(true);
   expect(await withStore((store) => store.remembered(s5))).toEqual(tabs);
   await removeTempDirSettled(home);
-}, 15_000);
+});

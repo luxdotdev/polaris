@@ -737,7 +737,7 @@ describe("Engine, model-based", () => {
     if (TRACE_DIR === undefined) return;
     mkdirSync(TRACE_DIR, { recursive: true });
     writeFileSync(join(TRACE_DIR, "engine-cancelled-reconnect.json"), JSON.stringify(trace));
-  }, 10_000);
+  });
 
   // The random walk rarely forces a Stop: this run always does, and leaves its trace to replay.
   posixTest(WINDOWS_SQLITE_BUG)(

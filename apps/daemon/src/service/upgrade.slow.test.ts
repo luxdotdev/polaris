@@ -246,8 +246,8 @@ execveOnly("execve hand-off", () => {
       stdio: ["ignore", "ignore", "ignore"],
     });
 
-    // Spin, not sleep: the signal must land right after the pid file is written.
-    while (!existsSync(pidFile)) {}
+    // No pause, only a turn, so the test can time out: the signal must land right after the pid file.
+    while (!existsSync(pidFile)) await new Promise((resolve) => setImmediate(resolve));
 
     process.kill(daemon.pid, "SIGUSR2");
     const booted = daemon;
