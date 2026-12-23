@@ -52,7 +52,8 @@ const isLoopback = (hostname: string): boolean =>
   hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
 /** What is wrong with a gateway URL, or null. The token travels on it, so off this machine it needs TLS. */
-const urlProblem = (url: string): string | null => {
+const urlProblem = (url: string | null): string | null => {
+  if (url === null) return null;
   let parsed: URL;
 
   try {
@@ -70,6 +71,13 @@ const urlProblem = (url: string): string | null => {
     : `its url is ws:// to another machine, which would send its token unencrypted; use wss:// (${url})`;
 };
 
+/** Fails when the pairing's token would travel unencrypted to another machine. */
+export const checkPairing = Effect.fn("checkPairing")(function* (pairing: ParsedPairing) {
+  const problem = urlProblem(pairing.url);
+
+  return problem === null ? pairing : yield* new InvalidPairing({ reason: problem });
+});
+
 /** Reads a pairing string; surrounding whitespace (from a paste) is ignored. */
 export const decodePairing = Effect.fn("decodePairing")(function* (text: string) {
   const trimmed = text.trim();
@@ -84,11 +92,7 @@ export const decodePairing = Effect.fn("decodePairing")(function* (text: string)
     Effect.mapError(() => new InvalidPairing({ reason: "its fields are missing or malformed" }))
   );
 
-  const problem = fields.url === null ? null : urlProblem(fields.url);
-
-  if (problem !== null) return yield* new InvalidPairing({ reason: problem });
-
-  return fields;
+  return yield* checkPairing(fields);
 });
 
 /** `decodePairing` for code without Effect: throws `InvalidPairing`. */

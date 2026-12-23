@@ -152,14 +152,16 @@
     ]
   },
   "transports": {
-    "hash": "d6af70ace442681a",
+    "hash": "1492182b9cebf057",
     "questions": [
       "connect to the daemon over websocket",
       "use the sdk in a browser",
       "where is the daemon socket file",
       "sdk over tailscale url",
       "log all traffic between sdk and daemon",
-      "socket pairing fails in browser"
+      "socket pairing fails in browser",
+      "why does the sdk refuse my ws:// url",
+      "is my extension's token sent unencrypted"
     ]
   },
   "pairing-strings": {
