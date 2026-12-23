@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   type PermissionMode,
   type Attempt,
@@ -23,7 +25,9 @@ import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
 import { checkPairQuotas } from "../liveness/quota.ts";
+import { countLoop, startsRound } from "../loop/model.ts";
 import { RemotePlacements } from "./placements.ts";
+import { mergedInto } from "../../git/constellationBundles.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { leadRef, verifiedLeadPath } from "../leadCheckout.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
@@ -113,7 +117,8 @@ const remotePlacement = (
 const prepareRemote = Effect.fnUntraced(function* (
   input: PlacementInput,
   worker: Extract<WorkerPlacement, { _tag: "New" }>,
-  baseHead: string
+  baseHead: string,
+  exactBase: boolean
 ) {
   const keep = input.previous !== null && input.previous.hostId === worker.hostId;
   const remote = yield* RemotePlacements;
@@ -129,6 +134,7 @@ const prepareRemote = Effect.fnUntraced(function* (
         forceSetup: input.forceSetup ?? false,
         worker: WorkerPlacement.cases.New.make({
           ...worker,
+          base: exactBase ? baseHead : null,
           worktree: worker.worktree ?? (keep ? input.previous.worktree : null),
           branch: worker.branch ?? (keep ? input.previous.branch : null),
         }),
@@ -146,10 +152,32 @@ const prepareRemote = Effect.fnUntraced(function* (
     .pipe(Effect.mapError(transferFailure(input)));
 });
 
+/** The final Task closes over the integrated work, so a checkout named for it must hold that work. */
+const refuseStaleFinal = Effect.fnUntraced(function* (
+  input: PlacementInput,
+  checkout: string | null | undefined,
+  base: string
+) {
+  if (!input.task.final || input.previous !== null || checkout == null) return;
+  const path = resolve(input.leadPath, checkout);
+
+  const holds = yield* gitOperation(
+    async () => !existsSync(path) || (await mergedInto(path, base, "HEAD"))
+  ).pipe(Effect.mapError(transferFailure(input)));
+
+  if (!holds)
+    return yield* fail(
+      input,
+      "E-WORKTREE-BASE",
+      `${input.task.id} is the final Task, but the checkout at ${path} lacks the integrated work at ${base}`,
+      `Dispatch ${input.task.id} to a new worker without a worktree, or merge ${base} into that checkout first. Polaris did not move it.`
+    );
+});
+
 const prepareLocal = Effect.fnUntraced(function* <R>(
   input: PlacementInput,
   base: string,
-  explicitBase: boolean,
+  exactBase: boolean,
   hooks: WorkerPreparationHooks<R>
 ) {
   const placement = input.placement;
@@ -161,6 +189,8 @@ const prepareLocal = Effect.fnUntraced(function* <R>(
   if (Predicate.isTagged(placement, "Existing") && path === undefined)
     return yield* fail(input, "E-SESSION", "The existing Session is unavailable on this Host");
   const previous = input.previous?.hostId === input.graph.hostId ? input.previous : null;
+  const named = path ?? (Predicate.isTagged(placement, "New") ? placement.worktree : null);
+  yield* refuseStaleFinal(input, named, base);
   const trees = yield* ConstellationWorktrees;
 
   const worktree = yield* trees
@@ -173,12 +203,8 @@ const prepareLocal = Effect.fnUntraced(function* <R>(
         leadPath: input.leadPath,
         branchPrefix: input.graph.settings.branchPrefix ?? "polaris",
         base,
-        exactBase: explicitBase ? true : undefined,
-        worktree:
-          path ??
-          (Predicate.isTagged(placement, "New") ? placement.worktree : null) ??
-          previous?.worktree ??
-          null,
+        exactBase: exactBase ? true : undefined,
+        worktree: named ?? previous?.worktree ?? null,
         branch: Predicate.isTagged(placement, "New")
           ? (placement.branch ?? previous?.branch ?? null)
           : null,
@@ -224,6 +250,17 @@ const prepareOne = Effect.fnUntraced(function* <R>(
       ),
     ]);
 
+  const counted = worker === null ? undefined : countLoop(input.graph, input.task.id);
+
+  // The Loop's check counts this Host's Vulnerabilities only, so a Sweep elsewhere would be missed.
+  if (counted !== undefined)
+    return yield* fail(
+      input,
+      "E-LOOP-HOST",
+      `${input.task.id} is under Loop ${counted.taskId}, which counts this Host's Vulnerabilities; what a worker on another Host records wouldn't be counted`,
+      `Dispatch ${input.task.id} to this Host.`
+    );
+
   const base = Predicate.isTagged(input.placement, "New") ? input.placement.base : null;
 
   const baseHead = yield* gitOperation(() =>
@@ -232,9 +269,12 @@ const prepareOne = Effect.fnUntraced(function* <R>(
 
   if (baseHead === null) return yield* fail(input, "E-BASE", "The requested base is unavailable");
 
+  // A new Round checks the work as it now stands, never the last Round's head (ENG-1634).
+  const exactBase = base != null || startsRound(input.graph, input.task.id, input.previous);
+
   return yield* worker === null
-    ? prepareLocal(input, baseHead, base !== null, hooks)
-    : prepareRemote(input, worker, baseHead);
+    ? prepareLocal(input, baseHead, exactBase, hooks)
+    : prepareRemote(input, worker, baseHead, exactBase);
 });
 
 /** The Lead's checkout to base new work on, checked against its repository before any worktree. */
