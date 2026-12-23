@@ -22,6 +22,7 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
 | `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
 | `agyMcp.ts`, `agyItems.ts` | Antigravity CLI's MCP calls: the server, tool and inner Polaris calls behind `call_mcp_tool`, and the items they show as. |
+| `fxDiagnostics.ts` | fx's notices about its skills and context, which arrive as reply text. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
@@ -127,7 +128,7 @@ One Turn at a time; `steer` isn't in ACP v1, so it fails and the capability is o
 
 | `session/update` | HarnessEvent |
 |---|---|
-| `agent_message_chunk` | `ItemDelta` on an open `AssistantMessage` |
+| `agent_message_chunk` | `ItemDelta` on an open `AssistantMessage`. A chunk that is only fx's own notice (`skill discovery warning: …`, `[context] skill …`) and doesn't continue an open message goes to the Daemon log instead |
 | `agent_thought_chunk` | `ItemDelta` on an open `Reasoning`; its first chunk makes it live (`ItemUpdated`) and it completes timed from that chunk to its close |
 | `usage_update` | `ContextUsed { usedTokens: used, windowTokens: size }` |
 | `tool_call`, `tool_call_update` (merged by id) | `ItemUpdated` while pending or in progress, `ItemCompleted` once completed or failed. `execute` → `CommandExecution` (command from `rawInput.command`, output from its text content, exit code from `rawOutput.exit_code`/`exitCode`); `edit`/`delete`/`move` with diffs or locations → `FileChange` (a diff without `oldText` is an add); anything else → `ToolCall` |

@@ -10,6 +10,7 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { agyGatewayItems, agyMcpItem } from "./agyItems.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import { verifiedBrowserCall } from "./browserCall.ts";
+import { fxDiagnostic } from "./fxDiagnostics.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
@@ -49,6 +50,8 @@ export interface TranslatorHooks extends CommandSource {
   readonly emit: (event: HarnessEvent) => void;
   readonly onModeChanged: (modeId: string) => void;
   readonly onConfigOptions: (options: ReadonlyArray<P.ConfigOption>) => void;
+  /** A notice about the Harness itself, sent as reply text. */
+  readonly onDiagnostic?: (text: string) => void;
 }
 
 const { ItemDelta, ItemUpdated, ItemCompleted } = HarnessEvent;
@@ -302,6 +305,19 @@ export const newTranslator = (
     hooks.emit(ItemDelta({ turnId, itemId: segment.id, field: "text", text }));
   };
 
+  /** fx's notices never continue a reply: one whose message is already open is the agent's text. */
+  const diagnosticIn = (messageId: string | null, text: string) =>
+    hooks.harness === "fx" && !(segment?.kind === "text" && segment.messageId === messageId)
+      ? fxDiagnostic(text)
+      : null;
+
+  const messageChunk = (turnId: TurnId, messageId: string | null, text: string) => {
+    const diagnostic = diagnosticIn(messageId, text);
+
+    if (diagnostic === null) chunk(turnId, "text", messageId, text);
+    else hooks.onDiagnostic?.(diagnostic);
+  };
+
   const setPlan = (turnId: TurnId, entries: ReadonlyArray<P.PlanEntry>) => {
     plan = entries;
     hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
@@ -378,7 +394,7 @@ export const newTranslator = (
   const turnUpdate = (turnId: TurnId, update: P.SessionUpdate) => {
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
-        return chunk(turnId, "text", update.messageId ?? null, blockText(update.content));
+        return messageChunk(turnId, update.messageId ?? null, blockText(update.content));
       case "agent_thought_chunk":
         return chunk(turnId, "reasoning", update.messageId ?? null, blockText(update.content));
       case "tool_call":

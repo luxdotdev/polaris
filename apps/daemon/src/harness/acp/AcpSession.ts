@@ -44,6 +44,7 @@ import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
 import { fxCommandReplay } from "./fxCommandReplay.ts";
 import { fxProviderJournal } from "./fxProviderJournal.ts";
+import { logFxDiagnostic } from "./fxDiagnostics.ts";
 import { fxPromptRetry, fxRetryItem } from "./fxPromptRetry.ts";
 import type { FxCommandOutput } from "./fxCommandResult.ts";
 import type { AcpHarness } from "./harnesses.ts";
@@ -203,6 +204,7 @@ export const openSession = (
 
     yield* validateModel(options.model);
     const scope = yield* Effect.scope;
+    const runFork = Effect.runForkWith(yield* Effect.context<never>());
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const turnLock = yield* Semaphore.make(1);
     const emit = (event: HarnessEvent) => void Queue.offerUnsafe(events, event);
@@ -245,6 +247,7 @@ export const openSession = (
         for (const listener of legacyModeReports) listener(modeId);
       },
       onConfigOptions: observeConfigOptions,
+      onDiagnostic: (text) => void runFork(logFxDiagnostic(options.sessionId, text)),
     });
 
     const browserApprovals = new BrowserApprovals();
