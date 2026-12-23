@@ -17,6 +17,10 @@ const context = [
   "What the user sees: images you open with view_image or Read show in the conversation, and Markdown images and links in your replies that name absolute paths on this host open in the app (images in a viewer, other files in its editor); links to localhost or a loopback address open that page from this host in the session's browser. Images a tool returns only to you, such as image() inside exec, never reach the user, and HTML files on the host don't open in its browser: show an image by viewing it or linking its path.",
 ];
 
+/** For a Harness that reaches every Polaris server through one gateway (`toolGateway`). */
+export const gatewayNamesNote =
+  "Polaris's tools are all behind one MCP server, `polaris`, with the tools search, describe and call. Where these instructions name a tool as mcp__<server>__<tool>, it is not a tool of its own: pass <server>.<tool> to call.";
+
 /** A read-only session keeps one kind of attachment: an Inspector's verdict server (ADR 0119). */
 export const sessionAttachments = (options: InstructionOptions) => {
   const all =

@@ -7,6 +7,7 @@ import type { BackendSpec, HttpBackend } from "../../cli/mcpGateway/file.ts";
 import type { HarnessError, OpenOptions } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
+import { gatewayNamesNote } from "../../constellation/skills/preamble.ts";
 import { acpConstellation, setupFailed } from "./constellation.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import type * as P from "./protocol.ts";
@@ -69,5 +70,8 @@ export const acpMcpServers = (
     const tools = yield* acpToolBackends(toolServers, options);
     const build = harness.toolGateway === true ? gateway : separate;
 
-    return { mcpServers: yield* build(bridge, harness, options, attachments, tools), context };
+    const mcpServers = yield* build(bridge, harness, options, attachments, tools);
+    const gated = harness.toolGateway === true && mcpServers.length > 0;
+
+    return { mcpServers, context: gated ? `${context}\n\n${gatewayNamesNote}` : context };
   });
