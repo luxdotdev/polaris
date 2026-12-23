@@ -706,6 +706,23 @@ class Pause extends Step {
   override toString = () => `${this.paused ? "Pause" : "Resume"}(${this.index})`;
 }
 
+const ephemeralBurst = (store: EventStore["Service"], sessionId: SessionId, count: number) =>
+  Effect.forEach(
+    Array.from({ length: count }, (_, i) => `${i}`),
+    (text) =>
+      store.publishEphemeral(
+        LiveItem.Delta({
+          sessionId,
+          turnId: TurnId.make("t-pbt"),
+          itemId: "m",
+          field: "text",
+          text,
+          subagentId: null,
+        })
+      ),
+    { discard: true }
+  );
+
 /** Ephemeral output alone never drops a subscriber. */
 class Ephemeral extends Step {
   constructor(
@@ -723,18 +740,7 @@ class Ephemeral extends Step {
         // No yield between the counts: publishing is synchronous, so only it could drop anyone.
         const before = yield* store.subscriberCount;
 
-        for (let i = 0; i < count; i++) {
-          yield* store.publishEphemeral(
-            LiveItem.Delta({
-              sessionId: target,
-              turnId: TurnId.make("t-pbt"),
-              itemId: "m",
-              field: "text",
-              text: `${i}`,
-              subagentId: null,
-            })
-          );
-        }
+        yield* ephemeralBurst(store, target, count);
 
         return [before, yield* store.subscriberCount] as const;
       })
@@ -798,6 +804,44 @@ const subscriberArb = fc.record({ target: targetArb, paused: fc.boolean() });
 const RUNS = pbtRuns(25);
 
 describe("EventStore, model-based", () => {
+  test.each([2, 4])(
+    "a stalled subscriber resumes live after an ephemeral burst (capacity %i)",
+    (subscriberCapacity) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          const sessionId = SessionId.make("s1");
+          const live = yield* store.subscribe({ sessionId });
+
+          // Don't pull from the live stream until the durable event has committed.
+          yield* ephemeralBurst(store, sessionId, subscriberCapacity + 1);
+
+          const model = newModel();
+          const plan: Plan = { id: null, kind: { tag: "append", targets: ["s1"] } };
+
+          applyDecision(model, plan, 0);
+          yield* store.commit({ commandId: null, decide: () => decideFor(plan) });
+
+          const seen: ReadonlyArray<number> = yield* live.pipe(
+            Stream.filter((item) => Predicate.isTagged(item, "Event")),
+            Stream.map(({ envelope }) => envelope.sequence),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.timeout("2 seconds")
+          );
+
+          expect(seen).toEqual(streamSeqs(model.log, "s1"));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            EventStore.layerSqlite(":memory:").pipe(
+              Layer.provide(Layer.succeed(StoreConfig)({ subscriberCapacity }))
+            )
+          )
+        )
+      )
+  );
+
   test(
     "group commit, receipts, bounded subscribers and crashes match the reference model",
     async () => {
