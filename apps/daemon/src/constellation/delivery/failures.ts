@@ -1,5 +1,18 @@
-import type { AttemptId, ConstellationId, PlanLimit, SessionId, TurnId } from "@polaris/protocol";
+import type {
+  Attempt,
+  AttemptId,
+  Constellation,
+  ConstellationId,
+  PlanLimit,
+  RemoteAttemptEnd,
+  SessionId,
+  TurnId,
+} from "@polaris/protocol";
 import { Effect } from "effect";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import type { SessionRecord } from "../../store/model.ts";
+import { finding, refusal } from "../decision.ts";
+import { latestAttempt } from "../projections.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { capacityResetsAt, classifyFailure } from "../failureKind.ts";
 import { decideConstellationJournal } from "../journal.ts";
@@ -61,6 +74,87 @@ export const settleFailedWorker = Effect.fn("Constellation.settleFailedWorker")(
         },
         journalContext(graph, now)
       );
+
+      return decision.rejection === null
+        ? Effect.succeed(decision.events)
+        : Effect.fail(decision.rejection);
+    },
+  });
+});
+
+/** An Attempt with no result yet, in a Constellation that still runs its workers. */
+export const unfinishedAttempt = (graph: Constellation, attempt: Attempt) =>
+  (attempt.state === "working" || attempt.state === "blocked") &&
+  graph.state !== "completed" &&
+  graph.state !== "archived" &&
+  latestAttempt(graph, attempt.taskId)?.id === attempt.id;
+
+/** Settle an unfinished Attempt whose worker can't go on; one that already ended is refused. */
+export const decideAttemptEnd = (
+  record: ConstellationRecord,
+  attemptId: AttemptId,
+  end: RemoteAttemptEnd,
+  now: string
+) => {
+  const attempt = record.graph.attempts.find((a) => a.id === attemptId);
+
+  if (attempt === undefined || !unfinishedAttempt(record.graph, attempt))
+    return {
+      events: [],
+      rejection: refusal(record, [
+        finding(
+          "E-SETTLED",
+          `Attempt ${attemptId} already has a result`,
+          "Read status for the Task's latest Attempt."
+        ),
+      ]),
+    };
+
+  return decideConstellationJournal(
+    record,
+    {
+      type: "settle",
+      attemptId,
+      outcome: end.outcome,
+      reason: end.reason,
+      failureKind: end.outcome === "failed" ? classifyFailure(end.reason) : null,
+    },
+    journalContext(record, now)
+  );
+};
+
+/**
+ * Settle this Host's own Attempt when its worker can't go on. `ended` is asked again inside the
+ * commit, so an Attempt that moved on meanwhile is left alone, as is a stale one.
+ */
+export const settleEndedAttempt = Effect.fn("Constellation.settleEndedAttempt")(function* (
+  attemptId: AttemptId,
+  end: RemoteAttemptEnd,
+  ended: (session: SessionRecord | undefined) => boolean = () => true
+) {
+  const store = yield* EventStore;
+  const owner = yield* ConstellationOwner;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) => {
+      const record = [...model.constellations.values()].find((r) =>
+        r.graph.attempts.some((a) => a.id === attemptId)
+      );
+
+      const attempt = record?.graph.attempts.find((a) => a.id === attemptId);
+
+      if (
+        record === undefined ||
+        attempt === undefined ||
+        record.graph.hostId !== owner ||
+        attempt.hostId !== owner ||
+        record.stale.has(attemptId) ||
+        !unfinishedAttempt(record.graph, attempt) ||
+        !ended(model.sessions.get(attempt.sessionId))
+      )
+        return Effect.succeed([]);
+
+      const decision = decideAttemptEnd(record, attemptId, end, new Date().toISOString());
 
       return decision.rejection === null
         ? Effect.succeed(decision.events)

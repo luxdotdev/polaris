@@ -23,6 +23,7 @@ import {
 import { EventStore } from "../../store/EventStore.ts";
 import { graphResult } from "../service.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
+import { decideAttemptEnd } from "../delivery/failures.ts";
 import { navigatorStateOf } from "../messages.ts";
 import { ConstellationRuntime, ConstellationOwner } from "../runtime.ts";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
@@ -263,21 +264,26 @@ export class ConstellationOutbox extends Context.Service<
                   decide: (latest) => {
                     const record = latest.constellations.get(packet.entry.constellationId);
 
-                    const decision = decideConstellation(record, packet.entry.command, {
-                      binding,
-                      hostId,
-                      now: new Date().toISOString(),
-                      attempts: [],
-                      newLeadSessionId: null,
-                      claimProbe: packet.claimProbe,
-                      recordedChecks: packet.recordedChecks,
-                      defaults: ConstellationSettings.make({}),
-                      resourceHolders: [],
-                      occupiedSessions: new Set(),
-                      offlineSessionIds: new Set(),
-                      navigatorState: navigatorStateOf(latest.sessions, record?.graph),
-                      commanded: true,
-                    });
+                    const now = new Date().toISOString();
+
+                    const decision =
+                      record !== undefined && packet.ended !== undefined
+                        ? decideAttemptEnd(record, packet.entry.attemptId, packet.ended, now)
+                        : decideConstellation(record, packet.entry.command, {
+                            binding,
+                            hostId,
+                            now,
+                            attempts: [],
+                            newLeadSessionId: null,
+                            claimProbe: packet.claimProbe,
+                            recordedChecks: packet.recordedChecks,
+                            defaults: ConstellationSettings.make({}),
+                            resourceHolders: [],
+                            occupiedSessions: new Set(),
+                            offlineSessionIds: new Set(),
+                            navigatorState: navigatorStateOf(latest.sessions, record?.graph),
+                            commanded: true,
+                          });
 
                     return decision.rejection === null
                       ? Effect.succeed(decision.events)

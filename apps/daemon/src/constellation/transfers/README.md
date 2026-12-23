@@ -28,6 +28,11 @@ through its existing `HostConnection`s. There is no relay polling or idle timer.
    worker slot is acquired. `failed(attempt, error)` is the injected failure reactor.
    Working scopes close on locally queued Claims and settled/archive mirrors;
    Review retains the Worker credential, while settlement/archive revokes it.
+   A worker that can't go on (its startup failed)
+   gives its slot back at once and refuses input until the owner's mirror ends the
+   assignment. `reportAttemptEnd` queues one outbox packet per Attempt with `ended`, and
+   the owner settles the Attempt with that reason. An owner that predates `ended` applies
+   the packet's `WorkerBlock` instead, so its Lead still reads why.
 5. Wrap the final Runtime with `withWorktreePreparation(runtime)`. It supplies actual
    local Git Claim probes and exact fetched/merged Accept checks, preserves preparation
    fields added by L (including deferred handover), and delegates `afterCommit` before

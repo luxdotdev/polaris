@@ -68,12 +68,22 @@ export const ClaimProbe = Schema.Struct({
 
 export const RecordedRemoteCheck = Schema.Struct({ reference: ToolCallReference, item: TurnItem });
 
+/** Why a worker Host's Attempt can't go on: its worker failed, or its Agent Session was archived. */
+export const RemoteAttemptEnd = Schema.Struct({
+  outcome: Schema.Literals(["failed", "lost"]),
+  reason: Schema.NonEmptyString,
+});
+
+export type RemoteAttemptEnd = typeof RemoteAttemptEnd.Type;
+
 export class ConstellationOutboxPacket extends Schema.Class<ConstellationOutboxPacket>(
   "ConstellationOutboxPacket"
 )({
   entry: ConstellationOutboxEntry,
   claimProbe: Schema.NullOr(ClaimProbe),
   recordedChecks: Schema.Array(RecordedRemoteCheck),
+  /** Set, the owner settles the Attempt; an older owner reads only the entry's WorkerBlock. */
+  ended: Schema.optionalKey(RemoteAttemptEnd),
 }) {}
 
 export const ConstellationRelayReceipt = Schema.TaggedUnion({
