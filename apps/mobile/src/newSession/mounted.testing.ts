@@ -37,6 +37,7 @@ const Stub = (): null => null;
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
 void mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
   Settings: { get: () => undefined },
   ActivityIndicator: Stub,
   Linking: { openURL: async () => undefined },
