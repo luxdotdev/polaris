@@ -626,6 +626,7 @@ const make = Effect.gen(function* () {
       RemoveWorkspace: (command) => removeWorkspace(command, committed),
       SetWorktreeSetup: () => Effect.void,
       SetWorkspaceHidden: (command) => recheckMissing(command.workspaceId, committed.result.model),
+      MoveWorkspace: () => Effect.void,
       RenameSession: () => Effect.void,
       PinSession: () => Effect.void,
       MarkSessionSeen: () => Effect.void,

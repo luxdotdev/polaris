@@ -1,36 +1,33 @@
 /**
- * The adaptive top bar (ENG-177): Workspace chips across every Host while
- * there are at most 10 (⌃1…⌃0), the machine bar from 11 (⌃1… per machine),
- * nothing with a single machine in machine mode. A Host's Connection State
- * shows inline, never as a modal.
+ * The top bar (ADR 0152): every Host's pinned Workspaces as chips in the user's order (the first
+ * ten take ⌃1…⌃0), dragged to reorder, then the All list and Hosts, which never scroll away. A
+ * Host's Connection State shows inline, never as a modal.
  */
-import { Badge, Chip, cn, Kbd, PlusIcon } from "@polaris/ui";
-import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef } from "react";
+import { Badge, Chip, cn, PinIcon } from "@polaris/ui";
+import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import type { HostView } from "../../shared/api.ts";
 import {
   type BarHost,
   barHosts,
+  type BarWorkspace,
   HostLabel as HostLabelView,
   revealOffset,
   shortcutLabel,
 } from "../routes/topBar.ts";
 import { EDGE_FADE, markFade } from "./edgeFade.ts";
-import {
-  acknowledgeUpgrade,
-  UpgradeHover,
-  useUpgradeCaption,
-} from "../features/machines/updates/UpgradeStatus.tsx";
+import { acknowledgeUpgrade, UpgradeHover } from "../features/machines/updates/UpgradeStatus.tsx";
 import { HostsButton } from "../features/machines/hostsCard/HostsCard.tsx";
 import { slots } from "../app/slots.tsx";
 import { useDismissedSessions } from "../features/needs-you/index.ts";
+import { AllWorkspaces } from "./AllWorkspaces.tsx";
 import { plural } from "./copy.ts";
-import { HostBarLabel, HostStateCaption } from "./HostState.tsx";
-import { isSlowLink } from "./hostCopy.ts";
+import { HostBarLabel } from "./HostState.tsx";
 import { SummaryGlyph } from "./glyphs.tsx";
-import { useApp, useCommands, useNav, useSelection, useShellActions } from "./hooks.ts";
-import { HostMenu, MISSING_WORKSPACE, WorkspaceChipMenu } from "./TopBarMenus.tsx";
-import { commandShortcut } from "../../shared/keymap.ts";
-import { hasClientCapability } from "../features/bridge.ts";
+import { useApp, useNav, useSelection, useShellActions } from "./hooks.ts";
+import { mayMoveOn, useMovedModels, useMoves } from "./moves.ts";
+import { HostMenu, MISSING_WORKSPACE, useVisibility, WorkspaceChipMenu } from "./TopBarMenus.tsx";
+import { type Drag, type Reorder, useReorder } from "./useReorder.ts";
+import { mayPinOn, PIN_LABEL } from "./visibility.ts";
 
 /** ⌃N, only on the first ten chips (Chip takes no undefined shortcut). */
 interface ChipShortcut {
@@ -39,15 +36,16 @@ interface ChipShortcut {
 
 const useBar = () => {
   const hosts = useApp((s) => s.hosts);
-  const models = useApp((s) => s.hostModels);
+  const models = useMovedModels(useApp((s) => s.hostModels));
   // Every session dismissed here, Failed ones too, so a chip reads calm where its row does.
   const quiet = useDismissedSessions();
   const collapsed = useNav((s) => s.collapsedHosts);
+  const order = useNav((s) => s.hostOrder);
   const { hostKey, workspaceId } = useSelection();
 
   return useMemo(
-    () => barHosts({ hosts, models, quiet, open: { hostKey, workspaceId }, collapsed }),
-    [hosts, models, quiet, hostKey, workspaceId, collapsed]
+    () => barHosts({ hosts, models, quiet, open: { hostKey, workspaceId }, collapsed, order }),
+    [hosts, models, quiet, hostKey, workspaceId, collapsed, order]
   );
 };
 
@@ -103,47 +101,10 @@ const useBarScroll = (bar: RefObject<HTMLElement | null>, key: string) => {
 };
 
 const SCROLLER =
-  "flex h-full min-w-0 flex-1 [scrollbar-width:none] items-center overflow-x-auto px-4";
-
-/** A bar: its chips scroll, and the Hosts trigger stays pinned at the right edge, never clipped. */
-const BarRow = ({
-  height,
-  children,
-}: {
-  readonly height: string;
-  readonly children: ReactNode;
-}) => (
-  <div className={cn(height, "flex shrink-0 items-center pr-4 pb-1")}>
-    {children}
-    <HostsButton />
-  </div>
-);
-
-const connected = (host: HostView) => host.status.state === "connected";
+  "relative flex h-full min-w-0 flex-1 [scrollbar-width:none] items-center overflow-x-auto px-4";
 
 /** A Host that isn't connected dims its chips, Needs Attention included (rule/remote-is-normal). */
 const dimmed = (host: HostView) => host.status.state !== "connected";
-
-/** Paper 57Q-1: a dashed chip that adds a Workspace (⌘O on this Mac). */
-const AddWorkspaceChip = ({ hostKey }: { readonly hostKey: string | null }) => {
-  const commands = useCommands();
-
-  if (hostKey === null) return null;
-
-  return (
-    <button
-      type="button"
-      onClick={() => commands.run("workspace.add")}
-      data-testid="add-workspace"
-      className="hover:bg-fill-hover border-text-subtle/30 ml-1 flex h-[30px] shrink-0 cursor-default items-center gap-1.5 rounded-full border border-dashed px-3"
-    >
-      <span className="text-label text-text-subtle">+ Add workspace</span>
-      <Kbd variant="plain" className="text-text-subtle">
-        {commandShortcut("workspace.add")}
-      </Kbd>
-    </button>
-  );
-};
 
 /** What a collapsed Host still shows: its loudest state, how many chips, and who needs you. */
 const CollapsedSummary = ({ group }: { readonly group: BarHost }) => (
@@ -165,11 +126,24 @@ const collapseTitle = (group: BarHost) =>
     ? `Expand ${group.host.label} · ${plural(group.workspaces.filter((w) => !w.hidden).length, "workspace")}`
     : `Collapse ${group.host.label}`;
 
-const HostLabel = ({ group }: { readonly group: BarHost }) => {
+interface HostLabelProps {
+  readonly group: BarHost;
+  /** Every Host's key in bar order: what a step left or right moves past. */
+  readonly hosts: ReadonlyArray<string>;
+}
+
+const HostLabel = ({ group, hosts }: HostLabelProps) => {
   const { host } = group;
   const selection = useSelection();
   const { selectHost, selectWorkspace, toggleHostCollapsed } = useShellActions();
+  const moves = useMoves();
   const first = group.workspaces[0];
+
+  const step = {
+    at: hosts.indexOf(host.key),
+    count: hosts.length,
+    to: (to: number) => moves.host(host.key, hosts, to),
+  };
 
   // Its first Workspace, or the Host itself when it has none (the stage to add one).
   const open = (at?: number) => {
@@ -181,7 +155,7 @@ const HostLabel = ({ group }: { readonly group: BarHost }) => {
 
   // Needs Attention is its own bordered chip (a button); the others are a label to select the Host.
   const attention = () => (
-    <HostMenu host={host}>
+    <HostMenu host={host} step={step}>
       <span className="flex shrink-0" data-host={host.key} data-connection={host.status.state}>
         <HostBarLabel host={host} onOpen={() => open()} />
       </span>
@@ -190,7 +164,7 @@ const HostLabel = ({ group }: { readonly group: BarHost }) => {
 
   const button = (props: React.ComponentProps<"button">, summary: boolean) => (
     <UpgradeHover hostKey={host.key}>
-      <HostMenu host={host}>
+      <HostMenu host={host} step={step}>
         <button
           type="button"
           {...props}
@@ -231,186 +205,197 @@ const HostLabel = ({ group }: { readonly group: BarHost }) => {
   });
 };
 
-/** A hidden chip's tooltip: why it's in the bar now, and until when. */
-const hiddenTitle = (path: string, open: boolean) =>
-  `${path}\nHidden · shown while ${open ? "it's open" : "a session here needs you"}`;
+const unpinnedTitle = (path: string, open: boolean) =>
+  `${path}\nNot pinned · shown while ${open ? "it's open" : "a session here needs you"}`;
 
-const chipTitle = (
-  workspace: BarHost["workspaces"][number]["workspace"],
-  hidden: boolean,
-  open: boolean
-) => {
+const chipTitle = ({ workspace, hidden }: BarWorkspace, open: boolean) => {
   if (workspace.missing) return `${workspace.path}\n${MISSING_WORKSPACE}`;
 
-  return hidden ? hiddenTitle(workspace.path, open) : workspace.path;
+  return hidden ? unpinnedTitle(workspace.path, open) : workspace.path;
 };
+
+/** Every Host is one draggable item in this group; its chips are in a group of its own key. */
+const HOSTS = "hosts\u0000";
+
+/** A dragged item lifts over its siblings and lets the pointer through to nothing under it. */
+const DRAGGED =
+  "data-[dragging]:bg-raised data-[dragging]:shadow-float data-[dragging]:pointer-events-none data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:rounded-full";
+
+/** Where the dragged chip or Host would land. */
+const DropLine = ({ drag }: { readonly drag: Drag | null }) =>
+  drag === null || drag.line === null ? null : (
+    <span
+      aria-hidden
+      data-testid="drop-line"
+      className="bg-starlight pointer-events-none absolute top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full"
+      style={{ left: drag.line - 1 }}
+    />
+  );
+
+interface WorkspaceChipProps {
+  readonly host: HostView;
+  readonly item: BarWorkspace;
+  readonly selected: boolean;
+  readonly shortcut: string | undefined;
+  /** Its Host's chips on screen, in order: what a step left or right moves past. */
+  readonly row: ReadonlyArray<string>;
+  readonly press: Reorder["press"];
+}
+
+/** An unpinned chip's outline pin: keeps it in the bar. */
+const PinChip = ({ item }: { readonly item: BarWorkspace }) => {
+  const visibility = useVisibility();
+  const { hostKey, workspace } = item;
+
+  return (
+    <button
+      type="button"
+      aria-label={`${PIN_LABEL}: ${workspace.name}`}
+      title={PIN_LABEL}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={() => void visibility.show({ hostKey, workspaceId: workspace.id })}
+      className="text-text-subtle hover:text-text-strong hover:bg-fill-hover absolute right-1.5 flex size-5 cursor-default items-center justify-center rounded-full"
+    >
+      <PinIcon size={14} />
+    </button>
+  );
+};
+
+const WorkspaceChip = ({ host, item, selected, shortcut, row, press }: WorkspaceChipProps) => {
+  const { selectWorkspace } = useShellActions();
+  const moves = useMoves();
+  const { hostKey, workspace, summary } = item;
+  const target = { hostKey, workspaceId: workspace.id };
+  const movable = mayMoveOn(host);
+  const pinnable = item.hidden && mayPinOn(host);
+  const at = row.indexOf(workspace.id);
+  const extra: ChipShortcut = shortcut === undefined ? {} : { shortcut };
+
+  const step = movable
+    ? { at, count: row.length, to: (to: number) => void moves.workspace(target, row, to) }
+    : undefined;
+
+  return (
+    <span
+      data-sort-group={hostKey}
+      data-sort-item={workspace.id}
+      onPointerDown={movable ? press : undefined}
+      className={cn("flex shrink-0 items-center", pinnable && "relative", DRAGGED)}
+    >
+      <slots.NeedsYouHover hostKey={hostKey} workspaceId={workspace.id}>
+        <WorkspaceChipMenu item={item} current={selected} step={step}>
+          <Chip
+            title={chipTitle(item, selected)}
+            // Pills on the ground; the open one is raised (DESIGN.md, Chrome redesign).
+            className={cn(
+              "h-[30px] rounded-full pr-3 pl-2.5",
+              pinnable && "pr-8",
+              selected && "bg-raised hover:bg-raised",
+              (dimmed(host) || workspace.missing) && "opacity-(--opacity-dimmed)"
+            )}
+            data-hidden={item.hidden ? "" : undefined}
+            data-missing={workspace.missing ? "" : undefined}
+            selected={selected}
+            needsYou={summary.needsYou}
+            {...extra}
+            leading={<SummaryGlyph summary={summary} />}
+            onClick={(event) => selectWorkspace(target, event.timeStamp)}
+          >
+            <span className="max-w-60 truncate">{workspace.name}</span>
+            {workspace.missing ? (
+              <span className="text-caption text-text-subtle">folder not found</span>
+            ) : null}
+          </Chip>
+        </WorkspaceChipMenu>
+      </slots.NeedsYouHover>
+      {pinnable ? <PinChip item={item} /> : null}
+    </span>
+  );
+};
+
+/** The chips on screen: a collapsed Host keeps only the open one, so you still see where you are. */
+const onScreen = (group: BarHost, isOpen: (item: BarWorkspace) => boolean) =>
+  group.collapsed ? group.workspaces.filter(isOpen) : group.workspaces;
 
 const WorkspaceBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
   const selection = useSelection();
-  const { selectWorkspace } = useShellActions();
+  const moves = useMoves();
   const nav = useRef<HTMLElement>(null);
+  const hosts = bar.map((group) => group.host.key);
+
+  const { drag, press } = useReorder("x", (group, item, visible, to) => {
+    if (group === HOSTS) return moves.host(item, visible, to);
+    const dragged = bar.flatMap((h) => h.workspaces).find((w) => w.workspace.id === item);
+
+    if (dragged !== undefined)
+      void moves.workspace({ hostKey: group, workspaceId: dragged.workspace.id }, visible, to);
+  });
+
+  const isOpen = ({ hostKey, workspace }: BarWorkspace) =>
+    hostKey === selection.hostKey && workspace.id === selection.workspaceId;
+
   let index = 0;
 
   useBarScroll(nav, `${selection.hostKey}:${selection.workspaceId}`);
 
   return (
-    <BarRow height="h-11">
-      <nav ref={nav} aria-label="Workspaces" className={cn(EDGE_FADE, SCROLLER, "gap-1")}>
-        {bar.map((group, groupIndex) => (
-          <Fragment key={group.host.key}>
-            {groupIndex === 0 ? null : (
-              <span className="bg-text-faint/25 mx-1.5 h-4 w-px shrink-0" />
-            )}
-            <HostLabel group={group} />
-            {group.workspaces.map((item) => {
-              const { hostKey, workspace, summary } = item;
+    <nav
+      ref={nav}
+      aria-label="Workspaces"
+      data-sort-scroller=""
+      className={cn(EDGE_FADE, SCROLLER, "gap-3")}
+    >
+      {bar.map((group) => {
+        const chips = onScreen(group, isOpen);
+        const row = chips.map((w) => w.workspace.id);
 
-              const selected =
-                hostKey === selection.hostKey && workspace.id === selection.workspaceId;
-
-              // A collapsed Host keeps only the open chip, so you still see where you are.
-              if (group.collapsed && !selected) return null;
-              // A hidden or collapsed chip takes no ⌃N, so the others shift onto the visible ones.
-              const shortcut = item.hidden || group.collapsed ? undefined : shortcutLabel(index++);
-              const extra: ChipShortcut = {};
-
-              if (shortcut !== undefined) extra.shortcut = shortcut;
-
-              return (
-                <slots.NeedsYouHover
-                  key={workspace.id}
-                  hostKey={hostKey}
-                  workspaceId={workspace.id}
-                >
-                  <WorkspaceChipMenu item={item} current={selected}>
-                    <Chip
-                      title={chipTitle(workspace, item.hidden, selected)}
-                      // Pills on the ground; the open one is raised (DESIGN.md, Chrome redesign).
-                      className={cn(
-                        "h-[30px] rounded-full pr-3 pl-2.5",
-                        selected && "bg-raised hover:bg-raised",
-                        (dimmed(group.host) || workspace.missing) && "opacity-(--opacity-dimmed)"
-                      )}
-                      data-hidden={item.hidden ? "" : undefined}
-                      data-missing={workspace.missing ? "" : undefined}
-                      selected={selected}
-                      needsYou={summary.needsYou}
-                      {...extra}
-                      leading={<SummaryGlyph summary={summary} />}
-                      onClick={(event) =>
-                        selectWorkspace({ hostKey, workspaceId: workspace.id }, event.timeStamp)
-                      }
-                    >
-                      <span className="max-w-60 truncate">{workspace.name}</span>
-                      {workspace.missing ? (
-                        <span className="text-caption text-text-subtle">folder not found</span>
-                      ) : null}
-                      {item.hidden && !workspace.missing ? (
-                        <span className="text-caption text-text-subtle">hidden</span>
-                      ) : null}
-                    </Chip>
-                  </WorkspaceChipMenu>
-                </slots.NeedsYouHover>
-              );
-            })}
-          </Fragment>
-        ))}
-        <AddWorkspaceChip hostKey={selection.hostKey} />
-      </nav>
-    </BarRow>
-  );
-};
-
-/** "5 workspaces", or the state when that is the news (Paper MX-0: "Slow link"). */
-const MachineCaption = ({ group }: { readonly group: BarHost }) => {
-  const upgrade = useUpgradeCaption(group.host.key);
-
-  if (!connected(group.host) || isSlowLink(group.host))
-    return <HostStateCaption host={group.host} />;
-
-  return (
-    <span className="text-caption text-text-subtle">
-      {upgrade ?? plural(group.workspaces.filter((w) => !w.hidden).length, "workspace")}
-    </span>
-  );
-};
-
-const MachineBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
-  const selection = useSelection();
-  const { selectHost, openSettings } = useShellActions();
-  const nav = useRef<HTMLElement>(null);
-
-  useBarScroll(nav, `${selection.hostKey}`);
-
-  return (
-    <BarRow height="h-13">
-      <nav ref={nav} aria-label="Machines" className={cn(EDGE_FADE, SCROLLER, "gap-1.5")}>
-        {bar.map((group, index) => {
-          const selected = group.host.key === selection.hostKey;
-          const shortcut = shortcutLabel(index);
-
-          return (
-            <UpgradeHover key={group.host.key} hostKey={group.host.key}>
-              <HostMenu host={group.host}>
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  data-host={group.host.key}
-                  data-connection={group.host.status.state}
-                  onClick={(event) => {
-                    acknowledgeUpgrade(group.host.key);
-                    selectHost(group.host.key, event.timeStamp);
-                  }}
-                  className={cn(
-                    "gap-gap flex h-[38px] shrink-0 cursor-default items-center rounded-full border border-transparent pr-3 pl-3",
-                    selected ? "border-hairline bg-raised" : "hover:bg-fill-hover"
-                  )}
-                >
-                  <SummaryGlyph summary={group.summary} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span
-                      title={group.host.label}
-                      className={cn(
-                        "text-label max-w-48 truncate",
-                        selected ? "text-text-strong" : "text-text-default"
-                      )}
-                    >
-                      {group.host.label}
-                    </span>
-                    <MachineCaption group={group} />
-                  </span>
-                  {group.summary.needsYou > 0 ? (
-                    <Badge tone="needs-you" size="count">
-                      {group.summary.needsYou}
-                    </Badge>
-                  ) : null}
-                  {shortcut === undefined ? null : <Kbd variant="plain">{shortcut}</Kbd>}
-                </button>
-              </HostMenu>
-            </UpgradeHover>
-          );
-        })}
-        {hasClientCapability("machines") ? (
-          <button
-            type="button"
-            onClick={() => openSettings("hosts", { adding: true })}
-            data-testid="add-machine"
-            className="hover:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center gap-1.5 rounded-full px-3"
+        return (
+          <div
+            key={group.host.key}
+            data-sort-group={HOSTS}
+            data-sort-item={group.host.key}
+            className={cn("flex shrink-0 items-center gap-1", DRAGGED)}
           >
-            <PlusIcon size={14} className="text-text-subtle" />
-            <span className="text-label font-regular text-text-subtle">Add machine</span>
-          </button>
-        ) : null}
-      </nav>
-    </BarRow>
+            <span className="flex shrink-0" onPointerDown={bar.length > 1 ? press : undefined}>
+              <HostLabel group={group} hosts={hosts} />
+            </span>
+            {chips.map((item) => (
+              <WorkspaceChip
+                key={item.workspace.id}
+                host={group.host}
+                item={item}
+                selected={isOpen(item)}
+                // Unpinned and collapsed chips take no ⌃N, so the others shift onto the visible ones.
+                shortcut={item.hidden || group.collapsed ? undefined : shortcutLabel(index++)}
+                row={row}
+                press={press}
+              />
+            ))}
+          </div>
+        );
+      })}
+      <DropLine drag={drag} />
+    </nav>
   );
 };
+
+/** All and Hosts stay at the right edge, never scrolled away. */
+const Pinned = ({ children }: { readonly children: ReactNode }) => (
+  <div className="flex shrink-0 items-center gap-1 pl-2">{children}</div>
+);
 
 export const TopBar = () => {
   const bar = useBar();
-  const { topBar } = useSelection();
 
-  if (topBar === "hidden" || bar.length === 0) return null;
+  if (bar.length === 0) return null;
 
-  return topBar === "workspaces" ? <WorkspaceBar bar={bar} /> : <MachineBar bar={bar} />;
+  return (
+    <div className="flex h-11 shrink-0 items-center pr-4 pb-1">
+      <WorkspaceBar bar={bar} />
+      <Pinned>
+        <AllWorkspaces />
+        <HostsButton />
+      </Pinned>
+    </div>
+  );
 };

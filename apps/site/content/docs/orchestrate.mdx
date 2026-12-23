@@ -33,16 +33,9 @@ The sidebar has two views. A switch at the top of the sidebar changes between th
 
 Each row shows the title of the agent session, its harness and its state. Only Working rows animate. Only rows in the Needs You state have a colour. See [Agent session states](/docs/session-states).
 
-### How the sidebar groups agent sessions
+### Which agent sessions the sidebar shows
 
-What the Sessions view lists depends on how many workspaces you have:
-
-| Workspaces | The top bar shows | The Sessions view lists |
-| --- | --- | --- |
-| 10 or fewer | One chip per workspace | The agent sessions of the selected workspace |
-| 11 or more | One tab per host | The agent sessions of the selected host, grouped by workspace |
-
-With 11 or more workspaces on a single host, Polaris hides the top bar. In each workspace group, the agent sessions that need you come first, then the newest.
+The Sessions view lists the agent sessions of one workspace: the one you select in the top bar. The agent sessions that need you come first, then the newest. Under them, **Needs you elsewhere** lists the agent sessions that wait for you in your other workspaces.
 
 <SidebarAttention />
 
@@ -73,10 +66,15 @@ To hide a card on this Mac only, hover the card and click its <Ui>×</Ui>. The c
 
 ## Switch workspaces from the top bar
 
-The top bar shows the attention of every workspace at a glance:
+The top bar has a chip for each workspace you pin, under the name of its host. Each chip shows how many agent sessions need you. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch to the first ten pinned chips. If the chips do not fit, scroll the bar sideways. Click the name of a host to collapse its chips.
 
-- **With 10 or fewer workspaces**, the bar shows one chip per workspace, grouped under the name of each host. Each chip shows how many agent sessions need you. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch to the first ten chips. Click the name of a host to collapse its chips.
-- **With 11 or more workspaces**, the bar shows one tab per host. Press <Kbd>⌃1</Kbd> to <Kbd>⌃0</Kbd> to switch hosts.
+To see every workspace, click <Ui>All</Ui>. There you can search, open a workspace, and pin or unpin it. A new workspace starts pinned. Unpinning deletes nothing: the workspace comes back to the bar while it is open or while one of its agent sessions needs you.
+
+### Change the order of workspaces and hosts
+
+Drag a chip to move a workspace, or drag a host's name to move the host with all its chips. In the <Ui>All</Ui> list, drag the handle at the start of a row, or focus the handle and press <Kbd>↑</Kbd> or <Kbd>↓</Kbd>. You can also right-click a chip and choose <Ui>Move left</Ui> or <Ui>Move right</Ui>.
+
+A workspace moves only within its host. The host keeps the pins and the order of its workspaces, so every Mac connected to it shows the same ones. The order of the hosts is for this Mac only. You cannot change the pins or the order of a host's workspaces while the host is not connected.
 
 ## Read the conversation
 

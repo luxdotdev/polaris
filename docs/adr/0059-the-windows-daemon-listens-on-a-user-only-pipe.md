@@ -42,7 +42,7 @@ Measured on Windows 11 with Bun 1.4.3 (libuv), `Bun.listen({ unix: "\\\\.\\pipe\
   `FILE_FLAG_FIRST_PIPE_INSTANCE`; if the name exists, `prepareSocketPath` probes it. A pipe
   this user owns is a running Daemon (`DaemonAlreadyRunning`); one another account owns is a
   squatter, and the Daemon refuses with a `LockError` rather than listen beside it.
-- **Waiting costs no thread.** Each pending instance waits in an overlapped `ConnectNamedPipe`;
+- **Waiting costs no thread.** Each pending instance waits in an overlapped `ConnectNamedPipe` (its native form, ADR 0152);
   `RegisterWaitForSingleObject` calls back into JavaScript (a threadsafe `JSCallback`) when a
   Client arrives. One instance is always pending; no timer, no polling, no Worker.
 - **One endpoint function.** `@polaris/protocol/endpoint`'s `localEndpoint(home)` gives the

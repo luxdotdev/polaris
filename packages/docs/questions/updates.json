@@ -32,14 +32,14 @@
     ]
   },
   "how-daemon-upgrades-work": {
-    "hash": "16f608c0fc1ca248",
+    "hash": "8d2529ba90fe1e0d",
     "questions": [
       "does upgrading the host stop my sessions",
       "windows host terminals closed after upgrade",
       "who upgrades the daemon on my linux server",
       "where can i see that a host was upgraded",
       "do i have to approve a daemon upgrade",
-      "upgraded note in the machine bar"
+      "upgraded note next to a host in the top bar list"
     ]
   },
   "turn-automatic-daemon-upgrades-on-or-off": {

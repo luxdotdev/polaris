@@ -4,17 +4,19 @@ import { createElement, useMemo } from "react";
 import type { HostView } from "../../../shared/api.ts";
 import { startsNewSession, stageOf } from "../../routes/stage.ts";
 import { barHosts } from "../../routes/topBar.ts";
-import { useApp, useConnection, useSelection, useShellActions } from "../../shell/hooks.ts";
+import { useApp, useConnection, useNav, useSelection, useShellActions } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { createShowFolder } from "../onboarding/ensureWorkspace.ts";
 import { createOpenings, type Opened, type OpeningClient, useOpening } from "./opening.ts";
 import { rememberFolder } from "./recent.ts";
 
-/** Every Host in the top bar's order (remote ones first, this Mac last), so ⌃N match. */
+/** Every Host in the top bar's order. */
 export const useDialogHosts = (): ReadonlyArray<HostView> => {
   const hosts = useApp((s) => s.hosts);
 
-  return useMemo(() => barHosts({ hosts, models: {} }).map((h) => h.host), [hosts]);
+  const order = useNav((s) => s.hostOrder);
+
+  return useMemo(() => barHosts({ hosts, models: {}, order }).map((h) => h.host), [hosts, order]);
 };
 
 /** The made folder isn't a repository with a commit yet: worktrees need one. */

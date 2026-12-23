@@ -1,6 +1,6 @@
 /**
  * The top bar's right-click menus (Paper M2): a Workspace chip's (New session, Open in
- * Edit, Open terminal here · Copy path, Reveal in Finder · Hide) and a Host's.
+ * Edit, Open terminal here · Copy path, Reveal in Finder · Move left and right, Unpin) and a Host's.
  */
 import {
   ContextMenu,
@@ -16,21 +16,14 @@ import { hasClientCapability, polaris } from "../features/bridge.ts";
 import { send } from "../features/session/dispatch.ts";
 import { slots } from "../app/slots.tsx";
 import { isTyping } from "../routes/keyboard.ts";
-import { type BarWorkspace, hiddenWorkspaces, LOCAL_HOST } from "../routes/topBar.ts";
-import {
-  useApp,
-  useCommands,
-  useConnection,
-  useNavigation,
-  useSelection,
-  useShellActions,
-} from "./hooks.ts";
+import { type BarWorkspace, LOCAL_HOST } from "../routes/topBar.ts";
+import { useCommands, useConnection, useNavigation, useShellActions } from "./hooks.ts";
 import { copyEntry, menuShortcut, revealInFinderEntry } from "./menu/index.ts";
 import {
   createVisibility,
-  hideLabel,
   mayChangeVisibility,
-  showLabel,
+  PIN_LABEL,
+  UNPIN_LABEL,
   type Visibility,
 } from "./visibility.ts";
 
@@ -66,7 +59,7 @@ const Menu = ({
 /** A Workspace whose folder its Host can't find (ENG-1152): its chip's tooltip and menu say so. */
 export const MISSING_WORKSPACE = "Folder not found · background work paused";
 
-/** Hide and show, dispatched to the Workspace's Host. */
+/** Pin and unpin, dispatched to the Workspace's Host. */
 export const useVisibility = (): Visibility => {
   const { store } = useConnection();
   const navigation = useNavigation();
@@ -74,26 +67,46 @@ export const useVisibility = (): Visibility => {
   return createVisibility({ app: store.getState, navigation, send });
 };
 
+/** An item's place among the ones beside it in the bar; menus move it a step (docs/adr/0152). */
+export interface Step {
+  readonly at: number;
+  readonly count: number;
+  readonly to: (index: number) => void;
+}
+
+/** Reordering without dragging; a move that can't happen is left out (DESIGN.md, Menus). */
+const stepEntries = (step: Step | undefined): ReadonlyArray<MenuEntryInput> => {
+  if (step === undefined || step.at === -1) return [];
+  const { at, count, to } = step;
+
+  return [
+    at > 0 && { kind: "item", label: "Move left", onSelect: () => to(at - 1) },
+    at < count - 1 && { kind: "item", label: "Move right", onSelect: () => to(at + 1) },
+  ];
+};
+
 /** ⌘N and ⌘3 show only on the current Workspace's chip, where they'd act. */
 export const WorkspaceChipMenu = ({
   item,
   current,
+  step,
   children,
   ...slot
 }: Slot & {
   readonly item: Pick<BarWorkspace, "hostKey" | "workspace">;
   readonly current: boolean;
+  /** Its place in the bar; absent where it isn't a chip or can't move. */
+  readonly step?: Step | undefined;
   readonly children: ReactElement;
 }) => {
   const commands = useCommands();
   const { selectWorkspace } = useShellActions();
-  const { topBar } = useSelection();
   const visibility = useVisibility();
   const { hostKey, workspace } = item;
   const target = { hostKey, workspaceId: workspace.id };
   const select = () => selectWorkspace(target);
   const { missing } = workspace;
-  // Nothing can start in a folder that isn't there (the label above says why); Hide or Show looks again.
+  // Nothing can start in a folder that isn't there (the label above says why); Pin or Unpin looks again.
   const unavailable = missing ? { disabled: true } : {};
 
   const shortcut = (id: Parameters<typeof menuShortcut>[0]) =>
@@ -134,19 +147,20 @@ export const WorkspaceChipMenu = ({
     MENU_SEPARATOR_ENTRY,
     copyEntry("Copy path", workspace.path),
     missing ? null : revealInFinderEntry(hostKey, workspace.path),
-    mayChangeVisibility() && MENU_SEPARATOR_ENTRY,
+    MENU_SEPARATOR_ENTRY,
+    ...stepEntries(step),
     !mayChangeVisibility()
       ? null
       : workspace.hidden
         ? {
             kind: "item",
-            label: showLabel(topBar),
+            label: PIN_LABEL,
             testId: "workspace-show",
             onSelect: () => void visibility.show(target),
           }
         : {
             kind: "item",
-            label: hideLabel(topBar),
+            label: UNPIN_LABEL,
             testId: "workspace-hide",
             onSelect: () => void visibility.hide(target),
           },
@@ -161,17 +175,15 @@ export const WorkspaceChipMenu = ({
 
 export const HostMenu = ({
   host,
+  step,
   children,
   ...slot
 }: Slot & {
   readonly host: HostView;
+  readonly step?: Step | undefined;
   readonly children: ReactElement;
 }) => {
   const { startNewSessionIn, openSettings } = useShellActions();
-  const { topBar } = useSelection();
-  const visibility = useVisibility();
-  const model = useApp((s) => s.hostModels[host.key]);
-  const hidden = model === undefined ? [] : hiddenWorkspaces(model);
   const remote = host.key !== LOCAL_HOST;
   const down = host.status.state !== "connected";
 
@@ -188,21 +200,8 @@ export const HostMenu = ({
         label: "Open SSH terminal",
         onSelect: () => void polaris().request("machines.openSsh", { hostKey: host.key }),
       },
-    hidden.length > 0 &&
-      mayChangeVisibility() && {
-        kind: "sub",
-        label: `Hidden workspaces (${hidden.length})`,
-        testId: "host-hidden-workspaces",
-        entries: [
-          { kind: "label", text: showLabel(topBar) },
-          ...hidden.map((workspace): MenuEntryInput => ({
-            kind: "item",
-            label: workspace.name,
-            testId: "host-show-workspace",
-            onSelect: () => void visibility.show({ hostKey: host.key, workspaceId: workspace.id }),
-          })),
-        ],
-      },
+    MENU_SEPARATOR_ENTRY,
+    ...stepEntries(step),
     MENU_SEPARATOR_ENTRY,
     down && {
       kind: "item",

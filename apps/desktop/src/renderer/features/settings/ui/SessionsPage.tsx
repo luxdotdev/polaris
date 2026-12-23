@@ -1,7 +1,7 @@
 /**
  * Settings → Sessions (DESIGN.md, Settings redesign SR-01): new sessions beside accepting work,
  * what happens while sessions run, Suggested Replies, Visuals, idle compaction beside archive,
- * hidden workspaces, then worker worktree setup beside the Working strip's verbs, on the Settings kit.
+ * unpinned workspaces, then worker worktree setup beside the Working strip's verbs, on the Settings kit.
  * Each Harness's Model, effort and permissions stay in Settings → Harnesses. The Web App shows
  * only what it can apply: settings Hosts take from the Desktop App alone are hidden (ENG-1705).
  */

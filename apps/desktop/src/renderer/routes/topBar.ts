@@ -1,12 +1,12 @@
-import { sessionNeedsYou } from "@polaris/protocol";
 /**
- * The adaptive top bar (ENG-177): every Workspace on every Host as a chip
- * while there are at most 10, the machine bar from 11, and nothing at all in
- * machine mode with a single Host. Pure, so it is unit-tested.
+ * The top bar (ADR 0152): on every Host, the pinned Workspaces as chips in the user's order,
+ * and an unpinned one in its own place while it is open or needs you. Pure, so it is unit-tested.
  */
 import {
   type AgentSession,
   isWorkerSession,
+  orderWorkspaces,
+  sessionNeedsYou,
   type SessionState,
   type Workspace,
   type WorkspaceId,
@@ -17,30 +17,6 @@ import { acceleratorLabel, currentKeyPlatform, type KeyPlatform } from "../../sh
 import { digitChord } from "../../shared/keymap.ts";
 import { rowEntry } from "../features/session/model/watchRuns.ts";
 import type { HostModel, SessionEntry } from "../store/hostModel.ts";
-
-export type TopBarMode = "workspaces" | "machines" | "hidden";
-
-/** The machine bar takes over at this many Workspaces… */
-export const MACHINE_BAR_AT = 11;
-
-/** …and gives way again only at this many, so the bar never flips at 10/11. */
-export const WORKSPACE_BAR_AT = 9;
-
-export interface TopBarInput {
-  readonly workspaces: number;
-  readonly hosts: number;
-  /** The bar's mode before this change; decides the band between the thresholds. */
-  readonly previous: TopBarMode;
-}
-
-export const topBarMode = ({ workspaces, hosts, previous }: TopBarInput): TopBarMode => {
-  const machines =
-    workspaces >= MACHINE_BAR_AT || (previous !== "workspaces" && workspaces > WORKSPACE_BAR_AT);
-
-  if (!machines) return "workspaces";
-
-  return hosts <= 1 ? "hidden" : "machines";
-};
 
 /** Session States in the order a Workspace chip shows them: the loudest wins. */
 const STATE_PRIORITY: ReadonlyArray<SessionState> = [
@@ -131,26 +107,21 @@ export const summarize = (
   };
 };
 
-/** Workspaces the user keeps shown (CONTEXT.md: hidden until shown again), oldest first. */
+/** Pinned Workspaces (not `hidden`), in the user's order. */
 export const shownWorkspaces = (model: HostModel): ReadonlyArray<Workspace> =>
-  sortWorkspaces([...model.workspaces.values()].filter((w) => !w.hidden));
+  orderWorkspaces([...model.workspaces.values()].filter((w) => !w.hidden));
 
-/** Workspaces the user hid from the top bar, oldest first: what "Show" offers. */
+/** Unpinned Workspaces, in the user's order. */
 export const hiddenWorkspaces = (model: HostModel): ReadonlyArray<Workspace> =>
-  sortWorkspaces([...model.workspaces.values()].filter((w) => w.hidden));
-
-const sortWorkspaces = (list: ReadonlyArray<Workspace>) =>
-  list.toSorted(
-    (a, b) => a.registeredAt.localeCompare(b.registeredAt) || a.name.localeCompare(b.name)
-  );
+  orderWorkspaces([...model.workspaces.values()].filter((w) => w.hidden));
 
 export interface BarWorkspace {
   readonly hostKey: string;
   readonly workspace: Workspace;
   readonly summary: Summary;
   /**
-   * Hidden by the user but listed for now: it is open, or a session in it needs you.
-   * It has no ⌃N and doesn't count towards the machine bar (docs/adr/0037).
+   * Not pinned: the bar lists it only while it is open or a session in it needs you, without
+   * a ⌃N (docs/adr/0152).
    */
   readonly hidden: boolean;
 }
@@ -203,66 +174,78 @@ export interface BarInput {
   readonly open?: OpenWorkspace;
   /** Hosts collapsed in the Workspace bar on this Mac. */
   readonly collapsed?: ReadonlyArray<string>;
+  /** The Hosts' order on this Mac (`hostOrder`); empty until the user moves one. */
+  readonly order?: ReadonlyArray<string>;
+  /** Lists every Workspace, as the All list does, not only the ones the bar shows. */
+  readonly all?: boolean;
 }
 
 /** The local Host's key (main/hosts.ts `LOCAL_HOST_KEY`). */
 export const LOCAL_HOST = "local";
 
-/** Remote Hosts first in settings order, this Mac last (Paper 11U-0, MX-0), so ⌃N match. */
-const barOrder = (hosts: ReadonlyArray<HostView>) => [
-  ...hosts.filter((h) => h.key !== LOCAL_HOST),
-  ...hosts.filter((h) => h.key === LOCAL_HOST),
-];
+/**
+ * The user's order; Hosts it doesn't name yet come after it. With no order: remote Hosts first
+ * in settings order, this Mac last (Paper 11U-0).
+ */
+const barOrder = (hosts: ReadonlyArray<HostView>, order: ReadonlyArray<string>) => {
+  const place = ({ key }: HostView) => {
+    const at = order.indexOf(key);
+
+    return at === -1 ? order.length + Number(key === LOCAL_HOST) : at;
+  };
+
+  return hosts.toSorted((a, b) => place(a) - place(b));
+};
 
 export interface ListedInput {
   readonly hostKey: string;
   readonly model: HostModel;
   readonly open?: OpenWorkspace | undefined;
   readonly isQuiet?: (entry: SessionEntry) => boolean;
+  readonly all?: boolean;
 }
 
 /**
- * A Host's Workspaces as the bar and the machine sidebar list them: the shown ones, then
- * any hidden one that is open or has a session that needs you, which never goes unseen.
+ * A Host's Workspaces in the user's order: the pinned ones, and any other that is open or has a
+ * session that needs you, which never goes unseen. With `all`, every one.
  */
 export const listedWorkspaces = ({
   hostKey,
   model,
   open,
   isQuiet,
+  all = false,
 }: ListedInput): ReadonlyArray<BarWorkspace> => {
-  const item = (workspace: Workspace): BarWorkspace => ({
-    hostKey,
-    workspace,
-    summary: summarize(activeSessions(model, workspace.id), isQuiet),
-    hidden: workspace.hidden,
-  });
-
   const isOpen = (w: Workspace) => open?.hostKey === hostKey && open.workspaceId === w.id;
 
-  const peeking = hiddenWorkspaces(model)
-    .map(item)
-    .filter((w) => isOpen(w.workspace) || w.summary.needsYou > 0);
-
-  return [...shownWorkspaces(model).map(item), ...peeking];
+  return orderWorkspaces(model.workspaces.values())
+    .map((workspace) => ({
+      hostKey,
+      workspace,
+      summary: summarize(activeSessions(model, workspace.id), isQuiet),
+      hidden: workspace.hidden,
+    }))
+    .filter((w) => all || !w.hidden || isOpen(w.workspace) || w.summary.needsYou > 0);
 };
 
-/** Every Host with its listed Workspaces; the source of both bars. */
+/** Every Host with its listed Workspaces: the source of the bar and the All list. */
 export const barHosts = ({
   hosts,
   models,
   quiet,
   open,
   collapsed = [],
+  order = [],
+  all = false,
 }: BarInput): ReadonlyArray<BarHost> =>
-  barOrder(hosts).map((host) => {
+  barOrder(hosts, order).map((host) => {
     const model = models[host.key];
 
     const isQuiet = (entry: SessionEntry) =>
       quiet?.has(`${host.key}\u0000${entry.session.id}`) ?? false;
 
     const workspaces =
-      model === undefined ? [] : listedWorkspaces({ hostKey: host.key, model, open, isQuiet });
+      model === undefined ? [] : listedWorkspaces({ hostKey: host.key, model, open, isQuiet, all });
 
     const label = hostLabelOf({
       connection: host.status.state,
@@ -280,7 +263,7 @@ export const barHosts = ({
     };
   });
 
-/** The shown Workspace chips in bar order: ⌃1 is the first, ⌃0 the tenth; hidden ones left out. */
+/** The pinned chips in bar order: ⌃1 is the first, ⌃0 the tenth; unpinned ones left out. */
 export const barWorkspaces = (hosts: ReadonlyArray<BarHost>): ReadonlyArray<BarWorkspace> =>
   hosts.flatMap((h) => h.workspaces.filter((w) => !w.hidden));
 

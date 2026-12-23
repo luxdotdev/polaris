@@ -42,7 +42,7 @@ const lead = constellationSummaryOf(
 
 const mount = (options: { readonly connected?: boolean } = {}) => {
   const removed: Array<HiddenWorkspaceRow> = [];
-  const unhidden: Array<HiddenWorkspaceRow> = [];
+  const pinned: Array<HiddenWorkspaceRow> = [];
   let answer = true;
 
   const state: AppState = {
@@ -90,8 +90,8 @@ const mount = (options: { readonly connected?: boolean } = {}) => {
 
           return answer;
         }}
-        unhide={async (row) => {
-          unhidden.push(row);
+        pin={async (row) => {
+          pinned.push(row);
 
           return answer;
         }}
@@ -109,10 +109,10 @@ const mount = (options: { readonly connected?: boolean } = {}) => {
     return within(found);
   };
 
-  return { removed, unhidden, row, refuse: () => (answer = false) };
+  return { removed, pinned, row, refuse: () => (answer = false) };
 };
 
-test("lists only hidden workspaces, with what each holds", () => {
+test("lists only unpinned workspaces, with what each holds", () => {
   mount();
 
   const names = screen
@@ -188,21 +188,19 @@ test.each([
   );
 });
 
-test("Unhide shows the workspace again without removing it", async () => {
-  const { removed, unhidden, row } = mount();
+test("Pin puts the workspace back in the bar without removing it", async () => {
+  const { removed, pinned, row } = mount();
 
   await act(async () => {
-    fireEvent.click(row("attic").getByRole("button", { name: "Unhide" }));
+    fireEvent.click(row("attic").getByRole("button", { name: "Pin" }));
   });
 
-  expect(unhidden.map((r) => r.workspaceId)).toEqual(["attic"]);
+  expect(pinned.map((r) => r.workspaceId)).toEqual(["attic"]);
   expect(removed).toEqual([]);
 });
 
-test("Unhide is off while the host isn't connected", () => {
+test("Pin is off while the host isn't connected", () => {
   const { row } = mount({ connected: false });
 
-  expect(row("warehouse").getByRole("button", { name: "Unhide" }).hasAttribute("disabled")).toBe(
-    true
-  );
+  expect(row("warehouse").getByRole("button", { name: "Pin" }).hasAttribute("disabled")).toBe(true);
 });

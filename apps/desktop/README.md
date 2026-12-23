@@ -13,7 +13,7 @@ node scripts/samePrompt.ts [--build] [--screenshots <dir>]   # two sessions, sam
 node scripts/budgets.ts [--json <path>] [--markdown <path>]   # the M1 budgets (memory, Workspace switch, frames); CI runs it under Xvfb
 bun run bench desktop-idle          # memory and CPU of the built app, settled (packages/bench)
 node scripts/screens.ts <dir>       # screenshots against Paper 11U-0 / MX-0, from four seeded local Daemons
-node scripts/hiddenWorkspaceScreens.ts <dir> [--build]   # hiding a Workspace and showing it again (menus, toast, palette, Mission Control), two seeded local Daemons
+node scripts/workspaceBarScreens.ts <dir> [--build]      # drags chips, Hosts and All rows and checks they land; pins, overflow, a Host away; two seeded local Daemons
 node scripts/settingsSearchScreens.ts --out <dir> [--build]   # Settings' nav search: ⌘F, ↵ and esc on real keys, then screenshots in every theme and density
 node scripts/sessionScreens.ts --out <dir> [--frames]   # the shell with the session view on fixtures (#preview/<scene>), every theme and density
 node scripts/githubSignInErrorScreens.ts <dir>   # Add account when GitHub can't be reached and with an untrusted certificate, both themes
@@ -124,7 +124,7 @@ The renderer is split into the **shell** (owned by the app shell: layout, select
 | Folder | What |
 |---|---|
 | `src/renderer/app/` | The root (`App.tsx`), providers, and `slots.tsx`: the one place features are wired in. |
-| `src/renderer/shell/` | Title bar, Workspace bar / machine bar, sidebar (session rows, groups, "Needs you elsewhere"), the columns. |
+| `src/renderer/shell/` | Title bar, top bar and its All list, sidebar (session rows, "Needs you elsewhere"), the columns. |
 | `src/renderer/routes/` | Navigation state (mode, Host, Workspace, session, sidebar view, pane), persisted per window; keyboard; the Workspace-switch timer. |
 | `src/renderer/features/<name>/` | Features (session view, Mission Control, inbox, new session…), each exporting the component for its slot. |
 
@@ -153,15 +153,15 @@ Settings adds `settings.open` (⌘,, shown in the app menu as Settings…) and `
 
 **Settings** (`src/renderer/features/settings/`, DESIGN.md Settings, Paper S1–S4): replaces the three zones below the title bar; ⌘, (the `settings.open` command, also Polaris → Settings…), the gear at the right of the sidebar's footer, or the K menu open it, esc (outside an open menu or dialog) closes it. Sections: Appearance, Harnesses, Usage, and Hosts (the `SettingsHosts` slot). `useSessionDefault(harness)` (from `features/settings/index.ts`) is what a new session of that Harness starts with; the new-session page applies it.
 
-**Top bar** (`routes/topBar.ts`, ENG-177): the Workspace bar (every shown Workspace on every Host as a chip, ⌃1…⌃9, ⌃0) up to 10 Workspaces; the machine bar (⌃N per machine, the sidebar then groups that machine's sessions by Workspace, three per group then "N more") from 11, back only at 9 (hysteresis); hidden in machine mode with a single machine. Hidden Workspaces (CONTEXT.md: hidden when idle) are left out.
+**Top bar** (`routes/topBar.ts`, docs/adr/0152): every pinned Workspace as a chip in the user's order (⌃1…⌃9, ⌃0), an unpinned one in its place while it is open or needs you, and the All list (`shell/AllWorkspaces.tsx`). `routes/barMoves.ts` decides where a drag or a step lands, `shell/useReorder.ts` drags, and `shell/moves.ts` sends `MoveWorkspace`, showing the move until the Host's event arrives.
 
-**Keyboard and commands.** Every shortcut is one row in `src/shared/keymap.ts` (id, title, accelerators, menu). The renderer's registry (`routes/commands.ts`) runs commands by id; the shell registers its handlers in `shell/commands.ts`, and a feature can take a command over while mounted with `useCommands().register({ "session.interrupt": { run, enabled } })` (the latest registration wins until removed). The native menu (View, Go, Session, Help) is built from the same table: its accelerators are shown but not registered, so key presses reach the renderer, the one handler, and a menu click sends `{ kind: "command", id }`. `routes/keyboard.ts` adds ⌃1…⌃0 / ⌥1…⌥0 (Workspace chips or machines). Bare keys (K, ?) never fire while typing. The shell's overlays (Mission Control, shortcut help) are one at a time, render only while open, and Escape closes them from state in the window capture phase: Radix's layer stack is stale while one dialog fades out and the next registers, so a fast Esc could otherwise go to the closing dialog and leave the new one open. `shared/keymap.test.ts` checks for duplicate chords, reserved macOS/Electron chords (⌘Q, ⌘W, ⌘H, ⌘M, ⌘,, ⌘⇧3/4/5, ⌘⇧/ …) and the ⌃/⌥ digits.
+**Keyboard and commands.** Every shortcut is one row in `src/shared/keymap.ts` (id, title, accelerators, menu). The renderer's registry (`routes/commands.ts`) runs commands by id; the shell registers its handlers in `shell/commands.ts`, and a feature can take a command over while mounted with `useCommands().register({ "session.interrupt": { run, enabled } })` (the latest registration wins until removed). The native menu (View, Go, Session, Help) is built from the same table: its accelerators are shown but not registered, so key presses reach the renderer, the one handler, and a menu click sends `{ kind: "command", id }`. `routes/keyboard.ts` adds ⌃1…⌃0 / ⌥1…⌥0 (Workspace chips). Bare keys (K, ?) never fire while typing. The shell's overlays (Mission Control, shortcut help) are one at a time, render only while open, and Escape closes them from state in the window capture phase: Radix's layer stack is stale while one dialog fades out and the next registers, so a fast Esc could otherwise go to the closing dialog and leave the new one open. `shared/keymap.test.ts` checks for duplicate chords, reserved macOS/Electron chords (⌘Q, ⌘W, ⌘H, ⌘M, ⌘,, ⌘⇧3/4/5, ⌘⇧/ …) and the ⌃/⌥ digits.
 
 | Keys | Command |
 |---|---|
 | ⌘1 / ⌘2 / ⌘3 | Orchestrate / Review / Edit |
 | ⌘K, K | Mission Control |
-| ⌃1…⌃0, ⌥1…⌥0 | Workspace chip (Workspace bar) or machine (machine bar) |
+| ⌃1…⌃0, ⌥1…⌥0 | Workspace chip |
 | ⌥⌘↓ / ⌥⌘↑ | Next / previous session in the sidebar |
 | ↑ / ↓ on a session row | Move between rows; ↵ opens |
 | ⌘N | New session |
@@ -235,7 +235,7 @@ The switch into and out of the heavy session is measured and reported, not gated
 Settings → About shows the installed version, Desktop App Updates, the automatic
 check switch, Check now and the per-check privacy fields (ADR-0017). A staged
 Update offers Restart to update in About, the native app menu and the K menu;
-Quit becomes Quit and update. Daemon Upgrades stay quiet in the machine bar and
+Quit becomes Quit and update. Daemon Upgrades stay quiet in the All list and
 Hosts row. See [the updater](src/main/updates/README.md) for the feed contract,
 fake-feed smoke, packaged-build restrictions and idle evidence.
 
@@ -260,7 +260,7 @@ The Desktop App on your laptop, driving a Mac Studio (or a Linux VM, or a Pi) ov
 
 1. Settings → Hosts → **Add a host**: pick `studio`, name it "Mac Studio", leave agent forwarding off. The row appears and says it's checking.
 2. No Daemon there yet: the row expands to the approval card with the platform, version, full SHA-256 and `~/.polaris on studio`. **Approve and install** copies the build over SSH, checks its SHA-256 on the Studio and runs `polaris install` (a LaunchAgent; over SSH with nobody logged in at the console it runs in the user domain, and the row's note says so). Nothing is downloaded on the Studio, and nothing needs sudo.
-3. The row turns Connected with the Daemon's version; the Studio's Workspaces appear in the machine bar. Later upgrades install on their own and say so under the row; a reconnect never installs.
+3. The row turns Connected with the Daemon's version; the Studio's Workspaces appear in the top bar. Later upgrades install on their own and say so under the row; a reconnect never installs.
 4. If something needs you, the row says what inline, with ssh's own line and at most one fix: host key unknown (Open in Terminal) or changed (copy `ssh-keygen -R studio`, never a one-click fix), key refused, daemon not running (Start daemon), older daemon (Upgrade).
 
 The remote command defaults to `~/.polaris/bin/current/polaris bridge` (not on PATH in a non-interactive shell); a row's details can override it.

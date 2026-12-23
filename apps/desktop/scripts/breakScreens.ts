@@ -26,7 +26,7 @@ if (out === null) throw new Error("--out <dir> is required");
 if (args.includes("--build"))
   spawnSync("bun", [join(APP_DIR, "scripts/build.ts"), "--no-app"], { stdio: "inherit" });
 
-const scenes = (option("--scenes") ?? "worst,worst-machines,worst-empty,worst-huge").split(",");
+const scenes = (option("--scenes") ?? "worst,worst-many,worst-empty,worst-huge").split(",");
 
 const densities = (option("--densities") ?? "calm,balanced,compact").split(",");
 

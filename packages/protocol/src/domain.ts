@@ -159,7 +159,10 @@ export class Workspace extends Schema.Class<Workspace>("Workspace")({
   isGitRepo: Schema.Boolean,
   /** Where Polaris creates its own Worktrees; default `<repo>.worktrees/<branch>`. */
   worktreeRoot: Schema.String,
+  /** Off means pinned to the top bar (ADR 0152). */
   hidden: Schema.Boolean,
+  /** Its place in the user's order (`orderWorkspaces`); absent until one is moved. */
+  position: Schema.optionalKey(Schema.Int),
   worktreeSetup: optionalNullable(WorktreeSetup),
   sessionGrant: defaultSessionGrant,
   registeredAt: Timestamp,
@@ -763,3 +766,44 @@ export const ApprovalDecision = Schema.TaggedUnion({
 });
 
 export type ApprovalDecision = typeof ApprovalDecision.Type;
+
+/** What orders a Host's Workspaces (capability `workspace.order`, ADR 0152). */
+type OrderedWorkspace = Pick<Workspace, "name" | "position" | "registeredAt">;
+
+/** `workspace` with `changes`, keeping every other field, ones added later included. */
+export const withWorkspace = (
+  workspace: Workspace,
+  changes: Partial<
+    Pick<Workspace, "hidden" | "missing" | "position" | "sessionGrant" | "worktreeSetup">
+  >
+): Workspace => new Workspace(Object.assign({}, workspace, changes));
+
+/** By the user's order; ones never placed (registered since, or an older Daemon) last, oldest first. */
+export const orderWorkspaces = <W extends OrderedWorkspace>(
+  workspaces: Iterable<W>
+): ReadonlyArray<W> =>
+  [...workspaces].sort(
+    (a, b) =>
+      (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) ||
+      a.registeredAt.localeCompare(b.registeredAt) ||
+      a.name.localeCompare(b.name)
+  );
+
+/** The Workspaces whose place changes when `moved` goes right before `before`, or last when null. */
+export const moveWorkspace = (
+  workspaces: Iterable<Workspace>,
+  moved: Workspace,
+  before: WorkspaceId | null
+): ReadonlyArray<Workspace> => {
+  if (moved.id === before) return [];
+  const order = orderWorkspaces(workspaces);
+  const rest = order.filter((w) => w.id !== moved.id);
+  const at = before === null ? rest.length : rest.findIndex((w) => w.id === before);
+  const next = rest.toSpliced(at, 0, moved);
+
+  if (next.every((w, index) => w.id === order[index]?.id)) return [];
+
+  return next.flatMap((w, position) =>
+    w.position === position ? [] : [withWorkspace(w, { position })]
+  );
+};

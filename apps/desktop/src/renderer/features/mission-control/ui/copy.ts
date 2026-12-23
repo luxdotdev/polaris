@@ -2,7 +2,7 @@
 import { age, plural, sessionStateLabel } from "../../../shell/copy.ts";
 import type { MissionItem, NeedsYouReason, NeedsYouWorker } from "../model/types.ts";
 import {
-  HIDDEN_ALIAS,
+  UNPINNED_ALIAS,
   HOST_PLACE,
   PAUSED_ALIAS,
   SCHEDULE_PLACE,
@@ -71,7 +71,7 @@ export const rowMeta = (item: MissionItem, now: number): string => {
       if (item.placeId.startsWith(`${SCHEDULE_PLACE}:`))
         return item.aliases.includes(PAUSED_ALIAS) ? PAUSED_ALIAS : (item.aliases[1] ?? "");
 
-      return item.aliases.includes(HIDDEN_ALIAS) ? HIDDEN_ALIAS : "";
+      return item.aliases.includes(UNPINNED_ALIAS) ? UNPINNED_ALIAS : "";
     case "action":
     case "dead-end":
       return "";

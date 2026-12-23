@@ -62,7 +62,7 @@ const setup = (opts: { readonly hiddenB?: boolean } = {}) => {
 const hiding = (workspaceId: string, hidden: boolean) =>
   hideCommand({ hostKey: "local", workspaceId: ws(workspaceId) }, hidden);
 
-describe("hiding a Workspace", () => {
+describe("unpinning a Workspace", () => {
   test("sends SetWorkspaceHidden to its Host, and nothing else", async () => {
     const { visibility, sent, navigation } = setup();
 
@@ -74,21 +74,21 @@ describe("hiding a Workspace", () => {
     expect(navigation.current().workspaceId).toEqual(ws("a"));
   });
 
-  test("says what happened, and Undo shows it again and reopens it", async () => {
+  test("says what happened, and Undo pins it again and reopens it", async () => {
     const { visibility, toasts, sent, navigation } = setup();
     const target = { hostKey: "local", workspaceId: ws("b") };
 
     navigation.actions.selectWorkspace(target);
     await visibility.hide(target);
-    expect(toasts[0]?.title).toBe("Hid b");
-    expect(toasts[0]?.message).toBe("Nothing was deleted. Right-click local to show it again.");
+    expect(toasts[0]?.title).toBe("Unpinned b");
+    expect(toasts[0]?.message).toBe("It's still in All, and nothing was deleted.");
 
     toasts[0]?.action?.onAction();
     expect(sent.at(-1)?.command).toMatchObject(hiding("b", false));
     expect(navigation.current().workspaceId).toEqual(ws("b"));
   });
 
-  test("a refusal shows no toast; an already hidden one isn't sent again", async () => {
+  test("a refusal shows no toast; an already unpinned one isn't sent again", async () => {
     const refused = setup();
 
     refused.refuse();
@@ -130,11 +130,9 @@ const palette = (s: ReturnType<typeof setup>) => {
   const followUps: Array<FollowUp> = [];
 
   registry.provide(() => {
-    const { workspaceId, topBar } = s.navigation.current();
+    const { workspaceId } = s.navigation.current();
 
-    return workspaceId === null
-      ? { values: { workspaceList: topBar === "workspaces" ? "top bar" : "sidebar" } }
-      : { keys: ["workspace"], values: { workspace: workspaceId, workspaceList: "top bar" } };
+    return workspaceId === null ? {} : { keys: ["workspace"], values: { workspace: workspaceId } };
   });
   registry.contribute(workspaceCommands({ ...s.input, visibility: s.visibility }));
   registry.onFollowUp((f) => void followUps.push(f));
@@ -143,21 +141,21 @@ const palette = (s: ReturnType<typeof setup>) => {
 };
 
 describe("the Command Palette's Workspace commands", () => {
-  test("hide the open Workspace, or show it when it's a hidden one", () => {
+  test("unpin the open Workspace, or pin it when it isn't", () => {
     const s = setup({ hiddenB: true });
     const { titles, registry } = palette(s);
 
     s.navigation.actions.selectWorkspace({ hostKey: "local", workspaceId: ws("a") });
-    expect(titles()).toContain("Hide a from the top bar");
-    expect(titles()).not.toContain("Show a in the top bar");
+    expect(titles()).toContain("Unpin a from the top bar");
+    expect(titles()).not.toContain("Pin a to the top bar");
 
     s.navigation.actions.selectWorkspace({ hostKey: "local", workspaceId: ws("b") });
-    expect(titles()).toContain("Show b in the top bar");
+    expect(titles()).toContain("Pin b to the top bar");
     expect(registry.runAny("workspace.show")).toBe(true);
     expect(s.sent[0]?.command).toMatchObject(hiding("b", false));
   });
 
-  test("hide any shown Workspace by name, on any Host", () => {
+  test("unpin any pinned Workspace by name, on any Host", () => {
     const s = setup({ hiddenB: true });
     const { registry, followUps } = palette(s);
 
@@ -169,15 +167,15 @@ describe("the Command Palette's Workspace commands", () => {
     expect(s.sent[0]).toMatchObject({ hostKey: "studio", command: hiding("s", true) });
   });
 
-  test("show hidden workspaces lists only hidden ones, and only when there are any", () => {
+  test("pinning by name lists only unpinned ones, and only when there are any", () => {
     const none = palette(setup());
 
-    expect(none.titles()).not.toContain("Show hidden workspaces…");
+    expect(none.titles()).not.toContain("Pin a workspace to the top bar…");
 
     const s = setup({ hiddenB: true });
     const { registry, followUps, titles } = palette(s);
 
-    expect(titles()).toContain("Show hidden workspaces…");
+    expect(titles()).toContain("Pin a workspace to the top bar…");
     registry.runAny("workspace.showHidden");
     expect(followUps[0]?.choices.map((c) => c.title)).toEqual(["b"]);
     followUps[0]?.choices[0]?.run();
@@ -192,7 +190,7 @@ describe.each(CLIENTS)("in the %s", (client) => {
   beforeEach(() => actAs(client));
   afterEach(() => standInBridge(null));
 
-  test("hiding the open Workspace leaves it open where the Client can't hide", async () => {
+  test("unpinning the open Workspace leaves it open where the Client can't unpin", async () => {
     const { visibility, sent, navigation } = setup();
     const target = { hostKey: "local", workspaceId: ws("b") };
 
@@ -203,20 +201,20 @@ describe.each(CLIENTS)("in the %s", (client) => {
     expect(sent).toHaveLength(web ? 0 : 1);
   });
 
-  test("showing a hidden Workspace sends nothing where the Client can't", async () => {
+  test("pinning a Workspace sends nothing where the Client can't", async () => {
     const { visibility, sent } = setup({ hiddenB: true });
 
     expect(await visibility.show({ hostKey: "local", workspaceId: ws("b") })).toBe(!web);
     expect(sent).toHaveLength(web ? 0 : 1);
   });
 
-  test("the palette offers Hide and Show only where the Client can send them", () => {
+  test("the palette offers Unpin and Pin only where the Client can send them", () => {
     const s = setup({ hiddenB: true });
     const { titles } = palette(s);
 
     s.navigation.actions.selectWorkspace({ hostKey: "local", workspaceId: ws("a") });
 
-    for (const title of ["Hide a from the top bar", "Show hidden workspaces…"])
+    for (const title of ["Unpin a from the top bar", "Pin a workspace to the top bar…"])
       expect(titles().includes(title)).toBe(!web);
   });
 });

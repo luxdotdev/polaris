@@ -15,7 +15,7 @@ const PARTS: Record<Part, { readonly name: string; readonly text: string; readon
   {
     "top-bar": {
       name: "Top bar",
-      text: "With 10 or fewer workspaces, the top bar shows one chip per workspace under the name of its host, and each chip counts the agent sessions that need you. With 11 or more, it shows one tab per host instead.",
+      text: "The top bar shows a chip for each workspace you pin, under the name of its host. Each chip counts the agent sessions that need you. All lists every workspace.",
       keys: "⌃1 to ⌃0 switch",
     },
     sidebar: {

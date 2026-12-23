@@ -141,7 +141,7 @@ test("a Workspace whose folder is gone says so on its chip and in its menu", asy
       .getByRole("menuitem", { name: /New session/ })
       .getAttribute("aria-disabled")
   ).toBe("true");
-  expect(within(menu).getByRole("menuitem", { name: /Hide/ }).getAttribute("aria-disabled")).toBe(
+  expect(within(menu).getByRole("menuitem", { name: /Unpin/ }).getAttribute("aria-disabled")).toBe(
     null
   );
 });
@@ -178,7 +178,7 @@ test("the chips of a Host that needs attention are dimmed, as an unreachable one
   expect(chip?.className).toContain("opacity-(--opacity-dimmed)");
 });
 
-test("a collapsed Host with only a peeking hidden Workspace shows that chip, never a fold of 0 (LA-H3)", () => {
+test("a collapsed Host with only a peeking unpinned Workspace shows that chip, never a fold of 0 (LA-H3)", () => {
   const { navigation } = mount([
     { id: "local9", hidden: true, sessions: [{ id: "s", state: "needs-you" }] },
   ]);

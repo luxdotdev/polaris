@@ -66,16 +66,23 @@ describe("navigation", () => {
     expect(nav.current().shared).toBeNull();
   });
 
-  test("the bar turns into the machine bar at 11 Workspaces, and ⌃N then picks machines", () => {
-    const app = createStore<AppState>(() => initialState);
-    const nav = createNavigation({ app, storage: null });
-
-    app.setState(withData({ local: 6, studio: 5 }).getState());
-    expect(nav.store.getState().topBar).toBe("machines");
+  test("⌃N picks chips however many Workspaces there are, in the Hosts' order, which is kept", () => {
+    jest.useFakeTimers();
+    const storage = memoryStorage();
+    const app = withData({ local: 6, studio: 9 });
+    const nav = createNavigation({ app, storage });
 
     nav.actions.selectShortcut(1);
-    // Remote Hosts first, this Mac last: ⌃2 is the local machine.
-    expect(nav.current().hostKey).toBe("local");
+    expect(String(nav.current().workspaceId)).toBe("studio1");
+
+    nav.actions.orderHosts(["local", "studio"]);
+    nav.actions.selectShortcut(1);
+    expect(String(nav.current().workspaceId)).toBe("local1");
+    nav.actions.selectShortcut(9);
+    expect(String(nav.current().workspaceId)).toBe("studio3");
+
+    jest.advanceTimersByTime(SAVE_DELAY_MS);
+    expect(loadNav(storage).hostOrder).toEqual(["local", "studio"]);
   });
 
   test("⌃N in the Workspace bar picks the Nth chip across Hosts", () => {
@@ -93,7 +100,6 @@ describe("navigation", () => {
     nav.actions.toggleHostCollapsed("studio");
     nav.actions.selectShortcut(0);
     expect([nav.current().hostKey, nav.current().workspaceId]).toEqual(["local", "local0"]);
-    expect(nav.store.getState().topBar).toBe("workspaces");
 
     jest.advanceTimersByTime(SAVE_DELAY_MS);
     expect(loadNav(storage).collapsedHosts).toEqual(["studio"]);

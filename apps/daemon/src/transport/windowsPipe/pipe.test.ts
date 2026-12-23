@@ -3,8 +3,20 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import type { SocketHandler } from "bun";
 import { listenPipe, type PipeServer, PipeUnavailable, probePipe } from "./index.ts";
-import { WIN32_ERROR } from "./security.ts";
-import { asAnonymous, closeHandle, currentUserSid, openClient, securityOf } from "./win32.ts";
+import { pipeSecurityDescriptor, WIN32_ERROR } from "./security.ts";
+import {
+  asAnonymous,
+  cancelIo,
+  closeHandle,
+  connectInstance,
+  connectSucceeded,
+  createInstance,
+  currentUserSid,
+  openClient,
+  overlapped,
+  securityAttributes,
+  securityOf,
+} from "./win32.ts";
 
 const freshName = () => `\\\\.\\pipe\\polaris-test-${randomUUID()}`;
 
@@ -50,6 +62,35 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.stop();
 });
 
+/** A pipe instance nobody listens on yet, and a client's visit to it. */
+const instance = () => {
+  const name = freshName();
+
+  const handle = createInstance(
+    name,
+    true,
+    securityAttributes(pipeSecurityDescriptor(currentUserSid()))
+  );
+
+  const { buffer, event } = overlapped();
+
+  return {
+    handle,
+    buffer,
+    visit: () => {
+      const opened = openClient(name);
+
+      if ("refused" in opened) throw new Error(`cannot open: ${opened.refused}`);
+
+      return opened.handle;
+    },
+    [Symbol.dispose]: () => {
+      closeHandle(event);
+      closeHandle(handle);
+    },
+  };
+};
+
 /** SDDL writes the built-in Administrator (RID 500, as GitHub's runners sign in) as `LA`. */
 const sddlAlias = (sid: string) => (/^S-1-5-21-[\d-]+-500$/.test(sid) ? "LA" : sid);
 
@@ -84,6 +125,35 @@ describe.skipIf(process.platform !== "win32")(
       expect(await roundTrip(name, "one")).toBe("echo:one");
       expect(await roundTrip(name, "two")).toBe("echo:two");
       expect(await roundTrip(name, "three")).toBe("echo:three");
+    });
+
+    test("listening waits for a client, and completes when one arrives", () => {
+      using pipe = instance();
+      expect(connectInstance(pipe.handle, pipe.buffer)).toBe("pending");
+      expect(connectSucceeded(pipe.handle, pipe.buffer)).toBe(false);
+      const client = pipe.visit();
+
+      expect(connectSucceeded(pipe.handle, pipe.buffer)).toBe(true);
+      closeHandle(client);
+    });
+
+    test("listening finds a client that is already there, or has already left", () => {
+      using early = instance();
+      const client = early.visit();
+      expect(connectInstance(early.handle, early.buffer)).toBe("connected");
+      closeHandle(client);
+
+      using left = instance();
+      closeHandle(left.visit());
+      expect(connectInstance(left.handle, left.buffer)).toBe("gone");
+    });
+
+    test("a cancelled wait ends without a client", () => {
+      using pipe = instance();
+      expect(connectInstance(pipe.handle, pipe.buffer)).toBe("pending");
+      cancelIo(pipe.handle, pipe.buffer);
+
+      expect(connectSucceeded(pipe.handle, pipe.buffer)).toBe(false);
     });
 
     test("is owned by the user, and only the user may open it", () => {
