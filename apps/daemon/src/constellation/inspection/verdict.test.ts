@@ -397,10 +397,12 @@ test("a Lead SendBack still preparing when a granted approval arrives is decided
       );
 
       yield* Deferred.await(entered);
-      const verdict = yield* Effect.forkChild(Effect.flip(approve(inspection)));
 
-      // Long enough for an unfenced verdict to reach its merge.
-      yield* Effect.promise(() => Bun.sleep(50));
+      // Runs until it has to wait: an unfenced verdict reaches its merge before it does.
+      const verdict = yield* Effect.forkChild(Effect.flip(approve(inspection)), {
+        startImmediately: true,
+      });
+
       expect(runtime.merged).toEqual([]);
 
       yield* Deferred.succeed(release, undefined);

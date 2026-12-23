@@ -24,7 +24,7 @@ type Helper = ReturnType<typeof fakeHelper>;
 
 const until = (what: string, done: () => boolean) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 400 && !done(); tries++) yield* Effect.sleep("5 millis");
+    for (let tries = 0; tries < 2000 && !done(); tries++) yield* Effect.sleep("5 millis");
 
     if (!done()) return yield* Effect.die(`timed out waiting for ${what}`);
   });
@@ -74,8 +74,18 @@ const bytesSeen = (seen: ReadonlyArray<PreviewEvent>) =>
 test("no tool runs until someone watches, watchers share one, and the last leaving kills it", () =>
   run((helper) =>
     Effect.gen(function* () {
+      const targets = yield* PreviewTargets;
+      const heard = yield* Deferred.make<void>();
+
+      yield* targets.watch(session).pipe(
+        Stream.filter(Option.isSome),
+        Stream.take(1),
+        Stream.runForEach(() => Deferred.succeed(heard, undefined)),
+        Effect.forkChild({ startImmediately: true })
+      );
       yield* act(7);
-      yield* Effect.sleep("30 millis");
+      // Whatever follows the session's actions has heard of this one.
+      yield* Deferred.await(heard);
       expect(helper.tools).toHaveLength(0);
 
       const first = yield* watching();
@@ -84,16 +94,17 @@ test("no tool runs until someone watches, watchers share one, and the last leavi
         "the tool",
         () => helper.tools.length > 0 && helper.tools[0]!.commands.length > 0
       );
-      yield* Effect.sleep("30 millis");
-      expect(helper.tools).toHaveLength(1);
-      expect(helper.tools[0]!.commands).toEqual([{ window: 7, edge: 640, fps: 10 }]);
-
       helper.tools[0]!.emit(frame(7, 1));
       yield* until("both to see it", () => first.seen.length > 0 && second.seen.length > 0);
       expect(first.seen).toEqual(second.seen);
+      // One tool's frame reached both, so neither watcher was waiting for a tool of its own.
+      expect(helper.tools).toHaveLength(1);
+      expect(helper.tools[0]!.commands).toEqual([{ window: 7, edge: 640, fps: 10 }]);
 
       yield* first.stop;
-      yield* Effect.sleep("30 millis");
+      helper.tools[0]!.emit(frame(7, 2));
+      yield* until("the other to see the next", () => second.seen.length > 1);
+      expect(bytesSeen(second.seen)).toEqual([1, 2]);
       expect(helper.running()).toBe(1);
 
       yield* second.stop;
@@ -224,10 +235,15 @@ test("a slow watcher gets the newest frame, never a backlog", () =>
       helper.tools[0]!.emit(frame(7, 1));
       yield* Deferred.await(busy);
 
+      // Shares the capture, so what it has seen is out for the slow one too.
+      const prompt = yield* watching();
+
       for (const byte of [2, 3, 4]) {
         helper.tools[0]!.emit(frame(7, byte));
-        yield* Effect.sleep("10 millis");
+        yield* until(`frame ${byte}`, () => bytesSeen(prompt.seen).at(-1) === byte);
       }
+
+      yield* prompt.stop;
 
       yield* Deferred.succeed(free, undefined);
       yield* Fiber.join(fiber);

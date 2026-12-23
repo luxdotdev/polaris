@@ -80,9 +80,23 @@ const classifyError = (message: string): string => {
 
 const PAYLOAD = new TextEncoder().encode("payload-bytes");
 
+/** Enough event loop turns for another action of the round to land between two chunks. */
+const TURNS_BETWEEN_CHUNKS = 20;
+
+const nextTurn = () =>
+  new Promise<void>(function onTurn(resolve) {
+    setImmediate(resolve);
+  });
+
 const slowChunks = (): Stream.Stream<Uint8Array, ServiceError> =>
   Stream.fromIterable([PAYLOAD.subarray(0, 4), PAYLOAD.subarray(4)]).pipe(
-    Stream.mapEffect((chunk) => Effect.sleep("2 millis").pipe(Effect.as(chunk)))
+    Stream.mapEffect((chunk) =>
+      Effect.promise(async () => {
+        for (let turn = 0; turn < TURNS_BETWEEN_CHUNKS; turn++) await nextTurn();
+
+        return chunk;
+      })
+    )
   );
 
 const failingChunks = (): Stream.Stream<Uint8Array, ServiceError> =>

@@ -9,7 +9,7 @@ import {
   TurnItem,
   type Turn,
 } from "@polaris/protocol";
-import { Deferred, type Duration, Effect, Layer, Stream } from "effect";
+import { Clock, Deferred, type Duration, Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessError } from "../harness/HarnessDriver.ts";
@@ -130,6 +130,9 @@ const suggestion = Effect.map(EventStore, (store) =>
   Effect.map(store.model, (model) => model.sessions.get(sessionId)?.session.suggestedReply)
 ).pipe(Effect.flatten);
 
+/** Real time, also in a test that provides a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
+
 const eventually = <A>(
   read: Effect.Effect<A, never, EventStore>,
   ok: (a: A) => boolean,
@@ -145,7 +148,7 @@ const eventually = <A>(
 
       if (Date.now() > deadline)
         return yield* Effect.die(new Error(`eventually timed out waiting for ${what}`));
-      yield* Effect.promise(() => Bun.sleep(10));
+      yield* Effect.sleep("10 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
     }
   });
 
