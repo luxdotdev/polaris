@@ -14,6 +14,8 @@ const Release = Schema.Struct({
       name: Schema.String,
       state: Schema.String,
       browser_download_url: Schema.String,
+      /** GitHub's own `sha256:<hex>` of the uploaded bytes; null on assets older than the field. */
+      digest: Schema.optional(Schema.NullOr(Schema.String)),
     })
   ),
 });
@@ -121,6 +123,15 @@ export function releaseAssetNamed(release: PublishedRelease, name: string): stri
 
   return url.href;
 }
+
+/** The asset's SHA-256 in hex, or null when GitHub names none. */
+export const releaseAssetSha256 = (release: PublishedRelease, name: string): string | null => {
+  const digest = release.assets.find(
+    (asset) => asset.name === name && asset.state === "uploaded"
+  )?.digest;
+
+  return /^sha256:([0-9a-f]{64})$/.exec(digest ?? "")?.[1] ?? null;
+};
 
 const SOURCES = {
   stable: { url: RELEASE_API, read: publishedRelease },

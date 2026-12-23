@@ -98,6 +98,34 @@ test.each(["x64", "arm64"] as const)(
   }
 );
 
+test.each([
+  [`sha256:${"b".repeat(64)}`, "b".repeat(64)],
+  [null, null],
+  [undefined, null],
+  ["sha512:abc", null],
+])(
+  "GitHub's digest %p names the package's SHA-256 as %p; the body stays Squirrel's",
+  async (digest, named) => {
+    const packageName = windowsAssetName("1.2.3", "x64", "nupkg");
+
+    const digested = publishedRelease({
+      ...fixture,
+      assets: assets.map((asset) => (asset.name === packageName ? { ...asset, digest } : asset)),
+    });
+
+    const { routes } = setup({ latest: async () => digested });
+
+    const response = await routes.releases("x64")(new Request("https://polaris.lux.dev/"), {
+      params: Promise.resolve({ version: "1.2.2" }),
+    });
+
+    expect(response.headers.get("X-Polaris-SHA256")).toBe(named);
+    expect(await response.text()).toBe(
+      `${"a".repeat(40)} ${releaseAssetNamed(release, packageName)} 123\n`
+    );
+  }
+);
+
 test.each(["1.2.3", "1.2.3+local", "1.2.4-alpha.1", "2.0.0", "invalid"])(
   "%s avoids manifest fetch and cannot downgrade",
   async (version) => {

@@ -234,9 +234,8 @@ All of these are random values or MACs. A quantum computer does not help against
 - **Verdict**: **not needed**. A token is as private as the channel it travels on; the two
   that leave the machine travel on items 1, 4 and 5.
 
-One classical note: `packages/sdk/src/pairing.ts` accepts a pairing whose URL is `ws://` to
-any host, while the Daemon only issues loopback `ws://` and Tailscale `wss://`. A hand-made
-pairing string could send the token in the clear. **Follow-up** (ENG-1232), not post-quantum.
+One classical note: `packages/sdk/src/pairing.ts` refuses a pairing string whose URL is `ws://`
+off loopback, which would send the token in the clear (ENG-1232).
 
 ## 10. Shared Sessions
 
@@ -281,12 +280,13 @@ the session's log. The Account Server carries invites and statements, never sess
   manifests are unaffected.
 - **Verdict**: **not needed**; nothing here is ours to change.
 
-Two classical gaps turned up, neither post-quantum, both in ENG-1232:
+Two classical gaps turned up, neither post-quantum, both closed by ENG-1232:
 
-- **Windows updates** are checked by size and SHA-1 from a `RELEASES` file over HTTPS, and the
-  build is unsigned (the workflow says experimental). TLS is the only real check.
-- **Daemon downloads with `wget`** (`install/remote.ts`) lack the https-only flags the `curl`
-  path has. The SHA-256 check afterwards still holds.
+- **Windows updates** were checked by size and SHA-1 only. The feed now also names the package's
+  SHA-256. The build is still unsigned (the workflow says experimental), so TLS and the release
+  host remain the root of trust until Authenticode.
+- **Daemon downloads with `wget`** (`install/remote.ts`) could follow a redirect to `http`. GNU
+  wget and wget2 now refuse one; BusyBox's can't, and there the SHA-256 is the only check.
 
 ## 13. Everything else
 

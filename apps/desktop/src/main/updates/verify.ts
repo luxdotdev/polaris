@@ -2,7 +2,7 @@
 import { mkdir, readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { childProcesses } from "@polaris/client/process/node";
-import { sha1Of } from "./download.ts";
+import { hashesOf } from "./download.ts";
 import type { OfferedUpdate } from "./release.ts";
 
 export interface Ran {
@@ -190,7 +190,7 @@ export const verifyMacUpdate = async (input: MacVerifyInput): Promise<boolean> =
   }
 };
 
-/** Windows: the size and SHA-1 the feed's RELEASES promised over https, read from the open file. */
+/** Windows: the size and hashes the feed promised over https, read from the open file. */
 export const verifyWindowsUpdate = async (
   _path: string,
   update: OfferedUpdate,
@@ -200,7 +200,12 @@ export const verifyWindowsUpdate = async (
   if (update.sha1 === null || update.bytes !== bytes) return false;
 
   try {
-    return (await file.stat()).size === bytes && (await sha1Of(file)) === update.sha1;
+    if ((await file.stat()).size !== bytes) return false;
+    const hashes = await hashesOf(file);
+
+    return (
+      hashes.sha1 === update.sha1 && (update.sha256 === null || hashes.sha256 === update.sha256)
+    );
   } catch {
     return false;
   }
