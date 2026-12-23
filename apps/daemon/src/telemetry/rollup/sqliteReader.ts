@@ -152,6 +152,8 @@ export function* iterateStateSqliteEvents(
   const sinceHour = options?.sinceHour;
   const sinceIso = sinceHour === undefined ? undefined : new Date(sinceHour).toISOString();
   const untilHour = options?.untilHour;
+  // Stored times have milliseconds, and "12:00:00.000Z" sorts before "12:00:00Z".
+  const untilIso = untilHour === undefined ? undefined : new Date(untilHour).toISOString();
 
   const db = openReadOnlyDb(stateDbPath);
 
@@ -167,7 +169,7 @@ export function* iterateStateSqliteEvents(
 
       if (sinceIso !== undefined) params.$since = sinceIso;
 
-      if (untilHour !== undefined) params.$until = untilHour;
+      if (untilIso !== undefined) params.$until = untilIso;
 
       let count = 0;
 

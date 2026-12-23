@@ -20,8 +20,9 @@ import {
 import { Schema } from "effect";
 import {
   identityFiles,
-  postRegistration,
   postTelemetry,
+  registerInstallation,
+  type RegisteringIdentity,
   type TelemetryFetch,
 } from "@polaris/telemetry/send";
 import { crashQueue, type CrashQueue } from "./crashQueue.ts";
@@ -36,10 +37,8 @@ const decodeSignedCrash = Schema.decodeUnknownSync(SignedCrashReport, {
   onExcessProperty: "error",
 });
 
-export interface CrashIdentityProvider {
+export interface CrashIdentityProvider extends RegisteringIdentity {
   readonly getOrCreate: () => Promise<InstallationKeyPair>;
-  readonly registered: (id: InstallationKeyPair["installationId"]) => boolean;
-  readonly markRegistered: (id: InstallationKeyPair["installationId"]) => void;
   readonly forgetRegistration: () => void;
 }
 
@@ -103,27 +102,16 @@ export const createCrashSender = (
   };
 
   const register = async (keys: InstallationKeyPair, signal: AbortSignal): Promise<boolean> => {
-    if (identity.registered(keys.installationId)) return true;
-
-    const result = await postRegistration(
+    const result = await registerInstallation(identity, keys, {
       request,
-      options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      keys,
+      url: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
+      now,
       signal,
-      now
-    );
+    });
 
-    if (signal.aborted) return false;
+    if (result.outcome === "failed") backoff(result.retryAfterMs);
 
-    if (result.outcome === "accepted") {
-      identity.markRegistered(keys.installationId);
-
-      return true;
-    }
-
-    backoff(result.outcome === "retry" ? result.retryAfterMs : DAY_MS);
-
-    return false;
+    return result.outcome === "registered";
   };
 
   const sendOne = async (

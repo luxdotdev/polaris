@@ -79,9 +79,9 @@ test("profileDayStore enforces one capture per UTC day across restarts and reset
 
   expect(reopened.canCaptureToday(day1 + 60_000)).toBe(false);
   reopened.recordUploaded(id, day1);
-  expect(reopened.takePending(toUtcHour(day1 - HOUR_MS))).toBeNull();
-  expect(reopened.takePending(toUtcHour(day1))).toBe(id);
-  expect(reopened.takePending(toUtcHour(day1))).toBeNull();
+  expect(profileDayStore(path).peekPending()).toEqual({ id, hour: toUtcHour(day1) });
+  reopened.clearPending(id);
+  expect(profileDayStore(path).peekPending()).toBeNull();
 
   // Still capped for the remainder of day 1, open again on day 2.
   expect(reopened.canCaptureToday(day1 + 120_000)).toBe(false);
@@ -149,7 +149,7 @@ test.each(["native", "Windows"])(
               throw new Error("unexpected breach: " + JSON.stringify(breach));
             }
             diag.pendingCrashCount();
-            diag.takeUploadedProfileId();
+            diag.peekUploadedProfile(Date.now());
           }).pipe(Effect.provide(layer))
         )
       );

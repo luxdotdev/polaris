@@ -30,4 +30,10 @@ export {
 
 export { QueuedReport, reportQueue } from "./queue.ts";
 
-export { queuedRegistration } from "./registration.ts";
+export {
+  queuedRegistration,
+  type RegisteringIdentity,
+  registerInstallation,
+  type RegistrationWork,
+  registrationWork,
+} from "./registration.ts";

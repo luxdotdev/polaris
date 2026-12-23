@@ -29,7 +29,7 @@ import { Option, Schema } from "effect";
 import type { DeliveryOptions, SenderIdentity } from "@polaris/telemetry/send";
 import type { ClientTelemetryBatch } from "../../shared/telemetryContract.ts";
 import { clientConsent } from "./consent.ts";
-import type { DesktopBudgetSample } from "./diagnostics/budget.ts";
+import type { BudgetSample } from "@polaris/telemetry/profileBudget";
 import type { DesktopProfileResult } from "./diagnostics/profile.ts";
 import { onboardingLog } from "./onboarding.ts";
 import { emptyClientDraft, type ClientReportDraft, type ReportFacts } from "./reportDraft.ts";
@@ -49,7 +49,7 @@ const RENDERER_MILESTONES = new Set([
 
 export interface ClientTelemetryDiagnostics {
   readonly flushCrashes: () => Promise<number>;
-  readonly reportBudgetBreach: (sample: DesktopBudgetSample) => Promise<DesktopProfileResult>;
+  readonly reportBudgetBreach: (sample: BudgetSample) => Promise<DesktopProfileResult>;
   readonly peekProfileForReport: (hour: UtcHour) => Promise<ProfileId | null>;
   readonly profileQueued: (id: ProfileId) => void;
   readonly reset: () => void;
