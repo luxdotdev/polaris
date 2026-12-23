@@ -64,6 +64,7 @@ A firing may need an approval, but nobody is in a turn to answer it. So Polaris 
 - If you widened the permission mode of the agent's session since then, for example from Supervised to Auto-edits, a schedule into that session is refused, and so is a message from it still waiting in the queue. Make the schedule again from the session at its new mode.
 - A firing gets no pre-approved rules. An approval it runs into pends and notifies you, as in any turn.
 - An agent sees and changes only the schedules that it and the sessions that started it made, unless it holds the grant at workspace scope.
+- Only you can resume or run a schedule you paused. While it stays paused, an agent needs your approval each time to cancel it, and so does the session that made it, or one linked to it, to make another schedule, change what another one sends, when or where, or reopen a finished one. An earlier "always" does not cover these.
 - An agent's chain may hold at most 10 active schedules, set by the host setting `schedules.agentLimit`. Past that, the tool fails with `E-SCHEDULE-LIMIT`. Your own schedules are not counted.
 
 Agents also have their own scheduling tools, such as Claude Code's `CronCreate` and `ScheduleWakeup`. Polaris leaves them alone, but it steers agents to the Polaris tools, because those schedules are visible to you, outlive the harness, and you can cancel them.
