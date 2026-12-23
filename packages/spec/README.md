@@ -1528,7 +1528,7 @@ The model has no permission mode and no Harness, and neither has `AppPolicy`: th
 
 ## Data write approvals (ENG-645)
 
-`data_writes` in `polaris.qnt` models write policy, the side-effect-free precondition,
+`data_writes` in `data-writes.qnt` models write policy, the side-effect-free precondition,
 not-previewed triggers and Local DDL, one-shot approval, identity drift, cancellation at the COMMIT boundary,
 unknown outcomes and recovery. The Session machine remains the approval authority.
 

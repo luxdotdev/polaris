@@ -204,11 +204,13 @@ run("Data approval safety", [
   "--max-steps=60",
 ]);
 
-run("Data write scenarios", ["test", "polaris.qnt", "--main=data_writes"]);
+run("typecheck data-writes.qnt", ["typecheck", "data-writes.qnt"]);
+
+run("Data write scenarios", ["test", "data-writes.qnt"]);
 
 run("Data write safety", [
   "run",
-  "polaris.qnt",
+  "data-writes.qnt",
   "--main=data_writes",
   "--invariant=safety",
   `--max-samples=${samples}`,

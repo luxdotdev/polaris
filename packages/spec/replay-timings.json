@@ -7,6 +7,7 @@
     "scripts/constellation-replay/navigator.slow.test.ts": 337435,
     "scripts/constellation-replay/navigatorWake.slow.test.ts": 137479,
     "scripts/constellation-replay/replay.slow.test.ts": 229089,
+    "scripts/data-write-replay/replay.slow.test.ts": 7180,
     "scripts/extensions-replay/replay.slow.test.ts": 4491,
     "scripts/language-replay/replay.slow.test.ts": 5424,
     "scripts/language-runtime/replay.slow.test.ts": 6943
