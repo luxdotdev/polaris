@@ -26,6 +26,7 @@ import {
 } from "./relay.testing.ts";
 import { relayTransport } from "../src/relay/transport.ts";
 import { revokeOnHosts } from "../src/relay/unlink.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 let relay: TestRelay;
 
@@ -42,20 +43,19 @@ afterAll(async () => {
   await relay?.stop();
 });
 
-const until = async (what: string, ready: () => boolean, ms = 30_000) => {
-  const deadline = Date.now() + ms;
+const until = async (what: string, ready: () => boolean) => {
+  const arrived = stillWaiting(() => what);
 
-  while (!ready()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(25);
-  }
+  while (!ready()) await Bun.sleep(25);
+
+  arrived();
 };
 
 /** The HostConnection as the feed's source: each live connection, by epoch. */
 const liveSource = (connection: HostConnection) => ({
   next: (minEpoch: number) =>
     Effect.promise(async () => {
-      await until("a live connection", () => (connection.live()?.epoch ?? 0) >= minEpoch, 60_000);
+      await until("a live connection", () => (connection.live()?.epoch ?? 0) >= minEpoch);
       // SAFETY: `until` returned only once live() held a connection.
       const live = connection.live()!;
 
@@ -160,8 +160,8 @@ test("a linked device connects with Client power, and its feed resumes across a 
     const missed = events().length;
     await relay.start();
 
-    await until("the reconnect", () => (connection.live()?.epoch ?? 0) > firstEpoch, 60_000);
-    await until("the event made while away", () => events().length > missed, 60_000);
+    await until("the reconnect", () => (connection.live()?.epoch ?? 0) > firstEpoch);
+    await until("the event made while away", () => events().length > missed);
 
     const snapshots = items.filter(Predicate.isTagged("Snapshot"));
     const sequences = events().map((item) => item.envelope.sequence);
@@ -261,7 +261,7 @@ test.each([
       await host.daemon.registerWorkspace();
 
       if (how.checkAlive) connection.checkAlive();
-      await until("the event made after the link died", () => events() > missed, 20_000);
+      await until("the event made after the link died", () => events() > missed);
       expect(connection.status().epoch).toBeGreaterThan(1);
     } finally {
       await Effect.runPromise(Scope.close(feedScope, Exit.void));

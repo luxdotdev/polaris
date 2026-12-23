@@ -189,15 +189,12 @@ export async function fixture(
   }
 
   async function ready(clientId: string, context: LanguageContextIdentity) {
-    // A wall-clock bound: spawning the fake server can take seconds on a loaded runner.
-    for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+    for (;;) {
       const snapshot = broker.snapshot(clientId, context);
 
       if (Predicate.isTagged(snapshot.runtime, "Ready")) return snapshot;
       await Bun.sleep(5);
     }
-
-    throw new Error("Fixture readiness deadline");
   }
 
   async function dispose() {

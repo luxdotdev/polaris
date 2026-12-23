@@ -24,6 +24,7 @@ import type { PreviewSource } from "./source.ts";
 import { stillLayer } from "./still.ts";
 import { PreviewTargets } from "./targets.ts";
 import { TEST_USER_KEY } from "../../transport/userAccess.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const hello = { clientName: "test", clientVersion: "0", deviceLabel: "test", capabilities: [] };
 
@@ -37,9 +38,11 @@ const jpeg = new Uint8Array([0xff, 0xd8, 0x0a, 0x01, 0xff, 0xd9]);
 
 const until = (what: string, done: () => boolean) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 400 && !done(); tries++) yield* Effect.sleep("5 millis");
+    const arrived = stillWaiting(() => what);
 
-    if (!done()) return yield* Effect.die(`timed out waiting for ${what}`);
+    while (!done()) yield* Effect.sleep("5 millis");
+
+    arrived();
   });
 
 /** A Daemon serving the preview from `source`, where only `session` exists and has acted. */

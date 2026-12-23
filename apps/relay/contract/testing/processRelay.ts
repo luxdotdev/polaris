@@ -33,8 +33,6 @@ export interface RelayConfig {
   readonly liveHostGoneMs: number;
 }
 
-const START_TIMEOUT_MS = 10_000;
-
 /** The variables that give a relay process `config`. */
 const environment = (config: RelayConfig) => ({
   PORT: String(config.port),
@@ -101,7 +99,6 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
   });
 
   const read = () => parse(readFileSync(log, "utf8"));
-  const deadline = Date.now() + START_TIMEOUT_MS;
   let port: number | undefined;
 
   while (port === undefined) {
@@ -109,7 +106,7 @@ export const startProcessRelay = (binary: string, config: RelayConfig): ProcessR
 
     if (port !== undefined) break;
 
-    if (child.exitCode !== null || Date.now() > deadline)
+    if (child.exitCode !== null)
       throw new Error(`the relay did not start: ${binary}\n${readFileSync(errors, "utf8")}`);
     Bun.sleepSync(2);
   }

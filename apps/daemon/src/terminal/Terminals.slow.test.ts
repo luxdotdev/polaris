@@ -8,6 +8,7 @@ import { removeTempDir, tempDir } from "../git/testing.ts";
 import { loginShell, type ShellSources, windowsShell } from "./shell.ts";
 import { Scrollback } from "./scrollback.ts";
 import { TerminalItem, Terminals, TerminalsLive } from "./Terminals.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const RUN_TIMEOUT_MS = 3000;
 
@@ -71,17 +72,17 @@ const setup = () => {
         )
         .join("");
 
-    const waitFor = async (needle: string | RegExp, timeoutMs = 5000) => {
-      const deadline = Date.now() + timeoutMs;
+    const waitFor = async (needle: string | RegExp) => {
+      const arrived = stillWaiting(() => `${needle}; got ${JSON.stringify(text())}`);
 
-      while (Date.now() < deadline) {
+      for (;;) {
         const current = text();
 
-        if (needle instanceof RegExp ? needle.test(current) : current.includes(needle)) return;
+        if (needle instanceof RegExp ? needle.test(current) : current.includes(needle)) break;
         await Bun.sleep(20);
       }
 
-      throw new Error(`timed out waiting for ${needle}; got ${JSON.stringify(text())}`);
+      arrived();
     };
 
     return { items, fiber, text, waitFor, stop: () => runtime.runPromise(Fiber.interrupt(fiber)) };
@@ -139,8 +140,8 @@ describe("Terminals", () => {
     try {
       const id = await run((t) => t.open({ cwd: dir, cols: 80, rows: 24, argv: ["zzpolaris"] }));
       const a = attach(id);
-      await a.waitFor("host-program", 15_000);
-      await a.waitFor("<exit 0>", 15_000);
+      await a.waitFor("host-program");
+      await a.waitFor("<exit 0>");
     } finally {
       process.env[key] = saved;
     }
@@ -175,14 +176,7 @@ describe("Terminals", () => {
       t.open({ cwd: dir, cols: 80, rows: 24, argv: ["/bin/sh", "-c", "echo done-now; exit 0"] })
     );
 
-    const deadline = Date.now() + 5000;
-
-    while (Date.now() < deadline) {
-      const info = (await run((t) => t.list)).find((i) => i.id === id);
-
-      if (info?.exit) break;
-      await Bun.sleep(20);
-    }
+    while (!(await run((t) => t.list)).find((i) => i.id === id)?.exit) await Bun.sleep(20);
 
     const a = attach(id);
     await a.waitFor("done-now");
@@ -318,7 +312,7 @@ describe("Terminals", () => {
       const id = await run((t) => t.open({ cwd: dir, cols: 80, rows: 24, argv: null }));
       const a = attach(id);
       await run((t) => t.input(id, encode("echo round-$(40+2)-trip\r")));
-      await a.waitFor("round-42-trip", 15_000);
+      await a.waitFor("round-42-trip");
 
       await run((t) => t.resize(id, 132, 41));
       await run((t) =>

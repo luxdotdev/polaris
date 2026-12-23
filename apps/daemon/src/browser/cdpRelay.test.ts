@@ -22,6 +22,7 @@ import {
 import { BrowserHosting } from "./hosting.ts";
 import { CdpRelayStore } from "./relayStore.ts";
 import { newTempDir, removeTempDirSettled, tempDir } from "../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const s1 = SessionId.make("session-one");
 
@@ -118,12 +119,11 @@ afterAll(async () => {
 });
 
 const until = async (condition: () => boolean, what: string) => {
-  const deadline = Date.now() + 4000;
+  const arrived = stillWaiting(() => what);
 
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(10);
-  }
+  while (!condition()) await Bun.sleep(10);
+
+  arrived();
 };
 
 interface Agent {

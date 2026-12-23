@@ -39,11 +39,8 @@ afterEach(async () => {
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
-/** Polls until `done` or the deadline; the caller asserts, so a timeout fails there. */
-const until = async (done: () => boolean, deadlineMs = 5000) => {
-  const start = performance.now();
-
-  while (!done() && performance.now() - start < deadlineMs) await Bun.sleep(5);
+const until = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(5);
 };
 
 /** A watch may report states between two changes, so wait for the content, not a count. */

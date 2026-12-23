@@ -66,12 +66,7 @@ const clockWith = (sleep: Clock.Clock["sleep"]) =>
   );
 
 const eventually = async (predicate: () => boolean | Promise<boolean>) => {
-  for (let n = 0; n < 2000; n++) {
-    if (await predicate()) return;
-    await Bun.sleep(5);
-  }
-
-  throw new Error("condition did not become true");
+  while (!(await predicate())) await Bun.sleep(5);
 };
 
 const nextTurn = () =>

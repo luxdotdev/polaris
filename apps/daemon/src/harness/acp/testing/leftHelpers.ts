@@ -51,14 +51,9 @@ export const helperPids = (pidFile: string): ReadonlyArray<number> =>
 
 /** Waits for the first `count` helpers to record their pids. */
 export const awaitHelpers = async (pidFile: string, count = 1): Promise<ReadonlyArray<number>> => {
-  const deadline = performance.now() + 15_000;
+  while (helperPids(pidFile).length < count) await Bun.sleep(10);
 
-  while (helperPids(pidFile).length < count && performance.now() < deadline) await Bun.sleep(10);
-  const pids = helperPids(pidFile);
-
-  if (pids.length < count) throw new Error(`only ${pids.length} of ${count} helpers started`);
-
-  return pids;
+  return helperPids(pidFile);
 };
 
 /** A killed helper can briefly be a zombie under launchd; it can no longer do work. */

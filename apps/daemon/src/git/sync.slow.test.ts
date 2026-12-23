@@ -336,11 +336,6 @@ const alive = (pid: number) => {
   }
 };
 
-const waitFor = async (condition: () => boolean, ms = 8000) => {
-  const until = Date.now() + ms;
-
-  while (!condition()) {
-    if (Date.now() > until) throw new Error("timed out waiting");
-    await Bun.sleep(20);
-  }
+const waitFor = async (condition: () => boolean) => {
+  while (!condition()) await Bun.sleep(20);
 };

@@ -38,6 +38,7 @@ import {
 import { Schedules } from "../schedules/service.ts";
 import { command } from "../schedules/testing.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { settlesInProperty } from "./propertyWait.testing.ts";
 
 type Step =
   | { readonly kind: "advance"; readonly minutes: number }
@@ -313,14 +314,17 @@ const passed = (world: World, id: ScheduleId) =>
 // A TestClock wakes only sleepers set before it moved, so it is set again until the pass is done.
 const settle = (world: World, id: ScheduleId) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 300; tries++) {
-      yield* world.f.clock.setTime(world.now);
+    const context = yield* Effect.context<EventStore>();
 
-      if (yield* passed(world, id)) return;
-      yield* Effect.sleep(10);
-    }
+    const pass = world.f.clock.setTime(world.now).pipe(Effect.andThen(passed(world, id)));
 
-    return yield* Effect.die(new Error("the timer's pass never settled"));
+    yield* Effect.promise(() =>
+      settlesInProperty(
+        () => Effect.runPromiseWith(context)(pass),
+        () => "the timer's pass",
+        10
+      )
+    );
   });
 
 const finish = (world: World, id: ScheduleId) =>

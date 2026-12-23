@@ -275,10 +275,10 @@ test("a short secret is redacted as a whole token, raw or encoded, and not insid
   expect(item).toBe("PIN: [secret]\n");
 });
 
-/** Waits until `done` holds, polling, for at most two seconds. */
+/** Polls until `done` holds. */
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("10 millis");
+    while (!done()) yield* Effect.sleep("10 millis");
   });
 
 const posixWritable = process.platform !== "win32" && process.getuid?.() !== 0;

@@ -86,7 +86,7 @@ test("a cancellation aborts the request in flight, which gets no answer, while o
   await wrote(1);
 
   // The server hears the abort on its own schedule.
-  for (let i = 0; i < 400 && mcp.aborted.length === 0; i++) await Bun.sleep(5);
+  while (mcp.aborted.length === 0) await Bun.sleep(5);
   send(null);
 
   expect(await exit).toBe(0);

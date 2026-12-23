@@ -11,13 +11,8 @@ import { cpuWork, withProfiles } from "./testing.ts";
 import { profileDirectory, profileJob } from "./workerClient.ts";
 import { isRunning, killTree } from "../../platform/processes.ts";
 
-const until = async (condition: () => boolean | Promise<boolean>, ms = 15000) => {
-  const deadline = Date.now() + ms;
-
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("condition not reached");
-    await Bun.sleep(25);
-  }
+const until = async (condition: () => boolean | Promise<boolean>) => {
+  while (!(await condition())) await Bun.sleep(25);
 };
 
 // P4-1: restart (and Daemon shutdown) stop the profiled process with SIGTERM. Neither Node

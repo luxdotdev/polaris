@@ -86,7 +86,7 @@ test("global admission caps slow handlers across connections without throttling 
         yield* peers[0]!.transport.close;
 
         // Existing calls keep their slots until their interruption finalizers run.
-        for (let n = 0; active > 96 && n < 100; n++) yield* Effect.sleep(10);
+        while (active > 96) yield* Effect.sleep(10);
         expect(active).toBe(96);
         const replacement = yield* connect();
         yield* replacement.request(1);

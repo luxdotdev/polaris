@@ -12,19 +12,13 @@ import { appendNodeImport } from "../nodeOptions.ts";
 import { TargetRegistry } from "./registry.ts";
 
 /** Bounds a hang, not the work: every wait below ends as soon as its state is there. */
-const HANG_MS = 20_000;
-
 const eventually = async <A>(read: () => Promise<A>, accept: (value: A) => boolean) => {
-  const started = Date.now();
-
-  while (Date.now() - started < HANG_MS) {
+  for (;;) {
     const value = await read();
 
     if (accept(value)) return value;
     await Bun.sleep(20);
   }
-
-  throw new Error("The composed Node imports did not become ready.");
 };
 
 test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(

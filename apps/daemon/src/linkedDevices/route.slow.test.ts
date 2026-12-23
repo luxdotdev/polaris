@@ -139,14 +139,12 @@ type Desktop = Effect.Success<ReturnType<typeof daemon>>;
 
 const waitConnected = (desktop: Desktop, connected = true) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 600; i++) {
+    for (;;) {
       const status: RelayRouteStatus = yield* desktop["relayRoute.status"]();
 
       if (status.connected === connected) return status;
       yield* Effect.sleep("25 millis");
     }
-
-    throw new Error(`the route never became ${connected ? "connected" : "disconnected"}`);
   });
 
 const linkDevice = (desktop: Desktop, device: TestDevice, name: string) =>
@@ -163,7 +161,7 @@ const openSession = (
   status: RelayRouteStatus,
   device: TestDevice,
   noise = device.noise,
-  tries = 4
+  tries?: number
 ) =>
   Effect.gen(function* () {
     const socket = yield* Effect.promise(() => DeviceSocket.connect(relay.url, device.identity));
@@ -374,10 +372,9 @@ test("a Linked Device keeps one session: a new handshake from it ends the one be
         // Both sessions share the device's socket, so only the Daemon can end the first.
         const open = Effect.gen(function* () {
           const transport = yield* Effect.promise(() =>
-            mux.open(key(status.hostNoiseKey), phone.noise)
+            mux.opened(key(status.hostNoiseKey), phone.noise)
           );
 
-          if (transport === null) throw new Error("the linked device was refused");
           const connection = yield* connectRpcWith(ExtensionDaemonRpcs, transport);
           yield* connection.client.hello(hello);
 
@@ -483,7 +480,10 @@ test("unknown keys, someone else's key and a used or wrong link are refused", as
         const offer = yield* desktop["devices.link"]();
 
         const forged = yield* Effect.promise(() =>
-          link(offer.linkString, stranger, "Forged", new Uint8Array(32).fill(7))
+          link(offer.linkString, stranger, "Forged", {
+            proofSecret: new Uint8Array(32).fill(7),
+            tries: 2,
+          })
         );
 
         expect(forged.linked).toBe(false);
@@ -493,7 +493,11 @@ test("unknown keys, someone else's key and a used or wrong link are refused", as
         expect((yield* Effect.promise(() => link(offer.linkString, late, "Late"))).linked).toBe(
           true
         );
-        const reused = yield* Effect.promise(() => link(offer.linkString, stranger, "Reuse"));
+
+        const reused = yield* Effect.promise(() =>
+          link(offer.linkString, stranger, "Reuse", { tries: 2 })
+        );
+
         expect(reused.linked).toBe(false);
 
         const names = (yield* desktop["devices.list"]()).map((d) => d.name);
@@ -514,7 +518,7 @@ test("a cancelled, replaced or abandoned link no longer links (RX1-2)", async ()
 
         const linkWith = (linkString: string) =>
           Effect.flatMap(Effect.promise(makeDevice), (device) =>
-            Effect.promise(() => link(linkString, device, "Late"))
+            Effect.promise(() => link(linkString, device, "Late", { tries: 2 }))
           );
 
         // Cancel: the exact link stops working.

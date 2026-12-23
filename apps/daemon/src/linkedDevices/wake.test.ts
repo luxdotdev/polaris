@@ -14,6 +14,7 @@ import { makeDevice, startRelay, type TestDevice } from "./device.testing.ts";
 import { DeviceConnections, RelayRoute } from "./route.ts";
 import { LinkedDevices } from "./store.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 /** Requests the fake push service holds until the test answers them. */
 const held: Array<{ readonly body: string; readonly answer: (outcome: string) => void }> = [];
@@ -65,14 +66,17 @@ const routeLayer = (root: string) =>
 
 const waitUntil = <A, E>(probe: Effect.Effect<A | undefined, E>, what: string) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      const found = yield* probe;
+    const arrived = stillWaiting(() => what);
+    let found = yield* probe;
 
-      if (found !== undefined) return found;
+    while (found === undefined) {
       yield* Effect.sleep("25 millis");
+      found = yield* probe;
     }
 
-    return yield* Effect.die(new Error(`timed out waiting for ${what}`));
+    arrived();
+
+    return found;
   });
 
 const message = (title: string): PushMessage => ({

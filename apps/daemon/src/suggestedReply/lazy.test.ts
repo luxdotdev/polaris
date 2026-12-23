@@ -78,15 +78,7 @@ test("the fallback starts when the preference is turned on after start-up", asyn
         yield* SubscriptionRef.set(ref, settings(true));
 
         // The writer loads in the background; a Turn that ends once it follows the log is offered.
-        const deadline = Date.now() + 15_000;
-
-        while ((yield* events.subscriberCount) === 0) {
-          if (Date.now() > deadline)
-            return yield* Effect.die(
-              new Error("timed out waiting for lazy suggested reply writer to subscribe")
-            );
-          yield* Effect.sleep("25 millis");
-        }
+        while ((yield* events.subscriberCount) === 0) yield* Effect.sleep("25 millis");
 
         yield* commit(finished(turn(2)));
 

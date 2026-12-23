@@ -19,20 +19,24 @@ import {
 import { fromBase64Url, HostSlice, LIVE_HPKE_INFO, PUSH_ENC_BYTES } from "@polaris/protocol/relay";
 import { Effect, Option, Schema } from "effect";
 import { patchSession } from "../store/model.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const at = "2026-10-27T12:00:00.000Z";
 
-/** Polls until `probe` finds something; a stuck wait dies naming `what`. */
+/** Polls until `probe` finds something; a stuck wait names `what` on stderr. */
 export const waitUntil = <A>(probe: () => A | undefined, what: string) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      const found = probe();
+    const arrived = stillWaiting(() => what);
+    let found = probe();
 
-      if (found !== undefined) return found;
+    while (found === undefined) {
       yield* Effect.sleep("25 millis");
+      found = probe();
     }
 
-    return yield* Effect.die(new Error(`timed out waiting for ${what}`));
+    arrived();
+
+    return found;
   });
 
 export const SESSION_ID = SessionId.make("s1");

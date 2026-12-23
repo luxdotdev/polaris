@@ -34,12 +34,7 @@ const LayerProvide = (home: string) =>
 const id = (value: string) => CommandId.make(value);
 
 const eventually = async (predicate: () => Promise<boolean>) => {
-  for (let n = 0; n < 200; n++) {
-    if (await predicate()) return;
-    await Bun.sleep(10);
-  }
-
-  throw new Error("resource condition did not become true");
+  while (!(await predicate())) await Bun.sleep(10);
 };
 
 describe("Host resource leases", () => {

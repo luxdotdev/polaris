@@ -79,14 +79,10 @@ const startRelay = async () => {
 
 /** The route's status once the Daemon's relay socket proved its key. */
 const routeConnected = async (): Promise<RelayRouteStatus> => {
-  const deadline = Date.now() + 20_000;
-
   for (;;) {
     const status = await Effect.runPromise(admin["relayRoute.status"]());
 
     if (status.connected) return status;
-
-    if (Date.now() > deadline) throw new Error("the Daemon never connected to the relay");
     await Bun.sleep(50);
   }
 };

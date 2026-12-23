@@ -12,12 +12,7 @@ const main = resolve(import.meta.dir, "../main.ts");
 const leases = resolve(import.meta.dir, "../../../../tooling/leases.ts");
 
 const eventually = async (predicate: () => Promise<boolean>) => {
-  for (let n = 0; n < 500; n++) {
-    if (await predicate().catch(() => false)) return;
-    await Bun.sleep(20);
-  }
-
-  throw new Error("heavy lease condition did not become true");
+  while (!(await predicate().catch(() => false))) await Bun.sleep(20);
 };
 
 // The command writes its pid to `marker` once it runs, then waits.

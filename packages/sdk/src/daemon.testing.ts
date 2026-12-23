@@ -21,6 +21,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Exit, Match, Option, Predicate, Redacted, Schema, Scope, Stream } from "effect";
 import { encodePairing } from "./pairing.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const GatewayRecord = Schema.Struct({
   port: Schema.Number,
@@ -113,24 +114,23 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
   });
 
   const connectWithRetry = async (target: Scope.Scope) => {
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       const exit = await Effect.runPromiseExit(Scope.provide(connectAdmin, target));
 
       if (Exit.isSuccess(exit)) return exit.value;
 
-      if (attempt > 600) throw new Error(`the Daemon at ${socketPath} never answered`);
+      if (child.exitCode !== null) throw new Error(`the Daemon at ${home} exited before answering`);
       await Bun.sleep(50);
     }
   };
 
   // The Daemon opens its socket first and writes gateway.json once its gateway is bound.
   const gatewayListening = async (): Promise<number> => {
-    const deadline = Date.now() + 30_000;
+    const arrived = stillWaiting(() => `the Daemon at ${home} never bound its gateway`);
 
-    while (!existsSync(gatewayRecordPath)) {
-      if (Date.now() > deadline) throw new Error(`the Daemon at ${home} never bound its gateway`);
-      await Bun.sleep(20);
-    }
+    while (!existsSync(gatewayRecordPath)) await Bun.sleep(20);
+
+    arrived();
 
     return Schema.decodeUnknownSync(Schema.fromJsonString(GatewayRecord))(
       readFileSync(gatewayRecordPath, "utf8")

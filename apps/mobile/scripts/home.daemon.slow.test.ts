@@ -19,6 +19,7 @@ import { newCommandId, type Reply, respond } from "../src/home/model/respond.ts"
 import { devBridgeTransport } from "../src/runtime/devBridge.ts";
 import { type HostConnection, openHostConnection } from "../src/runtime/hostConnection.ts";
 import { type DevBridgeServer, startDevBridge } from "./devBridge.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 let daemon: TestDaemon;
 
@@ -33,14 +34,19 @@ let latest: FollowedHost | null = null;
 let stopFollowing = () => {};
 
 const until = async <A>(read: () => A | undefined, what: string): Promise<A> => {
-  for (let tries = 0; tries < 600; tries++) {
+  const arrived = stillWaiting(() => what);
+
+  for (;;) {
     const value = read();
 
-    if (value !== undefined) return value;
+    if (value !== undefined) {
+      arrived();
+
+      return value;
+    }
+
     await Bun.sleep(50);
   }
-
-  throw new Error(`timed out waiting for ${what}`);
 };
 
 beforeAll(async () => {

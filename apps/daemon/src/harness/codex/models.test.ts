@@ -8,6 +8,7 @@ import { listCodexModels } from "./models.ts";
 import { type ClientRequest, type Handler, startFakeAppServer } from "./testing/FakeAppServer.ts";
 import { bunFake } from "../testing/shellFake.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const cleanup: Array<() => void> = [];
 
@@ -151,13 +152,11 @@ for await (const chunk of Bun.stdin.stream()) {
       }
     };
 
-    const deadline = Date.now() + 10_000;
+    const arrived = stillWaiting(() => `private codex app-server pid ${pid} did not exit`);
 
-    while (isAlive()) {
-      if (Date.now() > deadline)
-        throw new Error(`private codex app-server pid ${pid} did not exit`);
-      await Bun.sleep(20);
-    }
+    while (isAlive()) await Bun.sleep(20);
+
+    arrived();
 
     expect(isAlive()).toBe(false);
   }, 15_000);

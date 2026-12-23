@@ -35,8 +35,6 @@ import {
 import { relayBinary } from "@polaris/relay/testing/binary";
 import { Cause, Effect, Option, Predicate, Queue, Stream } from "effect";
 
-const WAIT_MS = 5_000;
-
 const key = (text: string) => Option.getOrThrow(fromBase64Url(text));
 
 /** One relay socket authenticated as a device; data frames from the host queue up. */
@@ -52,10 +50,10 @@ export class DeviceSocket {
       if (event.data instanceof ArrayBuffer) {
         const frame = Option.getOrThrow(decodeDataFrame(new Uint8Array(event.data)));
         this.frames.push(frame.payload.slice());
+        this.waiter?.();
       }
-
-      this.waiter?.();
     });
+    ws.addEventListener("close", () => this.waiter?.());
   }
 
   static async connect(url: string, identity: RelayIdentity): Promise<DeviceSocket> {
@@ -95,16 +93,22 @@ export class DeviceSocket {
     this.ws.send(encodeDataFrame(RelayOp.Forward, peer, record));
   }
 
-  /** The next record from the host, or null after `ms` without one. */
-  async next(ms = WAIT_MS): Promise<Uint8Array | null> {
-    const deadline = Date.now() + ms;
+  get isOpen(): boolean {
+    return this.ws.readyState === WebSocket.OPEN;
+  }
 
-    while (this.frames.length === 0) {
-      if (Date.now() > deadline || this.ws.readyState === WebSocket.CLOSED) return null;
+  /** The next record from the host; null once the socket closed, or after `ms` when given. */
+  async next(ms?: number): Promise<Uint8Array | null> {
+    if (this.frames.length === 0 && this.ws.readyState !== WebSocket.CLOSED) {
       await new Promise<void>((resolve) => {
-        this.waiter = resolve;
-        setTimeout(resolve, 25);
+        const timer = ms === undefined ? undefined : setTimeout(resolve, ms);
+
+        this.waiter = () => {
+          clearTimeout(timer);
+          resolve();
+        };
       });
+      this.waiter = null;
     }
 
     return this.frames.shift() ?? null;
@@ -131,17 +135,23 @@ export const makeDevice = async (): Promise<TestDevice> => {
   };
 };
 
-/** Handshakes with the host; null when the host never replies (refused). */
+/**
+ * Handshakes with the host, asking again every second until it answers. A host refuses by not
+ * answering: pass `tries` to expect that, and null says none of them was answered.
+ */
 export const handshake = async (
   socket: DeviceSocket,
   host: { readonly address: RelayAddress; readonly noiseKey: Uint8Array },
   noise: StaticKeyPair,
   payload?: Uint8Array,
-  tries = 4
+  tries = Number.POSITIVE_INFINITY
 ): Promise<RelaySession | null> => {
+  const sent: Array<RelayInitiator> = [];
+
   // The host may not be online yet right after a reconnect: retry, ignoring stale replies.
-  for (let attempt = 0; attempt < tries; attempt++) {
+  while (sent.length < tries && socket.isOpen) {
     const initiator = new RelayInitiator(noise, host.noiseKey, payload);
+    sent.push(initiator);
     socket.send(host.address, initiator.init);
     const deadline = Date.now() + 1_000;
 
@@ -150,21 +160,29 @@ export const handshake = async (
       reply !== null;
       reply = await socket.next(deadline - Date.now())
     ) {
-      if (reply.subarray(1, 9).every((byte, i) => byte === initiator.tag[i]))
-        return initiator.finish(reply);
+      // A link's secret works once, so a late answer to an earlier try is the only one it gets.
+      const answerable = payload === undefined ? [initiator] : sent;
+      const tag = reply.subarray(1, 9);
+      const answered = answerable.find((one) => tag.every((byte, i) => byte === one.tag[i]));
+
+      if (answered !== undefined) return answered.finish(reply);
     }
   }
 
   return null;
 };
 
-/** Links `device` with the link string's secret; true once the host answered. */
+/** Links `device` with the link string's secret; `linked` is false only when all `tries` went unanswered. */
 export const link = async (
   linkString: string,
   device: TestDevice,
   name: string,
-  /** Proves with this secret instead of the link's, as a forger would. */
-  proofSecret?: Uint8Array
+  options: {
+    /** Proves with this secret instead of the link's, as a forger would. */
+    readonly proofSecret?: Uint8Array;
+    /** How often to ask a host expected to refuse. */
+    readonly tries?: number;
+  } = {}
 ) => {
   const payload: LinkPayload = Option.getOrThrow(decodeLinkString(linkString)).link;
   const secret = key(payload.secret);
@@ -174,7 +192,9 @@ export const link = async (
     v: 1,
     address: device.address,
     name,
-    proof: toBase64Url(linkProof(proofSecret ?? secret, device.noise.publicKey, device.address)),
+    proof: toBase64Url(
+      linkProof(options.proofSecret ?? secret, device.noise.publicKey, device.address)
+    ),
   });
 
   const session = await handshake(
@@ -182,7 +202,7 @@ export const link = async (
     { address: payload.hostAddress, noiseKey: key(payload.hostNoiseKey) },
     device.noise,
     new TextEncoder().encode(request),
-    2
+    options.tries
   );
 
   socket.close();
@@ -200,7 +220,7 @@ export const sessionTransport = (
 
   void (async () => {
     for (;;) {
-      const record = await socket.next(60_000);
+      const record = await socket.next();
 
       if (record === null) break;
 
@@ -237,7 +257,7 @@ export const sessionMux = (socket: DeviceSocket, hostAddress: RelayAddress) => {
 
   void (async () => {
     for (;;) {
-      const record = await socket.next(60_000);
+      const record = await socket.next();
 
       if (record === null) return;
       byTag.get(tagOf(record))?.(record);
@@ -284,7 +304,18 @@ export const sessionMux = (socket: DeviceSocket, hostAddress: RelayAddress) => {
     };
   };
 
-  return { open };
+  /** `open`, asked again until the host answers. */
+  const opened = async (hostNoiseKey: Uint8Array, noise: StaticKeyPair, payload?: Uint8Array) => {
+    for (;;) {
+      const transport = await open(hostNoiseKey, noise, payload);
+
+      if (transport !== null) return transport;
+
+      if (!socket.isOpen) throw new Error("the relay socket closed before the host answered");
+    }
+  };
+
+  return { open, opened };
 };
 
 /** A free TCP port on loopback. */
@@ -321,10 +352,8 @@ export const startRelay = async (port = freePort(), env: Readonly<Record<string,
   const reader = child.stdout.getReader();
   let text = "";
   const logListeners = new Set<() => void>();
-  const deadline = Date.now() + 10_000;
 
   while (!text.includes('"relay.start"')) {
-    if (Date.now() > deadline) throw new Error("the relay did not start");
     const { value, done } = await reader.read();
 
     if (done) throw new Error("the relay exited");
@@ -347,20 +376,14 @@ export const startRelay = async (port = freePort(), env: Readonly<Record<string,
     port,
     /** Everything the relay logged so far. */
     log: () => text,
-    /** Resolves when stdout contains the entry, within the existing ten-second wait budget. */
+    /** Resolves when stdout contains the entry. */
     waitForLog: (entry: string) =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<void>((resolve) => {
         const check = () => {
           if (!text.includes(entry)) return;
-          clearTimeout(timer);
           logListeners.delete(check);
           resolve();
         };
-
-        const timer = setTimeout(() => {
-          logListeners.delete(check);
-          reject(new Error(`timed out waiting for relay log entry ${entry}`));
-        }, 10_000);
 
         logListeners.add(check);
         check();

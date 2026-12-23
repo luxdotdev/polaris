@@ -6,6 +6,7 @@ import { captureLayer, EXIT_NOT_READY, windowNumber } from "./capture.ts";
 import { fakeHelper, frameRecord, idleRecord, textRecord } from "./capture.testing.ts";
 import { PreviewEvent, PreviewSource } from "./source.ts";
 import { PreviewTargets } from "./targets.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const session = SessionId.make("s1");
 
@@ -24,9 +25,11 @@ type Helper = ReturnType<typeof fakeHelper>;
 
 const until = (what: string, done: () => boolean) =>
   Effect.gen(function* () {
-    for (let tries = 0; tries < 2000 && !done(); tries++) yield* Effect.sleep("5 millis");
+    const arrived = stillWaiting(() => what);
 
-    if (!done()) return yield* Effect.die(`timed out waiting for ${what}`);
+    while (!done()) yield* Effect.sleep("5 millis");
+
+    arrived();
   });
 
 /** Runs with a fresh helper, the capture layer over it (short retries) and empty targets. */

@@ -99,14 +99,9 @@ export interface FakeHostOptions {
   readonly onRequest?: ((request: HostRequest) => Promise<void> | void) | undefined;
 }
 
-/** Polls until `ready` holds. The deadline only decides how long a hang takes to fail. */
+/** Polls until `ready` holds; the test's own timeout is the only limit. */
 export const waitFor = async (ready: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 12_000;
-
-  while (!ready()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
-    await Bun.sleep(5);
-  }
+  while (!ready()) await Bun.sleep(5);
 };
 
 const tagKey = (tag: Uint8Array) => Buffer.from(tag).toString("hex");

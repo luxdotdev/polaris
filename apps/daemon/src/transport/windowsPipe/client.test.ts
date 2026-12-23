@@ -13,6 +13,7 @@ import { BunSocketStream } from "../bunSocket.ts";
 import { connectOwnPipe, type PipeCalls } from "./client.ts";
 import { WIN32_ERROR } from "./security.ts";
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const USER = "S-1-5-21-1-2-3-1001";
 
@@ -171,12 +172,12 @@ describe.skipIf(!onWindows)("on Windows", () => {
         later.write("later");
         later.flush();
         const isLater = (one: (typeof connections)[number]) => one.received === "later";
-        const deadline = Date.now() + 4000;
+        const arrived = stillWaiting(() => `the pipe saw ${JSON.stringify(connections)}`);
 
-        while (!connections.some(isLater) || connections.some((c) => !isLater(c) && !c.closed)) {
-          if (Date.now() > deadline) throw new Error(`the pipe saw ${JSON.stringify(connections)}`);
+        while (!connections.some(isLater) || connections.some((c) => !isLater(c) && !c.closed))
           await Bun.sleep(10);
-        }
+
+        arrived();
 
         const bridge = connections.filter((one) => !isLater(one));
         later.end();

@@ -19,6 +19,7 @@ import { agentSession, report, sessionId, turn, workspace } from "../suggestedRe
 import { AsideAnswering } from "./answering.ts";
 import type { AsideJob, AsideRunner } from "./runner.ts";
 import { ASIDE_SILENCE, ASIDE_TIMEOUT, Asides } from "./service.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 export interface Call {
   readonly harness: string;
@@ -103,17 +104,17 @@ export const eventually = <A, R>(
   what = "condition"
 ) =>
   Effect.gen(function* () {
-    const deadline = Date.now() + 15_000;
+    const arrived = stillWaiting(() => what);
+    let value = yield* read;
 
-    for (;;) {
-      const value = yield* read;
-
-      if (ok(value)) return value;
-
-      if (Date.now() > deadline)
-        return yield* Effect.die(new Error(`eventually timed out waiting for ${what}`));
+    while (!ok(value)) {
       yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
+      value = yield* read;
     }
+
+    arrived();
+
+    return value;
   });
 
 export const statuses = Effect.map(asides, (all) =>

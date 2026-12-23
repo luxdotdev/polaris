@@ -47,6 +47,7 @@ import { HarnessEvent, type HarnessDriver, type TurnInput } from "../harness/Har
 import { Rules } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Reviewer, ReviewerLive, ReviewerPolicyLive, ReviewerSessions } from "./index.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 export type Env = Engine | EventStore | Reviewer;
 
@@ -264,16 +265,21 @@ export const summaryWhen = (summaryId: RiskSummaryId, done: (summary: RiskSummar
   Effect.gen(function* () {
     const store = yield* EventStore;
 
-    for (let i = 0; i < 750; i++) {
+    const arrived = stillWaiting(() => `summary ${summaryId}`);
+
+    for (;;) {
       const summary = yield* store.review.riskSummary(
         RiskSummaryRef.cases.ById.make({ summaryId })
       );
 
-      if (summary !== null && done(summary)) return summary;
+      if (summary !== null && done(summary)) {
+        arrived();
+
+        return summary;
+      }
+
       yield* Effect.sleep("20 millis");
     }
-
-    return yield* Effect.die(new Error(`summary ${summaryId} never got there`));
   });
 
 export const ended = (summary: RiskSummary) => summary.status !== "running";

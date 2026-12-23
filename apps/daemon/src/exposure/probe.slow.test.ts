@@ -469,27 +469,16 @@ test("a watch still holding the old origin doesn't erase the new origin's probe"
     });
   }));
 
-const waitFor = async (ready: () => boolean, timeoutMs = 10_000) => {
-  const until = Date.now() + timeoutMs;
-
-  while (!ready()) {
-    if (Date.now() > until) throw new Error("timed out");
-    await Bun.sleep(10);
-  }
+const waitFor = async (ready: () => boolean) => {
+  while (!ready()) await Bun.sleep(10);
 };
 
-const waitForValue = async <A>(
-  read: () => Promise<A | undefined>,
-  timeoutMs = 10_000
-): Promise<A> => {
-  const until = Date.now() + timeoutMs;
-
+const waitForValue = async <A>(read: () => Promise<A | undefined>): Promise<A> => {
   for (;;) {
     const value = await read();
 
     if (value !== undefined) return value;
 
-    if (Date.now() > until) throw new Error("timed out");
     await Bun.sleep(10);
   }
 };
@@ -527,8 +516,7 @@ test("an abandoned snapshot kills its extraction child before releasing the scan
         const exposure = yield* Exposure;
         const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
 
-        for (let waited = 0; waited < 400 && childCounts().live === 0; waited++)
-          yield* Effect.sleep("5 millis");
+        while (childCounts().live === 0) yield* Effect.sleep("5 millis");
 
         expect(childCounts().live).toBe(1);
         yield* Fiber.interrupt(scanning);
@@ -552,8 +540,7 @@ test("an interrupted scan holds its permit until it has stopped, even mid-listin
         const exposure = yield* Exposure;
         const scanning = yield* Effect.forkChild(exposure.snapshot(fixture.root, ENV));
 
-        for (let waited = 0; waited < 400 && runningScans() === 0; waited++)
-          yield* Effect.sleep("1 millis");
+        while (runningScans() === 0) yield* Effect.sleep("1 millis");
 
         expect(runningScans()).toBe(1);
         yield* Fiber.interrupt(scanning);

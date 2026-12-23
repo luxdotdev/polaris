@@ -26,6 +26,7 @@ import { profileTool } from "../../mcp/tools/profile.ts";
 import { waitFor } from "../../engine/testing.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { CaptureHandle, TargetRegistry } from "./registry.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const native = test.skipIf(process.platform !== "darwin" && process.platform !== "linux");
 
@@ -40,14 +41,17 @@ const eventually = async <A>(
   read: () => A | Promise<A>,
   accept: (value: A) => boolean
 ) => {
-  const deadline = performance.now() + hangGuardMs;
+  const arrived = stillWaiting(() => what);
 
   while (true) {
     const value = await read();
 
-    if (accept(value)) return value;
+    if (accept(value)) {
+      arrived();
 
-    if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${what}`);
+      return value;
+    }
+
     await Bun.sleep(20);
   }
 };

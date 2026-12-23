@@ -799,7 +799,7 @@ describe("transport", () => {
       const daemon = spawn("bun", [MAIN, "serve"], { env, stdio: "ignore" });
 
       try {
-        for (let i = 0; i < 100 && !existsSync(join(home, "daemon.pid")); i++) await Bun.sleep(50);
+        while (!existsSync(join(home, "daemon.pid"))) await Bun.sleep(50);
 
         const host = await run(
           Effect.gen(function* () {

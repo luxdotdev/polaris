@@ -4,14 +4,14 @@ import { Effect } from "effect";
 import { awaitReady, cleanup, type Daemon, launchDaemon } from "./daemon.ts";
 import { runScenario } from "./runner.ts";
 import { startupModules } from "./scenarios/cold-start.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const ready = async (daemon: Daemon) => {
-  const deadline = Date.now() + 30_000;
+  const arrived = stillWaiting(() => `Daemon socket did not appear\n${daemon.logs()}`);
 
-  while (!existsSync(daemon.socketPath)) {
-    if (Date.now() > deadline) throw new Error(`Daemon socket did not appear\n${daemon.logs()}`);
-    await Bun.sleep(20);
-  }
+  while (!existsSync(daemon.socketPath)) await Bun.sleep(20);
+
+  arrived();
 
   await Effect.runPromise(awaitReady(daemon));
 };
@@ -89,9 +89,8 @@ test("a Daemon with POLARIS_DEBUG_MODULES reports its start-up graph in the form
 
   try {
     await ready(daemon);
-    const deadline = Date.now() + 10_000;
 
-    while (startupModules(daemon.logs()) === null && Date.now() < deadline) await Bun.sleep(20);
+    while (startupModules(daemon.logs()) === null) await Bun.sleep(20);
     const { all, polaris } = startupModules(daemon.logs()) ?? { all: 0, polaris: 0 };
 
     expect(polaris).toBeGreaterThan(100);

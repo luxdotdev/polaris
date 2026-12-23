@@ -6,6 +6,7 @@ import { acquireServer, type OpenCodeServer } from "./Server.ts";
 import { bunFake } from "../testing/shellFake.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { stillWaiting } from "../../../../../tooling/test/stillWaiting.ts";
 
 const decodeState = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, url: Schema.String }))
@@ -79,10 +80,11 @@ const serverIn = async (
 };
 
 const waitUntil = async (ready: () => Promise<boolean> | boolean, label: string) => {
-  const deadline = performance.now() + 10_000;
+  const arrived = stillWaiting(() => label);
 
-  while (!(await ready()) && performance.now() < deadline) await Bun.sleep(20);
-  expect(await ready(), `timed out waiting for ${label}`).toBe(true);
+  while (!(await ready())) await Bun.sleep(20);
+
+  arrived();
 };
 
 const lease = async (server: OpenCodeServer) => {

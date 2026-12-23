@@ -116,10 +116,8 @@ const TRIGGERS = {
 } satisfies Record<string, (opened: Opened) => Promise<HarnessEvent | undefined | void>>;
 
 const expectGone = async (pid: number) => {
-  const deadline = performance.now() + 10_000;
-
-  while (helperAlive(pid) && performance.now() < deadline) await Bun.sleep(10);
-  expect(helperAlive(pid), `helper ${pid} still alive after 10 s`).toBe(false);
+  while (helperAlive(pid)) await Bun.sleep(10);
+  expect(helperAlive(pid)).toBe(false);
 };
 
 for (const escape of HELPER_ESCAPES)

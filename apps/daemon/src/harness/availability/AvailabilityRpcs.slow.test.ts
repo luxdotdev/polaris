@@ -61,11 +61,7 @@ echo 'Not logged in' >&2; exit 1`
     /** Holds the next `--version` probe until `release()` is called. */
     gate: () => writeFileSync(hold, ""),
     waitStarted: async () => {
-      const deadline = performance.now() + 15_000;
-
-      while (!existsSync(started) && performance.now() < deadline) await Bun.sleep(10);
-
-      if (!existsSync(started)) throw new Error("timed out waiting for probe to start");
+      while (!existsSync(started)) await Bun.sleep(10);
     },
     release: () => writeFileSync(release, ""),
     probes: async () =>
@@ -156,10 +152,8 @@ test.skipIf(process.platform === "win32")(
       pid = Number(readFileSync(join(host.env.HOME, "grandchild-pid"), "utf8"));
       expect(pid).toBeGreaterThan(0);
 
-      const deadline = performance.now() + 10_000;
-
-      while (isLive(pid) && performance.now() < deadline) await Bun.sleep(10);
-      expect(isLive(pid), `grandchild pid ${pid} still alive after 10 s`).toBe(false);
+      while (isLive(pid)) await Bun.sleep(10);
+      expect(isLive(pid)).toBe(false);
       expect(readFileSync(join(host.env.HOME, "term-received"), "utf8")).toBe("yes");
     } finally {
       if (pid !== undefined && pid > 0 && isRunning(pid)) process.kill(pid, "SIGKILL");

@@ -5,7 +5,7 @@ import { isTestFile } from "./testAst.mjs";
 
 const MAX_SLEEP_MS = 50;
 
-const NIGHTLY_TEST = /\.nightly\.test\.tsx?$/;
+export const NIGHTLY_TEST = /\.nightly\.test\.tsx?$/;
 
 const SLEEP_HELPERS = new Set(["sleep", "delay", "setTimeout"]);
 
@@ -36,7 +36,11 @@ const RACES = {
   Effect: new Set(["race", "raceAll", "raceFirst"]),
 };
 
-const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
+export const FUNCTIONS = new Set([
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "FunctionDeclaration",
+]);
 
 const POLLS = new Set(["WhileStatement", "DoWhileStatement", "ForStatement"]);
 
@@ -56,7 +60,7 @@ const isMember = (node, object, property) =>
   node.property.name === property;
 
 /** The `const` or function a name is bound to here, or null. */
-function bindingOf(name, scope) {
+export function bindingOf(name, scope) {
   for (let at = scope; at !== null; at = at.upper) {
     const definition = at.set.get(name)?.defs[0];
 
@@ -151,7 +155,7 @@ function durationMs(node, scope, depth = 0) {
 }
 
 /** The one expression a function or block runs: `x`, `{ x; }`, `{ return x; }`, `{ await x; }`. */
-function onlyExpression(body) {
+export function onlyExpression(body) {
   let node = body;
 
   if (node.type === "BlockStatement") {
@@ -212,7 +216,7 @@ function helperSleep(node, scope, depth) {
 }
 
 /** What a node sleeps on: its duration argument, and whether TestClock can drive it. */
-function sleepOf(node, scope, depth = 0) {
+export function sleepOf(node, scope, depth = 0) {
   if (node.type === "NewExpression") {
     const argument = promiseSleepArgument(node);
 

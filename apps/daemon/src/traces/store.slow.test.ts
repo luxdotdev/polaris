@@ -139,7 +139,7 @@ test("worker starts on demand, flushes before quiet exit, and reopens persisted 
       expect(await Effect.runPromise(f.store.workerRunning)).toBe(true);
       expect(quiet.at(-1)?.ms).toBe(30_000);
       quiet.at(-1)?.expire();
-      await until(async () => !(await Effect.runPromise(f.store.workerRunning)), 30_000);
+      await until(async () => !(await Effect.runPromise(f.store.workerRunning)));
       expect((await Effect.runPromise(f.store.get(f.root, TRACE_ID))).summary.spans).toBe(1);
     },
     {

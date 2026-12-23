@@ -148,10 +148,8 @@ const alive = (pid: number) => {
 };
 
 const expectStopped = async (pid: number) => {
-  const deadline = performance.now() + 10_000;
-
-  while (alive(pid) && performance.now() < deadline) await Bun.sleep(10);
-  expect(alive(pid), `process ${pid} still alive after 10 s`).toBe(false);
+  while (alive(pid)) await Bun.sleep(10);
+  expect(alive(pid)).toBe(false);
 };
 
 const modelOption = {

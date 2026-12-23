@@ -166,6 +166,60 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
+    "polaris/no-capped-poll reports polls that give up on a count or the clock, and only those",
+    () => {
+      const reported = lintFixtures("polaris")
+        .filter((d) => d.code === "polaris(no-capped-poll)" && d.filename.includes("capped-poll"))
+        .map((d) => d.labels?.[0]?.span.line ?? 0)
+        .sort((a, b) => a - b);
+
+      expect(reported).toEqual([7, 9, 16, 18, 25, 30, 35, 41]);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
+    "polaris/no-capped-poll leaves out the nightly tier and files CI never runs",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "no-capped-poll-"));
+      const config = join(import.meta.dir, "polaris/test/fixtures.oxlintrc.json");
+
+      const files = [
+        "a.test.ts",
+        "b.slow.test.ts",
+        "c.testing.ts",
+        "d.e2e.slow.test.ts",
+        "alive.testing.ts",
+        "src/daemon.ts",
+        "e.e2e.test.ts",
+        "f.nightly.test.ts",
+        "g.live.testing.ts",
+        "live.testing.ts",
+      ];
+
+      for (const file of files) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(
+          join(root, file),
+          "export const wait = async (ready: () => boolean) => {\n  for (let i = 0; i < 9 && !ready(); i++) await Bun.sleep(5);\n};\n"
+        );
+      }
+
+      const run = Bun.spawnSync([OXLINT, "-c", config, "--format", "json", "."], { cwd: root });
+      const report = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(run.stdout.toString());
+
+      expect(report.diagnostics.map((d) => relative(".", d.filename)).sort()).toEqual([
+        "a.test.ts",
+        "alive.testing.ts",
+        "b.slow.test.ts",
+        "c.testing.ts",
+        "d.e2e.slow.test.ts",
+      ]);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
     "polaris/no-fixed-sleep applies to tests and test helpers but not the nightly tier",
     () => {
       const root = mkdtempSync(join(tmpdir(), "no-fixed-sleep-"));

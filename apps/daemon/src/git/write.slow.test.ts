@@ -149,10 +149,8 @@ describe("git.commit", () => {
 
     await run(Stream.runHead(handleGitCommit({ cwd: root, message: "keeps going" })));
 
-    for (let i = 0; i < 40; i++) {
-      if ((await gitText(root, ["log", "-1", "--format=%s"])) === "keeps going") break;
+    while ((await gitText(root, ["log", "-1", "--format=%s"])) !== "keeps going")
       await Bun.sleep(50);
-    }
 
     expect(await gitText(root, ["log", "-1", "--format=%s"])).toBe("keeps going");
   });

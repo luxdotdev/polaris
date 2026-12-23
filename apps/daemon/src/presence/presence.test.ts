@@ -65,12 +65,10 @@ const daemon = (leaseMs: number) =>
     return { presence, connect };
   });
 
-/** Polls `probe` for up to ten seconds: the server sees a closed socket a moment later. */
+/** Polls `probe` until it holds: the server sees a closed socket a moment later. */
 const eventually = (probe: () => boolean) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 1000 && !probe(); i++) yield* Effect.sleep("10 millis");
-
-    return probe();
+    while (!probe()) yield* Effect.sleep("10 millis");
   });
 
 test("a Desktop App's present holds until away, and a closed connection ends it at once", () =>
@@ -93,7 +91,7 @@ test("a Desktop App's present holds until away, and a closed connection ends it 
         expect(presence.present()).toBe(true);
 
         yield* laptop.close;
-        expect(yield* eventually(() => !presence.present())).toBe(true);
+        yield* eventually(() => !presence.present());
       })
     )
   ));
@@ -143,7 +141,7 @@ test("the connection that reported present most recently is remembered, through 
         yield* laptop.client["presence.report"]({ presence: "away" });
         expect(presence.lastPresentAt(1)).toBe(laptopAt);
         yield* laptop.close;
-        expect(yield* eventually(() => presence.lastPresentAt(1) === null)).toBe(true);
+        yield* eventually(() => presence.lastPresentAt(1) === null);
         expect(presence.lastPresentAt(0)).toBe(macAt);
       })
     )

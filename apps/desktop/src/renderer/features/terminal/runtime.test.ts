@@ -25,6 +25,7 @@ import {
 } from "./runtime.ts";
 import type { TabStatus } from "./model/tabs.ts";
 import { onTerminalStatus } from "./store.ts";
+import { stillWaiting } from "../../../../../../tooling/test/stillWaiting.ts";
 
 /** One `terminal` feed the runtime opened through the bridge. */
 interface Feed {
@@ -72,12 +73,11 @@ const latestFeed = (terminalId: string) => {
 };
 
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 10_000;
+  const arrived = stillWaiting(() => label);
 
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  arrived();
 };
 
 const screen = (terminalId: string) => window.__polarisTerminal?.text(terminalId) ?? null;

@@ -67,10 +67,8 @@ test.skipIf(process.platform !== "darwin")(
 
       try {
         await owned.child.stdin.end();
-        const deadline = performance.now() + 1_000;
 
-        while (processStatus(helper)?.parentPid !== 1 && performance.now() < deadline)
-          await Bun.sleep(10);
+        while (processStatus(helper)?.parentPid !== 1) await Bun.sleep(10);
         expect(processStatus(helper)?.parentPid).toBe(1);
         expect(ownedProcesses(owner).map(([pid]) => pid)).toContain(helper);
       } finally {

@@ -29,6 +29,7 @@ import { type ProcessRelay, startProcessRelay } from "@polaris/relay/testing/pro
 import { launchDaemon, TEST_USER_KEY, type TestDaemon } from "@polaris/sdk/testing";
 import { Effect, Exit, Redacted, Schema, Scope } from "effect";
 import { reserveGateway, type StartedGateway } from "./testing/gateway.ts";
+import { stillWaiting } from "../../../tooling/test/stillWaiting.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
 
@@ -129,14 +130,17 @@ afterAll(async () => {
 });
 
 const until = async <A>(read: () => Promise<A>, done: (a: A) => boolean, what: string) => {
-  const deadline = Date.now() + 20_000;
+  const arrived = stillWaiting(() => what);
 
   for (;;) {
     const value = await read();
 
-    if (done(value)) return value;
+    if (done(value)) {
+      arrived();
 
-    if (Date.now() > deadline) throw new Error(`${what} never happened`);
+      return value;
+    }
+
     await Bun.sleep(50);
   }
 };

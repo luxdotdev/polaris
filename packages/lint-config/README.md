@@ -18,6 +18,7 @@ All at `error`. Type-aware rules run through `oxlint-tsgolint`, which uses the T
 - **`sonarjs/cognitive-complexity`**: 15 per function.
 - **`polaris/no-long-comment`**: at most two lines of prose per comment.
 - **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep of any length, except a poll of up to 50 ms inside a loop, and except in `*.nightly.test.ts` and `*.nightly.test.tsx`. See below.
+- **`polaris/no-capped-poll`** (`plugins/polaris/cappedPoll.mjs`): in the same files, a poll never gives up after a number of tries or an elapsed time. See below.
 - **`polaris/await-expect-promise`**: an `expect(…).rejects` / `.resolves` statement must be awaited. bun types the matcher as `void`, so write `await Promise.resolve(expect(p).rejects.toThrow(…))`; unawaited, the assertions after it run before the promise settles.
 - **`polaris/effect-cleanup-return`**: a `useEffect` / `useLayoutEffect` / `useInsertionEffect` callback is never `async` and has a block body, unless its expression body is a function, an identifier (a cleanup) or `void …`. React calls whatever an effect returns as its cleanup; Chromium's scroll methods return a Promise though the DOM types say `void`, so `() => el.scrollIntoView()` threw on unmount and blanked the window (ENG-756). Write `{ return subscribe(); }` when the call returns a cleanup.
 - **`polaris/no-ptr-argument`** (`plugins/polaris/ptrArgument.mjs`): `bun:ffi`'s `ptr(…)` (however imported) is never a direct call argument; pass the typed array, or a subarray or view for an offset (ADR 0066). `ptr()` roots nothing, so the buffer can be collected before the call reads it. Storing an address (`BigInt(ptr(x))`, a `const`) stays allowed where a later call keeps its memory alive.
@@ -88,9 +89,23 @@ These don't count: `Effect.sleep` in a file that imports `TestClock`, a sleep di
 
 It can't see an imported constant, a computed duration, an aliased helper or `Effect.delay`. To prove that something does not happen, wait for a later event that could only follow it, or for the work to report itself idle. If only a real wait can prove it, disable the line with the reason.
 
+## `polaris/no-capped-poll` (`plugins/polaris/cappedPoll.mjs`)
+
+`for (let i = 0; i < 50 && !done(); i++) await Bun.sleep(10)` hides a 500 ms limit: on a slow runner the loop falls through and the next assertion fails. Wait on the event itself, or poll with no cap (`while (!done()) await Bun.sleep(5)`), so the test's own timeout is the only limit. `stillWaiting` (`tooling/test/stillWaiting.ts`) names on stderr what a long wait is for.
+
+It reports:
+
+- a loop that sleeps (or calls a local helper that only sleeps) and gives up on a counter (`i++`, `tries += 1`) or on `Date.now()` / `performance.now()`, in its condition or in an `if` that breaks, returns or throws;
+- a `for…of` or `for…in` that sleeps and can leave early;
+- `Effect.retry` or `Effect.repeat` given both `times` and `schedule`.
+
+These don't count: a plain repeat with nothing to wait for (`for (let i = 0; i < 3; i++) await tick()`), a counter that is only read, progress such as `offset += write(…)`, `*.nightly.test.ts(x)`, and files CI never runs (`*.e2e.test.ts(x)`, `live.testing.ts(x)`, `*.live.testing.ts(x)`).
+
+It can't see a limit in another function, a helper that does more than sleep, or an `Effect.timeout` around a poll. A poll inside a property or a Tear model does need a limit, because the case has to reject to shrink: use `settlesInProperty` (`apps/daemon/src/verification/propertyWait.testing.ts`), or disable the line with the reason.
+
 ## Test determinism (ENG-1740)
 
-These rules apply to test files and test helpers, including nightly tests and `*.tear.ts` model tests. Only `no-fixed-sleep` exempts `*.nightly.test.ts` and `*.nightly.test.tsx`, where a real measurement can need a fixed sampling window. The rules check recognizable syntax, not whether a test is deterministic in every execution.
+These rules apply to test files and test helpers, including nightly tests and `*.tear.ts` model tests. Only `no-fixed-sleep` and `no-capped-poll` exempt `*.nightly.test.ts` and `*.nightly.test.tsx`, where a real measurement can need a fixed sampling window. The rules check recognizable syntax, not whether a test is deterministic in every execution.
 
 | Rule | What it reports | Existing hits | False positives / reviewed |
 | --- | --- | ---: | ---: |

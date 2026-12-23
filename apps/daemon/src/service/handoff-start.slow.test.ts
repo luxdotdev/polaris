@@ -95,10 +95,8 @@ handoffTest(
       });
 
     try {
-      const deadline = Date.now() + 15_000;
-
       while (!(await connected())) {
-        if (daemon.exitCode !== null || Date.now() > deadline) throw new Error(logs);
+        if (daemon.exitCode !== null) throw new Error(logs);
         await sleep(50);
       }
 
@@ -106,7 +104,7 @@ handoffTest(
 
       // Reported once startup is over: from here only a stop asked for here may end the Daemon.
       while (!logs.includes("polaris Daemon listening on")) {
-        if (daemon.exitCode !== null || Date.now() > deadline) throw new Error(logs);
+        if (daemon.exitCode !== null) throw new Error(logs);
         await sleep(50);
       }
 

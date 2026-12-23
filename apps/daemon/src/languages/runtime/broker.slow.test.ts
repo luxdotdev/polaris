@@ -393,10 +393,8 @@ test("malformed actual server output invalidates generation and cleans child", a
     const original = await f.acquire();
     await f.open("one", original.context);
     let current = await f.acquire();
-    // Deadlines, not iteration counts: each respawn takes longer on a loaded runner.
-    const regenerated = Date.now() + 10_000;
 
-    while (Date.now() < regenerated && current.context.generation === original.context.generation) {
+    while (current.context.generation === original.context.generation) {
       await Bun.sleep(5);
       current = await f.acquire();
     }
@@ -404,10 +402,7 @@ test("malformed actual server output invalidates generation and cleans child", a
     expect(current.context.generation).toBeGreaterThan(original.context.generation);
     expect(current.ack.documents).toHaveLength(1);
 
-    const stopped = Date.now() + 10_000;
-
-    while (Date.now() < stopped && !Predicate.isTagged((await f.acquire()).runtime, "Stopped"))
-      await Bun.sleep(5);
+    while (!Predicate.isTagged((await f.acquire()).runtime, "Stopped")) await Bun.sleep(5);
     expect((await f.acquire()).runtime).toHaveProperty("reason", "crash-budget");
     expect(f.broker.stats().processes).toBe(0);
   } finally {

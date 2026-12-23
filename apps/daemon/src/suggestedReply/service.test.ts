@@ -21,6 +21,7 @@ import { UsageIndex } from "../usage/service.ts";
 import type { ReplyBackend } from "./backend.ts";
 import { SUGGEST_TIMEOUT, SuggestedReplies } from "./service.ts";
 import { agentSession, at, report, sessionId, turn, workspace } from "./testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 interface Call {
   readonly harness: string;
@@ -139,17 +140,17 @@ const eventually = <A>(
   what = "condition"
 ) =>
   Effect.gen(function* () {
-    const deadline = Date.now() + 15_000;
+    const arrived = stillWaiting(() => what);
+    let value = yield* read;
 
-    for (;;) {
-      const value = yield* read;
-
-      if (ok(value)) return value;
-
-      if (Date.now() > deadline)
-        return yield* Effect.die(new Error(`eventually timed out waiting for ${what}`));
+    while (!ok(value)) {
       yield* Effect.sleep("10 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
+      value = yield* read;
     }
+
+    arrived();
+
+    return value;
   });
 
 const run = <A, E>(
