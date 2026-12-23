@@ -13,6 +13,7 @@ export interface ForwardQueueOptions {
   readonly timeoutMs?: number;
   readonly retryMs?: number;
   readonly maxAttempts?: number;
+  readonly onAttemptSettled?: () => void;
 }
 
 type Pending = { request: ForwardRequest; attempts: number; size: number };
@@ -108,7 +109,10 @@ export class ForwardQueue {
     if (item === undefined) return;
     const controller = new AbortController();
     this.active = { item, controller };
-    void this.send(item, controller);
+    const sending = this.send(item, controller);
+
+    if (this.options.onAttemptSettled !== undefined)
+      void sending.then(this.options.onAttemptSettled);
   }
 
   private async send(item: Pending, controller: AbortController) {

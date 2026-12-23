@@ -6,7 +6,7 @@ import { TraceStore } from "../store.ts";
 import { withTraceFixture } from "../testing.ts";
 import { selfTraceExportFor } from "./export.ts";
 import { SELF_CHECKOUT } from "./scope.ts";
-import { developerMode as modeOf, makeTestDeveloperMode } from "./testing.ts";
+import { developerMode as modeOf, makeTestDeveloperMode, observeSelfExport } from "./testing.ts";
 import { BATCH_SPANS, SelfTracer } from "./tracer.ts";
 
 const spanIn = (tracer: SelfTracer, name: string, child = `${name}.child`) =>
@@ -14,31 +14,29 @@ const spanIn = (tracer: SelfTracer, name: string, child = `${name}.child`) =>
 
 test("hello, auth and lease renewals, with their children, never wake the trace store", () =>
   withTraceFixture(async (f) => {
-    const tracer = new SelfTracer();
-
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const developerMode = yield* makeTestDeveloperMode(modeOf({ leases: 1 }));
+          const { tracer, transition, batch, store, submitted } = yield* observeSelfExport(f.store);
           yield* Layer.build(
             selfTraceExportFor(tracer).pipe(
-              Layer.provide(Layer.merge(developerMode.layer, Layer.succeed(TraceStore, f.store)))
+              Layer.provide(Layer.merge(developerMode.layer, Layer.succeed(TraceStore, store)))
             )
           );
-          yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
-          expect(tracer.exporting).toBe(true);
+          expect(yield* transition).toBe(true);
 
           yield* spanIn(tracer, "polaris.rpc.hello", "authenticateConnection");
           yield* spanIn(tracer, "authenticateConnection");
           yield* spanIn(tracer, "polaris.rpc.presence.report");
           yield* spanIn(tracer, "polaris.rpc.developerMode.lease");
           yield* Effect.sync(() => tracer.flush());
-          yield* Effect.sleep(50);
+          expect(submitted()).toBe(0);
           expect(yield* f.store.workerRunning).toBe(false);
 
           yield* spanIn(tracer, "polaris.rpc.sessions.send");
           yield* Effect.sync(() => tracer.flush());
-          yield* Effect.sleep(50);
+          expect(yield* batch).toBe(2);
           yield* f.store.flush;
           const page = yield* f.store.list(SELF_CHECKOUT);
           expect(page.traces.map((trace) => [trace.root, trace.spans])).toEqual([

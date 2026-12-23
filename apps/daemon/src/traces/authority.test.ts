@@ -18,21 +18,23 @@ const listening = TraceAvailability.cases.Listening.make({});
 test.each(["archived", "failed"] as const)(
   "dormancy and graceful restart preserve the endpoint, but %s revokes it without a request",
   (endedState) =>
-    withAuthority(async (root, layer) => {
+    withAuthority(async (root, layer, reconciled) => {
       const endpoint = await Effect.runPromise(
         Effect.gen(function* () {
+          expect(yield* reconciled).toBeNull();
           yield* seed(root);
           const runtime = yield* TraceRuntime;
           yield* runtime.setAvailability(listening);
           const env = yield* runtime.environment(TEST_SESSION, {});
-          yield* commit([
-            DomainEvent.cases.SessionStateChanged.make({
-              sessionId: TEST_SESSION,
-              state: "dormant",
-              reason: null,
-            }),
-          ]);
-          yield* Effect.sleep(10);
+
+          const dormant = DomainEvent.cases.SessionStateChanged.make({
+            sessionId: TEST_SESSION,
+            state: "dormant",
+            reason: null,
+          });
+
+          yield* commit([dormant]);
+          expect(yield* reconciled).toEqual(dormant);
           expect(
             yield* runtime.authenticate(tokenOf(env.OTEL_EXPORTER_OTLP_ENDPOINT!))
           ).not.toBeNull();
@@ -43,20 +45,22 @@ test.each(["archived", "failed"] as const)(
 
       await Effect.runPromise(
         Effect.gen(function* () {
+          expect(yield* reconciled).toBeNull();
           const runtime = yield* TraceRuntime;
           yield* runtime.setAvailability(listening);
           expect((yield* runtime.environment(TEST_SESSION, {})).OTEL_EXPORTER_OTLP_ENDPOINT).toBe(
             endpoint
           );
           expect(yield* runtime.authenticate(tokenOf(endpoint))).not.toBeNull();
-          yield* commit([
-            DomainEvent.cases.SessionStateChanged.make({
-              sessionId: TEST_SESSION,
-              state: endedState,
-              reason: null,
-            }),
-          ]);
-          yield* Effect.sleep(30);
+
+          const ended = DomainEvent.cases.SessionStateChanged.make({
+            sessionId: TEST_SESSION,
+            state: endedState,
+            reason: null,
+          });
+
+          yield* commit([ended]);
+          expect(yield* reconciled).toEqual(ended);
           const vault = new TraceTokenVault(join(root, "tokens.json"));
           expect(vault.authenticate(tokenOf(endpoint))).toBeNull();
           expect(vault.userExported(TEST_SESSION)).toBeUndefined();
@@ -66,7 +70,7 @@ test.each(["archived", "failed"] as const)(
 );
 
 test("Workspace removal revokes terminal and session bindings and prunes exported entries", () =>
-  withAuthority(async (root, layer) => {
+  withAuthority(async (root, layer, reconciled) => {
     await Effect.runPromise(
       Effect.gen(function* () {
         yield* seed(root);
@@ -74,8 +78,10 @@ test("Workspace removal revokes terminal and session bindings and prunes exporte
         yield* runtime.setAvailability(listening);
         const session = yield* runtime.environment(TEST_SESSION, {});
         const terminal = yield* runtime.terminalEnvironment(root, {});
-        yield* commit([DomainEvent.cases.WorkspaceRemoved.make({ workspaceId: TEST_WORKSPACE })]);
-        yield* Effect.sleep(30);
+        expect(yield* reconciled).toBeNull();
+        const removed = DomainEvent.cases.WorkspaceRemoved.make({ workspaceId: TEST_WORKSPACE });
+        yield* commit([removed]);
+        expect(yield* reconciled).toEqual(removed);
         const vault = new TraceTokenVault(join(root, "tokens.json"));
         expect(vault.authenticate(tokenOf(session.OTEL_EXPORTER_OTLP_ENDPOINT!))).toBeNull();
         expect(vault.authenticate(tokenOf(terminal.OTEL_EXPORTER_OTLP_ENDPOINT!))).toBeNull();

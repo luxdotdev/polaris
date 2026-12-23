@@ -10,8 +10,18 @@ import { TRACE_TOKEN_PATTERN } from "./tokens.ts";
 
 const BODY_LINGER_MS = 500;
 
+const BODY_DEADLINE_MS = 5000;
+
+type Timer = NonNullable<ReceiverOptions["bodyTimer"]>;
+
+const bodyTimer: Timer = (_phase, milliseconds, fire) => {
+  const timer = setTimeout(fire, milliseconds);
+
+  return () => clearTimeout(timer);
+};
+
 /** A total deadline bounds even bodies that keep the idle timeout alive. */
-const body = async (request: Request): Promise<Uint8Array> => {
+const body = async (request: Request, schedule: Timer): Promise<Uint8Array> => {
   const length = request.headers.get("content-length");
 
   if (length !== null && Number(length) > MAX_BODY_BYTES) {
@@ -25,12 +35,12 @@ const body = async (request: Request): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = [];
   let size = 0;
 
-  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
 
   const expired = new Promise<never>((_resolve, reject) => {
-    deadline = setTimeout(() => {
+    cancelDeadline = schedule("deadline", BODY_DEADLINE_MS, () => {
       reject(new IngestError(408, "OTLP body deadline exceeded"));
-    }, 5000);
+    });
   });
 
   try {
@@ -49,7 +59,7 @@ const body = async (request: Request): Promise<Uint8Array> => {
       chunks.push(chunk);
     }
   } finally {
-    clearTimeout(deadline);
+    cancelDeadline?.();
     reader.releaseLock();
   }
 
@@ -74,7 +84,7 @@ const refuse = (request: Request, status: number): Response => {
  * Answers a body past its deadline, reading on for a bounded time first: a close with bytes
  * unread resets the connection, and Windows then drops an answer the client hasn't read.
  */
-const refuseExpiredBody = (request: Request, message: string): Response => {
+const refuseExpiredBody = (request: Request, message: string, schedule: Timer): Response => {
   const reader = request.body?.getReader();
 
   const drain = async () => {
@@ -82,18 +92,18 @@ const refuseExpiredBody = (request: Request, message: string): Response => {
   };
 
   void drain().catch(() => {});
-  let linger: ReturnType<typeof setTimeout> | undefined;
+  let cancelLinger: (() => void) | undefined;
 
   const answer = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new TextEncoder().encode(message));
-      linger = setTimeout(() => {
+      cancelLinger = schedule("linger", BODY_LINGER_MS, () => {
         controller.close();
         void reader?.cancel().catch(() => {});
-      }, BODY_LINGER_MS);
+      });
     },
     cancel() {
-      clearTimeout(linger);
+      cancelLinger?.();
       void reader?.cancel().catch(() => {});
     },
   });
@@ -101,11 +111,11 @@ const refuseExpiredBody = (request: Request, message: string): Response => {
   return new Response(answer, { status: 408, headers: { connection: "close" } });
 };
 
-const refuseFailure = (request: Request, cause: unknown): Response => {
+const refuseFailure = (request: Request, cause: unknown, schedule: Timer): Response => {
   if (!(cause instanceof IngestError)) return refuse(request, 503);
 
   return cause.status === 408
-    ? refuseExpiredBody(request, cause.message)
+    ? refuseExpiredBody(request, cause.message, schedule)
     : refuse(request, cause.status);
 };
 
@@ -117,7 +127,10 @@ const acknowledge = (type: string) =>
 
 import type { ReceiverOptions } from "./receiver.ts";
 
-export const traceRequestHandler = (options: ReceiverOptions = {}) =>
+export const traceRequestHandler = (
+  options: ReceiverOptions = {},
+  listeningPort = () => options.port ?? TRACE_PORT
+) =>
   Effect.gen(function* () {
     const runtime = yield* TraceRuntime;
     const store = yield* TraceStore;
@@ -134,7 +147,7 @@ export const traceRequestHandler = (options: ReceiverOptions = {}) =>
         forwarding.close();
       })
     );
-    const port = options.port ?? TRACE_PORT;
+    const schedule = options.bodyTimer ?? bodyTimer;
     let inFlight = 0;
     let stopping = false;
     const tokens = new Set<string>();
@@ -143,7 +156,9 @@ export const traceRequestHandler = (options: ReceiverOptions = {}) =>
       let admitted: string | undefined;
 
       try {
-        if (!loopbackRequest(request, { port, localhost: true, rejectOrigin: true }))
+        if (
+          !loopbackRequest(request, { port: listeningPort(), localhost: true, rejectOrigin: true })
+        )
           return refuse(request, 403);
 
         if (request.method !== "POST") return refuse(request, 405);
@@ -170,7 +185,7 @@ export const traceRequestHandler = (options: ReceiverOptions = {}) =>
         tokens.add(token);
         admitted = token;
         inFlight++;
-        const bytes = await body(request);
+        const bytes = await body(request, schedule);
         const signal = path[2] === "logs" ? "logs" : "traces";
 
         const storeEnabled = await forwardReceived(
@@ -199,7 +214,7 @@ export const traceRequestHandler = (options: ReceiverOptions = {}) =>
 
         return acknowledge(type);
       } catch (cause) {
-        return refuseFailure(request, cause);
+        return refuseFailure(request, cause, schedule);
       } finally {
         if (admitted !== undefined) {
           tokens.delete(admitted);

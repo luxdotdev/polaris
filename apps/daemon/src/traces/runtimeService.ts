@@ -46,7 +46,7 @@ export class TraceRuntime extends Context.Service<
     readonly setAvailability: (value: TraceAvailability) => Effect.Effect<void>;
   }
 >()("polaris/traces/Runtime") {
-  static layerAt = (filename: string | null, port = TRACE_PORT) =>
+  static layerAt = (filename: string | null, port: number | (() => number) = TRACE_PORT) =>
     Layer.unwrap(
       Effect.promise(() => import("./runtime.ts")).pipe(
         Effect.map((m) => m.traceRuntimeLayerAt(filename, port))
