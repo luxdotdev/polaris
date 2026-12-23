@@ -25,9 +25,8 @@ import {
   xmlCredential,
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
-import { numbered } from "./numbered.ts";
 import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, lineEnd, marker, pemEnd, type Range, valueEnd } from "./scan.ts";
+import { forgetLine, lineEnd, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";

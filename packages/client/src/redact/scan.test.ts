@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { numbered } from "./numbered.ts";
+import { numbered } from "./scan.ts";
 
 test.each<readonly [string, string]>([
   [String.raw`(?<a>x)(y)|(?<b>z)`, "xy z"],
