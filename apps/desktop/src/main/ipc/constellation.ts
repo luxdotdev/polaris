@@ -3,8 +3,8 @@
  * the same name on the Lead's Host. A refusal's findings become one message, a line each.
  */
 import type { LiveSession } from "@polaris/client";
-import type { ConstellationRejected } from "@polaris/protocol";
-import { Effect, Predicate, Stream } from "effect";
+import { type ConstellationRejected, HarnessSelection } from "@polaris/protocol";
+import { Effect, Predicate, Schema, Stream } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import type { RequestInput, SubscriptionInput } from "../../shared/contract.ts";
 import { HostDirectory, toIpcError } from "../hosts.ts";
@@ -29,6 +29,10 @@ const live = <A, E extends Failure>(
     Effect.mapError(toIpcError),
     Effect.flatMap((c) => Effect.flatMap(c.session, use).pipe(Effect.mapError(constellationError)))
   );
+
+const encodeDefault = Schema.encodeEffect(
+  Schema.toCodecJson(Schema.Union([Schema.NullOr(HarnessSelection), Schema.Boolean]))
+);
 
 export const constellationHandlers = {
   "constellation.plan": ({ hostKey, ...payload }: RequestInput<"constellation.plan">) =>
@@ -59,11 +63,19 @@ export const constellationHandlers = {
     live(hostKey, (s) => s.client["constellation.loop"](payload)),
   "constellation.defaults.get": ({ hostKey }: RequestInput<"constellation.defaults.get">) =>
     live(hostKey, (s) => s.client["constellation.defaults.get"]({})),
-  "constellation.defaults.set": ({
+  /** Writes one Host Setting, never the group: another writer's settings stay as they are. */
+  "constellation.defaults.change": ({
     hostKey,
-    ...payload
-  }: RequestInput<"constellation.defaults.set">) =>
-    live(hostKey, (s) => s.client["constellation.defaults.set"](payload)),
+    change,
+  }: RequestInput<"constellation.defaults.change">) =>
+    live(hostKey, (s) =>
+      encodeDefault(change.value).pipe(
+        Effect.flatMap((value) =>
+          s.client["settings.set"]({ key: `constellation.${change.key}`, scope: "host", value })
+        ),
+        Effect.as(null)
+      )
+    ),
 };
 
 /** Settings → Hosts: resources and the worker cap; every call answers with the whole snapshot. */

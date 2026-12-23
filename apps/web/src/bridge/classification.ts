@@ -335,7 +335,10 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "constellation.logbook.note": forwarded("constellation.logbook.note"),
   "constellation.loop": forwarded("constellation.loop"),
   "constellation.defaults.get": forwarded("constellation.defaults.get"),
-  "constellation.defaults.set": forwarded("constellation.defaults.set"),
+  "constellation.defaults.change": forwardedHidden(
+    "Daemon `settings.set` (constellation.*)",
+    "localHostRpcs"
+  ),
   "constellation.stats": forwarded(
     "constellation.stats",
     "Daemon `constellation.stats` (reported cost; estimates empty without main prices)"

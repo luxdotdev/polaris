@@ -5,7 +5,6 @@
 import {
   ConstellationAnswer,
   ConstellationDefaultsGet,
-  ConstellationDefaultsSet,
   ConstellationDispatch,
   ConstellationLogbookNote,
   ConstellationLoop,
@@ -16,6 +15,7 @@ import {
   ConstellationStatus,
   ConstellationWorkerStart,
   GetConstellationStats,
+  HarnessSelection,
 } from "@polaris/protocol";
 import { Schema } from "effect";
 
@@ -42,13 +42,20 @@ export const ConstellationRequestInputs = {
 
 export type ConstellationMethod = keyof typeof ConstellationRequestInputs;
 
-/** The user's Constellation defaults on a Host (Settings → Constellations writes every Host's). */
+/** One of a Host's `constellation.*` Host Settings, by its last part; null leaves it unset. */
+export const ConstellationDefaultChange = Schema.Union([
+  Schema.Struct({
+    key: Schema.Literals(["defaults", "backend", "ui", "inspector"]),
+    value: Schema.NullOr(HarnessSelection),
+  }),
+  Schema.Struct({ key: Schema.Literal("navigator"), value: Schema.Boolean }),
+]);
+
+/** A Host's own Constellation defaults: read whole, changed one setting at a time (ENG-1724). */
 export const ConstellationDefaultsInputs = {
   "constellation.defaults.get": onHost(ConstellationDefaultsGet.payloadSchema.fields),
-  "constellation.defaults.set": onHost(ConstellationDefaultsSet.payloadSchema.fields),
+  "constellation.defaults.change": onHost({ change: ConstellationDefaultChange }),
 } as const;
-
-export type ConstellationDefaultsMethod = keyof typeof ConstellationDefaultsInputs;
 
 /** A Constellation's derived metrics (C1-M), from the Lead's Host; main prices its Usage. */
 export const ConstellationStatsInputs = {

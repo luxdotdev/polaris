@@ -3,6 +3,7 @@
  * and eighteen Models (long provider-prefixed names, billions of tokens, five-figure costs), one
  * Harness with one tiny bucket, and none. Plan limits include a Model-scoped weekly window.
  */
+import type { HostDefaults } from "../model/constellationDefaults.ts";
 import { PlanLimit, SessionId, UsageStreamItem } from "@polaris/protocol";
 import type { UsageQueryView } from "../../../../shared/api.ts";
 
@@ -315,4 +316,20 @@ export const SOURCES_WITHOUT_CODEXBAR = [
 export const WITH_CODEXBAR: UsageQueryView = {
   ...HEAVY,
   report: { ...HEAVY.report, codexbarFound: true },
+};
+
+/** `constellations`: what an agent set on one Host, and another Host that differs. */
+export const WORKER_DEFAULTS: HostDefaults = {
+  backend: { harness: "fx", model: "gpt-6.2-sol", effort: "medium", serviceTier: "priority" },
+  ui: { harness: "claude", model: "claude-opus-5-6" },
+  defaults: { harness: "antigravity", model: "gemini-4-neon-medium" },
+  inspector: null,
+};
+
+export const OTHER_WORKER_DEFAULTS: HostDefaults = {
+  backend: { harness: "codex", model: "gpt-6.2-sol", effort: "high" },
+  ui: null,
+  defaults: null,
+  inspector: { harness: "claude" },
+  navigator: true,
 };

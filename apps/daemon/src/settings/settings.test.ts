@@ -238,3 +238,17 @@ test("discovery exposes only described trace fields while preserving unknown leg
 
   expect(saved.legacy["trace-settings.json"]).toEqual(legacy);
 });
+
+test("one constellation default set on its own is what the group reads, null clearing it (ENG-1724)", () => {
+  const { root, store } = fixture();
+  const group = () => readGroup(join(root, "constellation-settings.json"), "constellation");
+
+  store.set("constellation.backend", { harness: "fx", model: "m1" });
+  store.set("constellation.ui", { harness: "claude" });
+  store.set("constellation.backend", null);
+
+  expect(group().backend ?? null).toBeNull();
+  expect(group().ui).toMatchObject({ harness: "claude" });
+  // Nobody set it: it still takes whatever default a later build ships.
+  expect(store.get("constellation.claimCoalescingMs").overridden).toBe(false);
+});

@@ -71,13 +71,16 @@ const ScreenGlyph = () => (
   </svg>
 );
 
-/** A Host where the Harness is ready, to list its Models. */
-export const useModelHost = () => {
+/** A Host where the Harness is ready, to list its Models: `preferred` when it is ready there. */
+export const useModelHost = (preferred?: string) => {
   const { hosts } = useHostProbes();
   const groups = harnessGroups(hosts);
 
-  return (harness: string) =>
-    groups.find((g) => g.kind === harness)?.rows.find((r) => r.ready)?.hostKey ?? null;
+  return (harness: string) => {
+    const ready = groups.find((g) => g.kind === harness)?.rows.filter((r) => r.ready) ?? [];
+
+    return (ready.find((r) => r.hostKey === preferred) ?? ready[0])?.hostKey ?? null;
+  };
 };
 
 const AUTO = "auto";

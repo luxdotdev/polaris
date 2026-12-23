@@ -5,7 +5,7 @@ import { Context, Effect } from "effect";
 import { polarisHome } from "../paths.ts";
 import { finding, refusal } from "./decision.ts";
 
-/** Hosts persist the user's defaults; the Desktop App broadcasts changes to connected Hosts. */
+/** Each Host keeps its own defaults; the Desktop App changes one setting on one Host at a time. */
 export class ConstellationDefaultsPath extends Context.Reference<string>(
   "polaris/daemon/constellation/DefaultsPath",
   { defaultValue: () => join(polarisHome(), "constellation-settings.json") }

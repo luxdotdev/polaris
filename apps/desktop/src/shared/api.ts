@@ -97,7 +97,7 @@ import type {
 } from "./predictionContract.ts";
 import type { AppUpdateView } from "./appUpdates.ts";
 import type { PullRef } from "./github.ts";
-import type { ConstellationDefaultsMethod, ConstellationMethod } from "./constellationContract.ts";
+import type { ConstellationMethod } from "./constellationContract.ts";
 import type { ResourceRequestOutputs } from "./resourcesContract.ts";
 import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
 import type { DiagnosticsRequestOutputs } from "./diagnosticsContract.ts";
@@ -363,7 +363,8 @@ export type FileWriteView =
 export type ConstellationRequestOutputs = {
   readonly [M in ConstellationMethod]: Plain<ConstellationResult>;
 } & {
-  readonly [M in ConstellationDefaultsMethod]: { readonly settings: Plain<ConstellationSettings> };
+  readonly "constellation.defaults.get": { readonly settings: Plain<ConstellationSettings> };
+  readonly "constellation.defaults.change": null;
 };
 
 /** A stats Usage section with main's API-price estimate per bucket (same order), like `usage.query`. */

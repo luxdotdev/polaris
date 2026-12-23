@@ -6,7 +6,8 @@
  * CodexBar on one Host, none on the other, two Claude and two Codex accounts, Claude Ultra with
  * no 5-hour window), `appearance`, and Product telemetry: `telemetry` (sending, DO_NOT_TRACK,
  * offline), `telemetry-new` (held, no report yet), `telemetry-error` (the Daemon's RPCs aren't
- * implemented) and `telemetry-notice` (Paper T2). Its own chunk.
+ * implemented) and `telemetry-notice` (Paper T2); and `constellations` (two Hosts with different
+ * worker defaults, a third offline). Its own chunk.
  */
 import { Match } from "effect";
 import { createRoot } from "react-dom/client";
@@ -32,9 +33,11 @@ import {
   HEAVY,
   LIMITS,
   ONE,
+  OTHER_WORKER_DEFAULTS,
   SOURCES_WITH_CODEXBAR,
   SOURCES_WITHOUT_CODEXBAR,
   WITH_CODEXBAR,
+  WORKER_DEFAULTS,
 } from "./fixtures.ts";
 
 const SOURCES = "usage.plan-limit-sources" as const;
@@ -79,6 +82,9 @@ const answer = (usage: UsageQueryView | null, method: string, hostKey: string | 
     // The CodexBar setting is unset until the user flips it.
     Match.when("usage.codexbar", () => ({ unset: true })),
     Match.when("usage.setCodexbar", () => ({ unset: true })),
+    Match.when("constellation.defaults.get", () => ({
+      settings: hostKey === host().key ? WORKER_DEFAULTS : OTHER_WORKER_DEFAULTS,
+    })),
     Match.orElse(() => null)
   );
 
@@ -122,6 +128,11 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const hosts: ReadonlyArray<HostView> = Match.value(scene).pipe(
     Match.when("usage-none", () => [{ ...base, status: { ...base.status, capabilities: [] } }]),
     Match.when("usage-hosts", () => [base, host(1)]),
+    Match.when("constellations", () => [
+      base,
+      host(1),
+      { ...host(2), status: { ...host(2).status, state: "offline" as const } },
+    ]),
     Match.when("usage-sources", () => [
       { ...base, status: { ...base.status, capabilities: [...base.status.capabilities, SOURCES] } },
       host(1),
@@ -146,6 +157,7 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
 
   const section: SettingsSection = Match.value(scene).pipe(
     Match.when("appearance", () => "appearance" as const),
+    Match.when("constellations", () => "constellations" as const),
     Match.when(
       (s) => s.startsWith("telemetry"),
       () => "telemetry" as const
