@@ -2,6 +2,8 @@
  * The other Agent Sessions that worked in a checkout while a run of Turns did (ADR 0153), found in
  * the read model. Loaded with the Daemon: a session alone in its checkout costs only this.
  */
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
 import { dotGitsAbove } from "../git.ts";
@@ -76,6 +78,23 @@ const apart = (worktrees: WorktreePaths, a: SessionTurns, b: SessionTurns): bool
   return worktree !== undefined && !isWithin(worktree.path, outside.session.cwd);
 };
 
+/** `path` with its symlinks resolved, however much of it still exists. */
+export const resolvedPath = (path: string): string => {
+  const whole = realPathOrNull(path);
+  const parent = dirname(path);
+
+  if (whole !== null || parent === path) return whole ?? path;
+
+  return join(resolvedPath(parent), basename(path));
+};
+
+/** The nearest folder of `path` that still exists: git can't start in one that's gone. */
+export const existingFolder = (path: string): string => {
+  const parent = dirname(path);
+
+  return parent === path || existsSync(path) ? path : existingFolder(parent);
+};
+
 /** The `.git` that decides a directory's checkout; undefined outside any. */
 const checkoutOf = (dir: string) => dotGitsAbove(dir).at(-1);
 
@@ -96,12 +115,12 @@ export const neighbours = (
     if (other === cwd) return true;
 
     if (here === null) {
-      const path = realPathOrNull(cwd) ?? cwd;
+      const path = resolvedPath(cwd);
       here = { path, checkout: checkoutOf(path) };
     }
 
     // A folder removed since still held a session's work.
-    const there = realPathOrNull(other) ?? other;
+    const there = resolvedPath(other);
 
     if (isWithin(here.path, there) || isWithin(there, here.path)) return true;
 

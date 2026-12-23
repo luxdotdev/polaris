@@ -11,6 +11,7 @@ import { interruptibleGit } from "../interrupt.ts";
 import type { LineEdit } from "./edits.ts";
 import { mayWrite, type PathOf, pathsUnder, WriterBuilder } from "./evidence.ts";
 import {
+  existingFolder,
   overlaps,
   ownerOf,
   reachesBack,
@@ -156,7 +157,7 @@ const elsewhere = async (root: string, records: Iterable<SessionTurns>) => {
   const found = new Set<SessionId>();
 
   for (const { session } of new Set(records))
-    if ((await findRepoRoot(session.cwd)) !== root) found.add(session.id);
+    if ((await findRepoRoot(existingFolder(session.cwd))) !== root) found.add(session.id);
 
   return found;
 };

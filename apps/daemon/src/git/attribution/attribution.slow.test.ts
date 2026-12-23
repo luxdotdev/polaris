@@ -255,6 +255,31 @@ describe("two sessions in one checkout", () => {
     expect(await seen()).toEqual({ own: ["src/pears.ts"], teammate: false });
   });
 
+  it("what a session did in a folder it reached by a symlink stays its own once the folder is gone", async () => {
+    const checkout = await SharedCheckout.make({ ...FILES, "docs/guide.md": lines("guide") });
+    open.push(checkout);
+    const dir = tempDir("polaris-link-");
+    dirs.push(dir);
+    symlinkSync(checkout.root, join(dir, "orchard"));
+
+    const mine = await (
+      await checkout.session("Pears", { cwd: join(checkout.root, "src") })
+    ).start();
+
+    await mine.end();
+    const theirs = await checkout.session("Plums", { cwd: join(dir, "orchard", "docs") });
+    await theirs.start();
+    await theirs.blindCommand(() => checkout.write("src/plums.ts", "plum jam\n"));
+    await theirs.end();
+    checkout.remove("docs");
+    await mine.start();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+
+    expect((await mine.panel("session")).others).toMatchObject({ "src/plums.ts": ["Plums"] });
+    expect((await mine.diff("session", false, TEAMMATE)).text).not.toContain("plum");
+  });
+
   it("Turns still running are told apart against the working tree", async () => {
     const { mine, theirs } = await two();
     await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });

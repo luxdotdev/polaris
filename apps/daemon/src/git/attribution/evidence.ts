@@ -5,24 +5,17 @@
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ItemFileChange, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
-import { isWithin, realPathOrNull } from "../../files/fs.ts";
+import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
 import { leavesRunning } from "./leavesRunning.ts";
-import type { Window } from "./neighbours.ts";
+import { resolvedPath, type Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
 export type PathOf = (path: string) => string | null;
 
-/** `path` with the symlinks above it resolved, however much of it exists: a deleted file has none. */
-const resolved = (path: string): string => {
-  const whole = realPathOrNull(dirname(path));
-
-  if (whole !== null) return join(whole, basename(path));
-  const parent = dirname(path);
-
-  return parent === path ? path : join(resolved(parent), basename(path));
-};
+/** `path` with the symlinks above it resolved, not its own: git names the link. */
+const resolved = (path: string): string => join(resolvedPath(dirname(path)), basename(path));
 
 /**
  * Reads an item's path (absolute, or relative to the session's `cwd`) as git names it under
