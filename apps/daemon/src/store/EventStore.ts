@@ -64,6 +64,7 @@ import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { reservedReceiptNamespace } from "./receiptNamespace.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
+import type { TurnCreditReads } from "./turnCredits.ts";
 import {
   decodeEventRow,
   EventJson,
@@ -214,6 +215,8 @@ export class EventStore extends Context.Service<
     }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
+    /** Loaded on first use: only a Host that has had a Share reads them. */
+    readonly credits: Effect.Effect<TurnCreditReads>;
     /** Read positions and drafts (`continuity.ts`), outside the log. */
     readonly continuity: ContinuityStore;
     /** Line fingerprints of what each Turn wrote (`origins.ts`, ADR 0111), outside the log. */
@@ -452,6 +455,7 @@ export class EventStore extends Context.Service<
         readTurnItems,
         readSubagents,
         review: reviewReads(sql),
+        credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),
         continuity: continuityStore(sql),
         origins: originStore(sql),
       });
