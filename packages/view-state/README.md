@@ -110,6 +110,8 @@ A reconnect goes Away{last} → Ready{last} (the reopened feed keeps the old boo
 
 Away wins over everything else, so an end that arrives after the Host dropped reads as Away, never as a failure, and nothing depends on an effect having run first. A clean end with nothing in it is Empty, not a Loading that never ends.
 
+A Host with no Connection State yet reads as offline. A view that waits on its feed instead passes `unknownHost: "connected"`; `awayOf(connection, unknown)` is the same rule for a view that isn't a `ResourceView` (Requests' panel and sidebar).
+
 ## An action (08-1)
 
 ⌘↵ sent a Request twice: `send()` had no in-flight guard and `sending` was one flag per Agent Session. Keep one store per kind of action, outside any component, keyed by the record the action is on:
@@ -169,7 +171,18 @@ export const sendFront = (key: string, event: FrontEvent): FrontEffects => {
 
 A step that is handled but leaves the state, context (compared by `Equal.equals`) and status as they were is not a change: the store keeps the old snapshot, so `useSyncExternalStore` sees the same object and listeners don't hear. That is what 20-6's `moveOne` compared by hand. `send` still answers `handled` alone. Keep the context to immutable plain records: `Equal.equals` caches what it compared, and a class instance with only private fields reads as equal to any other.
 
-`MachineStore<S, E>` types a store for any machine; name the third parameter, `MachineStore<S, E, X>`, only to read `step`'s `emitted` typed.
+`MachineStore<S, E>` types a store for any machine; name the third parameter, `MachineStore<S, E, X>`, only to read `step`'s `emitted` typed. `createMachineStore` types it with `EmittedOf<M>`: xstate's own `EmittedFrom` reads the machine's type parameters by position, misses, and answers any event, so read emitted events through `EmittedOf` and never narrow them with a guard or a cast.
+
+## A task a machine waits on: `settle`
+
+A flow on its own machine sends `submit`, awaits a task, and sends the answer. If the task rejects, or throws before it returns its promise (`client()` gone, a bad argument), nothing answers and the machine stays in flight. `task().catch(…)` misses the second case. `settle` catches both, as `createActionStore.run` does:
+
+```ts
+if (!store.send(hostKey, { type: "read", token })) return;
+const result = await settle(() => client().read(hostKey), rejected);
+
+store.send(hostKey, result.ok ? { type: "answer", token, value: result.value } : { type: "fail", token, message: result.error.message });
+```
 
 ## A key that changes, and records that are done: `rekey`, `forgetSettled` (08-1)
 
@@ -185,6 +198,8 @@ export const runSend = (at: RequestsSessionKey, requestKey: string, task: () => 
 ```
 
 `to` takes `from`'s snapshot and replaces its own; a reply in flight for `to`'s own send is dropped (`run` answers `None`), and one for `from` lands on `to`. `createMachineStore` has the same `rekey`, without in-flight replies to move.
+
+`keys()` lists the keys that hold a snapshot of their own, in the order they first did, so a caller never keeps a Set of them beside the store.
 
 A keyed store never forgets on its own. `forgetSettled(where?)` drops every record that has nothing left to do: in the action store each one not pending, in a machine store each machine in a final state (the rename field's `handedOn` and `cancelled`, a send that `landed`). Call it where the records stop mattering, a closed session or a closed pane, never on a timer:
 
@@ -335,5 +350,7 @@ for (const { snapshot, rendered } of renderEach(walk, (s) => render(<Pane snapsh
 `events` lists each event once per payload that changes the outcome (`eventsIn` picks them per state instead); `serialize` (by default the value and the context as JSON) says when two snapshots are the same state. Each edge carries the `actions` its step emitted (`enq.emit`), so a test checks effects without stepping again. For a context that grows without bound (a counter, a queue), offer no events past a bound (`eventsIn: (s) => (s.context.n >= 3 ? [] : EVENTS)`); `limit` makes a walk that would never end throw instead. `src/action/machine.test.ts` and `src/graph.test.ts` are the worked examples.
 
 ## Tests
+
+Each store made after `trackStores()` is cleared by `clearStores()`, both from `@polaris/view-state/testing`. The Desktop App's and the Mobile App's test preloads call `trackStores()` before any test file loads and `clearStores()` after each test, so a module-level store never carries one test's records into the next. The app never calls `trackStores`, so it holds no list of stores.
 
 `bun run --cwd packages/view-state test` runs both tiers: the unit tests and `src/action/store.tear.ts`, the model of the action store under two submits in one round, replies in any order, views unmounting between a send and its reply, forgotten records, records re-keyed mid-flight or by a listener as the submit is heard, and settled records forgotten in bulk. The model, not the store, decides whether a submit had to run and whether `run` may answer `Some`.

@@ -13,7 +13,7 @@ import { send } from "../../session/dispatch.ts";
 import { isTerminalShown, runInTerminal, toggleTerminal } from "../../terminal/index.ts";
 import { openCheckout } from "../data/autoCheckout.ts";
 import type { CheckoutFix } from "./model/chip.ts";
-import { type After, followUpMachine, isFollowUpEffect } from "./model/followUp.ts";
+import { type After, followUpMachine, type FollowUpEffect } from "./model/followUp.ts";
 import type { Place } from "./model/hosts.ts";
 import { pullName, pullOf, watchKey } from "./model/watch.ts";
 import { runningCommand, startRun, stopRun } from "./run.ts";
@@ -37,10 +37,10 @@ const sendUpdate = (held: Held, discardChanges: boolean) =>
 /** What follows each checkout's update (08-7), keyed by `watchKey`, outside any component. */
 const followUps = createMachineStore(followUpMachine);
 
-const perform = (held: Held, emitted: ReadonlyArray<unknown>) => {
+const perform = (held: Held, emitted: ReadonlyArray<FollowUpEffect>) => {
   const pull = pullOf(held.checkout);
 
-  for (const effect of emitted.filter(isFollowUpEffect)) {
+  for (const effect of emitted) {
     if (effect.type === "restart") void startRun(held, effect.command);
     else if (pull !== null) void removeCheckout(held, { ...pull, pullId: null }, "user");
   }

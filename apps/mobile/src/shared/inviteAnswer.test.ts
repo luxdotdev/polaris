@@ -83,6 +83,14 @@ describe("an Invite's answer (19-9)", () => {
     expect(tag("acc-1:inv-1")).toBe("Answered");
   });
 
+  test("an Open that throws before it answers fails, not left Opening", async () => {
+    const answer = await answerInvite("k", "open", () => {
+      throw new Error("No account session");
+    });
+
+    expect([answer, tag("k")]).toEqual([{ failure: "No account session" }, "Failed"]);
+  });
+
   test("Decline while Open is on its way sends nothing, and reads Opening", async () => {
     const reply = Promise.withResolvers<{ hostKey: string }>();
     const opening = answerInvite("k", "open", () => reply.promise);

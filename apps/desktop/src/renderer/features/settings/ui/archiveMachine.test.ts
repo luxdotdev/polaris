@@ -5,6 +5,7 @@ import {
   archiveMachine,
   archiveViewOf,
   type ArchiveSnapshot,
+  createArchiveStore,
 } from "./archiveMachine.ts";
 
 const TOKENS = [1, 2];
@@ -116,5 +117,35 @@ describe("archiveViewOf (13-6)", () => {
         expect(tag === "Value").toBe(connected && value !== "failed" && shown !== undefined);
       }
     );
+  });
+});
+
+describe("a client that throws before it answers (13-6)", () => {
+  test("a read fails with its message, never left reading", async () => {
+    const store = createArchiveStore(() => {
+      throw new Error("No bridge");
+    });
+
+    await store.read("alpha");
+
+    expect([store.get("alpha").value, store.get("alpha").context.failure]).toEqual([
+      "failed",
+      "No bridge",
+    ]);
+  });
+
+  test("a save is refused with its message, never left saving", async () => {
+    const store = createArchiveStore(() => ({
+      read: () => Promise.resolve({ ok: true, value: { afterDays: 7 } }),
+      save: () => {
+        throw new Error("No bridge");
+      },
+    }));
+
+    await store.read("alpha");
+    const refusal = await store.save("alpha", 14);
+
+    expect(refusal).toEqual({ code: "Unknown", message: "No bridge" });
+    expect(store.get("alpha").value).not.toBe("saving");
   });
 });

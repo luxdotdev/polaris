@@ -2,14 +2,22 @@
  * Desktop test preload: the Client's copy reads as macOS on every runner, Vite's `?worker`
  * imports load as a Worker that can't start (tests parse on the main thread), happy-dom
  * never replaces Bun's fetch primitives, which main-process tests serve and read, and the DOM
- * exists before any test file loads, whatever order the runner's filesystem lists them in.
+ * exists before any test file loads, whatever order the runner's filesystem lists them in. Every
+ * keyed store is cleared after each test, so none carries one test's records into the next.
  */
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { clearStores, trackStores } from "@polaris/view-state/testing";
 import { plugin } from "bun";
+import { afterEach } from "bun:test";
 import { join } from "node:path";
 import { pinTestPlatform } from "../src/shared/platform.ts";
 
 pinTestPlatform("darwin");
+
+// Before any store's module loads, so each is tracked.
+trackStores();
+
+afterEach(clearStores);
 
 plugin({
   name: "vite-worker-stub",

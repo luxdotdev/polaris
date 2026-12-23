@@ -4,6 +4,7 @@
  * never shows on another. Subscribe with `useSyncExternalStore(store.subscribe, () => store.get(key))`.
  */
 import { Option } from "effect";
+import { settle } from "../settle.ts";
 import { createMachineStore, type MachineStore } from "./keyed.ts";
 import { type ActionSnapshot, actionMachine } from "./machine.ts";
 
@@ -19,7 +20,7 @@ export interface ActionStoreOptions<E> {
 
 export interface ActionStore<A, E> extends Pick<
   MachineStore<ActionSnapshot<A, E>, never>,
-  "get" | "subscribe" | "forget" | "forgetWhere" | "clear"
+  "get" | "subscribe" | "forget" | "forgetWhere" | "keys" | "clear"
 > {
   /** Drops every key that isn't pending (idle, done, failed), of those `where` accepts (all by default). */
   readonly forgetSettled: (where?: (key: string) => boolean) => void;
@@ -46,13 +47,7 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
   /** Each attempt in flight and the key its reply goes to; it follows a `rekey`. */
   const homes = new Map<number, string>();
 
-  const settle = async (task: () => Promise<Outcome<A, E>>): Promise<Outcome<A, E>> => {
-    try {
-      return await task();
-    } catch (cause) {
-      return { ok: false, error: options.defect(cause) };
-    }
-  };
+  const defect = (cause: unknown): Outcome<A, E> => ({ ok: false, error: options.defect(cause) });
 
   const run = async (key: string, task: () => Promise<Outcome<A, E>>) => {
     const attempt = ++attempts;
@@ -66,7 +61,7 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
       return Option.none();
     }
 
-    const outcome = await settle(task);
+    const outcome = await settle(task, defect);
     const home = homes.get(attempt) ?? key;
 
     homes.delete(attempt);
@@ -95,7 +90,7 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
     store.rekey(from, to);
   };
 
-  const { get, subscribe, forget, forgetWhere, clear } = store;
+  const { get, subscribe, forget, forgetWhere, keys, clear } = store;
 
-  return { get, subscribe, run, reset, forget, forgetWhere, forgetSettled, rekey, clear };
+  return { get, subscribe, run, reset, forget, forgetWhere, forgetSettled, rekey, keys, clear };
 };

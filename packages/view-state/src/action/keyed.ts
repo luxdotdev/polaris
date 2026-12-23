@@ -4,9 +4,9 @@
  */
 import { Equal } from "effect";
 import {
+  type ActorLogic,
   type AnyStateMachine,
   type EmitExecutableActionObject,
-  type EmittedFrom,
   type EventFromLogic,
   initialTransition,
   type InputFrom,
@@ -14,6 +14,15 @@ import {
   type SnapshotFrom,
   transition,
 } from "xstate";
+import { track } from "./tracked.ts";
+
+/**
+ * The events a machine emits, as its `schemas.emitted` types them. xstate's own `EmittedFrom`
+ * reads `StateMachine`'s parameters by position, misses since the machine grew two more, and
+ * answers any event; the emitted type is also `ActorLogic`'s fifth parameter, which still lines up.
+ */
+export type EmittedOf<M extends AnyStateMachine> =
+  M extends ActorLogic<infer _S, infer _E, infer _I, infer _Y, infer X> ? X : never;
 
 /** What one `step` did: whether the machine took the event, moved, and what it emitted. */
 export interface Step<S, X> {
@@ -56,6 +65,8 @@ export interface MachineStore<S, E, X = unknown> {
    * snapshot, replacing its own, and `from` starts fresh.
    */
   readonly rekey: (from: string, to: string) => void;
+  /** The keys that hold a snapshot of their own, in the order they first did. */
+  readonly keys: () => ReadonlyArray<string>;
   /** Drops every key (a test's teardown, a sign-out). */
   readonly clear: () => void;
 }
@@ -87,7 +98,7 @@ const emittedOf = <X>(actions: ReadonlyArray<{ readonly kind: string }>): X[] =>
 export const createMachineStore = <M extends AnyStateMachine>(
   machine: M,
   ...input: undefined extends InputFrom<M> ? [input?: InputFrom<M>] : [input: InputFrom<M>]
-): MachineStore<SnapshotFrom<M>, EventFromLogic<M>, EmittedFrom<M>> => {
+): MachineStore<SnapshotFrom<M>, EventFromLogic<M>, EmittedOf<M>> => {
   type S = SnapshotFrom<M>;
 
   const initial: S = initialTransition(machine, ...input)[0];
@@ -100,13 +111,13 @@ export const createMachineStore = <M extends AnyStateMachine>(
 
   const get = (key: string) => snapshots.get(key) ?? initial;
 
-  const step = (key: string, event: EventFromLogic<M>): Step<S, EmittedFrom<M>> => {
+  const step = (key: string, event: EventFromLogic<M>): Step<S, EmittedOf<M>> => {
     const before = get(key);
     const result = transition(machine, before, event);
 
     if (isUnhandled(before, result))
       return { handled: false, changed: false, snapshot: before, emitted: [] };
-    const emitted = emittedOf<EmittedFrom<M>>(result[1]);
+    const emitted = emittedOf<EmittedOf<M>>(result[1]);
     const changed = moved(before, result[0]);
 
     if (!changed) return { handled: true, changed, snapshot: before, emitted };
@@ -150,7 +161,11 @@ export const createMachineStore = <M extends AnyStateMachine>(
     notify();
   };
 
+  const keys = () => [...snapshots.keys()];
+
   const clear = () => forgetWhere(() => true);
 
-  return { get, subscribe, send, step, forget, forgetWhere, forgetSettled, rekey, clear };
+  track(clear);
+
+  return { get, subscribe, send, step, forget, forgetWhere, forgetSettled, rekey, keys, clear };
 };

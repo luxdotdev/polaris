@@ -4,7 +4,7 @@
  * one's answer lands, so a read that started before a save never puts the old value back. A read
  * asked while a save is out waits for it to settle, so it can't answer from before the save.
  */
-import { createMachineStore, type MachineStore } from "@polaris/view-state";
+import { createMachineStore, type MachineStore, settle } from "@polaris/view-state";
 import { Data } from "effect";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
@@ -187,7 +187,7 @@ export const createArchiveStore = (client: () => ArchiveClient): ArchiveStore =>
 
     // While a save is out the read waits: the save's settling sends it.
     if (store.step(hostKey, { type: "read", token }).snapshot.value !== "reading") return;
-    const result = await client().read(hostKey).catch(rejected);
+    const result = await settle(() => client().read(hostKey), rejected);
 
     store.send(
       hostKey,
@@ -201,7 +201,7 @@ export const createArchiveStore = (client: () => ArchiveClient): ArchiveStore =>
     const token = ++tokens;
 
     if (!store.send(hostKey, { type: "save", token, afterDays })) return null;
-    const result = await client().save(hostKey, afterDays).catch(rejected);
+    const result = await settle(() => client().save(hostKey, afterDays), rejected);
 
     if (result.ok) {
       const { emitted } = store.step(hostKey, { type: "saved", token });

@@ -12,3 +12,5 @@ export * from "./ask.ts";
 export * from "./latest.ts";
 
 export * from "./resource.ts";
+
+export * from "./settle.ts";

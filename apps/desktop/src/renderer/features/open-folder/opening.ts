@@ -4,7 +4,7 @@
  * carries a token, so a reply after a Dismiss or for an older open never lands.
  */
 import type { WorkspaceId } from "@polaris/protocol";
-import { createMachineStore } from "@polaris/view-state";
+import { createMachineStore, settle } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 
@@ -215,13 +215,6 @@ export interface OpeningClient {
 /** The dialog's one key: there is one ⌘O dialog. */
 const DIALOG = "dialog";
 
-const isOpened = (e: { readonly type: string }): e is Extract<OpeningEmitted, { type: "opened" }> =>
-  e.type === "opened";
-
-const isNotice = (e: {
-  readonly type: string;
-}): e is Extract<OpeningEmitted, { type: "noRepository" }> => e.type === "noRepository";
-
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 export interface Opened {
@@ -264,9 +257,10 @@ export const createOpenings = (
     path: string,
     origin?: "created"
   ) => {
-    const shown = await client
-      .show(hostKey, path, origin)
-      .catch((cause: unknown) => ({ error: messageOf(cause) }));
+    const shown = await settle<Awaited<ReturnType<OpeningClient["show"]>>>(
+      () => client.show(hostKey, path, origin),
+      (cause) => ({ error: messageOf(cause) })
+    );
 
     const { emitted } = step(
       "workspaceId" in shown
@@ -274,7 +268,7 @@ export const createOpenings = (
         : { type: "shown", token, workspaceId: null, error: shown.error }
     );
 
-    return emitted.filter(isOpened)[0] ?? null;
+    return emitted.find((e) => e.type === "opened") ?? null;
   };
 
   const open = async (client: OpeningClient, hostKey: string, path: string) => {
@@ -289,18 +283,18 @@ export const createOpenings = (
     const token = ++tokens;
 
     if (!store.send(DIALOG, { type: "create", token, hostKey, path })) return null;
-    const made = await client.make(hostKey, path).catch(messageOf);
+    const made = await settle(() => client.make(hostKey, path), messageOf);
 
     if (!step({ type: "made", token, error: made, init: canInit }).changed || made !== null)
       return null;
 
     if (canInit) {
-      const refused = await client.init(hostKey, path).catch(messageOf);
+      const refused = await settle(() => client.init(hostKey, path), messageOf);
       const initialized = step({ type: "initialized", token, error: refused });
 
       if (!initialized.changed) return null;
 
-      for (const notice of initialized.emitted.filter(isNotice)) notify(notice);
+      for (const notice of initialized.emitted) if (notice.type === "noRepository") notify(notice);
     }
 
     return show(client, token, hostKey, path, "created");
@@ -310,7 +304,11 @@ export const createOpenings = (
     const token = ++tokens;
 
     if (!store.send(DIALOG, { type: "pick", token, hostKey })) return null;
-    const path = await client.pick().catch(() => null);
+
+    const path = await settle(
+      () => client.pick(),
+      () => null
+    );
 
     if (!step({ type: "picked", token, path }).changed || path === null) return null;
 
