@@ -76,8 +76,41 @@ const TRACE_DIR = process.env.POLARIS_TRACE_DIR;
 /** The grace a Stop gets here: short, so runs reach the Daemon ending an unanswered one. */
 const INTERRUPT_GRACE = Duration.millis(8);
 
-/** Long enough after a Stop for its grace to run out and the Turn's end to commit. */
-const STOP_SETTLES_MS = 30;
+/** Waits until no Turn is still inside a Stop's grace: each has ended or is marked unconfirmed. */
+const stopsSettled = (world: World) =>
+  eventually("every Stop has run out its grace", () =>
+    [...world.model().sessions.values()].every(({ turns }) =>
+      turns.every(
+        (turn) =>
+          turn.status !== "working" ||
+          turn.interruptRequestedAt == null ||
+          turn.interruptUnconfirmedAt != null
+      )
+    )
+  );
+
+/** Lets the burst's Harness events in before the next step; the invariants hold either way. */
+const letEventsIn = async () => {
+  for (let turn = 0; turn < 50; turn++)
+    await new Promise<void>(function onTurn(resolve) {
+      setImmediate(resolve);
+    });
+};
+
+/** Has each Harness end its Turn, and waits until those ends are recorded. */
+const endTurns = async (world: World) => {
+  const before = new Set(world.endedTurns);
+
+  for (const s of SESSIONS) world.harness(s, "end", 0);
+
+  await eventually("each reported Turn end is recorded", () =>
+    [...world.model().sessions.values()].every(({ turns }) =>
+      turns.every(
+        ({ id, status }) => status !== "working" || before.has(id) || !world.endedTurns.has(id)
+      )
+    )
+  );
+};
 
 // ── fast-check commands ─────────────────────────────────────────────────────
 
@@ -279,8 +312,10 @@ class Burst extends Step {
     if (this.crashAfter === null) {
       await this.scheduler.waitIdle();
       await Promise.all(done);
+
       // A Stop gets its whole grace, so an unanswered one is ended before the next step.
-      await sleep(actions.some(isStop) ? STOP_SETTLES_MS : 2);
+      if (actions.some(isStop)) await stopsSettled(world);
+      await letEventsIn();
 
       return;
     }
@@ -339,7 +374,6 @@ class Disconnect extends Step {
   }
   override async step(world: World) {
     world.disconnect(this.device);
-    await sleep(2);
   }
   override toString() {
     return `Disconnect(${this.device})`;
@@ -373,8 +407,7 @@ class Retire extends Step {
     super();
   }
   override async step(world: World) {
-    for (const s of SESSIONS) world.harness(s, "end", 0);
-    await sleep(5);
+    await endTurns(world);
 
     for (const s of SESSIONS) {
       const command = Command.cases.ArchiveSession.make({
@@ -395,7 +428,6 @@ class Retire extends Step {
     });
 
     if (remove !== null) await world.dispatch(this.device, `cmd-${++idCounter}`, remove);
-    await sleep(2);
   }
   override toString() {
     return `Retire(${this.device})`;

@@ -122,7 +122,7 @@ const onHost = <A, E>(
         sharesLayer({
           fetch: server.fetch,
           now: server.now,
-          timing: { waitS: 2, pauseMs: 5, retryMs: 20 },
+          timing: TIMING,
           skewMs: 0,
         }).pipe(
           Layer.provide(
@@ -142,6 +142,44 @@ const onHost = <A, E>(
       Effect.scoped
     )
   );
+
+const TIMING = { waitS: 2, pauseMs: 5, retryMs: 20 };
+
+/** `server`, recording each request the Host sends it; `held` has the signal of each poll not yet answered. */
+const recorded = (server: FakeIssuer) => {
+  const asked: Array<string> = [];
+  const held = new Set<AbortSignal>();
+
+  const fetch: FakeIssuer["fetch"] = (url, init) => {
+    asked.push(new URL(url).pathname);
+    const answer = server.fetch(url, init);
+    const signal = init?.signal;
+
+    if (!new URL(url).searchParams.has("wait") || !signal) return answer;
+    held.add(signal);
+
+    return answer.finally(() => held.delete(signal));
+  };
+
+  return { asked, held, server: { ...server, fetch } };
+};
+
+/**
+ * Shares with someone else and waits for enough polls of theirs, one pause after another, that
+ * an earlier Share's poll would have been due among them.
+ */
+const pollsOfAnother = Effect.fnUntraced(function* (server: FakeIssuer) {
+  const shares = yield* Shares;
+  const other = InviteId.make("other-invite");
+  server.invite(other, CAPABILITY);
+  yield* shares.create(invite(server, { inviteId: other }), OWNER);
+
+  for (let poll = 0; poll * TIMING.pauseMs <= 2 * TIMING.retryMs; poll++) {
+    const before = server.polls();
+    server.list(other, []);
+    yield* until(() => server.polls() > before, "the other Share's next poll");
+  }
+});
 
 const invite = (server: FakeIssuer, fields: Partial<CreateInput> = {}) => ({
   target: ShareTarget.cases.Session.make({ sessionId: S1 }),
@@ -463,7 +501,7 @@ test.each(unvouched)(
 );
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
-  const server = await issuer();
+  const { asked, held, server } = recorded(await issuer());
   const { listed: phone, serve } = withSession();
 
   await onHost(
@@ -477,8 +515,12 @@ test("revoking ends the person's session and stops admitting the device at once,
       const session = serve(shares);
 
       expect(session.isClosed).toBe(false);
+      yield* until(() => held.size === 1, "the next poll to be held");
+      const [poll] = held;
       const revoked = yield* shares.revoke(share.id, OWNER);
 
+      // The poll in flight is dropped rather than left to the issuer's answer.
+      expect(poll?.aborted).toBe(true);
       // The person's open session is over by the time the owner has their answer.
       expect(session.isClosed).toBe(true);
       expect(revoked.revokedAt).not.toBeNull();
@@ -486,18 +528,20 @@ test("revoking ends the person's session and stops admitting the device at once,
       expect(shares.guests.peers()).toEqual([]);
       yield* until(() => server.revoked(INVITE), "the capability to be ended");
 
-      const asked = server.polls();
-      yield* Effect.sleep("50 millis");
-
-      expect(server.polls()).toBe(asked);
       expect((yield* shares.list(null))[0]?.log.at(-1)?._tag).toBe("Revoked");
+
+      const ofInvite = () => asked.filter((path) => path.includes(INVITE)).length;
+      const before = ofInvite();
+      yield* pollsOfAnother(server);
+
+      expect(ofInvite()).toBe(before);
       expect(yield* refusalOf(shares.renew(share.id, null, OWNER))).toBe("ended");
     })
   );
 });
 
 test("a Host whose Shares have all ended asks no issuer anything", async () => {
-  const server = await issuer();
+  const { asked, server } = recorded(await issuer());
   const root = tempDir("pl-shares-");
 
   await onHost(
@@ -507,17 +551,18 @@ test("a Host whose Shares have all ended asks no issuer anything", async () => {
       const shares = yield* Shares;
       const share = yield* shares.create(invite(server), OWNER);
       yield* shares.revoke(share.id, OWNER);
+      // Its end is told to the issuer, so the next start has nothing left to say.
+      yield* until(() => server.revoked(INVITE), "the capability to be ended");
     })
   );
 
-  const asked = server.polls();
-  const keys = server.jwksFetches();
+  asked.length = 0;
 
   // The Daemon starts again with only the revoked Share in its store.
-  await onHost(root, server, Effect.sleep("50 millis"));
+  await onHost(root, server, pollsOfAnother(server));
 
-  expect(server.polls()).toBe(asked);
-  expect(server.jwksFetches()).toBe(keys);
+  // Every request is the new Share's.
+  expect(asked.filter((path) => !path.includes("other-invite"))).toEqual([]);
 });
 
 test("a Share that expires ends its session, stops admitting its device and logs it; renewing admits it again", async () => {

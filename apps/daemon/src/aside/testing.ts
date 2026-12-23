@@ -8,7 +8,7 @@ import {
   TurnItem,
   type Turn,
 } from "@polaris/protocol";
-import { Deferred, type Duration, Effect, Layer, Stream } from "effect";
+import { Clock, Deferred, type Duration, Effect, Layer, Stream } from "effect";
 import { Engine } from "../engine/Engine.ts";
 import { engineLayer, type FakeDriver, fakeEngineParts } from "../engine/testing.ts";
 import { Availability } from "../harness/availability/Availability.ts";
@@ -93,6 +93,9 @@ export const asides: Effect.Effect<ReadonlyArray<Aside>, never, EventStore> = Ef
     })
 );
 
+/** Real time, also in a test that provides a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
+
 /** Polls until `ok`, for what a forked answer commits after the RPC returned. */
 export const eventually = <A, R>(
   read: Effect.Effect<A, never, R>,
@@ -109,7 +112,7 @@ export const eventually = <A, R>(
 
       if (Date.now() > deadline)
         return yield* Effect.die(new Error(`eventually timed out waiting for ${what}`));
-      yield* Effect.promise(() => Bun.sleep(5));
+      yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
     }
   });
 

@@ -132,14 +132,21 @@ describe.skipIf(!onWindows)("on Windows", () => {
     async () => {
       const home = newTempDir("polaris-squat-");
       homes.push(home);
-      let received = 0;
-      let connections = 0;
+      const connections: Array<{ received: string; closed: boolean }> = [];
 
-      const squatter = Bun.listen({
+      const squatter = Bun.listen<(typeof connections)[number]>({
         unix: localEndpoint(home, "win32"),
         socket: {
-          open: () => void connections++,
-          data: (_socket, data) => void (received += data.byteLength),
+          open: (socket) => {
+            socket.data = { received: "", closed: false };
+            connections.push(socket.data);
+          },
+          data: (socket, data) => {
+            socket.data.received += data.toString();
+          },
+          close: (socket) => {
+            socket.data.closed = true;
+          },
         },
       });
 
@@ -154,12 +161,30 @@ describe.skipIf(!onWindows)("on Windows", () => {
         await child.stdin.write("hello, Daemon?");
         await child.stdin.flush();
         const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-        await Bun.sleep(200);
+
+        // Accepted after the bridge's own, which has nothing more to deliver once it has closed.
+        const later = await Bun.connect({
+          unix: localEndpoint(home, "win32"),
+          socket: { data: () => {} },
+        });
+
+        later.write("later");
+        later.flush();
+        const isLater = (one: (typeof connections)[number]) => one.received === "later";
+        const deadline = Date.now() + 4000;
+
+        while (!connections.some(isLater) || connections.some((c) => !isLater(c) && !c.closed)) {
+          if (Date.now() > deadline) throw new Error(`the pipe saw ${JSON.stringify(connections)}`);
+          await Bun.sleep(10);
+        }
+
+        const bridge = connections.filter((one) => !isLater(one));
+        later.end();
 
         expect(code).toBe(BRIDGE_EXIT_UNTRUSTED_DAEMON);
         expect(stderr).toContain("is owned by S-1-5-32-544, not this user");
-        expect({ received }).toEqual({ received: 0 });
-        expect(connections).toBeLessThanOrEqual(1);
+        expect(bridge.map((one) => one.received).join("")).toBe("");
+        expect(bridge.length).toBeLessThanOrEqual(1);
       } finally {
         squatter.stop(true);
       }

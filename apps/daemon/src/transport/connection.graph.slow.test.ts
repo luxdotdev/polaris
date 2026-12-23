@@ -95,6 +95,9 @@ const replay = (steps: ReadonlyArray<ConnectionStep>) =>
       } satisfies ObservedConnection;
     });
 
+    // Real time: the TestClock only moves when a step moves it.
+    const liveClock = Clock.Clock.defaultValue();
+
     const settle = (expected: ObservedConnection, done: ReadonlyArray<ConnectionStep>) =>
       Effect.gen(function* () {
         const deadline = Date.now() + 3000;
@@ -114,8 +117,7 @@ const replay = (steps: ReadonlyArray<ConnectionStep>) =>
             );
           }
 
-          // Real time: the TestClock only moves when a step moves it.
-          yield* Effect.promise(() => Bun.sleep(1));
+          yield* Effect.sleep(1).pipe(Effect.provideService(Clock.Clock, liveClock));
         }
       });
 

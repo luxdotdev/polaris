@@ -178,8 +178,19 @@ test("a wake too large to fit is refused here, and the Host's relay socket stays
 
       expect(outcome).toBe("refused");
       expect(held).toHaveLength(0);
-      yield* Effect.sleep("200 millis");
+
+      // Refused on that socket, the relay would have dropped it before this wake's answer.
+      const next = yield* Effect.forkChild(route.wake(target, message("Approve?")));
+
+      const request = yield* waitUntil(
+        Effect.sync(() => held[0]),
+        "the push service to get the next wake"
+      );
+
+      request.answer("sent");
+      expect(yield* Fiber.join(next)).toBe("sent");
       expect((yield* route.status).connected).toBe(true);
+      held.length = 0;
     })
   );
 }, 30_000);

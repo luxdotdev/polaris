@@ -2,7 +2,7 @@
  * Presence over the real transport (ENG-495): a Desktop App connection's report is a lease
  * that ends on `away`, when it lapses, or the moment its connection closes.
  */
-import { expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { join } from "node:path";
 import { connectRpcWith, socketTransport } from "@polaris/client";
 import { DaemonRpcs } from "@polaris/protocol";
@@ -20,6 +20,10 @@ const hello = {
   capabilities: [],
   ...TEST_USER_KEY,
 };
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 /** A Daemon with a `leaseMs` lease, the transport's own HostPresence, and a way to connect. */
 const daemon = (leaseMs: number) =>
@@ -61,10 +65,10 @@ const daemon = (leaseMs: number) =>
     return { presence, connect };
   });
 
-/** Polls `probe` for up to a second: the server sees a closed socket a moment later. */
+/** Polls `probe` for up to ten seconds: the server sees a closed socket a moment later. */
 const eventually = (probe: () => boolean) =>
   Effect.gen(function* () {
-    for (let i = 0; i < 100 && !probe(); i++) yield* Effect.sleep("10 millis");
+    for (let i = 0; i < 1000 && !probe(); i++) yield* Effect.sleep("10 millis");
 
     return probe();
   });
@@ -100,15 +104,17 @@ test("a present lease that isn't renewed lapses", () =>
       Effect.gen(function* () {
         const { presence, connect } = yield* daemon(200);
         const mac = yield* connect;
+        jest.useFakeTimers();
 
         yield* mac.client["presence.report"]({ presence: "present" });
-        yield* Effect.sleep("100 millis");
+        jest.advanceTimersByTime(100);
         // A renewal moves the lapse on.
         yield* mac.client["presence.report"]({ presence: "present" });
-        yield* Effect.sleep("150 millis");
+        jest.advanceTimersByTime(199);
         expect(presence.present()).toBe(true);
-        yield* Effect.sleep("150 millis");
+        jest.advanceTimersByTime(1);
         expect(presence.present()).toBe(false);
+        jest.useRealTimers();
       })
     )
   ));
@@ -123,9 +129,11 @@ test("the connection that reported present most recently is remembered, through 
         const ids = Array.from({ length: 2 }, (_, i) => i);
 
         expect(ids.map((id) => presence.lastPresentAt(id))).toEqual([null, null]);
+        jest.useFakeTimers();
         yield* mac.client["presence.report"]({ presence: "present" });
-        yield* Effect.sleep("5 millis");
+        jest.advanceTimersByTime(5);
         yield* laptop.client["presence.report"]({ presence: "present" });
+        jest.useRealTimers();
         const macAt = presence.lastPresentAt(0) ?? Number.NaN;
         const laptopAt = presence.lastPresentAt(1) ?? Number.NaN;
 

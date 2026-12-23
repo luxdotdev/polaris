@@ -257,7 +257,14 @@ execveOnly("execve hand-off", () => {
     while (!existsSync(pidFile) && Date.now() < deadline) {}
 
     process.kill(daemon.pid, "SIGUSR2");
-    await Bun.sleep(300);
+    const booted = daemon;
+    // It serves only once it is past the signal; one killed by it never does.
+    await waitFor(
+      () =>
+        existsSync(join(home, "daemon.sock")) ||
+        booted.exitCode !== null ||
+        booted.signalCode !== null
+    );
     expect({ exit: daemon.exitCode, signal: daemon.signalCode }).toEqual({
       exit: null,
       signal: null,

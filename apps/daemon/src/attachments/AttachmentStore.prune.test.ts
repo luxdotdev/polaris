@@ -22,8 +22,17 @@ const takePause = (path: PathLike) => {
 
 const real = { ...fs };
 
+/** Every directory the store has asked for, settled or not. */
+const made: Array<Promise<unknown>> = [];
+
 await mock.module("node:fs/promises", () => ({
   ...real,
+  mkdir: (...args: Parameters<typeof fs.mkdir>) => {
+    const making = real.mkdir(...args);
+    made.push(making);
+
+    return making;
+  },
   readdir: async (...args: Parameters<typeof fs.readdir>) => {
     const entries = await real.readdir(...args);
     const whilePaused = entries.length === 0 ? takePause(args[0]) : null;
@@ -45,6 +54,7 @@ const cleanup: Array<string> = [];
 
 afterEach(() => {
   paused = null;
+  made.length = 0;
 
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
 });
@@ -83,7 +93,9 @@ test("a stage into a folder survives the removal of that folder's last attachmen
       owner: join(root, s1),
       whilePaused: async () => {
         staged = Effect.runPromise(store.stage(stageInput("ws-new")));
-        await Bun.sleep(50);
+        // A stage that ignores the removal makes its folder in this turn: let that finish first.
+        await new Promise((turn) => setImmediate(turn));
+        await Promise.all(made);
       },
     };
 

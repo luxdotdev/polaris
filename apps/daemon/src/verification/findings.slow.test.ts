@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { type DaemonClient, openHostFeed } from "@polaris/client";
 import {
   ApprovalDecision,
+  BackgroundTask,
   Command,
   CommandRejected,
   DomainEvent,
@@ -48,6 +49,7 @@ import {
   tempDir,
   waitFor,
   waitForModel,
+  waitUntil,
   type FakeHarnessSession,
 } from "../engine/testing.ts";
 import { EventStore, LiveItem } from "../store/EventStore.ts";
@@ -129,14 +131,18 @@ test("the host feed follows a Turn that records items and checkpoints", async ()
       });
 
       yield* Effect.forkScoped(Stream.runDrain(feed.stream));
-      yield* Effect.sleep(20);
+      yield* waitUntil(() => feed.lastSequence() !== null, undefined, "the feed's Snapshot");
       yield* startSession(SessionId.make("s1"));
 
       const model = yield* waitFor(
         (m) => m.sessions.get(SessionId.make("s1"))?.session.state === "idle"
       );
 
-      yield* Effect.sleep(100);
+      yield* waitUntil(
+        () => (feed.lastSequence() ?? 0) >= model.sequence,
+        undefined,
+        "the feed to catch up"
+      );
 
       return { last: feed.lastSequence(), cut: model.sequence, opens: opens.length };
     })
@@ -173,7 +179,6 @@ test("archiving an In Terminal session mid-Turn is refused, and nothing is left 
       yield* startSession(s);
       yield* dispatch(Command.cases.OpenInTerminal.make({ sessionId: s }));
       yield* waitFor((m) => m.sessions.get(s)?.session.state === "in-terminal");
-      yield* Effect.sleep(20);
       // The user types a Turn in the terminal UI, which asks for approval.
       const turnId = TurnId.make("t-typed");
       claude.follow.emit(
@@ -270,10 +275,13 @@ test("a late approval request cannot leave a session Working without a Turn", as
           title: "Run a command",
           detail: null,
           options: [],
+        }),
+        // Handled after the late request, so once it is recorded the request was too, or was ignored.
+        HarnessEvent.BackgroundTasksChanged({
+          tasks: [new BackgroundTask({ id: "build", kind: "command", description: "Build" })],
         })
       );
-      yield* waitFor((m) => m.sessions.get(s)?.turns[0]?.status === "completed");
-      yield* Effect.sleep(50);
+      yield* waitFor((m) => m.sessions.get(s)?.session.backgroundTasks.length === 1);
       const late = (yield* Effect.flatMap(EventStore, (store) => store.model)).sessions.get(s)!;
       expect(late.pending.size).toBe(0);
       expect(late.session.state).toBe("idle");

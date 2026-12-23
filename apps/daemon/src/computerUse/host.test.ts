@@ -11,7 +11,8 @@ import {
   DesktopApp,
   SessionId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Option, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { ComputerUseHelper } from "../service/computerUse/index.ts";
 import { ComputerUseHost } from "./host.ts";
 import {
@@ -308,10 +309,40 @@ const arc = DesktopApp.make({
   icon: null,
 });
 
-const take = (feed: Stream.Stream<ComputerUseItem>, count: number) =>
-  Effect.map(Stream.runCollect(Stream.take(feed, count)), (items) =>
-    items.map((item) => item._tag)
-  );
+/** The feed's tags as they arrive, collected in the background; `reach(n)` waits for the nth. */
+const following = (feed: Stream.Stream<ComputerUseItem>) =>
+  Effect.gen(function* () {
+    const tags: Array<ComputerUseItem["_tag"]> = [];
+    const waiting: Array<{ count: number; reached: Deferred.Deferred<void> }> = [];
+
+    const fiber = yield* feed.pipe(
+      Stream.runForEach((item) =>
+        Effect.suspend(() => {
+          tags.push(item._tag);
+
+          return Effect.forEach(
+            waiting.filter(({ count }) => tags.length >= count),
+            ({ reached }) => Deferred.succeed(reached, undefined),
+            { discard: true }
+          );
+        })
+      ),
+      Effect.forkChild
+    );
+
+    const reach = (count: number) =>
+      Effect.gen(function* () {
+        if (tags.length >= count) return;
+        const reached = yield* Deferred.make<void>();
+        waiting.push({ count, reached });
+        yield* Deferred.await(reached);
+      });
+
+    return { tags, reach, stop: Fiber.interrupt(fiber) };
+  });
+
+/** One `Status`, `AllowedApps` and `ControlledApps`: with them the feed follows every change. */
+const FIRST_ITEMS = 3;
 
 test("the Host feed sends one of each first, then only what changed", async () => {
   const host = fakeHost();
@@ -327,14 +358,17 @@ test("the Host feed sends one of each first, then only what changed", async () =
 
   const items = await run({ probe, file: join(host.root, "cu.json") }, (service) =>
     Effect.gen(function* () {
-      const watched = yield* Effect.forkChild(take(service.feed, 7));
-      yield* Effect.sleep(20);
+      const watched = yield* following(service.feed);
+      yield* watched.reach(FIRST_ITEMS);
       yield* service.allowApp(figma);
       yield* service.setControlledApps([controlled]);
       yield* service.enable;
       yield* service.disable;
 
-      return yield* Fiber.join(watched);
+      yield* watched.reach(8);
+      yield* watched.stop;
+
+      return watched.tags;
     })
   );
 
@@ -347,6 +381,7 @@ test("the Host feed sends one of each first, then only what changed", async () =
     "Status",
     // Turning off publishes the released apps and the new status.
     "ControlledApps",
+    "Status",
   ]);
 });
 
@@ -413,14 +448,18 @@ macTest("watching the Host checks it once and never again until asked", async ()
       Effect.gen(function* () {
         yield* service.enable;
         const first = helper.calls().length;
-        const watched = yield* Effect.forkChild(Stream.runDrain(service.feed));
-        yield* Effect.sleep(50);
+        const watched = yield* following(service.feed);
+        yield* watched.reach(FIRST_ITEMS);
+        yield* TestClock.adjust("1 hour");
+        yield* service.allowApp(figma);
+        yield* watched.reach(FIRST_ITEMS + 1);
         const idle = helper.calls().length;
-        yield* Fiber.interrupt(watched);
+        yield* watched.stop;
+        // Checks run one at a time, so one a timer had begun would be counted by now.
         yield* service.ensure;
 
         return [first, idle, helper.calls().length];
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
   );
 
   expect(calls).toEqual([1, 1, 2]);

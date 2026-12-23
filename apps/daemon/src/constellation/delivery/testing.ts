@@ -161,6 +161,9 @@ export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<t
   yield* awaitDelivery(ended.sequence);
 });
 
+/** Real time, though a world runs on a TestClock. */
+const liveClock = Clock.Clock.defaultValue();
+
 /** Poll a positive condition; the monotonic deadline is only a hang guard. */
 export const wait = Effect.fnUntraced(function* (
   predicate: () => Effect.Effect<boolean>,
@@ -170,7 +173,7 @@ export const wait = Effect.fnUntraced(function* (
 
   do {
     if (yield* predicate()) return;
-    yield* Effect.promise(() => Bun.sleep(5));
+    yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
   } while (performance.now() < deadline);
 
   if (yield* predicate()) return;

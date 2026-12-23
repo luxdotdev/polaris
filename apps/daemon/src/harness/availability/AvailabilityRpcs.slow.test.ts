@@ -47,7 +47,7 @@ const fakeHost = () => {
     `if [ "$1" = "--version" ]; then
   if [ -e "${shPath(hold)}" ]; then
     echo x > "${shPath(started)}"
-    while [ ! -e "${shPath(release)}" ]; do /bin/sleep 0.01; done
+    while [ -e "${shPath(started)}" ] && [ ! -e "${shPath(release)}" ]; do :; done
   fi
   echo x >> "${shPath(counter)}"; echo 'codex-cli 0.158.0'; exit 0
 fi

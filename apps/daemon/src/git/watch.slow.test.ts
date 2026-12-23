@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, utimesSync } from "node:fs";
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, Exit, Layer, Queue, Stream } from "effect";
+import { Effect, Exit, Layer, Option, Queue, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../files/testing.ts";
 import { gitText } from "./git.ts";
@@ -16,17 +16,30 @@ afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
 });
 
-/** Watches `cwd` and counts changes; `settled` waits out stray events from setup. */
+/**
+ * Moves a file of git's state that no command here reads, until `seen` says a watch reported
+ * it: a native watch may start some time after it is asked for.
+ */
+const armed = async (gitDir: string, seen: () => boolean) => {
+  const deadline = Date.now() + 10_000;
+
+  while (!seen()) {
+    if (Date.now() > deadline) throw new Error("the watch never reported a change");
+    writeFileSync(join(gitDir, "ORIG_HEAD"), `${Date.now()}\n`);
+    await Bun.sleep(20);
+  }
+};
+
+/** Watches `cwd` and counts changes, once it reports them and setup's own have stopped. */
 const watching = async (cwd: string) => {
   let count = 0;
-  const stop = watchGitState(await gitDirsOf(cwd), () => count++);
+  const dirs = await gitDirsOf(cwd);
+  const stop = watchGitState(dirs, () => count++);
   cleanup.push(stop);
-  await Bun.sleep(150);
-  count = 0;
   // Changes since the last `next`: on Windows they arrive while the git call is still running.
   let seen = 0;
 
-  return {
+  const watch = {
     count: () => count,
     /** Resolves true once a change has arrived, false after `ms` without one. */
     next: async (ms = 3000) => {
@@ -38,6 +51,12 @@ const watching = async (cwd: string) => {
       return arrived;
     },
   };
+
+  await armed(dirs.gitDir, () => count > 0);
+
+  while (await watch.next(150));
+
+  return watch;
 };
 
 const repo = async () => {
@@ -192,7 +211,14 @@ describe("git.watch", () => {
         Effect.gen(function* () {
           const client = yield* RpcTest.makeClient(GitRpcs);
           const items = yield* client["git.watch"]({ cwd: root }, { asQueue: true });
-          yield* Effect.sleep("200 millis");
+          const { gitDir } = yield* Effect.promise(() => gitDirsOf(root));
+          yield* Effect.promise(() => armed(gitDir, () => Queue.sizeUnsafe(items) > 0));
+
+          // Until the probes' own items have stopped, one can't be told from the add's.
+          while (
+            Option.isSome(yield* Queue.take(items).pipe(Effect.timeoutOption("250 millis")))
+          ) {}
+
           yield* Effect.promise(() => gitText(root, ["add", "a.txt"]));
 
           return yield* Queue.take(items).pipe(Effect.timeout("3 seconds"));

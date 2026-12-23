@@ -54,8 +54,8 @@ describe.skipIf(!enabled)("Claude driver against the real claude", () => {
         })
       );
 
-      for (let i = 0; i < 1200 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
-        await Bun.sleep(100);
+      for (let i = 0; i < 2400 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
+        await Bun.sleep(50);
 
       const ended = events.find(HarnessEvent.$is("TurnEnded"));
       expect(ended).toMatchObject({ status: "completed" });
@@ -112,8 +112,8 @@ describe.skipIf(!enabled)("Claude driver against the real claude", () => {
         })
       );
 
-      for (let i = 0; i < 1200 && !events.some(HarnessEvent.$is("TitleSuggested")); i++)
-        await Bun.sleep(100);
+      for (let i = 0; i < 2400 && !events.some(HarnessEvent.$is("TitleSuggested")); i++)
+        await Bun.sleep(50);
 
       const title = events.find(HarnessEvent.$is("TitleSuggested"))?.title ?? "";
       expect(title.toLowerCase()).toContain("postgres");
@@ -186,8 +186,8 @@ describe.skipIf(!enabled)("Claude driver against the real claude", () => {
         })
       );
 
-      for (let i = 0; i < 1200 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
-        await Bun.sleep(100);
+      for (let i = 0; i < 2400 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
+        await Bun.sleep(50);
 
       expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });
 
@@ -251,8 +251,8 @@ describe.skipIf(!enabled)("Claude driver against the real claude", () => {
         })
       );
 
-      for (let i = 0; i < 1800 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
-        await Bun.sleep(100);
+      for (let i = 0; i < 3600 && !events.some(HarnessEvent.$is("TurnEnded")); i++)
+        await Bun.sleep(50);
       await Effect.runPromise(Scope.close(scope, Exit.void));
       await done;
 

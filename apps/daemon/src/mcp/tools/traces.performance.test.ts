@@ -219,7 +219,10 @@ perf(
 
       const started = performance.now();
       const call = f.tool("trace").call({ id: TRACE_ID });
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      // The call has begun its reads by the next turn.
+      await new Promise<void>(function onTurn(resolve) {
+        setImmediate(resolve);
+      });
       const listStarted = performance.now();
 
       const listing = Effect.runPromise(

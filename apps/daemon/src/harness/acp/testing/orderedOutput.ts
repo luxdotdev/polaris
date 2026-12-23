@@ -15,7 +15,7 @@ const isTransient = Schema.is(
  */
 export const orderedOutput = (
   write: WriteFd = (bytes, offset) => writeSync(1, bytes, offset),
-  wait: () => Promise<void> = () => Bun.sleep(5)
+  wait?: () => Promise<void>
 ) => {
   let tail: Promise<void> = Promise.resolve();
 
@@ -27,7 +27,9 @@ export const orderedOutput = (
         offset += write(bytes, offset);
       } catch (error) {
         if (!isTransient(error)) throw error;
-        await wait();
+
+        if (wait === undefined) await Bun.sleep(5);
+        else await wait();
       }
     }
   };

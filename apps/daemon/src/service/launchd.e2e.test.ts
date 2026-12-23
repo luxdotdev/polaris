@@ -55,7 +55,7 @@ const until = async (what: string, check: () => boolean, ms = 15_000) => {
 
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(100);
+    await Bun.sleep(50);
   }
 };
 

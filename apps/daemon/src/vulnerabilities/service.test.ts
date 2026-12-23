@@ -27,7 +27,7 @@ import {
   VulnerabilityRpcs,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Result, Schema, type Scope, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { EventStore } from "../store/EventStore.ts";
 import { VulnerabilityCaller } from "./commands.ts";
@@ -372,14 +372,17 @@ test("watch serves the list, then only the records each change touched", async (
     Effect.gen(function* () {
       const rpc = yield* rpcClient;
 
+      const listed = yield* Deferred.make<void>();
+
       const feed = yield* rpc["vulnerabilities.watch"]({ workspaceId: HOME }).pipe(
+        Stream.tap(() => Deferred.succeed(listed, undefined)),
         Stream.take(2),
         Stream.runCollect,
         Effect.forkScoped
       );
 
-      // Let the feed subscribe; another Workspace's change must not reach it.
-      yield* Effect.sleep("20 millis");
+      // Subscribed once it has listed; another Workspace's change must not reach it.
+      yield* Deferred.await(listed);
       yield* record(OUTSIDER, "Verbose errors leak stack traces", "src/errors.ts");
       yield* start(FINDER, "the jobs");
 

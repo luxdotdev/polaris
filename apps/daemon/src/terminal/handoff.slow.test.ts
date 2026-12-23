@@ -224,8 +224,15 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
 
       checkpoint("post-upgrade input replayed");
       await call({ op: "resize", id, cols: 100, rows: 40 }, Ok);
-      await Bun.sleep(200); // the adopted PTY resizes through stty
-      await call({ op: "input", id, text: "stty size\n" }, Ok);
+      // The adopted PTY resizes through stty, so the shell waits for the new size to land.
+      await call(
+        {
+          op: "input",
+          id,
+          text: "until stty size | grep -q '^40 1'; do sleep 0.05; done; stty size\n",
+        },
+        Ok
+      );
       await readUntil(id, "40 100");
 
       checkpoint("resize verified");

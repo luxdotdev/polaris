@@ -363,28 +363,26 @@ test.each([".env", "~draft"])(
 test("20 open tabs share one parent watcher and cancel all native watches", async () => {
   const paths = Array.from({ length: 20 }, (_, i) => join(root, `file-${i}`));
   await Promise.all(paths.map((path) => writeFile(path, "text")));
-  let initial = 0;
+  const reported: Array<string> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         for (const path of paths) {
           yield* watchFile(path).pipe(
-            Stream.tap(() =>
-              Effect.sync(() => {
-                initial++;
-              })
-            ),
+            Stream.tap(() => Effect.sync(() => void reported.push(path))),
             Stream.runDrain,
             Effect.forkScoped
           );
         }
 
         yield* Effect.promise(async () => {
-          for (let i = 0; i < 100 && initial < 20; i++) await Bun.sleep(10);
-          expect(initial).toBe(20);
+          await until(() => reported.length >= 20);
+          expect(reported.toSorted()).toEqual(paths.toSorted());
           expect(openFileWatchCount()).toBe(1);
-          await Bun.sleep(100);
-          expect(initial).toBe(20);
+          // One edit has every tab recheck its file: only the edited one has anything to report.
+          await writeFile(paths[0]!, "edited");
+          await until(() => reported.length > 20);
+          expect(reported.slice(20)).toEqual([paths[0]!]);
         });
       })
     )

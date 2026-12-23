@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AppId, AppRef, AppWindow, SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { Effect, Option, Queue, Stream } from "effect";
 import { MAX_KEPT_SCREENSHOTS, type PreviewTarget, PreviewTargets } from "./targets.ts";
 
 const session = SessionId.make("s1");
@@ -36,12 +36,18 @@ test("a watcher hears the target now, each action of its session, and its forget
       const targets = yield* PreviewTargets;
       yield* targets.acted(session, { app: textEdit, window: windowOf("7"), screenshot: null });
 
-      const seen = yield* targets
-        .watch(session)
-        .pipe(Stream.map(windowId), Stream.take(5), Stream.runCollect, Effect.forkChild);
+      const seen = yield* Queue.unbounded<Option.Option<string>>();
 
-      yield* Effect.sleep("20 millis");
+      yield* targets.watch(session).pipe(
+        Stream.map(windowId),
+        Stream.runForEach((window) => Queue.offer(seen, window)),
+        Effect.forkChild
+      );
+
+      // Each is taken before the next action, so one too many would stand in the next one's place.
+      expect(yield* Queue.take(seen)).toEqual(Option.some("7"));
       yield* targets.acted(session, { app: textEdit, window: windowOf("8"), screenshot: null });
+      expect(yield* Queue.take(seen)).toEqual(Option.some("8"));
       // Another session's action is not this watcher's.
       yield* targets.acted(SessionId.make("other"), {
         app: textEdit,
@@ -50,16 +56,11 @@ test("a watcher hears the target now, each action of its session, and its forget
       });
       // The same window again is still told: it restarts a capture that stopped.
       yield* targets.acted(session, { app: textEdit, window: windowOf("8"), screenshot: null });
+      expect(yield* Queue.take(seen)).toEqual(Option.some("8"));
       yield* targets.forget(session);
+      expect(yield* Queue.take(seen)).toEqual(Option.none());
       yield* targets.acted(session, { app: textEdit, window: windowOf("9"), screenshot: null });
-
-      expect(yield* Fiber.join(seen)).toEqual([
-        Option.some("7"),
-        Option.some("8"),
-        Option.some("8"),
-        Option.none(),
-        Option.some("9"),
-      ]);
+      expect(yield* Queue.take(seen)).toEqual(Option.some("9"));
     })
   ));
 

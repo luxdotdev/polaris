@@ -13,10 +13,11 @@ import {
   TurnTrigger,
   TurnItem,
 } from "@polaris/protocol";
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Predicate, Stream } from "effect";
+import { Deferred, Duration, Effect, Fiber, Layer, Predicate, Stream } from "effect";
 import { Checkpoints } from "../services.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { onTestClock } from "./Engine.clock.testing.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -521,7 +522,7 @@ test.each([false, true])(
 
 test("background inactivity cap re-arms on streamed work, stops the Harness and records its reason", async () => {
   const driver = makeFakeDriver("codex");
-  await run(
+  await onTestClock(
     engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
@@ -529,7 +530,7 @@ test("background inactivity cap re-arms on streamed work, stops the Harness and 
       idleTimeout: Duration.millis(10),
       backgroundIdleTimeout: Duration.millis(100),
     }),
-    Effect.gen(function* () {
+    Effect.fnUntraced(function* ({ adjust, sleeps, touched }) {
       const sessionId = SessionId.make("cap");
       const turnId = yield* startWorking(driver, sessionId);
       const harness = driver.latest(sessionId)!;
@@ -540,7 +541,9 @@ test("background inactivity cap re-arms on streamed work, stops the Harness and 
         HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
       );
       yield* waitFor((model) => model.sessions.get(sessionId)?.session.state === "idle");
-      yield* Effect.sleep(Duration.millis(60));
+      yield* waitUntil(() => sleeps.includes(100), undefined, "the background cap to start");
+      yield* adjust(60);
+      const before = touched();
       harness.emit(
         HarnessEvent.ItemDelta({
           turnId,
@@ -549,8 +552,13 @@ test("background inactivity cap re-arms on streamed work, stops the Harness and 
           text: "Still running",
         })
       );
-      yield* Effect.sleep(Duration.millis(60));
+      yield* waitUntil(() => touched() > before, undefined, "the streamed work to count");
+      // The cap comes due 100 ms after the Turn ended, and waits out what the work added.
+      yield* adjust(40);
+      yield* waitUntil(() => sleeps.includes(60), undefined, "the cap to re-arm");
+      yield* adjust(59);
       expect(harness.closed).toBe(false);
+      yield* adjust(1);
 
       const model = yield* waitFor(
         (model) => model.sessions.get(sessionId)?.session.state === "dormant"
@@ -743,23 +751,6 @@ test.each([false, true])(
 );
 
 test("background progress updates one sleeping timer and expiry sleeps only the remainder", async () => {
-  const clock = Effect.runSync(Clock.Clock);
-  const sleeps: Array<number> = [];
-
-  const timedClock: Clock.Clock = {
-    currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
-    currentTimeMillis: clock.currentTimeMillis,
-    currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
-    currentTimeNanos: clock.currentTimeNanos,
-    monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
-    monotonicTimeNanos: clock.monotonicTimeNanos,
-    sleep: (duration) => {
-      sleeps.push(Duration.toMillis(duration));
-
-      return clock.sleep(duration);
-    },
-  };
-
   const driver = makeFakeDriver("codex");
 
   const layer = engineLayer({
@@ -769,8 +760,9 @@ test("background progress updates one sleeping timer and expiry sleeps only the 
     backgroundIdleTimeout: Duration.millis(200),
   });
 
-  await Effect.runPromise(
-    Effect.gen(function* () {
+  await onTestClock(
+    layer,
+    Effect.fnUntraced(function* ({ adjust, sleeps, touched }) {
       const sessionId = SessionId.make("single-timer");
       const turnId = yield* startWorking(driver, sessionId);
       const harness = driver.latest(sessionId)!;
@@ -781,7 +773,9 @@ test("background progress updates one sleeping timer and expiry sleeps only the 
         HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
       );
       yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
-      yield* Effect.sleep(Duration.millis(60));
+      yield* waitUntil(() => sleeps.includes(200), undefined, "the background cap to start");
+      yield* adjust(60);
+      const before = touched();
 
       for (let i = 0; i < 20; i++)
         harness.emit(
@@ -792,11 +786,14 @@ test("background progress updates one sleeping timer and expiry sleeps only the 
             text: "Still running",
           })
         );
-      yield* Effect.sleep(Duration.millis(60));
+      yield* waitUntil(() => touched() >= before + 20, undefined, "all the progress to count");
+      yield* adjust(140);
+      yield* waitUntil(() => sleeps.includes(60), undefined, "the sleep of the remainder");
       expect(sleeps.filter((ms) => ms === 200)).toHaveLength(1);
+      yield* adjust(60);
       yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
-      expect(sleeps.some((ms) => ms > 0 && ms < 200)).toBe(true);
+      expect(sleeps.filter((ms) => ms === 60)).toHaveLength(1);
       yield* waitUntil(() => harness.closed);
-    }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, timedClock))
+    })
   );
 });
