@@ -665,7 +665,7 @@
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/vulnerabilities/import/read.ts": {
-      "polaris/named-async-callback": 5
+      "polaris/named-async-callback": 4
     },
     "apps/daemon/src/workspaces/presence.ts": {
       "polaris/named-async-callback": 2

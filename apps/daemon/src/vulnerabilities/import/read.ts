@@ -1,12 +1,13 @@
 /**
  * Reading an import from the Host (ENG-1087): every file is a regular one under
  * `IMPORT_LIMITS.bytes`, opened without following a symlink at its name. An agent's files are
- * opened descriptor by descriptor beneath one of its roots, so no symlink is followed below it.
+ * opened descriptor by descriptor beneath one of its held roots (`anchor.ts`).
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, read } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { Effect, Schema } from "effect";
+import type { Anchor } from "./anchor.ts";
 import { IMPORT_LIMITS, importRefused } from "./report.ts";
 
 /** Windows has no `O_NOFOLLOW` (nor `O_NONBLOCK`): there `openAnywhere` checks the name itself. */
@@ -20,9 +21,6 @@ const WINDOWS = process.platform === "win32";
 
 const MiB = 1024 * 1024;
 
-/** Symlinks followed while anchoring a root, as the system's own (macOS's `/var`). */
-const MAX_HOPS = 32;
-
 /** Why a read failed, as the refusal says it. */
 class Unreadable extends Error {}
 
@@ -32,60 +30,17 @@ const inside = (root: string, path: string) => {
   return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
 };
 
-/** A root as given and as reached: the path its files are opened beneath. */
-interface Anchor {
-  readonly given: string;
-  readonly real: string;
-}
-
-const partsOf = (path: string) => path.split(sep).filter(Boolean);
-
-/**
- * `root` reached component by component, following only symlinks the superuser owns (the
- * system's); null when a symlink of anyone else's leads there, so no one can redirect it.
- */
-const anchorOf = async (root: string): Promise<Anchor | null> => {
-  const pending = partsOf(resolve(root));
-  let real: string = sep;
-  let hops = 0;
-
-  for (let part = pending.shift(); part !== undefined; part = pending.shift()) {
-    const next = join(real, part);
-    const entry = await lstat(next).catch(() => null);
-
-    if (entry === null) return null;
-
-    if (entry.isSymbolicLink()) {
-      hops += 1;
-
-      if (entry.uid !== 0 || hops > MAX_HOPS) return null;
-      pending.unshift(...partsOf(resolve(real, await readlink(next))));
-      real = sep;
-    } else if (entry.isDirectory()) real = next;
-    else return null;
-  }
-
-  return { given: resolve(root), real };
-};
-
-/** Where `path` lies under one of `anchors`, as a real root and the path beneath it. */
+/** Where `path` lies under one of `anchors`: that anchor and the path beneath it. */
 const placeOf = (anchors: ReadonlyArray<Anchor>, path: string) => {
   for (const anchor of anchors)
     for (const base of [anchor.given, anchor.real])
-      if (inside(base, path))
-        return { root: anchor.real, path: join(anchor.real, relative(base, path)) };
+      if (inside(base, path)) return { anchor, path: relative(base, path) };
 
   return null;
 };
 
-/** An opened file and how to let it go. */
-interface Opened {
-  readonly fd: number;
-  readonly close: () => void;
-}
-
-/** How a file is opened: the user's at any path, an agent's beneath its anchors. */
-type Opener = (path: string) => Opened;
+/** How a file is opened, for its descriptor: the user's at any path, an agent's beneath its anchors. */
+type Opener = (path: string) => number;
 
 /** Refuses a symlink at the name, and a file swapped for another between the check and the open. */
 export const openChecked = (path: string) => {
@@ -103,31 +58,14 @@ export const openChecked = (path: string) => {
   return fd;
 };
 
-const openAnywhere: Opener = (path) => {
-  const fd = NO_FOLLOW === undefined ? openChecked(path) : openSync(path, FLAGS);
-
-  return { fd, close: () => closeSync(fd) };
-};
+const openAnywhere: Opener = (path) =>
+  NO_FOLLOW === undefined ? openChecked(path) : openSync(path, FLAGS);
 
 /** Agent imports need `openat` beneath a held root, which Windows Hosts lack (ENG-1118). */
 export const AGENT_ON_WINDOWS =
   "an agent can't import on a Windows host yet; the user can import it from the Desktop App";
 
 const OUTSIDE = "is outside this session's workspace and the Codex Security scans";
-
-/** `openat` beneath a held directory; loaded on an agent's first import, not at startup. */
-type OpenPinned = typeof import("../../languages/media/native.ts").openPinned;
-
-const openBeneath =
-  (anchors: ReadonlyArray<Anchor>, openPinned: OpenPinned): Opener =>
-  (path) => {
-    const place = placeOf(anchors, path);
-
-    if (place === null) throw new Unreadable(`${basename(path)} ${OUTSIDE}`);
-    const { fd, close } = openPinned(place.root, place.path);
-
-    return { fd, close };
-  };
 
 /** Why `path` couldn't be opened; null when nothing is there. */
 const whyNot = async (path: string) => {
@@ -179,10 +117,10 @@ const contents = async (path: string, fd: number) => {
 
 /** The file's bytes, or `Unreadable`; `null` when it doesn't exist and `optional`. */
 const readBounded = async (path: string, optional: boolean, open: Opener) => {
-  let opened: Opened;
+  let fd: number;
 
   try {
-    opened = open(path);
+    fd = open(path);
   } catch (error) {
     if (error instanceof Unreadable) throw error;
     const why = await whyNot(path);
@@ -194,9 +132,9 @@ const readBounded = async (path: string, optional: boolean, open: Opener) => {
   }
 
   try {
-    return await contents(path, opened.fd);
+    return await contents(path, fd);
   } finally {
-    opened.close();
+    closeSync(fd);
   }
 };
 
@@ -292,18 +230,41 @@ export interface ImportPath {
   readonly roots: ReadonlyArray<string> | null;
 }
 
-/** How `roots` are read beneath: an agent's anchored roots, or anywhere for the user. */
-const openerFor = async (roots: ReadonlyArray<string> | null, absolute: string) => {
-  if (roots === null) return openAnywhere;
+/** `use` with how files are opened: anywhere for the user, beneath an agent's roots, held meanwhile. */
+const withOpener = async <A>(
+  roots: ReadonlyArray<string> | null,
+  absolute: string,
+  use: (open: Opener) => Promise<A>
+) => {
+  if (roots === null) return use(openAnywhere);
 
   if (WINDOWS) throw new Unreadable(AGENT_ON_WINDOWS);
-  const anchors = (await Promise.all(roots.map(anchorOf))).flatMap((a) => a ?? []);
+  // Loaded on an agent's first import, not at startup.
+  const { anchorOf, openBeneath } = await import("./anchor.ts");
+  const anchors: Array<Anchor> = [];
 
-  if (placeOf(anchors, absolute) === null) throw new Unreadable(`it ${OUTSIDE}`);
+  try {
+    for (const root of roots) {
+      const anchor = anchorOf(root);
 
-  const { openPinned } = await import("../../languages/media/native.ts");
+      if (anchor !== null) anchors.push(anchor);
+    }
 
-  return openBeneath(anchors, openPinned);
+    if (placeOf(anchors, absolute) === null) throw new Unreadable(`it ${OUTSIDE}`);
+
+    return await use((path) => {
+      const place = placeOf(anchors, path);
+
+      if (place === null) throw new Unreadable(`${basename(path)} ${OUTSIDE}`);
+      const fd = openBeneath(place.anchor, place.path);
+
+      if (fd === null) throw new Error("not opened");
+
+      return fd;
+    });
+  } finally {
+    for (const anchor of anchors) anchor.close();
+  }
 };
 
 /** The import's files and the sha256 of all they hold, or why nothing is imported. */
@@ -311,7 +272,7 @@ export const readImport = ({ path, base, roots }: ImportPath) =>
   Effect.tryPromise({
     try: async () => {
       const absolute = resolve(base, path);
-      const files = await readFiles(absolute, await openerFor(roots, absolute));
+      const files = await withOpener(roots, absolute, (open) => readFiles(absolute, open));
 
       const read =
         files.kind === "sarif"
