@@ -90,7 +90,7 @@ The daemon must stay light on a Raspberry Pi 4 and a small Linux VM, and the des
 bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json
 ```
 
-Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. See [`packages/bench`](packages/bench/README.md).
+Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. No benchmark gates a merge. What does is static: `bun run lint` counts the modules the Daemon imports at start against `tooling/imports/budget.json`, and the limit only goes down (load new features on first use). See [`packages/bench`](packages/bench/README.md).
 
 ### The specification
 
@@ -113,7 +113,7 @@ This section describes `.github/workflows/ci.yml` and `nightly.yml`. When it dis
 
 ### Required lane
 
-The `CI` job is the merge gate: every job below must pass or skip by scope. A push to main runs the same lane without scope skips. macOS runs only in the nightly.
+A PR carries only deterministic checks, and a merge requires them ([ADR 0151](docs/adr/0151-only-deterministic-checks-gate-a-merge-and-the-nightly-finds.md)). The `CI` job is the merge gate: every job below must pass or skip by scope. A push to main runs the same lane without scope skips. macOS runs only in the nightly.
 
 On a pull request, CI selects by what the change affects (`turbo query affected` over the merge commit, which includes dependents). A change to `bun.lock`, `package.json`, `turbo.json`, `tsconfig.base.json`, `patches/`, `tooling/` or `.github/` runs everything.
 
@@ -124,7 +124,7 @@ On a pull request, CI selects by what the change affects (`turbo query affected`
 | Platform checks (Windows) | Always | The remote-only Client's fixed test list and scripts typecheck. |
 | Tests (Linux packages, Windows Daemon) | Affected packages | Fast and slow tiers only; fixed property and model seeds, with nondeterministic and quarantined tests excluded. |
 | Spec replays (Linux, four shards) | Spec, Protocol, Constellation or a language runtime dependency changed | Committed fixtures and replay assertions; recorded file times only balance the shards. |
-| Spec and simulator (Linux, two simulator shards) | `packages/spec/` or Quint pin changed | Static typecheck, explicit scenarios and fixed Quint seeds. |
+| Spec (Quint) and Spec (Quint simulator, two shards) (Linux) | `packages/spec/` or Quint pin changed | Static typecheck, explicit scenarios and fixed Quint seeds. |
 | Spec trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Fixed-seed Engine model tests and replay of their committed events. |
 | Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or `scripts/build-daemon.ts` changed | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. No latency budget. |
 | Relay: fmt, clippy and Rust tests (Linux) | Relay affected | Pinned toolchain and locked dependencies; fixed contract and behavior assertions. |
@@ -134,9 +134,10 @@ See [the ENG-1738 timing sample](tooling/ci/required-lane.md) for job medians an
 
 ### Report lane
 
-These report and block no merge:
+These report and block no merge. The nightly is for finding things and may be red; the required lane must not be.
 
 - **Nightly**, once a night on main: every package in all three tiers on Ubuntu and macOS; on Windows the Daemon in all three tiers and the Client tests CI runs there. A red job files a `ci-red` issue.
+- **The darwin-arm64 Daemon build**, signed and selftested, and a list of the last day's `ci-bypass:` merges.
 - **Daemon benchmarks** report against the last three available scheduled nights (or the checked-in reference to start). A scenario failure turns its shard red; no metric gates.
 - **Desktop budgets** build and exercise the Desktop App under Xvfb. Memory, Workspace-switch latency and frame pacing run together only in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
@@ -154,6 +155,8 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly
 #### Seeds
 
 A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run jobs pass random ones.
+
+A test sleep of any length fails lint (`polaris/no-fixed-sleep`) unless a `while`, `do` or `for(;;)` loop polls with it, up to 50 ms a turn; `*.nightly.test.ts` is exempt ([the rule](packages/lint-config/README.md#polarisno-fixed-sleep-pluginspolarisfixedsleepmjs)).
 
 #### Regression entries
 
@@ -212,7 +215,7 @@ Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held fo
 
 ### Quarantine
 
-A test that flakes goes into quarantine the first time, and CI never retries it. `tooling/test/quarantine.json` lists each one by file, test, OS, issue and date; every run prints what it skips, and the nightly still runs them.
+A test that flakes is made deterministic or goes into quarantine the first time, and CI never retries it. `tooling/test/quarantine.json` lists each one by file, test, OS, issue and date; every run prints what it skips, and the nightly still runs them.
 
 `bun run lint` fails on an entry without an `ENG-` issue and on one whose file is gone. An entry older than 30 days has expired: it fails no check, but lint prints it and the nightly's Quarantined job lists it in its summary. Fix the test or delete it. Remove the entry in the change that fixes the test. [`tooling/test/quarantine.md`](tooling/test/quarantine.md) has the steps and the entry format.
 
@@ -234,7 +237,7 @@ Every change reaches main through a pull request, so the required lane runs on i
 gh pr merge <number> --merge --subject "Merge: <what changed> (ENG-123)"
 ```
 
-Branch protection and auto-merge are not on yet, so check that `CI` is green before you merge. Once they are on, add `--auto` (`gh pr merge --auto --merge …`) and GitHub merges when the required lane passes.
+Merge only when `CI` is green. The ruleset that enforces this is not on yet, so check it yourself; once it is, add `--auto` (`gh pr merge --auto --merge …`) and GitHub merges when the required lane passes.
 
 An admin who must merge past a red required lane uses `--admin` and says why in a `ci-bypass: <reason>` line in the merge message:
 
