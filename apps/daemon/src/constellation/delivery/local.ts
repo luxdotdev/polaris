@@ -68,7 +68,10 @@ const deliveryTarget = (
   return { graph, record, blocked };
 };
 
-const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
+/** Only an input that reaches the Harness has a span: most tries find it busy (ENG-1333). */
+const traced = Effect.withSpan("Constellation.deliverLocalInput");
+
+const deliverInput = Effect.fnUntraced(function* (
   id: ConstellationId,
   input: PendingInput,
   mode: DeliveryMode
@@ -146,16 +149,18 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   if (busy) return "busy" satisfies DeliveryResult;
 
   if (steerText !== undefined) {
-    if (!(yield* effects.steer(input.sessionId, steerText, steeredInto))) return "busy";
-    yield* markSteered(id, input, steeredInto);
+    const steered = effects.steer(input.sessionId, steerText, steeredInto).pipe(
+      Effect.tap((taken) => (taken ? markSteered(id, input, steeredInto) : Effect.void)),
+      traced
+    );
 
-    return "delivered";
+    return (yield* steered) ? "delivered" : "busy";
   }
 
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return "skipped";
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
+  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn").pipe(traced);
 
   return "delivered";
 });

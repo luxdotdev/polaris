@@ -1,8 +1,13 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Exit, Result, Scope, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { tempDir } from "../../platform/tempDir.testing.ts";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
+import { AUTO_CHECK_TTL_MS, autoChecks, validateClaudePermissionMode } from "./autoMode.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init, status } from "./fakeClaude.ts";
 
@@ -234,3 +239,91 @@ test("an intentional change from auto accepts status arriving before the control
     )
   );
 });
+
+/** Preflights through one driver; `starts` counts the `claude` processes they cost. */
+const preflights = (account: () => string | null) => {
+  let starts = 0;
+  let supported = true;
+
+  const driver = {
+    claudePath: () => "/opt/bin/claude",
+    autoChecks: autoChecks(account),
+    query: (params: Parameters<FakeClaude["query"]>[0]) => {
+      starts++;
+      const fake = new FakeClaude();
+      fake.modelInfos = [info("sonnet", supported), info("opus", supported)];
+
+      return fake.query(params);
+    },
+  };
+
+  return {
+    starts: () => starts,
+    support: (value: boolean) => {
+      supported = value;
+    },
+    check: (cwd: string, model = "sonnet") =>
+      Effect.result(validateClaudePermissionMode(driver, { cwd, model, permissionMode: "auto" })),
+  };
+};
+
+/** A Worktree whose project settings hold `settings`. */
+const worktree = (settings: string) => {
+  const cwd = tempDir("polaris-auto-");
+  mkdirSync(join(cwd, ".claude"));
+  writeFileSync(join(cwd, ".claude", "settings.json"), settings);
+
+  return cwd;
+};
+
+const onTestClock = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
+
+test("workers dispatched to a repository's Worktrees share one preflight until it expires", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      const claude = preflights(() => "account:org");
+      yield* claude.check(worktree("{}"));
+      yield* claude.check(worktree("{}"));
+      expect(claude.starts()).toBe(1);
+
+      yield* TestClock.adjust(AUTO_CHECK_TTL_MS);
+      yield* claude.check(worktree("{}"));
+      expect(claude.starts()).toBe(2);
+    })
+  ));
+
+test("another Model, account or project setting is checked on its own", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      let account = "account:org";
+      const claude = preflights(() => account);
+      const cwd = worktree("{}");
+      yield* claude.check(cwd);
+      yield* claude.check(cwd, "opus");
+      expect(claude.starts()).toBe(2);
+      yield* claude.check(worktree('{"permissions":{"disableAutoMode":"disable"}}'));
+      expect(claude.starts()).toBe(3);
+      account = "other:org";
+      yield* claude.check(cwd);
+      expect(claude.starts()).toBe(4);
+    })
+  ));
+
+test("a refusal, or a check without a signed-in account, is asked again", () =>
+  onTestClock(
+    Effect.gen(function* () {
+      const cwd = worktree("{}");
+      const claude = preflights(() => "account:org");
+      claude.support(false);
+      expect(Result.isFailure(yield* claude.check(cwd))).toBe(true);
+      claude.support(true);
+      expect(Result.isSuccess(yield* claude.check(cwd))).toBe(true);
+      expect(claude.starts()).toBe(2);
+
+      const signedOut = preflights(() => null);
+      yield* signedOut.check(cwd);
+      yield* signedOut.check(cwd);
+      expect(signedOut.starts()).toBe(2);
+    })
+  ));

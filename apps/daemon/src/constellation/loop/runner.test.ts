@@ -13,6 +13,7 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
 import { session } from "../delivery/testing.ts";
+import { spansOf } from "../../traces/self/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { LoopChecks, type LoopCheckService } from "./check.ts";
 import { acceptOf, claimOf, dispatchOf, F, firstRound, L, mapFix } from "./loop.testing.ts";
@@ -194,6 +195,31 @@ test("a complete Round's command runs once and its reading starts the next Round
         expect(runs.starts).toEqual([COMMAND]);
       }).pipe(Effect.provide(world({ start: runs.start }).pipe(Layer.provideMerge(storeLayer))))
     )
+  );
+});
+
+test("a check that runs is traced, and a refresh with nothing due is not", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* seed(COMMAND, "auto");
+
+      // Closing the runner's Layer ends the check's fiber, and so its span.
+      const checked = yield* spansOf(
+        Effect.gen(function* () {
+          const events = yield* listen;
+          yield* (yield* LoopRunner).refresh(CID);
+          yield* committed(events, "LoopChecked");
+        }).pipe(Effect.scoped, Effect.provide(world()))
+      );
+
+      expect(checked.map((span) => span.name)).toContain("Constellation.checkLoop");
+
+      const idle = yield* Effect.gen(function* () {
+        return yield* spansOf((yield* LoopRunner).refresh(CID));
+      }).pipe(Effect.provide(world()));
+
+      expect(idle).toEqual([]);
+    }).pipe(Effect.provide(storeLayer))
   );
 });
 

@@ -403,3 +403,8 @@ renderer's `features/selfTraces`) export the error's message only, never a stack
 process (Node) maps `Error.stack` only with `--enable-source-maps` or `setSourceMapsEnabled`, and
 Chromium never maps a renderer's `Error.stack` (only DevTools does). So when Desktop Spans start
 carrying stacks, main has to map them with the shipped `.map` files before export (ENG-755).
+
+A `sql.execute` span keeps its statement (`briefStatement` in `self/tracer.ts`, ENG-1335): placeholder lists and
+`VALUES` rows collapse to `(?, …)`, and a column named like a credential (`repo_key = ?`) loses only its
+placeholder to redaction. Loops that run on every delivery pass have no span of their own; the work
+they start does (ENG-1333).

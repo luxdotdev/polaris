@@ -297,9 +297,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const refresh: (id: ConstellationId) => Effect.Effect<void> = Effect.fn(
-    "Constellation.refreshLoops"
-  )(function* (id: ConstellationId) {
+  // Every delivery pass runs this and most change nothing: only a check that runs has a span (ENG-1333).
+  const refresh: (id: ConstellationId) => Effect.Effect<void> = Effect.fnUntraced(function* (
+    id: ConstellationId
+  ) {
     yield* sweep(id).pipe(
       Effect.provideService(EventStore, store),
       Effect.provideService(ConstellationOwner, owner),
@@ -324,6 +325,7 @@ const make = Effect.gen(function* () {
       });
 
       yield* run.pipe(
+        Effect.withSpan("Constellation.checkLoop"),
         Effect.ensuring(Effect.sync(() => reading.delete(key))),
         // A Round completed while this check was ending went unseen behind `reading`.
         Effect.flatMap((step) => (step === "idle" ? refresh(id) : Effect.void)),

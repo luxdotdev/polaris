@@ -21,6 +21,16 @@ export type Start = (
   options: SpawnOptionsWithoutStdio
 ) => ChildProcessWithoutNullStreams;
 
+/**
+ * A session's environment: Claude Code takes the first prompt while MCP servers still connect,
+ * unless the user set the wait (ENG-1336, this folder's README).
+ */
+export const claudeEnv = (environment: Readonly<Record<string, string | undefined>> = {}) => ({
+  CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0",
+  ...process.env,
+  ...environment,
+});
+
 /** What the Agent SDK reads as a script it runs with `executable`, not a native binary. */
 const SCRIPT = /\.(js|mjs)$/i;
 
