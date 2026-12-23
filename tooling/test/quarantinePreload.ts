@@ -99,8 +99,12 @@ const wrapTest = (base: typeof test) =>
 const wrappedTest = Object.assign(wrapTest(test), {
   skip: test.skip,
   todo: test.todo,
-  failing: test.failing,
-  concurrent: test.concurrent,
+  failing: wrapTest(test.failing),
+  concurrent: wrapTest(test.concurrent),
+  serial: wrapTest(test.serial),
+  failingIf: (condition: boolean) => wrapTest(test.failingIf(condition)),
+  concurrentIf: (condition: boolean) => wrapTest(test.concurrentIf(condition)),
+  serialIf: (condition: boolean) => wrapTest(test.serialIf(condition)),
   todoIf: (condition: boolean) => test.todoIf(condition),
   if: (condition: boolean) => wrapTest(test.if(condition)),
   skipIf: (condition: boolean) => wrapTest(test.skipIf(condition)),
@@ -133,6 +137,8 @@ const wrapDescribe = (base: typeof describe) =>
 const wrappedDescribe = Object.assign(wrapDescribe(describe), {
   skip: describe.skip,
   todo: describe.todo,
+  concurrent: wrapDescribe(describe.concurrent),
+  serial: wrapDescribe(describe.serial),
   todoIf: (condition: boolean) => describe.todoIf(condition),
   if: (condition: boolean) => wrapDescribe(describe.if(condition)),
   skipIf: (condition: boolean) => wrapDescribe(describe.skipIf(condition)),

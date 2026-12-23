@@ -49,6 +49,19 @@ const HEAVY = `import { expect, test } from "bun:test";
 test("heavy", () => expect("ran heavy").toBe("passes"));
 `;
 
+const MODIFIERS = `import { describe, expect, test } from "bun:test";
+test.serial("serial", () => expect(1).toBe(1));
+test.serial("serial flaky", () => expect("ran serial").toBe("passes"));
+test.concurrent("concurrent", async () => expect(1).toBe(1));
+test.failing("failing", () => expect(1).toBe(2));
+test.serialIf(true)("serialIf", () => expect(1).toBe(1));
+test.concurrentIf(true)("concurrentIf", async () => expect(1).toBe(1));
+test.failingIf(true)("failingIf", () => expect(1).toBe(2));
+describe.serial("in turn", () => test("one", () => expect(1).toBe(1)));
+describe.serial("in turn", () => test("flaky", () => expect("ran in turn").toBe("passes")));
+describe.concurrent("at once", () => test("one", async () => expect(1).toBe(1)));
+`;
+
 const repo = (entries: ReadonlyArray<Entry>, twin = false, slow = false) => {
   const root = mkdtempSync(join(tmpdir(), "quarantine-"));
 
@@ -111,6 +124,18 @@ describe("the required lane", () => {
     // The twin has the same name in another file, and still runs (and fails).
     expect(output).toContain('"ran twin"');
     expect(code).toBe(1);
+  }, 30_000);
+
+  test("keeps serial, concurrent and failing, and skips a quarantined test under them", async () => {
+    const file = "pkg/modifiers.test.ts";
+    const names = ["serial flaky", "in turn > flaky"];
+    const root = repo(names.map((name) => entry({ file, test: name })));
+    writeFileSync(join(root, file), MODIFIERS);
+    const { output, code } = await watch(root, ["./modifiers.test.ts"]);
+
+    for (const name of names) expect(output).toContain(`(quarantined) skipped ${file} > ${name}`);
+    expect(output).toMatch(/^ 8 pass$/m);
+    expect(code).toBe(0);
   }, 30_000);
 
   test("passes once its only failures are quarantined", async () => {
