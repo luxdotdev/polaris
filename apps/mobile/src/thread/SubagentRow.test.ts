@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import * as celestialCells from "@polaris/ui/celestial";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
 import { type MobileColours, themes } from "../theme/appearance.ts";
 import type { SubagentLine } from "./subagents.ts";
 import { subagentRowStyles } from "./subagentRowStyles.ts";
@@ -17,8 +17,6 @@ const Celestial = (): null => null;
 const Markdown = (): null => null;
 
 const MarkdownLine = (): null => null;
-
-void mock.module("react", () => fakeReact);
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({

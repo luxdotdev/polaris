@@ -9,9 +9,9 @@ import {
   useRootNavigationState,
   useSegments,
 } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { focusAt, focusOf, type HomeTab } from "./href.ts";
-import { type Moves, type ScreenMoves, movesOver, screenMoves } from "./moves.ts";
+import { type Moves, type ScreenMoves, type ScreenPort, movesOver, screenMoves } from "./moves.ts";
 import type { Route } from "./route.ts";
 
 export type { HomeTab, Route };
@@ -68,7 +68,15 @@ export const useNavigation = (): Navigation => {
 
 /** In a route's screen: its Back, and its late moves, which do nothing once it was left. */
 export const useScreenMoves = (): ScreenMoves => {
-  const screen = useScreen();
+  // Every route's screen is on a native stack, which sends the transition events a ScreenPort hears.
+  const screen = useScreen<ScreenPort>();
+  const late = useMemo(() => screenMoves(screen, moves.back), [screen]);
 
-  return useMemo(() => screenMoves(screen, moves.back), [screen]);
+  useEffect(() => {
+    const stop = late.follow();
+
+    return stop;
+  }, [late]);
+
+  return late;
 };

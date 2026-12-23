@@ -24,15 +24,13 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import type { MobileColours } from "../theme/appearance.ts";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { NewSessionApi } from "./api.ts";
-import { fakeReact, mount } from "./hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
 import type { SessionUse, SheetHost } from "./model.ts";
 
 const Stub = (): null => null;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
-
-void mock.module("react", () => fakeReact);
 
 void mock.module("react-native", () => ({
   Settings: { get: () => undefined },

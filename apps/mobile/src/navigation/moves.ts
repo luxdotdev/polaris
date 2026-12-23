@@ -88,9 +88,29 @@ export interface LeaveScreen {
   readonly target: string;
 }
 
+/** Where a native transition leaves the screen: `closing` as it hides, else as it shows. */
+export interface ScreenTransition {
+  readonly data: { readonly closing: boolean };
+}
+
+/** Listens for one screen instance's events; answers how to stop. */
+export interface ListenToScreen {
+  /**
+   * `focus`: the router has this screen in front, whatever is still animating over it.
+   * `gestureCancel`: a swipe back was let go, and the screen is fully shown again.
+   */
+  (type: "focus" | "gestureCancel", listener: () => void): () => void;
+  /** The system starts, or ends, showing or hiding the screen: a swipe back, a screen over it. */
+  (
+    type: "transitionStart" | "transitionEnd",
+    listener: (event: ScreenTransition) => void
+  ): () => void;
+}
+
 /** What a screen's late moves need of its own navigation object (Expo Router's `useNavigation`). */
 export interface ScreenPort {
   readonly isFocused: () => boolean;
+  readonly addListener: ListenToScreen;
   /** The stack this screen is on. */
   readonly getState: () => { readonly key: string } | undefined;
   /** Queues an action with this screen as its source. */
@@ -110,8 +130,13 @@ export const leaveScreen = (screen: Pick<ScreenPort, "getState" | "dispatch">): 
 export interface ScreenMoves {
   /** The screen's Back: once it is sent, `replace` does nothing. */
   readonly back: () => void;
-  /** Swaps this screen for `route` while it is in front and Back was not sent from it. */
+  /**
+   * Swaps this screen for `route`, unless Back was sent from it. While a swipe back is moving it
+   * or another screen covers it, this waits: the screen shown again swaps, one that goes never does.
+   */
   readonly replace: (route: Route) => void;
+  /** Follows the screen's events while it is mounted; answers how to stop. */
+  readonly follow: () => () => void;
 }
 
 /**
@@ -120,16 +145,47 @@ export interface ScreenMoves {
  */
 export const screenMoves = (screen: ScreenPort, back: Moves["back"]): ScreenMoves => {
   let left = false;
+  // From the first pixel of a swipe back, or a screen pushed over this one, until it is shown again.
+  let hiding = false;
+  let waiting: Route | null = null;
+
+  const swap = () => {
+    const stack = screen.getState();
+
+    if (waiting === null || left || hiding || stack === undefined || !screen.isFocused()) return;
+    const payload = screenOf(waiting);
+
+    waiting = null;
+    screen.dispatch({ type: "REPLACE", payload, target: stack.key });
+  };
+
+  const shown = () => {
+    hiding = false;
+    swap();
+  };
 
   return {
     back: () => {
       if (back()) left = true;
     },
     replace: (route) => {
-      const stack = screen.getState();
+      waiting = route;
+      swap();
+    },
+    follow: () => {
+      const stops = [
+        screen.addListener("transitionStart", ({ data }) => {
+          if (data.closing) hiding = true;
+        }),
+        screen.addListener("transitionEnd", ({ data }) => {
+          if (!data.closing) shown();
+        }),
+        screen.addListener("gestureCancel", shown),
+        // A sheet closing over this screen sends it no transition, only focus.
+        screen.addListener("focus", swap),
+      ];
 
-      if (left || stack === undefined || !screen.isFocused()) return;
-      screen.dispatch({ type: "REPLACE", payload: screenOf(route), target: stack.key });
+      return () => stops.forEach((stop) => stop());
     },
   };
 };

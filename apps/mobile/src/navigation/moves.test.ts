@@ -26,8 +26,13 @@ const app = () => {
 };
 
 /** The moves of the screen instance in front, as its route gets them from `useScreenMoves`. */
-const screenInFront = ({ router, moves }: ReturnType<typeof app>) =>
-  screenMoves(router.screen(router.topKey()), moves.back);
+const screenInFront = ({ router, moves }: ReturnType<typeof app>) => {
+  const screen = screenMoves(router.screen(router.topKey()), moves.back);
+
+  screen.follow();
+
+  return screen;
+};
 
 describe("every Route has a route file the router resolves its href to", () => {
   const ROUTES: Array<Route> = [
@@ -267,6 +272,111 @@ describe("a new agent session that starts after its screen was left (RV1, RVF1)"
     screen.replace(started);
 
     expect(shell.router.stack()).toEqual([started]);
+  });
+});
+
+describe("a new agent session that starts while its screen is moving or covered", () => {
+  const started: Route = { ...thread, rise: true };
+
+  const opened = () => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+
+    return { ...shell, screen: screenInFront(shell) };
+  };
+
+  test("a swipe back that finishes: the tabs stay, and the late thread never lands (ENG-1678)", () => {
+    const { router, screen } = opened();
+    const swipe = router.swipeBack();
+
+    screen.replace(started);
+    expect(router.stack()).toEqual([TABS, newSession]);
+    swipe.finish();
+
+    expect(router.stack()).toEqual([TABS]);
+    expect(router.unhandled()).toEqual([]);
+  });
+
+  test("a swipe back that is let go: the thread takes the screen's place, once (ENG-1678)", () => {
+    const { router, screen } = opened();
+    const swipe = router.swipeBack();
+
+    screen.replace(started);
+    expect(router.stack()).toEqual([TABS, newSession]);
+    const before = router.commits().length;
+
+    swipe.cancel();
+
+    expect(router.stack()).toEqual([TABS, started]);
+    expect(router.commits()).toHaveLength(before + 1);
+  });
+
+  test("a swipe back let go before the Host answers holds nothing up", () => {
+    const { router, screen } = opened();
+
+    router.swipeBack().cancel();
+    screen.replace(started);
+
+    expect(router.stack()).toEqual([TABS, started]);
+  });
+
+  /** Ways back to the screen from another card over it. */
+  const RETURNS: Array<{ by: string; back: (shell: ReturnType<typeof opened>) => void }> = [
+    { by: "Back", back: ({ moves }) => moves.back() },
+    { by: "a swipe back", back: ({ router }) => router.swipeBack().finish() },
+  ];
+
+  test.each(RETURNS)(
+    "under another screen it waits, and $by to it opens the thread (ENG-1679)",
+    ({ back }) => {
+      const shell = opened();
+
+      shell.moves.push(other);
+      shell.screen.replace(started);
+      expect(shell.router.stack()).toEqual([TABS, newSession, other]);
+
+      back(shell);
+
+      expect(shell.router.stack()).toEqual([TABS, started]);
+    }
+  );
+
+  test("a swipe back to it that is let go keeps it waiting under the other screen", () => {
+    const { router, moves, screen } = opened();
+
+    moves.push(other);
+    screen.replace(started);
+    router.swipeBack().cancel();
+
+    expect(router.stack()).toEqual([TABS, newSession, other]);
+
+    moves.back();
+
+    expect(router.stack()).toEqual([TABS, started]);
+  });
+
+  test("under a sheet it waits, and the sheet closing opens the thread (ENG-1679)", () => {
+    const { router, screen } = opened();
+
+    router.push(sheetHref("a", 1));
+    const sheet = router.screen(router.topKey());
+
+    screen.replace(started);
+    expect(router.names()).toEqual(["(tabs)", "new-session", "sheet/[id] a"]);
+    leaveScreen(sheet);
+
+    expect(router.stack()).toEqual([TABS, started]);
+  });
+
+  test("a link that closes everything while it waits leaves only the link's thread", () => {
+    const { router, moves, screen } = opened();
+
+    moves.push(review);
+    screen.replace(started);
+    moves.openRoute(other);
+
+    expect(router.stack()).toEqual([TABS, other]);
   });
 });
 
