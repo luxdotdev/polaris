@@ -58,11 +58,11 @@ interface Dot {
 
 const INKS = ["hue", "trail", "sparse"] as const;
 
-function dots(frame: FieldFrame): Dot[] {
-  const pixels = new Uint32Array(WIDTH * HEIGHT);
+function dots(frame: FieldFrame, height = HEIGHT): Dot[] {
+  const pixels = new Uint32Array(WIDTH * height);
   const found: Dot[] = [];
 
-  paintFrame({ pixels, width: WIDTH, height: HEIGHT }, COLORS, frame);
+  paintFrame({ pixels, width: WIDTH, height }, COLORS, frame);
   pixels.forEach((pixel, at) => {
     const ink = INKS[(pixel & 0xff) - 1];
 
@@ -112,7 +112,8 @@ describe("the Working strip's dither field", () => {
   test("live, the corner stays within Paper's top-left reach and nothing else is lit", () => {
     for (const seed of [1, 42, 0xdeadbeef]) {
       for (let step = 0; step < 600; step += 7) {
-        const frame = dots(live(step, seed));
+        // Twice the strip's height, so a corner that reaches too far down shows.
+        const frame = dots(live(step, seed), HEIGHT * 2);
         const corner = frame.filter((d) => d.ink === "hue");
 
         expect(Math.max(...corner.map((d) => d.x))).toBeLessThan(160);

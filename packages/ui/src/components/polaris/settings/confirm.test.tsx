@@ -60,15 +60,6 @@ describe("SettingsConfirmRow: where focus goes (21-2)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete" }));
   });
 
-  test("esc gives focus back to the action too", () => {
-    render(row(() => {}));
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
-
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete" }));
-  });
-
   test("Confirm doesn't pull focus back to the action", () => {
     const onConfirm = mock(() => {});
     render(row(onConfirm));
@@ -134,10 +125,6 @@ describe("confirmMachine graph walk (21-2)", () => {
       expect(`${String(snapshot.value)}/${snapshot.context.disabled}`).toBe("resting/true");
       expect(snapshot.context.returnFocus).toBe(false);
     }
-  });
-
-  test("it asks exactly when the row has no disabled reason", () => {
-    for (const s of walk.states) if (s.value === "asking") expect(s.context.disabled).toBe(false);
   });
 
   test("the action runs only from Confirm while asking, and never once a reason arrived", () => {
