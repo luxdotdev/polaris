@@ -1,19 +1,16 @@
 import { describe, expect, mock, test } from "bun:test";
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, isValidElement, type ReactElement, type ReactNode, useState } from "react";
 import { Predicate } from "effect";
 import type { ModelSheetContext } from "../composer/useModelSheet.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import * as celestialCells from "@polaris/ui/celestial";
 import * as appearance from "../theme/appearance.ts";
 import { type MobileColours, themes } from "../theme/appearance.ts";
-import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import { session } from "./daemon.testing.ts";
 
 const leaf = (): null => null;
-
-// The same fake as the other hook tests, so a shared run links one `react`.
-void mock.module("react", () => fakeReact);
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
@@ -78,7 +75,7 @@ void mock.module("../composer/useModelSheet.ts", () => ({
   },
   // The sheet's own state, where the composer keeps it: its open flag.
   useModelSheet: () => {
-    const [open, setOpen] = fakeReact.useState(false);
+    const [open, setOpen] = useState(false);
 
     return { open, setOpen, harness: "claude", label: "Opus 5.5" };
   },

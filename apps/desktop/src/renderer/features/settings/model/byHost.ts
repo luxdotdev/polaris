@@ -87,13 +87,13 @@ export type CodexBarError =
  * for every mount). A Host runs at most one read or write at a time, so no answer is stale.
  */
 export interface CodexBarSetting {
-  /** A read has answered: until then the switch is disabled. */
+  /** A read has answered, and no write since was lost: until then the switch is disabled. */
   readonly known: boolean;
   /** What the Host last confirmed it stores; null while unset (the switch reads on). */
   readonly confirmed: boolean | null;
   /** The request in flight, if any. */
   readonly op: "read" | "write" | null;
-  /** The flip being written; the switch shows it until the Host answers. */
+  /** The flip being written, or whose reply was lost; the switch shows it until the Host answers. */
   readonly pending: boolean | null;
   /** A refused write stays until the next flip; a failed read until a read succeeds. */
   readonly error: CodexBarError | null;
@@ -120,7 +120,7 @@ export const readSettled = (
   if (!answer.ok) return { ...s, op: null, error: s.known ? s.error : { kind: "read" } };
   const error = s.error?.kind === "read" ? null : s.error;
 
-  return { ...s, op: null, known: true, confirmed: answer.value, error };
+  return { op: null, known: true, confirmed: answer.value, pending: null, error };
 };
 
 /** Only a read switch with nothing in flight can flip. */
@@ -138,9 +138,15 @@ export const writeSettled = (
     ? { ...s, op: null, confirmed: s.pending, pending: null }
     : { ...s, op: null, pending: null, error: { kind: "write", message: answer.message } };
 
+/** The write's reply was lost, so the Host may hold either value: only a read can tell. */
+export const writeLost = (s: CodexBarSetting): CodexBarSetting => ({
+  ...s,
+  op: null,
+  known: false,
+});
+
 /** The value the switch shows: a pending flip, else what the Host confirmed. */
-export const shownValue = (s: CodexBarSetting): boolean | null =>
-  s.op === "write" ? s.pending : s.confirmed;
+export const shownValue = (s: CodexBarSetting): boolean | null => s.pending ?? s.confirmed;
 
 /** One Host's "Read limits from CodexBar" switch. */
 export interface CodexBarSwitch {

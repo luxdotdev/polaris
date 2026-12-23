@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { SessionId } from "./ids.ts";
 import {
+  applyPlanEvidenceChange,
   applyPlanLimitChange,
   codexBarProviderHarness,
   codexBarEnabled,
+  type PlanEvidence,
   PlanLimit,
   planLimitKindForWindow,
   planLimitWindowAbsent,
@@ -209,4 +211,23 @@ test("a removal drops only that provider and account's five-hour window", () => 
     ["claude", null, "five-hour"],
     ["codex", "a", "five-hour"],
   ]);
+});
+
+test("plan evidence keeps the newest plan of each account, whatever order it arrives in", () => {
+  const named = (account: string | null, plan: string, observedAt: string) => ({
+    provider: "claude",
+    account,
+    plan,
+    observedAt,
+  });
+
+  const ultra = named("a", "ultra", "2026-12-07T10:00:00Z");
+  const other = named("b", "max", "2026-12-07T09:00:00Z");
+  const upgraded = named("b", "pro", "2026-12-07T11:00:00Z");
+
+  const plans = [ultra, other, named("a", "max", "2026-12-07T08:00:00Z"), upgraded]
+    .map((evidence) => UsageStreamItem.cases.PlanEvidenceChanged.make({ evidence }))
+    .reduce<ReadonlyArray<PlanEvidence>>(applyPlanEvidenceChange, []);
+
+  expect(plans).toEqual([ultra, upgraded]);
 });

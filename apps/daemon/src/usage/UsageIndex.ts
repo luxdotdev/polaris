@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   namedPlanEvidence,
+  type PlanEvidence,
   PlanLimit,
   planLimitKey,
   UsageReport,
@@ -99,6 +100,9 @@ const decodeObservation = Schema.decodeUnknownOption(Schema.fromJsonString(Obser
 
 const removed = ({ provider, account }: PlanLimitObservation) =>
   UsageStreamItem.cases.PlanLimitRemoved.make({ provider, account, kind: "five-hour" });
+
+const planChanged = (evidence: PlanEvidence) =>
+  UsageStreamItem.cases.PlanEvidenceChanged.make({ evidence });
 
 const keepsPlanLimit = (
   next: PlanLimitObservation,
@@ -341,14 +345,15 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       const result = db.transaction(() => {
         const removals = absence === undefined ? [] : removeFiveHour(absence, writer, history);
         const measurements = windows.flatMap((window) => updateWindow(window, writer, history));
-        const named = evidence.map((plan) => plans.record(plan, writer));
+        const named = evidence.filter((plan) => plans.record(plan, writer)).map(planChanged);
 
-        return { changes: [...removals, ...measurements], planChanged: named.some(Boolean) };
+        // Plans first, so no Client reads a reply's windows under the plan before it.
+        return [...named, ...removals, ...measurements];
       })();
 
-      if (result.planChanged || result.changes.length > 0) yield* quotaChanged;
-
-      if (result.changes.length > 0) yield* PubSub.publishAll(pubsub, result.changes);
+      if (result.length === 0) return;
+      yield* quotaChanged;
+      yield* PubSub.publishAll(pubsub, result);
     }
   );
 
@@ -440,6 +445,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
         const subscription = yield* PubSub.subscribe(pubsub);
 
         const known = [
+          ...plans.all().map(planChanged),
           ...[...absent.values()].map(removed),
           ...[...limits.values()].map((limit) =>
             UsageStreamItem.cases.PlanLimitChanged.make({ limit })

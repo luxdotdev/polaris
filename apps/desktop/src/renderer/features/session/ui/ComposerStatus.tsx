@@ -179,6 +179,7 @@ const Permission = ({
   );
 
   const current = session.permissionMode;
+  const archived = session.state === "archived";
 
   const pick = (mode: string) => {
     const found = modes.find((p) => p.mode === mode);
@@ -189,9 +190,10 @@ const Permission = ({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <DropdownMenuTrigger asChild disabled={archived}>
         <button
           type="button"
+          title={archived ? "Unarchive this session to change permissions" : undefined}
           aria-label={`Permissions: ${permissionLabel(current)}`}
           data-testid="composer-permission"
           className={cn(CHIP, "px-row-x text-text-default gap-[7px]")}

@@ -1,5 +1,5 @@
 /**
- * A link in assistant prose to a Host address (`browserLinkOf`): it opens a tab in the session's
+ * A link in prose or command output to a Host address (`browserLinkOf`): it opens a tab in the session's
  * Browser and brings the Browser forward. Without a session (a preview) or a Browser (the Web
  * App) it stays a plain link.
  */
@@ -7,7 +7,7 @@ import { PixelFailedIcon, showToast } from "@polaris/ui";
 import type { MouseEvent, ReactNode } from "react";
 import { openBrowserLink } from "../../../browser/index.ts";
 import { useEditorPlace } from "../../../editor-links/index.ts";
-import { offerOutput } from "../../output/actions.ts";
+import { openForLink } from "../../output/actions.ts";
 import { pickBrowser } from "../../output/browser.ts";
 import { hasClientCapability } from "../../../bridge.ts";
 
@@ -17,9 +17,11 @@ const LINK =
 export interface BrowserLinkProps {
   readonly url: string;
   readonly children: ReactNode;
+  /** Its look; prose's underline by default. */
+  readonly className?: string;
 }
 
-export const BrowserLink = ({ url, children }: BrowserLinkProps) => {
+export const BrowserLink = ({ url, children, className = LINK }: BrowserLinkProps) => {
   const place = useEditorPlace();
   const sessionId = place?.sessionId ?? null;
   const workspaceId = place?.workspaceId ?? null;
@@ -31,7 +33,7 @@ export const BrowserLink = ({ url, children }: BrowserLinkProps) => {
     workspaceId === null
   )
     return (
-      <a href={url} target="_blank" rel="noreferrer" className={LINK}>
+      <a href={url} target="_blank" rel="noreferrer" className={className}>
         {children}
       </a>
     );
@@ -41,7 +43,7 @@ export const BrowserLink = ({ url, children }: BrowserLinkProps) => {
   const onClick = (event: MouseEvent) => {
     event.preventDefault();
     void openBrowserLink({ hostKey, workspaceId, sessionId }, url, () => {
-      offerOutput(hostKey, sessionId);
+      openForLink({ hostKey, workspaceId }, sessionId);
       pickBrowser(hostKey, sessionId);
     }).then((opened) => {
       if (!opened)
@@ -55,7 +57,7 @@ export const BrowserLink = ({ url, children }: BrowserLinkProps) => {
   };
 
   return (
-    <a href={url} onClick={onClick} title={url} data-testid="browser-link" className={LINK}>
+    <a href={url} onClick={onClick} title={url} data-testid="browser-link" className={className}>
       {children}
     </a>
   );

@@ -56,6 +56,10 @@ describe("resolvePath", () => {
     ],
     ["keeps an absolute path", "/etc/hosts", "/code", "/etc/hosts"],
     ["stays relative with no root", "src/a.ts", null, "src/a.ts"],
+    ["keeps a path under the Host's home", "~/a.ts", "/code", "~/a.ts"],
+    ["joins under a Windows root, folding dots", "src/../b.ts", "C:\\code", "C:\\code\\b.ts"],
+    ["keeps a drive path on a Windows Host", "D:/x/./a.ts", "C:\\code", "D:\\x\\a.ts"],
+    ["reads a drive as a name on a POSIX Host", "D:/a.ts", "/code", "/code/D:/a.ts"],
   ])("%s", (_case, path, root, resolved) => {
     expect(resolvePath(path, root)).toBe(resolved);
   });
@@ -75,6 +79,22 @@ describe("workspaceFor", () => {
 
   test("a sibling with a shared prefix is not inside", () => {
     expect(workspaceFor(model, "/code/polaris-old/a.ts")).toBeNull();
+  });
+});
+
+describe("a Windows Host", () => {
+  const windows = withWorktree(hostModel([{ id: "repo" }]), "repo", "C:\\code\\Repo");
+
+  test.each([
+    ["relative to the session's directory", "src/a.ts", "C:\\code\\Repo\\src\\a.ts"],
+    ["absolute, in another case", "c:/code/repo/src/a.ts", "C:\\code\\Repo\\src\\a.ts"],
+  ])("a path %s opens in its Workspace, as the folder spells it", (_case, path, opened) => {
+    expect(
+      editorRequest(
+        { hostModels: { win: windows } },
+        { hostKey: "win", path, root: "C:\\code\\Repo" }
+      )
+    ).toMatchObject({ workspaceId: "repo", path: opened, outside: false });
   });
 });
 

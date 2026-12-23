@@ -4,13 +4,11 @@ import { asideSheetOf } from "../aside/sheetView.ts";
 import { snapshot, turn } from "./daemon.testing.ts";
 import { applySessionItem } from "./fold.ts";
 import { STOPPED_COMPOSER, ThreadLine } from "./threadView.ts";
-import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
 import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 
 mockNative();
-
-void mock.module("react", () => fakeReact);
 
 void mock.module("../composer/ControlRow.tsx", () => ({
   SendButton: "SendButton",

@@ -359,6 +359,8 @@ export const Capability = Schema.Literals([
   "usage.plan-limit-removals",
   /** `PlanLimitRemoved` can name any kind and one exact scope. */
   "usage.plan-limit-window-removals",
+  /** `usage.watch` sends `PlanEvidenceChanged`, the newest named plan per account (ENG-1342). */
+  "usage.plan-evidence",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.

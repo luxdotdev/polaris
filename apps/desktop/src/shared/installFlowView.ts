@@ -1,3 +1,6 @@
+/** How a build reaches a Host: copied from this app, downloaded there, or downloaded here and sent. */
+export type DeliveryView = "Upload" | "HostFetch" | "ClientFetch";
+
 /** The install flow's step (`src/main/machines/installFlow.ts`). */
 export type InstallStepView =
   | "idle"
@@ -17,6 +20,7 @@ export interface InstallFlowView {
     readonly version: string;
     readonly sha256: string;
     readonly sizeBytes: number | null;
+    readonly delivery: DeliveryView;
   } | null;
   readonly outcome: {
     readonly kind: "current" | "newer" | "installed" | "upgraded";

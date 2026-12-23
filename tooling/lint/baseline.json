@@ -1216,7 +1216,7 @@
       "react-hooks/exhaustive-deps": 1
     },
     "apps/mobile/src/newSession/mounted.testing.ts": {
-      "polaris/no-module-mock": 10
+      "polaris/no-module-mock": 9
     },
     "apps/mobile/src/newSession/useNewSession.ts": {
       "react-hooks/exhaustive-deps": 1
@@ -1283,19 +1283,19 @@
       "react-hooks/exhaustive-deps": 1
     },
     "apps/mobile/src/theme/renderedContrast.test.ts": {
-      "polaris/no-module-mock": 6
+      "polaris/no-module-mock": 5
     },
     "apps/mobile/src/thread/galleryHost.testing.ts": {
       "react-hooks/rules-of-hooks": 1
     },
     "apps/mobile/src/thread/modelSheetOwner.test.ts": {
-      "polaris/no-module-mock": 12
+      "polaris/no-module-mock": 11
     },
     "apps/mobile/src/thread/Rise.tsx": {
       "react/immutability": 2
     },
     "apps/mobile/src/thread/SubagentRow.test.ts": {
-      "polaris/no-module-mock": 5
+      "polaris/no-module-mock": 4
     },
     "apps/mobile/src/thread/ThreadGallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1306,7 +1306,7 @@
       "react/set-state-in-effect": 1
     },
     "apps/mobile/src/thread/useThreadConnection.test.ts": {
-      "polaris/no-module-mock": 5
+      "polaris/no-module-mock": 4
     },
     "apps/mobile/src/typography/SectionHeader.test.ts": {
       "polaris/no-module-mock": 2

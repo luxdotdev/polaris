@@ -106,8 +106,8 @@ export interface ShellActions {
   readonly showSidebar: (view: SidebarView) => void;
   readonly openJump: () => void;
   readonly setJumpOpen: (open: boolean) => void;
-  /** The Command Palette (⇧⌘P), one of the shell's overlays. */
-  readonly setPaletteOpen: (open: boolean) => void;
+  /** The Command Palette (⇧⌘P), one of the shell's overlays; it opens with `query` typed. */
+  readonly setPaletteOpen: (open: boolean, query?: string) => void;
   readonly setHelpOpen: (open: boolean) => void;
   /** The ⌘O dialog, on `hostKey` (the selected Host when omitted). */
   readonly openFolder: (hostKey?: string | null) => void;
@@ -327,8 +327,11 @@ export const createNavigation = ({
     return entry !== undefined && (archived || entry.session.state !== "archived");
   };
 
+  const isArchived = (hostKey: string, sessionId: SessionId) =>
+    app.getState().hostModels[hostKey]?.sessions.get(sessionId)?.session.state === "archived";
+
   const live = (page: Page) => {
-    if (page.kind === "session") return exists(page.hostKey, page.sessionId, false);
+    if (page.kind === "session") return exists(page.hostKey, page.sessionId, page.archived);
     const { subject } = page;
 
     // A session's Turns stay reviewable once it's archived.
@@ -343,7 +346,13 @@ export const createNavigation = ({
 
     const viewed = viewedOf(stage);
 
-    return viewed === null ? undefined : { kind: "session", ...viewed };
+    return viewed === null
+      ? undefined
+      : {
+          kind: "session",
+          ...viewed,
+          archived: isArchived(viewed.hostKey, viewed.sessionId),
+        };
   };
 
   const pages = createPages({
@@ -395,6 +404,8 @@ export const createNavigation = ({
         recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
         hostKey,
         sessionId,
+        // Unknown until its Host lists it: `settleArchived` decides then.
+        readsArchived: entry === undefined || entry.session.state === "archived",
         workspaceId: entry?.session.workspaceId ?? store.getState().workspaceId,
         mode: "orchestrate",
         settings: null,
@@ -412,7 +423,7 @@ export const createNavigation = ({
     // One shell overlay at a time: opening one replaces the other.
     openJump: () => set({ overlay: Overlay.Jump() }),
     setJumpOpen: (open) => toggle(open, Overlay.Jump()),
-    setPaletteOpen: (open) => toggle(open, Overlay.Palette()),
+    setPaletteOpen: (open, query = "") => toggle(open, Overlay.Palette({ query })),
     setHelpOpen: (open) => toggle(open, Overlay.Help()),
     openFolder: (hostKey = null) => set({ overlay: Overlay.Folder({ hostKey }) }),
     closeFolder: () => toggle(false, Overlay.Folder({ hostKey: null })),
@@ -458,8 +469,18 @@ export const createNavigation = ({
     canGoForward: () => backForward()?.canGoForward() ?? false,
   };
 
+  /** The chosen session is live (listed so, or unarchived): archiving it now moves on from it. */
+  const settleArchived = () => {
+    const { hostKey, sessionId, readsArchived } = store.getState();
+
+    if (!readsArchived || hostKey === null || sessionId === null) return;
+
+    if (exists(hostKey, sessionId, false)) set({ readsArchived: false });
+  };
+
   const offApp = app.subscribe((state, prev) => {
     if (state.hosts !== prev.hosts || state.hostModels !== prev.hostModels) {
+      settleArchived();
       // A session chosen before it arrived is shown once it does.
       pages.record();
     }

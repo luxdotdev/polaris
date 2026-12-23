@@ -307,6 +307,12 @@ export const UsageStreamItem = Schema.TaggedUnion({
     kind: PlanLimitKind,
     scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
+  /**
+   * The newest named plan for one provider and account, which can outlive or precede any window
+   * (ADR 0130). On subscribe, every known one comes before the Plan Limits. Sent only to Clients
+   * that announce `usage.plan-evidence`.
+   */
+  PlanEvidenceChanged: { evidence: PlanEvidence },
 });
 
 export type UsageStreamItem = typeof UsageStreamItem.Type;
@@ -320,6 +326,9 @@ export const applyPlanLimitChange = (limits: ReadonlyArray<PlanLimit>, change: P
     return [...limits.filter((limit) => planLimitKey(limit) !== key), change.limit];
   }
 
+  // A plan is not a window: `applyPlanEvidenceChange` keeps it.
+  if (UsageStreamItem.guards.PlanEvidenceChanged(change)) return limits;
+
   return limits.filter(
     (limit) =>
       limit.provider !== change.provider ||
@@ -327,6 +336,23 @@ export const applyPlanLimitChange = (limits: ReadonlyArray<PlanLimit>, change: P
       limit.kind !== change.kind ||
       (change.scope !== undefined && limit.scope !== change.scope)
   );
+};
+
+/** The newest named plan per provider and account; an older or repeated one changes nothing. */
+export const applyPlanEvidenceChange = (
+  plans: ReadonlyArray<PlanEvidence>,
+  change: PlanLimitChange
+): ReadonlyArray<PlanEvidence> => {
+  if (!UsageStreamItem.guards.PlanEvidenceChanged(change)) return plans;
+  const { evidence } = change;
+
+  const known = plans.find(
+    (plan) => plan.provider === evidence.provider && plan.account === evidence.account
+  );
+
+  if (known !== undefined && !newerPlan(evidence, known)) return plans;
+
+  return [...plans.filter((plan) => plan !== known), evidence];
 };
 
 /** `a` + `b`, kind by kind. */

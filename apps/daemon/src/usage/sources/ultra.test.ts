@@ -252,7 +252,10 @@ test.skipIf(process.platform === "win32").each(ultraPrimaries)(
             yield* sink.report(old);
             const index = yield* UsageIndex;
 
-            return yield* Stream.runHead(index.changes());
+            return yield* index.changes().pipe(
+              Stream.filter((frame) => !UsageStreamItem.guards.PlanEvidenceChanged(frame)),
+              Stream.runHead
+            );
           }).pipe(Effect.provide(cached));
 
           expect(replay).toMatchObject({

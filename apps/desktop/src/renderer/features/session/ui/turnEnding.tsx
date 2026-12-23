@@ -17,6 +17,8 @@ export interface EndingInput {
   readonly canRetry: boolean;
   /** The session is Limited. */
   readonly limit: UsageLimit | null;
+  /** The session is Archived: read-only, so nothing is offered. */
+  readonly archived: boolean;
 }
 
 export type TurnEnding = Data.TaggedEnum<{
@@ -33,7 +35,15 @@ export type TurnEnding = Data.TaggedEnum<{
 export const TurnEnding = Data.taggedEnum<TurnEnding>();
 
 /** Continue is only for an interrupted Turn and Retry only for a failed one, whatever the flags. */
-export const endingOf = ({ status, canContinue, canRetry, limit }: EndingInput): TurnEnding => {
+export const endingOf = ({
+  status,
+  canContinue,
+  canRetry,
+  limit,
+  archived,
+}: EndingInput): TurnEnding => {
+  if (archived) return TurnEnding.Ended({ status });
+
   if (status === "interrupted" && canContinue)
     return limit === null ? TurnEnding.Continue() : TurnEnding.Limit({ limit });
 
@@ -46,6 +56,7 @@ interface EndingProps {
   readonly row: EndingRow;
   readonly harness: Harness | null;
   readonly limit: UsageLimit | null;
+  readonly archived: boolean;
   readonly onContinue: () => void;
   readonly onRetry: () => void;
 }
@@ -77,8 +88,8 @@ const Line = ({
   </div>
 );
 
-export const Ending = ({ row, harness, limit, onContinue, onRetry }: EndingProps) => {
-  const view = endingOf({ ...row, limit });
+export const Ending = ({ row, harness, limit, archived, onContinue, onRetry }: EndingProps) => {
+  const view = endingOf({ ...row, limit, archived });
   const failed = `Turn ${row.number} failed`;
 
   return TurnEnding.$match(view, {

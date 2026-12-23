@@ -42,6 +42,7 @@ import { BackgroundAction } from "./backgroundAction.tsx";
 import { isLine, type PatchRow, patchRows } from "./fileEdits/patchRows.ts";
 import { type Hue, Item, LiveMark } from "./items.tsx";
 import { StillContext } from "./marks.tsx";
+import { OutputText } from "./OutputText.tsx";
 import { SummaryLine } from "./runSummary.tsx";
 
 /** Lines of a running command's output, and changed lines of a live edit, the raised call shows. */
@@ -158,7 +159,7 @@ const CommandTail = ({ item }: { readonly item: Extract<ItemView, { kind: "comma
       className="text-code-inline text-text-subtle overflow-hidden pr-3 pb-2 pl-[38px] font-mono leading-[18px] whitespace-pre"
       data-testid="well-tail"
     >
-      {tail}
+      <OutputText text={tail} cwd={item.cwd} />
     </pre>
   );
 };

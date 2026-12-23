@@ -1,7 +1,9 @@
-import { SessionId, WorkspaceId, type VulnerabilityId } from "@polaris/protocol";
-import { createContext, useContext } from "react";
+import { type SendLookup, SessionId, WorkspaceId, type VulnerabilityId } from "@polaris/protocol";
+import { PixelFailedIcon, showToast } from "@polaris/ui";
+import { createContext, createElement, useContext } from "react";
 import { openVulnerabilities } from "../../../../routes/vulnerabilities.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
+import { openLoggedSend, useRequestsApi, useRequestsUnavailable } from "../../../requests/index.ts";
 
 /** The session a row belongs to, for what an item alone can't say (a `notify` banner's record). */
 export interface SessionTarget {
@@ -76,4 +78,29 @@ export const useOpenVulnerabilities = (): ((id: VulnerabilityId | null) => void)
       vulnerabilityId,
     });
   };
+};
+
+/** Opens a Send the row's session logged in Requests; null outside a session or without Requests. */
+export const useOpenSend = (): ((lookup: SendLookup) => void) | null => {
+  const target = useSessionTarget();
+  const { selectSession, setMode } = useShellActions();
+  const api = useRequestsApi();
+  const unavailable = useRequestsUnavailable(target?.hostKey ?? null);
+
+  if (target === null || unavailable !== null) return null;
+
+  return (lookup) =>
+    void openLoggedSend(api, target, lookup).then((opened) => {
+      if (opened === "missing")
+        showToast({
+          source: "starlight",
+          icon: createElement(PixelFailedIcon, { size: 16 }),
+          title: "Couldn't open the send",
+          message: "It may no longer be in the send log, or its host is away.",
+        });
+
+      if (opened !== "opened") return;
+      selectSession(target);
+      setMode("requests");
+    });
 };

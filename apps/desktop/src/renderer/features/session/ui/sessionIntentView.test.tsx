@@ -31,13 +31,25 @@ const HOST = "build-box";
 
 const fresh = SessionId.make("fresh");
 
-const listedWith = (sessions: ReadonlyArray<{ readonly id: string; readonly state: "idle" }>) => ({
+const listedWith = (
+  sessions: ReadonlyArray<{ readonly id: string; readonly state: "idle" | "archived" }>
+) => ({
   ...hostModel([{ id: "app", sessions }]),
   synchronized: true,
 });
 
 const mount = (state: Partial<AppState>, sessionId: SessionId) => {
-  installFakeBridge();
+  installFakeBridge().answerOk("harness.models", {
+    harness: "claude",
+    models: [],
+    switchesModel: true,
+    backgroundsCommands: false,
+    stopsSubagents: false,
+    runsShellCommands: false,
+    steersAttachments: false,
+    access: { daybreak: "unknown", cvp: "unknown" },
+    fetchedAt: "2026-12-04T00:00:00.000Z",
+  });
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -117,4 +129,24 @@ test("a session on a Harness this app doesn't know shows the conversation and sa
   );
   // The editor loads late, so Send is what a composer would show at once.
   expect(page().queryByRole("button", { name: /Send/ })).toBeNull();
+});
+
+test("an archived session reads: its composer and permissions ask for Unarchive", () => {
+  const models = listedWith([{ id: "fresh", state: "archived" }]);
+  const session = models.sessions.get(fresh)?.session;
+
+  if (session === undefined) throw new Error("the fixture lists fresh");
+
+  mount(
+    {
+      hostModels: { [HOST]: models },
+      sessions: {
+        [sessionKey(HOST, fresh)]: { ...emptySessionModel, synchronized: true, session },
+      },
+    },
+    fresh
+  );
+
+  expect(document.body.textContent).toContain("Unarchive this session to send a turn");
+  expect(page().getByTestId("composer-permission").hasAttribute("disabled")).toBe(true);
 });
