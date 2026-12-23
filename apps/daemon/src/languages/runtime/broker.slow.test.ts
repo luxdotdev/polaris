@@ -23,19 +23,28 @@ function hover(
   requestId = "hover",
   version = 1,
   sequence = 1,
-  slow = false
+  held = false
 ) {
   return LanguageFeatureRequest.make({
     requestId,
     fence: { context, requiredSequence: sequence, documents: [{ uri, version }] },
     method: "textDocument/hover",
-    params: { textDocument: { uri }, slow },
+    params: { textDocument: { uri }, held },
     deadline: Date.now() + 10_000,
   });
 }
 
 test("demand-only startup, initialization configuration and typed ordered ack", async () => {
-  const f = await fixture("slow-init");
+  const drafted = Promise.withResolvers<void>();
+
+  // The server is not initialized until the draft has been opened and changed.
+  const f = await fixture("ordinary", 10, undefined, undefined, (port) => ({
+    ...port,
+    write: async (bytes) => {
+      await drafted.promise;
+      await port.write(bytes);
+    },
+  }));
 
   try {
     const { context } = await f.acquire();
@@ -55,6 +64,7 @@ test("demand-only startup, initialization configuration and typed ordered ack", 
         }),
       })
     );
+    drafted.resolve();
     await providerReady(f, "one", context);
     const result = await f.broker.request("one", hover(context, f.uri, "hover", 2, 2));
     expect(Schema.is(LanguageFeatureResult)(result)).toBe(true);

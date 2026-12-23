@@ -16,7 +16,7 @@ const mode = process.argv[2];
 const destination = process.argv[3];
 
 if ((mode !== "control" && mode !== "broker") || destination === undefined)
-  throw new Error("usage: bench.testing.ts control|broker <owned-result.json>");
+  throw new Error("usage: broker.benchmark.ts control|broker <owned-result.json>");
 
 const results = [];
 
@@ -50,7 +50,7 @@ for (let run = 0; run < 3; run++) {
           if (firstDiagnostic === null && "diagnostics" in event)
             firstDiagnostic = performance.now() - start;
         }
-      })().catch(() => {});
+      })().catch(function watchEnded() {});
     } else {
       const port = spawnLanguageProcess({
         executable: process.execPath,

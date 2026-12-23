@@ -94,7 +94,7 @@ const storedKeys = (dbPath: string) => {
 };
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program.pipe(Effect.timeout("3 seconds"))));
+  Effect.runPromise(Effect.scoped(program));
 
 test.skipIf(process.platform === "win32").each(["agy", "codexbar"] as const)(
   "%s prunes disappeared windows and history from the cache and live feed",

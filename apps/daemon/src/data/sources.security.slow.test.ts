@@ -3,15 +3,17 @@ import { Database } from "bun:sqlite";
 import { symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, Fiber, Option, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { sourceId } from "./connection.ts";
 import { realpathSync } from "node:fs";
 import { discover } from "./discovery.ts";
 import { sources } from "./sources.ts";
 import { sourceFixture, manualInput as input, sessionId } from "./sources.testing.ts";
 
+/** On a test clock, so the 2 s discovery limit passes only when a test says so. */
 const run = (body: Effect.Effect<void, unknown, import("effect").Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(body));
+  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(TestClock.layer())));
 
 test("R4/F6: an implicit overwrite fails and keeps the old target and password", () =>
   run(
@@ -154,18 +156,21 @@ test("F14: explicit refresh publishes an edited .env to an already open watch", 
       writeFileSync(join(root, ".env"), "DATABASE_URL=postgres://u:p@before.test/app");
       const service = yield* sources(options);
       const snapshots: string[] = [];
+      const opened = yield* Deferred.make<void>();
 
       const watcher = yield* service.watch({ sessionId }).pipe(
         Stream.take(2),
         Stream.runForEach((items) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             snapshots.push(items[0]?.host ?? "missing");
+
+            return Deferred.succeed(opened, undefined);
           })
         ),
         Effect.forkChild
       );
 
-      while (snapshots.length === 0) yield* Effect.yieldNow;
+      yield* Deferred.await(opened);
       writeFileSync(join(root, ".env"), "DATABASE_URL=postgres://u:p@after.test/app");
       const refreshed = yield* service.refresh({ sessionId });
       yield* Fiber.join(watcher);
@@ -200,10 +205,11 @@ test("F1: a stalled checkout times out without taking the Host storage lock", ()
         .pipe(Effect.flip, Effect.forkChild);
 
       yield* Effect.promise(() => ready.promise);
-      const started = performance.now();
       const saved = yield* service.save(input);
       expect(saved.name).toBe(input.name);
-      expect(performance.now() - started).toBeLessThan(1000);
+      // Only now does time pass: the save finished while the other checkout was still stalled.
+      expect(stalled.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(2000);
       expect(yield* Fiber.join(stalled)).toMatchObject({ code: "E-DATA-UNREACHABLE" });
     })
   ));

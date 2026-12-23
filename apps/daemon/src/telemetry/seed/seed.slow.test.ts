@@ -400,7 +400,8 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
         now: () => NOW_MS,
         registrationUrl: hardServer.registrationUrl,
         reportUrl: hardServer.reportUrl,
-        registrationBudgetMs: 1,
+        // Spent before any hash, so neither a fast machine nor a lucky nonce can finish in time.
+        registrationBudgetMs: 0,
         maxRetries: 1,
         sleep: async () => {},
       });

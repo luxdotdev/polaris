@@ -11,6 +11,8 @@ export interface TraceWorkerOptions {
   readonly selfMaxBytes?: number;
   readonly flushMs?: number;
   readonly quietMs?: number;
+  /** Starts the quiet timer; a test passes its own to decide when the worker has been quiet long enough. */
+  readonly startQuietTimer?: (expire: () => void, ms: number) => ReturnType<typeof setTimeout>;
 }
 
 export class WorkerFailure extends Error {
@@ -70,7 +72,11 @@ export class TraceWorkerClient {
     if (this.pending.size !== 0 || this.closing !== null) return;
     this.worker?.unref();
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
+
+    const startTimer: NonNullable<TraceWorkerOptions["startQuietTimer"]> =
+      this.options.startQuietTimer ?? setTimeout;
+
+    this.timer = startTimer(() => {
       void this.stop().catch(() => {});
     }, this.options.quietMs ?? 30_000);
     this.timer.unref();

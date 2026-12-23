@@ -2,6 +2,7 @@ import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { until } from "../../simulator/hub.testing.ts";
 import { TEST_SESSION } from "../testing.ts";
 import { TargetRegistry, type RegisteredTarget } from "./registry.ts";
 
@@ -35,19 +36,14 @@ registration.on('data', chunk => {
   });
 
   try {
-    let target;
-
-    for (let n = 0; n < 250; n++) {
+    await until(() => {
       try {
-        target = registry.get(TEST_SESSION, child.pid);
-        break;
+        return registry.get(TEST_SESSION, child.pid) !== undefined;
       } catch {
-        await Bun.sleep(20);
+        return false;
       }
-    }
-
-    if (!target) throw new Error("target did not register");
-    await run(registry, target);
+    });
+    await run(registry, registry.get(TEST_SESSION, child.pid));
   } finally {
     child.kill();
     await child.exited;
@@ -77,7 +73,7 @@ setTimeout(() => { worker.write(frame.subarray(split)); worker.write(JSON.string
       }
     );
   },
-  10000
+  20_000
 );
 
 // TargetRegistry refuses cooperative attach on Windows: peer credentials are unavailable.
@@ -87,14 +83,15 @@ test.skipIf(process.platform === "win32")(
     await withPeer(
       "worker.write(JSON.stringify({kind:'completed',pid:process.pid})+'\\n');",
       async (registry, target) => {
-        const outcome = registry.open(target, 1).then(
+        // A capture that outlasts the test, so its expiry can't pass for the refusal.
+        const outcome = await registry.open(target, 60).then(
           () => "opened",
           () => "refused"
         );
 
-        expect(await Promise.race([outcome, Bun.sleep(500).then(() => "pending")])).toBe("refused");
+        expect(outcome).toBe("refused");
       }
     );
   },
-  10000
+  20_000
 );

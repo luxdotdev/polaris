@@ -64,7 +64,6 @@ for await (const chunk of Bun.stdin.stream()) {
         params: { items: [{ section: "nested.value" }, { section: "missing" }] },
       });
 
-      if (mode === "slow-init") await Bun.sleep(40);
       send({
         jsonrpc: "2.0",
         id: message.id,
@@ -117,11 +116,12 @@ for await (const chunk of Bun.stdin.stream()) {
       const params = Schema.decodeUnknownSync(
         Schema.Struct({
           textDocument: Schema.Struct({ uri: Schema.String }),
-          slow: Schema.optionalKey(Schema.Boolean),
+          held: Schema.optionalKey(Schema.Boolean),
         })
       )(message.params);
 
-      if (params.slow) await Bun.sleep(1000);
+      // Never answered: the test cancels it.
+      if (params.held) continue;
       send({
         jsonrpc: "2.0",
         id: message.id,
@@ -144,12 +144,11 @@ for await (const chunk of Bun.stdin.stream()) {
       ["textDocument/formatting", "textDocument/rangeFormatting"].includes(method) &&
       Schema.is(LanguageJsonRpcRequest)(message)
     ) {
-      if (mode === "slow-format") await Bun.sleep(80);
+      if (mode === "held-format") continue;
       send({ jsonrpc: "2.0", id: message.id, result: [] });
     }
 
     if (method === "shutdown" && Schema.is(LanguageJsonRpcRequest)(message)) {
-      if (mode === "slow-shutdown") await Bun.sleep(60);
       send({ jsonrpc: "2.0", id: message.id, result: null });
     }
 

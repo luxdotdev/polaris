@@ -8,9 +8,16 @@ import {
   QueryLogEntry,
 } from "@polaris/protocol";
 import { Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { QueryLog } from "./queryLog.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
+import {
+  approvalLayer,
+  letExpire,
+  seedDataSession,
+  started,
+  startWaiting,
+} from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { decideSession } from "../engine/session.ts";
 import type { SessionInput } from "../engine/session.inputs.ts";
@@ -42,12 +49,15 @@ export const writeCard = (fingerprint = "write") => ({
   note: "Dry run rolled back.",
 });
 
+/** On a test clock: no approval wait runs out because the machine was slow. */
 const run = <A, E>(
   program: Effect.Effect<A, E, DataApprovals | EventStore | QueryLog | import("effect").Scope.Scope>
 ) =>
   Effect.runPromise(
     Effect.scoped(program).pipe(
-      Effect.provide(QueryLog.layer.pipe(Layer.provideMerge(approvalLayer())))
+      Effect.provide(
+        Layer.merge(QueryLog.layer.pipe(Layer.provideMerge(approvalLayer())), TestClock.layer())
+      )
     )
   );
 
@@ -140,7 +150,7 @@ for (const ending of endings)
             at: new Date().toISOString(),
           })
         );
-        const waiting = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+        const waiting = yield* startWaiting(approvals.awaitApproval(id, 1000));
         yield* decide(ending);
         const outcome = yield* Fiber.join(waiting);
 
@@ -234,7 +244,7 @@ test("a Harness cannot forge a write card and Answer cannot approve one", () =>
         decision: ApprovalDecision.cases.Answer.make({ text: "yes" }),
         resolvedBy: "test",
       });
-      expect(yield* approvals.awaitApproval(id, 5)).toEqual({ status: "pending" });
+      expect(yield* letExpire(approvals.awaitApproval(id, 5))).toEqual({ status: "pending" });
       expect(yield* approvals.writes.claim(id)).toBe(false);
     })
   ));

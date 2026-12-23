@@ -267,10 +267,10 @@ const untilHover = Effect.fn("untilHover")(function* <E, R>(
 
   for (
     let i = 0;
-    i < 60 && !JSON.stringify(hover.result).toLowerCase().includes("says hello");
+    i < 2400 && !JSON.stringify(hover.result).toLowerCase().includes("says hello");
     i++
   ) {
-    yield* Effect.sleep("2 seconds");
+    yield* Effect.sleep("50 millis");
     hover = yield* ask();
   }
 

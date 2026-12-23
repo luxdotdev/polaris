@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
 import { WorkspaceId } from "@polaris/protocol";
+import { until } from "../simulator/hub.testing.ts";
 import { ForwardQueue, forwardHeaders } from "./forwardQueue.ts";
 
 const workspaceId = WorkspaceId.make("forward-test");
-
-const until = async (predicate: () => boolean) => {
-  const deadline = Date.now() + 3000;
-
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("Collector did not receive the request");
-    await Bun.sleep(5);
-  }
-};
 
 test("a failed collector backs off, then receives the original bytes and application headers", async () => {
   const received: Array<{ bytes: Uint8Array; headers: Headers; at: number }> = [];
@@ -84,7 +76,14 @@ for (const [limit, maxItems, maxBytes] of [
       },
     });
 
-    const queue = new ForwardQueue({ maxItems, maxBytes, retryMs: 100 });
+    const attempted = Promise.withResolvers<void>();
+
+    const queue = new ForwardQueue({
+      maxItems,
+      maxBytes,
+      retryMs: 100,
+      onAttemptSettled: attempted.resolve,
+    });
 
     const send = (body: string) =>
       queue.enqueue({
@@ -96,7 +95,8 @@ for (const [limit, maxItems, maxBytes] of [
 
     try {
       send("oldest");
-      await until(() => queue.stats.failed === 1);
+      await attempted.promise;
+      expect(queue.stats.failed).toBe(1);
       send("middle");
       send("newest");
       expect(queue.stats.queued).toBe(2);
@@ -113,19 +113,21 @@ for (const [limit, maxItems, maxBytes] of [
   });
 
 test("turning forwarding off clears queued credentials and cancels retries", async () => {
-  let calls = 0;
+  const received: Array<string | null> = [];
+  const firstFailed = Promise.withResolvers<void>();
 
   const collector = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => {
-      calls++;
+    fetch: (request) => {
+      received.push(request.headers.get("authorization"));
 
-      return new Response(null, { status: 503 });
+      return new Response(null, { status: received.length === 1 ? 503 : 200 });
     },
   });
 
-  const queue = new ForwardQueue({ retryMs: 30 });
+  // The retry stays armed for the whole test unless it is cancelled.
+  const queue = new ForwardQueue({ retryMs: 30_000, onAttemptSettled: firstFailed.resolve });
 
   try {
     queue.enqueue({
@@ -134,11 +136,20 @@ test("turning forwarding off clears queued credentials and cancels retries", asy
       headers: new Headers({ authorization: "secret" }),
       bytes: new Uint8Array([1]),
     });
-    await until(() => queue.stats.failed === 1);
+    await firstFailed.promise;
+    expect(queue.stats).toMatchObject({ failed: 1, queued: 1 });
     queue.cancel(workspaceId);
-    await Bun.sleep(100);
-    expect(calls).toBe(1);
     expect(queue.stats).toMatchObject({ queued: 0, bytes: 0 });
+
+    // The next request goes out at once: neither the old one nor its retry is in the way.
+    queue.enqueue({
+      workspaceId: WorkspaceId.make("still-forwarding"),
+      url: `http://127.0.0.1:${collector.port}`,
+      headers: new Headers({ authorization: "other" }),
+      bytes: new Uint8Array([2]),
+    });
+    await until(() => queue.stats.delivered === 1);
+    expect(received).toEqual(["secret", "other"]);
   } finally {
     queue.close();
     await collector.stop(true);

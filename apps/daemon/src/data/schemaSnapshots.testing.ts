@@ -11,6 +11,9 @@ import type { ResolvedSource } from "./schemaCatalog.ts";
 import { SchemaStore } from "./schemaStore.ts";
 import { SchemaSnapshotWorker, type SnapshotDependencies } from "./schemaSnapshots.ts";
 
+/** After the fixture Turns start; tests hold the clock here. */
+export const FIXTURE_NOW = new Date("2026-12-01T12:00:00Z");
+
 export const source = new DataSource({
   id: "source",
   name: "app",

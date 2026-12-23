@@ -99,8 +99,18 @@ test("provider formatter returns edits; snapshot, version, generation and capabi
 });
 
 test("unsupported formatting never dispatches and typing cancels a pending format", async () => {
-  for (const mode of ["no-format", "slow-format"]) {
-    const f = await fixture(mode);
+  for (const mode of ["no-format", "held-format"]) {
+    const formatting = Promise.withResolvers<void>();
+
+    const f = await fixture(mode, 10, undefined, undefined, (port) => ({
+      ...port,
+      write: async (bytes) => {
+        await port.write(bytes);
+
+        if (new TextDecoder().decode(bytes).includes("textDocument/formatting"))
+          formatting.resolve();
+      },
+    }));
 
     try {
       const { context } = await f.acquire();
@@ -114,7 +124,7 @@ test("unsupported formatting never dispatches and typing cancels a pending forma
         continue;
       }
 
-      await Bun.sleep(15);
+      await formatting.promise;
       await f.broker.sync("one", {
         context,
         sequence: 2,
@@ -125,7 +135,9 @@ test("unsupported formatting never dispatches and typing cancels a pending forma
           changes: [{ text: "typed" }],
         }),
       });
-      expect(Predicate.isTagged(await pending, "Failed")).toBe(true);
+      const outcome = await pending;
+      expect(Predicate.isTagged(outcome, "Failed")).toBe(true);
+      expect(outcome).toMatchObject({ reason: "cancelled" });
     } finally {
       await f.dispose();
     }

@@ -15,7 +15,7 @@ async function retainedBytes(directory: string) {
 
 async function sample() {
   const controlCpuStart = process.cpuUsage();
-  await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  await Bun.sleep(250);
   const controlCpu = process.cpuUsage(controlCpuStart);
   const baselineMemory = process.memoryUsage();
   const baselineCpu = process.cpuUsage();
@@ -53,7 +53,7 @@ async function sample() {
     const updateMs = performance.now() - update;
     const idleStart = process.cpuUsage();
     const idleRss = process.memoryUsage().rss;
-    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    await Bun.sleep(250);
     const idleCpu = process.cpuUsage(idleStart);
 
     if ((await f.debris()).length || f.installer.stats().jobs || f.installer.stats().waiters)
