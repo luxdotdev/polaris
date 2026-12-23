@@ -488,6 +488,7 @@ jobs:
     # passes without LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET.
     needs: ci
     if: ${{ !cancelled() && github.event_name == 'push' }}
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

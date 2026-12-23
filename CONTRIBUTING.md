@@ -230,7 +230,7 @@ The nightly's bypass job lists each merge to main from the last day with that li
 
 A job that fails, times out or is cancelled on its own on a push to main or in the nightly files a rolling `ci-red` issue in Linear: one open issue per failing job, titled `CI red: <workflow> / <job>`. Cancelling a whole run files nothing, since `ci-red` is cancelled with it. A repeat failure comments on the open issue, and so does a recovery. Nothing closes the issue for you; close it once the job is fixed. If the job failed on a flake, quarantine the test.
 
-A job no runner acquired has no result, so it is neither of those: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. If they still have no result and no re-run is coming, one rolling issue, `CI red: <workflow> / no runner`, lists them and blames no test, and it says so when a later run gets a runner for every job. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
+A job no runner acquired has no result: GitHub cancelled it before any step ran, and its annotation says `The job was not acquired by Runner`. A required job in this state still blocks `CI`, but `ci-red` warns without filing a test failure. `ci-rerun.yml` re-runs such jobs once when Nightly finishes on main, unless something else in the run is red, because GitHub's re-run would retry that too. A job with no steps cancelled for any other reason, such as a job timeout, stays red.
 
 ## Borrowed code
 
