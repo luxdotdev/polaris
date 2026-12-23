@@ -26,6 +26,7 @@ import {
   ConstellationRemoteDelivery,
   applyWorkerDelivery,
 } from "../delivery/index.ts";
+import { settleEndedAttempt } from "../delivery/failures.ts";
 import { engineDeliveryLayer } from "../delivery/engine.ts";
 import { startConstellationDelivery } from "../delivery/startup.ts";
 import {
@@ -39,6 +40,7 @@ import {
   withRemoteWorkerCommands,
   withWorktreePreparation,
 } from "../transfers/index.ts";
+import { reportAttemptEnd } from "../transfers/endReport.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
@@ -117,7 +119,8 @@ const localRuntime = Layer.unwrap(
         resumed === undefined
           ? resumeAttempt
           : (attempt) => resumeAttempt(attempt).pipe(Effect.tap(() => resumed(attempt.id))),
-      failed: workerFailed,
+      failed: (attempt, error) =>
+        workerFailed(attempt, error, (end) => settleEndedAttempt(attempt.id, end)),
     });
   })
 );
@@ -210,7 +213,13 @@ const remoteWorkers = Layer.unwrap(
               currentAssignment(assignment)
             ).pipe(Effect.asVoid);
       },
-      failed: workerFailed,
+      failed: (attempt, error) =>
+        workerFailed(attempt, error, (end) =>
+          reportAttemptEnd(attempt.id, end).pipe(
+            Effect.provideService(TransferStorage, storage),
+            Effect.provideService(ConstellationOwner, owner)
+          )
+        ),
     });
   })
 );

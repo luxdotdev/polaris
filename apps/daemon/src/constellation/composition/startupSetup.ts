@@ -46,7 +46,7 @@ export const runStartupSetup = Effect.fnUntraced(function* (
   if (result?.status === "failed")
     return yield* new ServiceError({
       service: "WorktreeSetup",
-      message: `Retry setup failed: ${result.command}. Repair setup, stop this Attempt and dispatch again.`,
+      message: `Retry setup failed: ${result.command}. Repair setup and dispatch again.`,
     });
 });
 
@@ -61,6 +61,20 @@ export const startupSetupIntent = Effect.fnUntraced(function* (input: WorkerPrep
     force: input.forceSetup === true,
   };
 });
+
+/** A failure read back from the Session after a restart, already worded as a reason. */
+export const RECORDED_STARTUP = "RecordedStartup";
+
+export const startupFailureReason = (error: {
+  readonly message: string;
+  readonly service?: string;
+}) => {
+  if (error.service === RECORDED_STARTUP) return error.message;
+
+  return error.service === "WorktreeSetup"
+    ? `Worktree setup failed: ${error.message}`
+    : `Worker startup failed: ${error.message}`;
+};
 
 /** A durable failed-startup receipt clears the fence even after manual setup repair or Retry. */
 export const recordStartupFailure = Effect.fnUntraced(function* (
@@ -78,10 +92,7 @@ export const recordStartupFailure = Effect.fnUntraced(function* (
         const decision = decideSession(model.sessions.get(attempt.sessionId), {
           type: "session.fail",
           at: new Date().toISOString(),
-          message:
-            error.service === "WorktreeSetup"
-              ? `Worktree setup failed: ${error.message}`
-              : `Worker startup failed: ${error.message}`,
+          message: startupFailureReason(error),
         });
 
         return decision.rejection === null && decision.events.length > 0

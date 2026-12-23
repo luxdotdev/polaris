@@ -1,10 +1,15 @@
 import { limitHeld } from "../liveness/limitHeld.ts";
+import { resolveTurnOwner } from "../liveness/turnOwner.ts";
+import { WORKER_ARCHIVED } from "../delivery/failures.ts";
+import type { SessionRecord } from "../../store/model.ts";
+import { reportAttemptEnd } from "./endReport.ts";
 import {
   CommandId,
   type DomainEvent,
   type Attempt,
   type AttemptId,
   type ConstellationId,
+  type RemoteAttemptEnd,
   type RemoteWorkerAssignment,
   type ConstellationTransferError,
 } from "@polaris/protocol";
@@ -47,6 +52,7 @@ export interface RemoteWorkingHooks<E, R> {
     assignment: RemoteWorkerAssignment,
     env: Readonly<WorkerEnvironment>
   ) => Effect.Effect<void, E | StartupAbandoned, R>;
+  /** Its slot is already released; the hook tells the Lead's Host why. */
   readonly failed: (
     attempt: Attempt,
     error: E | ConstellationTransferError | import("@polaris/protocol").ResourceError
@@ -74,6 +80,19 @@ const probes = new WeakMap<EventStore["Service"], (id: AttemptId) => RemoteWorke
 /** For model tests: the published working entry of an Attempt, or null when none is. */
 export const remoteWorkerProbe = (store: EventStore["Service"], id: AttemptId) =>
   probes.get(store)?.(id) ?? null;
+
+/** Why this Attempt's worker can run no further Turn, or null while it can. */
+const workerEnd = (record: SessionRecord | undefined, id: AttemptId): RemoteAttemptEnd | null => {
+  if (record?.session.state === "archived") return WORKER_ARCHIVED;
+  const last = record?.turns.at(-1);
+
+  if (record?.session.state !== "failed" || last?.status !== "failed") return null;
+  const owner = resolveTurnOwner(last);
+
+  return owner.kind === "attempt" && owner.attemptId === id
+    ? { outcome: "failed", reason: record.session.lastError || "The worker Harness failed" }
+    : null;
+};
 
 /** Worker assignments follow remote mirrors and locally queued Claims, without committing owner events here. */
 export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>) =>
@@ -122,10 +141,13 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       const working = new Map<
         AttemptId,
         {
+          attempt: Attempt;
           scope: Scope.Closeable;
           updateReset: (open: boolean) => Effect.Effect<void>;
           suspend: Effect.Effect<void>;
           observe: (event: DomainEvent) => Effect.Effect<void>;
+          /** Refuse this worker's further input until its assignment ends. */
+          retire: Effect.Effect<void>;
         }
       >();
 
@@ -160,6 +182,24 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           })
         );
 
+      /** A worker that can't go on gives its slot back, and the Lead's Host hears why. */
+      const endLocked = Effect.fnUntraced(function* (attempt: Attempt) {
+        const end = workerEnd((yield* store.model).sessions.get(attempt.sessionId), attempt.id);
+
+        if (end === null) return false;
+        yield* working.get(attempt.id)?.retire ?? Effect.void;
+        yield* stopLocked(attempt.id);
+        yield* reportAttemptEnd(attempt.id, end).pipe(
+          Effect.provideService(TransferStorage, storage),
+          Effect.provideService(ConstellationOwner, hostId),
+          Effect.catchCause((cause) =>
+            Effect.logError(`The end of remote worker ${attempt.id} was not queued`, cause)
+          )
+        );
+
+        return true;
+      });
+
       const startLocked = Effect.fnUntraced(function* (
         assignment: RemoteWorkerAssignment,
         resume: boolean
@@ -187,15 +227,13 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           return;
         }
 
-        // An archived worker session runs no Turn, so it holds no slot (ENG-1258).
-        if (
-          (yield* storage.claimedAttempts).has(attempt.id) ||
-          (yield* store.model).sessions.get(attempt.sessionId)?.session.state === "archived"
-        ) {
+        if ((yield* storage.claimedAttempts).has(attempt.id)) {
           yield* stopLocked(attempt.id);
 
           return;
         }
+
+        if (yield* endLocked(attempt)) return;
 
         const existing = working.get(attempt.id);
 
@@ -333,6 +371,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             // Forked before it is published, so no published entry is ever without its worker.
             yield* runWorker(scope, admission);
             working.set(attempt.id, {
+              attempt,
               scope,
               updateReset: (open) =>
                 Effect.suspend(() => {
@@ -343,6 +382,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
                 }),
               suspend: admission.suspend,
               observe: admission.observe,
+              retire: admission.retire,
             });
           })
         ).pipe(Effect.catchTag("WorkerAdmissionClosed", () => Effect.void));
@@ -353,6 +393,27 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
 
       const suspend = Effect.gen(function* () {
         for (const entry of working.values()) yield* entry.suspend;
+      });
+
+      // Checked against the model, so a replayed event about a worker that went on ends nothing.
+      const observeEnd = Effect.fnUntraced(function* (event: DomainEvent) {
+        if (
+          !Predicate.isTagged(event, "SessionStateChanged") ||
+          (event.state !== "archived" && event.state !== "failed")
+        )
+          return;
+
+        yield* serial.withPermits(1)(
+          Effect.gen(function* () {
+            const current = storage.currentMirror(event.sessionId, hostId);
+
+            if (current !== null) yield* endLocked(current.attempt);
+
+            // An interrupted mirror can settle an Attempt and leave its worker running here.
+            for (const { attempt } of working.values())
+              if (attempt.sessionId === event.sessionId) yield* endLocked(attempt);
+          })
+        );
       });
 
       let sequence = (yield* store.model).sequence;
@@ -384,7 +445,10 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
               })
               .pipe(Effect.orDie);
 
-            for (const envelope of suffix) yield* entry.observe(envelope.event);
+            for (const envelope of suffix) {
+              yield* entry.observe(envelope.event);
+              yield* observeEnd(envelope.event);
+            }
           }
 
           sequence = cut;
@@ -394,6 +458,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
               Effect.gen(function* () {
                 if (Predicate.isTagged(item, "Event") && item.envelope.sequence > sequence) {
                   for (const entry of working.values()) yield* entry.observe(item.envelope.event);
+                  yield* observeEnd(item.envelope.event);
                   sequence = item.envelope.sequence;
                 }
               })

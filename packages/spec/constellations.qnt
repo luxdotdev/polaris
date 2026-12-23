@@ -898,6 +898,12 @@ module constellations {
       and latest(view, view.attempts[a].task) == a and view.leases.contains(a)
       and not(view.stale.contains(a)) and not(offline.contains(view.attempts[a].session)))
     finish(view, a, AttemptSettled({ attempt: a, outcome: "lost", stale: false, commanded: false, kind: "lease" })) else [])
+  // An archived worker runs no further Turn: only its unfinished Attempt settles lost (ENG-1263).
+  action workerArchived(a: int): bool = commit(OWNER,
+    if (view.attempts.indices().contains(a) and Set("working", "blocked").contains(view.attempts[a].status)
+      and not(Set("completed", "archived").contains(view.state))
+      and latest(view, view.attempts[a].task) == a and not(offline.contains(view.attempts[a].session)))
+    finish(view, a, AttemptSettled({ attempt: a, outcome: "lost", stale: false, commanded: false, kind: "archived" })) else [])
   action ask(a: int, id: int): bool = commit(OWNER,
     if (view.attempts.indices().contains(a) and active(view.attempts[a]) and not(view.notes.keys().contains(id)))
     [NotificationQueued({ id: id, kind: "question" })] else [])
@@ -1087,7 +1093,7 @@ module constellations {
       accept(a, claimRev, 42), approve(a, rev), reject(a, rev), startFirstTurn(a), stop(a, rev), harnessFail(a),
       ask(a, id), deliver, deliverSteered, audit, auditSlot(a), harnessFailAs(a, "capacity"), handover(s), requestHandover(id), cancelHandover, finishHandover(id, s), setState("running"), setState("paused"),
       all { TASKS.forall(task => accepted(view, task)), setState("completed") },
-      setState("archived"), interrupt(a), recoverPending, watchStartupStep, nudge(a), silentEnd(a), leaseExpire(a),
+      setState("archived"), interrupt(a), recoverPending, watchStartupStep, nudge(a), silentEnd(a), leaseExpire(a), workerArchived(a),
       availability(false, true, Set(s)), availability(true, false, Set()), availability(true, true, Set()),
       holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
@@ -1350,10 +1356,16 @@ module constellations {
     | AttemptSettled(p) => Set("lost", "failed").contains(p.outcome)
     | _ => true
   })
-  // A failed settle carries one classified kind; a lost settle is commanded ("") or a run-out lease.
+  // A failed settle carries one classified kind; a lost settle is commanded (""), a run-out lease or an archived worker.
   val failureKindValid = log.indices().forall(i => match log[i].kind {
     | AttemptSettled(p) => if (p.outcome == "failed") Set("capacity", "transport", "harness", "implementation").contains(p.kind)
-        else p.kind == "" or p.kind == "lease" and not(p.commanded)
+        else p.kind == "" or Set("lease", "archived").contains(p.kind) and not(p.commanded)
+    | _ => true
+  })
+  // An archived worker takes no result away: its Attempt was still working or blocked.
+  val archivedSettlesOnlyUnfinished = log.indices().forall(i => match log[i].kind {
+    | AttemptSettled(p) => p.kind != "archived" or { val before = foldEvents(log.slice(0, i));
+        Set("working", "blocked").contains(before.attempts[p.attempt].status) }
     | _ => true
   })
   // A lease settles only the current working Attempt it ran for, silent since, on a Host that is not Offline.
@@ -1797,7 +1809,7 @@ module constellations {
     oneLead, firstTurnValid, claimsValid, firstTurnAtMostOnce, oneActiveAttemptPerSession, exactlyOnceDelivery, settledAttemptImmutable,
     outboxAppliedExactlyOnce, onlyOwnerCommits, recoveryAtMostOnce, recoveryHasEligibleProof, settlementOutcomesValid, staleNeverSettlesWithoutCommand,
     noOldLeadDelivery, handoverRequestOrdered, inputDeliveredAtMostOnce, heldMessagesRouted, blockTransitionsValid, lifecycleValid, reviewMetadataValid, resourceCapacity, resourceRemovalSafe, fifoGrantOrder, acceptanceMatchesClaim,
-    failureKindValid, auditNamesStalledGates, slotAuditOncePerStall, leaseSettlesOnlySilent,
+    failureKindValid, auditNamesStalledGates, slotAuditOncePerStall, leaseSettlesOnlySilent, archivedSettlesOnlyUnfinished,
   }
   val witnessClaim = view.attempts.indices().exists(i => view.attempts[i].status == "review")
   val witnessAccepted = view.attempts.indices().exists(i => view.attempts[i].status == "accepted")

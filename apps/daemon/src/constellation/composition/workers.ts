@@ -6,6 +6,7 @@ import {
   type Constellation,
   type ConstellationFinding,
   type HarnessKind,
+  type RemoteAttemptEnd,
   type ResourceError,
   type Task,
   type ConstellationTransferError,
@@ -25,7 +26,13 @@ import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
 import { newTurn, startedTurn, waitForDeliveryReady } from "../delivery/turns.ts";
 import { recoverAttempt } from "../recovery.ts";
-import { recordAbandonedStartup, recordStartupFailure, runStartupSetup } from "./startupSetup.ts";
+import {
+  RECORDED_STARTUP,
+  recordAbandonedStartup,
+  recordStartupFailure,
+  runStartupSetup,
+  startupFailureReason,
+} from "./startupSetup.ts";
 import { prepareStartupPrompt } from "./startupPrompt.ts";
 import { StartupAbandoned } from "./startupAbandoned.ts";
 import { ConstellationHarness } from "./attachments.ts";
@@ -85,7 +92,7 @@ const requireEndpoint = Effect.fnUntraced(function* (attempt: Attempt) {
   const error = new ServiceError({
     service: "Constellation",
     message:
-      "The Polaris MCP endpoint did not answer before the first Turn. Restart the Daemon, stop this Attempt and dispatch again.",
+      "The Polaris MCP endpoint did not answer before the first Turn. Dispatch again; if it repeats, restart the Daemon.",
   });
 
   yield* recordStartupFailure(attempt, error);
@@ -127,7 +134,7 @@ const checkFailedReadiness = Effect.fnUntraced(function* (attempt: Attempt) {
   const error = new ServiceError({
     service: session.worktreeSetup?.status === "failed" ? "WorktreeSetup" : "Constellation",
     message:
-      "Worker Session failed before startup. Repair setup or the Harness, stop this Attempt and dispatch again.",
+      "Worker Session failed before startup. Repair setup or the Harness and dispatch again.",
   });
 
   yield* recordStartupFailure(attempt, error);
@@ -152,11 +159,16 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
     yield* store
       .hasCommandReceipt(CommandId.make(`${attempt.id}:startup-failed`))
       .pipe(Effect.orDie)
-  )
+  ) {
+    const failed = (yield* store.model).sessions.get(attempt.sessionId)?.session;
+
     return yield* new ServiceError({
-      service: "WorktreeSetup",
-      message: "Worker startup setup failed. Repair setup, stop this Attempt and dispatch again.",
+      service: RECORDED_STARTUP,
+      message:
+        (failed?.state === "failed" ? failed.lastError : null) ??
+        "Worker startup failed. Repair setup and dispatch again.",
     });
+  }
 
   if (!startupAllowed(graph, attempt, yield* store.model) || !(yield* guard(yield* store.model)))
     return;
@@ -376,20 +388,31 @@ export const startPendingAttempt = Effect.fn("Constellation.startPendingAttempt"
   return true;
 });
 
-export const workerFailed = (
+type WorkerError = ResourceError | ConstellationTransferError | ServiceError | StartupAbandoned;
+
+/**
+ * A worker that couldn't start or resume holds nothing the Lead can wait for: `settle` ends its
+ * Attempt with the reason, here or on the Lead's Host. The slot is already released.
+ */
+export const workerFailed = <E, R>(
   attempt: Attempt,
-  error: ResourceError | ConstellationTransferError | ServiceError | StartupAbandoned
-) =>
-  Effect.fail(error).pipe(
-    Effect.catchTag("StartupAbandoned", () =>
-      Effect.fail(
-        new ServiceError({
-          service: "Constellation",
-          message: "Worker startup is no longer eligible",
-        })
-      )
-    ),
-    Effect.catch((failure) =>
-      Effect.logError(`Constellation worker ${attempt.id} startup needs attention`, failure)
+  error: WorkerError,
+  settle: (end: RemoteAttemptEnd) => Effect.Effect<void, E, R>
+) => {
+  const failure = Predicate.isTagged(error, "StartupAbandoned")
+    ? new ServiceError({
+        service: "Constellation",
+        message: "Worker startup is no longer eligible",
+      })
+    : error;
+
+  return Effect.logError(
+    `Constellation worker ${attempt.id} startup needs attention`,
+    failure
+  ).pipe(
+    Effect.andThen(settle({ outcome: "failed", reason: startupFailureReason(failure) })),
+    Effect.catchCause((cause) =>
+      Effect.logError(`Constellation worker ${attempt.id} remains unsettled`, cause)
     )
   );
+};

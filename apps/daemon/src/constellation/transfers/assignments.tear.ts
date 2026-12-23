@@ -117,7 +117,8 @@ type Act =
   | { readonly op: "shutdownDuringStart"; readonly yields: number; readonly pad: number }
   | { readonly op: "resumeWorking" }
   | { readonly op: "claimed" }
-  | { readonly op: "restartStartup" };
+  | { readonly op: "restartStartup" }
+  | { readonly op: "archive" };
 
 const ReplySchema = Schema.Union([
   Schema.Struct({
@@ -147,6 +148,7 @@ const ReplySchema = Schema.Union([
     ok: Schema.Boolean,
     restarted: Schema.Boolean,
   }),
+  Schema.Struct({ op: Schema.Literal("archive") }),
 ]);
 
 type Reply = Schema.Schema.Type<typeof ReplySchema>;
@@ -165,6 +167,9 @@ interface Snap {
   readonly working: { readonly scopeOpen: boolean; readonly workerBegun: boolean } | null;
   readonly resetEligible: boolean | null;
   readonly claimed: boolean;
+  readonly archived: boolean;
+  /** How many ends of the Attempt this Host queued for the Lead's. */
+  readonly ends: number;
   /** The last worker's live admission or working entry is published. */
   readonly lastPublished: boolean;
 }
@@ -379,6 +384,24 @@ const actOn = async (app: App, action: Act): Promise<Reply> => {
     return { op: "claimed", ok: true };
   }
 
+  if (action.op === "archive") {
+    await app.scheduler.run(
+      app.store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionStateChanged.make({
+              sessionId: WORKER_SESSION,
+              state: "archived",
+              reason: null,
+            }),
+          ]),
+      })
+    );
+
+    return { op: "archive" };
+  }
+
   const restarted = await app.scheduler.run(app.workers.restartStartup!(CID, ATTEMPT_ID));
 
   return { op: "restartStartup", ok: true, restarted };
@@ -397,6 +420,7 @@ const shutReply = (action: Act): Reply =>
       resumeWorking: (): Reply => ({ op: "resumeWorking", ok: false }),
       claimed: (): Reply => ({ op: "claimed", ok: false }),
       restartStartup: (): Reply => ({ op: "restartStartup", ok: false, restarted: false }),
+      archive: (): Reply => ({ op: "archive" }),
     })
   );
 
@@ -504,6 +528,8 @@ const daemon = host<App, Act, Reply, Snap>({
         ...admission,
         resetEligible: null,
         claimed: false,
+        archived: false,
+        ends: 0,
       };
 
     const stored = await app.scheduler.run(
@@ -526,6 +552,12 @@ const daemon = host<App, Act, Reply, Snap>({
       claimed: (await app.scheduler.run(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
         ATTEMPT_ID
       ),
+      archived:
+        (await app.scheduler.run(app.store.model)).sessions.get(WORKER_SESSION)?.session.state ===
+        "archived",
+      ends: (await app.scheduler.run(app.storage.packets.pipe(Effect.orDie))).filter(
+        ({ ended }) => ended !== undefined
+      ).length,
     };
   },
   async close(app) {
@@ -568,6 +600,29 @@ const checkRevisionMonotonic = (snap: Snap, maxRevision: number) => {
   );
 };
 
+/** An archived worker gives its slot back, and the Lead's Host hears of it once (ENG-1263). */
+const checkArchived = (snap: Snap, unstarted: boolean) => {
+  assert(snap.ends <= 1, "an-end-is-reported-once", `observed ${snap.ends} queued ends`);
+
+  if (!snap.archived) return;
+  assert(
+    snap.activeHolds === 0 && snap.working === null,
+    "archived-worker-holds-no-slot",
+    `archived, yet holds=${snap.activeHolds} working=${JSON.stringify(snap.working)}`
+  );
+
+  if (
+    (snap.storedState === "working" || snap.storedState === "blocked") &&
+    !snap.claimed &&
+    !unstarted
+  )
+    assert(
+      snap.ends === 1,
+      "archived-worker-is-reported",
+      `expected one queued end for the stored ${snap.storedState} Attempt, got ${snap.ends}`
+    );
+};
+
 const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
   assert(
     snap.peakHolds <= 1 && snap.activeHolds <= 1,
@@ -586,6 +641,7 @@ const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
   if (
     (snap.storedState === "working" || snap.storedState === "blocked") &&
     !snap.claimed &&
+    !snap.archived &&
     !unstarted
   ) {
     assert(
@@ -611,7 +667,8 @@ const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
 
   if (snap.storedGraphState === "paused" && snap.hasAdmission) {
     assert(
-      snap.resetEligible === false,
+      // A retired admission answers no reset at all.
+      snap.resetEligible === false || (snap.archived && snap.resetEligible === null),
       "paused-withdraws-reset-eligibility",
       `expected resetEligible=false while paused, got ${String(snap.resetEligible)}`
     );
@@ -637,6 +694,7 @@ export default test<Act, State, { daemon: typeof daemon }>({
       choice<Act>({ op: "resumeWorking" }, 2),
       choice<Act>({ op: "claimed" }, 2),
       choice<Act>({ op: "restartStartup" }, 2),
+      choice<Act>({ op: "archive" }),
     ];
 
     for (const spec of SNAPSHOTS) {
@@ -688,5 +746,6 @@ export default test<Act, State, { daemon: typeof daemon }>({
 
     checkRevisionMonotonic(snap, w.state.maxRevision);
     checkWorkerAdmissions(snap, w.state.unstarted);
+    checkArchived(snap, w.state.unstarted);
   },
 });
