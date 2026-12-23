@@ -215,7 +215,8 @@ export class RiskFinding extends Schema.Class<RiskFinding>("RiskFinding")({
 /**
  * What a Risk Summary covers, so one Host's summary can serve a checkout of
  * the same change on another. For a Turn, `mergeBase` and `head` are its
- * before and after checkpoints' commits.
+ * before and after checkpoints' commits; in a checkout others shared,
+ * `mergeBase` is a tree: the after checkpoint without the session's part.
  */
 export class RiskSummaryKey extends Schema.Class<RiskSummaryKey>("RiskSummaryKey")({
   /** `repoKey` for a pull request; the Workspace's path for an Agent Session. */

@@ -120,7 +120,16 @@ export class SharedSession {
     await this.fileTool("add", path, text, filePatch("", text), subagentId, turn);
   }
 
-  private async fileTool(
+  /** `create` whose record comes late: the file is written now, the item when the answer is called. */
+  creating(path: string, text: string): () => Promise<void> {
+    return this.writing("add", path, text, filePatch("", text));
+  }
+
+  private fileTool(...tool: Parameters<SharedSession["writing"]>) {
+    return this.writing(...tool)();
+  }
+
+  private writing(
     kind: "add" | "modify",
     path: string,
     text: string,
@@ -131,16 +140,18 @@ export class SharedSession {
     const startedAt = this.checkout.tick();
 
     this.checkout.write(path, text);
-    await this.item(
-      TurnItem.cases.FileChange.make({
-        id: this.checkout.next(),
-        startedAt,
-        changes: [{ path: join(this.checkout.root, path), kind, patch }],
-        status: "completed",
-      }),
-      subagentId,
-      turn
-    );
+
+    return () =>
+      this.item(
+        TurnItem.cases.FileChange.make({
+          id: this.checkout.next(),
+          startedAt,
+          changes: [{ path: join(this.checkout.root, path), kind, patch }],
+          status: "completed",
+        }),
+        subagentId,
+        turn
+      );
   }
 
   /** A shell command: `run` is all that happens while it does, whoever does it. */

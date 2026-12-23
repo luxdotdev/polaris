@@ -244,3 +244,14 @@ export const treeWith = async (
     rmSync(dir, { recursive: true, force: true });
   }
 };
+
+/** `after` with what `change` shows taken back: diffing from it to `after` gives exactly that change. */
+export const shownFrom = async (
+  root: string,
+  after: string,
+  change: { readonly base: string; readonly head: string }
+): Promise<string> => {
+  const shown = await changedEntries(root, change.base, change.head);
+
+  return treeWith(root, after, new Map(shown.map(({ path, before }) => [path, before])));
+};

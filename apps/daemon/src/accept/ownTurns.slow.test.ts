@@ -7,7 +7,7 @@ import { pendingReviewCheckoutGit } from "../engine/testing.ts";
 import { SharedCheckout, type SharedSession } from "../git/attribution/testing.ts";
 import { gitText } from "../git/git.ts";
 import { HEAVY_GIT_MS } from "../git/testing.ts";
-import { resolveRange } from "../reviewer/range.ts";
+import { resolveRange, reviewedRange } from "../reviewer/range.ts";
 import { HarnessRegistry, ServiceError } from "../services.ts";
 import { AcceptRpcs, AcceptRpcsLive } from "./AcceptRpcs.ts";
 
@@ -79,6 +79,14 @@ const commit = async ({ checkout, id, turns }: SharedSession) => {
     }).pipe(Effect.provide(accepting), Effect.scoped)
   );
 };
+
+const everyTurn = ({ id }: SharedSession) =>
+  ReviewSubject.cases.SessionTurns.make({ sessionId: id, firstTurnId: null, lastTurnId: null });
+
+const reviewRange = (session: SharedSession) =>
+  session.checkout.run(
+    resolveRange(everyTurn(session), null, null).pipe(Effect.provide(pendingReviewCheckoutGit))
+  );
 
 const refusal = (failed: Promise<unknown>): Promise<string> =>
   failed.then(
@@ -196,21 +204,45 @@ test(
     await mine.edit("both.ts", { from: "both 3\n", to: "mine\n" });
     await mine.end();
 
-    const range = await checkout.run(
-      resolveRange(
-        ReviewSubject.cases.SessionTurns.make({
-          sessionId: mine.id,
-          firstTurnId: null,
-          lastTurnId: null,
-        }),
-        null,
-        null
-      ).pipe(Effect.provide(pendingReviewCheckoutGit))
-    );
-
+    const range = await reviewRange(mine);
     const reviewed = await gitText(checkout.root, ["diff", range.base, range.head]);
     expect(reviewed).toBe((await mine.diff("session")).text.trim());
     expect(reviewed).not.toContain("plum");
+  },
+  HEAVY_GIT_MS
+);
+
+test(
+  "evidence that arrives after a Risk Summary gives a new key, and the old one still reads what it covered",
+  async () => {
+    const { checkout, mine, theirs } = await two();
+    const recorded: Array<() => Promise<void>> = [];
+    await mine.edit("pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.command(() => void recorded.push(theirs.creating("plums.ts", "plum\n")));
+    await theirs.edit("both.ts", { from: "both 3\n", to: "theirs\n" });
+    await mine.end();
+
+    const names = (base: string, head: string) =>
+      gitText(checkout.root, ["diff", "--name-only", base, head]);
+
+    const early = await reviewRange(mine);
+    expect(await names(early.base, early.head)).toBe("pears.ts\nplums.ts");
+    expect((await reviewRange(mine)).key).toEqual(early.key);
+
+    for (const record of recorded) await record();
+    const late = await reviewRange(mine);
+    expect(await names(late.base, late.head)).toBe("pears.ts");
+    expect(late.key.head).toBe(early.key.head);
+    expect(late.key).not.toEqual(early.key);
+    expect(late.note).toContain("Other files changed in the checkout");
+
+    const again = await checkout.run(
+      reviewedRange({ subject: everyTurn(mine), checkoutId: null, key: early.key }).pipe(
+        Effect.provide(pendingReviewCheckoutGit)
+      )
+    );
+
+    expect(await names(again.base, again.head)).toBe("pears.ts\nplums.ts");
   },
   HEAVY_GIT_MS
 );
