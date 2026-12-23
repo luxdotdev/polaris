@@ -215,7 +215,7 @@ module polaris_test {
       .then(commitBatch)
       .then(publishBatch)
       .then(reactorRuns("s1"))
-      .expect(all { answers.get("k2") == [Ok(6)], harness == Set("s1"), safety })
+      .expect(all { answers.get("k2") == [Ok(6)], harness == Set("s1"), witnessContinued, safety })
 
   /** Retry only after a Failed Turn: a new Turn, and a restart leaves Failed alone. */
   run retrySendsAFailedTurnAgainTest =

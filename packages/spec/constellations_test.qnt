@@ -15,8 +15,8 @@ module constellations_test {
   run unstartedTasksAreReadyOrWaitingAcrossRestartTest = base
     .expect(taskState(view, 0) == "ready" and taskState(view, 1) == "waiting" and safety)
     .then(restart).expect(taskState(view, 0) == "ready" and taskState(view, 2) == "waiting" and safety)
-    .then(start(0, 1, -1)).then(claim(0, 1, 42, false, true)).then(accept(0, 2, 42))
-    .expect(taskState(view, 1) == "ready" and taskState(view, 2) == "waiting" and witnessAccepted and safety)
+    .then(start(0, 1, -1)).then(claim(0, 1, 42, false, true)).expect(witnessClaim and safety)
+    .then(accept(0, 2, 42)).expect(taskState(view, 1) == "ready" and taskState(view, 2) == "waiting" and witnessAccepted and safety)
 
   run blockWaitsForAcceptanceAndUnblockRequiresTurnTest = working
     .then(plan([Edit({ task: 1, deps: Set(), revision: 1 , parent: -1, gate: false })]))

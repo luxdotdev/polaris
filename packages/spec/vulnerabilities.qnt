@@ -906,7 +906,7 @@ module vulnerabilities {
     .expect(status(1) == "open" and view.leftOpen == Set("same-harness-and-model") and witnessSameModel)
     .then(publish(Start(SONNET)))
     .then(publish(swept(SONNET, 1)))
-    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3 and safety)
+    .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 3 and witnessFixed and safety)
 
   run unknownModelNeverConfirmsOnItsHarnessTest = recorded
     .then(publish(fixedBy(DEFAULTED)))

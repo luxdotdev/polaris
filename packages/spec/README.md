@@ -72,26 +72,34 @@ Estimates scale the old hosted means by the measured work ratios and allow one m
 
 Quint advances its generator between traces, so nearby starting seeds can share the same counterexamples; they are not independent checks. Before requiring a witness or a mutant violation in the simulator, run `bun run spec -- --part expectations --seed <n>` at six or more widely spaced seeds (millions apart) with the PR sample budget. Every seed must find it. If a witness is rare (roughly fewer than 15 hits in 3,000 traces), or a mutant is missed, assert it in a deterministic `quint test` scenario instead. The simulator still requires explicit violations from its mutants and a nonzero count for every witness it retains.
 
+The ENG-1740 audit checked `0x5eed`, `0xabcdef`, `0x7fffffff`, `0xdeadbeef`, `0x5eed0000`, and `987654321`. Each found all 54 retained mutant violations and all 85 retained witness/run pairs, with no retained witness below 15 hits.
+
+The vulnerable-record `any_find` and `merge_sweep` mutants use scripted `earlierSweepReopensTest` and `sweepInBetweenReopensTest`, respectively, which assert `not(safety)`.
+
 The required scenarios that replace rare simulator witnesses are listed below. Each asserts the witness or the state it represents; the simulator still checks safety in these walks.
 
 | Model | Witness | Scenario |
 |---|---|---|
 | Polaris | `witnessResumedAfterDrop` (general walk) | `slowSubscriberIsDroppedAndResumesWithoutGapsTest` |
 | Polaris | `witnessAnswerRace` | `twoDevicesAnswerAtOnceTest` |
+| Polaris | `witnessContinued` | `retryAfterCrashIsAnsweredFromTheReceiptTest` |
 | Polaris | `witnessRetried` | `retrySendsAFailedTurnAgainTest` |
 | Polaris | `witnessRemoved`, `witnessPurgedRefused` | `removalPurgesAndIsFinalTest` |
 | Polaris | `witnessStopStuck`, `witnessStopForced` | `aStopThatDidntStopBlocksUntilForcedTest` |
 | Polaris | `witnessStuckEnded` | `forceIsOnlyForATurnThatDidntStopTest` |
-| Polaris | `witnessStopAgain` | `aStopIsRecordedAndConfirmedTest` |
-| Polaris | `witnessStopContinued` | `anUnconfirmedStopClosesTheHarnessTest` |
+| Polaris | `witnessStopAgain`, `witnessStopConfirmed` | `aStopIsRecordedAndConfirmedTest` |
+| Polaris | `witnessStopExpired`, `witnessStopContinued` | `anUnconfirmedStopClosesTheHarnessTest` |
 | Polaris | `witnessUnseenAgain` | `unseenUntilSeenTest` |
-| Constellation | `witnessAccepted` | `unstartedTasksAreReadyOrWaitingAcrossRestartTest` |
+| Computer use | `witnessHeadedActed` | `headedPerSessionTest` |
+| Constellation | `witnessClaim`, `witnessAccepted` | `unstartedTasksAreReadyOrWaitingAcrossRestartTest` |
 | Constellation | `witnessSlotAudit` | `slotStallNamedOnceAcrossRestartTest` |
 | Constellation | `witnessNavigatorAnswer` | `questionToTheUserIsTheUsersOrTheNavigatorsTest` |
 | Constellation | `witnessEscalationAnswered` | `escalatedQuestionIsOnlyTheUsersTest` |
+| Constellation | `witnessLoopRunSettledAfterEnd` | `restartSettlesTheRunOfAnEndedLoopTest` |
 | Constellation | `witnessLoopRunKeptUnchecked` | `uncheckedStopKeepsTheRunAndRecheckWaitsTest` |
 | Shares | `witnessSentByAnother` | `commenterCommentsAndAnotherSendsTest` |
 | Shares | `witnessTeammateTurn` | `contributorSendsFeedbackAsThemselfTest` |
+| Vulnerabilities | `witnessFixed` | `fixedNeedsAnotherModelOrHarnessTest` |
 | Vulnerabilities | `witnessFoundAgain` | `foundAgainTheOldFixNoLongerStandsTest` |
 | Vulnerabilities | `witnessUnknownModel` | `unknownModelNeverConfirmsOnItsHarnessTest` |
 | Vulnerabilities | `witnessSameModel` | `fixedNeedsAnotherModelOrHarnessTest` |
@@ -126,7 +134,7 @@ cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 | `WORKSPACE_REMOVAL` | whether Clients send `RemoveWorkspace` (the `removal` instance and replays, where the Engine model test's `Retire` step archives both sessions and removes the Workspace); off in the other instances, since a removal ends a trace's interesting part |
 | `Applied(0)`, `Ok(0)` | a command accepted with nothing to record (accepting the same Turn again, `SetModel` to the same Model): its receipt and ack carry no sequence (`null`) |
 | `REVIEW_COMMANDS` | whether Clients send `AcceptTurns` / `RecordVerdict` (`review` and `finding4`); off in `current`, so its coverage of the M1 interleavings stays what it was |
-| `USAGE_LIMITS` | whether Harnesses also report `HTurnLimited` in the random walk (`current`, `small`, the scenario tests and replays). Off in the mutants: one more random choice in `step` moves the simulator's walk enough that finding 4's violation is no longer found in 3000 traces |
+| `USAGE_LIMITS` | whether Harnesses also report `HTurnLimited` in the random walk (`current`, `small`, the scenario tests and replays). Off in the simulator mutants; one more choice in `step` moved the old finding4 counterexample beyond 3000 traces. That counterexample is now scripted. |
 | `CONTINUES_ACCEPTED` | `turn.continue` without the `lastIsAccepted` check (finding 4; now `false`) |
 | `acceptsTurn` | `takesTurn` in `session.ts` |
 | `backToWork` | `approval.respond` / `harness.approvalWithdrawn` in Needs You: the last request closing moves to Working only with a Turn in flight |
@@ -1487,7 +1495,7 @@ MySQL SHOW, DESCRIBE/DESC and EXPLAIN are accepted by the lexical allowlist but 
 
 The model has no permission mode and no Harness, and neither has `AppPolicy`: that is how "required in every permission mode" is stated. A session's approvals survive a restart because they are folded from its `ApprovalRequested` and `ApprovalResolved` events; control of an app does not.
 
-`safety` counts actions the user never covered (`badActs`) from ghost records of what each answer said (`saidApp`, `saidHeaded`), rather than restating `decision`. It also holds that an app is controlled only by a session with a Turn in flight, that an approval is pending only for a Turn in flight and never for a refused app, and that a refused app is never controlled or always-allowed. The runner checks four witnesses (an action, a headed action, an app in use, an always-allowed app removed) and three mutants that must each violate `safety`:
+`safety` counts actions the user never covered (`badActs`) from ghost records of what each answer said (`saidApp`, `saidHeaded`), rather than restating `decision`. It also holds that an app is controlled only by a session with a Turn in flight, that an approval is pending only for a Turn in flight and never for a refused app, and that a refused app is never controlled or always-allowed. The simulator requires witnesses for an action, an app in use and an always-allowed app removed; `headedPerSessionTest` asserts the headed action. Three mutants must each violate `safety`:
 
 | Mutant | The bug | What breaks |
 |---|---|---|

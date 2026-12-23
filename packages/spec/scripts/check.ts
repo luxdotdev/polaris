@@ -243,7 +243,6 @@ run("Computer use safety", [
   "--max-steps=60",
   "--witnesses",
   "witnessActed",
-  "witnessHeadedActed",
   "witnessInUse",
   "witnessAlwaysRemoved",
 ]);
@@ -540,7 +539,6 @@ run("Vulnerabilities safety", [
   `--max-samples=${samples}`,
   "--max-steps=30",
   "--witnesses",
-  "witnessFixed",
   "witnessDismissedFound",
   "witnessReopened",
   "witnessMerged",
@@ -559,7 +557,6 @@ const VULNERABILITY_MUTANTS = [
   "unknown_model",
   "merge",
   "last_credit",
-  "any_find",
   "import_confirms",
   "lead_scope",
   "lead_reopen",
@@ -592,12 +589,14 @@ for (const mutant of VULNERABILITY_MUTANTS) {
   );
 }
 
-// Too deep for the random simulation (unfound in 200000 traces): its scenario alone shows it.
-run("Vulnerabilities merge_sweep regression witness", [
-  "test",
-  "vulnerabilities.qnt",
-  "--main=vulnerabilities_merge_sweep_mutant",
-]);
+// Rare violations: the scripted earlierSweepReopensTest and sweepInBetweenReopensTest assert them.
+for (const mutant of ["any_find", "merge_sweep"]) {
+  run(`Vulnerabilities ${mutant} regression witness`, [
+    "test",
+    "vulnerabilities.qnt",
+    `--main=vulnerabilities_${mutant}_mutant`,
+  ]);
+}
 
 run("typecheck languages.qnt", ["typecheck", "languages.qnt"]);
 

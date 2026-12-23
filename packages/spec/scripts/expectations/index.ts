@@ -9,7 +9,6 @@ export const WITNESSES = [
   "witnessRetryAfterCrash",
   "witnessHarnessWithdrew",
   "witnessRestartWithdrew",
-  "witnessContinued",
   "witnessLimited",
   "witnessBatchOfTwo",
   "witnessArchived",
@@ -38,12 +37,7 @@ export const REMOVAL_WITNESSES = ["witnessRemoveRefused"];
 
 /** The same for the `stop` instance (Clients stopping Turns, ENG-1131). */
 
-export const STOP_WITNESSES = [
-  "witnessStopPending",
-  "witnessStopConfirmed",
-  "witnessStopExpired",
-  "witnessServerLost",
-];
+export const STOP_WITNESSES = ["witnessStopPending", "witnessServerLost"];
 
 /** The `current_constellations` instance, one entry per step that drives it (constellations.qnt). */
 
@@ -54,7 +48,6 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
   {
     step: "step",
     witnesses: [
-      "witnessClaim",
       "witnessGate",
       "witnessHandover",
       "witnessAudit",
@@ -103,7 +96,6 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
       "witnessLoopRunReplaced",
       "witnessLoopRunStale",
       "witnessLoopRunUnspawned",
-      "witnessLoopRunSettledAfterEnd",
     ],
   },
 ];
