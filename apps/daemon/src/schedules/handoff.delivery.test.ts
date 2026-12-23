@@ -142,6 +142,63 @@ for (const first of ["settlement", "send result"] as const) {
   });
 }
 
+// ENG-1578: the Turn's end was settled as a failed start while the send's receipt was being written.
+test("a Turn that ends between its send and the receipt settles Fired, not as a failed start", async () => {
+  const f = fixture();
+  const sending = Deferred.makeUnsafe<void>();
+  const looked = Latch.makeUnsafe(false);
+  let ended = false;
+
+  const wrapStore = (store: EventStore["Service"]): EventStore["Service"] => ({
+    ...store,
+    commit: (options) =>
+      (options.commandId?.startsWith("schedule:delivery:delivered:") === true
+        ? Deferred.succeed(sending, undefined).pipe(Effect.andThen(looked.await))
+        : Effect.void
+      ).pipe(
+        Effect.andThen(store.commit(options)),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (
+              CommitResult.$is("Committed")(result) &&
+              result.envelopes.some((e) => DomainEvent.guards.TurnEnded(e.event))
+            )
+              ended = true;
+          })
+        )
+      ),
+    // The settler looks up the started receipt last, so by then it has found no evidence.
+    hasCommandReceipt: (id, outcome) =>
+      store
+        .hasCommandReceipt(id, outcome)
+        .pipe(
+          Effect.tap(() =>
+            ended && id.startsWith("schedule:delivery:started:") ? looked.open : Effect.void
+          )
+        ),
+  });
+
+  await run(
+    daemon({ ...f, wrapStore }),
+    Effect.gen(function* () {
+      const id = yield* due(f);
+      yield* Deferred.await(sending);
+      const { session, turns } = (yield* startedBy(id))[0]!;
+      const turnId = turns[0]!.id;
+      f.driver
+        .latest(session.id)!
+        .emit(HarnessEvent.TurnEnded({ turnId, status: "interrupted", error: null }));
+
+      expect(yield* firedAt(id, DUE)).toMatchObject({
+        pending: [],
+        consecutiveFailures: 0,
+        lastFiring: { outcome: { sessionId: session.id, turnId } },
+      });
+      expect(yield* history).toHaveLength(1);
+    }).pipe(Effect.ensuring(looked.open))
+  );
+});
+
 test("a restart after a committed terminal failure, before settlement, counts a failed start, not an interruption", async () => {
   const f = fixture();
   const crash = crashAfter(f, failedTurn);
@@ -176,7 +233,7 @@ test("a restart after a committed terminal failure, before settlement, counts a 
 
 for (const reported of ["started", "completed"] as const) {
   test(`a ${reported} Turn with a lost send acknowledgement settles Fired on boot`, async () => {
-    const f = fixture("codex");
+    const f = fixture("opencode");
 
     const driver = withOpen(f, (options) =>
       f.driver.driver.open(options).pipe(

@@ -26,12 +26,17 @@ const repo = async (run: (cwd: string, base: string) => Promise<void>) => {
   }
 };
 
-const labels = async (cwd: string, base: string, paths = ["first.ts", "second.ts", "notes.md"]) => {
+const labels = async (
+  cwd: string,
+  base: string,
+  paths = ["first.ts", "second.ts", "notes.md"],
+  pinned: Parameters<typeof unchangedCode>[3] = []
+) => {
   const locations = paths.map((path) =>
     VulnerabilityLocation.cases.Code.make({ path, lines: { start: 1, end: 1 } })
   );
 
-  const classify = await Effect.runPromise(unchangedCode(cwd, base, locations));
+  const classify = await Effect.runPromise(unchangedCode(cwd, base, locations, pinned));
 
   return locations.map((location) => classify?.([location]));
 };
@@ -114,6 +119,98 @@ test(
         true,
         true,
       ]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: an unchanged file that uses a changed module counts, at any depth, and the rest stay labelled",
+  () =>
+    repo(async (cwd, base) => {
+      write(cwd, "first.ts", "export const value = 10;\n");
+      await commitAll(cwd, "Change the value two modules read");
+
+      expect(await labels(cwd, base, ["bridge.ts", "entry.ts", "second.ts", "notes.md"])).toEqual([
+        false,
+        false,
+        true,
+        true,
+      ]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: an unchanged file whose import a change deletes or shadows counts",
+  () =>
+    repo(async (cwd) => {
+      write(cwd, "reader.ts", "export { value } from './second.js';\n");
+      const base = await commitAll(cwd, "Read through the emitted name");
+      write(cwd, "second.js", "export const value = 20;\n");
+      const shadowed = await commitAll(cwd, "Add a module beside the source");
+
+      expect(await labels(cwd, base, ["reader.ts", "first.ts"])).toEqual([false, true]);
+      await gitText(cwd, ["rm", "-q", "second.js"]);
+      await commitAll(cwd, "Remove it again");
+      expect(await labels(cwd, shadowed, ["reader.ts"])).toEqual([false]);
+
+      // Only the accepted commit had the module: neither the base nor the checkout names it.
+      expect(await labels(cwd, base, ["reader.ts", "first.ts"])).toEqual([true, true]);
+      const accepted = [{ base, head: shadowed }];
+      expect(await labels(cwd, base, ["reader.ts", "first.ts"], accepted)).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test.each([
+  ["a package or alias import", "wide.ts", "import { value } from '@fixtures/first';\n"],
+  ["an unresolved import", "wide.ts", "export { value } from './missing';\n"],
+  ["a computed loader", "wide.ts", "export const load = (name: string) => import(name);\n"],
+  ["build commands", "CMakeLists.txt", "execute_process(COMMAND node first.ts)\n"],
+  ["configured commands", "tasks.json", '{"tasks":[{"command":"node first.ts"}]}\n'],
+  ["package scripts", "package.json", '{"scripts":{"build":"node first.ts"}}\n'],
+  ["a language the scan cannot read", "tool.py", "print('ready')\n"],
+])(
+  "V-76: a cited file with %s cannot rule out the change, without hiding the others",
+  (_reason, path, text) =>
+    repo(async (cwd) => {
+      write(cwd, path, text);
+      const base = await commitAll(cwd, "Add a file with unknown dependencies");
+
+      expect(await labels(cwd, base, [path, "second.ts"])).toEqual([true, true]);
+      write(cwd, "first.ts", "export const value = 10;\n");
+      await commitAll(cwd, "Change a value");
+      expect(await labels(cwd, base, [path, "second.ts"])).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: a cited file with more dependencies than the scan reads counts",
+  () =>
+    repo(async (cwd) => {
+      for (let i = 0; i < 100; i += 1)
+        write(cwd, `chain${i}.ts`, `export { value } from './chain${i + 1}';\n`);
+      write(cwd, "chain100.ts", "export { value } from './first';\n");
+      const base = await commitAll(cwd, "Add a long chain of modules");
+      write(cwd, "first.ts", "export const value = 10;\n");
+      await commitAll(cwd, "Change the value at its end");
+
+      expect(await labels(cwd, base, ["second.ts", "chain0.ts"])).toEqual([true, false]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: a cited file that imports JSON data keeps its label",
+  () =>
+    repo(async (cwd) => {
+      write(cwd, "shade.ts", "import settings from './settings.json';\nexport default settings;\n");
+      const base = await commitAll(cwd, "Read the settings");
+      write(cwd, "first.ts", "export const value = 10;\n");
+      await commitAll(cwd, "Change an unrelated value");
+
+      expect(await labels(cwd, base, ["shade.ts"])).toEqual([true]);
     }),
   HEAVY_GIT_MS
 );

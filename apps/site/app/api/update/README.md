@@ -122,7 +122,10 @@ the shared Release cache, then stops the child and removes temporary files.
 ## Windows (experimental)
 
 `/api/update/win32-{x64,arm64}/<version>/RELEASES` is Squirrel.Windows text,
-with SHA-1, the full nupkg's absolute GitHub URL, and byte length. It loads the
+with SHA-1, the full nupkg's absolute GitHub URL, and byte length. The response header
+`X-Polaris-SHA256` carries the package's SHA-256 (64 lowercase hex characters) from GitHub's
+asset `digest`, and is absent when GitHub names none; the body is unchanged, so installed
+Apps that don't know the header keep updating. It loads the
 matching uploaded `Polaris-<version>-<arch>-win-RELEASES` asset and accepts
 exactly one valid full-package entry matching
 `Polaris-<arch>-win-<NuGet version>-full.nupkg` (the prerelease's dots dropped:

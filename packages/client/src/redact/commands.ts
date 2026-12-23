@@ -137,6 +137,21 @@ export const flagCredential = (
   tokens.lastIndex = index + 1;
 };
 
+export const configSet = /\bconfig(?:ure)?[^\S\r\n]+set(?=[^\S\r\n])/;
+
+const configName = /[^\S\r\n]+([^\s=]{1,256})(?:[^\S\r\n]+|=)/y;
+
+/** `aws configure set aws_secret_access_key x`, `npm config set _authToken x`: the word after the name (V-251). */
+export const configSetCredential = (text: string, offset: number): Range | undefined => {
+  configName.lastIndex = offset;
+  const name = configName.exec(text)?.[1];
+
+  if (name === undefined || !sensitive(name)) return;
+  const start = configName.lastIndex;
+
+  return credential(text, start, valueEnd(text, start, "word"));
+};
+
 const netUseWord = /[^\S\r\n]*([^\s]+)/y;
 
 // `net use Z: \\host\share hunter2 /user:bob`: the word that is not a device, share or switch.

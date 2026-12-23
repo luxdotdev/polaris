@@ -59,7 +59,9 @@ const windowsReleases = (arch: "x64" | "arm64") => ({
     tags: ["Updates"],
     parameters: [versionParameter, channelParameter, installIdParameter],
     responses: {
-      "200": plain("The RELEASES file: one line per full package, with its SHA-1, URL and size."),
+      "200": plain(
+        "The RELEASES file: one line per full package, with its SHA-1, URL and size. `X-Polaris-SHA256` carries the package's SHA-256."
+      ),
       "204": { description: "The caller has the newest release." },
       "400": errorResponse("A malformed version or an unknown channel."),
       "503": errorResponse("GitHub could not be reached; retry after Retry-After."),

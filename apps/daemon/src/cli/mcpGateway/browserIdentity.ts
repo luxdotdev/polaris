@@ -34,13 +34,13 @@ export const browserIdentity = flow(decode, (result) => {
 
 export type BrowserIdentity = NonNullable<ReturnType<typeof browserIdentity>>;
 
-/** A Harness's always-allow would cover every Browser tool. Remember only the resolved target here. */
+/** A Harness's always-allow would cover its whole gateway. Remember only the resolved target here. */
 export class BrowserApprovals {
   private readonly remembered = new Set<string>();
-  has(identity: BrowserIdentity | null) {
+  has(identity: Pick<BrowserIdentity, "name"> | null) {
     return identity !== null && this.remembered.has(identity.name);
   }
-  once(identity: BrowserIdentity | null, decision: ApprovalDecision) {
+  once(identity: Pick<BrowserIdentity, "name"> | null, decision: ApprovalDecision) {
     if (!ApprovalDecision.guards.Allow(decision) || !decision.remember) return decision;
 
     if (identity !== null) this.remembered.add(identity.name);

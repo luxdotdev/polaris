@@ -43,6 +43,13 @@
       "when": 1797448960823,
       "tag": "0005_passkey_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798044835263,
+      "tag": "0006_oauth_expiry",
+      "breakpoints": true
     }
   ]
 }

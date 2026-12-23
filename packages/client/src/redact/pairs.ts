@@ -5,6 +5,7 @@ import {
   bracketEnd,
   closeOf,
   credential,
+  encodedQuoteSource,
   gluedTail,
   endOf,
   indentOf,
@@ -23,8 +24,21 @@ import {
   valueEnd,
 } from "./scan.ts";
 
-export const key =
-  /(?<![\w.-])(?<!\\(?=u[0-9a-fA-F]{4}))(?<label>(?:[\w.-]|\\u[0-9a-fA-F]{4})+)(?:\\*["'`])?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*(?<sep>[:=]|%3[aAdD])/;
+// A `\uXXXX` inside a key, except the escapes of `"`, `&`, `'`, `:` and `=`, which end it (V-253).
+const labelEscape = String.raw`\\u(?!00(?:2[267]|3[aAdD]))[0-9a-fA-F]{4}`;
+
+// A key starts a word, or follows an escape that ends one: Go's `\u0026`, Gson's `\u003d` and `\u0027`.
+const labelStart = String.raw`(?:(?<![\w.-])(?<!\\(?=u[0-9a-fA-F]{4}))|(?<kpre>\\u00(?:2[267]|3[aAdD])))`;
+
+// Plain runs are one character class, not a repeated group: that overflowed JSC's regex stack (ENG-1516).
+// The lookahead stops the engine from retrying every shorter prefix of a word that is not a key.
+const label = String.raw`(?<label>(?:[\w.-]+|${labelEscape}[\w.-]*)(?:${labelEscape}[\w.-]*)*)(?![\w.-])`;
+
+const separator = String.raw`(?<sep>[:=]|%3[aAdD]|\\+u003[aAdD]|&#(?:61|58|x3[aAdD]);)`;
+
+export const key = new RegExp(
+  String.raw`${labelStart}${label}(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*${separator}`
+);
 
 export type Pair = {
   readonly text: string;
@@ -46,6 +60,17 @@ const openerEnd = (text: string, start: number, end: number, opener: string | un
   }
 
   return end;
+};
+
+const encodedOpener = new RegExp(`(?:${encodedQuoteSource})$`, "i");
+
+// The quote a key opened with; `&quot;` and `\\u0027` count as a quote (V-253).
+const openerOf = (text: string, before: number): string | undefined => {
+  const opener = text[before - 1];
+
+  if (opener !== ";" && opener !== "2" && opener !== "7") return opener;
+
+  return encodedOpener.test(text.slice(Math.max(0, before - 16), before)) ? '"' : opener;
 };
 
 const httpScheme = /[!#$%&'*+.^_`|~\w-]+[^\S\r\n]+(?=\S)/y;
@@ -164,7 +189,7 @@ const pairValue = (pair: Pair, start: number): Range | undefined => {
   if (block !== undefined) return block;
 
   const from = endOf(bearerValue, text, start);
-  const opener = text[before - 1];
+  const opener = openerOf(text, before);
 
   if (openLength(text, start) > 0 || !isQuote(opener)) {
     return credential(text, start, valueEnd(text, from, stop));
@@ -256,6 +281,6 @@ export const pairCredential = (found: Pair): Range | undefined => {
   return { start: keyRange.start, end: value.end };
 };
 
-/** Normalise a percent-encoded separator to the one it encodes. */
+/** Normalise a percent-encoded, unicode-escaped or HTML-entity separator to the one it encodes. */
 export const separatorOf = (sep: string | undefined): string =>
-  sep === undefined || sep === "=" || /^%3d$/i.test(sep) ? "=" : ":";
+  sep === undefined || /^(?:=|%3d|\\+u003d|&#(?:61|x3d);)$/i.test(sep) ? "=" : ":";

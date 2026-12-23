@@ -146,9 +146,10 @@ export class CurrentPerson extends Context.Service<
 >()("@polaris/accounts/CurrentPerson") {}
 
 /** The Share a `Capability` credential names, set by {@link CapabilityAuth}. */
-export class CurrentShare extends Context.Service<CurrentShare, { readonly inviteId: string }>()(
-  "@polaris/accounts/CurrentShare"
-) {}
+export class CurrentShare extends Context.Service<
+  CurrentShare,
+  { readonly inviteId: string; readonly inviteeId: string }
+>()("@polaris/accounts/CurrentShare") {}
 
 /** `Authorization: Bearer <session token>`, from a GitHub sign-in or the device flow. */
 export class SessionAuth extends HttpApiMiddleware.Service<

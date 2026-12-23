@@ -5,6 +5,7 @@ import {
   DomainEvent,
   LinkedDeviceId,
   PairingId,
+  SessionId,
   SharePresenceEntry,
   TurnId,
 } from "@polaris/protocol";
@@ -13,6 +14,7 @@ import { event, snapshot, turn } from "../thread/daemon.testing.ts";
 import { presenceFaces, promptMessage } from "./commands.ts";
 import { comment, maya, onLines, onMessage, owner } from "./comments.testing.ts";
 import {
+  authorName,
   bylineOf,
   commentMarks,
   commenterNote,
@@ -65,6 +67,15 @@ describe("bylines", () => {
 
     expect(bylineOf(raycast, asMaya).label).toBe("from Raycast");
   });
+});
+
+test("an agent's Comment reads as an agent's, never as the viewer's", () => {
+  const agent = Actor.cases.AgentSession.make({ sessionId: SessionId.make("s-agent") });
+
+  expect([OWNER, asMaya].map((viewer) => authorName(agent, viewer))).toEqual([
+    "an agent",
+    "an agent",
+  ]);
 });
 
 describe("presence (SS6)", () => {

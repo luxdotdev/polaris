@@ -321,6 +321,10 @@ const raiseCap = (d: GraphDecision, loop: Loop, cap: number) => {
   if (loop.status === "capped") nextRound(d, loop);
 };
 
+/** A refusal reaches readers who may not have the command's author's text, so it isn't quoted. */
+const currentText = (until: ExitCondition) =>
+  ExitCondition.guards.Command(until) ? "until its command passes" : conditionText(until);
+
 /** A stricter count for the Rounds still to run; the reading of a Round already checked stands. */
 const tighten = (d: GraphDecision, loop: Loop, until: ExitCondition) => {
   if (loopTransition(loop.status, { type: "Tighten" }) === null)
@@ -329,7 +333,7 @@ const tighten = (d: GraphDecision, loop: Loop, until: ExitCondition) => {
   if (!tighter(loop.until, until))
     return d.reject(
       "E-LOOP-LOOSER",
-      `Loop ${loop.taskId} runs ${conditionText(loop.until)}; ${conditionText(until)} is not a tighter form of that`,
+      `Loop ${loop.taskId} runs ${currentText(loop.until)}; ${conditionText(until)} is not a tighter form of that`,
       ExitCondition.guards.Count(loop.until)
         ? "Give a Count with a lower severity, a lower atMost, or both, and neither one higher. To loosen it, end the Loop and plan another."
         : "Only a Count can be tightened. End the Loop and plan another with the condition you need."

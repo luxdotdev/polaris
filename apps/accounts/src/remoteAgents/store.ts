@@ -1,6 +1,12 @@
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import type { Database } from "../db/index.ts";
-import { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } from "../db/oauth.ts";
+import {
+  oauthAccessToken,
+  oauthClient,
+  oauthClientAssertion,
+  oauthConsent,
+  oauthRefreshToken,
+} from "../db/oauth.ts";
 import { session } from "../db/schema.ts";
 
 /** One Remote Agent as `GET /v1/remote-agents` answers it. */
@@ -152,3 +158,25 @@ export const touchAgent = (db: Database, userId: string, clientId: string) =>
     .update(oauthConsent)
     .set({ lastUsedAt: new Date() })
     .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId)));
+
+/** The most expired rows one token request removes from each table, so none waits on a backlog. */
+const EXPIRED_BATCH = 100;
+
+/**
+ * Removes OAuth rows that expired over an hour ago (a margin for clocks that differ). Until then
+ * they stay: a spent refresh token or a seen assertion is how a replay is recognised, and once
+ * expired both are refused by their date alone.
+ */
+export const removeExpired = async (db: Database) => {
+  for (const table of [oauthRefreshToken, oauthClientAssertion]) {
+    const batch = db
+      .select({ id: table.id })
+      .from(table)
+      .where(lt(table.expiresAt, sql`now() - interval '1 hour'`))
+      .orderBy(table.expiresAt)
+      .limit(EXPIRED_BATCH)
+      .for("update", { skipLocked: true });
+
+    await db.delete(table).where(inArray(table.id, batch));
+  }
+};

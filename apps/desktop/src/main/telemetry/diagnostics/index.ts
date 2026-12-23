@@ -22,7 +22,7 @@ import {
   type DesktopCrashDiagnosticsOptions,
   type DesktopRejectionValue,
 } from "./crash.ts";
-import type { DesktopBudgetSample, DesktopProfileBudgets } from "./budget.ts";
+import type { BudgetSample, ProfileBudgets } from "@polaris/telemetry/profileBudget";
 import {
   createDesktopProfileDiagnostics,
   type DesktopProfileCaptureFn,
@@ -102,7 +102,7 @@ export interface DesktopDiagnosticsOptions {
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
   readonly identity: SenderIdentity;
-  readonly budgets?: DesktopProfileBudgets;
+  readonly budgets?: ProfileBudgets;
   readonly captureProfile?: DesktopProfileCaptureFn;
   readonly captureDurationMs?: number;
   readonly profileTtlSeconds?: number;
@@ -115,7 +115,7 @@ export interface DesktopDiagnostics {
     error: DesktopRejectionValue
   ) => boolean;
   readonly flushCrashes: () => Promise<number>;
-  readonly reportBudgetBreach: (sample: DesktopBudgetSample) => Promise<DesktopProfileResult>;
+  readonly reportBudgetBreach: (sample: BudgetSample) => Promise<DesktopProfileResult>;
   readonly peekProfileForReport: (hour?: UtcHour) => ProfileId | null;
   readonly profileQueued: (id: ProfileId) => void;
   readonly pendingCrashCount: () => number;
@@ -218,13 +218,5 @@ export const createDesktopDiagnostics = (
     },
   };
 };
-
-export {
-  DEFAULT_DESKTOP_PROFILE_BUDGETS,
-  isDesktopBudgetExceeded,
-  type DesktopBudgetMetric,
-  type DesktopBudgetSample,
-  type DesktopProfileBudgets,
-} from "./budget.ts";
 
 export { installDesktopCrashHooks, type DesktopProcessErrorTarget } from "./fatal.ts";

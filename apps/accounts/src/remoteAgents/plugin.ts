@@ -6,7 +6,7 @@ import { type JwtOptions, signJWT } from "better-auth/plugins/jwt";
 import { Option, Schema } from "effect";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
-import { type EndedSessions, removeAgentsOfSessions, touchAgent } from "./store.ts";
+import { type EndedSessions, removeAgentsOfSessions, removeExpired, touchAgent } from "./store.ts";
 import type { MetadataFetch } from "./transport.ts";
 
 /** The scope a Remote Agent's access token holds (`@polaris/protocol`'s `REMOTE_AGENT_SCOPE`). */
@@ -73,8 +73,9 @@ const SIGN_OUT_PATHS = new Set([
 ]);
 
 /**
- * Polaris's part of Remote Agents: the registration token, and removing the agents connected in
- * a session when the person signs it out (expiry alone leaves them, as a refresh outlives it).
+ * Polaris's part of Remote Agents: the registration token, removing the agents connected in a
+ * session when the person signs it out (expiry alone leaves them, as a refresh outlives it), and
+ * removing expired OAuth rows.
  */
 export const remoteAgentAccounts = (db: Database, jwtOptions: JwtOptions) =>
   ({
@@ -114,6 +115,17 @@ export const remoteAgentAccounts = (db: Database, jwtOptions: JwtOptions) =>
             const ended = await endedBy(ctx.path, revoked, who, db);
 
             if (ended !== undefined) await removeAgentsOfSessions(db, who.userId, ended);
+          }),
+        },
+      ],
+      // Only this endpoint adds refresh tokens and most assertions, so the tables need no timer.
+      after: [
+        {
+          matcher: (ctx) => ctx.path === "/oauth2/token",
+          handler: createAuthMiddleware(async (ctx) => {
+            await removeExpired(db).catch((error) => {
+              ctx.context.logger.error("Removing expired OAuth rows failed", error);
+            });
           }),
         },
       ],

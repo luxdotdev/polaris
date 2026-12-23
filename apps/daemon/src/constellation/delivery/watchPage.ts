@@ -27,11 +27,12 @@ class PageBudget {
     this.left = capacity;
   }
 
+  /** The longest prefix that fits; an item larger than a whole page still gets one to itself. */
   take<T>(items: ReadonlyArray<T>, cost: (item: T) => number): T[] {
     const page: T[] = [];
 
     for (const item of items) {
-      const bytes = cost(item);
+      const bytes = Math.min(cost(item), this.capacity);
 
       if (bytes > this.left) break;
       page.push(item);
@@ -186,6 +187,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     final: true,
     questionLines: [],
     leadDismissals: finalDismissals,
+    workerText: input.workerText,
   });
 
   // Reserve space for headings, wake labels and separators that vary with the selected entries.
@@ -236,6 +238,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     released,
     steered,
     final,
+    workerText: input.workerText,
   };
 
   const render = (status: string) => {

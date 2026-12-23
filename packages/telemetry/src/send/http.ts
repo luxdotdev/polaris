@@ -121,19 +121,19 @@ const isRegistrationDifficulty = Schema.is(RegistrationDifficulty);
 
 type StrongerProof = { readonly outcome: "stronger-proof"; readonly bits: number };
 
-interface RegistrationWork {
+interface RaisedProof {
   readonly savedProof: InstallationProofOfWork | undefined;
   readonly solve: (bits: number) => Promise<InstallationProofOfWork | undefined>;
 }
 
-/** Diagnostics can register with the base proof; only the Report queue starts raised work. */
+/** Without `work`, only the base proof is tried and a raised one is a retry. */
 export const postRegistration = async (
   request: TelemetryFetch,
   url: string,
   { installationId, publicKeys, pow }: InstallationIdentityPublic,
   signal: AbortSignal,
   now: () => number,
-  work?: RegistrationWork
+  work?: RaisedProof
 ): Promise<DeliveryResult> => {
   const proof = work?.savedProof ?? pow;
 

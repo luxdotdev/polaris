@@ -69,7 +69,15 @@ fn gen_op() -> Gen<LiveOp> {
 }
 
 fn test_limits() -> LiveLimits {
-    LiveLimits { max_activities: 3, max_per_host: 2, interval_ms: 60, host_gone_ms: 40 }
+    LiveLimits {
+        max_activities: 3,
+        max_per_host: 2,
+        interval_ms: 60,
+        host_gone_ms: 40,
+        // One every 30 ms, so a wait for budget is never longer than the interval.
+        updates_per_minute: 2_000.0,
+        update_burst: 2.0,
+    }
 }
 
 struct Tracker {
@@ -189,6 +197,8 @@ impl Tracker {
                         return Err(format!("stale-timer-fired: id={id} timer={timer}"));
                     }
                     if let Some(effect) = eff {
+                        // It may wait again, for budget, on a new timer.
+                        self.active_timers.remove(&(key.peer, key.token.clone(), id));
                         self.record(effect)?;
                     }
                 }
@@ -273,6 +283,87 @@ fn live_keys_of_and_single_timer_invariants_hold() {
         cx.collect(if max_hosts > MAX_LIVE_HOSTS { "over-6-hosts" } else { "up-to-6-hosts" });
     })
     .runs(200)
+    .failure_dir("none")
+    .check();
+}
+
+/// One host, however it joins, leaves and changes tokens, causes no more routine updates than
+/// its burst and what its rate refills, and an update it waits for goes in the end.
+#[tear_pbt::test]
+fn one_host_s_routine_updates_stay_within_its_budget() {
+    let op = r#gen::tuple((
+        r#gen::usize_range(0..=1),
+        r#gen::bool_with_prob(0.4),
+        r#gen::u16_range(0..=20),
+        r#gen::bool(),
+    ));
+
+    property(r#gen::vec(op, 1..=60), |cx, ops| {
+        let limits = test_limits();
+        let mut live = Activities::new(limits);
+        let mut now_ms = 1_000u64;
+        let mut timers: Vec<(u64, Key, u64, u64)> = Vec::new();
+        let mut sends = 0usize;
+        let mut waited = false;
+
+        for (tok, leave, dt, fire) in ops {
+            now_ms += u64::from(dt);
+            let mut effects = Vec::new();
+
+            if fire {
+                let (due, later) = timers.into_iter().partition(|timer| timer.0 <= now_ms);
+                timers = later;
+                let due: Vec<(u64, Key, u64, u64)> = due;
+                effects.extend(due.iter().map(|(_, key, id, n)| live.fired(key, *id, *n, now_ms)));
+            }
+
+            effects.push(live.put(
+                LivePut {
+                    host: addr(0),
+                    peer: addr(DEVICES[0]),
+                    token: TOKENS[tok].to_owned(),
+                    environment: Environment::Sandbox,
+                    slice: (!leave).then(|| "s".to_owned()),
+                    active: false,
+                    alert: false,
+                },
+                now_ms,
+            ));
+
+            for effect in effects.into_iter().flatten() {
+                match effect {
+                    Effect::Send(_) => sends += 1,
+                    Effect::Timer { key, id, timer, wait_ms } => {
+                        waited = true;
+                        timers.push((now_ms + wait_ms, key, id, timer));
+                    }
+                    Effect::Away { .. } => prop_assert!(false, "no host went away"),
+                }
+            }
+
+            let refilled = (now_ms - 1_000) as f64 * limits.updates_per_minute / 60_000.0;
+            prop_assert!(
+                sends as f64 <= limits.update_burst + refilled + 1e-6,
+                "within-live-budget: sends={sends} refilled={refilled}"
+            );
+        }
+
+        // Left alone, every pending update goes: no activity waits forever.
+        for _ in 0..8 {
+            now_ms += limits.interval_ms;
+            for (_, key, id, n) in std::mem::take(&mut timers) {
+                if let Some(Effect::Timer { key, id, timer, wait_ms }) =
+                    live.fired(&key, id, n, now_ms)
+                {
+                    timers.push((now_ms + wait_ms, key, id, timer));
+                }
+            }
+        }
+        prop_assert!(live.activities.values().all(|a| a.timer.is_none()), "every-update-goes");
+
+        cx.collect(if waited { "waited" } else { "never-waited" });
+    })
+    .runs(300)
     .failure_dir("none")
     .check();
 }

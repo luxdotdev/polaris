@@ -116,6 +116,17 @@ test.each([
   expect(after.tasks.find((t) => t.id === L)?.loop).toEqual({ until: to, cap: 3 });
 });
 
+test("refusing to tighten a command Loop doesn't repeat its command, which may be private", () => {
+  const rejection = decideConstellation(
+    firstRound(lint).record,
+    tighten(count("low")),
+    ctx()
+  ).rejection;
+
+  expect(rejection?.findings.map((f) => f.code)).toEqual(["E-LOOP-LOOSER"]);
+  expect(JSON.stringify(rejection?.findings)).not.toContain(lint.command);
+});
+
 test("a Round with no High but an open Medium runs again once the bar is Medium", () => {
   const { record } = firstRound(count("high"));
 

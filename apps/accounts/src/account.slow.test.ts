@@ -42,6 +42,17 @@ beforeAll(async () => {
 afterAll(() => accounts.stop());
 
 describe("sign-in and statements", () => {
+  test("one session's token can't list the person's other sessions or their tokens", async () => {
+    const other = await accounts.signIn(alex);
+    const { token } = await accounts.signIn(alex);
+
+    for (const path of ["/api/auth/list-sessions", "/api/auth/list-sessions/"]) {
+      const listed = await accounts.call("GET", path, { token });
+      expect(await listed.text()).not.toContain(other.token);
+      expect(listed.status).toBe(404);
+    }
+  });
+
   test("a device signs in with GitHub and gets a statement that verifies against the JWKS", async () => {
     const { token, state } = await accounts.signIn(alex);
     expect(state).toBe("s1");

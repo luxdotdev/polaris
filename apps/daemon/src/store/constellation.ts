@@ -23,10 +23,13 @@ import {
   Task,
 } from "@polaris/protocol";
 import {
+  foldLoopSources,
+  type LoopSources,
   planSources,
   proposalSources,
   updatedTaskSources,
   type TaskSources,
+  type TextSources,
 } from "../constellation/taskSources.ts";
 import { initialRecord } from "../constellation/initialRecord.ts";
 import { releasedToUser } from "./releasedQuestions.ts";
@@ -64,7 +67,10 @@ export interface MessageHoldState {
 
 export interface ConstellationRecord {
   readonly graph: Constellation;
+  /** Who named the Constellation: the Lead it started with, or the Navigator that started it. */
+  readonly nameSources: TextSources;
   readonly taskSources: TaskSources;
+  readonly loopSources: ReadonlyMap<TaskId, LoopSources>;
   /** Inspector at each Inspection start, including those superseded on the same Attempt. */
   readonly inspectors: ReadonlyMap<string, SessionId>;
   readonly handUpAuthors: ReadonlyMap<AttemptId, SessionId>;
@@ -727,6 +733,7 @@ export const foldConstellation = (
     // A note lives only in the Logbook's fold (`constellation/logbook`).
     LogbookNoted: () => {},
     NavigatorAttached: (e) => {
+      next = { ...next, nameSources: [e.sessionId] };
       graph = new Constellation({ ...graphData(graph), navigatorSessionId: e.sessionId });
     },
     NavigatorReleased: (e) => {
@@ -780,5 +787,5 @@ export const foldConstellation = (
   if (open.length !== graph.openQuestions.length)
     graph = new Constellation({ ...graphData(graph), openQuestions: open });
 
-  return { ...next, graph };
+  return { ...next, graph, loopSources: foldLoopSources(record, event) };
 };

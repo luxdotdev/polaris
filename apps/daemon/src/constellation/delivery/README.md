@@ -40,9 +40,26 @@ note for the Lead. A negative `LeadProseChecked` receipt retires the candidate. 
 omitted readable text, that receipt restores its routine eligibility from the original Turn end.
 Startup reads only unfinished checks, in bounded batches.
 
+A question the Lead's Harness opens ends no Turn, so `navigator/harnessQuestion.ts` tells the
+Navigator once per request, with the question and its options, when it opens, when a Navigator or
+Lead changes, and at startup. Only the user can answer it, in the Lead's transcript.
+
+Agent text is bounded where it is written (`agentText.ts`): 4,000 characters for a question or
+block reason, 32,000 for a message or answer, else `E-TEXT-LENGTH`. The user's text is not capped.
+Older records are cut as they enter a Turn: a peer or agent message at 32,000, a digest update at
+8,000, and a digest's updates at 64,000 together, each saying what was cut.
+
 `engineDeliveryLayer` uses the Engine's existing supervisor and serialization. Final Daemon composition must also provide the local/remote worker provisioning hooks, Harness/MCP attachments, Client Host observations and W's relay services. Those boundaries are injected; this module creates no alternate Harness runtime.
 
 Local Agent Session deliveries consult the original authors of nonempty text inside the EventStore writer decision. A private recipient inherits a fence before Turn publication or live steer. Restricted recipients receive assignment and review metadata without the fenced prose. This applies to Worker briefs and titles, live operator and peer messages, Lead digests, Handover headers, Navigator Watches and Inspector briefs. The fold pins the original operator, including for held messages, and the original authors of retained Task descriptions (including accepted proposals). Inspectors remain restricted: they receive safe review inputs but never inherit permission to read fenced prose. Owner review, Workspace diffs and inter-Host transfer contracts are unchanged.
+
+A refresh finds what is due under one gate and never waits for a Harness. Each delivery (a resumed
+or new Watch, a digest, inputs without worker admission, a nudge) runs in its recipient Session's
+lane (`lanes.ts`, ENG-1322): in order within a Session, independent across Sessions, so a Harness
+that is slow to open or submit holds back only its own. A job reads its state as it starts, a failed
+one is tried again a second later, and a delivered window refreshes its Constellation so that news
+from the launch gets a window of its own. `lanes.tear.ts` models the lanes, and
+`slowHarness.test.ts` covers a stuck launch and a stuck resume after a restart.
 
 ## Evidence
 

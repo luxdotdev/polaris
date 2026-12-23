@@ -159,6 +159,7 @@ function filterDayBucket(
     firstSeen: bucket.firstSeen,
     lastSeen: bucket.lastSeen,
     breakdowns: released,
+    truncated: bucket.truncated,
   };
 }
 
@@ -442,7 +443,15 @@ export async function syncDailyCrashes({
   tracker,
 }: CrashSyncDeps): Promise<CrashSyncResult> {
   const { startDay, endDay } = rollingCrashWindow(day, windowDays);
-  const rawSummaries = await crashes.summaries(day, windowDays);
+  const tracked = await tracker.signatures();
+
+  const rawSummaries = await crashes.summaries({
+    endDay: day,
+    windowDays,
+    minHostsToOpen,
+    tracked,
+  });
+
   const counts = { opened: 0, commented: 0, reopened: 0, skipped: 0 };
 
   if (rawSummaries.length === 0) return { day, windowDays, ...counts };

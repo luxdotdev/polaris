@@ -7,7 +7,7 @@ import { openPackage, serveLocalFeed, stillNames, type LocalFeed } from "./local
 import type { OfferedUpdate } from "./release.ts";
 import { verifyMacUpdate, verifyWindowsUpdate } from "./verify.ts";
 
-/** `file` is the download as opened; a check that must read `path` is held to the same file after. */
+/** `file` is the download as opened, which is what a check reads; `path` must still name it after. */
 export type Verify = (
   path: string,
   update: OfferedUpdate,
@@ -42,7 +42,12 @@ const platformVerify =
   (path, update, bytes, file) =>
     input.platform === "win32"
       ? verifyWindowsUpdate(path, update, bytes, file)
-      : verifyMacUpdate({ zip: path, scratch: join(input.dir, "unpacked"), bundle: input.bundle });
+      : verifyMacUpdate({
+          file,
+          scratch: join(input.dir, "unpacked"),
+          bundle: input.bundle,
+          signal: input.signal,
+        });
 
 export const stageUpdate = async (input: StageInput): Promise<Staged> => {
   const downloaded = await downloadUpdate({

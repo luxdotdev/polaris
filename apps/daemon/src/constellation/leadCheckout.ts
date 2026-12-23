@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type Constellation, ConstellationTransferError } from "@polaris/protocol";
 import { findRepoRoot, gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
 import { gitStatus } from "../git/status.ts";
-import { listWorktrees, samePath } from "../git/WorktreeTracker.ts";
+import { checkWorktreePath, listWorktrees, samePath } from "../git/WorktreeTracker.ts";
 
 const constellationPath = (root: string, id: string) => {
   if (!/^[a-zA-Z0-9_-]+$/.test(id))
@@ -145,6 +145,7 @@ export const startIntegration = async (cwd: string, id: string) => {
       `Keep the existing work and start a new Constellation with a different id.`
     );
 
+  await checkWorktreePath(cwd, path);
   await gitText(cwd, [...HOOKS_OFF, "worktree", "add", "--quiet", "-b", branch, path, head]);
 
   return branch;
@@ -215,6 +216,7 @@ export const leadCheckout = async (
       `Move it aside, then accept again; Polaris checks out ${branch} there.`
     );
 
+  await checkWorktreePath(leadPath, path);
   await gitText(leadPath, [...HOOKS_OFF, "worktree", "add", "--quiet", path, branch]);
 
   return path;

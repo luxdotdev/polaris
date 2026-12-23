@@ -33,6 +33,8 @@ Inspector Accept for that Task.
 ## Consequences
 
 - Anything that should appear in a Logbook must be a Constellation event first.
+- An entry names the role that wrote it. A Navigator's answer or message is `navigator`, never
+  `you`; a Client that can't decode it is sent `lead` (ENG-1375).
 - Inspectors are sessions the Constellation owns, like Workers. They hold no Attempt and never
   see the worker's transcript.
 - An Inspector reads a separate detached worktree at the Claim SHA, not the author's worktree

@@ -54,14 +54,16 @@
     ]
   },
   "from-the-notice-or-settings": {
-    "hash": "457876d7bf516533",
+    "hash": "6c59bc12a7e0cbd5",
     "questions": [
-      "where is the toggle to disable crash reporting",
-      "can i disable analytics from my phone",
-      "can an agent or extension re-enable tracking",
-      "if i turn off analytics does it clear queued reports",
-      "turn off cpu profiling without disabling crash logs",
-      "does turning off telemetry on my mac disable it on remote boxes"
+      "how do i opt out of tracking",
+      "stop sending analytics to the polaris team",
+      "can i keep crash logs on but disable usage stats",
+      "do i have to opt out on every server separately",
+      "what happens to data waiting to be sent when i opt out",
+      "can i get data deleted after it was already sent",
+      "could an agent switch data collection back on without me",
+      "disable analytics from my phone"
     ]
   },
   "per-host-environment-overrides-and-builds-that-never-send": {

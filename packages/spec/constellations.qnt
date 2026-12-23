@@ -125,7 +125,7 @@ module constellations {
     navigator: int, finalNav: int, unwatched: Set[int], watched: Set[int], watches: int, routed: Set[int], finalQuestions: Set[int],
     endTimes: int -> int, ceilingTurns: Set[int], replyTurns: Set[int], proseCandidates: Set[int], navSignal: int,
     watchExecutions: int -> WatchExecution, lastWatch: int,
-    steer: SteerIntent, reopened: Set[int],
+    steer: SteerIntent, reopened: Set[int], lateReplies: Set[int],
     retryWatch: int, retryTurns: Set[int], retryQuestions: Set[int], retrySignals: int, pageMore: bool,
     escalated: Set[int], answers: int -> str,
     loops: int -> Loop,
@@ -154,7 +154,7 @@ module constellations {
     inspections: [], loops: Map(), holds: Map(),
     navigator: -1, finalNav: -1, unwatched: Set(), watched: Set(), watches: 0, routed: Set(), finalQuestions: Set(),
     endTimes: Map(), ceilingTurns: Set(), replyTurns: Set(), proseCandidates: Set(), navSignal: 0, escalated: Set(), answers: Map(),
-    steer: noSteer, reopened: Set(), retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0, pageMore: false,
+    steer: noSteer, reopened: Set(), lateReplies: Set(), retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0, pageMore: false,
     watchExecutions: Map(), lastWatch: -1,
   }
 // The event log is durable; projections and pending notification IDs are always re-folded.
@@ -258,8 +258,7 @@ module constellations {
         endTimes: v.endTimes.put(p.id, p.at),
         ceilingTurns: if (p.ceiling) v.ceilingTurns.union(Set(p.id)) else v.ceilingTurns, replyTurns: if (p.reply) v.replyTurns.union(Set(p.id)) else v.replyTurns } else v
     | LeadReplyInput(id) => { ...v, replyTurns: v.replyTurns.union(Set(id)),
-        reopened: if (v.unwatched.contains(id)) v.reopened.union(Set(id)) else v.reopened,
-        retryTurns: v.retryTurns.exclude(Set(id)) }
+        lateReplies: if (v.unwatched.exclude(v.replyTurns).contains(id)) v.lateReplies.union(Set(id)) else v.lateReplies }
     | LeadTurnReopened(id) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.exclude(Set(id)),
         watched: v.watched.exclude(Set(id)), endTimes: v.endTimes.keys().exclude(Set(id)).mapBy(t => v.endTimes.get(t)),
         ceilingTurns: v.ceilingTurns.exclude(Set(id)), proseCandidates: v.proseCandidates.exclude(Set(id)),
@@ -269,7 +268,7 @@ module constellations {
     | LeadProseChecked(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)) }
     | NavigatorProseQuestion(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | NavigatorWatched(p) => if (p.steered and v.finalNav >= 0) v else coverWatchPage(v, p)
-    | WatchSteerPrepared(p) => { ...v, steer: p, reopened: Set(),
+    | WatchSteerPrepared(p) => { ...v, steer: p, reopened: Set(), lateReplies: Set(),
         retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignals: 0 }
     | WatchSteerSettled(p) => settleSteer(v, p.outcome)
     | WatchTurnStarted(p) => {
@@ -337,8 +336,9 @@ module constellations {
     val ends = steerEnds(v)
     val accepted = outcome == "accepted"
     val recovered = outcome == "recovered"
-    val covered = if (accepted) ends else if (recovered) ends.exclude(v.replyTurns) else Set()
-    { ...v, steer: noSteer, reopened: Set(),
+    // The text showed a late reply as a routine end: acceptance leaves it owed, recovery retries it.
+    val covered = if (accepted) ends.exclude(v.lateReplies) else if (recovered) ends.exclude(v.replyTurns) else Set()
+    { ...v, steer: noSteer, reopened: Set(), lateReplies: Set(),
       unwatched: v.unwatched.exclude(covered), watched: v.watched.union(covered),
       endTimes: v.endTimes.keys().exclude(covered).mapBy(id => v.endTimes.get(id)),
       ceilingTurns: v.ceilingTurns.exclude(covered),

@@ -29,6 +29,23 @@ const locationOf = (response: Response, base: string) => {
   return new URL(location, base);
 };
 
+/** `/sign-in` as a device opens it; the state holds characters a link must carry intact. */
+const signInUrl = () => {
+  const url = new URL(`${accounts.origin}/sign-in`);
+  url.searchParams.set("redirect_uri", CALLBACK);
+  url.searchParams.set("state", "it's ~a*state&more");
+  url.searchParams.set("code_challenge", challengeOf(verifier));
+  url.searchParams.set("code_challenge_method", "S256");
+
+  return url.toString();
+};
+
+const tryAgainLink = (page: string) => {
+  const href = /<a href="([^"]+)">Try again<\/a>/.exec(page)?.[1];
+
+  return href?.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+};
+
 const begin = async () => {
   const browser = new CookieJar();
 
@@ -111,4 +128,46 @@ test("a fresh browser session for the same person cannot finish a different GitH
   await signInAtGitHub();
   expectRefused(await finish({ cookie }));
   expect((await finish({ cookie: browser.header() })).status).toBe(302);
+});
+
+test("one 502 from GitHub doesn't stop a sign-in", async () => {
+  accounts.github.failNext("/api/v3/user", [502]);
+  const { url } = await accounts.browse(signInUrl(), new CookieJar());
+  expect(url).toStartWith(`${CALLBACK}?code=`);
+});
+
+test("when GitHub stays down the page says so, and Try again finishes the same sign-in", async () => {
+  const jar = new CookieJar();
+  accounts.github.failNext("/api/v3/user/emails", [502, 502, 502]);
+  const { response, url } = await accounts.browse(signInUrl(), jar);
+  const page = await response.text();
+  expect(new URL(url).pathname).toBe("/sign-in/failed");
+  expect(response.status).toBe(502);
+  expect(page).toContain("GitHub didn't answer");
+
+  const again = tryAgainLink(page);
+  expect(again).toBe(signInUrl());
+  const back = new URL((await accounts.browse(again ?? "", jar)).url);
+  expect(`${back.origin}${back.pathname}`).toBe(CALLBACK);
+  expect(back.searchParams.get("state")).toBe("it's ~a*state&more");
+  const exchanged = await accounts.exchange(back.searchParams.get("code") ?? "", verifier);
+  expect(exchanged.status).toBe(200);
+});
+
+test("the failure page never links to another site", async () => {
+  for (const again of [
+    "https://evil.example/",
+    "//evil.example",
+    "/\\evil.example",
+    "javascript:0",
+  ]) {
+    const url = new URL(`${accounts.origin}/sign-in/failed`);
+    url.searchParams.set("again", again);
+    expect(await (await fetch(url)).text()).not.toContain("<a ");
+  }
+
+  // A path that would read as another host if the link weren't absolute.
+  const url = new URL(`${accounts.origin}/sign-in/failed`);
+  url.searchParams.set("again", "/.//evil.example");
+  expect(tryAgainLink(await (await fetch(url)).text())).toBe(`${accounts.origin}//evil.example`);
 });

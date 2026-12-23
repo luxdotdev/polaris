@@ -171,7 +171,14 @@ export const resolveConsent = (
   };
 };
 
-/** Whether any tier went from on to off: queued Reports and an in-flight upload are dropped. */
+/** The tiers on in both: what a Report collected under `a` may still hold once `b` applies. */
+export const intersectTiers = (a: TelemetryTiers, b: TelemetryTiers): TelemetryTiers => ({
+  usageMetrics: a.usageMetrics && b.usageMetrics,
+  crashReports: a.crashReports && b.crashReports,
+  cpuProfiles: a.cpuProfiles && b.cpuProfiles,
+});
+
+/** Whether any tier went from on to off: its queued data and an in-flight upload are dropped. */
 export const telemetryTiersReduced = (before: ResolvedConsent, after: ResolvedConsent) =>
   (before.tiers.usageMetrics && !after.tiers.usageMetrics) ||
   (before.tiers.crashReports && !after.tiers.crashReports) ||

@@ -5,6 +5,7 @@ import { read as readCheckoutFile } from "../data/read.ts";
 import { git, gitTextEffect } from "../git/git.ts";
 import type { AcceptedChange } from "./baseline.ts";
 import { editedSource, linesOf } from "./labelDiff.ts";
+import { independentFiles } from "./labelDependencies.ts";
 import { jsonTarget, referencedModules, sourcePath } from "./labelReach.ts";
 import { codePath, indexModes, type Modes, regularMode, treeModes } from "./labelSnapshot.ts";
 
@@ -268,6 +269,41 @@ const changedReach = Effect.fnUntraced(function* (cwd: string, base: string, dif
   return working ? scan.reached : undefined;
 });
 
+/** The files a complete scan ties to no change, whether a change uses them or they use it. */
+const unaffected = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string,
+  diff: CheckoutDiff,
+  candidates: ReadonlyArray<string>
+) {
+  const reached = yield* changedReach(cwd, base, diff);
+
+  if (reached === undefined) return undefined;
+  const unreached = candidates.filter((path) => !reached.has(path));
+
+  if (diff.changed.size === 0 || unreached.length === 0) return unreached;
+
+  const api = yield* Effect.tryPromise(async () =>
+    (await import("../rules/patterns/native.ts")).loadAstGrep()
+  );
+
+  // A path only a pinned commit had is still a module its importers used there.
+  const modes = new Map([...diff.changed].map((path) => [path, "100644"]));
+
+  for (const known of [diff.indexed, diff.tracked])
+    for (const [path, mode] of known) modes.set(path, mode);
+
+  return yield* independentFiles(unreached, {
+    api,
+    modes,
+    changed: diff.changed,
+    // Only unchanged, unflagged files are read, so the checkout's copy is the base's.
+    read: (path) => readWorking(cwd, path),
+    files: REACH_FILES,
+    chars: 8 * REACH_FILE_LIMIT,
+  });
+});
+
 /** Unverified baselines, locations and evidence of changed reach cannot earn the label. */
 export const unchangedCode = Effect.fnUntraced(function* (
   cwd: string,
@@ -296,17 +332,17 @@ export const unchangedCode = Effect.fnUntraced(function* (
       regularMode(diff.tracked.get(path)) && diff.visible.has(path) && !diff.changed.has(path)
   );
 
-  const reach = yield* changedReach(cwd, base, diff).pipe(
+  const verified = yield* unaffected(cwd, base, diff, candidates).pipe(
     Effect.timeoutOption("2 seconds"),
     Effect.map(Option.getOrUndefined),
     Effect.orElseSucceed(() => undefined)
   );
 
-  if (reach === undefined) return () => false;
+  if (verified === undefined) return () => false;
 
   const files = new Map(
     yield* Effect.forEach(
-      candidates.filter((path) => !reach.has(path)),
+      verified,
       (path) => Effect.map(checkoutLines(cwd, base, path), (lines) => [path, lines] as const),
       { concurrency: 4 }
     )

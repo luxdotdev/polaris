@@ -383,3 +383,68 @@ test.each([false, true])(
     }
   }
 );
+
+test.each(["accepted", "recovered"] as const)(
+  "a reply receipt that lands during a steer keeps its Lead Turn owed (steer %s)",
+  async (outcome) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        const replied = yield* due;
+        yield* send(LEAD, "Keep working");
+        const latest = yield* endLead(LEAD, "A newer routine end.");
+        yield* message(LEAD, "Please check the input format.");
+        yield* TestClock.adjust(2000);
+        const store = yield* EventStore;
+        const graphs = yield* Constellations;
+
+        yield* withSteer(() =>
+          Effect.gen(function* () {
+            yield* graphs.command(
+              navigator,
+              command(),
+              C.Message.make({
+                constellationId: CID,
+                target: MessageTarget.cases.Lead.make({}),
+                text: "Check the imported rows.",
+              })
+            );
+            const input = pendingInputs(yield* record).find(({ sessionId }) => sessionId === LEAD)!;
+            const at = yield* clock;
+            yield* store.commit({
+              commandId: null,
+              decide: (model) =>
+                Effect.succeed([
+                  DomainEvent.cases.WorkerInputDelivered.make({
+                    constellationId: CID,
+                    revision: model.constellations.get(CID)!.graph.revision + 1,
+                    id: input.id,
+                    sessionId: LEAD,
+                    at,
+                    turnId: replied,
+                  }),
+                ]),
+            });
+
+            return outcome === "accepted" ? true : yield* Effect.die("lost Harness receipt");
+          }).pipe(Effect.provideService(EventStore, store), Effect.orDie)
+        ).pipe(Effect.exit);
+
+        yield* finish(NAV, "completed", yield* clock);
+        yield* TestClock.adjust(2000);
+        yield* deliver;
+        const watch = (yield* record).watch!;
+        expect(watch.pending.size).toBe(0);
+        expect(watch.watched).toEqual(new Set([replied, latest]));
+        const turn = w.turns.at(-1)!;
+        expect(turn.trigger).toMatchObject({ leadTurnIds: [replied] });
+
+        const recoveredPart = turn.prompt.split("New items and current status")[0];
+        expect(recoveredPart).toContain("Original Lead summary.");
+        expect(turn.prompt.includes("redelivered after a Daemon restart")).toBe(
+          outcome === "recovered"
+        );
+      })
+    );
+  }
+);

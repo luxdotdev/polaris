@@ -395,6 +395,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "constellation.logbook",
   "constellation.loops",
   "constellation.loop-tighten",
+  "constellation.logbook-navigator",
   "constellation.retarget",
   "extensions",
   "remote-access",

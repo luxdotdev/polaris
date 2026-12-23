@@ -9,6 +9,7 @@ import {
   decodeFeedbackRecordJson,
   decodeFeedbackWireResponse,
   StoredFeedbackSenderAccount,
+  type StoredFeedbackSender,
   type FeedbackId,
 } from "@polaris/feedback";
 import { memoryStore } from "../../../email/_lib/limiter";
@@ -102,6 +103,14 @@ function signed(address = ip, token = challenge) {
   return request;
 }
 
+const alex = StoredFeedbackSenderAccount.make({
+  kind: "account",
+  personId: PersonId.make("alex"),
+  login: "alex",
+  name: "Alex",
+  email: null,
+});
+
 function fixture() {
   const objects = new Map<string, string>();
   const started: FeedbackId[] = [];
@@ -131,14 +140,7 @@ function fixture() {
     },
   };
 
-  const verify = async () =>
-    StoredFeedbackSenderAccount.make({
-      kind: "account",
-      personId: PersonId.make("alex"),
-      login: "alex",
-      name: "Alex",
-      email: null,
-    });
+  const verify = async () => alex;
 
   const api = routes(live, now, verify);
 
@@ -373,13 +375,73 @@ for (const dry of [false, true]) {
   }
 }
 
-test("V-445: anonymous ceiling cuts off new sources across networks before any read", async () => {
+const junk = (address: string, statement: boolean) => {
+  const request = post({}, address, "junk");
+
+  if (statement) request.headers.set("feedback-statement", "x");
+
+  return request;
+};
+
+test("V-461: junk POSTs from many networks never close either lane to other senders", async () => {
   const { api } = fixture();
 
-  for (let i = 0; i < 100; i++) await api.feedback(post({}, `192.0.${i}.10`));
-  const request = post(anonymous);
-  await rejected(await api.feedback(request), 429, "rate_limited");
-  expect(request.bodyUsed).toBe(false);
+  for (let i = 0; i < 400; i++) await api.feedback(junk(`198.51.${i % 80}.10`, i % 2 === 0));
+  expect((await api.feedback(post(anonymous))).status).toBe(202);
+  expect((await api.feedback(signed(ip, retry))).status).not.toBe(429);
+});
+
+test("V-461: POSTs without a valid challenge don't spend their network's budget", async () => {
+  const { api } = fixture();
+
+  for (let i = 0; i < 50; i++) await api.feedback(junk(`192.0.2.${10 + (i % 10)}`, false));
+  expect((await api.feedback(post(anonymous))).status).toBe(202);
+});
+
+test("V-460: challenge GETs from many networks never stop other sources getting one", async () => {
+  const { api } = fixture();
+
+  for (let i = 0; i < 1000; i++)
+    expect((await api.challenge(post({}, `198.51.${i % 100}.10`))).status).toBe(200);
+  expect((await api.challenge(post({}))).status).toBe(200);
+});
+
+test("V-445: verified anonymous sends share a deployment ceiling that reopens within minutes", async () => {
+  let elapsed = 0;
+  const { live } = fixture();
+  const time = () => now() + elapsed;
+  const env = { ...live, limits: memoryStore(time) };
+
+  const consume = async (address: string, sender: StoredFeedbackSender) => {
+    const issued = await routes(env, time).challenge(post({}, address));
+    const token = decodeFeedbackChallenge(await issued.json()).challenge;
+    const attempt = await begin(env, post({}, address, token), time);
+
+    if (attempt instanceof Response) throw new Error("Unexpected source refusal");
+
+    return attempt.consume("feedback", sender);
+  };
+
+  for (let i = 0; i < 20; i++)
+    expect(await consume(`198.51.${i}.10`, { kind: "anonymous" })).toBeString();
+  const refused = await consume(ip, { kind: "anonymous" });
+
+  if (!(refused instanceof Response)) throw new Error("Expected the ceiling to refuse");
+  expect(refused.headers.get("retry-after")).toBe("720");
+  await rejected(refused, 429, "rate_limited");
+  expect(await consume(ip, alex)).toBeString();
+  elapsed = 720_000;
+  expect(await consume(ip, { kind: "anonymous" })).toBeString();
+});
+
+test("replaying one solved proof can't spend the deployment ceiling", async () => {
+  const { api, live } = fixture();
+  const attempt = await begin(live, post({}), now);
+
+  if (attempt instanceof Response) throw new Error("Unexpected source refusal");
+
+  for (let i = 0; i < 30; i++) await attempt.consume("diagnostics", { kind: "anonymous" });
+  expect((await api.feedback(post(anonymous))).status).toBe(202);
 });
 
 test("V-454: concurrent Feedback retries cannot start two Workflows", async () => {

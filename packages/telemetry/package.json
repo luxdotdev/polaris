@@ -13,6 +13,7 @@
     "./histograms": "./src/histograms.ts",
     "./identity": "./src/identity/index.ts",
     "./performanceClass": "./src/performanceClass.ts",
+    "./profileBudget": "./src/profileBudget.ts",
     "./query": "./src/query/index.ts",
     "./report": "./src/report.ts",
     "./schema": "./src/schema.ts",

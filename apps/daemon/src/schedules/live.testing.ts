@@ -70,6 +70,7 @@ export const permissivePolicy = (
               }
         ),
       authorize: () => Effect.void,
+      refusedAtCommit: () => null,
       sees: () => true,
       check,
       limitAtCommit: () => null,
@@ -82,7 +83,7 @@ export const daemon = (options: {
   readonly driver: FakeDriver;
   readonly fakes: Fakes;
   readonly clock: TestClock.TestClock;
-  readonly policy?: Layer.Layer<ScheduleAuthorityPolicy>;
+  readonly policy?: Layer.Layer<ScheduleAuthorityPolicy, never, Engine | EventStore>;
   readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
 }): Layer.Layer<Env> =>
   SchedulesLive.pipe(

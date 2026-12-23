@@ -380,6 +380,53 @@ test.skipIf(!mysqlUrl)(
   60000
 );
 
+test.skipIf(!mysqlUrl)(
+  "mysql: a least-privilege user is told which grant allows function calls (ENG-1502)",
+  async () => {
+    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 8);
+    const user = `fg_lp_${id}`;
+    const admin = new SQL({ url: mysqlUrl!, allowPublicKeyRetrieval: true });
+    const db = new URL(mysqlUrl!).pathname.slice(1);
+    const reader = readAs(mysqlUrl!, "mysql", user, "fg-pass");
+    const call = `SELECT ${db}.fg_lp_${id}(21)`;
+
+    try {
+      await admin.unsafe(`CREATE USER '${user}'@'%' IDENTIFIED BY 'fg-pass'`);
+      await admin.unsafe(`CREATE FUNCTION ${db}.fg_lp_${id}(n int) RETURNS int
+        DETERMINISTIC NO SQL SQL SECURITY INVOKER RETURN n * 2`);
+      await admin.unsafe(`GRANT SELECT, EXECUTE ON ${db}.* TO '${user}'@'%'`);
+      // Caches the password server side: the read pool connects without TLS or a public key.
+      const login = new URL(mysqlUrl!);
+      [login.username, login.password] = [user, "fg-pass"];
+      const warm = new SQL({ url: login.toString(), allowPublicKeyRetrieval: true });
+      await warm.unsafe("SELECT 1");
+      await warm.close({ timeout: 0 });
+
+      const refusal = await reader.run(call).then(
+        () => null,
+        (error: DataError) => error
+      );
+
+      expect(refusal?.code).toBe("E-DATA-READ-ONLY");
+      expect(refusal?.fix).toContain(
+        "SELECT on mysql.func and on performance_schema.user_defined_functions"
+      );
+
+      // The grants the refusal names are enough.
+      for (const table of ["mysql.func", "performance_schema.user_defined_functions"])
+        await admin.unsafe(`GRANT SELECT ON ${table} TO '${user}'@'%'`);
+
+      expect((await reader.run(call)).rows).toEqual([[42]]);
+    } finally {
+      await reader.close();
+      await admin.unsafe(`DROP FUNCTION IF EXISTS ${db}.fg_lp_${id}`);
+      await admin.unsafe(`DROP USER IF EXISTS '${user}'@'%'`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60000
+);
+
 test.skipIf(!pgUrl)(
   "postgres: the write path refuses volatile system functions a dry run can't undo (V-300)",
   async () => {

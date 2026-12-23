@@ -119,6 +119,7 @@ export const oauthRefreshToken = pgTable(
     index("oauth_refresh_token_session_id_idx").on(t.sessionId),
     index("oauth_refresh_token_user_id_idx").on(t.userId),
     index("oauth_refresh_token_authorization_code_id_idx").on(t.authorizationCodeId),
+    index("oauth_refresh_token_expiry_idx").on(t.expiresAt),
   ]
 );
 
@@ -178,7 +179,11 @@ export const oauthConsent = pgTable(
 );
 
 /** Client assertions already seen (`private_key_jwt` replay protection). */
-export const oauthClientAssertion = pgTable("oauth_client_assertion", {
-  id: text("id").primaryKey(),
-  expiresAt: at("expires_at").notNull(),
-});
+export const oauthClientAssertion = pgTable(
+  "oauth_client_assertion",
+  {
+    id: text("id").primaryKey(),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [index("oauth_client_assertion_expiry_idx").on(t.expiresAt)]
+);

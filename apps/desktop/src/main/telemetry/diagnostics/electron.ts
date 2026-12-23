@@ -14,7 +14,7 @@ import { crashRecorder, crashSpans, createCrashLog, type CrashSink } from "../..
 import type { Settings } from "../../settings.ts";
 import { clientTelemetryBuild } from "../consent.ts";
 import { removeObsoleteDesktopIdentity } from "../identity.ts";
-import { isDesktopBudgetExceeded, type DesktopBudgetSample } from "./budget.ts";
+import { isBudgetExceeded, type BudgetSample } from "@polaris/telemetry/profileBudget";
 import { installDesktopCrashHooks, type DesktopProcessErrorTarget } from "./fatal.ts";
 import type { DesktopCrashDiagnostics } from "./crash.ts";
 import type { DesktopDiagnosticsOptions } from "./index.ts";
@@ -178,14 +178,14 @@ const createLazyDesktopDiagnostics = (input: StartDesktopDiagnosticsInput, env: 
     crashSink,
     flushCrashes,
     ready,
-    reportBudgetBreach: async (sample: DesktopBudgetSample): Promise<DesktopProfileResult> => {
+    reportBudgetBreach: async (sample: BudgetSample): Promise<DesktopProfileResult> => {
       if (closed) return { status: "skipped", reason: "aborted" };
 
       if (!state.consent.tiers.cpuProfiles) return { status: "skipped", reason: "tier-off" };
 
       if (!state.consent.send) return { status: "skipped", reason: "not-sending" };
 
-      if (!isDesktopBudgetExceeded(sample, input.budgets)) {
+      if (!isBudgetExceeded(sample, input.budgets)) {
         return { status: "skipped", reason: "within-budget" };
       }
 

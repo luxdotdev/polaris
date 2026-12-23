@@ -92,6 +92,13 @@ describe("session Comments", () => {
     expect(actors.map((a) => actorName(a, OWN_SESSION))).toEqual(["You", "Hubot", "Maya"]);
   });
 
+  test("an agent's Comment is never labelled as whoever is looking", () => {
+    const agent = Actor.cases.AgentSession.make({ sessionId: SessionId.make("s-agent") });
+
+    for (const viewer of [OWN_SESSION, { owner: "The Octocat", selfPersonId: "p-hubot" }])
+      expect(actorName(agent, viewer)).toBe("an agent");
+  });
+
   test("a Schedule's Turn is never labelled as whoever is looking, on any screen", () => {
     const firing = Actor.cases.Schedule.make({
       scheduleId: ScheduleId.make("sch-1"),

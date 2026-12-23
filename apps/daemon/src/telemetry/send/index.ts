@@ -5,9 +5,11 @@ import {
   type TelemetryInstallationIds,
   type TelemetryLastReport,
   type TelemetryStatus,
+  type TelemetryTiers,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport, ProfileId } from "@polaris/telemetry/report";
+import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
 import {
+  intersectTiers,
   resolveConsent,
   type ResolvedConsent,
   type TelemetryBuildContext,
@@ -21,6 +23,7 @@ import {
   type DaemonDiagnosticsLayerOptions,
 } from "../diagnostics/lazy.ts";
 import { deferIdentity } from "../diagnostics/identity.ts";
+import type { PendingProfile } from "../diagnostics/profileBudget.ts";
 import { hostSettingsPath } from "../../settings/index.ts";
 import { polarisHome } from "../../paths.ts";
 import { VERSION } from "../../service/platform.ts";
@@ -94,26 +97,33 @@ const disabledStatus = ({ state, reason, tiers, lockedOff }: ResolvedConsent): T
 const reportsEnabled = (consent: ResolvedConsent) =>
   consent.tiers.usageMetrics || (consent.send && consent.tiers.cpuProfiles);
 
+const ignorePurgeError = () => {};
+
+// The hour's Usage Metrics have already left the collector, so they are queued without it.
+const noProfile = () => null;
+
+const queueKept = (tiers: TelemetryTiers) => tiers.usageMetrics || tiers.cpuProfiles;
+
+/** Attach the pointer to the hour its CPU Profile was uploaded in, adding that hour if needed. */
 const addProfile = async (
   reports: ReadonlyArray<HourlyReportDraft>,
-  profile: ProfileId,
+  { id: cpuProfileId, hour }: PendingProfile,
   options: LiveOptions,
   at: number
 ): Promise<ReadonlyArray<HourlyReportDraft>> => {
-  if (reports.length > 0) {
-    const latest = reports.reduce((a, b) => (a.hour > b.hour ? a : b));
-
-    return reports.map((draft) => (draft === latest ? { ...draft, cpuProfileId: profile } : draft));
-  }
+  if (reports.some((draft) => draft.hour === hour))
+    return reports.map((draft) => (draft.hour === hour ? { ...draft, cpuProfileId } : draft));
 
   const { heartbeatReport } = await import("./heartbeat.ts");
   const base = heartbeatReport(options.version, options.build.channel, at);
 
   return base === null
-    ? []
+    ? reports
     : [
+        ...reports,
         {
           ...base,
+          hour,
           kind: "hourly",
           processKind: "daemon",
           histograms: {},
@@ -121,7 +131,7 @@ const addProfile = async (
           features: [],
           onboarding: [],
           errors: [],
-          cpuProfileId: profile,
+          cpuProfileId,
         },
       ];
 };
@@ -138,12 +148,13 @@ const live = (options: LiveOptions) =>
     let delivery: ReturnType<typeof createDelivery> | undefined;
     let closed = false;
     let resetPending: Promise<TelemetryInstallationIds> | undefined;
-    let purgePending = !reportsEnabled(consent);
+    /** What the queue file must be cut down to before a sender has loaded to do it. */
+    let purgeTo: TelemetryTiers | undefined = queueKept(consent.tiers) ? undefined : consent.tiers;
 
     const purge = () => {
-      if (!purgePending) return;
+      if (purgeTo === undefined || queueKept(purgeTo)) return;
       rmSync(options.queuePath, { force: true });
-      purgePending = false;
+      purgeTo = undefined;
     };
 
     const load = async () => {
@@ -153,15 +164,20 @@ const live = (options: LiveOptions) =>
       const { createDelivery, identityFiles } = await import("@polaris/telemetry/send");
 
       if (closed) throw new Error("Product Telemetry has stopped");
+
+      if (delivery !== undefined) return delivery;
       purge();
-      delivery ??= createDelivery(
+      delivery = createDelivery(
         {
           ...options,
           now,
           identity: options.identity ?? identityFiles(dirname(options.queuePath), now),
         },
-        consent
+        { ...consent, tiers: purgeTo ?? consent.tiers }
       );
+      // The sender owns the purge from here, and retries it if this one fails.
+      purgeTo = undefined;
+      delivery.updateConsent(consent);
 
       return delivery;
     };
@@ -175,7 +191,7 @@ const live = (options: LiveOptions) =>
           ? await runSource(source.collect(at, consent))
           : [];
 
-      const profile = await diagnostics?.peekProfileForReport();
+      const profile = await diagnostics?.peekProfileForReport(at).catch(noProfile);
 
       if (profile != null) return addProfile(reports, profile, options, at);
 
@@ -226,7 +242,8 @@ const live = (options: LiveOptions) =>
     );
 
     const changed = (next: ResolvedConsent) => {
-      if (delivery === undefined && telemetryTiersReduced(consent, next)) purgePending = true;
+      if (delivery === undefined && telemetryTiersReduced(consent, next))
+        purgeTo = intersectTiers(purgeTo ?? consent.tiers, next.tiers);
       consent = next;
 
       try {
@@ -235,6 +252,9 @@ const live = (options: LiveOptions) =>
       } catch {
         // The purge stays pending. No Reports can be sent until it succeeds.
       }
+
+      if (purgeTo !== undefined && queueKept(purgeTo) && existsSync(options.queuePath))
+        void load().catch(ignorePurgeError);
 
       source?.consentChanged?.(next);
       schedule(

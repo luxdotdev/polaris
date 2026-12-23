@@ -5,7 +5,7 @@ import { solveProofOfWork } from "../identity/proofOfWork.ts";
 import { InstallationId, InstallationIdentityPublic } from "../identity/wire.ts";
 import { postRegistration } from "./http.ts";
 import { reportQueue } from "./queue.ts";
-import { queuedRegistration } from "./registration.ts";
+import { queuedRegistration, registerInstallation, registrationWork } from "./registration.ts";
 import { tempDir } from "./tempDir.testing.ts";
 
 const identity = InstallationIdentityPublic.make({
@@ -160,4 +160,39 @@ test("diagnostics registration does not start raised work on a challenge", async
 
   expect(result.outcome).toBe("retry");
   expect(posts).toBe(1);
+});
+
+test("senders sharing an identity register it once, even after one of them fails", async () => {
+  const keys = {
+    ...identity,
+    secretKeys: { ed25519: new Uint8Array(), mlDsa44: new Uint8Array() },
+  };
+
+  let registeredId: string | undefined;
+  let posts = 0;
+
+  const shared = {
+    registered: (id: string) => id === registeredId,
+    markRegistered: (id: string) => {
+      registeredId = id;
+    },
+    registration: registrationWork(join(tempDir(), "registration-work.json")),
+  };
+
+  const register = () =>
+    registerInstallation(shared, keys, {
+      request: async () => {
+        posts++;
+
+        return new Response(null, { status: posts === 1 ? 503 : 204 });
+      },
+      url,
+      now: () => FIXED_NOW,
+      signal: new AbortController().signal,
+    });
+
+  const outcomes = await Promise.all([register(), register(), register()]);
+
+  expect(outcomes.map(({ outcome }) => outcome)).toEqual(["failed", "registered", "registered"]);
+  expect(posts).toBe(2);
 });

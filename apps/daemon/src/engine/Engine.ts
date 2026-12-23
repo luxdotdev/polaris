@@ -93,6 +93,8 @@ export class Engine extends Context.Service<
     readonly refreshLimitResumes?: Effect.Effect<void>;
     /** Each Schedule's Turn as its prompt reaches the Harness, from now on (`scheduleDelivery.ts`). */
     readonly scheduledDeliveries?: Effect.Effect<Stream.Stream<TurnId>, never, Scope.Scope>;
+    /** Its Harness took the prompt but the receipt isn't committed; `scheduledDeliveries` follows. */
+    readonly confirmingDelivery?: (turnId: TurnId) => boolean;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
       readonly interruptionId: string;
@@ -290,6 +292,7 @@ const make = Effect.gen(function* () {
       PubSub.subscribe(runtime.scheduleDeliveries),
       Stream.fromSubscription
     ),
+    confirmingDelivery: (turnId) => runtime.confirmingDeliveries.has(turnId),
     recoveredTurns,
     runCommittedTurn,
     canSteerSession: Effect.fnUntraced(function* (sessionId) {

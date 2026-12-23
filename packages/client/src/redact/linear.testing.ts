@@ -53,6 +53,21 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("URL matrix parameters", (n) => `https://x/${repeated(";a")(n)}`),
   // Past ~128 KiB of these, tokenPattern drops out of the regex JIT: linear, but 10x slower per char.
   linearCase("a run of unicode escapes", repeated("\\u0070"), 128 * 1024, 128 * 1024),
+  // V-255 / V-313 (ENG-1495): each backslash or blank of a run rescanned the rest of the run.
+  linearCase("a run of backslashes", repeated("\\")),
+  linearCase("backslashes between words", (n) => `x ${"\\".repeat(n)} y`),
+  linearCase("backslashes after a URL", (n) => `https://x/${"\\".repeat(n)}`),
+  linearCase("blanks after an unquoted value", (n) => `password=x${" ".repeat(n)}y`),
+  linearCase("tabs after a colon value", (n) => `note: password: x${"\t".repeat(n)}y`),
+  linearCase("backslashes in a value", (n) => `password=${"\\".repeat(n)}z`),
+  linearCase("blanks after a comma in a value", (n) => `password=x,${" ".repeat(n)}y`),
+  // ENG-1516: one repeated character or word, which overflowed the regex stack past ~180 KiB.
+  linearCase("one repeated letter", repeated("a")),
+  linearCase("one dotted word", repeated("a.")),
+  linearCase("one hyphenated word", repeated("a-")),
+  linearCase("one long URL query value", (n) => `https://x/?a=${"b".repeat(n)}`),
+  linearCase("encoded quotes under a key", repeated("password=&quot;a&quot; ")),
+  linearCase("elements with attributes", repeated('<a b="c">')),
 ];
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */
