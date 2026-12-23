@@ -53,7 +53,7 @@ import { isModeConfig, sessionMode } from "./sessionMode.ts";
 import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
-import { approvalKind, permissionPolicy, permissionDeclined } from "./permissions.ts";
+import { permissionPolicy, permissionDeclined } from "./permissions.ts";
 import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
 
@@ -282,7 +282,6 @@ export const openSession = (
         HarnessEvent.ApprovalRequested({
           turnId,
           requestId,
-          kind: approvalKind(params.toolCall.kind),
           ...policy.describe(),
           options: [],
         })

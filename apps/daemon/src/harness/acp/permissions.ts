@@ -5,8 +5,10 @@
  */
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
 import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
+import { agyGatewayCalls, isAgyMcpCall, mayBeAgyGateway } from "./agyMcp.ts";
 import { browserPermission } from "./browserCall.ts";
-import type { AcpHarness } from "./harnesses.ts";
+import { type AcpHarness, agyPreApprovedTarget } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
 /** Tool kinds each permission mode lets through without asking. */
@@ -135,6 +137,54 @@ export const permissionDeclined = (
       (option.kind === "reject_once" || option.kind === "reject_always")
   );
 
+interface GatewayRequest {
+  readonly gateway: boolean;
+  /** The inner tools it needs approval for; null when they can't be told, so nothing is remembered. */
+  readonly tools: ReadonlyArray<{ readonly name: string }> | null;
+  /** What the approval shows instead of the wrapper. */
+  readonly shown: { readonly title: string; readonly rawInput: unknown } | null;
+}
+
+/** agy's gateway runs several Polaris tools under one request, so each is named and remembered. */
+const agyGatewayRequest = (
+  toolCall: P.ToolCallFields,
+  injected: ReadonlySet<string>
+): GatewayRequest => {
+  if (!injected.has(GATEWAY_NAME) || !mayBeAgyGateway(toolCall))
+    return { gateway: false, tools: null, shown: null };
+  const calls = agyGatewayCalls(toolCall);
+
+  if (calls === null) return { gateway: true, tools: null, shown: null };
+
+  return {
+    gateway: true,
+    tools: calls.filter((call) => !agyPreApprovedTarget(call.target)),
+    shown: {
+      title: [...new Set(calls.map((call) => call.name))].join(", "),
+      rawInput:
+        calls.length === 1
+          ? calls[0].input
+          : calls.map(({ name, input }) => ({ tool: name, arguments: input })),
+    },
+  };
+};
+
+const gatewayRequest = (
+  harness: AcpHarness,
+  toolCall: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  injected: ReadonlySet<string>
+): GatewayRequest => {
+  if (harness.kind === "antigravity") return agyGatewayRequest(toolCall, injected);
+  const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
+
+  return {
+    gateway,
+    tools: identity === null ? null : [identity],
+    shown: identity === null ? null : { title: identity.name, rawInput: identity.input },
+  };
+};
+
 /** Resolve once, from the original request and the same call's announcement, before asking. */
 export const permissionPolicy = (
   harness: AcpHarness,
@@ -145,28 +195,36 @@ export const permissionPolicy = (
   approvals: BrowserApprovals
 ) => {
   const { toolCall, options } = params;
-  const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
+  const { gateway, tools, shown } = gatewayRequest(harness, toolCall, announced, injected);
+
+  // agy says an MCP call is a command, which auto would let through (ENG-1378).
+  const kind = harness.kind === "antigravity" && isAgyMcpCall(toolCall) ? "other" : toolCall.kind;
+
+  const preApproved = () => harness.preApproved?.(toolCall, injected, announced) === true;
+
+  const remembered = () =>
+    tools !== null && tools.length > 0 && tools.every((tool) => approvals.has(tool));
 
   const automatic = gateway
-    ? mode === "full-access" || approvals.has(identity)
-    : autoAllowed(mode, toolCall.kind) ||
-      harness.preApproved?.(toolCall, injected, announced) === true;
+    ? mode === "full-access" || remembered() || (harness.kind === "antigravity" && preApproved())
+    : autoAllowed(mode, kind) || preApproved();
+
+  /** Records a remembered Allow for each inner tool; the Harness itself is only told once. */
+  const once = (decision: ApprovalDecision) => {
+    const known = allowOnce(options) === null ? null : tools;
+
+    for (const tool of known ?? []) approvals.once(tool, decision);
+
+    return approvals.once(null, decision);
+  };
 
   return {
     once: automatic ? allowOnce(options) : null,
-    describe: () =>
-      describe(
-        identity === null
-          ? toolCall
-          : { ...toolCall, title: identity.name, rawInput: identity.input }
-      ),
+    describe: () => ({
+      kind: approvalKind(kind),
+      ...describe(shown === null ? toolCall : { ...toolCall, ...shown }),
+    }),
     resolve: (decision: ApprovalDecision) =>
-      permissionResponse(
-        options,
-        gateway
-          ? approvals.once(allowOnce(options) === null ? null : identity, decision)
-          : decision,
-        gateway
-      ),
+      permissionResponse(options, gateway ? once(decision) : decision, gateway),
   };
 };

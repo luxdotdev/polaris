@@ -298,5 +298,9 @@ test("a colliding fx name leaves the approval title and input intact", () => {
     new BrowserApprovals()
   );
 
-  expect(policy.describe()).toEqual({ title: browser, detail: JSON.stringify(rawInput) });
+  expect(policy.describe()).toEqual({
+    kind: "tool",
+    title: browser,
+    detail: JSON.stringify(rawInput),
+  });
 });
