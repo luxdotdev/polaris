@@ -91,7 +91,9 @@ days and renew while used.
      else is 400 `InvalidGrant`.
 
   When the GitHub sign-in doesn't finish, the browser lands on `/sign-in/failed`, whose Try again
-  repeats the request that started it. GitHub's `GET`s are asked up to three times when it answers
+  repeats the request that started it. Anyone can write that link, so it leads only to `/sign-in`,
+  the Web App's authorization, `/account/sign-in`, `/remote-agents` or `/device`, the last without
+  its code; a Remote Agent's sign-in has no Try again and starts over from the agent. GitHub's `GET`s are asked up to three times when it answers
   5xx or not at all; after that the page says GitHub didn't answer (502).
 
   `/sign-in/done`, where GitHub returns the browser, issues a code only for a pending sign-in this
