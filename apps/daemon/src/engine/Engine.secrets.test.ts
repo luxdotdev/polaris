@@ -398,7 +398,8 @@ describe("Secret Requests", () => {
     const S = SessionId.make("secret-shell-progress");
     const shown: string[] = [];
     const prefix = VALUE.slice(0, 12);
-    const gate = join(tempDir(), "write-rest");
+    const gateDir = tempDir();
+    const gate = join(gateDir, "write-rest");
 
     const userItems = () => loggedPayloads(filename).split('"origin":"user"').length - 1;
 
@@ -421,17 +422,16 @@ describe("Secret Requests", () => {
           })
         ).pipe(Effect.forkScoped);
 
-        // Hold the second write until the Client has received progress from the first.
+        // Hold the second write until the first has shown; Git Bash can fail to fork a `sleep` here.
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `printf 'split:%s' ${prefix}; while [ ! -e ${shellPath(gate)} ]; do sleep 0.02; done; printf %s ${VALUE.slice(12)}`,
+            command: `printf 'split:%s' ${prefix}; while [ -d ${shellPath(gateDir)} ] && [ ! -e ${shellPath(gate)} ]; do :; done; printf %s ${VALUE.slice(12)}`,
           })
         );
         yield* waitUntil(() => shown.some((output) => output.startsWith("split:")));
-        const split = shown.find((output) => output.startsWith("split:"));
+        expect(shown.find((output) => output.startsWith("split:"))).toBe("split:");
         writeFileSync(gate, "");
-        expect(split).toBe("split:");
         yield* waitUntil(() => userItems() === 1 && harness.turns.length === 2, 10_000);
         expect(loggedPayloads(filename)).toContain('"output":"split:[secret]"');
         harness.emit(complete(harness.turns[1]!.turnId));
@@ -452,7 +452,7 @@ describe("Secret Requests", () => {
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `printf 'interrupted:%s' ${prefix}; while [ -e ${shellPath(gate)} ]; do sleep 0.02; done`,
+            command: `printf 'interrupted:%s' ${prefix}; while [ -e ${shellPath(gate)} ]; do :; done`,
           })
         );
         yield* waitUntil(() => shown.some((output) => output.startsWith("interrupted:")));

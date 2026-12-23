@@ -20,7 +20,7 @@ import { decideSession } from "../engine/session.ts";
 import { started } from "../data/approvals.testing.ts";
 import { ApprovalStore, targetOf } from "../data/approvalStore.ts";
 import { workingTurn } from "../store/model.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const source = (index: number, local = false) =>
   new DataSource({
@@ -46,7 +46,8 @@ const RUNS = pbtRuns(100);
 test(
   "approval target, server, denial and revocation sequences agree with an independent model",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(
           fc.record({

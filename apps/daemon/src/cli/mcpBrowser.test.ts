@@ -154,6 +154,22 @@ test("distinguishes malformed JSON from an invalid JSON-RPC request", async () =
   ]);
 });
 
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test(`${signal} while the Browser backend starts still closes it`, async () => {
+    const client = pipes();
+    let closed = 0;
+
+    const exit = runMcpBrowser([process.execPath], client.io, () => {
+      process.emit(signal);
+
+      return { request: async () => null, notify: () => {}, close: () => void closed++ };
+    });
+
+    expect(await exit).toBe(0);
+    expect(closed).toBe(1);
+  });
+}
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -171,7 +187,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
       const dir = await mkdtemp(join(tmpdir(), "browser-proxy-"));
       const binary = join(dir, "backend");
       const ready = `${binary}.pid`;
-      await Bun.write(binary, '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 10\n');
+      await Bun.write(binary, '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 60\n');
       await chmod(binary, 0o700);
 
       const child = Bun.spawn(
@@ -182,7 +198,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
       let pid = 0;
 
       try {
-        for (let i = 0; i < 100 && !pid; i++) {
+        while (!pid) {
           await Bun.sleep(10);
           pid = Number(await readFile(ready, "utf8").catch(() => ""));
         }
@@ -190,11 +206,10 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
         expect(pid).toBeGreaterThan(1);
         expect(alive(pid)).toBe(true);
         child.kill(signal);
-        await Promise.race([child.exited, Bun.sleep(500)]);
+        expect(await child.exited).toBe(0);
 
-        for (let i = 0; i < 50 && alive(pid); i++) await Bun.sleep(10);
-        expect(alive(pid)).toBe(false);
-        expect(child.exitCode).not.toBeNull();
+        // The backend sleeps for a minute, so only the proxy can end it within this test's timeout.
+        while (alive(pid)) await Bun.sleep(10);
       } finally {
         if (pid > 1 && alive(pid)) process.kill(pid, "SIGKILL");
         child.kill("SIGKILL");

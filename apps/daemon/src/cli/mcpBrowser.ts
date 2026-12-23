@@ -154,6 +154,11 @@ export const runMcpBrowser = async (
 
   const write = (body: JsonObject) => io.write(JSON.stringify({ jsonrpc: "2.0", ...body }));
   const stopped = Promise.withResolvers<number>();
+  const stop = () => stopped.resolve(0);
+
+  // Before the backend starts: a signal without a handler would end the proxy and leave it running.
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
 
   const server = start(
     { name: "polaris_browser", command, args: ["mcp", "--tools", "core,network,debug"], env: {} },
@@ -168,10 +173,6 @@ export const runMcpBrowser = async (
 
     return 0;
   };
-
-  const stop = () => stopped.resolve(0);
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
 
   try {
     return await Promise.race([relay(), stopped.promise]);

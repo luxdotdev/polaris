@@ -60,7 +60,7 @@ import {
 } from "./constellation.reference.testing.ts";
 import { taskData } from "../constellation/data.ts";
 import { projectTasks } from "../constellation/projections.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 interface Step {
   command: ConstellationCommand;
@@ -606,7 +606,8 @@ const closings = [[], [45], [21, 45], [21, 45, 46], [45, 46, 46]];
 test(
   "model sequences compare the real decider and fold with independent command guards and reference fold",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.integer({ min: 0, max: 44 }), { minLength: 20, maxLength: 100 }),
         fc.boolean(),

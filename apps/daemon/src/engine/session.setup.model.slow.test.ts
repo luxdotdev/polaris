@@ -8,7 +8,7 @@ import {
   type AgentSession,
 } from "@polaris/protocol";
 import fc from "fast-check";
-import { pbtSeed, pbtTimeout } from "../verification/pbt.ts";
+import { pbtAssert, pbtSeed, pbtTimeout } from "../verification/pbt.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import { foldSession, type SessionRecord } from "../store/model.ts";
 import { session, WORKER } from "../constellation/delivery/testing.ts";
@@ -116,7 +116,8 @@ const RUNS = 500;
 test(
   "setup metadata's independent model: running blocks Turns, failure/restart give attention, retries preserve Turn count",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.constantFrom<Action>("start", "complete", "fail", "restart", "send"), {
           maxLength: 30,

@@ -6,6 +6,7 @@
 module polaris_test {
   import quota_ownership.* from "./quota-ownership"
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1122,6 +1123,7 @@ module polaris_test {
 /** Finding 1: the host feed with the gap check `HostConnection` used before the fix. */
 module polaris_finding1_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = true,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1175,6 +1177,7 @@ module polaris_finding1_test {
 /** The ENG-1479 mutant: the fresh-Snapshot request after an overflow lasted one open. */
 module polaris_feed_fresh_once_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1223,6 +1226,7 @@ module polaris_feed_fresh_once_test {
 /** Finding 5 (ENG-492): an upstream defect ended the pump and left the feed open and silent. */
 module polaris_finding5_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1266,6 +1270,7 @@ module polaris_finding5_test {
 module polaris_finding2_test {
   import quota_ownership.* from "./quota-ownership"
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = true,
     RECORDS_LATE_REQUESTS = false,
@@ -1322,6 +1327,7 @@ module polaris_finding2_test {
 /** Finding 3: late approval requests recorded. */
 module polaris_finding3_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = true,
@@ -1375,6 +1381,7 @@ module polaris_finding3_test {
 /** Finding 4: Continue reopened an accepted Interrupted Turn. */
 module polaris_finding4_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
@@ -1417,6 +1424,7 @@ module polaris_finding4_test {
 /** The `unseen_recommits_mutant`: seeing a seen session commits again, which `safety` refuses. */
 module polaris_unseen_recommits_test {
   import polaris(
+    CORE_MUTANT = "none",
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,

@@ -29,7 +29,7 @@ import fc from "fast-check";
 import { started } from "../data/approvals.testing.ts";
 import { decideSession } from "../engine/session.ts";
 import { workingTurn } from "../store/model.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const APPS = ["figma", "notes", "keychain"] as const;
 
@@ -392,7 +392,8 @@ const applyStep = (actual: Actual, model: Model, next: Step): number => {
 test(
   "app and headed-input approvals, always-allow and app control agree with an independent model",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(fc.array(step, { minLength: 40, maxLength: 100 }), (steps) => {
         const actual = new Actual();
         const model = freshModel();

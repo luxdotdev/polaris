@@ -32,7 +32,7 @@ import {
   referenceDone,
   type Reference,
 } from "./constellation.reference.testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const X = TaskId.make("X");
 
@@ -183,7 +183,8 @@ const RUNS = pbtRuns(100);
 test(
   "model permits legacy-cycle repairs and ignores accepted waits while rejecting newly cyclic edges",
   () => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.boolean(),
         fc.array(fc.tuple(fc.constantFrom(A, B, X), fc.subarray([A, B, X])), {

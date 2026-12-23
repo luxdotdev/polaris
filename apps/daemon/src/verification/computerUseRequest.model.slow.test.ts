@@ -22,7 +22,7 @@ import fc from "fast-check";
 import { started } from "../data/approvals.testing.ts";
 import { decideSession } from "../engine/session.ts";
 import { workingTurn } from "../store/model.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 type Step =
   | { readonly do: "ask"; readonly s: number }
@@ -229,7 +229,8 @@ test(
   () => {
     let refusedAllows = 0;
 
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(fc.array(step, { minLength: 20, maxLength: 80 }), (steps) => {
         const actual = new Actual();
         const model: Model = { turns: new Set([0, 1]), asks: new Set() };

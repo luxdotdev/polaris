@@ -164,7 +164,7 @@ test("a steer held behind a shell command is withdrawn and never reaches the Har
     const release = Effect.sync(() => writeFileSync(join(cwd, "go"), ""));
 
     return Effect.gen(function* () {
-      const command = "touch started; while [ ! -e go ]; do sleep 0.02; done";
+      const command = "touch started; while [ -e started ] && [ ! -e go ]; do :; done";
       const steerId = cid("steer");
 
       yield* send(Command.cases.RunShellCommand.make({ sessionId, command }));

@@ -47,7 +47,7 @@ import {
   type Reference,
   type RefLoop,
 } from "./constellation.reference.testing.ts";
-import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
+import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
 const L = TaskId.make("L");
 
@@ -619,7 +619,8 @@ const RUNS = pbtRuns(100);
 test.each(["command", "checks"] as const)(
   "Loop sequences (%s): the real decider and fold agree with independent Round guards and what the Lead hears",
   (kind) => {
-    fc.assert(
+    pbtAssert(
+      import.meta.path,
       fc.property(
         fc.array(fc.integer({ min: 0, max: 27 }), { minLength: 30, maxLength: 120 }),
         (operations) => {
