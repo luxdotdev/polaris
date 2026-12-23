@@ -416,7 +416,7 @@ README (`@polaris/relay`).
 `bun run --cwd apps/relay test` runs the contract suite. Every test starts the release binary
 as a process, configures it through this README's environment variables, and reads its log
 lines from stdout. cargo builds the binary on first use (`contract/testing/binary.ts`), one
-process at a time behind a lock file, since a first build may install the pinned toolchain;
+process at a time behind a lock the OS frees when its holder dies, since a first build may install the pinned toolchain;
 `POLARIS_RELAY_BIN` names one built elsewhere, as CI does (turbo's `test` task passes it
 through). The Daemon's and the Mobile App's relay tests start the same binary, so they need
 cargo as well.
@@ -427,14 +427,14 @@ cargo as well.
   replacement, and the order of forwarded frames: mixed sizes in a burst, beside a refused
   forward, and before a party's `presence` offline. The hybrid handshake's records cross at
   their contract sizes (1,305 and 1,161 bytes), an init with the largest payload fills one
-  record, and an init of the `/2` size is refused by the Host.
+  record, and an init of the `/2` size is refused by the Host. The relay's clean `SIGTERM` exit
+  is checked here too.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
   signed, only with the device's ticket for that host and within the rate (across
   reconnects), and nothing they carry is logged.
-- `abuse.slow.test.ts`: key proof failures, auth and idle timeouts, malformed messages, size,
+- `abuse.slow.test.ts`: key proof failures, the auth timeout, malformed messages, size,
   message and byte rates, per-address socket caps, and gateway proofs: a valid one lifts the
   cap, a replayed, wrong-key or bad one doesn't, and each key has its own cap.
-- `process.slow.test.ts`: the process itself, including a clean `SIGTERM` exit.
 - `packages/protocol/src/relay`: the channel (tampering, replay, gaps, unlinked devices, wrong
   host key), the handshake (the known-answer vector on two implementations, ML-KEM-768 against
   NIST's ACVP vectors and Web Crypto, changed bits, a `/2` init) and the wire format.
@@ -442,7 +442,8 @@ cargo as well.
 `cargo test -p polaris-relay` runs the Rust tests: the units (wire, codec, hub, limits, Live
 Activities), and in `tests/sockets.rs` what a WebSocket client library won't send: fragments,
 frames cut across writes, protocol faults, pipelined HTTP and its bounds, a receiver that
-stops reading, the idle ping, and shutdown. CI's `relay` job runs them with `cargo fmt --check`
+stops reading, the idle ping and timeout, and shutdown. Property tests use the fixed seed in
+`.cargo/config.toml`; `PBT_SEED` overrides it. CI's `relay` job runs them with `cargo fmt --check`
 and clippy with warnings as errors.
 
 ## The load generator

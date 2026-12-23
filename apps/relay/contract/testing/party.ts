@@ -38,7 +38,8 @@ export interface Closed {
   readonly reason: string;
 }
 
-const WAIT_MS = 3_000;
+/** Only a hang guard: a wait ends at once with the message, or when the relay closes the socket. */
+const WAIT_MS = 12_000;
 
 /** Makes a socket's gateway proof from its challenge nonce and the party's relay address. */
 export type GatewayProver = (nonce: Uint8Array, address: RelayAddress) => GatewayProof;
@@ -49,7 +50,8 @@ export class TestParty {
   readonly received: Array<RelayControl> = [];
   readonly closed: Promise<Closed>;
   private readonly inbox: Array<Inbound> = [];
-  private waiter: (() => void) | null = null;
+  private readonly waiters = new Set<() => void>();
+  private ended: Closed | null = null;
   address: RelayAddress | null = null;
 
   private constructor(
@@ -58,14 +60,18 @@ export class TestParty {
   ) {
     ws.binaryType = "arraybuffer";
     this.closed = new Promise((resolve) =>
-      ws.addEventListener("close", (event) => resolve({ code: event.code, reason: event.reason }))
+      ws.addEventListener("close", (event) => {
+        this.ended = { code: event.code, reason: event.reason };
+        resolve(this.ended);
+        this.wakeAll();
+      })
     );
     ws.addEventListener("message", (event) => {
       const inbound = TestParty.parse(decodeMessageData(event.data));
 
       if (inbound.kind === "control") this.received.push(inbound.message);
       this.inbox.push(inbound);
-      this.waiter?.();
+      this.wakeAll();
     });
   }
 
@@ -142,7 +148,7 @@ export class TestParty {
     this.ws.send(bytes);
   }
 
-  /** The next control message of type `t`, skipping others; fails after a few seconds. */
+  /** The next control message of type `t`, skipping others; fails once the relay closes the socket. */
   async control<T extends RelayControl["t"]>(t: T): Promise<Extract<RelayControl, { t: T }>> {
     const found = await this.next(
       (m): m is { kind: "control"; message: Extract<RelayControl, { t: T }> } =>
@@ -168,23 +174,37 @@ export class TestParty {
     return this.closed;
   }
 
+  private wakeAll(): void {
+    for (const wake of this.waiters) wake();
+    this.waiters.clear();
+  }
+
   private async next<I extends Inbound>(match: (m: Inbound) => m is I): Promise<I> {
-    const deadline = Date.now() + WAIT_MS;
+    let late = false;
 
-    for (;;) {
-      const found = this.inbox.find(match);
+    const guard = setTimeout(() => {
+      late = true;
+      this.wakeAll();
+    }, WAIT_MS);
 
-      if (found !== undefined) {
-        this.inbox.splice(this.inbox.indexOf(found), 1);
+    try {
+      for (;;) {
+        const found = this.inbox.find(match);
 
-        return found;
+        if (found !== undefined) {
+          this.inbox.splice(this.inbox.indexOf(found), 1);
+
+          return found;
+        }
+
+        if (this.ended !== null)
+          throw new Error(`the relay closed the socket: ${this.ended.code} ${this.ended.reason}`);
+
+        if (late) throw new Error("timed out waiting for the relay");
+        await new Promise<void>((resolve) => this.waiters.add(resolve));
       }
-
-      if (Date.now() > deadline) throw new Error("timed out waiting for the relay");
-      await new Promise<void>((resolve) => {
-        this.waiter = resolve;
-        setTimeout(resolve, 50);
-      });
+    } finally {
+      clearTimeout(guard);
     }
   }
 

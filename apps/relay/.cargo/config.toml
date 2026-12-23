@@ -1,0 +1,4 @@
+# Property tests run the same cases every time, as the TypeScript ones do (tooling/test/pbtSeed.ts).
+# A PBT_SEED already in the environment wins.
+[env]
+PBT_SEED = "1740"

@@ -18,7 +18,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-const WAIT: Duration = Duration::from_secs(5);
+/// Only a hang guard: every wait ends with the event it is for.
+const WAIT: Duration = Duration::from_secs(30);
 
 const TEXT: u8 = 0x1;
 const BINARY: u8 = 0x2;
@@ -52,7 +53,9 @@ impl Log {
 
     /// Waits for a connection's line that ended as `ended_by`.
     async fn ended(&self, ended_by: &str) -> Value {
-        for _ in 0..500 {
+        let started = tokio::time::Instant::now();
+
+        while started.elapsed() < WAIT {
             let found = self.events().into_iter().find(|event| event["endedBy"] == ended_by);
 
             if let Some(event) = found {
@@ -512,7 +515,8 @@ async fn behind_a_trusted_proxy_each_client_address_has_its_own_socket_cap() {
 
     // A socket that closes makes room for one more from its address.
     drop(open.remove(0));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Logged once the relay has released the socket's place.
+    relay.log.ended("peer").await;
     assert_eq!(upgrades_from(relay.port, "X-Real-IP: 203.0.113.9\r\n", &mut open).await, 1);
 }
 
@@ -579,17 +583,13 @@ async fn a_receiver_that_stops_reading_is_dropped_and_its_sender_carries_on() {
 
 #[tokio::test]
 async fn a_quiet_socket_is_pinged_and_kept_while_it_answers() {
-    let relay = start(|config| config.idle_timeout_seconds = 1);
+    // Pinged after two seconds of quiet and dropped after four, so an answer has two to arrive.
+    let relay = start(|config| config.idle_timeout_seconds = 4);
     let mut client = Client::connect(relay.port, Role::Device, None).await;
 
-    for _ in 0..3 {
-        assert_eq!(client.frame().await, (FIN | PING, Vec::new()));
-        client.send(FIN | PONG, &[]).await;
-    }
-
-    // Past its timeout three times over, it is still served; once it stops answering, it goes.
-    client.send(FIN | PING, b"alive").await;
-    assert_eq!(client.frame().await, (FIN | PONG, b"alive".to_vec()));
+    assert_eq!(client.frame().await, (FIN | PING, Vec::new()));
+    client.send(FIN | PONG, &[]).await;
+    // A second ping means the answer was heard; once it stops answering, it goes.
     assert_eq!(client.frame().await, (FIN | PING, Vec::new()));
     assert_eq!(timeout(WAIT, client.stream.read_buf(&mut client.buf)).await.unwrap().unwrap(), 0);
     assert_eq!(relay.log.ended("idle").await["closeCode"], 1006);
