@@ -376,6 +376,22 @@ describe("a session with nobody to share with", () => {
     });
   });
 
+  it("another session whose command left something running still shares the checkout", async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.command(() => {}, { command: "(sleep 5; make plums) &" });
+    await theirs.end();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    checkout.write("src/plums.ts", "late\n");
+    await mine.end();
+
+    expect(await mine.panel()).toEqual({
+      files: { "src/pears.ts": ["-pear 3", "+pear three"] },
+      marked: {},
+      others: { "src/plums.ts": [] },
+    });
+    expect((await mine.diff("turn", false, TEAMMATE)).text).not.toContain("late");
+  });
+
   it("another repository's session, or a Turn that ended before, changes nothing", async () => {
     const checkout = await SharedCheckout.make(FILES);
     const elsewhere = await SharedCheckout.make(FILES);

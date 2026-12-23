@@ -8,6 +8,7 @@ import { Match } from "effect";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
+import { leavesRunning } from "./leavesRunning.ts";
 import type { Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
@@ -111,10 +112,16 @@ export class WriterBuilder {
   }
 }
 
-/** One the Daemon saw leave the tree as it was wrote nothing; in the background it still may. */
+/**
+ * One the Daemon saw leave the tree as it was wrote nothing. In the background, or with something
+ * left running behind it, it still may.
+ */
 const commandMayWrite = (item: Command) =>
   !isReadOnlyCommand(item.command) &&
-  (item.backgroundTaskId != null || item.changes === undefined || item.changes.length > 0);
+  (item.backgroundTaskId != null ||
+    item.changes === undefined ||
+    item.changes.length > 0 ||
+    leavesRunning(item.sentCommand ?? item.command));
 
 /**
  * Whether an item could have changed a file: a session that only read and talked leaves the other
