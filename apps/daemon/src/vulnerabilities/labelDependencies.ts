@@ -6,7 +6,7 @@ import { referencedModules, sourcePath } from "./labelReach.ts";
 import { type Modes, regularMode } from "./labelSnapshot.ts";
 
 /** Files that load no code. Any other file outside JS/TS has dependencies the scan can't read. */
-const INERT: ReadonlySet<string> = new Set([".json", ".md"]);
+const INERT: ReadonlySet<string> = new Set([".json", ".md", ".txt"]);
 
 const inert = (path: string) => INERT.has(posix.extname(path));
 

@@ -70,7 +70,7 @@ runs the other way (ENG-1348): from each cited file through what it imports, and
 leads to a changed module counts, so a weakened check in one module keeps its unchanged callers in
 the count. This direction reads at most 96 files and 2 MiB. A cited file whose own dependencies
 cannot be bounded (a package or alias import, a computed loader, a file kind other than JS/TS,
-JSON or Markdown) counts, while the other cited files keep their labels. One case is not covered:
+JSON, Markdown or plain text) counts, while the other cited files keep their labels. One case is not covered:
 an unchanged module can pass a changed module's result to a cited file that imports neither. If the
 Daemon cannot prove a cited location unreachable from the changes, the record counts. This
 includes unresolved aliases and loaders, missing or unreadable dependencies, unsupported changed
