@@ -1,12 +1,8 @@
-import {
-  type DesktopSnapshot,
-  DesktopSnapshot as SnapshotSchema,
-  INSPECTION_CAPABILITY,
-} from "@polaris/protocol";
-import type { LiveSession } from "@polaris/client";
+import { type DesktopSnapshot, DesktopSnapshot as SnapshotSchema } from "@polaris/protocol";
 import { BrowserWindow } from "electron";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema } from "effect";
 import { inspectionView } from "../shared/inspectionView.ts";
+import { inspectionRelay } from "./inspectionRelay.ts";
 
 /** Only Polaris's renderer is inspected; no agent-supplied JavaScript or window id. */
 const snapshot = (): Effect.Effect<DesktopSnapshot, unknown> =>
@@ -30,24 +26,4 @@ const snapshot = (): Effect.Effect<DesktopSnapshot, unknown> =>
     ),
   })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SnapshotSchema)));
 
-/** One request stream per live Host connection; reconnect closes the old registration. */
-export const serveInspection = (sessions: Stream.Stream<LiveSession | null>): Effect.Effect<void> =>
-  sessions.pipe(
-    Stream.switchMap((session) =>
-      session === null || !session.capabilities.includes(INSPECTION_CAPABILITY)
-        ? Stream.empty
-        : session.client["inspection.watch"]({}).pipe(
-            Stream.mapEffect(({ requestId }) =>
-              snapshot().pipe(
-                Effect.orElseSucceed(() => null),
-                Effect.flatMap((snapshot) =>
-                  session.client["inspection.respond"]({ requestId, snapshot })
-                ),
-                Effect.ignore
-              )
-            ),
-            Stream.catch(() => Stream.empty)
-          )
-    ),
-    Stream.runDrain
-  );
+export const serveInspection = inspectionRelay(snapshot);

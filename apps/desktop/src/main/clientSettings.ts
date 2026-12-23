@@ -1,5 +1,4 @@
 /** Main owns persistence; a live connection publishes values and confirms applied relay changes. */
-import type { LiveSession } from "@polaris/client";
 import {
   type ClientSettingChange,
   type ClientSettingsSnapshot,
@@ -14,8 +13,13 @@ import {
   type ClientSettingsSource,
 } from "../shared/clientSettings.ts";
 import type { AppEvent } from "../shared/api.ts";
+import { heldSessions, type RelaySession } from "./heldSessions.ts";
 
 type Json = ClientSettingChange["value"];
+
+type SettingsSession = RelaySession<
+  "clientSettings.connect" | "clientSettings.publish" | "clientSettings.complete"
+>;
 
 interface Undo {
   key: string;
@@ -104,8 +108,8 @@ export const createClientSettingsBridge = (input: Input) => {
     changed();
   };
 
-  const watch = (hostKey: string, sessions: Stream.Stream<LiveSession | null>) =>
-    sessions.pipe(
+  const watch = (hostKey: string, sessions: Stream.Stream<SettingsSession | null>) =>
+    heldSessions(sessions).pipe(
       Stream.switchMap((session) =>
         session === null || !session.capabilities.includes("client-settings")
           ? Stream.empty
