@@ -1,5 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { watchDocsLaunch } from "./docs-launch";
+
+const DELAY_MS = 1500;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 const setup = (focused = true, hidden = false) => {
   const windowEvents = new EventTarget();
@@ -12,18 +22,18 @@ const setup = (focused = true, hidden = false) => {
     fallback: (value) => {
       visible = value;
     },
-    delayMs: 1,
+    delayMs: DELAY_MS,
   });
 
   return { windowEvents, page, stop, visible: () => visible };
 };
 
-const elapsed = () => new Promise((resolve) => setTimeout(resolve, 5));
+const elapsed = () => jest.advanceTimersByTime(DELAY_MS);
 
-test("a page that keeps focus shows a fallback until the next click", async () => {
+test("a page that keeps focus shows a fallback until the next click", () => {
   const h = setup();
   expect(h.visible()).toBe(false);
-  await elapsed();
+  elapsed();
   expect(h.visible()).toBe(true);
   h.page.dispatchEvent(new Event("click"));
   expect(h.visible()).toBe(false);
@@ -31,10 +41,10 @@ test("a page that keeps focus shows a fallback until the next click", async () =
 
 test.each(["blur", "visibilitychange"])(
   "%s suppresses fallback even after returning to the page",
-  async (event) => {
+  (event) => {
     const h = setup();
     (event === "blur" ? h.windowEvents : h.page).dispatchEvent(new Event(event));
-    await elapsed();
+    elapsed();
     expect(h.visible()).toBe(false);
   }
 );
@@ -42,16 +52,16 @@ test.each(["blur", "visibilitychange"])(
 test.each([
   [false, false],
   [true, true],
-])("focus=%s hidden=%s suppresses fallback", async (focus, hidden) => {
+])("focus=%s hidden=%s suppresses fallback", (focus, hidden) => {
   const h = setup(focus, hidden);
-  await elapsed();
+  elapsed();
   expect(h.visible()).toBe(false);
   h.stop();
 });
 
-test("replacing or unmounting a pending launch cancels its fallback", async () => {
+test("replacing or unmounting a pending launch cancels its fallback", () => {
   const h = setup();
   h.stop();
-  await elapsed();
+  elapsed();
   expect(h.visible()).toBe(false);
 });

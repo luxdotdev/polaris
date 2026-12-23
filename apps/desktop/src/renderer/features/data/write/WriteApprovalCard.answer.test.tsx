@@ -156,7 +156,14 @@ test("a Deny draft goes when the last view of its card closes, the request still
     target: { value: "sentinel: pasted by mistake" },
   });
   first.unmount();
-  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+
+  // The only view of another request, closed after: once its draft goes, this one's would have.
+  const other = fixtureWriteApproval();
+  const otherKey = hostApprovalKey("local", other);
+
+  openDeny(otherKey);
+  render(card(other)).unmount();
+  await waitFor(() => expect(otherKey in denyStore.getState()).toBe(false));
 
   // Another view still shows it: the draft stays.
   expect(denyStore.getState()[key]?.draft).toBe("sentinel: pasted by mistake");

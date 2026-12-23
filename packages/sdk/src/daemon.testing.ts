@@ -118,8 +118,8 @@ export const launchDaemon = async (options: LaunchOptions = {}): Promise<TestDae
 
       if (Exit.isSuccess(exit)) return exit.value;
 
-      if (attempt > 300) throw new Error(`the Daemon at ${socketPath} never answered`);
-      await Bun.sleep(100);
+      if (attempt > 600) throw new Error(`the Daemon at ${socketPath} never answered`);
+      await Bun.sleep(50);
     }
   };
 

@@ -819,12 +819,6 @@
     "apps/daemon/src/workspaces/startTrust.ts": {
       "polaris/named-async-callback": 1
     },
-    "apps/desktop/src/main/github/credentials.tear.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/desktop/src/main/github/refresh.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/accept/ui/AcceptPanel.tsx": {
       "jsx-a11y/label-has-associated-control": 1,
       "jsx-a11y/no-static-element-interactions": 1
@@ -965,9 +959,6 @@
     "apps/desktop/src/renderer/features/data/write/BeforeAfter.tsx": {
       "jsx-a11y/control-has-associated-label": 1
     },
-    "apps/desktop/src/renderer/features/data/write/WriteApprovalCard.answer.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/data/write/WriteApprovalCard.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
     },
@@ -990,12 +981,6 @@
       "jsx-a11y/interactive-supports-focus": 1,
       "react/incompatible-library": 1
     },
-    "apps/desktop/src/renderer/features/editor/lsp/completionResolve.test.ts": {
-      "polaris/no-fixed-sleep": 4
-    },
-    "apps/desktop/src/renderer/features/editor/lsp/reuse.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/editor/markdown/Image.tsx": {
       "react/set-state-in-effect": 1
     },
@@ -1011,9 +996,6 @@
     },
     "apps/desktop/src/renderer/features/editor/prediction/card/hooks.ts": {
       "react-hooks/exhaustive-deps": 1
-    },
-    "apps/desktop/src/renderer/features/editor/refactors/evidence.testing.tsx": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/desktop/src/renderer/features/editor/status/hooks.ts": {
       "react/purity": 1
@@ -1039,26 +1021,8 @@
     "apps/desktop/src/renderer/features/extensions/useExtensions.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/harness/feedGate.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/desktop/src/renderer/features/harness/sendGate.test.tsx": {
-      "polaris/no-fixed-sleep": 5
-    },
-    "apps/desktop/src/renderer/features/harness/ui/HarnessCards.test.tsx": {
-      "polaris/no-fixed-sleep": 3
-    },
-    "apps/desktop/src/renderer/features/harness/ui/HarnessChip.staging.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "apps/desktop/src/renderer/features/harness/ui/HarnessChip.test.tsx": {
-      "polaris/no-fixed-sleep": 2
-    },
     "apps/desktop/src/renderer/features/harness/ui/ModelCard.tsx": {
       "jsx-a11y/no-static-element-interactions": 1
-    },
-    "apps/desktop/src/renderer/features/harness/ui/ModelsList.test.tsx": {
-      "polaris/no-fixed-sleep": 4
     },
     "apps/desktop/src/renderer/features/machines/AddMachine.tsx": {
       "jsx-a11y/label-has-associated-control": 2
@@ -1081,20 +1045,11 @@
     "apps/desktop/src/renderer/features/machines/RemoteAccess.tsx": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/machines/stats/hooks.test.tsx": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/machines/stats/hooks.ts": {
       "react/refs": 3
     },
     "apps/desktop/src/renderer/features/needs-you/ui/InboxPopover.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
-    },
-    "apps/desktop/src/renderer/features/onboarding/ui/Welcome.test.tsx": {
-      "polaris/no-fixed-sleep": 2
-    },
-    "apps/desktop/src/renderer/features/open-folder/ui/OpenFolderDialog.test.tsx": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/desktop/src/renderer/features/palette/ui/parts.tsx": {
       "jsx-a11y/click-events-have-key-events": 1,
@@ -1247,12 +1202,6 @@
       "react/refs": 1,
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/terminal/runtime.replay.test.ts": {
-      "polaris/no-fixed-sleep": 2
-    },
-    "apps/desktop/src/renderer/features/terminal/runtime.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/features/terminal/toggleKey.ts": {
       "react/refs": 1
     },
@@ -1306,9 +1255,6 @@
     "apps/desktop/src/renderer/features/traces/ui/WorkingStrip.test.tsx": {
       "react-hooks/rules-of-hooks": 1
     },
-    "apps/desktop/src/renderer/routes/deepLink.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "apps/desktop/src/renderer/routes/history.test.ts": {
       "polaris/no-unpaired-test-global-mutation": 1
     },
@@ -1316,7 +1262,6 @@
       "polaris/no-unpaired-test-global-mutation": 1
     },
     "apps/desktop/src/renderer/routes/navigation.test.ts": {
-      "polaris/no-fixed-sleep": 3,
       "polaris/no-unpaired-test-global-mutation": 1
     },
     "apps/desktop/src/renderer/shell/commands.stage.test.ts": {
@@ -1330,9 +1275,6 @@
     },
     "apps/desktop/src/renderer/shell/visibility.test.ts": {
       "polaris/no-unpaired-test-global-mutation": 1
-    },
-    "apps/mobile/scripts/composer.test.ts": {
-      "polaris/no-fixed-sleep": 1
     },
     "apps/mobile/src/composer/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1480,32 +1422,8 @@
       "react-hooks/exhaustive-deps": 1,
       "react/refs": 2
     },
-    "apps/site/components/docs/docs-launch.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "extensions/even-g2/src/app/controller.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "extensions/even-g2/src/app/voice.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "extensions/even-g2/src/voice/audio.test.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/client/src/resume.tear.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
     "packages/lint-config/plugins/polaris/fixedSleep.mjs": {
       "anti-slop/no-runtime-typeof": 3
-    },
-    "packages/protocol/src/tear/effectScheduler.test.ts": {
-      "polaris/no-fixed-sleep": 6
-    },
-    "packages/sdk/src/daemon.testing.ts": {
-      "polaris/no-fixed-sleep": 1
-    },
-    "packages/spec/scripts/language-runtime/replay.slow.test.ts": {
-      "polaris/no-fixed-sleep": 1
     }
   }
 }

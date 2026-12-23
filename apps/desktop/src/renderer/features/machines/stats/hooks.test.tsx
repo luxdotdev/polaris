@@ -1,14 +1,20 @@
 import "../../../test/dom.testing.ts";
 import { HostDiskUsage, HostStatsItem, HostStatsSample, Timestamp } from "@polaris/protocol";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { IpcError } from "../../../../shared/api.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { useHostStats } from "./hooks.ts";
+import { backToRealTimers } from "../../session/timers.testing.ts";
+import { statsRetryDelay, useHostStats } from "./hooks.ts";
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
 
 afterEach(() => {
   cleanup();
+  backToRealTimers();
   standInBridge(null);
 });
 
@@ -30,10 +36,8 @@ const history = (cpu: number) =>
 
 const LOST: IpcError = { code: "RpcClientError", message: "stream closed" };
 
-const tick = () =>
-  act(async () => {
-    await Bun.sleep(5);
-  });
+/** Long enough for any wait to reopen: the longest backoff there is. */
+const tick = () => act(async () => void jest.advanceTimersByTime(statsRetryDelay(Infinity)));
 
 /** A watched Host whose waits are recorded and take no time. */
 const watched = (watch = true) => {

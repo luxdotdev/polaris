@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
+import { backToRealTimers } from "../features/session/timers.testing.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { handleOverlayEscape } from "./keyboard.ts";
@@ -41,7 +42,13 @@ const withData = (counts: Readonly<Record<string, number>>) => {
 // No animation frames under bun test; the switch timer only needs the function to exist.
 globalThis.requestAnimationFrame ??= () => 0;
 
-afterEach(disposeNavigations);
+afterEach(() => {
+  disposeNavigations();
+  backToRealTimers();
+});
+
+/** The page is saved this long after a change. */
+const SAVE_DELAY_MS = 300;
 
 describe("navigation", () => {
   test("opening a shared session keeps your Workspace; choosing a Workspace closes it", () => {
@@ -78,7 +85,8 @@ describe("navigation", () => {
     expect([nav.current().hostKey, nav.current().workspaceId]).toEqual(["local", "local0"]);
   });
 
-  test("collapsing a Host shifts ⌃N onto the visible chips, and survives a relaunch", async () => {
+  test("collapsing a Host shifts ⌃N onto the visible chips, and survives a relaunch", () => {
+    jest.useFakeTimers();
     const storage = memoryStorage();
     const nav = createNavigation({ app: withData({ local: 2, studio: 2 }), storage });
 
@@ -87,7 +95,7 @@ describe("navigation", () => {
     expect([nav.current().hostKey, nav.current().workspaceId]).toEqual(["local", "local0"]);
     expect(nav.store.getState().topBar).toBe("workspaces");
 
-    await Bun.sleep(350);
+    jest.advanceTimersByTime(SAVE_DELAY_MS);
     expect(loadNav(storage).collapsedHosts).toEqual(["studio"]);
 
     nav.actions.toggleHostCollapsed("studio");
@@ -95,14 +103,15 @@ describe("navigation", () => {
     expect([nav.current().hostKey, nav.current().workspaceId]).toEqual(["studio", "studio0"]);
   });
 
-  test("the selection survives a relaunch through storage", async () => {
+  test("the selection survives a relaunch through storage", () => {
+    jest.useFakeTimers();
     const storage = memoryStorage();
     const nav = createNavigation({ app: withData({ local: 3 }), storage });
 
     nav.actions.selectShortcut(2);
     nav.actions.showSidebar("needs-you");
     nav.actions.setSessionSort("newest");
-    await Bun.sleep(350);
+    jest.advanceTimersByTime(SAVE_DELAY_MS);
 
     const reloaded = loadNav(storage);
 
@@ -116,14 +125,15 @@ describe("navigation", () => {
 
   test.each(["data", "traces"] as const)(
     "%s stays open across a Workspace switch and a relaunch",
-    async (mode) => {
+    (mode) => {
+      jest.useFakeTimers();
       const storage = memoryStorage();
       const nav = createNavigation({ app: withData({ local: 3 }), storage });
 
       nav.actions.setMode(mode);
       nav.actions.selectShortcut(2);
       expect(nav.current().mode).toBe(mode);
-      await Bun.sleep(350);
+      jest.advanceTimersByTime(SAVE_DELAY_MS);
       expect(loadNav(storage).mode).toBe(mode);
     }
   );

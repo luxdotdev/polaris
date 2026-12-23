@@ -5,6 +5,7 @@ import { standInBridge } from "../bridge.ts";
 import { liveProposer } from "../editor-inline/data/live.ts";
 import { draftOf, setMessage } from "../editor/explorer/data/draft.ts";
 import { stopSuggesting, suggest } from "../editor/explorer/data/suggest.ts";
+import { drained } from "../session/drain.testing.ts";
 import { fetchModels } from "./listings.ts";
 
 afterEach(() => {
@@ -73,8 +74,6 @@ const deferred = () => {
   return { hostKey, bridge, answer: (daybreak: DaybreakAccess) => answers[0]?.(daybreak) };
 };
 
-const settle = () => Bun.sleep(5);
-
 const inlineRequest = {
   workspaceId: WorkspaceId.make("w1"),
   path: "src/auth.ts",
@@ -104,7 +103,7 @@ test("an inline proposal on Daybreak Blue after access is revoked asks nothing, 
   const { hostKey, bridge } = await revoked();
   const { failed } = propose(hostKey);
 
-  await settle();
+  await drained();
   expect(proposals(bridge)).toEqual([]);
   expect(failed).toEqual([DENIED]);
 });
@@ -115,7 +114,7 @@ test("an inline proposal waits for the listing, then asks on the granted Model",
   propose(hostKey);
   expect(proposals(bridge)).toEqual([]);
   answer("granted");
-  await settle();
+  await drained();
   expect(proposals(bridge)).toEqual([DAYBREAK]);
 });
 
@@ -124,7 +123,7 @@ test("a proposal cancelled while access is checked never asks", async () => {
 
   propose(hostKey).stop();
   answer("granted");
-  await settle();
+  await drained();
   expect(proposals(bridge)).toEqual([]);
 });
 
@@ -146,7 +145,7 @@ test("Write a message on Daybreak Blue after access is revoked asks nothing and 
 
   setMessage(at.key, "wip");
   suggest(at, at.root, daybreakChoice);
-  await settle();
+  await drained();
 
   expect(messages(bridge)).toEqual([]);
   expect(draftOf(at.key).message).toBe("wip");
@@ -165,7 +164,7 @@ test("Stop while access is checked puts the message back and never asks", async 
   suggest(at, at.root, daybreakChoice);
   stopSuggesting(at.key);
   answer("granted");
-  await settle();
+  await drained();
 
   expect(messages(bridge)).toEqual([]);
   expect(draftOf(at.key)).toMatchObject({ message: "wip", suggestion: { kind: "idle" } });

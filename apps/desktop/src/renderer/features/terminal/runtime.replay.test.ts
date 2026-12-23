@@ -177,13 +177,12 @@ describe("scrollback replay gate (V-175)", () => {
       const fullReplay = bytes(`echo 🚀 é\r\n${shellPrompt("git che", true)}`);
       // Cut 1 splits the 4-byte 🚀 UTF-8 sequence; cut 2 splits inside OSC 6973;accept;1.
       const utf8Cut = fullReplay.indexOf(0xf0) + 2;
-      const oscIndex = fullReplay.indexOf(0x36);
-      const oscCut = Math.max(utf8Cut + 1, oscIndex + 5);
+      const oscCut = Buffer.from(fullReplay).indexOf("6973;accept;1") + 5;
 
       outputBytes(feed, fullReplay.subarray(0, utf8Cut), nonce, fullReplay.byteLength);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await until(() => screen(id)?.includes("echo") === true, "the first chunk parsed");
       outputBytes(feed, fullReplay.subarray(utf8Cut, oscCut));
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await until(() => screen(id)?.includes("🚀 é") === true, "the second chunk parsed");
       outputBytes(feed, fullReplay.subarray(oscCut));
       await parsedOutput(id, "git che");
 

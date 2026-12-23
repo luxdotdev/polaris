@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as P from "@polaris/protocol";
 import { Predicate } from "effect";
+import { drained } from "../../session/drain.testing.ts";
 import { coordinatorFixture } from "./coordinator.testing.ts";
 import { languageStore } from "./state.ts";
 
@@ -128,14 +129,10 @@ test("a file joining a context whose server stopped for lack of demand opens it,
     const provider = f.providerOf(a);
     a.lifetime.dispose();
     f.replace(provider, P.LanguageRuntime.cases.Stopped.make({ reason: "no-demand" }));
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await drained();
 
     f.open("b.ts");
-
-    for (let count = 0; count < 100; count++) {
-      if (f.service.notifications.some((n) => n.uri === "file:///reuse/b.ts")) break;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await drained();
 
     expect(
       f.service.notifications.some(
