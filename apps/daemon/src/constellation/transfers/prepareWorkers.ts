@@ -25,7 +25,7 @@ import { latestAttempt, projectTask } from "../projections.ts";
 import { finding, refusal } from "../decision.ts";
 import { expandPaired, pairOf, sharedPlacements } from "../sweeps/index.ts";
 import { checkPairQuotas } from "../liveness/quota.ts";
-import { startsRound } from "../loop/model.ts";
+import { countLoop, startsRound } from "../loop/model.ts";
 import { RemotePlacements } from "./placements.ts";
 import { mergedInto } from "../../git/constellationBundles.ts";
 import { resolveCommit } from "../../git/git.ts";
@@ -249,6 +249,17 @@ const prepareOne = Effect.fnUntraced(function* <R>(
         `Dispatch ${input.task.id} to this Host.`
       ),
     ]);
+
+  const counted = worker === null ? undefined : countLoop(input.graph, input.task.id);
+
+  // The Loop's check counts this Host's Vulnerabilities only, so a Sweep elsewhere would be missed.
+  if (counted !== undefined)
+    return yield* fail(
+      input,
+      "E-LOOP-HOST",
+      `${input.task.id} is under Loop ${counted.taskId}, which counts this Host's Vulnerabilities; what a worker on another Host records wouldn't be counted`,
+      `Dispatch ${input.task.id} to this Host.`
+    );
 
   const base = Predicate.isTagged(input.placement, "New") ? input.placement.base : null;
 

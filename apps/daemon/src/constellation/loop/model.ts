@@ -43,6 +43,16 @@ export const startsRound = (graph: Constellation, taskId: TaskId, previous: Atte
   return loop !== null && previous !== null && previous.round !== loop.round;
 };
 
+/** The Loop still counting Rounds by Vulnerabilities that holds `taskId`, if one does. */
+export const countLoop = (graph: Constellation, taskId: TaskId): Loop | undefined => {
+  const holder = enclosingLoop(graph.tasks, taskId);
+  const loop = holder === undefined ? undefined : loopOf(graph, holder.id);
+
+  return loop !== undefined && COUNTING.has(loop.status) && Predicate.isTagged(loop.until, "Count")
+    ? loop
+    : undefined;
+};
+
 export const acceptanceLoop = (attempt: Attempt | undefined) => attempt?.dispatchedInLoop ?? null;
 
 /** Every Task under `id`, to any depth. */
