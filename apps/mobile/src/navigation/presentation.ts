@@ -16,15 +16,15 @@ export const LARGE_TITLE = {
 } as const;
 
 /**
- * A Settings page pushed over the tabs. Its back button is the chevron alone: it may go back to any
- * tab, and the system would otherwise name the tabs' own route, `(tabs)`.
+ * A Settings page pushed over the tabs. Its back button is named "Back": it may go back to any tab,
+ * and the system would otherwise name the tabs' own route, `(tabs)`. Its display mode stays the
+ * default, since iOS drops the button's VoiceOver label in `minimal` and `generic`.
  */
 const settingsPage = (title: string) => ({
   ...LARGE_TITLE,
   headerShown: true,
   title,
   headerBackTitle: "Back",
-  headerBackButtonDisplayMode: "minimal" as const,
 });
 
 /** The pages Settings pushes over the tabs, by route name. */
