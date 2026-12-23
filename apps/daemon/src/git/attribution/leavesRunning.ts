@@ -3,8 +3,9 @@
  * writes come later, where no snapshot sees them. A script that detaches by itself isn't seen. Pure.
  */
 
-/** A here-document: the rest of its first line, then its text. */
-const HEREDOC = /(?<!<)<<-?[ \t]*(["']?)([\w.-]+)\1([^\n]*)\n([^]*?)\n?[ \t]*\2(?![^\s;&|)"'`])/g;
+/** A here-document: the rest of its first line, continued lines too, then its text. Not `$((1<<N))`. */
+const HEREDOC =
+  /(?<!<)<<-?[ \t]*(["']?)([\w.-]+)(?![\w.-]|\)\))\1(?=((?:\\\r?\n|[^\n])*))\3\n([^]*?)\n?[ \t]*\2(?![^\s;&|)"'`])/g;
 
 /** A line continued, an escape, a comment, or a quoted stretch: none is an operator. */
 const NOT_SYNTAX = /\\\r?\n|\\.|(?<![^\s;&|(])#[^\n]*|'[^']*'|"(?:\\[^]|[^"\\])*"/g;
@@ -20,7 +21,7 @@ const DETACHES =
 const RUNS_TEXT =
   /(?<![\w-])(?:(?:(?:ba|da|z|k|fi)?sh|su)(?:\.exe)?\s(?:[^\n;&|]*\s)?-\w*c|eval|ssh)(?!\S)/;
 
-const SHELL = /(?<![\w.-])(?:(?:ba|da|z|k|fi)?sh|ssh|su)(?!\S)/;
+const SHELL = /(?<![\w.-])(?:(?:ba|da|z|k|fi)?sh|ssh|su|eval|source)(?![\w.-])/;
 
 const SUBSTITUTION = /`|\$\(/;
 
@@ -63,20 +64,36 @@ const detaches = (text: string) =>
   DETACHES.test(text) ||
   text.split(/[\n;&|(){}`]/).some((one) => runsElsewhere(one.trim().split(/\s+/)));
 
+/** Past this many here-documents, their texts are read as commands rather than told apart. */
+const MANY = 20;
+
+/** Whether `before` ends inside a quote that no substitution reopened: a `<<` there is only text. */
+const endsQuoted = (before: string) =>
+  /["'](?:(?!\$\(|`)[^"'])*$/.test(before.replace(NOT_SYNTAX, "_"));
+
 export const leavesRunning = (command: string): boolean => {
   const run: Array<string> = [];
+  const documents: Array<string> = [];
 
   const withoutDocuments = command.replace(
     HEREDOC,
-    (_whole, _quote: string, _end: string, rest: string, body: string, at: number) => {
-      const line = command.slice(command.lastIndexOf("\n", at) + 1, at) + rest;
+    (_whole, quote: string, _end: string, rest: string, body: string, at: number) => {
+      documents.push(body);
 
-      if (SHELL.test(line)) run.push(body);
+      // The shell runs an unquoted document's substitutions itself.
+      if (
+        (quote === "" && SUBSTITUTION.test(body)) ||
+        documents.length > MANY ||
+        endsQuoted(command.slice(0, at))
+      )
+        run.push(body);
 
       return ` ${rest}\n`;
     }
   );
 
+  // Whichever shell the command starts may read any of them, or a script one was written to.
+  if (SHELL.test(withoutDocuments)) run.push(...documents);
   const quoted: Array<string> = [];
 
   const plain = withoutDocuments.replace(NOT_SYNTAX, (text) => {

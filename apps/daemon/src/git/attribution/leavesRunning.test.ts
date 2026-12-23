@@ -32,6 +32,13 @@ test.each([
   "su build -c 'make &'",
   "python3 <<EOF\nprint(\"don't\")\nEOF\n(sleep 5; make) &\necho 'started'",
   "bash <<'EOF'\nmake &\nEOF",
+  "bash>log <<'EOF'\nmake &\nEOF",
+  "cat <<'EOF' | \\\n  bash\nmake &\nEOF",
+  "cat <<'EOF' |\nmake &\nEOF\nbash",
+  "cat > run.sh <<'EOF'\nmake &\nEOF\nbash run.sh",
+  "cat <<EOF\n$(make >/dev/null & echo ok)\nEOF",
+  "echo '<<EOF'\nmake &\nEOF",
+  "echo $((1<<N))\nmake &\nN",
   "echo $'it\\'s' ; make & echo 'ok'",
   "echo don't; make &",
 ])("%p can leave something running", (command) => {
@@ -58,6 +65,7 @@ test.each([
   "sudo -u build make at screen",
   "python3 <<EOF\nprint(1 & 2)\nEOF",
   "git commit -m \"$(cat <<'EOF'\nPears & plums, don't ask\nEOF\n)\"",
+  "cat > notes.md <<'EOF'\nPears & `plums`\nEOF",
   "bash -c 'bun test && echo ok'",
   "",
 ])("%p ends with itself", (command) => {
