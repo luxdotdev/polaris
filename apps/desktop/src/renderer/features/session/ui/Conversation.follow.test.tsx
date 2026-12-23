@@ -5,6 +5,7 @@ import { SessionId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import type { Row } from "../model/conversation.ts";
 import { Conversation } from "./Conversation.tsx";
+import { createJumpControl } from "./follow.ts";
 import type { RowContext } from "./rows.tsx";
 import { backToRealTimers } from "../timers.testing.ts";
 
@@ -146,6 +147,7 @@ const ctx: RowContext = {
   onContinue: none,
   limit: null,
   onLoadOlder: none,
+  onSetWorkOpen: none,
   onRetry: none,
   modelLabel: () => "",
   canSteer: false,
@@ -164,11 +166,18 @@ const mount = async (rowKeys: ReadonlyArray<string>, firstTurnId: string | null 
   for (const key of rowKeys) heights.set(key, 100);
 
   const scrollKey = `session-${++mounted}`;
+  const jump = createJumpControl();
 
   const view = (next: ReadonlyArray<string>, first: string | null) => (
     <TooltipProvider>
       <div className="relative">
-        <Conversation scrollKey={scrollKey} rows={rowsOf(next)} ctx={ctx} firstTurnId={first} />
+        <Conversation
+          scrollKey={scrollKey}
+          rows={rowsOf(next)}
+          ctx={ctx}
+          firstTurnId={first}
+          jump={jump}
+        />
       </div>
     </TooltipProvider>
   );
@@ -182,6 +191,7 @@ const mount = async (rowKeys: ReadonlyArray<string>, firstTurnId: string | null 
   return {
     list,
     arrow,
+    jump,
     distance: () => maxTop(list) - list.scrollTop,
     rerender: async (next: ReadonlyArray<string>, first: string | null = firstTurnId) => {
       for (const key of next) if (!heights.has(key)) heights.set(key, 100);
@@ -316,4 +326,28 @@ test("older Turns landing above keep the row the user is reading in place", asyn
   expect(offsetOf()).toBe(before);
   // Nothing arrived below, so the arrow isn't marked.
   expect(document.querySelector("[data-testid=jump-fresh]")).toBeNull();
+});
+
+test("finished work opened at the end unfolds in place, and closing it follows the end again", async () => {
+  const { list, arrow, distance, jump, rerender } = await mount(keys(0, 20));
+
+  // Up and back to the end: the fake layout leaves the opening scroll pending until one happens.
+  await wheelUp(list, 200);
+  fireEvent.wheel(list, { deltaY: 200 });
+  list.scrollTop += 200;
+  await settle();
+  expect(arrow.dataset.shown).toBe("false");
+
+  const top = list.scrollTop;
+  const work = ["w0", "w1", "w2", "w3"];
+
+  act(() => jump.release());
+  await rerender([...keys(0, 19), ...work, "r19"]);
+  expect(list.scrollTop).toBe(top);
+  expect(arrow.dataset.shown).toBe("true");
+
+  act(() => jump.settle());
+  await rerender(keys(0, 20));
+  expect(distance()).toBe(0);
+  expect(arrow.dataset.shown).toBe("false");
 });

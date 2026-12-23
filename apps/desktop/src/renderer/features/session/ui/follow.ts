@@ -22,7 +22,7 @@ export interface FollowTarget {
 
 const maxTop = (list: HTMLElement) => Math.max(0, list.scrollHeight - list.clientHeight);
 
-const nearEnd = (list: HTMLElement) => maxTop(list) - list.scrollTop <= PIN_PX;
+export const nearEnd = (list: HTMLElement) => maxTop(list) - list.scrollTop <= PIN_PX;
 
 const isField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -112,22 +112,27 @@ export const watchFollow = (list: HTMLElement, host: HTMLElement, target: Follow
   };
 };
 
+export type JumpHandlers = Pick<JumpControl, "run" | "available" | "release" | "settle">;
+
 /** Lets the Transcript's command reach the list: jump to the end, while there is one to jump to. */
 export interface JumpControl {
   readonly run: () => void;
   readonly available: () => boolean;
-  readonly bind: (handlers: {
-    readonly run: () => void;
-    readonly available: () => boolean;
-  }) => () => void;
+  /** Stops following the end, so rows opening above it leave the list where it is. */
+  readonly release: () => void;
+  /** Once the rows have changed, follows the end again if the list is there. */
+  readonly settle: () => void;
+  readonly bind: (handlers: JumpHandlers) => () => void;
 }
 
 export const createJumpControl = (): JumpControl => {
-  let bound: { readonly run: () => void; readonly available: () => boolean } | null = null;
+  let bound: JumpHandlers | null = null;
 
   return {
     run: () => bound?.run(),
     available: () => bound?.available() ?? false,
+    release: () => bound?.release(),
+    settle: () => bound?.settle(),
     bind: (handlers) => {
       bound = handlers;
 

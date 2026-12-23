@@ -46,6 +46,8 @@ export interface KeptStart {
 
 export interface SessionUi {
   readonly folds: Folds;
+  /** Turns the user is reading, or was when they finished: their work doesn't collapse by itself. */
+  readonly heldWork: ReadonlySet<string>;
   /** The Turn whose diff Output shows; null shows the whole Agent Session's. */
   readonly diffTurnId: string | null;
   /** A file the Changes list scrolls to once it lists it (the rail's file rows); then null. */
@@ -70,6 +72,7 @@ export interface SessionUi {
 
 const EMPTY: SessionUi = {
   folds: noFolds,
+  heldWork: new Set(),
   diffTurnId: null,
   revealPath: null,
   draft: "",
@@ -114,6 +117,22 @@ export const setTurnOpen = (key: string, turnId: string, open: boolean) =>
   patchSessionUi(key, ({ folds }) => ({
     folds: { ...folds, chosen: new Map(folds.chosen).set(turnId, open) },
   }));
+
+/** Holds a Turn's work open past its end while the user reads it, or lets it collapse. */
+export const holdWork = (key: string, turnId: string, held: boolean) =>
+  patchSessionUi(key, ({ heldWork }) => {
+    if (heldWork.has(turnId) === held) return {};
+    const next = new Set(heldWork);
+
+    if (held) next.add(turnId);
+    else next.delete(turnId);
+
+    return { heldWork: next };
+  });
+
+/** The session's view closed: opened again, every finished Turn's work is collapsed. */
+export const releaseWork = (key: string) =>
+  patchSessionUi(key, ({ heldWork }) => (heldWork.size === 0 ? {} : { heldWork: new Set() }));
 
 /** Marks the latest Turn when the session is first shown: it and every later Turn start open. */
 export const holdOpenFrom = (key: string, turnId: string) =>
