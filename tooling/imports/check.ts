@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { mergeBase, withBase } from "./base.ts";
 import budget from "./budget.json";
+import { hiddenInGraph } from "./eager.ts";
 import { addedSubtrees, count, largestCuts, readGraph, type Entry, type Graph } from "./graph.ts";
 
 type Limits = ReturnType<typeof count>;
@@ -108,9 +109,23 @@ async function main(args: string[]): Promise<number> {
   }
 
   if (mode === "--update") await lowerBudget(measurements);
+
+  const hidden = await Promise.all(
+    measurements.map(({ budget, graph }) => hiddenInGraph(root, graph, budget.bootstrap))
+  );
+
+  const forms = [...new Set(hidden.flat())];
+
+  if (forms.length > 0) {
+    console.log("Start-up modules load others in a way this check can't count:");
+
+    for (const form of forms) console.log(`  ${form}`);
+    console.log("Use a static import, or import() inside a function that runs on first use.");
+  }
+
   const failures = measurements.filter(isOver);
 
-  if (failures.length === 0) return 0;
+  if (failures.length === 0) return forms.length > 0 ? 1 : 0;
 
   try {
     await explain(root, failures);
