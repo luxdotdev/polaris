@@ -2,7 +2,8 @@
  * Which pushes the Host's events call for, as the Desktop App plans its banners: one per new
  * approval or question (Needs You), one per `SessionNotified`, and one when a Turn ends and its
  * session stays Idle with no background tasks for `SETTLE_MS` (docs/adr/0073). A Constellation
- * worker pushes only Needs You: its Lead reports the rest (ENG-586). Pure.
+ * worker pushes only Needs You: its Lead reports the rest (ENG-586). Schedule trouble is planned
+ * by `schedules.ts`. Pure.
  */
 import {
   type AgentSession,
@@ -59,6 +60,8 @@ export interface PlanState {
   readonly quietLeads: ReadonlySet<string>;
   /** Lead Turns Polaris started for a digest (`markDigestTurn`): their ends aren't the user's news. */
   readonly digestTurns: ReadonlySet<string>;
+  /** Workspace names by id, which a Schedule's push shows. */
+  readonly workspaces: ReadonlyMap<string, string>;
 }
 
 export const emptyPlan: PlanState = {
@@ -67,6 +70,7 @@ export const emptyPlan: PlanState = {
   listings: constellationListings(),
   quietLeads: new Set(),
   digestTurns: new Set(),
+  workspaces: new Map(),
 };
 
 export interface PlanContext {
@@ -92,6 +96,8 @@ export interface Push {
   readonly need: Need;
   /** Secret and Polaris Subagent requests go only to the owner's devices. */
   readonly ownerOnly?: boolean;
+  /** Sent again when the relay connects, if it couldn't be reached: Schedule trouble at start. */
+  readonly keep?: boolean;
 }
 
 export interface Planned {
@@ -101,7 +107,7 @@ export interface Planned {
 
 const push = (message: PushMessage, need: Need): Push => ({ message, automatic: false, need });
 
-const cut = (text: string, max: number) =>
+export const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
 const harnessName = (kind: string) => harnessEntry(kind)?.name ?? kind;
@@ -262,8 +268,13 @@ const applyEvent = (
   const now = context.now;
   const same = (next: PlanState): Planned => ({ state: next, send: [] });
 
+  const named = ({ workspace }: { readonly workspace: { id: string; name: string } }) =>
+    same({ ...state, workspaces: new Map(state.workspaces).set(workspace.id, workspace.name) });
+
   return Match.value(event).pipe(
     Match.tags({
+      WorkspaceRegistered: named,
+      WorkspaceUpdated: named,
       SessionCreated: ({ session }) => {
         const sessions = new Map(state.sessions);
         sessions.set(session.id, tracked(session));
@@ -412,6 +423,7 @@ export const planItem = (state: PlanState, item: HostStreamItem, context: PlanCo
             sessions: new Map(snapshot.sessions.map((s) => [s.session.id, tracked(s.session)])),
             listings,
             quietLeads: navigatedLeads(listings),
+            workspaces: new Map(snapshot.workspaces.map((w) => [w.id, w.name])),
           },
           send: [],
         };

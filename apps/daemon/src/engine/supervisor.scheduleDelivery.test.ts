@@ -54,10 +54,17 @@ const start = Effect.fnUntraced(function* (harness: string) {
   );
 });
 
-test.each(["rejected", "reported", "reserved locally"] as const)(
+// "typed in the TUI": Codex reports the user's own Turn under the one being sent, then refuses the send.
+test.each(["rejected", "reported", "typed in the TUI", "reserved locally"] as const)(
   "durable receipts when a scheduled send is %s",
   async (scenario) => {
-    const kind = scenario === "reserved locally" ? "claude" : "codex";
+    const kind = {
+      rejected: "codex",
+      reported: "opencode",
+      "typed in the TUI": "codex",
+      "reserved locally": "claude",
+    }[scenario];
+
     const fake = makeFakeDriver(kind);
     const release = Latch.makeUnsafe(false);
     const submitted = Deferred.makeUnsafe<TurnId>();

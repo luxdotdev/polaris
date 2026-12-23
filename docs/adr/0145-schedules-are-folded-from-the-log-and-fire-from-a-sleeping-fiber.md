@@ -91,6 +91,7 @@ We weighed:
 - **A restart never re-sends an admitted firing.** Restart recovery never continues a standalone
   Turn (ADR 0004). A delivered receipt is written only when the Harness accepted the prompt;
   a matching start reported by the Harness or a completed Turn is also evidence of delivery.
+  Codex's reported start is not: a Turn typed in its TUI can be reported under the one being sent.
   Admission's `TurnStarted` alone is not: it can precede both Worktree creation and Harness open.
   The scheduler records `Fired` on positive evidence. Without that evidence a committed failed
   start or cancellation records a failure. Otherwise it records `Failed{interrupted}`, which
@@ -117,7 +118,11 @@ We weighed:
   Schedule sends Turns into one session, so within the chain too only that session changes,
   resumes or runs it; the others pause or cancel. Pausing and cancelling
   only narrow a Schedule, so they don't need the maker's Grants or mode. A Schedule the user paused
-  is resumed or run only by the user. Agents may hold at most 10 Schedules that aren't done
+  is resumed or run only by the user, also when it was already paused for another reason. Change,
+  resume and run now check the caller again inside their commit, so a pause made while an
+  Approval waits still holds. The pause covers that Schedule only: an agent that remembers the
+  `schedule` Grant may still cancel it and create the same one again with no Approval, which is
+  open for the owner to decide (ENG-1579). Agents may hold at most 10 Schedules that aren't done
   (active or paused) per Starter chain, a Host Setting (`schedules.agentLimit`); the user's own are
   not counted. A pair of running paired Sweeps and an Inspector are refused every Schedule action
   but pause and cancel on the Daemon socket too, not just in the MCP catalog.

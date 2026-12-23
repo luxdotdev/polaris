@@ -6,6 +6,7 @@ import {
   scheduleHandoffId,
   type SessionId,
   type SessionPlacement,
+  type TurnId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { deliveryReceipt } from "../engine/scheduleDelivery.ts";
@@ -49,6 +50,8 @@ const INTERRUPTED = "The Host restarted while sending it, so whether the agent g
 interface SettlerDeps {
   readonly store: EventStore["Service"];
   readonly write: (decide: (model: ReadModel) => ReadonlyArray<DomainEvent>) => Effect.Effect<void>;
+  /** `Engine.confirmingDelivery`: the prompt was sent and its receipt is being written. */
+  readonly confirming: (turnId: TurnId) => boolean;
 }
 
 /** Look up a dropped queued Turn's committed reason, not the current Schedule or permission mode. */
@@ -77,7 +80,7 @@ const cancelled = Effect.fnUntraced(function* (
 });
 
 const decision = Effect.fnUntraced(function* (
-  store: EventStore["Service"],
+  { store, confirming }: SettlerDeps,
   model: ReadModel,
   handoff: ScheduleHandoff,
   booting: boolean
@@ -91,6 +94,9 @@ const decision = Effect.fnUntraced(function* (
     record?.turns.find((t) => t.id === turnId) ??
     (queued ? null : yield* store.readTurn({ sessionId, turnId }).pipe(Effect.orDie));
 
+  // Read before the receipts: one committed in between is then found by the lookups below.
+  const sending = confirming(turnId);
+
   const received = (stage: "started" | "delivered") =>
     store.hasCommandReceipt(deliveryReceipt(stage, turnId), "success").pipe(Effect.orDie);
 
@@ -100,6 +106,9 @@ const decision = Effect.fnUntraced(function* (
     (yield* received("started"))
   )
     return { kind: "fired", sessionId, turnId };
+
+  // The receipt's own signal settles it, whether or not the write succeeds.
+  if (sending) return null;
 
   if (
     turn?.status === "failed" ||
@@ -136,7 +145,9 @@ const nextOnSettlement = (current: Schedule, manual: boolean) => {
 };
 
 /** Settles each pending firing once. No path from this service can start or send a Turn. */
-export const settlerFor = ({ store, write }: SettlerDeps) => {
+export const settlerFor = (deps: SettlerDeps) => {
+  const { store, write } = deps;
+
   const record = (id: Schedule["id"], handoff: ScheduleHandoff, outcome: Settled) =>
     write((model) => {
       const current = bookOf(model).schedules.get(id);
@@ -157,12 +168,7 @@ export const settlerFor = ({ store, write }: SettlerDeps) => {
 
     for (const schedule of bookOf(model).schedules.values()) {
       for (const handoff of schedule.pending) {
-        const outcome = yield* decision(
-          store,
-          model,
-          handoff,
-          boot.has(scheduleHandoffId(handoff))
-        );
+        const outcome = yield* decision(deps, model, handoff, boot.has(scheduleHandoffId(handoff)));
 
         if (outcome !== null) yield* record(schedule.id, handoff, outcome);
       }

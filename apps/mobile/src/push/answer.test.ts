@@ -115,6 +115,10 @@ describe("opening a notification", () => {
   test("a Web App push names no session, so a tap opens no thread", () => {
     expect(tap({ kind: "web-app-access", sessionId: "", requestId: null })).toBeNull();
   });
+
+  test("a Schedule's push that names no session opens no thread", () => {
+    expect(tap({ kind: "notify", sessionId: "", requestId: null })).toBeNull();
+  });
 });
 
 test("P9-10: attach notification offers and accepts only one-time approval or denial", () => {
