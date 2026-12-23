@@ -3,13 +3,14 @@
  * a Lead's digest Turn is an update card, one line per notification; a worker's first Turn of its
  * Attempt is its Brief card. Pure; `TranscriptCards.tsx` renders them.
  */
-import type {
-  Attempt,
-  AttemptState,
-  ConstellationDigest,
-  ConstellationNotification,
-  FailureKind,
-  Task,
+import {
+  type Attempt,
+  type AttemptState,
+  type ConstellationDigest,
+  type ConstellationNotification,
+  type FailureKind,
+  stallLines,
+  type Task,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { shortSha } from "../constellation/copy.ts";
@@ -238,11 +239,20 @@ export const digestCard = (
 ): DigestCardModel => {
   const g = { source, proposals: ledger.proposals };
 
+  // Its notifications, then what its stall audit found, as Desktop's card lists them.
+  const lines = [
+    ...digest.items.map((n) => lineOf(g, n)),
+    ...stallLines(digest.audit, source.constellation.attempts).map(({ key, taskId, text }) => ({
+      key,
+      ...line(taskId, "waiting", [subtle(text)]),
+    })),
+  ];
+
   return {
     name: source.constellation.name,
-    count: `${pluralize(digest.items.length, "update")} sent to the lead`,
+    count: `${pluralize(lines.length, "update")} sent to the lead`,
     at: clock(digest.at),
-    lines: digest.items.map((n) => lineOf(g, n)),
+    lines,
   };
 };
 
@@ -317,17 +327,6 @@ export const briefTurn = (
   return turns.find((t) => t.id === id)?.id ?? null;
 };
 
-/** How the Daemon opens a stall audit's lines in a digest prompt (`auditLines`, stall.ts). */
-const AUDIT_OPENINGS = ["Stalled: ", "Ready and unclaimed: ", "Nothing is in flight. "];
-
-/**
- * A digest the card shows in full: it names notifications, and its prompt carries no stall audit
- * (the digest doesn't hold the audit). Otherwise its prompt or steer stays as written.
- */
-export const representable = (digest: ConstellationDigest, prompt: string | undefined) =>
-  digest.items.length > 0 &&
-  !(prompt ?? "").split("\n").some((l) => AUDIT_OPENINGS.some((opening) => l.startsWith(opening)));
-
 /** The Brief's fold: folded when its Claim arrives; a fold or unfold by hand stands otherwise. */
 export interface BriefFold {
   readonly folded: boolean;
@@ -387,22 +386,28 @@ export const transcriptCards = (
   steers: ReadonlyArray<{ readonly key: string; readonly turnId: string; readonly text: string }>
 ): TranscriptCards => {
   if (as.role === "lead") {
-    const prompt = new Map(turns.map((t) => [t.id, t.prompt] as const));
-    const steerText = new Map(steers.map((s) => [s.key, s.text] as const));
+    // A digest with no row to show keeps its prompt or steer as written.
+    const cardOf = (d: ConstellationDigest) => {
+      const card = digestCard(source, ledger, d);
+
+      return card.lines.length === 0 ? null : card;
+    };
 
     // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.
     const prompts = new Map<string, PromptCard>(
-      ledger.digests.flatMap((d) =>
-        d.steered === true || !representable(d, prompt.get(d.turnId))
-          ? []
-          : [[d.turnId, { kind: "digest", card: digestCard(source, ledger, d) }] as const]
-      )
+      ledger.digests.flatMap((d) => {
+        const card = d.steered === true ? null : cardOf(d);
+
+        return card === null ? [] : [[d.turnId, { kind: "digest", card }] as const];
+      })
     );
 
     const steered = new Map(
-      [...steeredDigests(ledger.digests, steers)].flatMap(([key, d]) =>
-        representable(d, steerText.get(key)) ? [[key, digestCard(source, ledger, d)] as const] : []
-      )
+      [...steeredDigests(ledger.digests, steers)].flatMap(([key, d]) => {
+        const card = cardOf(d);
+
+        return card === null ? [] : [[key, card] as const];
+      })
     );
 
     return { prompts, steers: steered };
