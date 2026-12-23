@@ -3,21 +3,40 @@
  * changed. Their Share covers one session, so another's path or line may not reach them. Pure.
  */
 import { addsAny, editSet } from "./edits.ts";
-import { type Claim, claimsOn, type Evidence, known, nameOnly, Verdict } from "./verdicts.ts";
+import {
+  type Claim,
+  claimedByOthers,
+  claimsOn,
+  type Evidence,
+  known,
+  nameOnly,
+  Verdict,
+} from "./verdicts.ts";
 
 /** A changed path, and whether its Turns left a file there. */
 export type Left = ReadonlyMap<string, { readonly status: "added" | "modified" | "deleted" }>;
 
 /** Files both had a hand in that are gone: this session may have moved their text elsewhere. */
-const goneClaims = ({ mine, others }: Evidence, left: Left) =>
-  [...others.values()].flatMap((writer) =>
-    [...writer.claims].flatMap(([path, claims]) => {
-      const now = left.get(path);
-      const gone = now === undefined || now.status === "deleted";
+const goneClaims = ({ mine, others }: Evidence, left: Left) => {
+  const paths = new Set([...mine.claims.keys(), ...left.keys()]);
 
-      return gone && claimsOn(mine, path).length > 0 ? [{ path, claims }] : [];
-    })
-  );
+  for (const writer of others.values()) for (const path of writer.claims.keys()) paths.add(path);
+
+  return [...paths].flatMap((path) => {
+    const now = left.get(path);
+    const here = now !== undefined && now.status !== "deleted";
+
+    if (here || claimsOn(mine, path).length === 0) return [];
+    const claims = [...others.values()].flatMap((writer) => claimsOn(writer, path));
+
+    return claims.length === 0 ? [] : [{ path, claims }];
+  });
+};
+
+/** Both have commands that changed more files than they list: a gone one may be in neither list. */
+const bothCutShort = ({ mine, others }: Evidence) =>
+  mine.unlistedAfter.length > 0 &&
+  [...others.values()].some((writer) => writer.unlistedAfter.length > 0);
 
 const isEdit = ({ how }: Claim) => how === "edit";
 
@@ -46,14 +65,14 @@ export const ownFilesOnly = (
   left: Left
 ): ReadonlyMap<string, Verdict> => {
   const gone = goneClaims(evidence, left).flatMap(({ claims }) => claims);
-  const unread = nameOnly(gone);
+  const unread = nameOnly(gone) || bothCutShort(evidence);
   const theirs = editSet(known(gone));
   const others = Verdict.Others({ by: [...evidence.others.keys()] });
 
   const mayHoldTheirs = (path: string) => {
     const claims = claimsOn(evidence.mine, path);
 
-    if (gone.length === 0 || !mayBeMoved(claims)) return false;
+    if ((gone.length === 0 && !unread) || !mayBeMoved(claims)) return false;
 
     return (
       unread ||
@@ -67,7 +86,11 @@ export const ownFilesOnly = (
     [...found].map(([path, verdict]) => [
       path,
       Verdict.$match(verdict, {
-        Own: () => (left.get(path)?.status !== "deleted" && mayHoldTheirs(path) ? others : verdict),
+        Own: () =>
+          claimedByOthers(evidence, path) ||
+          (left.get(path)?.status !== "deleted" && mayHoldTheirs(path))
+            ? others
+            : verdict,
         OwnEdits: ({ by }) => Verdict.Others({ by }),
         Shared: ({ by }) => Verdict.Others({ by }),
         Others: () => verdict,

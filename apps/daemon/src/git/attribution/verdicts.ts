@@ -118,6 +118,10 @@ const weigh = (evidence: Evidence, path: string): Weighed => {
   };
 };
 
+/** Whether another's claim on `path` stands, once this session's file tools account for theirs. */
+export const claimedByOthers = (evidence: Evidence, path: string): boolean =>
+  weigh(evidence, path).theirs.size > 0;
+
 const contested = ({ mine, theirs }: Weighed) => mine.length > 0 && theirs.size > 0;
 
 /** The paths whose own diff decides them: both this session and another have a claim. */

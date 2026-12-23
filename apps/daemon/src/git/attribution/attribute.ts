@@ -324,10 +324,15 @@ const decided = async (
 
   const evidence = compared.length === 0 ? named : evidenceWith(editsOf);
   const weighed = verdicts(changed, evidence, diffs);
-  const found = request.teammate ? ownFilesOnly(weighed, evidence, entries) : weighed;
+
+  // Before renames are followed, so none follows a file that is left out, and after, for those that did.
+  const shown = (found: ReadonlyMap<string, Verdict>) =>
+    request.teammate ? ownFilesOnly(found, evidence, entries) : found;
+
+  const found = shown(weighed);
 
   return anyUnexplained(found)
-    ? followRenames(found, await renamesBetween(root, before, after))
+    ? shown(followRenames(found, await renamesBetween(root, before, after)))
     : found;
 };
 

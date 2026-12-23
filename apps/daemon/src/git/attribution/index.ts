@@ -16,7 +16,7 @@ import {
 } from "../diff.ts";
 import { interruptibleGit } from "../interrupt.ts";
 import type { Attribution } from "./attribute.ts";
-import { neighbours, ownerOf, windowOf } from "./neighbours.ts";
+import { neighbours, sharedDuring, windowOf } from "./neighbours.ts";
 
 export type { Attribution } from "./attribute.ts";
 
@@ -56,11 +56,7 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, te
   const window = windowOf(first, last);
   const nearby = neighbours(model.sessions, model.worktrees, viewer, window);
 
-  const alone = nearby.every(
-    (record) => ownerOf(model.sessions, record, run.sessionId) === run.sessionId
-  );
-
-  return alone
+  return !sharedDuring(model.sessions, run.sessionId, nearby)
     ? null
     : { store, sessions: model.sessions, viewer, nearby, window, upTo: model.sequence, teammate };
 });

@@ -43,7 +43,7 @@ export const reachesBack = ({ session, turns }: SessionTurns, window: Window): b
   );
 };
 
-type Sessions = ReadonlyMap<SessionId, SessionTurns>;
+export type Sessions = ReadonlyMap<SessionId, SessionTurns>;
 
 /** The session whose work `record` is: a Polaris Subagent's is its parent's, up to the viewer. */
 export const ownerOf = (sessions: Sessions, record: SessionTurns, viewer: SessionId): SessionId => {
@@ -105,3 +105,10 @@ export const neighbours = (
       near(record.session.cwd)
   );
 };
+
+/** Whether another session, not a Polaris Subagent of `viewer`'s, may have worked there meanwhile. */
+export const sharedDuring = (
+  sessions: Sessions,
+  viewer: SessionId,
+  nearby: ReadonlyArray<SessionTurns>
+): boolean => nearby.some((record) => ownerOf(sessions, record, viewer) !== viewer);

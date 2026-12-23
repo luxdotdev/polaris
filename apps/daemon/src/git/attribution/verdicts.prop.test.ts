@@ -7,6 +7,7 @@ import { SessionId } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { type LineEdit, type PlacedEdit, withoutEdits } from "./edits.ts";
+import { type Left, ownFilesOnly } from "./ownFiles.ts";
 import { type Claim, contestedPaths, type Evidence, Verdict, verdicts } from "./verdicts.ts";
 
 const PATHS = ["a.ts", "b.ts"];
@@ -296,5 +297,44 @@ propTest(
       for (const line of played.linesBy("them", path)) expect(undone).toContain(line);
       expect(played.linesBy("me", path).filter((line) => undone.includes(line))).toEqual([]);
     }
+  })
+);
+
+/** What a Teammate reads of each changed file (`ownFilesOnly`). */
+const readByTeammate = (played: ReturnType<typeof play>) => {
+  const left: Left = new Map(
+    played.changed.map((path) => [
+      path,
+      { status: played.tree.get(path)!.some((line) => line !== null) ? "modified" : "deleted" },
+    ])
+  );
+
+  return ownFilesOnly(played.found, played.evidence, left);
+};
+
+propTest(
+  "a Teammate reads whole files of this session's or nothing, and never another session's line",
+  property(steps, (script, trial) => {
+    const played = play(script);
+
+    for (const [path, verdict] of readByTeammate(played)) {
+      trial.collect(verdict._tag);
+      expect(["Own", "Others", "Unexplained"]).toContain(verdict._tag);
+
+      if (Verdict.$is("Own")(verdict)) expect(played.linesBy("them", path)).toEqual([]);
+    }
+  })
+    .cover("Own", 5)
+    .cover("Others", 5)
+);
+
+propTest(
+  "a Teammate reads every file of a session that had the checkout to itself",
+  property(steps, (script) => {
+    const played = play(
+      script.filter(({ who }) => who !== "them").map((one) => ({ ...one, during: [] }))
+    );
+
+    expect(readByTeammate(played)).toEqual(played.found);
   })
 );

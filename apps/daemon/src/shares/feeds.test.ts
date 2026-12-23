@@ -15,6 +15,11 @@ import { Effect, Predicate, Stream } from "effect";
 import { approval, SESSION_ID, session } from "../push/push.testing.ts";
 import { teammateSessionFeed } from "./feeds.ts";
 
+const FEED = {
+  sessionId: SESSION_ID,
+  model: Effect.succeed({ sessions: new Map(), worktrees: new Map() }),
+};
+
 const event = (domain: DomainEvent, sequence: number) =>
   SessionStreamItem.cases.Event.make({
     envelope: new EventEnvelope({
@@ -51,7 +56,7 @@ test("a Teammate's session feed never shows the owner's Secret Requests or a sec
   ];
 
   const seen = await Effect.runPromise(
-    Stream.runCollect(teammateSessionFeed(Stream.fromIterable(feed)))
+    Stream.runCollect(teammateSessionFeed(Stream.fromIterable(feed), FEED))
   );
 
   const pending = seen.flatMap((item) =>
@@ -103,7 +108,7 @@ test("a Teammate's session feed never shows the owner's Asides", async () => {
   ];
 
   const seen = await Effect.runPromise(
-    Stream.runCollect(teammateSessionFeed(Stream.fromIterable(feed)))
+    Stream.runCollect(teammateSessionFeed(Stream.fromIterable(feed), FEED))
   );
 
   expect(seen.map((item) => item._tag)).toEqual(["Snapshot", "Event"]);
