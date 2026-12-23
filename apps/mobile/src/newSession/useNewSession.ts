@@ -29,7 +29,7 @@ import {
   type PermissionModeStore,
   usePermissionChoice,
 } from "./permissionModes.ts";
-import { forkStart, sendFork, type Unsent } from "./sendFork.ts";
+import { forkStart, sendFork, Unsent } from "./sendFork.ts";
 import { type Blocker, blockerOf, sendBlocker, startChoicesOf } from "./start.ts";
 import { chosenOf, StartView, startViewOf } from "./startView.ts";
 import { type ForkChoice, useForkSource } from "./useForkSource.ts";
@@ -47,8 +47,8 @@ export interface NewSessionInput {
   /** The Host's connection, for Attach and the mic; without it neither is offered. */
   readonly connectionFor: (hostId: string) => HostConnection | null;
   readonly onStarted: (hostId: string, sessionId: string) => void;
-  /** The fork opened, but the Host refused its prompt. */
-  readonly onUnsent?: (unsent: Unsent) => void;
+  /** The fork exists, but its prompt was refused or its answer lost; told before `onStarted`. */
+  readonly onUnsent?: (hostId: string, sessionId: string, unsent: Unsent) => void;
   readonly draftStore?: DraftStore;
   readonly permissionModeStore?: PermissionModeStore;
 }
@@ -183,7 +183,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
 
     // Keyed by the fork alone: a retry after a lost answer keeps its id whatever the prompt is now.
     const sent = await start("Couldn't fork", JSON.stringify(command), async (commandId) => {
-      const prompt = { sessionId, text, attachments: attachments.ids };
+      const prompt = { sessionId, text, attachments: attachments.submission().attachments };
       outcome.unsent = await sendFork(api, on.hostId, commandId, command, prompt);
     });
 
@@ -192,10 +192,11 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
 
     attachments.clear();
 
-    if (unsent === null || unsent.kept) await draft.clear();
-    input.onStarted(on.hostId, sessionId);
+    if (unsent === null || Unsent.$is("Lost")(unsent) || unsent.kept) await draft.clear();
 
-    if (unsent !== null) input.onUnsent?.(unsent);
+    // First, so the fork's thread opens with it.
+    if (unsent !== null) input.onUnsent?.(on.hostId, sessionId, unsent);
+    input.onStarted(on.hostId, sessionId);
   };
 
   const send = async () => {

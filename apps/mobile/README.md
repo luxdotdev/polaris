@@ -114,7 +114,8 @@ and `linked-devices.fork`: released Daemons fork but refuse a Linked Device, `ru
 the cards, each opening a sheet: the workspace's sessions with a Turn, then that session's finished
 Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
 Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
-opens the fork with it in the composer (`sendFork.ts`). The fork keeps its session's permission mode
+opens the fork with it in the composer, and one whose answer was lost waits in the fork's thread to be sent
+again under the same command id (`sendFork.ts`, `thread/handoff.ts`). The fork keeps its session's permission mode
 and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`

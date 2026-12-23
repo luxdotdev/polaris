@@ -1,6 +1,7 @@
 /** "Fork a turn" on the mounted New session (ENG-1668), through the screen's own callbacks. */
 import { expect, test } from "bun:test";
 import { Command, decideDeviceAccess, ModelId, SessionId, TurnId } from "@polaris/protocol";
+import { Handoff } from "../thread/handoff.ts";
 import { type ForkTurn, ForkView } from "./forkSource.ts";
 import {
   cardsOf,
@@ -14,7 +15,7 @@ import {
   typeAndSend,
 } from "./mounted.testing.ts";
 import type { SheetHost } from "./model.ts";
-import { forkStart, unsentNotice } from "./sendFork.ts";
+import { forkStart, handoffOf, Unsent } from "./sendFork.ts";
 
 const turnNumbered = (number: number): ForkTurn => ({
   turnId: TurnId.make(`t-${number}`),
@@ -34,7 +35,8 @@ const forks = (hostId: string): SheetHost => ({
 const forking = async (hostId: string, script: Partial<FakeScript> = {}) => {
   const fake = fakeApi({ availability: async () => READY, ...script });
   const heard: Array<string> = [];
-  const screen = open({ hosts: () => [forks(hostId)], api: () => fake.api, heard });
+  const unsent: Array<Unsent> = [];
+  const screen = open({ hosts: () => [forks(hostId)], api: () => fake.api, heard, unsent });
 
   await screen.settle();
   screen.current().session.fork.choose();
@@ -47,7 +49,7 @@ const forking = async (hostId: string, script: Partial<FakeScript> = {}) => {
     await screen.settle();
   };
 
-  return { fake, heard, screen, pick };
+  return { fake, heard, unsent, screen, pick };
 };
 
 test("a picked Turn forks on its session's Harness, then the prompt goes as its first Turn", async () => {
@@ -114,7 +116,7 @@ test("a refused prompt opens the fork with it in the composer; a refused fork st
   const id = fork !== undefined && Command.guards.ForkSession(fork) ? fork.sessionId : "";
 
   expect(unsent.fake.drafts).toEqual([`${id}: Fix the relay`]);
-  expect(unsent.heard).toEqual([`started fork-unsent/${id}`, "unsent refused"]);
+  expect(unsent.heard).toEqual(["unsent Refused", `started fork-unsent/${id}`]);
   expect(unsent.screen.current().session.draft.text).toBe("");
 
   const refused = await forking("fork-refused", { refuse: ["ForkSession"] });
@@ -129,6 +131,25 @@ test("a refused prompt opens the fork with it in the composer; a refused fork st
   // The same fork again is the same command, so a lost answer never makes two.
   expect(refused.fake.started.map((c) => c._tag)).toEqual(["ForkSession", "ForkSession"]);
   expect(new Set(refused.fake.ids).size).toBe(1);
+});
+
+test("a prompt whose answer was lost goes to the fork's thread under its own command id", async () => {
+  const lost = await forking("fork-lost", { drop: ["SendTurn"] });
+
+  await lost.pick("on-claude");
+  await typeAndSend(lost.screen);
+  await lost.screen.settle();
+
+  const [, prompt] = lost.fake.started;
+  const [, commandId] = lost.fake.ids;
+
+  if (prompt === undefined || commandId === undefined) throw new Error("the prompt was never sent");
+  // The Host may have run it: as a draft it would go again as a new command, and run twice.
+  expect(lost.fake.drafts).toEqual([]);
+  expect(lost.unsent).toEqual([
+    Unsent.Lost({ text: "Fix the relay", attachments: [], command: prompt, commandId }),
+  ]);
+  expect(lost.screen.current().session.draft.text).toBe("");
 });
 
 test("a prompt neither sent nor saved on the Host stays in New session", async () => {
@@ -190,10 +211,17 @@ test("the card shows only where the Host can fork, and alone reads as chosen", a
 });
 
 test("the notice says why, and where the prompt and files are", () => {
-  expect(unsentNotice({ reason: "the Host is busy", kept: true, attachments: 0 })).toBe(
-    "the Host is busy. Your prompt is in the composer."
+  const notice = (reason: string, kept: boolean, attachments: number) =>
+    handoffOf(Unsent.Refused({ reason, kept, attachments }));
+
+  expect(notice("the host is busy", true, 0)).toEqual(
+    Handoff.Notice({
+      text: "Couldn't send the prompt: the host is busy. Your prompt is in the composer.",
+    })
   );
-  expect(unsentNotice({ reason: "Not connected.", kept: false, attachments: 2 })).toBe(
-    "Not connected. Your prompt is still in New session. Attach the files again."
+  expect(notice("Too long.", false, 2)).toEqual(
+    Handoff.Notice({
+      text: "Couldn't send the prompt: Too long. Your prompt is still in New session. Attach the files again.",
+    })
   );
 });

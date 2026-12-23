@@ -8,6 +8,7 @@ import {
   type AttachmentId,
   type Capability,
   Command,
+  CommandRejected,
   type ConnectionState,
   type HarnessKind,
   ModelId,
@@ -380,7 +381,10 @@ export const startCommand = (choices: StartChoices): Command => {
 
 /** A caught failure's words for one caption line. */
 export const failureText = (failure: NonNullable<unknown> | null | undefined): string => {
-  if (failure instanceof Error) return failure.message;
+  // The Host's own words: the error's `message` is empty.
+  if (failure instanceof CommandRejected) return failure.reason;
+
+  if (failure instanceof Error) return failure.message || "the host refused it";
 
   return Predicate.isString(failure) ? failure : "Couldn't start the session";
 };

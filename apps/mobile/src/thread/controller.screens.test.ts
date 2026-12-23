@@ -1,9 +1,19 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Effect } from "effect";
-import { openThread } from "./controller.ts";
-import { ended, makeFakeHost, sessionId, snapshot, stateChanged, turn } from "./daemon.testing.ts";
+import { Command, CommandId } from "@polaris/protocol";
+import { openThread, type ThreadController } from "./controller.ts";
+import {
+  ended,
+  type FakeHost,
+  makeFakeHost,
+  sessionId,
+  snapshot,
+  stateChanged,
+  turn,
+} from "./daemon.testing.ts";
+import { Handoff } from "./handoff.ts";
 import { daemonThreadSource } from "./source.ts";
-import { makeThreadRegistry } from "./threads.ts";
+import { makeThreadRegistry, type ThreadRegistry } from "./threads.ts";
 import { until, WAITING_TEST_MS } from "./until.testing.ts";
 
 setDefaultTimeout(WAITING_TEST_MS);
@@ -92,5 +102,77 @@ describe("a follow-up keeps its thread until it lands", () => {
           again?.release();
         })
       )
+    ));
+});
+
+describe("what New session leaves a fork's thread (ENG-1668)", () => {
+  const prompt = {
+    text: "run the tests",
+    attachments: [],
+    command: Command.cases.SendTurn.make({ sessionId, prompt: "run the tests", attachments: [] }),
+    commandId: CommandId.make("sent-by-new-session"),
+  };
+
+  const withRegistry = (
+    run: (
+      host: FakeHost,
+      registry: ThreadRegistry,
+      open: () => ThreadController
+    ) => Effect.Effect<void>
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* makeFakeHost();
+          const source = daemonThreadSource({ live: host.live, capabilities: ALL });
+
+          yield* run(host, makeThreadRegistry(), () => openThread(source, sessionId));
+        })
+      )
+    );
+
+  test("a prompt whose answer was lost can go again, under the id the Host may hold", () =>
+    withRegistry((host, registry, open) =>
+      Effect.gen(function* () {
+        registry.hand("attic/fork", Handoff.LostSend(prompt));
+        const { controller } = registry.acquire("attic/fork", open)!;
+
+        yield* host.push(snapshot([]));
+        yield* until(controller, (s) => s.fold !== null);
+        const [held] = controller.get().sends;
+
+        expect([held?.text, held?.status]).toEqual(["run the tests", "failed"]);
+        controller.sendAgain(held?.id ?? "");
+        yield* until(controller, () => host.commands.length === 1);
+        expect(host.commandIds).toEqual([prompt.commandId]);
+      })
+    ));
+
+  test("one the Host did run shows only as its Turn", () =>
+    withRegistry((host, registry, open) =>
+      Effect.gen(function* () {
+        const { controller } = registry.acquire("attic/fork", open)!;
+
+        yield* host.push(snapshot([{ turn: turn(0, { prompt: "run the tests" }) }]));
+        yield* until(controller, (s) => s.fold !== null);
+        // The thread was already open, from Sessions, when New session heard the answer was lost.
+        registry.hand("attic/fork", Handoff.LostSend(prompt));
+        expect(controller.get().sends).toEqual([]);
+      })
+    ));
+
+  test("why a prompt was refused is said in the fork's own thread, once, and nowhere else", () =>
+    withRegistry((_host, registry, open) =>
+      Effect.sync(() => {
+        const elsewhere = registry.acquire("attic/other", open)!;
+
+        registry.hand("attic/fork", Handoff.Notice({ text: "Couldn't send the prompt: busy." }));
+        const fork = registry.acquire("attic/fork", open)!;
+
+        expect(elsewhere.controller.get().error).toBeNull();
+        expect(fork.controller.get().error).toBe("Couldn't send the prompt: busy.");
+        fork.release();
+        expect(registry.acquire("attic/fork", open)!.controller.get().error).toBeNull();
+      })
     ));
 });

@@ -5,8 +5,8 @@ import { sheetHost } from "./connect.ts";
 
 const connected = (capabilities: ReadonlyArray<Capability>) => {
   const host: Partial<HostConnection> = {
-    hostId: "pi",
-    name: "garden-pi",
+    hostId: "attic",
+    name: "attic-rpi",
     teammate: null,
     status: () => ({
       state: "connected",
