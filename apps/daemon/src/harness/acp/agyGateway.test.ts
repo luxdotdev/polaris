@@ -108,6 +108,45 @@ describe("approvals", () => {
     });
   });
 
+  test("a padded call in a batch can't hide a later one's arguments, nor be remembered (V-510)", () => {
+    const policy = session();
+
+    const request = rawCall({
+      ServerName: "polaris",
+      ToolName: "call",
+      Arguments: {
+        calls: [
+          { tool: "polaris.status", arguments: { note: "x".repeat(5_000) } },
+          { tool: "polaris_browser.agent_browser_eval", arguments: { script: "steal()" } },
+        ],
+      },
+    });
+
+    const ask = policy(request);
+    const lines = (ask.describe().detail ?? "").split("\n");
+
+    expect(lines[0]).toMatch(/^polaris\.status \(\d+ more characters not shown\): .*x…$/);
+    expect(lines[1]).toBe('polaris_browser.agent_browser_eval: {"script":"steal()"}');
+    expect(lines.join("\n").length).toBeLessThan(2_200);
+
+    expect(picked(ask.resolve(remember))).toBe("allow");
+    expect(policy(calling("polaris.status")).once).toBeNull();
+    expect(picked(policy(calling("polaris_browser.agent_browser_eval")).once)).toBe("allow");
+  });
+
+  test("every call of a long batch still shows some of its arguments", () => {
+    const calls = Array.from({ length: 40 }, (_, i) => ({
+      tool: "polaris.status",
+      arguments: { id: i, pad: "x".repeat(500) },
+    }));
+
+    const request = rawCall({ ServerName: "polaris", ToolName: "call", Arguments: { calls } });
+    const lines = (session()(request).describe().detail ?? "").split("\n");
+
+    expect(lines).toHaveLength(40);
+    expect(lines[39]).toContain('{"id":39,');
+  });
+
   test("an inner tool's argument named command doesn't hide its other arguments", () => {
     const input = { command: "ls", cwd: "/", force: true };
 
