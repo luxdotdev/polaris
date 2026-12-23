@@ -90,7 +90,7 @@ The daemon must stay light on a Raspberry Pi 4 and a small Linux VM, and the des
 bun run bench sessions history --runs 3 --compare packages/bench/baselines/<machine>.json
 ```
 
-Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. No benchmark gates a merge. What does is static: `bun run lint` counts the modules the Daemon imports at start against `tooling/imports/budget.json`, and the limit only goes down (load new features on first use). See [`packages/bench`](packages/bench/README.md).
+Don't regress a baseline silently: fix it, or explain it in the commit and update the baseline in the same change. Anything that wakes an idle daemon (timers, polling, watchers) must justify itself in the `idle` scenario. No benchmark gates a merge. What does is a module count: `bun run lint` counts the modules the Daemon imports at start, and the linux-x64 smoke starts a Daemon and counts those it really loaded (`bun tooling/imports/startup.ts`), both against `tooling/imports/budget.json`. The limit only goes down (load new features on first use). See [`packages/bench`](packages/bench/README.md).
 
 ### The specification
 
@@ -120,13 +120,13 @@ On a pull request, CI selects by what the change affects (`turbo query affected`
 | Job | PR scope | What makes it deterministic |
 |---|---|---|
 | Scope (Linux) | Always | Fixed inputs: the PR merge commit and its first parent. |
-| Lint, typecheck, licences (Linux) | Always | Static checks, including the Daemon import budget; script and release-signer tests use controlled inputs. |
+| Lint, typecheck, licences (Linux) | Always | Static checks, including the Daemon import budget and that every test file has a lane; script and release-signer tests use controlled inputs. |
 | Platform checks (Windows) | Always | The remote-only Client's fixed test list and scripts typecheck. |
 | Tests (Linux packages, Windows Daemon) | Affected packages | Fast and slow tiers only; fixed property and model seeds, with nondeterministic and quarantined tests excluded. |
 | Spec replays (Linux, four shards) | Spec, Protocol, Constellation or a language runtime dependency changed | Committed fixtures and replay assertions; recorded file times only balance the shards. |
 | Spec (Quint) and Spec (Quint simulator, two shards) (Linux) | `packages/spec/` or Quint pin changed | Static typecheck, explicit scenarios and fixed Quint seeds. |
 | Spec trace validation (Linux) | Spec, Engine, store, verification or Client resume changed | Fixed-seed Engine model tests and replay of their committed events. |
-| Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or `scripts/build-daemon.ts` changed | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. No latency budget. |
+| Daemon build, Linux/Windows smokes and Windows service | Daemon or Client affected, or a file `scripts/build-daemon.ts` imports changed (`tooling/ci/buildInputs.ts`) | Build pinned sources, check artifact identity and selftests, exercise an isolated Daemon and its pipe or service lifecycle. On linux-x64, the exact count of modules a Daemon loads at start. No latency budget. |
 | Relay: fmt, clippy and Rust tests (Linux) | Relay affected | Pinned toolchain and locked dependencies; fixed contract and behavior assertions. |
 | CI (Linux) | Always | Aggregates the job conclusions; a failed or cancelled required check cannot pass. |
 
@@ -148,7 +148,9 @@ These report and block no merge. The nightly is for finding things and may be re
 
 - **Fast tier**: every test file outside the slow and nightly tiers (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
 - **Slow tier**: files named `*.slow.test.ts` (or `.tsx`, including `*.prop.slow.test.ts`) and Tear model tests (`*.tear.ts`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
-- **Nightly tier**: files named `*.nightly.test.ts` (or `.tsx`) that cover behaviour that cannot be tested deterministically. The watchdog runs them only with `--tier=nightly`; its default `all` is fast and slow only.
+- **Nightly tier**: files named `*.nightly.test.ts` (or `.tsx`) that cover behaviour that cannot be tested deterministically. The watchdog runs them only with `--tier=nightly`; its default `all` is fast and slow only. A live test of a signed-in Harness calls `useCallerHome()` (`apps/daemon/src/harness/acp/testing/callerHome.ts`), which reads the caller's home from `POLARIS_TEST_CALLER_HOME`; every other test has an empty HOME.
+
+`bun run lint` fails when no lane runs a test file (`tooling/ci/lanes.ts` reads the workflows and the packages' `test` scripts): a fast or slow file needs a command in `ci.yml`, a nightly file one in `nightly.yml`.
 
 The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
 
