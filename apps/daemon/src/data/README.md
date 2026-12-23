@@ -380,6 +380,10 @@ user-variable assignments are refused before probing; session release clears any
 variables. Use SELECT-only credentials (ADR 0091's guard matrix). ENG-670 tracks a driver path
 that obtains prepared-statement column metadata without executing a probe.
 
+A MySQL statement with any function call, built-ins included, is checked against `mysql.func`,
+`performance_schema.user_defined_functions` and `information_schema.ROUTINES`. A user who can't
+read the first two is refused, and the refusal names the `SELECT` grants that allow the check.
+
 ## Daemon Sources (ENG-714)
 
 While Developer Mode is effective, `daemonSources.ts` lists every regular `POLARIS_HOME/*.sqlite`
