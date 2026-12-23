@@ -496,6 +496,7 @@ test("neither MCP text nor structured output carries credentials, identity or ra
 
 test("an empty cache answers without opening the Usage database or queuing a source run", async () => {
   let sourceRuns = 0;
+  const activeRequests: Array<string> = [];
   const started = Deferred.makeUnsafe<void>();
 
   const queueSource = Effect.sync(() => {
@@ -506,11 +507,35 @@ test("an empty cache answers without opening the Usage database or queuing a sou
   await Effect.runPromise(
     withMcp(
       (root) =>
-        UsageIndexLive({
-          dbPath: join(root, "usage.sqlite"),
-          env: { HOME: root, CODEX_HOME: root },
-          refreshLimitSources: queueSource,
-        }).pipe(Layer.provide(sourceSessions)),
+        Layer.effect(
+          UsageIndex,
+          Effect.map(UsageIndex, (usage) => ({
+            ...usage,
+            changes: (userAccess) => {
+              activeRequests.push("watch");
+
+              return usage.changes(userAccess);
+            },
+            refresh: (harnesses) => {
+              activeRequests.push("refresh");
+
+              return usage.refresh(harnesses);
+            },
+            query: (input, userAccess) => {
+              activeRequests.push("query");
+
+              return usage.query(input, userAccess);
+            },
+          }))
+        ).pipe(
+          Layer.provide(
+            UsageIndexLive({
+              dbPath: join(root, "usage.sqlite"),
+              env: { HOME: root, CODEX_HOME: root },
+              refreshLimitSources: queueSource,
+            }).pipe(Layer.provide(sourceSessions))
+          )
+        ),
       (origin, root) =>
         Effect.gen(function* () {
           const client = yield* connect(origin, workerBinding);
@@ -524,11 +549,13 @@ test("an empty cache answers without opening the Usage database or queuing a sou
           ]);
           expect(result.structuredContent).toEqual({ accounts: [] });
           expect(existsSync(join(root, "usage.sqlite"))).toBe(false);
+          expect(activeRequests).toEqual([]);
           expect(sourceRuns).toBe(0);
 
           const usage = yield* UsageIndex;
           yield* Effect.forkScoped(Stream.runDrain(usage.changes(() => true)));
           yield* Deferred.await(started);
+          expect(activeRequests).toEqual(["watch"]);
           expect(sourceRuns).toBe(1);
         })
     )

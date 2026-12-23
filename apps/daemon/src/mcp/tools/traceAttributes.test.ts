@@ -45,19 +45,45 @@ test("traces and trace_stats filter on span attribute equality, and trace_stats 
     ]);
   }));
 
-test("attribute keys outside the safe charset are refused before any read", () =>
-  withStoredTools(async (f) => {
-    await f.ingest([query(1, "sqlite", 200)]);
+test("invalid attribute filters and grouping keys are refused before any trace read", async () => {
+  let reads = 0;
 
-    for (const input of [
-      { attributes: [{ key: `x"') OR 1=1 --`, value: "a" }] },
-      { byAttribute: "a b" },
-      { attributes: Array.from({ length: 6 }, () => ({ key: "a", value: "a" })) },
-    ]) {
-      expect((await f.tool("trace_stats").call(input)).structuredContent?.code).toBe("E-INPUT");
+  const invalidFilters = [
+    { attributes: [{ key: 'bad"key', value: "a" }] },
+    { attributes: [{ key: "", value: 1 }] },
+    { attributes: Array.from({ length: 6 }, () => ({ key: "db.system.name", value: "sqlite" })) },
+  ];
+
+  await withStoredTools(
+    async (f) => {
+      for (const input of invalidFilters) {
+        expect((await f.tool("trace_stats").call(input)).structuredContent?.code).toBe("E-INPUT");
+        expect((await f.tool("traces").call(input)).structuredContent?.code).toBe("E-INPUT");
+      }
+
       expect(
-        (await f.tool("traces").call({ attributes: input.attributes ?? [{ key: "", value: 1 }] }))
-          .structuredContent?.code
+        (await f.tool("trace_stats").call({ byAttribute: "a b" })).structuredContent?.code
       ).toBe("E-INPUT");
-    }
-  }));
+      expect(reads).toBe(0);
+    },
+    undefined,
+    (store) => ({
+      ...store,
+      stats: (...args) => {
+        reads++;
+
+        return store.stats(...args);
+      },
+      toolList: (...args) => {
+        reads++;
+
+        return store.toolList(...args);
+      },
+      list: (...args) => {
+        reads++;
+
+        return store.list(...args);
+      },
+    })
+  );
+});

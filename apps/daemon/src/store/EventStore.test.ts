@@ -15,12 +15,23 @@ import {
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Exit, Fiber, Option, Predicate, Scheduler, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Predicate, Stream } from "effect";
 import { CommitResult, EventStore } from "./EventStore.ts";
+import { DrainFixture } from "./commitOptions.ts";
 import { patchTurn } from "./model.ts";
 
-const run = <A, E>(filename: string, program: Effect.Effect<A, E, EventStore>) =>
-  Effect.runPromise(program.pipe(Effect.provide(EventStore.layerSqlite(filename))));
+const run = <A, E>(
+  filename: string,
+  program: Effect.Effect<A, E, EventStore>,
+  fixture?: typeof DrainFixture.Service
+) =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        EventStore.layerSqlite(filename).pipe(Layer.provide(Layer.succeed(DrainFixture)(fixture)))
+      )
+    )
+  );
 
 const at = "2026-09-28T00:00:00.000Z";
 
@@ -289,169 +300,235 @@ describe("EventStore", () => {
 
   test("commits queued together are decided in order and settled one by one", async () => {
     const file = join(tempDir("polaris-store-"), "state.sqlite");
+    await run(file, Effect.flatMap(EventStore, seed));
+
+    const release = Deferred.makeUnsafe<void>();
+    const again = CommandId.make("c-again");
+    const rejected = CommandId.make("c-rejected");
+    const rejection = new CommandRejected({ commandId: rejected, reason: "no" });
+    const firstEvent = DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title: "first" });
+    const lastEvent = DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title: "last" });
+
+    await run(
+      file,
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        using db = new Database(file, { readonly: true });
+        const seen: Array<number> = [];
+        const diskAtLastDecision: Array<number> = [];
+
+        const maxSequence = db.query<{ sequence: number }, []>(
+          "SELECT MAX(sequence) AS sequence FROM events"
+        );
+
+        const launch = Effect.forkChild({ startImmediately: true });
+        const unexpected = () => Effect.die("a duplicate must not decide");
+
+        // Each child runs to the commit's receipt wait before the writer takes the batch.
+        const first = yield* launch(
+          store.commit({
+            commandId: again,
+            decide: (model) => {
+              seen.push(model.sequence);
+
+              return Effect.succeed([firstEvent]);
+            },
+          })
+        );
+
+        const duplicate = yield* launch(store.commit({ commandId: again, decide: unexpected }));
+
+        const rejectedOnce = yield* launch(
+          Effect.flip(store.commit({ commandId: rejected, decide: () => Effect.fail(rejection) }))
+        );
+
+        const rejectedAgain = yield* launch(
+          Effect.flip(store.commit<CommandRejected>({ commandId: rejected, decide: unexpected }))
+        );
+
+        const died = yield* launch(
+          Effect.exit(store.commit({ commandId: null, decide: () => Effect.die("boom") }))
+        );
+
+        const last = yield* launch(
+          store.commit({
+            commandId: null,
+            decide: (model) => {
+              seen.push(model.sequence);
+              diskAtLastDecision.push(maxSequence.get()!.sequence);
+
+              return Effect.succeed([lastEvent]);
+            },
+          })
+        );
+
+        yield* Deferred.succeed(release, undefined);
+
+        const firstAck = yield* Fiber.join(first);
+        expect(Predicate.isTagged(firstAck, "Committed") && firstAck.sequence).toBe(
+          Sequence.make(6)
+        );
+        expect(yield* Fiber.join(duplicate)).toEqual(
+          CommitResult.Duplicate({ sequence: Sequence.make(6) })
+        );
+        expect(yield* Fiber.join(rejectedOnce)).toEqual(rejection);
+        expect(yield* Fiber.join(rejectedAgain)).toEqual(rejection);
+        const defect = yield* Fiber.join(died);
+        expect(Exit.isFailure(defect) && Cause.hasDies(defect.cause)).toBe(true);
+        const lastAck = yield* Fiber.join(last);
+        expect(Predicate.isTagged(lastAck, "Committed") && lastAck.sequence).toBe(Sequence.make(7));
+        expect(seen).toEqual([5, 6]);
+        expect(diskAtLastDecision).toEqual([5]);
+        const model = yield* store.model;
+        expect(model.sequence).toBe(7);
+        expect(model.sessions.get(sId)!.session.title).toBe("last");
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.timeout("10 seconds")),
+      { beforeTake: Deferred.await(release) }
+    );
+
+    await run(
+      file,
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        expect((yield* store.model).sessions.get(sId)?.session.title).toBe("last");
+        const envelopes = yield* store.readEvents({ after: 5, upTo: 7, sessionId: sId });
+        expect(
+          envelopes.map(({ sequence, commandId, event }) => ({
+            sequence: Number(sequence),
+            commandId,
+            event,
+          }))
+        ).toEqual([
+          { sequence: 6, commandId: again, event: firstEvent },
+          { sequence: 7, commandId: null, event: lastEvent },
+        ]);
+        expect(
+          yield* store.commit({ commandId: again, decide: () => Effect.die("already written") })
+        ).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(6) }));
+
+        const replay = yield* Effect.flip(
+          store.commit<CommandRejected>({
+            commandId: rejected,
+            decide: () => Effect.die("already rejected"),
+          })
+        );
+
+        expect(replay).toEqual(rejection);
+      })
+    );
+  }, 15_000);
+
+  test("a commit queued while the drain is ending is still written", async () => {
+    const file = join(tempDir("polaris-store-"), "state.sqlite");
+    const empty = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const commandId = CommandId.make("late-rename");
+    const event = DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title: "Late rename" });
+
     await run(
       file,
       Effect.gen(function* () {
         const store = yield* EventStore;
         yield* seed(store);
+        yield* Deferred.await(empty);
 
-        const rename = (title: string) =>
-          Effect.succeed([DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title })]);
-
-        const again = CommandId.make("c-again");
-        const rejected = CommandId.make("c-rejected");
-        const rejection = new CommandRejected({ commandId: rejected, reason: "no" });
-        const seen: Array<number> = [];
-
-        // Forked together, these all queue before the writer runs: one batch.
-        const results = yield* Effect.all(
-          [
-            store.commit({
-              commandId: again,
-              decide: (model) => {
-                seen.push(model.sequence);
-
-                return rename("first");
-              },
-            }),
-            store.commit({ commandId: again, decide: () => rename("never") }),
-            Effect.flip(
-              store.commit({ commandId: rejected, decide: () => Effect.fail(rejection) })
-            ),
-            Effect.flip(
-              store.commit<CommandRejected>({ commandId: rejected, decide: () => rename("never") })
-            ),
-            Effect.exit(store.commit({ commandId: null, decide: () => Effect.die("boom") })),
-            store.commit({
-              commandId: null,
-              decide: (model) => {
-                seen.push(model.sequence);
-
-                return rename("last");
-              },
-            }),
-          ],
-          { concurrency: "unbounded" }
+        // The drain passed its final queue check, but still owns the writer flag.
+        const late = yield* Effect.forkChild(
+          store.commit({ commandId, decide: () => Effect.succeed([event]) }),
+          {
+            startImmediately: true,
+          }
         );
 
-        const [first, duplicate, rejectedOnce, rejectedAgain, died, last] = results;
-        expect(first._tag).toBe("Committed");
-        expect(first).toMatchObject({ sequence: 6 });
-        expect(duplicate).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(6) }));
-        expect(rejectedOnce).toEqual(rejection);
-        expect(rejectedAgain).toEqual(rejection);
-        expect(Exit.isFailure(died)).toBe(true);
-        expect(last._tag).toBe("Committed");
-        expect(last).toMatchObject({ sequence: 7 });
-        // Each decide saw the model the commands before it in the batch produced.
-        expect(seen).toEqual([5, 6]);
-        const model = yield* store.model;
-        expect(model.sequence).toBe(7);
-        expect(model.sessions.get(sId)!.session.title).toBe("last");
-      })
+        yield* Deferred.succeed(release, undefined);
+        const lateAck = yield* Fiber.join(late);
+        expect(Predicate.isTagged(lateAck, "Committed") && lateAck.sequence).toBe(Sequence.make(6));
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.timeout("10 seconds")),
+      { afterEmpty: Effect.andThen(Deferred.succeed(empty, undefined), Deferred.await(release)) }
     );
-    // Everything, receipts included, reached the disk.
+
     await run(
       file,
       Effect.gen(function* () {
         const store = yield* EventStore;
-        expect((yield* store.model).sequence).toBe(7);
-        const rejected = CommandId.make("c-rejected");
-
-        const replay = yield* Effect.flip(
-          store.commit<CommandRejected>({ commandId: rejected, decide: () => Effect.succeed([]) })
-        );
-
-        expect(replay).toEqual(new CommandRejected({ commandId: rejected, reason: "no" }));
+        const events = yield* store.readEvents({ after: 5, upTo: 6, sessionId: sId });
+        expect(events).toMatchObject([{ sequence: 6, commandId, event }]);
+        expect(
+          yield* store.commit({ commandId, decide: () => Effect.die("already written") })
+        ).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(6) }));
       })
     );
-  });
-
-  test("a commit queued while the drain is ending is still written", async () => {
-    // A small operation budget makes the drain yield between its last check and its exit.
-    const stalledWith = (budget: number) =>
-      Effect.gen(function* () {
-        const store = yield* EventStore;
-        const empty = () => store.commit({ commandId: null, decide: () => Effect.succeed([]) });
-        const stalled: Array<number> = [];
-
-        for (let stagger = 0; stagger < 30; stagger++) {
-          const first = yield* Effect.forkChild(empty());
-
-          const second = yield* Effect.forkChild(
-            Effect.gen(function* () {
-              for (let i = 0; i < stagger; i++) yield* Effect.yieldNow;
-
-              return yield* empty();
-            })
-          );
-
-          yield* Fiber.join(first);
-          const settled = yield* Fiber.join(second).pipe(Effect.timeoutOption("300 millis"));
-
-          if (Option.isNone(settled)) stalled.push(stagger);
-        }
-
-        return stalled;
-      }).pipe(
-        Effect.provide(EventStore.layerSqlite(":memory:")),
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
-      );
-
-    for (const budget of [3, 4, 5])
-      expect({ budget, stalled: await Effect.runPromise(stalledWith(budget)) }).toEqual({
-        budget,
-        stalled: [],
-      });
-  });
+  }, 15_000);
 
   test("subscribers hear of a batch only once it is committed", async () => {
+    const file = join(tempDir("polaris-store-"), "state.sqlite");
+    const commandId = CommandId.make("workspace-batch");
+    const registered = DomainEvent.cases.WorkspaceRegistered.make({ workspace });
+
+    const updated = DomainEvent.cases.WorkspaceUpdated.make({
+      workspace: workspaceNamed("Updated"),
+    });
+
     await run(
-      ":memory:",
+      file,
       Effect.scoped(
         Effect.gen(function* () {
           const store = yield* EventStore;
-          const live = yield* store.subscribe();
+          using db = new Database(file, { readonly: true });
 
-          const checked = yield* live.pipe(
-            Stream.take(30),
-            Stream.mapEffect((item) =>
-              Effect.gen(function* () {
-                if (!Predicate.isTagged(item, "Event")) return false;
-                const sequence = item.envelope.sequence;
-                const model = yield* store.model;
+          const rows = db.query<{ sequence: number; command_id: string }, []>(
+            "SELECT sequence, command_id FROM events ORDER BY sequence"
+          );
 
-                const rows = yield* store.readEvents({
-                  after: sequence - 1,
-                  upTo: sequence,
-                  sessionId: null,
+          const receipt = db.query<{ sequence: number }, [string]>(
+            "SELECT sequence FROM command_receipts WHERE command_id = ?"
+          );
+
+          const published: Array<{
+            sequence: number;
+            visible: ReturnType<typeof rows.all>;
+            receipt: ReturnType<typeof receipt.get>;
+            modelSequence: number;
+          }> = [];
+
+          const live = yield* store.subscribe({
+            filter: (item) => {
+              if (Predicate.isTagged(item, "Event")) {
+                published.push({
+                  sequence: item.envelope.sequence,
+                  visible: rows.all(),
+                  receipt: receipt.get(commandId),
+                  modelSequence: Effect.runSync(store.model).sequence,
                 });
+              }
 
-                return model.sequence >= sequence && rows.length === 1;
-              })
-            ),
-            Stream.runCollect,
-            Effect.forkChild
+              return true;
+            },
+          });
+
+          yield* store.commit({ commandId, decide: () => Effect.succeed([registered, updated]) });
+
+          const visible = [
+            { sequence: 1, command_id: commandId },
+            { sequence: 2, command_id: commandId },
+          ];
+
+          expect(published).toEqual([
+            { sequence: 1, visible, receipt: { sequence: 2 }, modelSequence: 2 },
+            { sequence: 2, visible, receipt: { sequence: 2 }, modelSequence: 2 },
+          ]);
+          const received = yield* live.pipe(Stream.take(2), Stream.runCollect);
+
+          const envelopes = received.flatMap((item) =>
+            Predicate.isTagged(item, "Event") ? [item.envelope] : []
           );
 
-          yield* Effect.forEach(
-            Array.from({ length: 30 }, (_, i) => i),
-            (i) =>
-              store.commit({
-                commandId: null,
-                decide: () =>
-                  Effect.succeed([
-                    DomainEvent.cases.WorkspaceUpdated.make({
-                      workspace: workspaceNamed(`w${i}`),
-                    }),
-                  ]),
-              }),
-            { concurrency: "unbounded", discard: true }
-          );
-          const results = yield* Fiber.join(checked);
-          expect([...results]).toEqual(Array.from({ length: 30 }, () => true));
-        })
+          expect(envelopes).toMatchObject([
+            { sequence: 1, commandId, event: registered },
+            { sequence: 2, commandId, event: updated },
+          ]);
+        }).pipe(Effect.timeout("10 seconds"))
       )
     );
-  });
+  }, 15_000);
 });

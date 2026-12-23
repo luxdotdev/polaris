@@ -8,10 +8,13 @@ import { DomainEvent, type SettingValue } from "@polaris/protocol";
 import { Deferred, Effect, Layer, Stream } from "effect";
 import { ClientSettings } from "../../clientSettings/index.ts";
 import { session } from "../../constellation/delivery/testing.ts";
+import { DataQueries, DataSources } from "../../data/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { TraceRuntime, TraceSessions, TraceStore } from "../../traces/index.ts";
 import { mcpHttp } from "../http.ts";
 import { McpTokens } from "../tokens.ts";
 import { WORKER_TOOL_NAMES, fakeCommands, workerBinding } from "../testing.ts";
+import { source } from "./data.testing.ts";
 
 /** The Desktop App's `views` Client Setting (Settings → Views), as it publishes it. */
 const views = (visible: ReadonlyArray<string>): SettingValue => ({
@@ -31,6 +34,39 @@ const snapshot = (visible: ReadonlyArray<string>) => ({
 });
 
 const text = (result: Awaited<ReturnType<Client["callTool"]>>) => JSON.stringify(result.content);
+
+const unexpectedDataCall = () => Effect.die("Unexpected Data operation in Views fixture");
+
+const dataLayers = Layer.mergeAll(
+  Layer.succeed(DataSources, {
+    list: () => Effect.succeed([source]),
+    refresh: unexpectedDataCall,
+    resolve: unexpectedDataCall,
+    watch: () => Stream.fromEffect(unexpectedDataCall()),
+    save: unexpectedDataCall,
+    remove: unexpectedDataCall,
+    label: unexpectedDataCall,
+    access: unexpectedDataCall,
+  }),
+  Layer.succeed(DataQueries, {
+    execute: unexpectedDataCall,
+    commitEdits: unexpectedDataCall,
+    describe: unexpectedDataCall,
+    query: unexpectedDataCall,
+    queryStream: () => Stream.fromEffect(unexpectedDataCall()),
+    watchLog: () => Stream.fromEffect(unexpectedDataCall()),
+    pageLog: unexpectedDataCall,
+    awaitApproval: unexpectedDataCall,
+    recordOutside: unexpectedDataCall,
+  })
+);
+
+const traceLayers = (root: string) =>
+  TraceRuntime.layerAt(null).pipe(
+    Layer.provideMerge(TraceStore.layerAt(join(root, "traces.sqlite"))),
+    Layer.provideMerge(TraceSessions.layer),
+    Layer.provideMerge(EventStore.layerSqlite(":memory:"))
+  );
 
 test("hiding views in a Client never takes their tools from agents, over the Daemon's MCP", async () => {
   const root = newTempDir("pl-views-", { short: true });
@@ -86,15 +122,21 @@ test("hiding views in a Client never takes their tools from agents, over the Dae
                 arguments: { verb: "get", key: "views", scope: "client" },
               });
 
+              expect(read.isError).not.toBe(true);
               expect(text(read)).toContain("minimal");
               expect(text(read)).not.toContain("traces");
 
+              const readSources = async () => {
+                const result = await client.callTool({ name: "data_sources", arguments: {} });
+                expect(result.isError).not.toBe(true);
+                expect(result.structuredContent).toMatchObject({ sources: [{ name: "app" }] });
+              };
+
               const minimal = await names();
 
-              expect(minimal).toEqual(WORKER_TOOL_NAMES);
-
-              // Data and Traces don't run in this layer, so their tools are absent either way.
-              expect(minimal).toContain("send_request");
+              const required = [...WORKER_TOOL_NAMES, "data_sources", "traces"];
+              expect(required.filter((name) => !minimal.includes(name))).toEqual([]);
+              await readSources();
 
               await publish(["orchestrate", "review", "edit", "data", "traces", "requests"]);
               expect(
@@ -106,6 +148,7 @@ test("hiding views in a Client never takes their tools from agents, over the Dae
                 )
               ).toContain("requests");
               expect(await names()).toEqual(minimal);
+              await readSources();
 
               await publish(["orchestrate"]);
               expect(await names()).toEqual(minimal);
@@ -117,9 +160,10 @@ test("hiding views in a Client never takes their tools from agents, over the Dae
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            EventStore.layerSqlite(":memory:"),
+            traceLayers(root),
             McpTokens.layer(join(root, "tokens.sqlite")),
-            ClientSettings.layer
+            ClientSettings.layer,
+            dataLayers
           )
         )
       )

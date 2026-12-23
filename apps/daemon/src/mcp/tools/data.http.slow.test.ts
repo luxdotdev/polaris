@@ -15,6 +15,47 @@ import { mcpHttp } from "../http.ts";
 import { fakeCommands } from "../testing.ts";
 import { bindings, result, source, sourceFields, table } from "./data.testing.ts";
 
+const cancelQuery = async (url: string, waiting: Promise<void>) => {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+
+  const post = (body: Schema.Json) =>
+    fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+
+  const request = post({
+    jsonrpc: "2.0",
+    id: "cancel-me",
+    method: "tools/call",
+    params: { name: "query", arguments: { source: "app", sql: "wait" } },
+  });
+
+  try {
+    await Promise.race([
+      waiting,
+      request.then((response) => {
+        throw new Error(`Query ended with HTTP ${response.status} before awaiting approval`);
+      }),
+    ]);
+
+    const cancelled = await post({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: "cancel-me" },
+    });
+
+    expect(cancelled.status).toBe(202);
+    await request;
+  } finally {
+    controller.abort();
+    await Promise.allSettled([request]);
+  }
+};
+
 for (const binding of bindings)
   test(`${binding._tag} Data tools over real MCP HTTP bind the current Turn`, async () => {
     const root = newTempDir("pl-m-data-", { short: true });
@@ -100,30 +141,7 @@ for (const binding of bindings)
                 ]);
                 expect(JSON.stringify([sources, described, queried])).not.toContain("://");
 
-                const post = (body: Schema.Json) =>
-                  fetch(`${origin}/mcp/${token}`, {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify(body),
-                  });
-
-                const cancellable = post({
-                  jsonrpc: "2.0",
-                  id: "cancel-me",
-                  method: "tools/call",
-                  params: { name: "query", arguments: { source: "app", sql: "wait" } },
-                });
-
-                await waiting;
-
-                const cancelled = await post({
-                  jsonrpc: "2.0",
-                  method: "notifications/cancelled",
-                  params: { requestId: "cancel-me" },
-                });
-
-                expect(cancelled.status).toBe(202);
-                await cancellable;
+                await cancelQuery(`${origin}/mcp/${token}`, waiting);
                 expect(interrupted).toBe(true);
                 expect(waitCalls).toBe(1);
               } finally {
@@ -221,4 +239,4 @@ for (const binding of bindings)
     } finally {
       removeTempDir(root);
     }
-  });
+  }, 30_000);

@@ -29,16 +29,17 @@ const setting = (key: string, value: Schema.Json, overrides: Partial<SettingValu
     ...overrides,
   });
 
-const stored = new Map<string, SettingValue>([["visuals.level", setting("visuals.level", "rich")]]);
-
 const many = Array.from({ length: 200 }, (_, n) =>
   setting(`group${n}.key`, { nested: "y".repeat(300) })
 );
 
 type Access = NonNullable<SessionTools["settings"]>;
 
-const access = (list: ReadonlyArray<SettingValue>): Access => ({
-  list: () => Effect.succeed(list.map((entry) => ({ ...entry, scope: "host" as const }))),
+const access = (stored: Map<string, SettingValue>, list?: ReadonlyArray<SettingValue>): Access => ({
+  list: () =>
+    Effect.succeed(
+      (list ?? [...stored.values()]).map((entry) => ({ ...entry, scope: "host" as const }))
+    ),
   get: (key) => {
     const found = stored.get(key);
 
@@ -67,21 +68,22 @@ const access = (list: ReadonlyArray<SettingValue>): Access => ({
   },
 });
 
-const call = async (
-  input: { readonly [key: string]: Schema.Json },
-  list?: ReadonlyArray<SettingValue>
-) => {
-  const tool = settingsTool(caller, {
-    ...unavailableSessions,
-    settings: access(list ?? [...stored.values()]),
-  });
+const fixture = (initial = "rich") => {
+  const stored = new Map([["visuals.level", setting("visuals.level", initial)]]);
 
-  const result = await tool.call(input);
+  return async (
+    input: { readonly [key: string]: Schema.Json },
+    list?: ReadonlyArray<SettingValue>
+  ) => {
+    const tool = settingsTool(caller, { ...unavailableSessions, settings: access(stored, list) });
+    const result = await tool.call(input);
 
-  return { isError: result.isError === true, text: result.content.map((c) => c.text).join("\n") };
+    return { isError: result.isError === true, text: result.content.map((c) => c.text).join("\n") };
+  };
 };
 
 test("settings list answers one line per setting without schemas, capped", async () => {
+  const call = fixture();
   const short = await call({ verb: "list" });
   expect(short.text).toBe(
     [
@@ -98,7 +100,7 @@ test("settings list answers one line per setting without schemas, capped", async
 });
 
 test("settings describe gives the type and default without the value; get gives the value", async () => {
-  stored.set("visuals.level", setting("visuals.level", "off"));
+  const call = fixture("off");
   const described = await call({ verb: "describe", key: "visuals.level" });
   expect(described.text).toContain('Default: "rich"');
   expect(described.text).toContain('"enum":["off","simple","rich"]');
@@ -110,12 +112,16 @@ test("settings describe gives the type and default without the value; get gives 
 });
 
 test("settings set answers the new value and the one it replaced", async () => {
-  stored.set("visuals.level", setting("visuals.level", "rich"));
+  const call = fixture();
   const changed = await call({ verb: "set", key: "visuals.level", value: "simple" });
   expect(changed).toEqual({ isError: false, text: 'visuals.level is now "simple" (was "rich").' });
+  const read = await call({ verb: "get", key: "visuals.level" });
+  expect(read.text).toStartWith('visuals.level (host) = "simple"');
 });
 
 test("settings refusals carry a code and the call that fixes them", async () => {
+  const call = fixture();
+
   const cases = [
     [
       { verb: "set", key: "sessions.startLimit", value: 9 },

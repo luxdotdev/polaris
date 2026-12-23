@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   ApprovalDecision,
   Command,
+  CommandId,
   ConstellationId,
   DomainEvent,
   SessionStreamItem,
@@ -10,7 +11,7 @@ import {
   SessionPlacement,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Predicate, Schema, type Scope, Stream } from "effect";
+import { Deferred, Effect, Fiber, type Layer, Schema, type Scope, Stream } from "effect";
 import { planned } from "../../engine/constellation.testing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
@@ -22,15 +23,15 @@ import {
   makeFakes,
   tempDir,
   waitFor,
-  waitUntil,
 } from "../../engine/testing.ts";
 import { emptyPlan, planItem } from "../../push/plan.ts";
 import { SESSION_ID, event, session, snapshot, synchronized } from "../../push/push.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { McpBinding } from "../binding.ts";
 import { fakeCommands } from "../testing.ts";
+import { CallCommandId, CallIdempotency, idempotency } from "../tools/idempotency.ts";
 import { attachNavigatorHooks, constellationTools } from "../tools/index.ts";
-import { messageUserHook } from "./messageUser.ts";
+import { type AskUser, messageUserHook } from "./messageUser.ts";
 
 type Env = Engine | EventStore;
 
@@ -45,13 +46,36 @@ const binding = McpBinding.cases.Navigator.make({
 
 const setup = () => {
   const driver = makeFakeDriver("codex");
+  const modeApplied = Deferred.makeUnsafe<void>();
+
+  const observedDriver = {
+    ...driver,
+    driver: {
+      ...driver.driver,
+      open: (...args: Parameters<typeof driver.driver.open>) =>
+        driver.driver.open(...args).pipe(
+          Effect.map((harness) => ({
+            ...harness,
+            setPermissionMode: (mode: Parameters<typeof harness.setPermissionMode>[0]) =>
+              harness
+                .setPermissionMode(mode)
+                .pipe(
+                  Effect.tap(() =>
+                    mode === "auto" ? Deferred.succeed(modeApplied, undefined) : Effect.void
+                  )
+                ),
+          }))
+        ),
+    },
+  };
 
   return {
     driver,
+    modeApplied,
     layer: engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
-      drivers: [driver],
+      drivers: [observedDriver],
     }),
   };
 };
@@ -84,11 +108,10 @@ const startWorking = Effect.gen(function* () {
 });
 
 /** The Navigator's `message_user`, wired to the real Engine as `mcpHttp` wires it. */
-const messageUser = Effect.gen(function* () {
-  const engine = yield* Engine;
+const catalogCall = (askUser: AskUser) => {
   const fake = fakeCommands();
   attachNavigatorHooks(fake.commands, {
-    messageUser: messageUserHook(engine.askUser),
+    messageUser: messageUserHook(askUser),
   });
 
   // As over HTTP and in Harnesses: every call reads the catalog afresh.
@@ -98,7 +121,9 @@ const messageUser = Effect.gen(function* () {
         .find((t) => t.name === "message_user")!
         .call(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input)))
     );
-});
+};
+
+const messageUser = Effect.map(Engine, (engine) => catalogCall(engine.askUser));
 
 const textOf = (result: { readonly content: ReadonlyArray<{ readonly text: string }> }) =>
   result.content.map((c) => c.text).join("\n");
@@ -110,9 +135,19 @@ const sessionEvents = Effect.gen(function* () {
   return yield* store.readEvents({ after: 0, upTo: model.sequence ?? 0, sessionId: S });
 });
 
+const question = Effect.fnUntraced(function* (text: string) {
+  const model = yield* waitFor((m) =>
+    [...(m.sessions.get(S)?.pending.values() ?? [])].some((request) => request.detail === text)
+  );
+
+  const pending = [...model.sessions.get(S)!.pending.values()].find((r) => r.detail === text)!;
+
+  return { model, pending };
+});
+
 describe("message_user", () => {
   test("a decision waits in Needs You, notifies, and returns the user's answer", async () => {
-    const { layer, driver } = setup();
+    const { layer, driver, modeApplied } = setup();
 
     const { result, pending, state, pushed, responses } = await run(
       layer,
@@ -126,11 +161,10 @@ describe("message_user", () => {
           options: [{ label: "Ship", description: "Cut it now" }, { label: "Wait" }],
         }).pipe(Effect.forkScoped);
 
-        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
-        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+        const { model, pending } = yield* question("Ship the beta tonight?");
 
-        const opened = (yield* sessionEvents).find((e) =>
-          Predicate.isTagged(e.event, "ApprovalRequested")
+        const opened = (yield* sessionEvents).find(
+          (e) => DomainEvent.guards.ApprovalRequested(e.event) && e.event.request.id === pending.id
         )!;
 
         // What the phone and desktop push from that event, as `push/plan.ts` plans it.
@@ -158,7 +192,7 @@ describe("message_user", () => {
         yield* dispatch(
           Command.cases.SetPermissionMode.make({ sessionId: S, permissionMode: "auto" })
         );
-        yield* waitUntil(() => (driver.latest(S)?.modes.length ?? 0) > 0);
+        yield* Deferred.await(modeApplied);
 
         return {
           result,
@@ -199,7 +233,7 @@ describe("message_user", () => {
         return {
           result,
           events: (yield* sessionEvents).map((e) => e.event._tag),
-          model: yield* waitFor(() => true),
+          model: yield* (yield* EventStore).model,
         };
       })
     );
@@ -212,23 +246,10 @@ describe("message_user", () => {
   });
 
   test.each(["update", "decision"] as const)("%s cannot send choices in its text", async (kind) => {
-    const { layer } = setup();
-    await run(
-      layer,
-      Effect.gen(function* () {
-        yield* startWorking;
-        const call = yield* messageUser;
-
-        const result = yield* call({ kind, text: "1. Cedar\n2. Birch" }).pipe(
-          Effect.timeout("1 second")
-        );
-
-        expect(result.structuredContent?.findings).toMatchObject([{ code: "E-PROSE-CHOICES" }]);
-        expect(
-          (yield* sessionEvents).some(({ event }) => DomainEvent.guards.ApprovalRequested(event))
-        ).toBe(false);
-      })
-    );
+    const call = catalogCall(() => Effect.die("invalid prose reached askUser"));
+    const result = await Effect.runPromise(call({ kind, text: "1. Cedar\n2. Birch" }));
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent?.findings).toMatchObject([{ code: "E-PROSE-CHOICES" }]);
   });
 
   test("attached Navigator prose stays inspectable without live reply deltas or a reply preview", async () => {
@@ -258,13 +279,29 @@ describe("message_user", () => {
         });
         const turnId = (yield* store.model).sessions.get(S)!.turns.at(-1)!.id;
         const seen: Array<SessionStreamItem> = [];
+        const ready = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<void>();
         yield* engine
           .subscribeSession({ sessionId: S, afterSequence: null, turnLimit: null, liveItems: true })
           .pipe(
-            Stream.runForEach((item) => Effect.sync(() => void seen.push(item))),
+            Stream.runForEach((item) => {
+              seen.push(item);
+
+              if (SessionStreamItem.guards.Synchronized(item))
+                return Deferred.succeed(ready, undefined);
+
+              if (
+                SessionStreamItem.guards.Event(item) &&
+                DomainEvent.guards.TurnEnded(item.envelope.event) &&
+                item.envelope.event.turn.id === turnId
+              )
+                return Deferred.succeed(ended, undefined);
+
+              return Effect.void;
+            }),
             Effect.forkScoped
           );
-        yield* waitUntil(() => seen.some(SessionStreamItem.guards.Synchronized));
+        yield* Deferred.await(ready);
 
         const item = TurnItem.cases.AssistantMessage.make({
           id: "private-reply",
@@ -279,12 +316,7 @@ describe("message_user", () => {
             HarnessEvent.ItemCompleted({ turnId, item }),
             HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
           );
-        yield* waitUntil(() =>
-          seen.some(
-            (i) =>
-              SessionStreamItem.guards.Event(i) && DomainEvent.guards.TurnEnded(i.envelope.event)
-          )
-        );
+        yield* Deferred.await(ended);
         expect(seen.filter(SessionStreamItem.guards.Delta)).toEqual([]);
         expect(
           seen.flatMap((item) => (SessionStreamItem.guards.ItemProgress(item) ? [item.item] : []))
@@ -310,8 +342,7 @@ describe("message_user", () => {
 
         const first = yield* call({ kind: "decision", text: "Pause A3?" }).pipe(Effect.forkScoped);
 
-        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
-        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+        const { pending } = yield* question("Pause A3?");
         yield* dispatch(
           Command.cases.RespondToApproval.make({
             sessionId: S,
@@ -323,17 +354,25 @@ describe("message_user", () => {
 
         const second = yield* call({ kind: "decision", text: "Retry A4?" }).pipe(Effect.forkScoped);
 
-        yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
+        const { pending: secondQuestion } = yield* question("Retry A4?");
         const harness = driver.latest(S)!;
         harness.emit(
           HarnessEvent.TurnEnded({
-            turnId: harness.turns[0]!.turnId,
+            turnId: secondQuestion.turnId,
             status: "interrupted",
             error: null,
           })
         );
 
-        return [dismissed, yield* Fiber.join(second)] as const;
+        const ended = yield* Fiber.join(second);
+
+        const withdrawn = (yield* sessionEvents).flatMap(({ event }) =>
+          DomainEvent.guards.ApprovalWithdrawn(event) ? [event.requestId] : []
+        );
+
+        expect(withdrawn).toEqual([secondQuestion.id]);
+
+        return [dismissed, ended] as const;
       })
     );
 
@@ -344,18 +383,37 @@ describe("message_user", () => {
   test("a retried decision with the same requestId waits on the open question (ENG-1236)", async () => {
     const { layer } = setup();
 
-    const { results, opened } = await run(
+    await run(
       layer,
       Effect.gen(function* () {
         yield* startWorking;
-        const call = yield* messageUser;
-        const input = { kind: "decision", text: "Ship the beta tonight?", requestId: "q1" };
-        const first = yield* call(input).pipe(Effect.forkScoped);
-        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
-        const retry = yield* call(input).pipe(Effect.forkScoped);
-        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+        const engine = yield* Engine;
+        const input = { kind: "decision", text: "Ship the beta tonight?" } as const;
+        let asks = 0;
 
-        yield* Effect.sleep("20 millis");
+        const hook = messageUserHook((id, request) =>
+          Effect.sync(() => asks++).pipe(Effect.andThen(engine.askUser(id, request)))
+        );
+
+        const call = hook(input, {
+          binding,
+          submit: () => Effect.die("message_user should not submit a Constellation command"),
+          attempt: () => Effect.die("message_user should not resolve an Attempt"),
+        }).pipe(
+          Effect.provideService(CallCommandId, CommandId.make("test-question-q1")),
+          Effect.provideService(
+            CallIdempotency,
+            idempotency(() => 0)
+          )
+        );
+
+        const first = yield* Effect.forkScoped(call, { startImmediately: true });
+        const { pending } = yield* question(input.text);
+        // The hook enters single-flight synchronously; the immediate child reaches the live wait.
+        const retry = yield* Effect.forkScoped(call, { startImmediately: true });
+        expect(first.pollUnsafe()).toBeUndefined();
+        expect(retry.pollUnsafe()).toBeUndefined();
+        expect(asks).toBe(1);
         yield* dispatch(
           Command.cases.RespondToApproval.make({
             sessionId: S,
@@ -363,28 +421,11 @@ describe("message_user", () => {
             decision: ApprovalDecision.cases.Answer.make({ text: "Ship" }),
           })
         );
-
-        const results = [yield* Fiber.join(first), yield* Fiber.join(retry)];
-
-        const opened = (yield* sessionEvents).filter((e) =>
-          Predicate.isTagged(e.event, "ApprovalRequested")
-        ).length;
-
-        return { results, opened };
+        expect((yield* Fiber.join(first)).summary).toBe("The user answered: Ship");
+        expect((yield* Fiber.join(retry)).summary).toBe("The user answered: Ship");
+        expect(asks).toBe(1);
       })
     );
-
-    expect(opened).toBe(1);
-    expect(results.map((result) => textOf(result).split("\n"))).toEqual([
-      [
-        "The user answered: Ship",
-        "Next: Act on the answer: steer the Lead with message_lead if it changes the plan.",
-      ],
-      [
-        "The user answered: Ship",
-        "Next: Act on the answer: steer the Lead with message_lead if it changes the plan.",
-      ],
-    ]);
   });
 
   test("a retry after the user answered gets that answer and asks nothing (ENG-1236)", async () => {
@@ -397,8 +438,7 @@ describe("message_user", () => {
         const call = yield* messageUser;
         const input = { kind: "decision", text: "Ship the beta tonight?", requestId: "q1" };
         const asking = yield* call(input).pipe(Effect.forkScoped);
-        const model = yield* waitFor((m) => (m.sessions.get(S)?.pending.size ?? 0) > 0);
-        const pending = [...model.sessions.get(S)!.pending.values()][0]!;
+        const { pending } = yield* question(input.text);
 
         yield* dispatch(
           Command.cases.RespondToApproval.make({
@@ -411,7 +451,7 @@ describe("message_user", () => {
         const retry = yield* call(input);
 
         const opened = (yield* sessionEvents).filter((e) =>
-          Predicate.isTagged(e.event, "ApprovalRequested")
+          DomainEvent.guards.ApprovalRequested(e.event)
         ).length;
 
         return { first, retry, opened };

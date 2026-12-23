@@ -33,7 +33,9 @@ test("data_sources says which sources are down, and where Polaris looks when the
   expect(listed.split("\n").find((line) => line.startsWith("analytics"))).toEndWith(
     "unreachable: connection refused"
   );
-  expect(listed.split("\n").find((line) => line.startsWith("app"))).not.toContain("unreachable");
+  const app = listed.split("\n").find((line) => line.startsWith("app "));
+  expect(app).toStartWith("app ");
+  expect(app).not.toContain("unreachable");
 
   expect(text(await withSources([]).tool("data_sources").call({}))).toContain(
     "Polaris looks in .env, compose and config files; the user can add a source in Data (⌘4)."

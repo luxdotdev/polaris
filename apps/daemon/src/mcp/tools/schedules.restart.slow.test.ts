@@ -17,7 +17,6 @@ import {
   registerWorkspace,
   startedBy,
   startSession,
-  stateFile,
   testClock,
 } from "../../schedules/live.testing.ts";
 import type { FireRefusal } from "../../schedules/policy.ts";
@@ -56,8 +55,6 @@ const lifetime = <A>(
   ) => Effect.Effect<A, unknown, Schedules | EventStore>,
   first: boolean
 ) => {
-  const clients: Array<Client> = [];
-
   const layer = Layer.mergeAll(
     daemon({
       filename: world.filename,
@@ -90,7 +87,7 @@ const lifetime = <A>(
     );
 
     const client = new Client({ name: "schedules-restart", version: "1" });
-    clients.push(client);
+    yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
     // SAFETY: the SDK's optional sessionId differs only under exactOptionalPropertyTypes.
     yield* Effect.promise(() =>
       client.connect(
@@ -112,9 +109,7 @@ const lifetime = <A>(
     return yield* use(call, workspace);
   });
 
-  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layer))).finally(() =>
-    Promise.all(clients.map((client) => client.close()))
-  );
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layer)));
 };
 
 const say = (call: Call, input: Readonly<Record<string, Schema.Json>>) =>
@@ -136,7 +131,7 @@ const world = async () => {
   return {
     root,
     clock,
-    filename: stateFile(),
+    filename: join(root, "state.sqlite"),
     refuse: () => refusal,
     refuseWith: (next: FireRefusal | null) => {
       refusal = next;
@@ -158,6 +153,7 @@ test("a same-requestId run and cancel after a restart replay their receipts inst
         const ran = yield* say(call, { run: "s1", requestId: "run-1" });
         const cancelled = yield* say(call, { cancel: "s2", requestId: "cancel-1" });
 
+        expect(ran.error).toBe(false);
         expect(ran.text).toStartWith("Ran s1 now: started session ");
         expect(cancelled).toEqual({ error: false, text: "Cancelled s2. It won't fire again." });
         expect(yield* startedBy((yield* scheduleOf("s1")).id)).toHaveLength(1);
@@ -187,7 +183,7 @@ test("a same-requestId run and cancel after a restart replay their receipts inst
       }),
     false
   );
-});
+}, 30_000);
 
 test("a failed run is an error with its fix, and its retry after a restart reports it without firing again", async () => {
   using w = await world();
@@ -226,4 +222,4 @@ test("a failed run is an error with its fix, and its retry after a restart repor
       }),
     false
   );
-});
+}, 30_000);

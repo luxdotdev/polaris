@@ -5,6 +5,8 @@ import { propTest } from "@anomaly/tear/pbt/bun";
 import { Redacted, type Schema } from "effect";
 import { dataValue, safeDataText } from "./dataFormat.ts";
 
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x5bda_0001n };
+
 const secret = gen
   .array(gen.constantFrom("a", "b", "x", "z", "1", "2", "9", "_", "-"), {
     minLength: 6,
@@ -80,6 +82,7 @@ const cleanJsonValue: ReturnType<typeof gen.recursive<Schema.Json>> = gen.recurs
 
 propTest(
   "safeDataText scrubs known secrets, strips control/VT sequences, keeps the rest, and is idempotent",
+  prOptions,
   property(
     secret,
     wsNoise,
@@ -96,7 +99,14 @@ propTest(
       const outSplit = safeDataText(split, known);
 
       expect(outRaw, "secret-scrubbed-rest-kept").toBe(`${preOut}[redacted]${postOut}`);
-      expect(outSplit.includes(s), "whitespace-split-secret-not-reassembled").toBe(false);
+
+      if (ws === "") expect(outSplit).toBe(`${preOut}[redacted]${postOut}`);
+      else {
+        expect(outSplit).toStartWith(preOut);
+        expect(outSplit).toEndWith(postOut);
+        expect(outSplit).not.toContain(s);
+      }
+
       expect(/\p{Cc}/u.test(outSplit), "no-control-chars").toBe(false);
       expect(safeDataText(outRaw, known), "safeDataText-idempotent").toBe(outRaw);
     }
@@ -105,6 +115,7 @@ propTest(
 
 propTest(
   "dataValue masks sensitive keys, keeps every other key and value, and is idempotent",
+  prOptions,
   property(cleanJsonValue, (value) => {
     const once = dataValue(value);
 
@@ -115,6 +126,7 @@ propTest(
 
 propTest(
   "dataValue redacts sensitive keys at any depth in plain objects and Json tags",
+  prOptions,
   property(
     sensitiveKey,
     secret,
@@ -173,6 +185,7 @@ test("dataFormat-object-key-cc-bypasses-sensitive", () => {
 test("dataFormat-clip-not-idempotent", () => {
   const once = dataValue("a".repeat(201));
 
+  expect(once).toBe(`${"a".repeat(200)}…(+1 chars)`);
   expect(dataValue(once), "clipped-string-idempotent").toEqual(once);
 });
 

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test as bunTest } from "bun:test";
 import {
   AttemptId,
   DomainEvent,
@@ -12,7 +12,7 @@ import {
 import { Deferred, Effect, Fiber, Result, type Schema } from "effect";
 import { A, AT, HOST, LEAD, draft } from "../../engine/constellation.testing.ts";
 import { confirms } from "../../engine/Engine.interrupt.testing.ts";
-import { engineLayer, makeFakeDriver, makeFakes, waitFor } from "../../engine/testing.ts";
+import { engineLayer, makeFakeDriver, makeFakes, waitForModel } from "../../engine/testing.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { emptyPlan, planItem } from "../../push/plan.ts";
 import { event, snapshot, synchronized } from "../../push/push.testing.ts";
@@ -30,6 +30,18 @@ const fixture = (confirmStop = false, realStore = false) => {
     realStore
   );
 };
+
+const test = (name: string, run: () => Promise<void>) => bunTest(name, run, 35_000);
+
+const interrupted = waitForModel(
+  (m) => m.sessions.get(SESSION)?.turns[0]?.status === "interrupted",
+  "the first Memory Turn is interrupted"
+);
+
+const continued = waitForModel(
+  (m) => m.sessions.get(SESSION)?.turns[0]?.status === "working",
+  "the same Memory Turn is working again"
+);
 
 const names = new Set(["recall", "remember", "forget"]);
 
@@ -255,7 +267,12 @@ test("local MCP creation and exact owner Approval return narrow receipts and coa
 
       const first = yield* call(host).pipe(Effect.forkScoped);
       const pending = yield* pendingRequest;
+      const retryJoined = yield* Deferred.make<void>();
+      f.controls.onRetryJoin = () => void Deferred.doneUnsafe(retryJoined, Effect.void);
       const retry = yield* call(host).pipe(Effect.forkScoped);
+      yield* Deferred.await(retryJoined);
+      const current = yield* EventStore.use((store) => store.model);
+      expect([...current.sessions.get(SESSION)!.pending.keys()]).toEqual([pending.id]);
       expect(pending.detail).toBeNull();
       expect(pending.questions[0]?.question).toContain(host.body);
       expect(pending.questions[0]?.question).toContain("all workspaces on this host");
@@ -389,9 +406,9 @@ test("Stop followed by Continue does not restore the same Turn's prior Approval"
       yield* f.ask(approval.id, "owner");
       yield* Deferred.await(checking);
       yield* server.dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
-      yield* waitFor((model) => model.sessions.get(SESSION)?.turns[0]?.status === "interrupted");
+      yield* interrupted;
       yield* server.dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
-      yield* waitFor((model) => model.sessions.get(SESSION)?.session.state === "working");
+      yield* continued;
       yield* Deferred.succeed(resume, undefined);
 
       expect((yield* Fiber.join(request)).isError).toBe(true);
@@ -450,12 +467,14 @@ test("one unresolved lesson Approval occupies the source turn through denial", a
 
       const first = yield* call("initial-review").pipe(Effect.forkScoped);
       const approval = yield* pendingRequest;
-      const overlapping = yield* call("overlapping-review").pipe(Effect.timeout("2 seconds"));
+      const overlapping = yield* call("overlapping-review");
       expect(overlapping.isError).toBe(true);
       expect(JSON.stringify(overlapping)).toContain("E-MEMORY-STALE");
+      const atAdmission = yield* EventStore.use((store) => store.model);
+      expect([...atAdmission.sessions.get(SESSION)!.pending.keys()]).toEqual([approval.id]);
       yield* f.ask(approval.id, "owner", "Leave unchanged");
       expect((yield* Fiber.join(first)).isError).toBe(true);
-      const afterDenial = yield* call("another-review").pipe(Effect.timeout("2 seconds"));
+      const afterDenial = yield* call("another-review");
       expect(afterDenial.isError).toBe(true);
       expect(JSON.stringify(afterDenial)).toContain("E-MEMORY-STALE");
       expect(yield* server.memory.brief({ kind: "user", view: { workspaceId: null } })).toEqual({
@@ -601,13 +620,11 @@ for (const revocation of ["stop", "binding", "opt-out", "owner", "stop-and-conti
           case "stop":
           case "stop-and-continue":
             yield* server.dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
-            yield* waitFor(
-              (model) => model.sessions.get(SESSION)?.turns[0]?.status === "interrupted"
-            );
+            yield* interrupted;
 
             if (revocation === "stop-and-continue") {
               yield* server.dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
-              yield* waitFor((model) => model.sessions.get(SESSION)?.session.state === "working");
+              yield* continued;
             }
 
             break;

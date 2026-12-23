@@ -40,7 +40,7 @@ test("F11: one long attribute (a 14k-char SQL statement) pushes the exception st
     expect(output).toContain("src/invoices.ts:22:3");
   }));
 
-test("F12: the 8-hex span prefix printed by `trace` is not unique within the trace, so `span` refuses it", () =>
+test("F12: the span id printed by `trace` resolves the right span despite a colliding prefix", () =>
   withStoredTools(async (f) => {
     await f.ingest([
       makeSpan(1, undefined, "R", 100, 0),
@@ -51,7 +51,10 @@ test("F12: the 8-hex span prefix printed by `trace` is not unique within the tra
     const shown = /child b .*span ([0-9a-f]+)/.exec(output)![1]!;
     const result = await f.tool("span").call({ trace: TRACE_ID, span: shown });
 
-    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent?.span).toMatchObject({
+      id: "abcdef0100000002",
+      name: "child b",
+    });
   }));
 
 test("F13: an uppercase trace id gets a generic E-INPUT that doesn't say ids are lowercase hex", () =>

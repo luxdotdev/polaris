@@ -167,6 +167,7 @@ test("claim keeps a given branch and commits without listing commits in git", as
 
   if (!Predicate.isTagged(command, "WorkerClaim")) throw new Error("No claim submitted");
   expect(command.claim.branch).toBe("elsewhere");
+  expect(command.claim.commits).toEqual(["abc1234"]);
   expect(commitsAsked).toEqual([]);
 });
 

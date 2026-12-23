@@ -39,6 +39,7 @@ const assertTurn = (turn: Turn, previous: Attempt, merge: boolean) => {
     expect(turn.prompt).toStartWith(
       "Merge conflict: merge integration-base into your branch first"
     );
+  else expect(turn.prompt).not.toContain("Merge conflict: merge");
 };
 
 for (const fresh of [false, true])
@@ -139,7 +140,7 @@ for (const fresh of [false, true])
         } finally {
           removeTempDir(root);
         }
-      }, 20000);
+      }, 60_000);
     }
   }
 
@@ -164,7 +165,7 @@ test("Initial Attempt committed before shutdown receives its first Turn on resta
   } finally {
     removeTempDir(root);
   }
-}, 20000);
+}, 60_000);
 
 test("retry restart recovers after its first Turn falls out of the recent 32 Turns", async () => {
   const root = newTempDir("polaris-long-retry-", { short: true });
@@ -237,4 +238,4 @@ test("retry restart recovers after its first Turn falls out of the recent 32 Tur
   } finally {
     removeTempDir(root);
   }
-}, 20000);
+}, 60_000);

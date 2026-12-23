@@ -24,7 +24,6 @@ const Reply = Schema.Struct({
 test("real OTLP receiver to SQLite to MCP HTTP resolves each binding's session, checkout and current Turn", async () => {
   const root = newTempDir("t2-mcp-http-", { short: true });
   const cwd = join(root, "package");
-  await mkdir(cwd);
 
   const workspace = new Workspace({
     id: plainBinding.workspaceId,
@@ -36,18 +35,20 @@ test("real OTLP receiver to SQLite to MCP HTTP resolves each binding's session, 
     registeredAt: new Date().toISOString(),
   });
 
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = probe.port!;
-  await probe.stop(true);
-
-  const layer = TraceRuntime.layerAt(join(root, "trace-tokens.json"), port).pipe(
-    Layer.provideMerge(TraceStore.layerAt(join(root, "traces.sqlite"))),
-    Layer.provideMerge(TraceSessions.layer),
-    Layer.provideMerge(EventStore.layerSqlite(":memory:")),
-    Layer.provideMerge(McpTokens.layer(join(root, "mcp.sqlite")))
-  );
-
   try {
+    await mkdir(cwd);
+
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const port = probe.port!;
+    await probe.stop(true);
+
+    const layer = TraceRuntime.layerAt(join(root, "trace-tokens.json"), port).pipe(
+      Layer.provideMerge(TraceStore.layerAt(join(root, "traces.sqlite"))),
+      Layer.provideMerge(TraceSessions.layer),
+      Layer.provideMerge(EventStore.layerSqlite(":memory:")),
+      Layer.provideMerge(McpTokens.layer(join(root, "mcp.sqlite")))
+    );
+
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -82,7 +83,10 @@ test("real OTLP receiver to SQLite to MCP HTTP resolves each binding's session, 
             const token = yield* tokens.issue(binding);
             yield* Effect.promise(async () => {
               const span = spanFixture({ id: "abcdef1234567890" });
-              expect((await postTraces(setup.endpoint!, traceFixture([span]))).status).toBe(200);
+
+              if (setup.endpoint === null)
+                throw new Error("The Trace Runtime did not issue an endpoint");
+              expect((await postTraces(setup.endpoint, traceFixture([span]))).status).toBe(200);
 
               const call = async (name: string, args: Schema.Json) => {
                 const response = await fetch(`${origin}/mcp/${token}`, {

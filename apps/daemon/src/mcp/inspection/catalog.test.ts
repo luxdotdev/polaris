@@ -203,10 +203,17 @@ test("turning Developer Mode off during a snapshot drops the pending result", as
   const pending = tool.call({});
   await Effect.runPromise(Deferred.await(started));
   enabled = false;
-  await Effect.runPromise(Deferred.succeed(result, { capturedAt: 999, windows: [] }));
+  const title = "Pending snapshot marker";
+  await Effect.runPromise(
+    Deferred.succeed(result, {
+      capturedAt: 999,
+      windows: [desktopWindow(title, true, "main")],
+    })
+  );
   const answer = await pending;
   expect(answer.isError).toBe(true);
-  expect(answer.content[0]?.text).not.toContain("999");
+  expect(answer.structuredContent).toMatchObject({ findings: [{ code: "E-DEVELOPER-MODE" }] });
+  expect(JSON.stringify(answer)).not.toContain(title);
 });
 
 const desktopWindow = (title: string, focused: boolean, view: string) => ({
