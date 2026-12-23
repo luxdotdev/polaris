@@ -11,14 +11,14 @@
  *
  * Each reports the time to the first file and to the last parsed batch, scroll frames
  * against the display's own interval, the app's memory (Electron's `getAppMetrics`) and
- * the Daemon's peak RSS while it diffs. Budgets: frame p95 at most 1.5 intervals, at most
+ * the Daemon's peak RSS and physical footprint while it diffs. Budgets: frame p95 at most 1.5 intervals, at most
  * 2% dropped, the app under 1 GB.
  *
  *   node scripts/reviewBench.ts [--quick] [--scenes full,huge] [--json <path>] [--profile <prefix>]
  *
  * Build the app first (`bun run --cwd apps/desktop build`). Exits 1 when a budget is missed.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,7 @@ import { Schema } from "effect";
 import { type ElectronApplication, type Page } from "playwright-core";
 import { startDaemon } from "./lib/daemon.ts";
 import { scriptedElectron as electron, APP_DIR, electronBinary } from "./lib/electron.ts";
+import { watchMemory } from "./lib/memoryPeak.ts";
 import { seenUserData } from "./lib/userData.ts";
 
 const args = process.argv.slice(2);
@@ -176,16 +177,6 @@ const processBreakdown = async (app: ElectronApplication) =>
       .join(", ")
   );
 
-const rssMiB = (pid: number | undefined) => {
-  if (pid === undefined) return 0;
-
-  const out = spawnSync("ps", ["-o", "rss=", "-p", String(pid)])
-    .stdout.toString()
-    .trim();
-
-  return Number(out) / 1024;
-};
-
 /** Frame intervals (ms) while scrolling `selector` by 240 px a frame (about 40k px/s at 180 Hz). */
 const scrollFrames = async (page: Page, selector: string, frames: number) =>
   framesOf(
@@ -239,6 +230,7 @@ interface SceneResult {
   /** The whole app after scrolling 144,000 px (freed pages the renderer keeps included). */
   readonly appScrolledMiB: number;
   readonly daemonPeakRssMiB: number;
+  readonly daemonPeakFootprintMiB: number | null;
   readonly ok: boolean;
 }
 
@@ -258,20 +250,6 @@ const launch = () =>
       POLARIS_DESKTOP_HIDDEN: "0",
     },
   });
-
-const peakRss = () => {
-  let peak = rssMiB(daemon.pid);
-
-  const timer = setInterval(() => {
-    peak = Math.max(peak, rssMiB(daemon.pid));
-  }, 50);
-
-  return () => {
-    clearInterval(timer);
-
-    return peak;
-  };
-};
 
 const runScene = async (scene: SceneName): Promise<SceneResult> => {
   const dir = join(home, scene);
@@ -294,8 +272,7 @@ const runScene = async (scene: SceneName): Promise<SceneResult> => {
 
     const interval = await idleInterval(page);
     const idle = await appMiB(app);
-    const daemonBefore = rssMiB(daemon.pid);
-    const stopPeak = peakRss();
+    const memory = await watchMemory(daemon.pid ?? 0);
     const started = Date.now();
 
     await page.evaluate(
@@ -312,7 +289,8 @@ const runScene = async (scene: SceneName): Promise<SceneResult> => {
     await page.locator("[data-testid=review-diff][data-complete]").waitFor({ timeout: 300_000 });
 
     const completeMs = Date.now() - started;
-    const daemonPeak = stopPeak();
+    const daemonPeak = memory.stop();
+    const footprint = (mib: number | null) => (mib === null ? "?" : Math.round(mib));
 
     await page.waitForTimeout(2000);
 
@@ -324,7 +302,9 @@ const runScene = async (scene: SceneName): Promise<SceneResult> => {
     const settled = await appMiB(app);
 
     const target =
-      scene === "list-only" ? "[data-testid=review-files] .overflow-y-auto" : ".review-diff";
+      scene === "list-only"
+        ? "[data-testid=review-files] .overflow-y-auto"
+        : "[data-testid=review-diff] .polaris-diff";
 
     const profile = option("--profile");
     const cdp = profile === null ? null : await page.context().newCDPSession(page);
@@ -358,7 +338,7 @@ const runScene = async (scene: SceneName): Promise<SceneResult> => {
     const p95 = pct(deltas, 95);
 
     console.log(
-      `review-bench ${scene}: ${changes.length} files (${(patchBytes / 1048576).toFixed(1)} MiB patch), first file ${firstFileMs} ms, parsed ${completeMs} ms; frames p50/p95/p99/max ${pct(deltas, 50).toFixed(1)}/${p95.toFixed(1)}/${pct(deltas, 99).toFixed(1)}/${pct(deltas, 100).toFixed(1)} ms (interval ${interval.toFixed(1)}), dropped ${(dropped * 100).toFixed(1)}%; app ${Math.round(idle)} idle → ${Math.round(settled)} open → ${Math.round(scrolled)} MiB scrolled (${await processBreakdown(app)}); daemon ${Math.round(daemonBefore)} → peak ${Math.round(daemonPeak)} MiB while diffing`
+      `review-bench ${scene}: ${changes.length} files (${(patchBytes / 1048576).toFixed(1)} MiB patch), first file ${firstFileMs} ms, parsed ${completeMs} ms; frames p50/p95/p99/max ${pct(deltas, 50).toFixed(1)}/${p95.toFixed(1)}/${pct(deltas, 99).toFixed(1)}/${pct(deltas, 100).toFixed(1)} ms (interval ${interval.toFixed(1)}), dropped ${(dropped * 100).toFixed(1)}%; app ${Math.round(idle)} idle → ${Math.round(settled)} open → ${Math.round(scrolled)} MiB scrolled (${await processBreakdown(app)}); daemon RSS ${Math.round(memory.before.rssMiB)} → peak ${Math.round(daemonPeak.rssMiB)} MiB, footprint ${footprint(memory.before.footprintMiB)} → ${footprint(daemonPeak.footprintMiB)} MiB while diffing`
     );
 
     return {
@@ -373,7 +353,8 @@ const runScene = async (scene: SceneName): Promise<SceneResult> => {
       droppedShare: dropped,
       appMiB: settled,
       appScrolledMiB: scrolled,
-      daemonPeakRssMiB: daemonPeak,
+      daemonPeakRssMiB: daemonPeak.rssMiB,
+      daemonPeakFootprintMiB: daemonPeak.footprintMiB,
       ok:
         p95 <= interval * BUDGET.frameP95Intervals &&
         dropped <= BUDGET.droppedShare &&

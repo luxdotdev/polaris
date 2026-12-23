@@ -33,4 +33,4 @@ The background in `highlightToHtml`'s `<pre>` is `--color-panel`, the Editor's; 
 
 ## Pierre
 
-Pierre's diffs register the same theme (`features/diffs/theme.ts`, `registerDiffThemes`) with the background `--polaris-diff-bg`, and highlight with `preferredHighlighter: "highlights"`, in the worker pool and on the main thread. `@pierre/diffs` 1.6.4 bundles its own `@pierre/highlights` (0.4.0) for that; this module pins 0.5.1. The theme is plain data both read.
+Pierre's diffs register the same theme (`features/diffs/theme.ts`, `registerDiffThemes`) with the background `--polaris-diff-bg`, and highlight with `preferredHighlighter: "highlights"`, in the worker pool and on the main thread. `@pierre/diffs` pins an exact `@pierre/highlights`, and this module pins the same one, so the renderer bundles one copy: move both pins together. The theme is plain data both read.

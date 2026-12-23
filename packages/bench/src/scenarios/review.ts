@@ -2,7 +2,7 @@
  * review: Review on Pierre Diffs under load (ENG-218, ENG-230), on the built Desktop App
  * against a real Daemon. Runs `apps/desktop/scripts/reviewBench.ts` (Node, Playwright's
  * Electron launcher) and reads its JSON: each scene's parse time, scroll frames against
- * the display's interval, the app's memory and the Daemon's peak RSS while it diffs.
+ * the display's interval, the app's memory and the Daemon's peak footprint and RSS while it diffs.
  * Build the app first: `bun run --cwd apps/desktop build`.
  */
 import { spawnSync } from "node:child_process";
@@ -29,6 +29,7 @@ const SceneResult = Schema.Struct({
   appMiB: Schema.Number,
   appScrolledMiB: Schema.Number,
   daemonPeakRssMiB: Schema.Number,
+  daemonPeakFootprintMiB: Schema.NullOr(Schema.Number),
   ok: Schema.Boolean,
 });
 
@@ -52,6 +53,11 @@ const sceneMetrics = (name: string, scene: typeof SceneResult.Type) =>
     [`${name}_daemon_peak_rss_mib`]: rss(
       memory(scene.daemonPeakRssMiB * MiB, { tolerance: MEMORY_TOLERANCE })
     ),
+    ...(scene.daemonPeakFootprintMiB !== null && {
+      [`${name}_daemon_peak_footprint_mib`]: memory(scene.daemonPeakFootprintMiB * MiB, {
+        tolerance: MEMORY_TOLERANCE,
+      }),
+    }),
   }) satisfies Record<string, Metric>;
 
 export const review: Scenario = {
