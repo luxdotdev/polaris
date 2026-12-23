@@ -10,7 +10,7 @@ import {
   type VerdictReason,
 } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { counted, grouped } from "../home/model/format.ts";
 import { askToFixCommand, flaggedCode, verdictCommand } from "../review/actions.ts";
@@ -21,10 +21,15 @@ import { diffPalette } from "../review/palette.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../review/severity.tsx";
 import { reviewSlot } from "../review/submissions.ts";
 import { useReviewSubmissions } from "../review/useSubmissions.ts";
+import { shownConnection } from "../constellation/feed.ts";
+import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
+import { useAfter } from "../runtime/useAfter.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
 import { contextOf, type OtherFile, type TurnContext } from "./context.ts";
+import { ContextGate } from "./ContextGate.tsx";
+import type { ContextShownInput } from "./contextShown.ts";
 import { contextRows, summaryOf, type TurnFiles } from "./contextRows.ts";
 import { useSessionContext, useTurnFiles } from "./useSessionContext.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
@@ -136,6 +141,18 @@ const Also = ({
 
 const NOTHING = new Set<string>();
 
+const noSubscribe = () => () => undefined;
+
+/** The Host's Connection State, a brief reconnect kept quiet; null connection reads connected. */
+const useShownConnection = (connection: HostConnection | null) => {
+  const state = useSyncExternalStore(
+    connection?.subscribe ?? noSubscribe,
+    () => connection?.status().state ?? "connected"
+  );
+
+  return shownConnection(state, useAfter(state !== "connected"));
+};
+
 export const ContextPane = ({
   hostId,
   sessionId,
@@ -146,6 +163,7 @@ export const ContextPane = ({
 }: ContextPaneProps) => {
   const connection = useHost(hostId);
   const data = useSessionContext(connection, sessionId);
+  const connected = useShownConnection(connection);
   const turns = data.fold?.turns ?? [];
   const submissions = useReviewSubmissions(hostId, useLiveHost(connection));
   const [failure, setFailure] = useState<string | null>(null);
@@ -222,8 +240,10 @@ export const ContextPane = ({
 
   return (
     <ContextView
+      folded={data.fold !== null}
+      connection={connected}
+      hostName={connection?.name ?? null}
       context={context}
-      connecting={data.fold === null}
       files={files}
       rows={rows}
       failure={failure}
@@ -234,10 +254,7 @@ export const ContextPane = ({
   );
 };
 
-export interface ContextViewProps {
-  readonly context: TurnContext | null;
-  /** True until the thread's fold arrives. */
-  readonly connecting: boolean;
+export interface ContextViewProps extends ContextShownInput {
   readonly files: TurnFiles;
   readonly rows: ReadonlyArray<DiffRow>;
   readonly failure: string | null;
@@ -248,28 +265,34 @@ export interface ContextViewProps {
 
 /** The pane as drawn from its data: the data boundary the dev gallery feeds worst cases through. */
 export const ContextView = ({
+  folded,
+  connection,
+  hostName,
+  context: focused,
+  ...pane
+}: ContextViewProps) => (
+  <ContextGate
+    folded={folded}
+    connection={connection}
+    hostName={hostName}
+    context={focused}
+    pane={(context) => <Focused {...pane} context={context} />}
+  />
+);
+
+const Focused = ({
   context,
-  connecting,
   files,
   rows,
   failure,
   actions,
   onOpenReview,
   onPick,
-}: ContextViewProps) => {
+}: Omit<ContextViewProps, keyof ContextShownInput> & { readonly context: TurnContext }) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const palette = useMemo(() => diffPalette(colours, false), [colours]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(NOTHING);
-
-  if (context === null)
-    return (
-      <View style={styles.pane}>
-        <Text style={styles.empty}>
-          {connecting ? "Connecting…" : "Tap a tool call, file or finding to inspect it."}
-        </Text>
-      </View>
-    );
 
   return (
     <View style={styles.pane}>
@@ -318,7 +341,6 @@ const useStyles = themedStyles((colours) => ({
   label: { ...mobileType.footnote, fontWeight: "500", color: colours.textStrong },
   open: { ...mobileType.footnote, color: colours.textSubtle },
   diff: { flex: 1, paddingHorizontal: 12 },
-  empty: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 40 },
   failure: { ...mobileType.footnote, color: colours.failedText, paddingHorizontal: 20 },
   also: {
     marginHorizontal: 20,
