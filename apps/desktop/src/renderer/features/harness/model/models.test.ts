@@ -103,6 +103,7 @@ describe("changing Model in a session", () => {
     canFork: true,
     turnInFlight: false,
     hasFinishedTurn: true,
+    archived: false,
   };
 
   test("between Turns, a switching Harness takes SetModel", () => {
@@ -111,6 +112,13 @@ describe("changing Model in a session", () => {
 
   test("mid-Turn, SetModel waits", () => {
     expect(modelChange({ ...base, turnInFlight: true }).kind).toBe("blocked");
+  });
+
+  test("an Archived session's Model stays as it is, with the reason", () => {
+    expect(modelChange({ ...base, archived: true })).toEqual({
+      kind: "blocked",
+      reason: "Unarchive this session to switch model",
+    });
   });
 
   test("a Harness that can't switch offers a Fork on the Model", () => {

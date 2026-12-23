@@ -99,7 +99,7 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
       return;
     case "action":
       if (item.action === "web.signOut") context.commands?.runAny(item.action);
-      else actions.setPaletteOpen(true);
+      else actions.setPaletteOpen(true, item.query);
 
       return;
     case "dead-end":

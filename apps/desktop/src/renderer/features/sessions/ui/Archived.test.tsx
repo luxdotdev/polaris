@@ -1,6 +1,7 @@
 import "../../../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../../../app/slots.tsx";
+import { SessionId } from "@polaris/protocol";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -53,6 +54,8 @@ const mount = () => {
 
   const navigation = createNavigation({ app: store, storage: null });
 
+  navigation.actions.selectSession({ hostKey: "local", sessionId: SessionId.make("kept") });
+
   render(
     <AppProvider
       value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
@@ -60,9 +63,16 @@ const mount = () => {
       <ArchivedGroup hostKey="local" model={model} workspaceId="polaris" scope="w" now={0} />
     </AppProvider>
   );
+
+  return navigation;
 };
 
-const header = () => page().getByRole("button", { name: /Archived/ });
+const rowOf = (title: string) =>
+  page()
+    .getAllByTestId("archived-row")
+    .find((r) => r.textContent?.startsWith(title))!;
+
+const header = () => page().getByRole("button", { name: /Archived ?\d/ });
 
 test("folded at first with its count; opening it lists the archived sessions only", () => {
   mount();
@@ -84,18 +94,53 @@ test("folded at first with its count; opening it lists the archived sessions onl
 });
 
 test("a row's Unarchive sends UnarchiveSession for that session", async () => {
-  mount();
+  const navigation = mount();
+
   fireEvent.click(header());
 
-  const spike = page()
-    .getAllByTestId("archived-row")
-    .find((r) => r.textContent?.startsWith("spike"))!;
-
-  fireEvent.click(within(spike).getByRole("button", { name: "Unarchive" }));
+  fireEvent.click(within(rowOf("spike")).getByRole("button", { name: "Unarchive" }));
   await act(async () => {});
+  // The button is inside the row, which opens the session; Unarchive must not.
+  expect(navigation.current().sessionId).toBe(SessionId.make("kept"));
 
   const sent = bridge.sent("dispatch").map((d) => d.command);
 
   expect(sent.map((c) => c._tag)).toEqual(["UnarchiveSession"]);
   expect(sent[0] && "sessionId" in sent[0] ? `${sent[0].sessionId}` : null).toBe("spike");
+});
+
+test("a row opens its session, by click or ↵, and is the one selected", () => {
+  const navigation = mount();
+
+  fireEvent.click(header());
+  fireEvent.click(rowOf("spike"));
+  expect(navigation.current().sessionId).toBe(SessionId.make("spike"));
+  expect(rowOf("spike").getAttribute("aria-current")).toBe("true");
+
+  fireEvent.keyDown(rowOf("notes"), { key: "Enter" });
+  expect(navigation.current().sessionId).toBe(SessionId.make("notes"));
+});
+
+test("↵ on a row's Unarchive leaves the row closed", () => {
+  const navigation = mount();
+
+  fireEvent.click(header());
+  fireEvent.keyDown(within(rowOf("spike")).getByRole("button", { name: "Unarchive" }), {
+    key: "Enter",
+  });
+  expect(navigation.current().sessionId).toBe(SessionId.make("kept"));
+});
+
+test("a row's menu offers Unarchive, and neither Archive nor Pin", () => {
+  mount();
+  fireEvent.click(header());
+  fireEvent.contextMenu(rowOf("spike"));
+
+  const items = page()
+    .getAllByRole("menuitem")
+    .map((i) => i.textContent);
+
+  expect(items).toContain("Unarchive");
+  expect(items).not.toContain("Archive");
+  expect(items).not.toContain("Pin");
 });

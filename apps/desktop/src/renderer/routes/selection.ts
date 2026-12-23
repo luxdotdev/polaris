@@ -61,6 +61,11 @@ export interface NavState {
   readonly hostKey: string | null;
   readonly workspaceId: WorkspaceId | null;
   readonly sessionId: SessionId | null;
+  /**
+   * `sessionId` was already archived when chosen, so it opens read-only; a session archived while
+   * it is open gives way to the next one instead.
+   */
+  readonly readsArchived: boolean;
   readonly pane: Pane;
   readonly sidebar: SidebarView;
   /** Mission Control, the Command Palette (⇧⌘P), shortcut help (⌘/) or ⌘O: one at a time. */
@@ -94,6 +99,7 @@ export const initialNav: NavState = {
   hostKey: null,
   workspaceId: null,
   sessionId: null,
+  readsArchived: false,
   pane: "session",
   sidebar: "sessions",
   overlay: NO_OVERLAY,
@@ -187,17 +193,17 @@ const pickSession = (
 
   if (model === undefined) return null;
 
-  const inScope = (id: SessionId | null | undefined) => {
+  const inScope = (id: SessionId | null | undefined, archived = false) => {
     const entry = id === null || id === undefined ? undefined : model.sessions.get(id);
 
     return entry !== undefined &&
-      entry.session.state !== "archived" &&
+      (archived || entry.session.state !== "archived") &&
       (workspaceId === null || entry.session.workspaceId === workspaceId)
       ? entry.session.id
       : null;
   };
 
-  const chosen = inScope(nav.sessionId);
+  const chosen = inScope(nav.sessionId, nav.readsArchived);
 
   if (chosen !== null || workspaceId === null) return chosen;
 

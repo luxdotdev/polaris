@@ -270,7 +270,11 @@ export const shellCommands = ({
 
         if (s !== null) void archiveSession(s.hostKey, s.entry.session.id, s.entry.session.title);
       },
-      enabled: () => selected() !== null,
+      enabled: () => {
+        const s = selected();
+
+        return s !== null && s.entry.session.state !== "archived";
+      },
     },
     "session.openInTerminal": {
       run: () => {
@@ -292,6 +296,7 @@ export const shellCommands = ({
         return (
           s !== null &&
           s.entry.session.state !== "in-terminal" &&
+          s.entry.session.state !== "archived" &&
           (host?.status.capabilities.includes("session.terminal-handoff") ?? false)
         );
       },

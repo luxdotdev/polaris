@@ -27,14 +27,15 @@ const ending = (patch: Partial<EndingRow>): EndingRow => ({
 });
 
 const shown = (row: EndingRow, limit: UsageLimit | null = null) => {
-  const ctx: Pick<RowContext, "harness" | "limit" | "onContinue" | "onRetry"> = {
+  const ctx: Pick<RowContext, "state" | "harness" | "limit" | "onContinue" | "onRetry"> = {
+    state: "idle",
     harness: "claude",
     limit,
     onContinue: () => {},
     onRetry: () => {},
   };
 
-  // SAFETY: an ending row reads only `harness`, `limit`, `onContinue` and `onRetry`.
+  // SAFETY: an ending row reads only `state`, `harness`, `limit`, `onContinue` and `onRetry`.
   render(<ConversationRow row={row} ctx={ctx as RowContext} />);
 };
 
@@ -75,18 +76,19 @@ test("an earlier Turn of a Limited session reads as it ended, with no action", (
   expect(buttons()).toEqual([]);
 });
 
-test("Continue shows exactly for the last interrupted Turn, Retry exactly for the last failed one", () => {
+test("Continue shows exactly for the last interrupted Turn, Retry for the last failed one, neither once archived", () => {
   forEveryCombination(
     {
       status: ["interrupted", "failed"],
       canContinue: [false, true],
       canRetry: [false, true],
       limit: [null, LIMIT],
+      archived: [false, true],
     },
     (input) => {
       const view = endingOf(input);
-      const continues = input.status === "interrupted" && input.canContinue;
-      const retries = input.status === "failed" && input.canRetry;
+      const continues = !input.archived && input.status === "interrupted" && input.canContinue;
+      const retries = !input.archived && input.status === "failed" && input.canRetry;
 
       // The limit card is how a Limited session's continuable Turn ends; it carries Continue.
       expect(Predicate.isTagged(view, "Limit")).toBe(continues && input.limit !== null);
