@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSy
 import { dirname, join } from "node:path";
 import { SessionId, TurnItem } from "@polaris/protocol";
 import { Effect, Predicate, Redacted, type Scope } from "effect";
+import { callHeading, framedCallTexts, outputTexts } from "../cli/mcpGateway/callFrames.ts";
 import { waitUntil } from "../engine/testing.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { expectPrivate } from "./privacy.testing.ts";
@@ -105,6 +106,48 @@ test("redaction replaces a live secret anywhere in any session's item", async ()
   expect(own).toEqual(command("key [secret]\n", { args: ["[secret]", '"[secret]"'] }));
   // Another session's agent could read the file too, so its output is redacted as well.
   expect(other).toBe("echo [secret]");
+});
+
+const TOOLS = ["polaris.subagent", "polaris.status"];
+
+/** A gateway `call` of both tools, as the gateway frames its result. */
+const gatewayCall = (report: string, sibling: string) =>
+  TurnItem.cases.ToolCall.make({
+    id: "t1",
+    startedAt: null,
+    name: "mcp_polaris_call",
+    input: { calls: TOOLS.map((tool) => ({ tool, arguments: {} })) },
+    output: [
+      callHeading(0, TOOLS[0]!, true, [report.length]),
+      report,
+      callHeading(1, TOOLS[1]!, true, [sibling.length]),
+      sibling,
+    ].map((text) => ({ type: "text", text })),
+    status: "completed",
+  });
+
+const framesOf = (item: TurnItem) =>
+  // SAFETY: gatewayCall's output is the JSON array built above.
+  framedCallTexts(TOOLS, outputTexts(outputOf(item) as ReadonlyArray<{ text: string }>));
+
+test("a gateway call keeps its frames when a secret is redacted in one result (ENG-1436)", async () => {
+  const report = "Finished: neon.\nForeground answer";
+
+  const [shortened, clashing] = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(root());
+      yield* files.write(S, files.reserve(S), Redacted.make(VALUE));
+      const first = files.redact(gatewayCall(report, `key ${VALUE}`));
+      // A length the redactor would itself rewrite can't be kept: the plain redaction stands.
+      yield* files.write(S, files.reserve(S), Redacted.make("12"));
+
+      return [first, files.redact(gatewayCall(report, `key ${VALUE}`))] as const;
+    })
+  );
+
+  expect(framesOf(shortened)).toEqual([[report], ["key [secret]"]]);
+  expect(JSON.stringify(clashing)).not.toContain(VALUE);
+  expect(JSON.stringify(clashing)).not.toContain("[12]");
 });
 
 test("forgetting a session deletes its secrets and stops redacting them", async () => {

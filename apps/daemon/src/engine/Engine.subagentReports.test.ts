@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Command,
@@ -12,7 +13,11 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Clock, Deferred, Duration, Effect, Fiber, Predicate, Stream } from "effect";
+import { callHeading } from "../cli/mcpGateway/callFrames.ts";
+import { GATEWAY_NAME, GATEWAY_TOOLS } from "../cli/mcpGateway/file.ts";
 import { committedEvent } from "../constellation/events.testing.ts";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { polarisHome } from "../paths.ts";
 import { Engine } from "./Engine.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
 import { readHistoryTool } from "../mcp/tools/history.ts";
@@ -353,6 +358,78 @@ test("a shared parent gets no private reply from either delivery path", async ()
       expect(report.prompt).not.toContain(privateText);
     }).pipe(Effect.provide(testLayer([driver])))
   );
+});
+
+test("a gateway call's foreground report is receipted when a live secret is redacted in a sibling result (ENG-1436)", async () => {
+  const driver = makeFakeDriver("codex");
+  const value = "tskey-auth-sibling-of-the-report";
+
+  // A live secret of another session, found by the store's sweep when the Engine starts.
+  const secrets = join(
+    polarisHome(),
+    "secrets",
+    "sessions",
+    Buffer.from("eng-1436").toString("hex")
+  );
+
+  mkdirSync(secrets, { recursive: true });
+  writeFileSync(join(secrets, "seeded"), value);
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const parent = yield* startParent(driver);
+          const turnId = parent.turns[0]!.id;
+          const taken = childEvents(parent.session, parent.turns[0]!, "foreground", false);
+          yield* projectEnded([taken], () => "Already taken");
+
+          const report = yield* awaitForegroundReports(PARENT, [
+            { sessionId: taken.id, name: taken.name },
+          ]);
+
+          const store = yield* EventStore;
+          const sibling = `the key is ${value}`;
+          const pending = store.subagentReports.pending(PARENT);
+          expect((yield* pending).map(({ turn }) => turn.id)).toEqual([taken.turn.id]);
+
+          const recorded = yield* committedEvent(
+            (event) =>
+              DomainEvent.guards.TurnItemCompleted(event) && event.item.id === "gateway-call"
+          );
+
+          driver.latest(PARENT)!.emit(
+            HarnessEvent.ItemCompleted({
+              turnId,
+              item: TurnItem.cases.ToolCall.make({
+                id: "gateway-call",
+                name: `${GATEWAY_NAME}.${GATEWAY_TOOLS.call}`,
+                kind: "mcp",
+                mcp: { server: GATEWAY_NAME, tool: GATEWAY_TOOLS.call },
+                input: {
+                  calls: ["polaris.subagent", "polaris.status"].map((tool) => ({ tool })),
+                },
+                output: [
+                  callHeading(0, "polaris.subagent", true, [report.length]),
+                  report,
+                  callHeading(1, "polaris.status", true, [sibling.length]),
+                  sibling,
+                ].map((text) => ({ type: "text", text })),
+                status: "completed",
+              }),
+            })
+          );
+
+          const item = JSON.stringify(yield* recorded);
+          expect(item).toContain("the key is [secret]");
+          expect(item).not.toContain(value);
+          expect(yield* pending).toEqual([]);
+        })
+      ).pipe(Effect.provide(testLayer([driver])))
+    );
+  } finally {
+    rmSync(secrets, { recursive: true, force: true });
+  }
 });
 
 test.each(["return", "archive"] as const)(
