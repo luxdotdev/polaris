@@ -68,7 +68,8 @@ const journalTip = (path: string) => {
     if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return "missing";
 
     return readJournal(path, (fd) => {
-      const stat = fstatSync(fd);
+      // Windows file ids pass 2^53: as numbers, two files can compare equal.
+      const stat = fstatSync(fd, { bigint: true });
 
       return stat.isFile() ? stat : null;
     });
@@ -120,20 +121,18 @@ export const fxProviderJournal = (home: string, sessionId: string) => () => {
 
   return () => {
     if (path === null || before === null) return false;
-    const offset = before === "missing" ? 0 : before.size;
+    const offset = before === "missing" ? 0 : Number(before.size);
 
     return (
       readJournal(path, (fd) => {
-        const after = fstatSync(fd);
+        const after = fstatSync(fd, { bigint: true });
+        const size = Number(after.size);
 
         const sameFile =
           before === "missing" || (after.dev === before.dev && after.ino === before.ino);
 
         return (
-          after.isFile() &&
-          sameFile &&
-          after.size > offset &&
-          failedModelCall(readTail(fd, offset, after.size))
+          after.isFile() && sameFile && size > offset && failedModelCall(readTail(fd, offset, size))
         );
       }) === true
     );
