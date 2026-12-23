@@ -4,6 +4,7 @@
  * the thread pool, and reading a pipe's owner. Loaded on first use, Windows only.
  */
 import { dlopen, JSCallback, read } from "bun:ffi";
+import { callWithLastError } from "../../platform/lastError.ts";
 import {
   BUFFER_BYTES,
   CLIENT_OPEN_FLAGS,
@@ -24,7 +25,6 @@ const open = () => ({
       args: ["ptr", "u32", "u32", "u32", "u32", "u32", "u32", "ptr"],
       returns: "u64",
     },
-    ConnectNamedPipe: { args: ["u64", "ptr"], returns: "i32" },
     DisconnectNamedPipe: { args: ["u64"], returns: "i32" },
     CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "u64"], returns: "u64" },
     WaitNamedPipeW: { args: ["ptr", "u32"], returns: "i32" },
@@ -63,6 +63,13 @@ const open = () => ({
     ImpersonateAnonymousToken: { args: ["u64"], returns: "i32" },
     RevertToSelf: { args: [], returns: "i32" },
   }),
+  ntdll: dlopen("ntdll.dll", {
+    NtFsControlFile: {
+      args: ["u64", "u64", "ptr", "ptr", "ptr", "u32", "ptr", "u32", "ptr", "u32"],
+      returns: "u32",
+    },
+    RtlNtStatusToDosError: { args: ["u32"], returns: "u32" },
+  }),
 });
 
 let lib: ReturnType<typeof open> | undefined;
@@ -70,6 +77,8 @@ let lib: ReturnType<typeof open> | undefined;
 const k32 = () => (lib ??= open()).kernel32.symbols;
 
 const adv = () => (lib ??= open()).advapi32.symbols;
+
+const nt = () => (lib ??= open()).ntdll.symbols;
 
 export class Win32Error extends Error {
   constructor(
@@ -148,20 +157,25 @@ export const createInstance = (
   first: boolean,
   attributes: BigUint64Array
 ): Handle => {
-  const handle = k32().CreateNamedPipeW(
-    wide(name),
-    pipeOpenMode(first),
-    PIPE_MODE,
-    MAX_INSTANCES,
-    BUFFER_BYTES,
-    BUFFER_BYTES,
-    0,
-    attributes
+  const { result, error } = callWithLastError(
+    () =>
+      k32().CreateNamedPipeW(
+        wide(name),
+        pipeOpenMode(first),
+        PIPE_MODE,
+        MAX_INSTANCES,
+        BUFFER_BYTES,
+        BUFFER_BYTES,
+        0,
+        attributes
+      ),
+    (handle) => handle === INVALID_HANDLE,
+    lastError
   );
 
-  if (handle === INVALID_HANDLE) throw new Win32Error("CreateNamedPipeW", lastError());
+  if (result === INVALID_HANDLE) throw new Win32Error("CreateNamedPipeW", error);
 
-  return handle;
+  return result;
 };
 
 export const closeHandle = (handle: Handle): void => {
@@ -185,20 +199,45 @@ export const overlapped = (): Overlapped => {
   return { buffer, event };
 };
 
-/** `ConnectNamedPipe`: whether a client is already connected, the wait is pending, or the client left. */
+const FSCTL_PIPE_LISTEN = 0x0011_0008;
+
+const NT_STATUS = {
+  SUCCESS: 0,
+  PENDING: 0x103,
+  PIPE_CLOSING: 0xc000_00b1,
+  PIPE_CONNECTED: 0xc000_00b2,
+} as const;
+
+/**
+ * An overlapped `ConnectNamedPipe`: whether a client is already connected, the wait is
+ * pending, or the client left. Its native form returns the status, which can't get lost (ADR 0152).
+ */
 export const connectInstance = (
   handle: Handle,
   pending: BigUint64Array
 ): "connected" | "pending" | "gone" => {
-  if (k32().ConnectNamedPipe(handle, pending)) return "connected";
-  const code = lastError();
+  // The OVERLAPPED begins with the IO_STATUS_BLOCK; GetOverlappedResult reads PENDING as unfinished.
+  pending[0] = BigInt(NT_STATUS.PENDING);
 
-  if (code === WIN32_ERROR.PIPE_CONNECTED) return "connected";
+  const status = nt().NtFsControlFile(
+    handle,
+    pending[3]!,
+    null,
+    pending,
+    pending,
+    FSCTL_PIPE_LISTEN,
+    null,
+    0,
+    null,
+    0
+  );
 
-  if (code === WIN32_ERROR.IO_PENDING) return "pending";
+  if (status === NT_STATUS.PENDING) return "pending";
 
-  if (code === WIN32_ERROR.NO_DATA) return "gone";
-  throw new Win32Error("ConnectNamedPipe", code);
+  if (status === NT_STATUS.SUCCESS || status === NT_STATUS.PIPE_CONNECTED) return "connected";
+
+  if (status === NT_STATUS.PIPE_CLOSING) return "gone";
+  throw new Win32Error("NtFsControlFile", nt().RtlNtStatusToDosError(status));
 };
 
 /** Whether the overlapped `ConnectNamedPipe` that signalled succeeded. */
@@ -277,20 +316,24 @@ export const openClient = (
   access: "read-write" | "read" = "read-write"
 ): Opened => {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const handle = k32().CreateFileW(
-      wide(name),
-      access === "read" ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE,
-      0,
-      null,
-      OPEN_EXISTING,
-      CLIENT_OPEN_FLAGS,
-      0n
+    const { result, error } = callWithLastError(
+      () =>
+        k32().CreateFileW(
+          wide(name),
+          access === "read" ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE,
+          0,
+          null,
+          OPEN_EXISTING,
+          CLIENT_OPEN_FLAGS,
+          0n
+        ),
+      (handle) => handle === INVALID_HANDLE,
+      lastError
     );
 
-    if (handle !== INVALID_HANDLE) return { handle };
-    const code = lastError();
+    if (result !== INVALID_HANDLE) return { handle: result };
 
-    if (code !== WIN32_ERROR.PIPE_BUSY || attempt > 0) return { refused: code };
+    if (error !== WIN32_ERROR.PIPE_BUSY || attempt > 0) return { refused: error };
     k32().WaitNamedPipeW(wide(name), waitMs);
   }
 

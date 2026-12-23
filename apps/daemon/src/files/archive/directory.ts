@@ -3,6 +3,7 @@ import { opendir } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
 import { getSystemErrorName } from "node:util";
 import { libcPathOf, type PlatformFacts } from "../../platform/detect.ts";
+import { callWithLastError } from "../../platform/lastError.ts";
 
 export interface Child {
   readonly name: string;
@@ -149,20 +150,27 @@ const windowsError = (path: string, error: number) => {
   });
 };
 
+const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
+
 function* windowsEntries(path: string, api: ReturnType<typeof loadWindows>) {
   const pattern = Buffer.from(`${toNamespacedPath(join(path, "*"))}\0`, "utf16le");
   // WIN32_FIND_DATAW: cFileName (260 WCHARs) begins at byte 44.
   const data = Buffer.alloc(592);
-  const handle = api.FindFirstFileW(pattern, data);
 
-  if (handle === 0xffff_ffff_ffff_ffffn) {
-    const error = api.GetLastError();
+  const { result: handle, error: refused } = callWithLastError(
+    () => api.FindFirstFileW(pattern, data),
+    (found) => found === INVALID_HANDLE,
+    api.GetLastError
+  );
 
-    if (error === 2) return; // ERROR_FILE_NOT_FOUND: no matches.
-    throw windowsError(path, error);
+  if (handle === INVALID_HANDLE) {
+    if (refused === 2) return; // ERROR_FILE_NOT_FOUND: no matches.
+    throw windowsError(path, refused);
   }
 
   try {
+    let next: { readonly result: number; readonly error: number };
+
     do {
       const name = data.toString("utf16le", 44, 564).split("\0", 1)[0]!;
 
@@ -174,11 +182,15 @@ function* windowsEntries(path: string, api: ReturnType<typeof loadWindows>) {
           link: (data.readUInt32LE(0) & 0x400) !== 0 && (tag === 0xa000000c || tag === 0xa0000003),
         };
       }
-    } while (api.FindNextFileW(handle, data));
 
-    const error = api.GetLastError();
+      next = callWithLastError(
+        () => api.FindNextFileW(handle, data),
+        (found) => found === 0,
+        api.GetLastError
+      );
+    } while (next.result);
 
-    if (error !== 18) throw windowsError(path, error); // ERROR_NO_MORE_FILES
+    if (next.error !== 18) throw windowsError(path, next.error); // ERROR_NO_MORE_FILES
   } finally {
     api.FindClose(handle);
   }

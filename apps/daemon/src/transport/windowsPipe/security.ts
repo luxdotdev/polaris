@@ -67,7 +67,4 @@ export const WIN32_ERROR = {
   FILE_NOT_FOUND: 2,
   ACCESS_DENIED: 5,
   PIPE_BUSY: 231,
-  NO_DATA: 232,
-  PIPE_CONNECTED: 535,
-  IO_PENDING: 997,
 } as const;
