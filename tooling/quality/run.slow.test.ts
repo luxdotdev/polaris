@@ -19,6 +19,9 @@ const SPACED = `export const f = (a: number) => {
 };
 `;
 
+// Runs oxlint, oxfmt and the ratchet in turn: up to 20 s on a loaded macOS runner.
+const TOOLS_TIMEOUT_MS = 120_000;
+
 // The file must sit in the repo so the repo's oxlint configs and plugins apply to it.
 const run = (args: ReadonlyArray<string>) => {
   const relative = `tooling/quality/fix-fixture-${process.pid}-${Date.now()}.ts`;
@@ -38,10 +41,18 @@ const run = (args: ReadonlyArray<string>) => {
   }
 };
 
-test("fix mode applies oxlint's autofixes (require-readable-spacing), then passes the ratchet", () => {
-  expect(run([])).toEqual({ code: 0, text: SPACED });
-}, 30000);
+test(
+  "fix mode applies oxlint's autofixes (require-readable-spacing), then passes the ratchet",
+  () => {
+    expect(run([])).toEqual({ code: 0, text: SPACED });
+  },
+  TOOLS_TIMEOUT_MS
+);
 
-test("--check leaves the file alone and fails on the same violation", () => {
-  expect(run(["--check"])).toEqual({ code: 1, text: CRAMPED });
-}, 30000);
+test(
+  "--check leaves the file alone and fails on the same violation",
+  () => {
+    expect(run(["--check"])).toEqual({ code: 1, text: CRAMPED });
+  },
+  TOOLS_TIMEOUT_MS
+);

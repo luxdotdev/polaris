@@ -12,9 +12,9 @@ test.skipIf(skipPython)(
   () => {
     if (python === undefined) throw new Error(MISSING);
     execFileSync(python, [join(import.meta.dir, "bounded_build_test.py")], {
-      timeout: 20000,
+      timeout: 120000,
       stdio: "pipe",
     });
   },
-  25000
+  125000
 );

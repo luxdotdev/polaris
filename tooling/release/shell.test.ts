@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema } from "effect";
+import { PLATFORMS } from "../../packages/client/src/install/builds.ts";
 
 const workflow = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -156,7 +157,7 @@ describe("npm release shell", () => {
   });
 });
 
-const publishFixture = () => {
+const publishFixture = (daemons: ReadonlyArray<string> = PLATFORMS) => {
   const f = fixture();
 
   const env = {
@@ -194,14 +195,7 @@ printf '%s\\n' "$@" > calls
   handoff("macos", [
     "Polaris-0.3.0-arm64-mac.zip",
     "polaris-daemon-0.3.0-SHA256SUMS",
-    ...[
-      "darwin-arm64",
-      "darwin-x64",
-      "linux-arm64",
-      "linux-x64",
-      "windows-x64",
-      "windows-arm64",
-    ].map((platform) => `polaris-daemon-0.3.0-${platform}.tar.gz`),
+    ...daemons.map((platform) => `polaris-daemon-0.3.0-${platform}.tar.gz`),
   ]);
   handoff("dmg", ["Polaris-0.3.0-arm64.dmg"]);
   handoff("docs", ["docs-bundle.json"]);
@@ -231,6 +225,16 @@ describe("GitHub Release shell", () => {
     expect(f.calls()).toContain("handoff/docs/docs-bundle.json");
     expect(f.calls().some((arg) => arg.includes("raycast"))).toBe(false);
     expect(f.calls()).toContain("--draft");
+  });
+
+  test.each([
+    ["a platform's", PLATFORMS.slice(1)],
+    ["the windows-x64", PLATFORMS.map((name) => (name === "windows-x64" ? "other-x64" : name))],
+  ])("a Release without %s Daemon archive is never created", (_, daemons) => {
+    const f = publishFixture(daemons);
+
+    expect(f.run().code).not.toBe(0);
+    expect(f.calls()).toEqual([]);
   });
 
   const nightly = { CHANNEL: "nightly", PRERELEASE: "true", TAG_SHA: "a".repeat(40) };
@@ -283,6 +287,14 @@ describe("GitHub Release shell", () => {
 
     f.handoff("raycast", ["polaris-raycast-0.3.0.zip"]);
     f.file("handoff/raycast/polaris-raycast-0.3.0.zip", "tampered");
+    expect(f.run().code).not.toBe(0);
+    expect(f.calls()).toEqual([]);
+  });
+
+  test("a Raycast hand-off without this version's ZIP cannot reach GitHub", () => {
+    const f = publishFixture();
+
+    f.handoff("raycast", ["polaris-raycast-0.2.0.zip"]);
     expect(f.run().code).not.toBe(0);
     expect(f.calls()).toEqual([]);
   });
