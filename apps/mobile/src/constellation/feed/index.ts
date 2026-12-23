@@ -53,6 +53,8 @@ interface FeedState {
   readonly dirty: boolean;
   /** A Snapshot invalidates a read but still occupies its slot until the response arrives. */
   readonly read: Patches | "superseded" | null;
+  /** The last status read got no answer, so the graph is behind until a retry lands. */
+  readonly behind: boolean;
 }
 
 export const initialFeed: FeedState = {
@@ -63,6 +65,7 @@ export const initialFeed: FeedState = {
   leadFloor: 0,
   dirty: false,
   read: null,
+  behind: false,
 };
 
 const patched = (state: FeedState, attemptId: string, patch: Patch): FeedState => {
@@ -90,6 +93,7 @@ const received = (state: FeedState, item: ConstellationStreamItem): FeedState =>
       leadFloor: state.leadRequest + 1,
       dirty: true,
       read: state.read === null ? null : "superseded",
+      behind: false,
     })),
     Match.tag("Event", ({ envelope }) => ({
       ...state,
@@ -111,13 +115,13 @@ const completed = (state: FeedState, source: ConstellationSource | null): FeedSt
 
   if (read === null) return state;
 
-  if (source === null) return { ...state, read: null, dirty: true };
+  if (source === null) return { ...state, read: null, dirty: true, behind: true };
 
   if (
     read === "superseded" ||
     (state.source !== null && source.constellation.revision < state.source.constellation.revision)
   ) {
-    return { ...state, read: null };
+    return { ...state, read: null, behind: false };
   }
 
   const handover = source.constellation.leadSessionId !== state.source?.constellation.leadSessionId;
@@ -127,6 +131,7 @@ const completed = (state: FeedState, source: ConstellationSource | null): FeedSt
     ...state,
     source: replay(source, read),
     read: null,
+    behind: false,
     leadRequest,
     lead: handover ? null : state.lead,
     leadFloor: handover ? leadRequest : state.leadFloor,

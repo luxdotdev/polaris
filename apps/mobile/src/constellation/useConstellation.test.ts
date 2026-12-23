@@ -38,7 +38,7 @@ const snapshot = ConstellationStreamItem.cases.Snapshot.make({
 test("a feed from another Host or Constellation reads as connecting; an idle row keeps its last", () => {
   const store = watchStore("c1");
   const ask = store.open({ hostId: "A", constellationId: "c1", epoch: 1 });
-  const value = { source, lead: null, ledger: initialFeed.ledger, asOf: null };
+  const value = { source, lead: null, ledger: initialFeed.ledger, asOf: null, behind: false };
   store.step(ask, (f) => feedValue(f, value));
 
   const shown = (host: string | undefined, id: string) =>

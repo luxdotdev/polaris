@@ -197,6 +197,8 @@ export interface TaskRowProps {
   /** Null unless the row is open or a verdict on it is still on its way. */
   readonly verdicts: PaneVerdicts | null;
   readonly ask: Ask | null;
+  /** The Task's key across Hosts, which keeps its answer. */
+  readonly slot: string;
   readonly here: boolean;
   readonly onAnswer: AnswerQuestion | null;
   /** Opens a session on its own Host: a Worker's may not be the graph's. */
@@ -212,6 +214,7 @@ const TaskRowView = ({
   details,
   verdicts,
   ask,
+  slot,
   here,
   onAnswer,
   onOpenSession,
@@ -267,6 +270,7 @@ const TaskRowView = ({
           claim={claim}
           details={details}
           ask={ask}
+          slot={slot}
           here={here}
           onAnswer={onAnswer}
           onOpenSession={onOpenSession}
@@ -288,12 +292,13 @@ const Opened = ({
   claim,
   details,
   ask,
+  slot,
   here,
   onAnswer,
   onOpenSession,
 }: Pick<
   TaskRowProps,
-  "row" | "narrow" | "claim" | "details" | "ask" | "here" | "onAnswer" | "onOpenSession"
+  "row" | "narrow" | "claim" | "details" | "ask" | "slot" | "here" | "onAnswer" | "onOpenSession"
 >) => {
   const parts = openedParts(claim, ask);
 
@@ -303,6 +308,7 @@ const Opened = ({
         <ClaimBlock claim={claim} question={parts.claimQuestion} row={row} narrow={narrow} />
       )}
       <AskSlot
+        slot={slot}
         ask={parts.ask}
         taskId={row.id}
         here={here}

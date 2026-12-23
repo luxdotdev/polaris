@@ -23,6 +23,7 @@ import {
   watchStep,
 } from "./feed.ts";
 import { type FeedAction, initialFeed, reduceFeed } from "./feed/index.ts";
+import type { ConstellationSource } from "./model.ts";
 
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
@@ -31,13 +32,36 @@ const RETRY_MS = 1000;
 
 const MAX_RETRY_MS = 30_000;
 
-const readStatus = (client: DaemonClient, constellationId: ConstellationId) =>
+/** How long a status read may take at first; one that runs out doubles it, up to the most. */
+const STATUS_TIMEOUT_MS = 10_000;
+
+const MAX_STATUS_TIMEOUT_MS = 160_000;
+
+/** Runs `run` after `ms`; returns its cancel. */
+export type Schedule = (run: () => void, ms: number) => () => void;
+
+/** A read's answer, `null` when the Host has no such constellation or refused, or `timed-out`. */
+type StatusRead = ConstellationSource | "timed-out" | null;
+
+/** One status read, interrupted when `giveUp` calls back first. */
+const readStatus = (
+  client: DaemonClient,
+  constellationId: ConstellationId,
+  giveUp: (stop: () => void) => () => void
+): Effect.Effect<StatusRead> =>
   client["constellation.status"]({ constellationId, json: true }).pipe(
-    Effect.timeout("10 seconds"),
     Effect.map((result) =>
       result.constellation == null
         ? null
         : { constellation: result.constellation, projections: result.projections }
+    ),
+    Effect.orElseSucceed(() => null),
+    Effect.raceFirst(
+      Effect.callback<"timed-out">((resume) => {
+        const cancel = giveUp(() => resume(Effect.succeed("timed-out")));
+
+        return Effect.sync(cancel);
+      })
     )
   );
 
@@ -73,9 +97,6 @@ export type WatchStep = (
   next: (feed: FeedState<Followed, string>) => FeedState<Followed, string>
 ) => void;
 
-/** Runs `run` after `ms`; returns its cancel. */
-export type Schedule = (run: () => void, ms: number) => () => void;
-
 const onTimer: Schedule = (run, ms) => {
   const timer = setTimeout(run, ms);
 
@@ -86,13 +107,19 @@ export const follow = (
   client: DaemonClient,
   ask: Ask<FeedInput>,
   step: WatchStep,
-  later: Schedule = onTimer
+  later: Schedule = onTimer,
+  /** Times a status read out; its own timer, so a test can tell it from a retry's. */
+  deadline: Schedule = onTimer
 ) => {
   const id = ConstellationId.make(ask.input.constellationId);
   let state = initialFeed;
   let open = true;
   let cancelTimer: (() => void) | null = null;
+  /** Ends the status read in flight, so closing never leaves one open on the Host. */
+  let stopRead: (() => void) | null = null;
   let retryMs = RETRY_MS;
+  // Kept once a slow Host answers, so each of its reads has the time the last one needed.
+  let timeoutMs = STATUS_TIMEOUT_MS;
 
   const set = (next: (feed: FeedState<Followed, string>) => FeedState<Followed, string>) => {
     if (open) step(ask, next);
@@ -101,15 +128,16 @@ export const follow = (
   const dispatch = (action: FeedAction) => {
     const previous = state;
     state = reduceFeed(state, action);
-    const { source, lead, ledger } = state;
+    const { source, lead, ledger, behind } = state;
 
     if (
       source !== null &&
       (previous.source !== source ||
         previous.lead !== lead ||
+        previous.behind !== behind ||
         previous.ledger.digests !== ledger.digests)
     ) {
-      set((f) => feedValue(f, { source, lead, ledger, asOf: null }));
+      set((f) => feedValue(f, { source, lead, ledger, asOf: null, behind }));
     }
   };
 
@@ -124,11 +152,20 @@ export const follow = (
     while (open && state.dirty) {
       dispatch({ kind: "start" });
 
-      const source = await Effect.runPromise(
-        Effect.orElseSucceed(readStatus(client, id), () => null)
+      const answer = await Effect.runPromise(
+        readStatus(client, id, (stop) => {
+          stopRead = stop;
+
+          return deadline(stop, timeoutMs);
+        })
       );
 
+      stopRead = null;
+
       if (!open) return;
+
+      if (answer === "timed-out") timeoutMs = Math.min(MAX_STATUS_TIMEOUT_MS, timeoutMs * 2);
+      const source = answer === "timed-out" ? null : answer;
       const before = state.leadRequest;
       dispatch({ kind: "status", source });
 
@@ -170,6 +207,7 @@ export const follow = (
           open = false;
 
           cancelTimer?.();
+          stopRead?.();
         })
       ),
       // A lost connection ends the stream; the next one resubscribes.
@@ -181,6 +219,7 @@ export const follow = (
     open = false;
 
     cancelTimer?.();
+    stopRead?.();
     void Effect.runPromise(Fiber.interrupt(fiber));
   };
 };

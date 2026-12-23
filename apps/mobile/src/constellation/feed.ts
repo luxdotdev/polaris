@@ -29,6 +29,8 @@ export interface Followed {
   readonly ledger: DigestLedger;
   /** When this feed lost its connection; stays until a fresh Snapshot arrives. */
   readonly asOf: string | null;
+  /** The Host didn't answer the last status read; the feed backs off and tries again (ENG-1681). */
+  readonly behind: boolean;
 }
 
 /** One subscription's subject: a reconnect is a new epoch of the same constellation. */
@@ -82,6 +84,16 @@ export const lastFollowed = (
 export const awayLine = (state: AwayState, name: string | null): string =>
   awayLabel(state, name) ?? "";
 
+/** What a graph shown while its feed backs off says (ENG-1681). */
+export const BEHIND = "Updates delayed · Polaris keeps trying";
+
+/** Why a connected Host's graph may be old: its new Snapshot isn't in, or its reads go unanswered. */
+const staleOf = ({ asOf, behind }: Followed): string | null => {
+  if (asOf !== null) return `As of ${asOf}`;
+
+  return behind ? BEHIND : null;
+};
+
 /** Brief reconnects stay quiet: the Host reads as connected until `away` has held. */
 export const shownConnection = (state: ConnectionState, away: boolean): ConnectionState =>
   state === "reconnecting" && !away ? "connected" : state;
@@ -111,7 +123,7 @@ export const constellationShownOf = (
     Ready: ({ value }) =>
       ConstellationShown.Live({
         followed: value,
-        stale: value.asOf === null ? null : `As of ${value.asOf}`,
+        stale: staleOf(value),
       }),
     Failed: ({ error }) => ConstellationShown.Refused({ message: error }),
     Refused: ({ error }) => ConstellationShown.Refused({ message: error }),
