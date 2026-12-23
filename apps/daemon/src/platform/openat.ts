@@ -45,6 +45,8 @@ let linuxReadlink: ReturnType<typeof loadLinuxReadlink> | undefined;
 export const hasOpenat = () => ["darwin", "linux"].includes(hostPlatform().os);
 
 const openWith = (directory: number, name: string, flags: number) => {
+  // libc would stop at a NUL, opening another name than the caller checked.
+  if (name.includes("\0")) return null;
   openat ??= loadOpenat();
   const fd = openat.symbols.openat(directory, Buffer.from(`${name}\0`), flags | CLOSE_ON_EXEC);
 

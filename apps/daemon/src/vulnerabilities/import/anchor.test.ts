@@ -101,6 +101,7 @@ anchorTest("nothing outside a root is opened beneath it", () => {
 
   try {
     expect(textBeneath(anchor, "../outside")).toBeNull();
+    expect(textBeneath(anchor, "..\0/outside")).toBeNull();
     expect(textBeneath(anchor, "link")).toBeNull();
   } finally {
     anchor.close();
