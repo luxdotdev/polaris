@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { realpath } from "node:fs/promises";
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import {
   command,
   localityProbe,
@@ -12,8 +12,12 @@ import {
 import { tcpInodes } from "./linuxListener.ts";
 import { sources } from "./sources.ts";
 import { sourceFixture, sessionId } from "./sources.testing.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tempDir } from "../platform/tempDir.testing.ts";
+import { until } from "../simulator/hub.testing.ts";
 import { join } from "node:path";
+
+const Pid = Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0));
 
 const connection = {
   hostname: "127.0.0.1",
@@ -91,13 +95,42 @@ for (const mode of ["TCP", "Unix"])
       )
   );
 
-test("ENG-805: a command that ignores its kill settles empty within its limit", async () => {
-  // Ignoring SIGTERM stands in for an lsof stuck in state U, which no signal ends.
-  const started = performance.now();
-  const output = await command("/bin/sh", ["-c", "trap '' TERM; echo partial; sleep 3"], 200);
-  expect(output).toBe("");
-  expect(performance.now() - started).toBeLessThan(1500);
-});
+// listenerOwners runs no command on Windows, which also has no /bin/sh.
+test.skipIf(process.platform === "win32")(
+  "ENG-805: a command that ignores its kill settles empty within its limit",
+  async () => {
+    const ready = join(tempDir("listener-stuck-"), "pid");
+    const limits: number[] = [];
+    let expire = () => {};
+
+    // The background sleep keeps stdout open past the kill, standing in for an lsof stuck in state U.
+    const output = command(
+      "/bin/sh",
+      ["-c", 'echo partial; sleep 600 & echo $! > "$0.tmp" && mv "$0.tmp" "$0"; wait', ready],
+      200,
+      (run, ms) => {
+        expire = run;
+        limits.push(ms);
+
+        return setTimeout(() => {}, 0);
+      }
+    );
+
+    await until(() => existsSync(ready));
+    const pid = Schema.decodeUnknownSync(Pid)(readFileSync(ready, "utf8").trim());
+
+    try {
+      expire();
+      expect(await output).toBe("");
+      expect(limits).toEqual([200]);
+      // Still running, so the answer did not wait for it.
+      expect(process.kill(pid, 0)).toBe(true);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  },
+  30_000
+);
 
 test("F2: missing listeners and unsupported/unknown owners fail closed", async () => {
   expect(await localityProbe("/checkout")({ ...connection, port: 1 }, candidate)).toBe("remote");
