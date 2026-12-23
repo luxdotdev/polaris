@@ -19,7 +19,7 @@ import { Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import { delegate } from "./delegate.ts";
 import { moreWork } from "./moreWork.ts";
-import { type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
+import { mayStart, type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
 import { fail, outdated, USER_ONLY } from "./results.ts";
 import { sessionTool } from "./session.ts";
 
@@ -149,12 +149,17 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
   ports: RemotePorts,
   caller: RemoteCaller
 ) {
-  const harnesses = (yield* ports.harnesses()).filter((harness) => harness.ready);
+  // Reading starts no Harness's program: a caller that may only read gets what is known (ENG-1198).
+  const starts = mayStart(caller);
+
+  const harnesses = (yield* ports.harnesses(starts ? undefined : "cached")).filter(
+    (harness) => harness.ready
+  );
 
   const withModels = yield* Effect.forEach(
     harnesses,
     (harness, index) =>
-      Effect.map(ports.models(harness.kind, false), (models) => ({
+      Effect.map(ports.models(harness.kind, starts ? "listed" : "cached"), (models) => ({
         kind: harness.kind,
         isDefault: index === 0,
         models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),

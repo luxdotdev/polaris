@@ -560,3 +560,37 @@ test("the summary lists the agent's own sessions first, with the Host's harnesse
     })
   );
 });
+
+test("the summary of a Remote Agent that may not start sessions asks no Harness anything", async () => {
+  await run(({ ports }) =>
+    Effect.gen(function* () {
+      const started: Array<string> = [];
+
+      // What each port may start a Harness's program for, unless it is asked for the cache alone.
+      const watched: RemotePorts = {
+        ...ports,
+        harnesses: (cached) => {
+          if (cached === undefined) started.push("probe");
+
+          return ports.harnesses(cached);
+        },
+        models: (harness, how) => {
+          if (how !== "cached") started.push(`${harness} models`);
+
+          return ports.models(harness, how);
+        },
+      };
+
+      for (const grant of [["read"], ["read", "turn"]] as const) {
+        const summary = yield* remoteSummary(watched, callerWith(grant));
+        expect(summary.harnesses).toEqual([
+          { kind: "codex", isDefault: true, models: ["gpt-5.5"] },
+        ]);
+      }
+
+      expect(started).toEqual([]);
+      yield* remoteSummary(watched, callerWith(["read", "start"]));
+      expect(started).toEqual(["probe", "codex models"]);
+    })
+  );
+});

@@ -44,10 +44,12 @@ const NONE: ReadonlyArray<string> = [];
 export const listedModels = (list: HarnessModelLists["Service"], scope: Scope.Scope) => {
   const failedAt = new Map<HarnessKind, number>();
 
-  const ask = Effect.fnUntraced(function* (harness: HarnessKind) {
+  const ask = Effect.fnUntraced(function* (harness: HarnessKind, starts: boolean) {
     const failed = failedAt.get(harness);
     const now = yield* Clock.currentTimeMillis;
-    const cacheOnly = failed !== undefined && now - failed < Duration.toMillis(FAILURE_REMEMBERED);
+
+    const cacheOnly =
+      !starts || (failed !== undefined && now - failed < Duration.toMillis(FAILURE_REMEMBERED));
 
     return yield* list({ harness, refresh: false }, cacheOnly).pipe(
       Effect.map(({ models }) => models.map((model) => model.id)),
@@ -61,10 +63,10 @@ export const listedModels = (list: HarnessModelLists["Service"], scope: Scope.Sc
     );
   });
 
-  /** Empty when the Harness gives none within `patience`. */
-  return (harness: HarnessKind, patience: Duration.Input) =>
+  /** Empty when the Harness gives none within `patience`; without `starts`, only what is cached. */
+  return (harness: HarnessKind, patience: Duration.Input, starts = true) =>
     // Forked: giving up on a slow listing must not cancel the one other askers share.
-    ask(harness).pipe(
+    ask(harness, starts).pipe(
       Effect.forkIn(scope),
       Effect.flatMap(Fiber.join),
       Effect.timeoutOrElse({ duration: patience, orElse: () => Effect.succeed(NONE) })
@@ -81,10 +83,10 @@ const makePorts = Effect.gen(function* () {
   const ports: RemotePorts = {
     store,
     dispatch: engine.dispatch,
-    harnesses: () =>
+    harnesses: (cached) =>
       availability === null
         ? Effect.succeed([])
-        : Effect.map(availability.get(false), (host) =>
+        : Effect.map(availability.get(cached === undefined ? false : "cache-only"), (host) =>
             host.harnesses.map((entry) => ({
               kind: entry.harness,
               ready: entry.status === "ready",
@@ -92,7 +94,8 @@ const makePorts = Effect.gen(function* () {
             }))
           ),
     // The summary waits less: the gateway gives a Host 5 seconds in all.
-    models: (harness, wanted) => listed(harness, wanted ? "10 seconds" : "3 seconds"),
+    models: (harness, how) =>
+      listed(harness, how === "wanted" ? "10 seconds" : "3 seconds", how !== "cached"),
     defaults: hostSessionDefaultsAt(),
     idempotency: idempotency(),
     version: VERSION,

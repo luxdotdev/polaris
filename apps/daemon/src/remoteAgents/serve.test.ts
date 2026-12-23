@@ -36,7 +36,8 @@ const flaky = () => {
   const run = <A, E>(
     program: (
       models: Effect.Effect<ReadonlyArray<string>>,
-      list: HarnessModelLists["Service"]
+      list: HarnessModelLists["Service"],
+      cached: Effect.Effect<ReadonlyArray<string>>
     ) => Effect.Effect<A, E>
   ) =>
     Effect.runPromise(
@@ -45,7 +46,11 @@ const flaky = () => {
           const list = yield* HarnessModelLists;
           const listed = listedModels(list, yield* Effect.scope);
 
-          return yield* program(listed("codex", "3 seconds"), list);
+          return yield* program(
+            listed("codex", "3 seconds"),
+            list,
+            listed("codex", "3 seconds", false)
+          );
         })
       ).pipe(Effect.provide(layer))
     );
@@ -86,6 +91,23 @@ test("a listing someone else got is answered while the failure is remembered", a
 
       expect(yield* models).toEqual(MODELS);
       expect(state.asked).toBe(2);
+    })
+  );
+});
+
+test("a caller that may start nothing gets the shared listing, and never causes one", async () => {
+  const { state, run } = flaky();
+  state.works = true;
+
+  await run((models, _list, cached) =>
+    Effect.gen(function* () {
+      expect(yield* cached).toEqual([]);
+      expect(state.asked).toBe(0);
+
+      // Its empty answer is no failure: the next caller that may start one is served at once.
+      expect(yield* models).toEqual(MODELS);
+      expect(yield* cached).toEqual(MODELS);
+      expect(state.asked).toBe(1);
     })
   );
 });
