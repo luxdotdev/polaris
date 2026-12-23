@@ -1,7 +1,7 @@
 /** ⌘6 Requests end to end on the fixture RequestsApi, recording what the view asks of it. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
-import { type HttpRequest, RequestTarget } from "@polaris/protocol";
+import { HttpRequest, RequestTarget } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
@@ -14,6 +14,7 @@ import { fixtureAppState, HOST, host } from "../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../traces/preview/fixtures.ts";
 import type { RequestsApi, SendInput } from "../data/api.ts";
 import { RequestsLayer } from "../data/hooks.tsx";
+import { draftOf, NEW_REQUEST_FILE } from "../model/draft.ts";
 import { draftFromSpan } from "../model/fromSpan.ts";
 import { clearRequestsView, openNewDraft } from "../model/store.ts";
 import { fixtureRequestsApi } from "../preview/fixtureApi.ts";
@@ -209,10 +210,13 @@ test("a Request rebuilt from a span says it is incomplete through edits, until i
   await screen.findAllByTestId("requests-row");
   expect(screen.queryByTestId("requests-incomplete")).toBeNull();
 
-  const draft = draftFromSpan({
-    kind: "server",
-    attributes: { "http.request.method": "POST", "url.path": "/v1/payments" },
-  });
+  const draft = draftFromSpan(
+    {
+      kind: "server",
+      attributes: { "http.request.method": "POST", "url.path": "/v1/payments" },
+    },
+    new Set()
+  );
 
   act(() => void openNewDraft(AT, draft!));
   expect(screen.getByTestId("requests-incomplete").textContent).toContain("keeps no body");
@@ -224,6 +228,43 @@ test("a Request rebuilt from a span says it is incomplete through edits, until i
   await act(async () => void commands.run("requests.save"));
   await waitFor(() => expect(screen.queryByTestId("requests-incomplete")).toBeNull());
   expect(screen.getByTestId("requests-name")).toHaveProperty("value", "POST /v1/payments");
+});
+
+test("a new Request whose name was taken meanwhile isn't saved, and its draft stays", async () => {
+  const { api, calls } = recorded();
+  const { commands } = mount(api);
+
+  await screen.findAllByTestId("requests-row");
+  const file = NEW_REQUEST_FILE;
+
+  const saved = new HttpRequest({
+    file,
+    name: "POST /v1/payments",
+    method: "POST",
+    url: "{{base}}/v1/payments",
+    headers: [{ name: "X-Kept", value: "yes" }],
+    body: "{}",
+  });
+
+  act(
+    () =>
+      void openNewDraft(AT, {
+        ...draftOf(saved),
+        headers: [],
+        body: "",
+        line: null,
+      })
+  );
+  await act(async () => void (await api.save(AT, saved, null)));
+  await act(async () => void commands.run("requests.save"));
+
+  expect(calls.saves.at(-1)?.previousName).toBeNull();
+  expect(await api.save(AT, saved, null)).toMatchObject({
+    ok: false,
+    error: { code: "E-REQUEST-CONFLICT" },
+  });
+  expect(screen.getByTestId("requests-name")).toHaveProperty("value", "POST /v1/payments");
+  expect(screen.getByText("http/requests.http · not saved")).toBeTruthy();
 });
 
 test("a Daemon without Requests says so instead of the view", () => {

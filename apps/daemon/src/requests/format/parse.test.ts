@@ -245,6 +245,27 @@ test("a new name is appended; a rename onto another request's name conflicts; a 
   expect(Result.isFailure(missing) && missing.failure.code).toBe("E-REQUEST-NOT-FOUND");
 });
 
+test("a new request never replaces one of its name; an older Client's edit, which has its line, still does", () => {
+  const saved = parse(INVOICES, "http/invoices.http").requests[0]!;
+  const { line: _line, ...fields } = saved;
+
+  const fresh = new HttpRequest({ ...fields, headers: [{ name: "X-New", value: "1" }] });
+  const refused = editRequest(INVOICES, "http/invoices.http", fresh);
+
+  expect(Result.isFailure(refused) && refused.failure.code).toBe("E-REQUEST-CONFLICT");
+
+  const url = "{{base}}/invoices/overdue?limit=10";
+
+  for (const text of [
+    edited(INVOICES, changed(saved, { url })),
+    edited(INVOICES, changed(fresh, { url }), saved.name),
+  ])
+    expect(parse(text, "http/invoices.http").requests.map((r) => [r.name, r.url])[0]).toEqual([
+      saved.name,
+      url,
+    ]);
+});
+
 test("naming an unnamed request in the first block adds a # @name line above it", () => {
   const text = "GET https://api.test/a\n\n### B\nGET https://api.test/b\n";
   const request = parse(text, "x.http").requests[0]!;

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
 import { showBidi } from "../../data/grid/value.ts";
-import { draftFromSpan, loadSend, openNewDraft, useRequestsApi } from "../../requests/index.ts";
+import { draftFromSpan, loadSend, openSpanRequest, useRequestsApi } from "../../requests/index.ts";
 import { useOpenTrace } from "../model/openTrace.ts";
 import { useProfileFocused } from "../model/profile/store.ts";
 import { traceReference } from "../model/reference.ts";
@@ -89,24 +89,27 @@ const useResend = (at: TracesSessionKey, send: Send | null) => {
   }, [send, hostKey, sessionId, setMode]);
 };
 
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /** Opens the root HTTP server span as a new, incomplete Request; null when it isn't one. */
 const useOpenAsRequest = (at: TracesSessionKey, detail: TraceDetail | null) => {
+  const api = useRequestsApi();
   const { setMode } = useShellActions();
   const offers = useOffersRequests(at);
   const { hostKey, sessionId } = at;
 
-  const draft = useMemo(() => {
+  const served = useMemo(() => {
     const root = detail?.spans.find((s) => s.id === detail.summary.rootSpanId);
 
-    return !offers || root === undefined ? null : draftFromSpan(root);
+    return !offers || root === undefined || draftFromSpan(root, NO_NAMES) === null ? null : root;
   }, [offers, detail]);
 
-  if (draft === null) return null;
+  if (served === null) return null;
 
-  return () => {
-    openNewDraft({ hostKey, sessionId }, draft);
-    setMode("requests");
-  };
+  return () =>
+    void openSpanRequest(api, { hostKey, sessionId }, served).then((opened) => {
+      if (opened === "opened") setMode("requests");
+    });
 };
 
 const ACTION =

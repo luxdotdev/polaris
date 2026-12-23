@@ -207,8 +207,9 @@ export const WatchRequests = Rpc.make("requests.watch", {
 });
 
 /**
- * Writes one Request back over `previousName` (or `request.name`) in `request.file`, or appends
- * it; a missing file such as `http/requests.http` is created.
+ * Writes one Request back over `previousName` in `request.file`. Without `previousName` it is new
+ * and appended, and a name already there is `E-REQUEST-CONFLICT` (an older Client's edit, which
+ * carries `request.line`, still replaces). A missing file such as `http/requests.http` is created.
  */
 export const SaveRequest = Rpc.make("requests.save", {
   payload: { ...OnSession, request: HttpRequest, previousName: Schema.optionalKey(Name) },

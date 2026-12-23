@@ -42,7 +42,7 @@ test("each call names the Host and session, and an environment only when one is 
   ]);
 });
 
-test("save renames only when the name changed", async () => {
+test("save names the saved Request it writes over, and nothing for a new one", async () => {
   const bridge = installFakeBridge();
 
   await liveRequestsApi.save(at, request, "List overdue");
@@ -50,7 +50,7 @@ test("save renames only when the name changed", async () => {
   await liveRequestsApi.save(at, request, null);
 
   expect(bridge.sent("requests.save").map((input) => input.previousName)).toEqual([
-    undefined,
+    "List overdue",
     "Overdue",
     undefined,
   ]);

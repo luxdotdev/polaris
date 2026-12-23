@@ -237,6 +237,17 @@ export const fixtureRequestsApi = (options: FixtureOptions = {}): RequestsApi =>
       const old = previousName ?? saved.name;
       const file = files.find((f) => f.path === saved.file);
       const at = file?.requests.findIndex((r) => r.name === old) ?? -1;
+
+      if (previousName === null && at >= 0)
+        return {
+          ok: false,
+          error: {
+            code: "E-REQUEST-CONFLICT",
+            message: `${saved.file} already has a request named "${saved.name}"`,
+            fix: "Choose another name",
+          },
+        };
+
       const written = withLine(saved, at < 0 ? 1 : (file?.requests[at]?.line ?? 1));
 
       const requests =

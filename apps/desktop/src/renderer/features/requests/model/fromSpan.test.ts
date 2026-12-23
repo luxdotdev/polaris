@@ -3,7 +3,7 @@ import type { Span, TraceAttributes } from "@polaris/protocol";
 import { draftFromSpan } from "./fromSpan.ts";
 
 const draft = (attributes: TraceAttributes, kind: Span["kind"] = "server") =>
-  draftFromSpan({ kind, attributes });
+  draftFromSpan({ kind, attributes }, new Set());
 
 const GET = { "http.request.method": "GET" };
 
