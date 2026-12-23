@@ -4,10 +4,11 @@
  * or the Harness says it is near or at it.
  */
 import {
+  claudePlanWindows,
+  type PlanEvidence,
   type PlanLimit,
   planLimitKey,
   planLimitResetPassed,
-  planLimitWindowAbsent,
   scopeCovers,
 } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
@@ -41,6 +42,8 @@ export interface UsageDismissal {
 
 export interface UsageLowInput {
   readonly limits: ReadonlyArray<Limit>;
+  /** The Host's newest named plans: a Claude Ultra account has no five-hour window (ADR 0130). */
+  readonly plans: ReadonlyArray<Plain<PlanEvidence>>;
   readonly hostKey: string;
   readonly harness: string;
   readonly model: string | null;
@@ -72,7 +75,7 @@ const drawsOn = (l: Limit, view: View) =>
 
 /** The windows this session draws on, read now. */
 const candidates = (view: View): ReadonlyArray<Limit> => {
-  const absent = planLimitWindowAbsent(view.limits);
+  const { absent } = claudePlanWindows(view.limits, view.plans);
 
   return view.limits.filter(
     (l) =>

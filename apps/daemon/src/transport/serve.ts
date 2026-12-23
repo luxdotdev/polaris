@@ -504,6 +504,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "usage.plan-limit-sources",
   "usage.plan-limit-removals",
   "usage.plan-limit-window-removals",
+  "usage.plan-evidence",
   "host.resources",
   "host.stats",
   "host-address",

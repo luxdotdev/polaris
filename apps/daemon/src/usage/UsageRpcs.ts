@@ -102,6 +102,7 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
         const sources = capabilities.includes("usage.plan-limit-sources");
         const removals = capabilities.includes("usage.plan-limit-removals");
         const exact = capabilities.includes("usage.plan-limit-window-removals");
+        const evidence = capabilities.includes("usage.plan-evidence");
         const user = () => holdsUserAccess(client.annotations);
 
         return index.changes(user).pipe(
@@ -111,6 +112,10 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
 
               return exact || (removals && item.kind === "five-hour" && item.scope === undefined);
             }
+
+            // Unlike a reading, one account's plan would hide other accounts' windows once redacted.
+            if (UsageStreamItem.guards.PlanEvidenceChanged(item))
+              return evidence && (item.evidence.account === null || (sources && user()));
 
             if (sources || !UsageStreamItem.guards.PlanLimitChanged(item)) return true;
             const { account, harness, provider } = item.limit;
@@ -122,6 +127,7 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
 
             return UsageStreamItem.match(item, {
               UsageChanged: () => Effect.succeed([item]),
+              PlanEvidenceChanged: () => Effect.succeed([item]),
               PlanLimitChanged: ({ limit }) => Effect.succeed([updated(redacted(limit))]),
               PlanLimitRemoved: (removal) =>
                 Effect.map(index.planLimits, (known) => redactRemoval(removal, known)),

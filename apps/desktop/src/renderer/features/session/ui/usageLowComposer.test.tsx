@@ -29,6 +29,7 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { uiKey } from "../state.ts";
+import { resetLive } from "../../harness/live.ts";
 import { codexBarStore, flipCodexBar } from "../../settings/codexBar.ts";
 import { UNREAD } from "../../settings/model/byHost.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
@@ -193,6 +194,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetLive();
   setSystemTime();
 });
 
@@ -259,6 +261,46 @@ describe("closing the composer's usage notice", () => {
       }),
     ]);
     expect(usageRow()).toBeNull();
+  });
+});
+
+describe("Claude Ultra, which has no five-hour window (ENG-1342)", () => {
+  const planChanged = (plan: string, observedAt: string) =>
+    UsageStreamItem.cases.PlanEvidenceChanged.make({
+      evidence: { provider: "claude", account: null, plan, observedAt },
+    });
+
+  const reachedMax = weekly({
+    kind: "five-hour",
+    windowMinutes: 300,
+    usedPercent: 100,
+    status: "reached",
+    plan: "max",
+  });
+
+  test("newer Ultra evidence on its own clears a reached Max five-hour window, whatever comes after", () => {
+    const { feed, send } = mount();
+
+    feed("studio", [reachedMax]);
+    expect(usageRow()).not.toBeNull();
+
+    send("studio", [planChanged("ultra", "2026-12-07T09:59:00.000Z")]);
+    expect(usageRow()).toBeNull();
+
+    // An older plan replayed late, and the stale window again, bring nothing back.
+    send("studio", [planChanged("max", "2026-12-07T08:00:00.000Z")]);
+    feed("studio", [reachedMax]);
+    expect(usageRow()).toBeNull();
+  });
+
+  test("evidence from one Host says nothing about another", () => {
+    const { feed, send, show } = mount();
+
+    feed("studio", [reachedMax]);
+    show({ ...CLAUDE, hostKey: "pi" });
+    send("pi", [planChanged("ultra", "2026-12-07T09:59:00.000Z")]);
+    show(CLAUDE);
+    expect(usageRow()).not.toBeNull();
   });
 });
 

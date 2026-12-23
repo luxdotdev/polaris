@@ -28,6 +28,7 @@ const quiet: NoticeInput = {
 };
 
 const usage = usageLow({
+  plans: [],
   limits: [
     {
       provider: "claude",

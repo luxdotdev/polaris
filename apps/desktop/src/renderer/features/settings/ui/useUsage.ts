@@ -197,6 +197,8 @@ export const useUsage = (days: RangeDays): UsageData => {
                 Match.tagsExhaustive({
                   PlanLimitChanged: (limit) => applyLimit(hostKey, limit),
                   PlanLimitRemoved: (limit) => applyLimit(hostKey, limit),
+                  // The page draws each window as reported; only decisions read plans.
+                  PlanEvidenceChanged: () => undefined,
                   UsageChanged: (change) => changed(hostKey, change),
                 })
               );

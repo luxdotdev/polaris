@@ -223,6 +223,7 @@ const Strip = (props: {
 
   const low = usageLow({
     limits: props.limits,
+    plans: [],
     hostKey: "studio",
     harness: "claude",
     model: "opus",
@@ -251,6 +252,7 @@ describe("usage running low in the notice strip", () => {
   const words = (patch: Partial<Limit>) => {
     const low = usageLow({
       limits: [window_(patch)],
+      plans: [],
       hostKey: "studio",
       harness: "claude",
       model: "opus",

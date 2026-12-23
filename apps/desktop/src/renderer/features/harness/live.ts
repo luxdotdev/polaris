@@ -4,14 +4,14 @@
  * needs it, and Models (`harness.models`), asked once per Host and Harness
  * until the user refreshes.
  */
-import type { HarnessKind } from "@polaris/protocol";
+import type { HarnessKind, PlanEvidence } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { HostView, IpcError } from "../../../shared/api.ts";
+import type { HostView, IpcError, Plain } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { feedRefused, hasClientCapability, polaris } from "../bridge.ts";
-import { applyPlanLimitChange } from "@polaris/protocol";
+import { applyPlanEvidenceChange, applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
 import {
   fetchModels,
@@ -27,11 +27,15 @@ import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./m
 interface LiveState {
   readonly reports: Readonly<Record<string, AvailabilityReport>>;
   readonly limits: Readonly<Record<string, ReadonlyArray<LimitData>>>;
+  /** The newest named plan per account; it outlives the windows, and CodexBar's switch (ADR 0130). */
+  readonly plans: Readonly<Record<string, ReadonlyArray<Plain<PlanEvidence>>>>;
   /** Hosts whose CodexBar switch is confirmed off. */
   readonly codexBarOff: Readonly<Record<string, boolean>>;
 }
 
-const live = createStore<LiveState>(() => ({ reports: {}, limits: {}, codexBarOff: {} }));
+const NOTHING: LiveState = { reports: {}, limits: {}, plans: {}, codexBarOff: {} };
+
+const live = createStore<LiveState>(() => NOTHING);
 
 interface Held {
   refs: number;
@@ -133,6 +137,10 @@ const openLimits = (hostKey: string) => (ended: FeedEnd) =>
               items.reduce(applyPlanLimitChange, s.limits[hostKey] ?? []),
               s.codexBarOff[hostKey] === true
             ),
+          },
+          plans: {
+            ...s.plans,
+            [hostKey]: items.reduce(applyPlanEvidenceChange, s.plans[hostKey] ?? []),
           },
         })),
     }
@@ -245,6 +253,12 @@ export const usePlanLimits = (hostKey: string): ReadonlyArray<LimitData> => {
   return useStore(live, (s) => s.limits[hostKey]) ?? NO_LIMITS;
 };
 
+const NO_PLANS: ReadonlyArray<Plain<PlanEvidence>> = [];
+
+/** The Host's named plans, from the feed `usePlanLimits` holds; empty from an older Daemon. */
+export const usePlanEvidence = (hostKey: string): ReadonlyArray<Plain<PlanEvidence>> =>
+  useStore(live, (s) => s.plans[hostKey]) ?? NO_PLANS;
+
 /** Session States in which a Harness is running a Turn, and so refreshing its Plan Limits. */
 const RUNNING: ReadonlySet<string> = new Set(["starting", "working", "needs-you"]);
 
@@ -313,6 +327,6 @@ export const resetLive = () => {
 
   for (const held of feeds.values()) held.close();
   feeds.clear();
-  live.setState({ reports: {}, limits: {}, codexBarOff: {} });
+  live.setState(NOTHING);
   resetListings();
 };

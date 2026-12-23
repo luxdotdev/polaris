@@ -12,6 +12,7 @@ export {
   useHarnessRunning,
   useRunningHarnesses,
   setCodexBarOff,
+  usePlanEvidence,
   usePlanLimits,
 } from "./live.ts";
 
