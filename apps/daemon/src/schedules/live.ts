@@ -36,7 +36,6 @@ import { Engine } from "../engine/Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { Actor } from "../transport/actor.ts";
-import { daybreakTargetRefusal } from "./daybreak.ts";
 import { type DueOccurrence, dueOccurrence, nextAfter, nextFrom } from "./due.ts";
 import { isScheduleEvent } from "./eventTags.ts";
 import {
@@ -54,7 +53,12 @@ import {
 } from "./firing.ts";
 import { emptySchedules, forwardTarget, patchSchedule, scheduleIdOf } from "./fold.ts";
 import { handedOff, settlerFor, pendingFirings } from "./handoff.ts";
-import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
+import {
+  type Admitted,
+  daybreakTargetRefusal,
+  type ScheduleAction,
+  ScheduleAuthorityPolicy,
+} from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
 import { graceRefusal, iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
