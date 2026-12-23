@@ -17,6 +17,7 @@ import { RECENT_TURNS, type SessionRecord } from "../store/model.ts";
 import { WORKERS_RESOURCE, type LeaseWaiter, type ResourcesModel } from "../resources/model.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { frameInline } from "./delivery/framing.ts";
+import { constellationName, type WorkerText } from "./statusPrivacy.ts";
 import { limitHeld } from "./liveness/limitHeld.ts";
 import { workerWait } from "./waiting.ts";
 
@@ -261,14 +262,15 @@ const ownerOf = (
 const ownerName = (
   owner: Owner | undefined,
   current: ConstellationId,
-  sessionId: SessionId | null | undefined
+  sessionId: SessionId | null | undefined,
+  allow: WorkerText | undefined
 ) => {
   if (owner === undefined) return `session ${sessionId ?? "unknown"}`;
 
   const name =
     owner.record.graph.id === current
       ? owner.attempt.taskId
-      : `${frameInline(owner.record.graph.name)}/${owner.attempt.taskId}`;
+      : `${frameInline(constellationName(owner.record, allow))}/${owner.attempt.taskId}`;
 
   // A slot held for an ended Attempt is the idle holder a Lead most needs to see.
   return owner.attempt.endedAt == null ? name : `${name} (${owner.attempt.state})`;
@@ -294,7 +296,11 @@ const holderState = (host: HostSlots, owner: Owner | undefined, sessionId: Sessi
  * One line for the Host's worker slots: each holder (this Constellation's by Task id, others as
  * name/Task), how long it has held and its state, then the FIFO waiters and how long each waited.
  */
-export const slotLine = (host: HostSlots, current: ConstellationId): string | null => {
+export const slotLine = (
+  host: HostSlots,
+  current: ConstellationId,
+  allow?: WorkerText
+): string | null => {
   const leases = workerLeases(host.resources);
   const waiters = workerWaiters(host.resources);
 
@@ -305,12 +311,12 @@ export const slotLine = (host: HostSlots, current: ConstellationId): string | nu
   const held = leases.map((lease) => {
     const owner = ownerOf(host, lease.attemptId, lease.sessionId);
 
-    return `${ownerName(owner, current, lease.sessionId)} ${age(lease.acquiredAt, host.now)} ${holderState(host, owner, lease.sessionId ?? null)}`;
+    return `${ownerName(owner, current, lease.sessionId, allow)} ${age(lease.acquiredAt, host.now)} ${holderState(host, owner, lease.sessionId ?? null)}`;
   });
 
   const queued = waiters.map(
     (w) =>
-      `${ownerName(ownerOf(host, w.attemptId, w.sessionId), current, w.sessionId)} ${age(w.queuedAt, host.now)}`
+      `${ownerName(ownerOf(host, w.attemptId, w.sessionId), current, w.sessionId, allow)} ${age(w.queuedAt, host.now)}`
   );
 
   return [

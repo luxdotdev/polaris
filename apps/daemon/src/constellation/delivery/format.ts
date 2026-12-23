@@ -10,6 +10,7 @@ import { clipText } from "../agentText.ts";
 import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
+import { questionRef } from "../plan.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
 import { userName } from "../userName.ts";
@@ -128,7 +129,7 @@ const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => 
     Match.tag(
       "Question",
       (i) =>
-        `${worker(i.attemptId)} asks ${i.question.to} (questionId ${line(i.question.id)}${i.question.blocking ? ", blocking" : ""}): ${line(i.question.text)}`
+        `${worker(i.attemptId)} asks ${i.question.to} (questionId ${questionRef(i.question.id)}${i.question.blocking ? ", blocking" : ""}): ${line(i.question.text)}`
     ),
     Match.tag("Proposal", (i) => {
       const task = record.proposals.get(i.proposalId)?.task;
@@ -156,7 +157,7 @@ const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => 
     Match.tag(
       "QuestionAnswered",
       (i) =>
-        `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${line(i.questionId)}: ${line(i.text)}`
+        `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${questionRef(i.questionId)}: ${line(i.text)}`
     ),
     Match.tag("Loop", (i) => loopNotificationLine(record, i)),
     Match.exhaustive
@@ -267,7 +268,8 @@ export const digestPrompt = (
   lines: ReadonlyArray<string> = record.graph.pendingNotifications.map((n) =>
     notificationLine(record, n)
   ),
-  steered = false
+  steered = false,
+  name = record.graph.name
 ) =>
   [
     ...(steered
@@ -275,7 +277,7 @@ export const digestPrompt = (
           "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
         ]
       : []),
-    `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
+    `Polaris · ${inline(name)} · revision ${record.graph.revision}`,
     ...fitLines(lines),
     ...(audit === null ? [] : auditLines(audit, record)),
     "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",

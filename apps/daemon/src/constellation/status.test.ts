@@ -39,6 +39,7 @@ import { workerBrief } from "../harness/constellation/worker.ts";
 import { stampKey } from "../store/constellation.ts";
 import { graphResult } from "./service.ts";
 import { digestPrompt, notificationLine } from "./delivery/format.ts";
+import { watchQuestion } from "./delivery/watch.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { newTurn } from "./delivery/turns.ts";
 import { session } from "./delivery/testing.ts";
@@ -437,6 +438,29 @@ test("a Lead update quotes a worker question with the id answer needs", () => {
   expect(notificationLine(record, n)).toBe(
     "A asks lead (questionId q-dmg, blocking): Sign with the team identity?"
   );
+});
+
+test("a legacy question id with adjacent spaces is shown so it can be copied exactly (ENG-1376)", () => {
+  const record = dispatched();
+
+  const open = new OpenQuestion({
+    attemptId: record.graph.attempts[0]!.id,
+    question: new ConstellationQuestion({
+      id: "which  base",
+      to: "user",
+      text: "Which base?",
+      blocking: false,
+    }),
+    askedAt: record.graph.updatedAt,
+  });
+
+  const asked = {
+    ...record,
+    graph: new Constellation({ ...graphData(record.graph), openQuestions: [open] }),
+  };
+
+  expect(statusOutline(asked)).toContain('Question "which  base" · A');
+  expect(watchQuestion(asked, open)).toContain('questionId "which  base")');
 });
 
 test("an open question's row names its Task, not the opaque Attempt id answer can't take (ENG-1235)", () => {

@@ -187,6 +187,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     final: true,
     questionLines: [],
     leadDismissals: finalDismissals,
+    workerText: input.workerText,
   });
 
   // Reserve space for headings, wake labels and separators that vary with the selected entries.
@@ -237,6 +238,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     released,
     steered,
     final,
+    workerText: input.workerText,
   };
 
   const render = (status: string) => {
