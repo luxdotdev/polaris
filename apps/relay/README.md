@@ -321,6 +321,7 @@ logs the key.
 
 | Limit | Default | Env |
 |---|---|---|
+| Handshake timeout: accept to upgrade, plain requests included | 30 s | `POLARIS_RELAY_HANDSHAKE_TIMEOUT_MS` |
 | Auth timeout | 10 s | `POLARIS_RELAY_AUTH_TIMEOUT_MS` |
 | Idle timeout: no traffic, pongs included; the relay pings in between | 60 s | `POLARIS_RELAY_IDLE_TIMEOUT_SECONDS` |
 | Messages per socket | 500/s, burst 1,000 | `POLARIS_RELAY_MESSAGES_PER_SECOND` |
@@ -328,7 +329,7 @@ logs the key.
 | Largest message | 65,611 B | (wire format) |
 | Linked devices per host | 64 | `POLARIS_RELAY_MAX_PEERS` |
 | Bytes queued to a slow receiver before it is closed | 16 MiB | `POLARIS_RELAY_BACKPRESSURE_LIMIT_BYTES` |
-| Sockets per network address | 32 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` |
+| Sockets per network address, and mid-handshake per address without a trusted proxy | 32 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP` |
 | Sockets per gateway key, for sockets that proved it instead of the line above | 1,024 | `POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY` |
 | New sockets per network address | 1/s, burst 20 | `POLARIS_RELAY_CONNECTS_PER_SECOND_PER_IP`, `…_CONNECT_BURST_PER_IP` |
 | Sockets in all | 10,000 | `POLARIS_RELAY_MAX_CONNECTIONS` |
@@ -350,9 +351,19 @@ keepalive).
 Refused upgrades get HTTP `429` (too many sockets, or too fast, from one address) or `503`
 (the relay is full).
 
-Sockets that have not upgraded are bounded too. As many may be mid-handshake as may be
-connected (`POLARIS_RELAY_MAX_CONNECTIONS`, at least 64); one more is closed unanswered and
-logged as `relay.refused` with `relay-full`. A connection is closed after 32 plain requests.
+Sockets that have not upgraded are bounded too, before the relay has read a request:
+
+- **In all**: as many may be mid-handshake as may be connected (`POLARIS_RELAY_MAX_CONNECTIONS`,
+  at least 64). One more is closed unanswered and logged as `relay.refused` with `relay-full`.
+- **Per network address**: `POLARIS_RELAY_MAX_CONNECTIONS_PER_IP`, counted apart from that
+  address's open sockets, so one source can't fill the pool and keep everyone else out. One more is
+  closed unanswered and logged with `too-many-connections`. This holds only without a trusted
+  proxy: behind one, every socket comes from the proxy and the client's address isn't known until
+  its request is read, so a share would throttle everyone at once.
+- **In time**: a socket has 30 s (`POLARIS_RELAY_HANDSHAKE_TIMEOUT_MS`) from its accept to its
+  upgrade, then it is closed. The one deadline covers every plain request it makes on the way, so a
+  slow client can't renew its place request by request. A connection is also closed after 32 plain
+  requests.
 
 ## Logging
 
@@ -424,7 +435,7 @@ README (`@polaris/relay`).
 | `conn.rs` | One socket's write side: its queue, direct writes, backpressure. |
 | `session.rs` | One socket's read side: frames in, forwards out, control, timers, closing. |
 | `server.rs` | Listening, the worker threads, admission, wakes and Live Activity deliveries. |
-| `limits.rs` | Token buckets, push budgets per host, and the gate: sockets per address and per gateway key. |
+| `limits.rs` | Token buckets, push budgets per host, sockets mid-handshake, and the gate: sockets per address and per gateway key. |
 | `live.rs`, `push.rs`, `events.rs`, `config.rs` | Live Activities, the push client, log lines, environment. |
 
 ## Tests

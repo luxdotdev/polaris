@@ -21,16 +21,13 @@ use crate::conn::{Conn, Ending, Flush, Party};
 use crate::events::{Event, Events, unix_ms};
 use crate::http;
 use crate::hub::Hub;
-use crate::limits::{ConnectionGate, HostBudget, Refusal};
+use crate::limits::{ConnectionGate, Handshakes, HostBudget, Refusal};
 use crate::live::{Activities, Effect, LIVE_INTERVAL_MS, LiveLimits, LivePut, Update};
 use crate::push::{PushClient, PushRequest, live_body, wake_body};
 use crate::session::Session;
 use crate::wire::{self, Address, MAX_RELAY_MESSAGE_BYTES, RELAY_PATH, Wake, WakeOutcome};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
-
-/// How long a request head may take to arrive.
-const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a stopping relay waits for its connections to close.
 const STOP_GRACE: Duration = Duration::from_secs(2);
@@ -95,8 +92,7 @@ pub struct Relay {
     live: Mutex<Activities>,
     push: Option<PushClient>,
     wakes_in_flight: AtomicUsize,
-    /// Sockets accepted and not yet upgraded, which the gate does not count.
-    handshakes: AtomicUsize,
+    handshakes: Mutex<Handshakes>,
     started: Instant,
     /// The challenge after its nonce: the limits and whether wakes are forwarded.
     challenge_rest: String,
@@ -140,7 +136,10 @@ impl Relay {
             })),
             push,
             wakes_in_flight: AtomicUsize::new(0),
-            handshakes: AtomicUsize::new(0),
+            handshakes: Mutex::new(Handshakes::new(
+                config.gate.max_connections.max(MIN_HANDSHAKES),
+                (!config.trust_proxy).then_some(config.gate.max_connections_per_ip),
+            )),
             started: Instant::now(),
             challenge_rest,
             config,
@@ -488,10 +487,15 @@ async fn connection(
     // Frames are written whole and should leave at once.
     let _ = stream.set_nodelay(true);
 
-    let upgraded = match Handshake::begin(relay) {
-        Some(_counted) => upgrade(relay, &mut stream, peer).await,
-        None => {
-            relay.events.emit(&Event::Refused { reason: Refusal::RelayFull.as_str() });
+    let upgraded = match Handshake::begin(relay, peer) {
+        Ok(_counted) => {
+            // One deadline for the whole phase, so slow or repeated requests can't renew it.
+            let limit = Duration::from_millis(relay.config.handshake_timeout_ms);
+
+            tokio::time::timeout(limit, upgrade(relay, &mut stream, peer)).await.ok().flatten()
+        }
+        Err(refusal) => {
+            relay.events.emit(&Event::Refused { reason: refusal.as_str() });
 
             None
         }
@@ -505,26 +509,20 @@ async fn connection(
 }
 
 /// A socket between accept and upgrade, counted until this is dropped.
-struct Handshake(&'static Relay);
+struct Handshake(&'static Relay, IpAddr);
 
 impl Handshake {
-    /// None when as many sockets are mid-handshake as the relay may hold connected.
-    fn begin(relay: &'static Relay) -> Option<Self> {
-        let room = relay.config.gate.max_connections.max(MIN_HANDSHAKES);
-
-        if relay.handshakes.fetch_add(1, Ordering::AcqRel) >= room {
-            relay.handshakes.fetch_sub(1, Ordering::AcqRel);
-
-            return None;
+    fn begin(relay: &'static Relay, peer: IpAddr) -> Result<Self, Refusal> {
+        match locked(&relay.handshakes).begin(peer) {
+            Some(refusal) => Err(refusal),
+            None => Ok(Self(relay, peer)),
         }
-
-        Some(Self(relay))
     }
 }
 
 impl Drop for Handshake {
     fn drop(&mut self) {
-        self.0.handshakes.fetch_sub(1, Ordering::AcqRel);
+        locked(&self.0.handshakes).end(self.1);
     }
 }
 
@@ -597,16 +595,15 @@ async fn upgrade(relay: &'static Relay, stream: &mut TcpStream, peer: IpAddr) ->
     let mut answered = 0;
 
     loop {
-        let head =
-            match tokio::time::timeout(HEAD_TIMEOUT, read_head(relay, stream, &mut buf)).await {
-                Ok(Ok(head)) => head,
-                Ok(Err(Some(status))) => {
-                    let _ = stream.write_all(&http::response(status, "Bad request", false)).await;
+        let head = match read_head(relay, stream, &mut buf).await {
+            Ok(head) => head,
+            Err(Some(status)) => {
+                let _ = stream.write_all(&http::response(status, "Bad request", false)).await;
 
-                    return None;
-                }
-                Ok(Err(None)) | Err(_) => return None,
-            };
+                return None;
+            }
+            Err(None) => return None,
+        };
 
         match answer(relay, &head, peer) {
             Answer::Upgrade { ip, accept } => {

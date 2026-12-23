@@ -1,6 +1,7 @@
 //! Abuse limits: token buckets for rates and a per-address gate on connections.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use crate::wire::Address;
 
@@ -170,6 +171,53 @@ impl ConnectionGate {
     }
 }
 
+/// Sockets accepted and not yet upgraded, which the gate does not count: in all, and per
+/// address when the peer is the client. Behind a trusted proxy every peer is the proxy, so
+/// `per_ip` is none and only the total binds.
+pub struct Handshakes {
+    max: usize,
+    per_ip: Option<usize>,
+    open: usize,
+    ips: HashMap<IpAddr, usize>,
+}
+
+impl Handshakes {
+    pub fn new(max: usize, per_ip: Option<usize>) -> Self {
+        Self { max, per_ip, open: 0, ips: HashMap::new() }
+    }
+
+    /// Counts a socket from `peer`, or says why it may not wait; `end` undoes it.
+    pub fn begin(&mut self, peer: IpAddr) -> Option<Refusal> {
+        if self.open >= self.max {
+            return Some(Refusal::RelayFull);
+        }
+
+        if let Some(cap) = self.per_ip {
+            let held = self.ips.get(&peer).copied().unwrap_or(0);
+
+            if held >= cap {
+                return Some(Refusal::TooManyConnections);
+            }
+
+            self.ips.insert(peer, held + 1);
+        }
+
+        self.open += 1;
+
+        None
+    }
+
+    pub fn end(&mut self, peer: IpAddr) {
+        self.open = self.open.saturating_sub(1);
+        let Some(held) = self.ips.get_mut(&peer) else { return };
+        *held -= 1;
+
+        if *held == 0 {
+            self.ips.remove(&peer);
+        }
+    }
+}
+
 /// A push budget per host relay address: wakes have one, Live Activity updates another.
 /// Reconnecting doesn't refill it. An entry goes once it has been idle long enough to have
 /// refilled, when it would be new again anyway.
@@ -327,6 +375,26 @@ mod tests {
         assert_eq!(admit(&mut gate, 0.0), Some(Refusal::ConnectingTooFast));
         assert_eq!(admit(&mut gate, 1000.0), None);
         assert_eq!(admit(&mut gate, 5000.0), Some(Refusal::RelayFull));
+    }
+
+    #[test]
+    fn one_address_fills_only_its_share_of_the_handshakes_and_its_entry_goes_with_its_last() {
+        let [a, b, c] = [1, 2, 3].map(|n| IpAddr::from([203, 0, 113, n]));
+        let mut waiting = Handshakes::new(4, Some(2));
+
+        assert_eq!([waiting.begin(a), waiting.begin(a)], [None, None]);
+        assert_eq!(waiting.begin(a), Some(Refusal::TooManyConnections));
+        assert_eq!([waiting.begin(b), waiting.begin(c)], [None, None]);
+        assert_eq!(waiting.begin(b), Some(Refusal::RelayFull));
+
+        waiting.end(a);
+        assert_eq!(waiting.begin(a), None);
+
+        for peer in [a, a, b, c] {
+            waiting.end(peer);
+        }
+
+        assert!(waiting.ips.is_empty());
     }
 
     #[test]

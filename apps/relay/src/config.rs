@@ -28,6 +28,8 @@ pub struct Config {
     pub messages_per_second: u32,
     pub bytes_per_second: u32,
     pub auth_timeout_ms: u64,
+    /// How long a socket may take from its accept to its upgrade, plain requests included.
+    pub handshake_timeout_ms: u64,
     /// Seconds without traffic (pongs count) before a socket is closed.
     pub idle_timeout_seconds: u64,
     /// Bytes queued to a slow receiver before the relay closes it.
@@ -67,6 +69,7 @@ impl Default for Config {
             messages_per_second: 500,
             bytes_per_second: 8 * 1024 * 1024,
             auth_timeout_ms: 10_000,
+            handshake_timeout_ms: 30_000,
             idle_timeout_seconds: 60,
             backpressure_limit_bytes: 16 * 1024 * 1024,
             push: None,
@@ -216,6 +219,8 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                 .parsed("POLARIS_RELAY_MESSAGES_PER_SECOND", d.messages_per_second)?,
             bytes_per_second: self.parsed("POLARIS_RELAY_BYTES_PER_SECOND", d.bytes_per_second)?,
             auth_timeout_ms: self.parsed("POLARIS_RELAY_AUTH_TIMEOUT_MS", d.auth_timeout_ms)?,
+            handshake_timeout_ms: self
+                .parsed("POLARIS_RELAY_HANDSHAKE_TIMEOUT_MS", d.handshake_timeout_ms)?,
             idle_timeout_seconds: self
                 .parsed("POLARIS_RELAY_IDLE_TIMEOUT_SECONDS", d.idle_timeout_seconds)?,
             backpressure_limit_bytes: self
@@ -262,6 +267,7 @@ mod tests {
         assert_eq!((c.gate.gateway_keys.len(), c.gate.max_connections_per_gateway), (0, 1_024));
         assert_eq!((c.max_peers, c.messages_per_second, c.bytes_per_second), (64, 500, 8_388_608));
         assert_eq!((c.auth_timeout_ms, c.idle_timeout_seconds), (10_000, 60));
+        assert_eq!(c.handshake_timeout_ms, 30_000);
         assert_eq!(c.backpressure_limit_bytes, 16 * 1024 * 1024);
         assert!(c.push.is_none());
         // Railway's edge sets X-Real-IP; it is only read once the proxy is trusted.
