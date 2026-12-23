@@ -21,6 +21,8 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
 | `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
+| `agyMcp.ts`, `agyItems.ts` | Antigravity CLI's MCP calls: the server, tool and inner Polaris calls behind `call_mcp_tool`, which of them are pre-approved, and the items they show as. |
+| `fxDiagnostics.ts` | fx's notices about its skills and context, which arrive as reply text. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
@@ -103,7 +105,11 @@ That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gat
 
 **Cost.** The agent starts one bridge per entry: up to three `polaris` processes per session beside agent-browser. An idle bridge measured 14 MB RSS (compiled, darwin-arm64); it loads no Effect, and `main.ts` loads `platform/processes.ts` only on Windows, which took it down from 21 MB. An idle gateway measured 18 MB (the bridge 16 MB on the same build, 0.12.1 dev, darwin-arm64), and replaces agy's three bridges; it starts agent-browser only when a browser tool is first used.
 
-**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode. ACP has no per-tool approval setting, and how a request names an MCP tool differs per Harness, so Codex's pre-approvals (`visualize`, and `polaris_desktop`, whose apps Polaris gates itself) are per Harness: `preApproved` in `harnesses.ts`, allowed once under every permission mode. Antigravity CLI names them `mcp_<server>_<tool>` in the tool call's `name` (kind `other`) and passes the arguments as `rawInput` (plus its own `toolSummary`), measured with agy 1.5.21 (`testing/fixtures/antigravity-gateway-permissions.json`). Through the gateway, `mcp_polaris_search` and `mcp_polaris_describe` are allowed (they only read), and `mcp_polaris_call` only when every call names a pre-approved tool (`polaris*.visualize`, `polaris_desktop.*`); its matcher too takes kind `other` only and needs `polaris` in `injected`. Cursor CLI names them in the raw input `{providerIdentifier, toolName}` of its `tool_call_update` and in the request title `<server>-<tool>: <tool>` (2026.12.01); its matcher takes only kind `other` and only a server name this session was handed in `mcpServers` (the matcher gets them as `injected`). Copilot has none yet.
+**Approvals.** A tool call on these servers asks through `session/request_permission` like any other, by the permission mode. ACP has no per-tool approval setting, and how a request names an MCP tool differs per Harness, so Codex's pre-approvals (`visualize`, and `polaris_desktop`, whose apps Polaris gates itself) are per Harness: `preApproved` in `harnesses.ts`, allowed once under every permission mode. Antigravity CLI is described below. Cursor CLI names them in the raw input `{providerIdentifier, toolName}` of its `tool_call_update` and in the request title `<server>-<tool>: <tool>` (2026.12.01); its matcher takes only kind `other` and only a server name this session was handed in `mcpServers` (the matcher gets them as `injected`). Copilot has none yet.
+
+**Antigravity CLI's MCP calls.** agy 1.6.3 names every one `call_mcp_tool`, says its kind is `execute`, and puts `{ServerName, ToolName, Arguments}` in the raw input (`testing/fixtures/antigravity-1.6.3-gateway.json`; 1.5.21 sent `mcp_<server>_<tool>` with kind `other`, still read). Polaris takes the kind as `other`, so `auto` asks for an MCP call instead of allowing it as a command. The gateway's `search` and `describe` are allowed (they only read), and its `call` only when every call in it names a pre-approved tool (`polaris*.visualize`, `polaris_desktop.*`); the session must have been handed `polaris`.
+
+One gateway request can run several tools, so its approval names each. Remembering it stores those exact `server.tool` names for this session and answers agy once, never always; a later request is allowed when every tool in it is remembered or pre-approved (ENG-1720). A gateway request that can't be read is asked every time. agy asks nothing for a tool its own settings allow: with `mcp(*)` in the user's `~/.gemini/antigravity-cli/settings.json`, no gateway call reaches Polaris for approval, in any permission mode.
 
 ## Turns
 
@@ -122,10 +128,11 @@ One Turn at a time; `steer` isn't in ACP v1, so it fails and the capability is o
 
 | `session/update` | HarnessEvent |
 |---|---|
-| `agent_message_chunk` | `ItemDelta` on an open `AssistantMessage` |
+| `agent_message_chunk` | `ItemDelta` on an open `AssistantMessage`. A chunk that is only fx's own notice (`skill discovery warning: …`, `[context] skill …`) and doesn't continue an open message goes to the Daemon log instead |
 | `agent_thought_chunk` | `ItemDelta` on an open `Reasoning`; its first chunk makes it live (`ItemUpdated`) and it completes timed from that chunk to its close |
 | `usage_update` | `ContextUsed { usedTokens: used, windowTokens: size }` |
 | `tool_call`, `tool_call_update` (merged by id) | `ItemUpdated` while pending or in progress, `ItemCompleted` once completed or failed. `execute` → `CommandExecution` (command from `rawInput.command`, output from its text content, exit code from `rawOutput.exit_code`/`exitCode`); `edit`/`delete`/`move` with diffs or locations → `FileChange` (a diff without `oldText` is an add); anything else → `ToolCall` |
+| `tool_call` named `call_mcp_tool` (Antigravity CLI) | a `ToolCall` with its MCP server and tool, never a command. A gateway `call` is one `ToolCall` per tool in it (`polaris.visualize`), with that tool's input, status and result from the gateway's frames (`cli/mcpGateway/callFrames.ts`); the first keeps the call's id, the rest are `<id>:<n>`. A result that can't be split stays whole on the first |
 | `plan` | `ItemUpdated` with the `Plan` (`<turn>:plan`); completed once when the Turn ends |
 | `tool_call` named `update_steps` (Antigravity CLI's to-do tool, `steps.ts`) | the same `Plan`, from `rawInput.steps` (`title`; `done` → completed); no tool row |
 | `session_info_update` with a title | `TitleSuggested` |
@@ -227,7 +234,8 @@ Models are listed and switched through config option `model`. Terminal handoff u
 - `toolServers.slow.test.ts`: the three tool servers by name, the Browser's entry as agent-browser's own, a `polaris_desktop` call through the bridge to the real server over a fake agent-desktop, and no entry where the Host has no Simulator or desktop.
 - `bridgeFiles.test.ts`, `../../cli/mcpBridge.test.ts`, `elicitation.test.ts`: the files' lifetime and sweep; the relay's answers, cancellation and errors; forms as questions and decisions as content.
 - `antigravity.test.ts`: frames recorded from the real `agy acp` 1.5.21 (`testing/fixtures/antigravity-turn.jsonl`: one supervised Turn with a file write, a command and two calls on a stdio `polaris` server; paths rewritten to `/repo`, user skills dropped from the command list): mode mapping, Models and effort, `/browser` hidden, which requests Polaris answers per mode and its pre-approvals, and the Turn's items. Record a new one with `POLARIS_ACP_TRACE`.
-- `antigravity.slow.test.ts`: a real agy Turn in full access with a worker's tools: `auto` mode and the effort set by config option, every request agy still sends allowed by Polaris, and `progress` through the real bridge to the Constellation. Skips without `agy`.
+- `agyGateway.test.ts`: requests and updates recorded from the real `agy acp` 1.6.3 through the gateway: approvals, what a remembered Allow covers, and the items.
+- `antigravity.nightly.test.ts`: a real agy Turn in full access with a worker's tools: `auto` mode and the effort set by config option, every request agy still sends allowed by Polaris, and `progress` through the real bridge to the Constellation. It gives agy its own `--gemini-dir`, so a user's saved `mcp(*)` rule doesn't hide the requests; the sign-in is agy's own. Skips without `agy`.
 - `muse.test.ts`: dedicated argv, permission modes, and MCP pre-approvals. `muse.slow.test.ts`: one real Turn through the bridge and a stdio browser fixture, skipped without `muse`.
 - `fx.test.ts`: replay the recorded ask and auto frames through the translator and permission helpers.
 - `fx.slow.test.ts`: credential setup error and an opt-in signed-in Turn (`POLARIS_E2E_FX=1`).
@@ -251,7 +259,7 @@ Models are listed and switched through config option `model`. Terminal handoff u
 - Unstable ACP methods (`session/fork`, `session/set_model`, `providers/*`) aren't used, so Fork and Model choice on Harnesses without config options are unavailable.
 - URL-mode elicitation and elicitations outside a session (`requestId`-scoped, e.g. during sign-in) aren't offered or answered.
 - Tool calls on Polaris's own servers are pre-approved for Antigravity CLI, Cursor CLI, fx and Muse Code (see MCP servers, Approvals).
-- The gateway is tested against the real `agy` (`antigravity.slow.test.ts`: one call runs `polaris.status`, a stdio browser fake's tool and `polaris.progress`), the bridge against Cursor CLI (`cursor.e2e.slow.test.ts`); Copilot's use of the bridge is untested.
+- The gateway is tested against the real `agy` (`antigravity.nightly.test.ts`: one call runs `polaris.status`, a stdio browser fake's tool and `polaris.progress`), the bridge against Cursor CLI (`cursor.e2e.slow.test.ts`); Copilot's use of the bridge is untested.
 - Antigravity CLI: read-only stays refused. `agy acp --sandbox` in `plan` mode still wrote outside the workspace once a request was allowed (an approved `touch` outside `cwd` succeeded), so nothing but Polaris's answers would hold a Reviewer to its checkout.
 - Antigravity CLI's limits: `_meta.antigravity` carries only the plan tier (`initialize`, `session/new`), and `usage_update` only context used and size; no quota or reset time, so it reports no Plan Limits.
 - Cursor CLI: no supervised mode, no steer, no effort, no terminal handoff, no `session/close`.
