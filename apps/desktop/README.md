@@ -177,7 +177,7 @@ Settings adds `settings.open` (⌘,, shown in the app menu as Settings…) and `
 
 **Workspace switch timing** (`routes/switchTimer.ts`): input event → second animation frame after it, kept in `window.__polaris.switchTimes()`; the smoke test switches 40 times and fails over 100 ms at p95.
 
-**Budgets** (`scripts/budgets.ts`, CI job `desktop-budgets` under `xvfb-run`): the built app against a Daemon on the bench Harness. It seeds a heavy session (25 Turns × 60 items × 6 KB, 3 files per Turn) and two light Workspaces, then fails when:
+**Budgets** (`scripts/budgets.ts`, Nightly job `desktop-budgets` under `xvfb-run`): the built app against a Daemon on the bench Harness. It seeds a heavy session (25 Turns × 60 items × 6 KB, 3 files per Turn) and two light Workspaces, then fails when:
 - the app's process tree plus the Daemon's reach 1 GB (peak footprint over 3 s, sampled by `@polaris/bench`'s sampler in `scripts/lib/sampleTree.ts` under Bun; on Linux footprint is RssAnon + RssShmem);
 - a Workspace switch between two ordinary Workspaces has p95 ≥ 100 ms;
 - while streaming, frame p95 is over 1.5 display refresh intervals or more than 2% of frames take over two, relative to the idle median interval, so a 120 Hz Mac is held to ~8.3 ms and Xvfb (60 Hz) to ~16.7 ms;

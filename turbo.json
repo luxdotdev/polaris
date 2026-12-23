@@ -79,6 +79,7 @@
       "dependsOn": ["^build"],
       "env": ["POLARIS_PBT_*", "POLARIS_TEAR_*", "PBT_*", "POLARIS_EXPECT_ELEVATED"],
       "passThroughEnv": [
+        "BUN_INSTALL_CACHE_DIR",
         "POLARIS_TEST_PARALLEL",
         "POLARIS_RELAY_BIN",
         "TEAR_*",

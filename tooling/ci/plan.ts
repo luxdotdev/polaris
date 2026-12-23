@@ -139,22 +139,6 @@ export const decideRerun = (checks: ReadonlyArray<Check>, attempt: number): Reru
   return attempt < MAX_ATTEMPTS ? { kind: "rerun", jobs } : { kind: "exhausted", jobs };
 };
 
-export type MacosResult = "passed" | "red" | "no-result";
-
-const MACOS_JOB = /\(macos-\d+\)$/;
-
-/** What the macOS jobs add up to: a job with no result never counts as a pass, nor as a failure. */
-export const macosResultOf = (checks: ReadonlyArray<Check>): MacosResult => {
-  const macos = checks.filter((check) => MACOS_JOB.test(check.name));
-
-  if (macos.some((check) => check.conclusion !== NO_RUNNER && !PASSED.has(check.conclusion)))
-    return "red";
-
-  const ran = macos.some((check) => check.conclusion === "success");
-
-  return ran && macos.every((check) => check.conclusion !== NO_RUNNER) ? "passed" : "no-result";
-};
-
 /**
  * The comments and issues this run calls for; a recovery is said once, never repeated. Jobs no
  * runner acquired have no result and file nothing: no test failed (ENG-789).

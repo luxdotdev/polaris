@@ -17,7 +17,7 @@ All at `error`. Type-aware rules run through `oxlint-tsgolint`, which uses the T
 - **`max-lines`**: 750 per file, blank lines skipped, comments counted.
 - **`sonarjs/cognitive-complexity`**: 15 per function.
 - **`polaris/no-long-comment`**: at most two lines of prose per comment.
-- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep over 50 ms. See below.
+- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep over 50 ms, except in `*.nightly.test.ts` and `*.nightly.test.tsx`. See below.
 - **`polaris/await-expect-promise`**: an `expect(…).rejects` / `.resolves` statement must be awaited. bun types the matcher as `void`, so write `await Promise.resolve(expect(p).rejects.toThrow(…))`; unawaited, the assertions after it run before the promise settles.
 - **`polaris/effect-cleanup-return`**: a `useEffect` / `useLayoutEffect` / `useInsertionEffect` callback is never `async` and has a block body, unless its expression body is a function, an identifier (a cleanup) or `void …`. React calls whatever an effect returns as its cleanup; Chromium's scroll methods return a Promise though the DOM types say `void`, so `() => el.scrollIntoView()` threw on unmount and blanked the window (ENG-756). Write `{ return subscribe(); }` when the call returns a cleanup.
 - **`polaris/no-ptr-argument`** (`plugins/polaris/ptrArgument.mjs`): `bun:ffi`'s `ptr(…)` (however imported) is never a direct call argument; pass the typed array, or a subarray or view for an offset (ADR 0066). `ptr()` roots nothing, so the buffer can be collected before the call reads it. Storing an address (`BigInt(ptr(x))`, a `const`) stays allowed where a later call keeps its memory alive.
@@ -90,7 +90,7 @@ It can't see an imported constant, a computed duration, an aliased helper or `Ef
 
 ## Test determinism (ENG-1740)
 
-These rules share the `no-fixed-sleep` test and test-helper scope, `*.tear.ts` model tests included. They deliberately check recognizable syntax, not whether a test is deterministic in every execution.
+These rules apply to test files and test helpers, including nightly tests and `*.tear.ts` model tests. Only `no-fixed-sleep` exempts `*.nightly.test.ts` and `*.nightly.test.tsx`, where a real measurement can need a fixed sampling window. The rules check recognizable syntax, not whether a test is deterministic in every execution.
 
 | Rule | What it reports | Existing hits | False positives / reviewed |
 | --- | --- | ---: | ---: |

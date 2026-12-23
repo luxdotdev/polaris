@@ -5,6 +5,8 @@ import { isTestFile } from "./testAst.mjs";
 
 const MAX_SLEEP_MS = 50;
 
+const NIGHTLY_TEST = /\.nightly\.test\.tsx?$/;
+
 const SLEEP_HELPERS = new Set(["sleep", "delay", "setTimeout"]);
 
 const MS_PER_UNIT = {
@@ -266,7 +268,7 @@ export const noFixedSleep = {
     },
   },
   create(context) {
-    if (!isTestFile(context.filename)) return {};
+    if (!isTestFile(context.filename) || NIGHTLY_TEST.test(context.filename)) return {};
 
     let testClock = false;
 

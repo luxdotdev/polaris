@@ -1,20 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ciRed } from "./ciRed.ts";
 import { decodeFixture, type Fixture, fakeFetch } from "./fake.ts";
 import { Annotations, checksOf, JobsPage } from "./github.ts";
-import { macosReasons } from "./macosScope.ts";
-import { macosResult } from "./macosResult.ts";
 import { rerun } from "./rerun.ts";
 import { SCOPES } from "./linear.ts";
 import {
   type Check,
   decideRerun,
   failingTestsIn,
-  macosResultOf,
   NO_RUNNER,
   type OpenIssue,
   plan,
@@ -137,29 +133,9 @@ describe("plan for jobs no runner acquired", () => {
   });
 });
 
-describe("macosResultOf and decideRerun", () => {
+describe("decideRerun", () => {
   const macos = (conclusion: string, name = "Test Daemon 1/3 (macos-15)") =>
     check(name, conclusion);
-
-  test.each([
-    ["every job passed", [macos("success")], "passed"],
-    [
-      "one has no runner",
-      [macos("success", "Platform checks (macos-15)"), macos(NO_RUNNER)],
-      "no-result",
-    ],
-    [
-      "one failed beside one with no runner",
-      [macos("failure", "Platform checks (macos-15)"), macos(NO_RUNNER)],
-      "red",
-    ],
-    ["one was cancelled after a runner took it", [macos("cancelled")], "red"],
-    ["one timed out", [macos("timed_out")], "red"],
-    ["none ran at all", [macos("skipped")], "no-result"],
-    ["a job off macOS failed", [macos("success"), check("Lint", "failure")], "passed"],
-  ] as const)("when %s", (_, checks, result) => {
-    expect(macosResultOf(checks)).toBe(result);
-  });
 
   test.each([
     ["nothing lacks a result", [macos("success")], 1, "none"],
@@ -217,7 +193,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual(["Test Daemon 1/3 (macos-15)"]);
     expect(named(checks, "cancelled")).toEqual([]);
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decideRerun(checks, 1).kind).toBe("rerun");
   });
 
@@ -227,7 +202,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toHaveLength(6);
     expect(named(checks, "failure")).toContain("Test Daemon 1/3 (windows-latest)");
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decision.kind === "blocked" && decision.by).toContain(
       "Test Daemon 1/3 (windows-latest)"
     );
@@ -239,7 +213,6 @@ describe("real runs", () => {
     );
 
     expect(named(checks, NO_RUNNER)).toEqual(["Test Daemon 2/3 (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("no-result");
     expect(decideRerun(checks, 1).kind).toBe("rerun");
     expect(plan(run, checks, [])).toEqual([]);
   });
@@ -249,14 +222,12 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual([]);
     expect(named(checks, "cancelled")).toContain("Test other packages (macos-15)");
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   test("41370043095: a job cancelled after running steps stays red", async () => {
     const checks = await checksFrom(real("main-cancelled-with-steps"));
 
     expect(named(checks, "cancelled")).toEqual(["Lint, typecheck, licences (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   test("a job that ran steps can't print its way out of red with GitHub's words", async () => {
@@ -280,7 +251,6 @@ describe("real runs", () => {
 
     expect(named(checks, NO_RUNNER)).toEqual([]);
     expect(named(checks, "cancelled")).toEqual(["Test Daemon 1/3 (macos-15)"]);
-    expect(macosResultOf(checks)).toBe("red");
   });
 
   describe("rerun", () => {
@@ -312,55 +282,6 @@ describe("real runs", () => {
 
       expect(posted(fake)).toEqual([]);
     });
-  });
-
-  test("macosResult writes the result GitHub's `if` reads", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "macos-result-"));
-    const output = join(dir, "output");
-
-    await macosResult(
-      { GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
-      fakeFetch(real("pr-no-runner-only")).fetch
-    );
-
-    expect(readFileSync(output, "utf8")).toBe("result=no-result\n");
-  });
-});
-
-describe("macosReasons", () => {
-  const mentions = new Set([
-    "apps/daemon/src/service.ts",
-    "apps/daemon/src/service.test.ts",
-    "docs/adr/0097.md",
-    "apps/desktop/fixtures/mac.json",
-  ]);
-
-  test.each([
-    [
-      "docs and a test file that mentions darwin",
-      ["docs/adr/0097.md", "apps/daemon/src/service.test.ts"],
-      [],
-    ],
-    ["source that never mentions macOS", ["apps/desktop/src/app.ts"], []],
-    [
-      "tooling off the macOS jobs' path",
-      ["tooling/ci/plan.ts", ".github/workflows/nightly.yml"],
-      [],
-    ],
-    [
-      "source that branches on the platform",
-      ["apps/daemon/src/service.ts"],
-      ["apps/daemon/src/service.ts"],
-    ],
-    [
-      "the workflow that defines the jobs",
-      [".github/workflows/ci.yml"],
-      [".github/workflows/ci.yml"],
-    ],
-    ["the lockfile", ["bun.lock"], ["bun.lock"]],
-    ["the test runner", ["tooling/test/watchdog.ts"], ["tooling/test/watchdog.ts"]],
-  ] as const)("%s", (_, changed, reasons) => {
-    expect(macosReasons(changed, mentions)).toEqual(reasons);
   });
 });
 
