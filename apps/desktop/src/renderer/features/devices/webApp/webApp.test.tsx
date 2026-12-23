@@ -91,10 +91,10 @@ const host = (key: string, label: string, enrols = false): HostView => {
   };
 };
 
-const STUDIO = host("studio", "Mac Studio");
+const STUDIO = host("studio", "Vega Studio");
 
-/** Mac Studio on a Daemon that enrols desktop apps: acting there needs user access. */
-const ENROLLING = host("studio", "Mac Studio", true);
+/** Vega Studio on a Daemon that enrols desktop apps: acting there needs user access. */
+const ENROLLING = host("studio", "Vega Studio", true);
 
 const access = (standing: "held" | "none") =>
   act(() => setUserAccess("studio", { standing, code: null, enrolled: [], requests: [] }));
@@ -155,7 +155,7 @@ describe("a new Web App browser", () => {
     await screen.findByText("Web App signed in: Safari, macOS");
     expect(screen.getAllByText("Web App signed in: Safari, macOS")).toHaveLength(1);
     expect(
-      screen.getByText("@rvale can now open Mac Studio and build-box from it. Not you? Unlink it.")
+      screen.getByText("@rvale can now open Vega Studio and build-box from it. Not you? Unlink it.")
     ).toBeTruthy();
   });
 
@@ -222,7 +222,7 @@ describe("a new Web App browser", () => {
 
     await waitFor(async () =>
       expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
-        "Couldn't unlink it on Mac Studio (relay away): it is still linked there."
+        "Couldn't unlink it on Vega Studio (relay away): it is still linked there."
       )
     );
 
@@ -258,7 +258,7 @@ describe("a new Web App browser", () => {
     push("studio", [admitted("an-1", browser("d1"))]);
 
     expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
-      "This Desktop App needs user access on Mac Studio to unlink it or mark it seen. You can also unlink it from the Mobile App."
+      "This Desktop App needs user access on Vega Studio to unlink it or mark it seen. You can also unlink it from the Mobile App."
     );
     expect(liveUnlinks()).toHaveLength(0);
 
@@ -275,7 +275,7 @@ describe("a new Web App browser", () => {
     push("studio", [admitted("an-1", browser("d1"))]);
 
     expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
-      "Checking this Desktop App's user access on Mac Studio."
+      "Checking this Desktop App's user access on Vega Studio."
     );
     expect(liveUnlinks()).toHaveLength(0);
 
@@ -304,7 +304,7 @@ describe("a new Web App browser", () => {
     await act(async () => unlink.click());
     expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
 
-    // Mac Studio's Unlink clears its feed while build-box still announces the browser.
+    // Vega Studio's Unlink clears its feed while build-box still announces the browser.
     push("studio", []);
     await settled();
 
@@ -327,7 +327,7 @@ describe("a new Web App browser", () => {
     act(() => open.click());
     await waitFor(async () =>
       expect(await liveMessage("Web App signed in: Safari, macOS")).toStartWith(
-        "Couldn't mark it seen on Mac Studio. Try again."
+        "Couldn't mark it seen on Vega Studio. Try again."
       )
     );
 
@@ -400,7 +400,7 @@ describe("a Web App browser in Devices", () => {
 
   test("is never offered to another Host: each Host admits a browser on its own", () => {
     const device = summary([
-      ready("studio", "Mac Studio", [browser("d1")]),
+      ready("studio", "Vega Studio", [browser("d1")]),
       ready("build", "build-box", []),
     ]);
 
@@ -409,14 +409,14 @@ describe("a Web App browser in Devices", () => {
   });
 
   test("says when it signed in, where, and its expiry once unused a day", () => {
-    const fresh = summary([ready("studio", "Mac Studio", [browser("d1")])]);
+    const fresh = summary([ready("studio", "Vega Studio", [browser("d1")])]);
 
-    expect(browserCaption(fresh, ["Mac Studio"], NOW)).toBe(
-      "Signed in today 09:41 · on Mac Studio · last seen just now"
+    expect(browserCaption(fresh, ["Vega Studio"], NOW)).toBe(
+      "Signed in today 09:41 · on Vega Studio · last seen just now"
     );
 
     const idle = summary([
-      ready("studio", "Mac Studio", [
+      ready("studio", "Vega Studio", [
         browser("d1", {
           createdAt: "2026-12-02T10:00:00",
           lastUsedAt: "2026-12-13T09:00:00",
@@ -425,22 +425,22 @@ describe("a Web App browser in Devices", () => {
       ]),
     ]);
 
-    expect(browserCaption(idle, ["Mac Studio"], NOW)).toBe(
-      "Signed in Dec 2 · on Mac Studio · last seen 3 days ago · expires Dec 27 if unused"
+    expect(browserCaption(idle, ["Vega Studio"], NOW)).toBe(
+      "Signed in Dec 2 · on Vega Studio · last seen 3 days ago · expires Dec 27 if unused"
     );
   });
 
   test("Unlink says it cuts the browser off now and where to stop it signing in again", () => {
     expect(
       browserUnlinkConsequence({
-        reaches: ["Mac Studio"],
+        reaches: ["Vega Studio"],
         targets: [],
         checking: [],
         unseen: [],
         excluded: [],
       })
     ).toBe(
-      "Unlinking cuts this browser off from Mac Studio now. To keep it from signing in again, revoke it in Account Settings."
+      "Unlinking cuts this browser off from Vega Studio now. To keep it from signing in again, revoke it in Account Settings."
     );
   });
 
@@ -455,13 +455,13 @@ describe("a Web App browser in Devices", () => {
       },
     }));
 
-    const device = summary([ready("studio", "Mac Studio", [browser("d1")])]);
-    const reach = { reaches: ["Mac Studio"], targets: [], checking: [], unseen: [], excluded: [] };
+    const device = summary([ready("studio", "Vega Studio", [browser("d1")])]);
+    const reach = { reaches: ["Vega Studio"], targets: [], checking: [], unseen: [], excluded: [] };
 
     const ui = render(
       <DeviceRow
         device={device}
-        hostLabels={["Mac Studio"]}
+        hostLabels={["Vega Studio"]}
         now={NOW}
         busy={null}
         reach={reach}
@@ -475,14 +475,14 @@ describe("a Web App browser in Devices", () => {
 
     act(() =>
       setHostWebApp("studio", {
-        label: "Mac Studio",
+        label: "Vega Studio",
         announcements: [admitted("an-1", browser("d1"))],
       })
     );
 
     expect(ui.getByTestId("device-new")).toBeTruthy();
 
-    act(() => setHostWebApp("studio", { label: "Mac Studio", announcements: [] }));
+    act(() => setHostWebApp("studio", { label: "Vega Studio", announcements: [] }));
 
     expect(ui.queryByTestId("device-new")).toBeNull();
     expect(ui.getByText("· Web App · signed in as @rvale")).toBeTruthy();
@@ -491,14 +491,14 @@ describe("a Web App browser in Devices", () => {
   test("Unlink never says a browser stays open on a Host it may not be linked on", () => {
     expect(
       browserUnlinkConsequence({
-        reaches: ["Mac Studio"],
+        reaches: ["Vega Studio"],
         targets: [],
         checking: [],
         unseen: ["build-box"],
         excluded: [],
       })
     ).toBe(
-      "Unlinking cuts this browser off from Mac Studio now. build-box isn't connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. To keep it from signing in again, revoke it in Account Settings."
+      "Unlinking cuts this browser off from Vega Studio now. build-box isn't connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. To keep it from signing in again, revoke it in Account Settings."
     );
   });
 });

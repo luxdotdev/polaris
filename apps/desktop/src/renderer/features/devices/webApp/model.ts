@@ -148,7 +148,7 @@ const signedIn = (iso: string, now: number) => {
   return `Signed in today ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
 
-/** "Signed in today 09:41 · on Mac Studio · last seen now", with its expiry once unused a day. */
+/** "Signed in today 09:41 · on Vega Studio · last seen now", with its expiry once unused a day. */
 export const browserCaption = (
   device: DeviceSummary,
   hostLabels: ReadonlyArray<string>,

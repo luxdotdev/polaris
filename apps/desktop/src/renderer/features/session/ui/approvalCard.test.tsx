@@ -52,7 +52,7 @@ const shown = (request: ApprovalRequest, harness: RowContext["harness"]) => {
   const ctx: Pick<RowContext, "harness" | "diff" | "where" | "onRespond"> = {
     harness,
     diff: { hostKey: HOST, cwd: FIXTURE_CHECKOUT.checkout, sessionId: FIXTURE_SESSION },
-    where: "Mac Studio · polaris",
+    where: "Vega Studio · polaris",
     onRespond: (_request, decision) => {
       responded.push(decision);
 

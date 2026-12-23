@@ -124,7 +124,7 @@ export const lastUsedHarnesses = (host: SheetHost): ReadonlyMap<string, string> 
   return used;
 };
 
-/** The composer's head: "mac-studio / polaris". */
+/** The composer's head: "vega-studio / polaris". */
 export const placeLine = (host: SheetHost, workspace: Workspace): string =>
   `${host.hostName} / ${workspace.name}`;
 

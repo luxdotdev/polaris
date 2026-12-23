@@ -31,7 +31,7 @@ const limit = (patch: Partial<Limit>): Limit => ({
 
 /** One Host's readings, for tests that don't care which Host. */
 const limitRows = (limits: ReadonlyArray<Limit>, now: number, running: ReadonlySet<string>) =>
-  rowsOf([{ key: "mac", label: "Mac Studio", limits }], now, running);
+  rowsOf([{ key: "mac", label: "Vega Studio", limits }], now, running);
 
 const host = (key: string, label: string, limits: ReadonlyArray<Limit>): HostLimits => ({
   key,
@@ -70,7 +70,7 @@ describe("rows per provider and account across Hosts", () => {
   test("the same account on two Hosts is one row, newest window, no Host label", () => {
     const rows = rowsOf(
       [
-        host("mac", "Mac Studio", [codexbar({ account: "a", usedPercent: 10 })]),
+        host("mac", "Vega Studio", [codexbar({ account: "a", usedPercent: 10 })]),
         host("vm", "Linux VM", [
           codexbar({ account: "a", usedPercent: 30, observedAt: "2026-09-30T14:59:00Z" }),
         ]),
@@ -87,7 +87,7 @@ describe("rows per provider and account across Hosts", () => {
   test("two accounts of one provider are two rows, each named by the Hosts reporting it", () => {
     const rows = rowsOf(
       [
-        host("mac", "Mac Studio", [codexbar({ account: "a", usedPercent: 10 })]),
+        host("mac", "Vega Studio", [codexbar({ account: "a", usedPercent: 10 })]),
         host("vm", "Linux VM", [codexbar({ account: "b", usedPercent: 50 })]),
       ],
       NOW,
@@ -96,7 +96,7 @@ describe("rows per provider and account across Hosts", () => {
 
     expect(rows.map((r) => [r.hosts, r.windows[0]?.left])).toEqual([
       ["on Linux VM", "50% left"],
-      ["on Mac Studio", "90% left"],
+      ["on Vega Studio", "90% left"],
     ]);
     expect(providerCount(rows)).toBe(1);
   });
@@ -104,7 +104,7 @@ describe("rows per provider and account across Hosts", () => {
   test("Harness readings without an account keep merging across Hosts", () => {
     const rows = rowsOf(
       [
-        host("mac", "Mac Studio", [limit({ usedPercent: 10 })]),
+        host("mac", "Vega Studio", [limit({ usedPercent: 10 })]),
         host("vm", "Linux VM", [limit({ usedPercent: 40, observedAt: "2026-09-30T14:59:00Z" })]),
       ],
       NOW,

@@ -157,13 +157,13 @@ export const polarisTools = (): SessionModel => {
         call(
           "p2",
           "mcp__polaris__dispatch",
-          '{"tasks":[{"taskId":"B1","worker":{"host":"Mac Studio","selection":{"harness":"codex","model":"gpt-5.5"}}}]}',
+          '{"tasks":[{"taskId":"B1","worker":{"host":"Vega Studio","selection":{"harness":"codex","model":"gpt-5.5"}}}]}',
           recorded("Dispatch recorded.", 9)
         ),
         call(
           "p3",
           "polaris.dispatch",
-          '{"tasks":[{"taskId":"B2","worker":{"host":"Mac Studio","selection":{"harness":"claude","model":"opus-5"}}},{"taskId":"B3","worker":{"host":"devbox","selection":{"harness":"codex","model":"gpt-5.5"}}},{"taskId":"B4","worker":{"session":"mcp-http"}}]}',
+          '{"tasks":[{"taskId":"B2","worker":{"host":"Vega Studio","selection":{"harness":"claude","model":"opus-5"}}},{"taskId":"B3","worker":{"host":"devbox","selection":{"harness":"codex","model":"gpt-5.5"}}},{"taskId":"B4","worker":{"session":"mcp-http"}}]}',
           recorded("Dispatch recorded.", 9)
         ),
         call(

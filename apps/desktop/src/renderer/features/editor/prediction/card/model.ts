@@ -49,7 +49,7 @@ export type CardKind =
 
 export interface CardInput {
   readonly connection: ConnectionState | undefined;
-  /** The Host's name in a sentence ("this Mac", "Mac Studio"). */
+  /** The Host's name in a sentence ("this Mac", "Vega Studio"). */
   readonly hostName: string;
   readonly hostKey: string;
   /** The setting has been read; until then `enabled` is only the store's default. */

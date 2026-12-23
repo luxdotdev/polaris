@@ -70,7 +70,7 @@ const written = (writtenAt: number) => {
     [
       {
         hostId: "studio",
-        name: "Mac Studio",
+        name: "Vega Studio",
         connection: "connected",
         followed: {
           seen: true,
@@ -107,7 +107,7 @@ const written = (writtenAt: number) => {
 const push = (sessionId: string, at: number, kind = "needs-you") => ({
   kind,
   hostId: "studio",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   sessionId,
   requestId: "r9",
   subtitle: `Title of ${sessionId}`,

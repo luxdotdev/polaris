@@ -9,7 +9,7 @@ import { buildHome, type HomeHost, type SessionRow } from "../home/model/home.ts
 export interface FooterHost {
   /** A Host's id, or "connected" for the folded connected Hosts. */
   readonly key: string;
-  /** "2 connected", "lucas-rpi reconnecting". */
+  /** "2 connected", "attic-rpi reconnecting". */
   readonly label: string;
   readonly connection: ConnectionState;
 }

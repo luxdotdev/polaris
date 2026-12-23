@@ -86,7 +86,7 @@ test("a v2 link names every Host, the linking one first", async () => {
 
   const other = {
     hostId: link.hostId,
-    hostName: "Mac Studio",
+    hostName: "Vega Studio",
     relayUrl: link.relayUrl,
     hostAddress: link.hostAddress,
     hostNoiseKey: link.hostNoiseKey,
@@ -99,7 +99,7 @@ test("a v2 link names every Host, the linking one first", async () => {
     Effect.flatMap(readLink(v2), (envelope) => linkDevice(envelope, keys, "Test iPhone"))
   );
 
-  expect(hosts.map((h) => h.hostName)).toEqual([link.hostName, "Mac Studio"]);
+  expect(hosts.map((h) => h.hostName)).toEqual([link.hostName, "Vega Studio"]);
 }, 60_000);
 
 test("a used link is refused, so the relay or a second phone can't reuse it", async () => {
@@ -117,7 +117,7 @@ test("a linked device connects with Client power, and its feed resumes across a 
   const { device, hosts } = await linkFresh();
   const [linked] = hosts;
 
-  if (linked === undefined) throw new Error("the link named no Host");
+  if (linked === undefined) throw new Error("the link named no host");
 
   const connection = openHostConnection({
     hostId: linked.hostId,
@@ -181,7 +181,7 @@ test("after Unlink on the phone, the Host refuses its old key", async () => {
   const { device, hosts } = await linkFresh();
   const [linked] = hosts;
 
-  if (linked === undefined) throw new Error("the link named no Host");
+  if (linked === undefined) throw new Error("the link named no host");
 
   const open = (relayDevice: RelayDevice) =>
     openHostConnection({
@@ -229,7 +229,7 @@ test.each([
     const { device, hosts } = await linkFresh();
     const [linked] = hosts;
 
-    if (linked === undefined) throw new Error("the link named no Host");
+    if (linked === undefined) throw new Error("the link named no host");
     const path = silentPath(relay.url);
 
     const connection = openHostConnection({

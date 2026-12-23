@@ -90,7 +90,7 @@ export class RefactorCoordinator {
 
   private connected() {
     if (!this.port.connected())
-      throw new Error("Connect to the Host before accepting or recovering this refactor.");
+      throw new Error("Connect to the host before accepting or recovering this refactor.");
   }
 
   async reject(preview: Preview, operationId: string) {
@@ -140,7 +140,7 @@ export class RefactorCoordinator {
         touched: preview.touched,
         state: "prepared",
         outcome: null,
-        message: "Drafts preserved; awaiting Host outcome.",
+        message: "Drafts preserved; awaiting host outcome.",
       };
 
       await this.store.commit(group, null);
@@ -197,7 +197,7 @@ export class RefactorCoordinator {
 
       if (outcome === null)
         throw new Error(
-          "No durable Host receipt yet. Drafts retained; acceptance was not replayed."
+          "No durable host receipt yet. Drafts retained; acceptance was not replayed."
         );
 
       return this.reconcile(group, outcome);
@@ -209,7 +209,7 @@ export class RefactorCoordinator {
       this.connected();
       const group = await this.need(id);
 
-      if (group.outcome === null) throw new Error("Check the Host outcome before recovery.");
+      if (group.outcome === null) throw new Error("Check the host outcome before recovery.");
       await this.port.current(group);
       const outcome = await this.port.recover(group, intent);
 
@@ -335,7 +335,7 @@ export class RefactorCoordinator {
   private async authenticateRecovery(proposal: LanguageTreeEditProposal) {
     if (!sameRefactorOwner(await this.port.authority(), proposal.fence.context))
       throw new Error(
-        "Refactor recovery belongs to another authenticated Host, Client or checkout."
+        "Refactor recovery belongs to another authenticated host, client or checkout."
       );
   }
 
@@ -429,7 +429,7 @@ const validateOutcomeSteps = (group: DraftGroup, outcome: LanguageTreeOperationO
     (outcome.steps.length !== resources.length ||
       outcome.steps.some((step) => step.state !== "applied"))
   )
-    throw new Error("Incomplete applied Host outcome.");
+    throw new Error("Incomplete applied host outcome.");
 };
 
 const reconcileVersions = (

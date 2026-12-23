@@ -107,7 +107,7 @@ const MarkdownRow = () => (
   </div>
 );
 
-/** "4 ready on Mac Studio", beside the title. */
+/** "4 ready on Vega Studio", beside the title. */
 export const readySummary = (rows: ReadonlyArray<LanguageRow>, host: string) =>
   `${rows.filter((row) => row.state.startsWith("Ready")).length} ready on ${host}`;
 
@@ -119,7 +119,7 @@ export interface LanguagesCardProps {
   readonly footLine: string | null;
   /** Shown in place of the rows while the Host's facts load or can't be read. */
   readonly notice: string | null;
-  /** "4 ready on Mac Studio"; null while there are no rows. */
+  /** "4 ready on Vega Studio"; null while there are no rows. */
   readonly summary: string | null;
   readonly picker: ReactNode;
   readonly download: {

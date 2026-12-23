@@ -105,7 +105,7 @@ const status: HostView["status"] = {
 
 const host: HostView = {
   key: "studio",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: "studio",
   kind: "ssh",
@@ -117,7 +117,7 @@ const machine: MachineView = {
   daemon: null,
   key: "studio",
   kind: "ssh",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: "studio",
   target: null,

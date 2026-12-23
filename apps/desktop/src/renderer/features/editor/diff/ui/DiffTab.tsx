@@ -92,7 +92,7 @@ const Notice = ({
 
   const notice = {
     loading: late ? { title: "Reading the diff…", fact: undefined } : null,
-    away: { title: "Waiting for the Host", fact: "The diff is read when the Host reconnects." },
+    away: { title: "Waiting for the host", fact: "The diff is read when the host reconnects." },
     error: {
       title: "Couldn't read the diff",
       fact: state.kind === "error" ? state.message : undefined,

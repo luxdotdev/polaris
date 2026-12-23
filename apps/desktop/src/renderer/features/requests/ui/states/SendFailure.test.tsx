@@ -90,10 +90,10 @@ test("a refused connection names the address and the Host, and where the URL cam
 
   expect(failure.getAttribute("aria-label")).toBe("Connection refused");
   expect(failure.textContent).toContain(
-    "Nothing is listening on localhost:4000 on Mac Studio. Start the dev server, or check {{base}} in env dev."
+    "Nothing is listening on localhost:4000 on Vega Studio. Start the dev server, or check {{base}} in env dev."
   );
   expect(screen.getByTestId("requests-send-failure-sent").textContent).toContain(
-    "Mac Studio · ECONNREFUSED"
+    "Vega Studio · ECONNREFUSED"
   );
   // ENG-1283 Q3-A: on the unbordered panel, the sent well keeps its own hairline.
   expect(screen.getByTestId("requests-send-failure-sent").className).toMatch(
@@ -121,7 +121,7 @@ test("Send again sends, and Open a terminal opens one in the Send's checkout", a
 test("a timeout says how long it waited; a denied Send offers no terminal", () => {
   show({ outcome: "timeout", durationMs: 30_000 }, null);
   expect(screen.getByTestId("requests-send-failure").textContent).toContain(
-    "localhost:4000 didn’t answer Mac Studio within 30 s."
+    "localhost:4000 didn’t answer Vega Studio within 30 s."
   );
   cleanup();
 

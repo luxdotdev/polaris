@@ -60,7 +60,7 @@ export class UnknownHost extends Error {
   readonly _tag = "UnknownHost";
 
   constructor(readonly key: string) {
-    super(`no Host "${key}"`);
+    super(`no host "${key}"`);
   }
 }
 

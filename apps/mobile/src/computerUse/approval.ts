@@ -13,7 +13,7 @@ export interface ComputerUseAnswer {
 
 export interface ComputerUseView {
   readonly title: string;
-  /** "Claude Code · on Mac Studio". */
+  /** "Claude Code · on Vega Studio". */
   readonly who: string;
   readonly reason: string | null;
   /** For headed input: how the user takes over. */

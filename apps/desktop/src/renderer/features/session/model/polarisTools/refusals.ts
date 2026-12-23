@@ -59,22 +59,22 @@ export const harnessFailure = (text: string): string | null => {
 const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]> = [
   [
     /^Attempt \S+'s Claim changed at revision \d+; it now claims (\S+)$/,
-    (m) => `Its Claim changed; it now claims ${m[1]}`,
+    (m) => `Its claim changed; it now claims ${m[1]}`,
   ],
   [/^Attempt \S+ is at revision \d+$/, () => "Attempt changed"],
   [/^Task (\S+) is at revision \d+$/, (m) => `${m[1]} changed`],
-  [/^Attempt \S+ has no Claim to review$/, () => "No Claim to review"],
+  [/^Attempt \S+ has no Claim to review$/, () => "No claim to review"],
   [/^Attempt \S+ is (blocked|already in review)$/, (m) => `Attempt is ${m[1]}`],
   [/^Merging .+ conflicts in (.+); nothing was merged$/, (m) => `Merge conflicts in ${m[1]}`],
   [
     /^(attempt|session) .+ is unknown or ambiguous$/i,
     (m) =>
       m[1] === "attempt"
-        ? "No Attempt, or more than one, matches that name"
+        ? "No attempt, or more than one, matches that name"
         : "No session, or more than one, has that name",
   ],
   [/^"(.+)" matches (\d+) sessions/, (m) => `${m[2]} sessions match “${m[1]}”`],
-  [/^Task \S+ has active Attempt \S+$/, () => "Already has an active Attempt"],
+  [/^Task \S+ has active Attempt \S+$/, () => "Already has an active attempt"],
   [/^Invalid input for [\w.-]+: (.+?)\.?$/, (m) => upperFirst(m[1] ?? "")],
   [/^Invalid input for [\w.-]+\.?$/, () => "The input didn't match the tool's schema"],
   [
@@ -83,7 +83,7 @@ const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]>
   ],
   [
     /^The Claim names \S+ at (\S+); \S+ is at (\S+)$/,
-    (m) => `The Claim names ${m[1]}, but its branch is at ${m[2]}`,
+    (m) => `The claim names ${m[1]}, but its branch is at ${m[2]}`,
   ],
   [/^The lead branch \S+ no longer exists$/, () => "The lead branch no longer exists"],
   [/^The lead branch \S+ is checked out at /, () => "The lead branch is checked out elsewhere"],
@@ -101,7 +101,7 @@ const MESSAGES: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => string]>
   [/^git .*worktree add /, () => "Couldn't create the worktree"],
   [
     /^session \S+ already carries an active Attempt$/,
-    () => "Its session already carries an active Attempt",
+    () => "Its session already carries an active attempt",
   ],
 ];
 

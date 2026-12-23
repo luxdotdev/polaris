@@ -52,7 +52,7 @@ const mount = async (walkthrough = true) => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [host("mac", "Mac Studio", "connected"), host("pi", "Raspberry Pi 4", "offline")],
+    hosts: [host("mac", "Vega Studio", "connected"), host("pi", "Raspberry Pi 4", "offline")],
     hostModels: { mac: hostModel([{ id: "dotfiles" }]) },
   }));
 

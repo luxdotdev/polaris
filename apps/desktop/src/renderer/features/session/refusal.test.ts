@@ -10,15 +10,15 @@ const refused = (what: string) => ({
 });
 
 test("a refused approval on a 0.9.0 daemon names the host and how to move user access here", () => {
-  noteHostKinds([{ key: "pi", kind: "ssh", label: "lucas-rpi" }]);
+  noteHostKinds([{ key: "pi", kind: "ssh", label: "attic-rpi" }]);
 
   expect(refusalText(refused("dispatch:RespondToApproval"), "pi")).toBe(
-    "This desktop app can't approve on lucas-rpi yet: another one holds user access. To move it here, delete ~/.polaris/user-access.json on lucas-rpi and reconnect."
+    "This desktop app can't approve on attic-rpi yet: another one holds user access. To move it here, delete ~/.polaris/user-access.json on attic-rpi and reconnect."
   );
 });
 
 test("another user-only action on the local host says so in running text", () => {
-  noteHostKinds([{ key: "local", kind: "local", label: "Mac Studio" }]);
+  noteHostKinds([{ key: "local", kind: "local", label: "Vega Studio" }]);
 
   expect(refusalText(refused("secret.provide"), "local")).toStartWith(
     "This desktop app can't do this on this Mac yet:"

@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** The notice beside a composer stand-in, as the session panel lays them out. */
-const mount = (hosts = [host("studio", "Mac Studio")]) =>
+const mount = (hosts = [host("studio", "Vega Studio")]) =>
   mountWith(
     hosts,
     <>
@@ -114,7 +114,7 @@ test("Turn off reaches every connected Host, including one that chose its own ti
     vm: { ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, cpuProfiles: true, explicit: true },
   });
 
-  await mount([host("studio", "Mac Studio"), host("vm", "Linux VM")]);
+  await mount([host("studio", "Vega Studio"), host("vm", "Linux VM")]);
 
   await click("Turn off");
 

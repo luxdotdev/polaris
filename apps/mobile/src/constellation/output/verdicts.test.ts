@@ -40,7 +40,7 @@ const fakeHost = () => {
   const client = verdictsOnly as DaemonClient;
 
   const runOnly: Pick<HostConnection, "hostId" | "run"> = {
-    hostId: "mac-studio",
+    hostId: "vega-studio",
     run: (operation) => Effect.runPromise(operation(client)),
   };
 

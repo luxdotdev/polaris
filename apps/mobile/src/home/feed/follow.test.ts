@@ -38,7 +38,7 @@ const fakeLink = () => {
 
   const link: HostLink = {
     hostId: "h1",
-    name: "Mac Studio",
+    name: "Vega Studio",
     route: "dev-bridge",
     status: () => status,
     live: () => live,

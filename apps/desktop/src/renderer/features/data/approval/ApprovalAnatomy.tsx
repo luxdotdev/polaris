@@ -100,7 +100,7 @@ export const ApprovalScope = <S extends string>({
 export interface ApprovalFrameProps {
   readonly title: string;
   readonly body: string;
-  /** "Remembered on Mac Studio". */
+  /** "Remembered on Vega Studio". */
   readonly remembered: string;
   /** What this device decided, until the Daemon resolves the request; null while open. */
   readonly settled: string | null;

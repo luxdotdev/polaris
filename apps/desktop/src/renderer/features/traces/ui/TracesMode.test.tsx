@@ -76,7 +76,7 @@ test("finding 1: after the connection drops and comes back, ⌘5 watches again",
   await screen.findAllByTestId("traces-row");
 
   // The main process ends traces.watch when the connection drops (main/ipc/traces.ts).
-  fake.dropAll({ code: "Disconnected", message: "The connection to Mac Studio closed" });
+  fake.dropAll({ code: "Disconnected", message: "The connection to Vega Studio closed" });
   act(() => store.setState({ hosts: [host("reconnecting", 1)] }));
   act(() => store.setState({ hosts: [host("connected", 2)] }));
 

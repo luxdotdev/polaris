@@ -32,7 +32,7 @@ const raycast = new Pairing({
 const pairingString = (url: string | null, name = "Phone shortcuts") =>
   encodePairingString({
     hostId: HostId.make("h1"),
-    hostName: "mac-studio",
+    hostName: "vega-studio",
     url,
     token: "pol_ext_token",
     name,
@@ -62,7 +62,7 @@ const type = (field: HTMLElement, value: string) => {
   fireEvent.keyUp(field, { key: "a" });
 };
 
-const page = () => within(render(<HostPairings hostKey="mac" label="Mac Studio" />).container);
+const page = () => within(render(<HostPairings hostKey="mac" label="Vega Studio" />).container);
 
 test("pairing starts with read only, sends the chosen Grant, then shows the token once", async () => {
   fake.answerOk("extensions.list", []);
@@ -91,7 +91,7 @@ test("pairing starts with read only, sends the chosen Grant, then shows the toke
   ]);
   expect(reveal.getByTestId("pairing-string").textContent).toBe(pairingString(null));
   expect(reveal.getByRole("img", { name: "Pairing QR code" })).toBeTruthy();
-  expect(reveal.getByText(/Remote access is off/).textContent).toContain("Mac Studio");
+  expect(reveal.getByText(/Remote access is off/).textContent).toContain("Vega Studio");
 
   fireEvent.click(reveal.getByRole("button", { name: "Done" }));
   expect(view.queryByTestId("pairing-reveal")).toBeNull();
@@ -99,7 +99,7 @@ test("pairing starts with read only, sends the chosen Grant, then shows the toke
 
 test("the reveal names the Remote Access host when the pairing string carries a url", async () => {
   fake.answerOk("extensions.list", [raycast]);
-  answerPair("wss://mac-studio.tail4e2a.ts.net/polaris/rpc");
+  answerPair("wss://vega-studio.tail4e2a.ts.net/polaris/rpc");
   const view = page();
 
   fireEvent.click(await view.findByRole("button", { name: "Pair an extension" }));
@@ -107,7 +107,7 @@ test("the reveal names the Remote Access host when the pairing string carries a 
   fireEvent.click(view.getByRole("button", { name: "Pair" }));
 
   expect((await view.findByText(/through remote access/)).textContent).toBe(
-    "Reaches Mac Studio at mac-studio.tail4e2a.ts.net through remote access"
+    "Reaches Vega Studio at vega-studio.tail4e2a.ts.net through remote access"
   );
 });
 
@@ -168,7 +168,7 @@ test("revoking the revealed Pairing removes both its row and token without a lis
   fireEvent.click(row.getByRole("button", { name: "Revoke" }));
   fireEvent.click(row.getByRole("button", { name: "Revoke Phone shortcuts" }));
 
-  await view.findByText("No extensions paired with Mac Studio");
+  await view.findByText("No extensions paired with Vega Studio");
   expect(view.queryByTestId("pairing-row")).toBeNull();
   expect(view.queryByTestId("pairing-reveal")).toBeNull();
 });

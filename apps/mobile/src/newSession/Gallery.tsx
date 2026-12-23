@@ -100,7 +100,7 @@ const TURNS: ReadonlyArray<ForkTurn> = [
 
 const STUDIO: SheetHost = {
   hostId: "studio",
-  hostName: "mac-studio",
+  hostName: "vega-studio",
   connected: true,
   state: "connected",
   latencyMs: 4,
@@ -122,7 +122,7 @@ const STUDIO: SheetHost = {
 
 const RPI: SheetHost = {
   hostId: "rpi",
-  hostName: "lucas-rpi",
+  hostName: "attic-rpi",
   connected: true,
   state: "connected",
   latencyMs: 31,
@@ -232,13 +232,13 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   // The Pi was the last used: it opens there, with nothing ready on it.
   ar: [{ ...STUDIO, sessions: [used("polaris", 9)] }, RPI],
   as: [],
-  // Opens on mac-studio, which drops to Reconnecting once its cards are up.
+  // Opens on vega-studio, which drops to Reconnecting once its cards are up.
   away: [STUDIO, RPI],
   // Opens on OpenCode, which needs sign-in, with the keyboard up.
   signin: [STUDIO, RPI],
   // Claude Code's last-used Model is never listed: its card and chip say it's being checked.
   pending: [STUDIO, RPI],
-  // mac-studio's harness check times out: the reason, with Check again.
+  // vega-studio's harness check times out: the reason, with Check again.
   failed: [STUDIO, RPI],
 };
 
@@ -323,7 +323,7 @@ const Started = () => {
   useEffect(() => {
     let opened: GalleryHost | null = null;
 
-    void galleryHost("gallery-started", "mac-studio", DATASETS.started()).then((made) => {
+    void galleryHost("gallery-started", "vega-studio", DATASETS.started()).then((made) => {
       opened = made;
       setHost(made);
     });

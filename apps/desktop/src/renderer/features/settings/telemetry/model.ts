@@ -219,7 +219,7 @@ const problemLine = (host: TelemetryHost): string | null => {
     case "failed":
       return `Couldn’t read ${name}: ${t.message}`;
     case "older-daemon":
-      return `${name} needs a newer Daemon to report telemetry.`;
+      return `${name} needs a newer daemon to report telemetry.`;
     case "offline":
       return `${name} is offline, so its status is unknown here.`;
     case "reconnecting":

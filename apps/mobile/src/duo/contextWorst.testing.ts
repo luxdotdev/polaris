@@ -99,7 +99,7 @@ const context = (turnNumber: number, also: number): TurnContext => ({
 });
 
 const FAILED_DIFF =
-  "git.diff failed: fatal: bad object 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 (the Turn's after-checkpoint was garbage-collected on lucas-mac-studio.taild0d828.ts.net)";
+  "git.diff failed: fatal: bad object 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 (the Turn's after-checkpoint was garbage-collected on ada-vega-studio.tail0000.ts.net)";
 
 export interface DevContext {
   readonly context: TurnContext;

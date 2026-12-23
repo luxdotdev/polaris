@@ -43,7 +43,7 @@ const limit = (usedPercent: number, observedAt: string): Limit => ({
   weeklyPerSession: null,
 });
 
-/** The Mac Studio's reading is older; the Linux VM's newer one wins across All hosts. */
+/** The Vega Studio's reading is older; the Linux VM's newer one wins across All hosts. */
 const HOSTS: ReadonlyArray<HostUsage> = [
   {
     key: "mac",

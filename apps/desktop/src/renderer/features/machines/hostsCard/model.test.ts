@@ -31,22 +31,22 @@ const host = (
 describe("statusLine", () => {
   test.each([
     ["no hosts", [], "no hosts"],
-    ["one connected", [host("Mac Studio")], "connected"],
-    ["all connected", [host("Mac Studio"), host("Linux VM")], "all 2 connected"],
+    ["one connected", [host("Vega Studio")], "connected"],
+    ["all connected", [host("Vega Studio"), host("Linux VM")], "all 2 connected"],
     [
       "names the one host retrying",
-      [host("Mac Studio"), host("Linux VM"), host("Raspberry Pi 4", "reconnecting")],
+      [host("Vega Studio"), host("Linux VM"), host("Raspberry Pi 4", "reconnecting")],
       "2 of 3 connected · Raspberry Pi 4 retrying",
     ],
     [
       "counts several, worst first",
       [
-        host("Mac Studio", "offline"),
+        host("Vega Studio", "offline"),
         host("Linux VM", "reconnecting"),
         host("Pi", "reconnecting"),
         host("Box", "needs-attention"),
       ],
-      "0 of 4 connected · Box needs attention · 2 retrying · Mac Studio offline",
+      "0 of 4 connected · Box needs attention · 2 retrying · Vega Studio offline",
     ],
   ])("%s", (_, hosts, line) => {
     expect(statusLine(hosts)).toBe(line);

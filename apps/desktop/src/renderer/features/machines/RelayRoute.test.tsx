@@ -30,7 +30,7 @@ const type = (field: HTMLElement, value: string) => {
   fireEvent.keyUp(field, { key: "a" });
 };
 
-const row = () => within(render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" />).container);
+const row = () => within(render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" />).container);
 
 const answerEnable = (off: Awaited<ReturnType<typeof route>>) =>
   fake.answer("relayRoute.enable", ({ url }) => ({
@@ -126,7 +126,7 @@ test("turned on before the host reaches the relay, it shows Connected once the h
     value: { ...off, state: "on", url: "wss://relay.lucas.dev/v1", connected: reached },
   }));
   fake.answerOk("devices.list", []);
-  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={10} />);
+  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" pollMs={10} />);
   const view = within(document.body);
 
   await view.findByText("Connecting…");
@@ -146,7 +146,7 @@ test("going back to Polaris Cloud over a stored relay is stored, so a reload ope
     return { ok: true, value: { ...off, url: stored } };
   });
   fake.answerOk("devices.list", []);
-  const first = render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" canSetUrl />);
+  const first = render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" canSetUrl />);
 
   fireEvent.click(
     await within(first.container).findByRole("button", { name: "Use Polaris Cloud" })
@@ -155,7 +155,7 @@ test("going back to Polaris Cloud over a stored relay is stored, so a reload ope
   expect(fake.sent("relayRoute.setUrl")).toEqual([{ hostKey: "studio", url: null }]);
   first.unmount();
 
-  const again = within(render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" />).container);
+  const again = within(render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" />).container);
   await again.findByText("Off · Polaris Cloud");
   expect(again.queryByLabelText("Relay URL")).toBeNull();
 });
@@ -186,7 +186,7 @@ test("connecting stops asking after a while and says it isn't connected, with Ch
   const on = await route("on", false);
   fake.answerOk("relayRoute.status", on);
   fake.answerOk("devices.list", []);
-  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={1} />);
+  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" pollMs={1} />);
   const view = within(document.body);
   const flow = () => container.querySelector("[data-flow]")?.getAttribute("data-flow");
 
@@ -239,7 +239,7 @@ test("a read sent before turning off that answers after it never turns the switc
   });
   fake.answerOk("devices.list", []);
   fake.answerOk("relayRoute.disable", await route("off"));
-  render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={5} />);
+  render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" pollMs={5} />);
   const view = within(document.body);
 
   await view.findByText("Connecting…");
@@ -269,7 +269,7 @@ test("going back to Polaris Cloud keeps the switch still until the host answers,
         refuse = () => resolve({ ok: false, error: { code: "Unavailable", message: "no" } });
       })
   );
-  render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" canSetUrl />);
+  render(<RelayRoute hostKey="studio" hostLabel="Vega Studio" canSetUrl />);
   const view = within(document.body);
 
   fireEvent.click(await view.findByRole("button", { name: "Use Polaris Cloud" }));

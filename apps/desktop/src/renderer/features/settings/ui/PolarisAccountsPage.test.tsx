@@ -63,7 +63,7 @@ const view = (extra: Partial<PolarisAccountsView> = {}): PolarisAccountsView => 
 const mount = (accounts: PolarisAccountsView) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [{ ...hostView("mac"), label: "Mac Studio" }],
+    hosts: [{ ...hostView("mac"), label: "Vega Studio" }],
   }));
 
   const connection: Connection = {

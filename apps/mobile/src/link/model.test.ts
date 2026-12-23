@@ -15,7 +15,7 @@ import {
   startsLink,
 } from "./model.ts";
 
-const FOUND = { hostName: "mac-studio", hosts: ["mac-studio", "lucas-rpi"] };
+const FOUND = { hostName: "vega-studio", hosts: ["vega-studio", "attic-rpi"] };
 
 const scan: LinkStep = { kind: "scan" };
 
@@ -35,7 +35,7 @@ const readLink: LinkEvent = { kind: "read", found: FOUND };
 
 const readStray: LinkEvent = { kind: "read", found: null };
 
-const relayLinked: LinkEvent = { kind: "linked", hosts: ["mac-studio", "lucas-rpi"] };
+const relayLinked: LinkEvent = { kind: "linked", hosts: ["vega-studio", "attic-rpi"] };
 
 const refused: LinkEvent = { kind: "refused", message: "the link expired (link-expired)" };
 
@@ -74,10 +74,10 @@ describe("advance", () => {
   });
 
   test("the linked step names the hosts the relay linked, not only those the link named", () => {
-    expect(advance(linking, { kind: "linked", hosts: ["mac-studio"] })).toEqual({
+    expect(advance(linking, { kind: "linked", hosts: ["vega-studio"] })).toEqual({
       kind: "linked",
-      hostName: "mac-studio",
-      hosts: ["mac-studio"],
+      hostName: "vega-studio",
+      hosts: ["vega-studio"],
     });
   });
 });

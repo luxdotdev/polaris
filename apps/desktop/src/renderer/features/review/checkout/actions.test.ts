@@ -51,7 +51,7 @@ const fold = (held: Held, before: Fields, patch: Fields) => {
 
 const stale = (): Held => ({
   hostKey: "h1",
-  hostLabel: "Mac Studio",
+  hostLabel: "Vega Studio",
   checkout: checkoutOf(h.pull, STALE),
 });
 

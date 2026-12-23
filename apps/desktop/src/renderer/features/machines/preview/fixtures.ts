@@ -133,7 +133,7 @@ const all = (now: number): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.4.1", 38),
     daemon({
       progress: { stage: "uploading", bytes: 7_340_000, total: 18_600_000 },
@@ -154,7 +154,7 @@ const all = (now: number): ReadonlyArray<MachineView> => [
   ),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.4.1", 4),
     daemon({ keepUpToDateOverride: false, keepUpToDate: false })
@@ -210,7 +210,7 @@ const failures = (now: number): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.4.1", 38),
     failed(
       {
@@ -289,7 +289,7 @@ const current = (): ReadonlyArray<MachineView> => [
   ),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.5.0", 4),
     daemon({
@@ -302,7 +302,7 @@ const current = (): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.5.0", 38),
     daemon({
       installedVersion: "0.5.0",
@@ -318,12 +318,12 @@ const live = (): ReadonlyArray<MachineView> => [
   thisMac(daemon({ installedVersion: "0.5.0", updateAvailable: false })),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.4.1", 4),
     daemon({ keepUpToDateOverride: false, keepUpToDate: false })
   ),
-  machine("pi", "Raspberry Pi", "lucas-rpi", connected("linux-arm64", "0.4.1", 38), daemon()),
+  machine("pi", "Raspberry Pi", "attic-rpi", connected("linux-arm64", "0.4.1", 38), daemon()),
 ];
 
 /** A Windows PC (Paper W1–W2): WSL Hosts connected, with wsl.exe gone, and with the distro gone. */
@@ -333,7 +333,7 @@ const wsl = (): ReadonlyArray<MachineView> => [
     "local",
     clientCopy().localHost,
     null,
-    connected("windows-x64", "0.5.0", null, "LUCAS-DESKTOP"),
+    connected("windows-x64", "0.5.0", null, "ADA-DESKTOP"),
     daemon({ installedVersion: "0.5.0", updateAvailable: false })
   ),
   machine(
@@ -396,7 +396,7 @@ const task = (): ReadonlyArray<MachineView> => [
       machine(
         "pc",
         "Gaming PC",
-        "lucas-desktop",
+        "ada-desktop",
         connected("windows-x64", "0.4.1", 6),
         daemon({
           lastUpdate: {
@@ -443,7 +443,7 @@ const approval = (): ReadonlyArray<MachineView> => {
   };
 
   return [
-    asking("studio", "Mac Studio", { ...offer, platform: "darwin-arm64", delivery: "Upload" }),
+    asking("studio", "Vega Studio", { ...offer, platform: "darwin-arm64", delivery: "Upload" }),
     asking("pi", "Raspberry Pi", { ...offer, platform: "linux-arm64", delivery: "HostFetch" }),
     asking("vm", "Build VM", { ...offer, platform: "linux-x64", delivery: "ClientFetch" }),
   ];
@@ -496,15 +496,15 @@ const states = (now: number): ReadonlyArray<MachineView> => {
     coloured(
       machine(
         "studio",
-        "Mac Studio",
-        "lucas-mac-studio",
+        "Vega Studio",
+        "ada-vega-studio",
         connected("darwin-arm64", "0.5.0", 47),
         current
       ),
       "#8FB0E8"
     ),
     coloured(
-      machine("pi", "Raspberry Pi 4", "lucas-rpi", connected("linux-arm64", "0.5.0", 118), current),
+      machine("pi", "Raspberry Pi 4", "attic-rpi", connected("linux-arm64", "0.5.0", 118), current),
       "#7FCF9A"
     ),
     coloured(machine("vm", "Linux VM", "devbox", reconnecting(now), current), "#A797D9"),

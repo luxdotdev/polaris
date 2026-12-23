@@ -55,7 +55,7 @@ export const clientPreferenceApplier =
         Schema.decodeUnknownSync(ClientSettingFields.appUpdateChannel)(value ?? "stable")
       );
     else if (key === "prediction") {
-      if (hostKey === undefined) throw new Error("Choose a Host for prediction preferences");
+      if (hostKey === undefined) throw new Error("Choose a host for prediction preferences");
       const prediction = input.prediction();
       const defaults = Schema.resolveAnnotations(ClientSettingFields.prediction)?.default;
       prediction.settings.set(

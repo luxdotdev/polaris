@@ -16,7 +16,7 @@ const ask = (questionId: string, attemptId = "A3-a1"): Ask => ({
   attemptId,
   questionId,
   sessionId: "A3-worker",
-  hostId: "mac-studio",
+  hostId: "vega-studio",
 });
 
 const q1 = ask("q1");

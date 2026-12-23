@@ -71,7 +71,7 @@ export const answerInvite = async <A extends object>(
   if (!answers.send(key, { type: verb })) return null;
 
   const answer = await task().catch((cause: unknown) => ({
-    failure: cause instanceof Error ? cause.message : "The Account Server didn't answer",
+    failure: cause instanceof Error ? cause.message : "The account server didn't answer",
   }));
 
   answers.send(

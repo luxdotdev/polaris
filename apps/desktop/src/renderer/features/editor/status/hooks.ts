@@ -67,7 +67,7 @@ export const useLanguageStatus = (
       runtimes: ordered,
       trust,
       tools,
-      host: host?.label ?? "this Host",
+      host: host?.label ?? "this host",
       hostInSentence: hostInSentence(host),
       workspace,
       now: Date.now(),

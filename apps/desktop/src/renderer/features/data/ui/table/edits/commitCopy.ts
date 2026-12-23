@@ -48,8 +48,8 @@ const BY_CODE = new Map(
       fix: "Add it again in Data, then commit.",
     },
     Unsupported: {
-      message: "This Host can't write data yet",
-      fix: "Upgrade the Daemon on this Host to commit edits.",
+      message: "This host can't write data yet",
+      fix: "Upgrade the daemon on this host to commit edits.",
     },
   } satisfies Readonly<Record<string, CommitCopy>>)
 );
@@ -70,7 +70,7 @@ export const commitCopy = (error: IpcError, keyNames: ReadonlyArray<string>): Co
     return { message: `${REFUSED.message}${row}: ${error.message}`, fix: REFUSED.fix };
 
   return {
-    message: `Polaris couldn't reach the Host: ${error.message}`,
-    fix: "Commit again once the Host is connected.",
+    message: `Polaris couldn't reach the host: ${error.message}`,
+    fix: "Commit again once the host is connected.",
   };
 };

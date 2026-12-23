@@ -29,7 +29,7 @@ const row = (phase: Phase, chosen: Array<string>, extra: Partial<WebAppAccessRow
   render(
     <TooltipProvider>
       <WebAppAccessRow
-        hostLabel="Mac Studio"
+        hostLabel="Vega Studio"
         phase={phase}
         accounts={[CLOUD, WORK]}
         needsPasskey={[WORK.id]}
@@ -61,7 +61,7 @@ describe("the bind menu", () => {
       });
     });
 
-    expect(ui.getByText("Bind Mac Studio to")).not.toBeNull();
+    expect(ui.getByText("Bind Vega Studio to")).not.toBeNull();
     expect(ui.getByText("accounts.example.dev · needs a passkey first")).not.toBeNull();
 
     act(() => {

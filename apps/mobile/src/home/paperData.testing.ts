@@ -34,7 +34,7 @@ const at = (input: SessionInput & { readonly minutes: number }) =>
 
 const NAMES = ["polaris", "nj-homes", "docs", "site", "bench", "spec", "sdk", "ui", "raycast"];
 
-const studio = host("studio", "mac-studio", [
+const studio = host("studio", "vega-studio", [
   snapshot({
     workspaces: NAMES.map((name, n) => workspace(`w${n + 1}`, name)),
     sessions: [
@@ -118,7 +118,7 @@ const quiet = (
 
 export const paperHomeHosts: ReadonlyArray<HomeHost> = [
   studio,
-  quiet("rpi", "lucas-rpi", "reconnecting", ["pi-bench"]),
+  quiet("rpi", "attic-rpi", "reconnecting", ["pi-bench"]),
   quiet("vm", "build-vm", "connected", []),
-  quiet("air", "lucas-air", "connected", ["notes"]),
+  quiet("air", "ada-air", "connected", ["notes"]),
 ];

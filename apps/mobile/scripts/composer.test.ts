@@ -46,7 +46,7 @@ beforeAll(async () => {
   workspaceId = WorkspaceId.make(await daemon.registerWorkspace());
   connection = openHostConnection({
     hostId: daemon.hostId,
-    name: "Mac Studio",
+    name: "Vega Studio",
     transport: devBridgeTransport({
       hostId: daemon.hostId,
       port: bridge.port,

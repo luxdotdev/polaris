@@ -88,7 +88,7 @@ test("the viewer of an image the Host can't read says so instead of loading fore
 
   await waitFor(() => expect(reads).toBe(2));
   await waitFor(() =>
-    expect(viewer.textContent).toContain("Couldn't read this image from its Host")
+    expect(viewer.textContent).toContain("Couldn't read this image from its host")
   );
   expect(viewer.textContent).not.toContain("Loading the image");
 });
@@ -123,7 +123,7 @@ test("the viewer of an unreadable image with a preview shows the preview and say
 
   await waitFor(() =>
     expect(viewer.textContent).toContain(
-      "Showing the preview: couldn't read this image from its Host"
+      "Showing the preview: couldn't read this image from its host"
     )
   );
   expect(viewer.querySelector("img")).not.toBeNull();

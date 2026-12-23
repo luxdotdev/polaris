@@ -51,7 +51,7 @@ test("a Host the phone turned off stays off when a stale Desktop App reconnects"
   useChoice(fake, { noticeDismissedAt: DISMISSED });
   const hosts = liveDaemons(fake, { studio: ALL_OFF });
 
-  await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await mountWith([host("studio", "Vega Studio")], <ProductTelemetryPublisher />);
   await settle();
 
   expect(fake.sent("telemetry.hostSetting")).not.toEqual([]);
@@ -68,7 +68,7 @@ test("on connect a Host on defaults only loses tiers this app turned off, and it
   });
 
   await mountWith(
-    [host("studio", "Mac Studio"), host("vm", "Linux VM")],
+    [host("studio", "Vega Studio"), host("vm", "Linux VM")],
     <ProductTelemetryPublisher />
   );
   await settle();
@@ -82,7 +82,7 @@ test("a switch applies just that tier to each Host's own latest value", async ()
   useChoice(fake, { noticeDismissedAt: DISMISSED });
   const hosts = liveDaemons(fake, { studio: ALL_OFF, vm: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
 
-  await mountWith([host("studio", "Mac Studio"), host("vm", "Linux VM")], <TelemetryPage />);
+  await mountWith([host("studio", "Vega Studio"), host("vm", "Linux VM")], <TelemetryPage />);
   await settle();
   const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
   await act(async () => fireEvent.click(sent.getByRole("switch", { name: "CPU profiles" })));
@@ -103,7 +103,7 @@ test("a Host whose write failed is reconciled again on the next change", async (
   useChoice(fake, ALL_OFF);
   liveDaemons(fake, {});
   fake.refuse("telemetry.setHostSetting", { code: "Busy", message: "try later" });
-  const view = await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  const view = await mountWith([host("studio", "Vega Studio")], <ProductTelemetryPublisher />);
   await settle();
   expect(fake.sent("telemetry.setHostSetting")).toHaveLength(1);
 
@@ -117,7 +117,7 @@ test("with the page open, a release and a switch leave the switch, the status an
   useChoice(fake);
   const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
   fakeApp(fake, { status: DEV_APP, ids: [] });
-  await mountWith([host("studio", "Mac Studio")], <TelemetryPage />);
+  await mountWith([host("studio", "Vega Studio")], <TelemetryPage />);
   await settle();
 
   const fact = () => document.querySelector('[data-host="studio"]')?.textContent;
@@ -129,7 +129,7 @@ test("with the page open, a release and a switch leave the switch, the status an
 
   // Opening the page released the hold there, and the map shows it sending.
   expect(hosts.studio?.noticeDismissedAt).not.toBeNull();
-  expect(fact()).toBe("Mac Studio14:00");
+  expect(fact()).toBe("Vega Studio14:00");
   expect(rail("Reports")).toBe("true");
 
   const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
@@ -141,7 +141,7 @@ test("with the page open, a release and a switch leave the switch, the status an
   expect(sent.getByRole("switch", { name: "Usage metrics" }).getAttribute("aria-checked")).toBe(
     "false"
   );
-  expect(fact()).toBe("Mac StudioOFF");
+  expect(fact()).toBe("Vega StudioOFF");
   expect(rail("Reports")).toBe("false");
 });
 
@@ -149,7 +149,7 @@ test("a Host whose setting can't be read is never written, not even with a user 
   useChoice(fake, ALL_OFF);
   liveDaemons(fake, {});
   fake.refuse("telemetry.hostSetting", { code: "Timeout", message: "no answer" });
-  await mountWith([host("studio", "Mac Studio")], <TelemetryPage />);
+  await mountWith([host("studio", "Vega Studio")], <TelemetryPage />);
   await settle();
 
   const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
@@ -165,7 +165,7 @@ test("when a Host's status can't be read its hold isn't released past tiers this
   const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
   fake.refuse("telemetry.status", { code: "Timeout", message: "no answer" });
 
-  await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await mountWith([host("studio", "Vega Studio")], <ProductTelemetryPublisher />);
   await settle();
 
   expect(hosts.studio).toEqual(DEFAULT_PRODUCT_TELEMETRY_SETTINGS);
@@ -175,7 +175,7 @@ test("a Host whose setting couldn't be read on connect is read again on the next
   useChoice(fake, ALL_OFF);
   const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
   fake.refuse("telemetry.hostSetting", { code: "Timeout", message: "no answer" });
-  const view = await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  const view = await mountWith([host("studio", "Vega Studio")], <ProductTelemetryPublisher />);
   await settle();
   expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
 

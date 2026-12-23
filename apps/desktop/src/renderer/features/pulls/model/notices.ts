@@ -45,7 +45,7 @@ export type Notice =
 
 export interface NoticesInput {
   readonly list: PullListView;
-  /** Workspace → its Host's label, for "2 workspaces on Mac Studio". */
+  /** Workspace → its Host's label, for "2 workspaces on Vega Studio". */
   readonly hostLabelOf: (ref: WorkspaceRef) => string | null;
   /** Keys the user answered "Not now". */
   readonly dismissed: ReadonlySet<string>;
@@ -53,7 +53,7 @@ export interface NoticesInput {
 
 const ownerOf = (repo: string) => repo.split("/")[0] ?? repo;
 
-/** "2 workspaces on Mac Studio", "3 workspaces on 2 hosts". */
+/** "2 workspaces on Vega Studio", "3 workspaces on 2 hosts". */
 const pointing = (
   workspaces: ReadonlyArray<WorkspaceRef>,
   hostLabelOf: NoticesInput["hostLabelOf"]

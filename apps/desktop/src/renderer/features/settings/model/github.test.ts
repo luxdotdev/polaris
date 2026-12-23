@@ -50,7 +50,7 @@ const repo = (
 });
 
 const labels = (key: string) =>
-  ({ local: "Mac Studio", vm: "Linux VM", pi: "Raspberry Pi 4" })[key] ?? key;
+  ({ local: "Vega Studio", vm: "Linux VM", pi: "Raspberry Pi 4" })[key] ?? key;
 
 const NOW = 1_800_000_000_000;
 
@@ -155,7 +155,7 @@ describe("account per owner", () => {
     const table = ownerTable(view(), pulls, labels);
 
     expect(table.rows.map((r) => [r.owner, r.workspaces, r.accountId, r.access.kind])).toEqual([
-      ["acme-corp", "2 on Mac Studio", null, "not-found"],
+      ["acme-corp", "2 on Vega Studio", null, "not-found"],
       ["dcai-labs", "No workspaces", 2, "ok"],
       ["lockedorg", "1 on Linux VM", null, "blocked"],
       ["work-org", "3 on 2 hosts", 2, "ok"],

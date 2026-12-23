@@ -63,7 +63,7 @@ const DevConstellation = ({
   const steps = useMemo(
     (): VerdictSteps => ({
       approve: async (input) => setApproved((ids) => [...ids, input.attemptId]),
-      tell: () => Promise.reject(new Error("the lead's Host didn't answer")),
+      tell: () => Promise.reject(new Error("the lead's host didn't answer")),
     }),
     []
   );

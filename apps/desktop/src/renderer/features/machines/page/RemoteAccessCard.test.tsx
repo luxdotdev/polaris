@@ -38,7 +38,7 @@ const studio: MachineView = {
   daemon: null,
   key: "studio",
   kind: "ssh",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   target: null,

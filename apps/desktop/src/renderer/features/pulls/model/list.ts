@@ -40,7 +40,7 @@ export type PlaceOf = (ref: WorkspaceRef) => PlaceInfo | null;
 
 export interface WorkspaceLane {
   readonly name: string;
-  /** "Linux VM · checked out", "Mac Studio · +1 host", "Linux VM · reconnecting". */
+  /** "Linux VM · checked out", "Vega Studio · +1 host", "Linux VM · reconnecting". */
   readonly where: string;
   /** The Host isn't connected: only this lane dims; the pull request comes from GitHub. */
   readonly away: boolean;

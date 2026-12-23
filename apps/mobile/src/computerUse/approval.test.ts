@@ -25,7 +25,7 @@ const simulator = new DesktopApp({
   icon: null,
 });
 
-const view = (request: ApprovalRequest) => computerUseView(request, "Claude Code", "Mac Studio");
+const view = (request: ApprovalRequest) => computerUseView(request, "Claude Code", "Vega Studio");
 
 describe("a computer use approval on the phone (CU4)", () => {
   test("an app approval asks to use the app, with once, always on the Host, and deny", () => {
@@ -34,11 +34,11 @@ describe("a computer use approval on the phone (CU4)", () => {
     );
 
     expect(shown.title).toBe("Use Simulator?");
-    expect(shown.who).toBe("Claude Code · on Mac Studio");
+    expect(shown.who).toBe("Claude Code · on Vega Studio");
     expect(shown.reason).toBe("To check the booking flow");
     expect(shown.answers.map((a) => [a.label, a.reply.kind])).toEqual([
       ["Allow once", "approve"],
-      ["Always allow on Mac Studio", "always"],
+      ["Always allow on Vega Studio", "always"],
       ["Deny", "deny"],
     ]);
   });
@@ -51,7 +51,7 @@ describe("a computer use approval on the phone (CU4)", () => {
     expect(shown.title).toBe("Take mouse and keyboard?");
     expect(shown.answers.map((a) => a.reply.kind)).toEqual(["approve", "deny"]);
     expect(shown.takeOver).toBe(
-      "Move the mouse or press a key on Mac Studio to pause Claude Code and take over."
+      "Move the mouse or press a key on Vega Studio to pause Claude Code and take over."
     );
   });
 

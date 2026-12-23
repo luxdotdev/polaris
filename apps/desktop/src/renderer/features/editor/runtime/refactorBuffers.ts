@@ -276,6 +276,6 @@ export const checkMovingRefactorBuffers = (group: DraftGroup) => {
       current.version !== original.version ||
       current.draftRevision !== original.draftRevision
     )
-      throw new Error("A newer Client edit or pending save prevents file operations.");
+      throw new Error("A newer client edit or pending save prevents file operations.");
   }
 };

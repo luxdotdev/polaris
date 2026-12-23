@@ -114,7 +114,7 @@ export const bindRuntimeRefactors = (ports: RuntimeRefactorPorts) => {
 
             if (!P.languageRpcAllowed("languages.tree.edit.decide", latest.capabilities))
               throw new Error(
-                "Durable refactors require this Host's language edits, resources and tree-v2 capabilities."
+                "Durable refactors require this host's language edits, resources and tree-v2 capabilities."
               );
             const opened = ports.opened(hostKey, context.checkout.path);
 

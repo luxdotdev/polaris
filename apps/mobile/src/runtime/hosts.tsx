@@ -56,7 +56,7 @@ const devHost = (): HostConnection | null => {
     ? null
     : openHostConnection({
         hostId: bridge.hostId,
-        name: "Dev Daemon",
+        name: "Dev daemon",
         transport: devBridgeTransport(bridge),
       });
 };

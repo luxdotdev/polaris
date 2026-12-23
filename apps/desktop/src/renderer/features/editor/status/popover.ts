@@ -125,7 +125,7 @@ export type PopoverNoteView = Data.TaggedEnum<{
 export const PopoverNoteView = Data.taggedEnum<PopoverNoteView>();
 
 const STILL_MISSING =
-  "Still not found. Checked standard Host locations, including /opt/homebrew/bin, /usr/local/bin, /usr/bin and user tool directories.";
+  "Still not found. Checked standard host locations, including /opt/homebrew/bin, /usr/local/bin, /usr/bin and user tool directories.";
 
 const CHECKED = "Checked again. Host language-tool facts are up to date.";
 

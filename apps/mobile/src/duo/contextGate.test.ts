@@ -14,7 +14,7 @@ const words = (connection: ConnectionState, folded: boolean) =>
       createElement(ContextGate, {
         folded,
         connection,
-        hostName: "mac-studio",
+        hostName: "vega-studio",
         context: null,
         pane: () => null,
       })
@@ -22,7 +22,7 @@ const words = (connection: ConnectionState, folded: boolean) =>
   );
 
 test("the Changes tab names an away Host before its thread arrives, not Connecting… (ENG-1677)", () => {
-  expect(words("offline", false)).toEqual(["mac-studio offline"]);
+  expect(words("offline", false)).toEqual(["vega-studio offline"]);
   expect(words("connected", false)).toEqual(["Connecting…"]);
   expect(words("offline", true)).toEqual(["Tap a tool call, file or finding to inspect it."]);
 });

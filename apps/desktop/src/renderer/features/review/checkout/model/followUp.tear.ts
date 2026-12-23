@@ -72,7 +72,7 @@ const flows = host<App, Act, null, Snap>({
       pull,
       held: {
         hostKey: `tear-follow-${trial}`,
-        hostLabel: "Mac Studio",
+        hostLabel: "Vega Studio",
         checkout: checkoutOf(pull, {
           state: "stale",
           head: "h0",

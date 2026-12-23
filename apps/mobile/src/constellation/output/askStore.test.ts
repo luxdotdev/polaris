@@ -4,14 +4,14 @@ import type { Held } from "./askState.ts";
 import { answering } from "./askStore.ts";
 import type { Ask } from "./model.ts";
 
-const SLOT = "mac-studio/c1/A3";
+const SLOT = "vega-studio/c1/A3";
 
 const ask = (questionId: string): Ask => ({
   text: `${questionId}?`,
   attemptId: "A3-a1",
   questionId,
   sessionId: "A3-worker",
-  hostId: "mac-studio",
+  hostId: "vega-studio",
 });
 
 const q1 = ask("q1");

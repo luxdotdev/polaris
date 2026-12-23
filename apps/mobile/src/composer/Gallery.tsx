@@ -173,7 +173,7 @@ export const ComposerGallery = () => {
             onRespond: () => undefined,
             onProvideSecret: () => undefined,
             settled: state === "secret-saved" ? SAVED : null,
-            host: { hostId: "gallery", name: "Mac Studio" },
+            host: { hostId: "gallery", name: "Vega Studio" },
           }}
           subagents={scene.subagents}
           contextUsage={scene.context}

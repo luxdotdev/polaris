@@ -12,7 +12,7 @@ const view: SharedWithMeView = {
       sessionId: "s1",
       title: "Fix the login redirect",
       owner: { login: "octocat", name: "The Octocat", avatar: null },
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       role: "contributor",
       selfPersonId: "p-hubot",
       hostOffline: false,

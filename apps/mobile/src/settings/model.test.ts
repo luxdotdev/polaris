@@ -8,17 +8,17 @@ describe("the Hosts row's line", () => {
   test("names two Hosts, counts the rest and flags one reconnecting (MX-G)", () => {
     expect(
       hostsLine([
-        host("mac-studio", "connected"),
-        host("lucas-rpi", "connected"),
+        host("vega-studio", "connected"),
+        host("attic-rpi", "connected"),
         host("ci-box", "reconnecting"),
         host("vm", "connected"),
       ])
-    ).toEqual({ names: "mac-studio, lucas-rpi", more: "+ 2", note: "1 reconnecting" });
+    ).toEqual({ names: "vega-studio, attic-rpi", more: "+ 2", note: "1 reconnecting" });
   });
 
   test("a single healthy Host has no note and no count", () => {
-    expect(hostsLine([host("mac-studio", "connected")])).toEqual({
-      names: "mac-studio",
+    expect(hostsLine([host("vega-studio", "connected")])).toEqual({
+      names: "vega-studio",
       more: null,
       note: null,
     });
@@ -33,10 +33,10 @@ describe("the Hosts row's line", () => {
   test("a tailnet name is cut to its machine name; an address stays whole", () => {
     expect(
       hostsLine([
-        host("lucas-mac-studio.taild0d828.ts.net", "connected"),
+        host("ada-vega-studio.tail0000.ts.net", "connected"),
         host("192.168.1.20", "connected"),
       ]).names
-    ).toBe("lucas-mac-studio, 192.168.1.20");
+    ).toBe("ada-vega-studio, 192.168.1.20");
   });
 
   test("no Hosts says so", () => {

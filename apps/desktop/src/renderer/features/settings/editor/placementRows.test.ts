@@ -31,7 +31,7 @@ const inspection = (
   host: PredictionInspection["host"],
   client: PredictionInspection["client"] = { machine: machine(64), endpoints: [server(MELLUM)] }
 ): PredictionInspection => ({
-  clientLabel: "Mac Studio",
+  clientLabel: "Vega Studio",
   hostLabel: "Linux VM",
   client,
   host,
@@ -44,13 +44,13 @@ const input = (patch: Partial<PlacementRowInput> = {}): PlacementRowInput => ({
   preferences: DEFAULT_PREDICTION_PREFERENCES,
   inspection: inspection({ machine: machine(16), endpoints: [] }),
   result: undefined,
-  clientName: "Mac Studio",
+  clientName: "Vega Studio",
   ...patch,
 });
 
 describe("placementRow", () => {
   test("names the machine placement would choose before any completion", () => {
-    expect(placementRow(input()).caption).toBe("Served by Mac Studio · Mellum2");
+    expect(placementRow(input()).caption).toBe("Served by Vega Studio · Mellum2");
   });
 
   test("a Pi is served by the Client, offers only the Client's models and can't be chosen", () => {
@@ -64,7 +64,7 @@ describe("placementRow", () => {
       })
     );
 
-    expect(row.caption).toBe("Served by Mac Studio · Mellum2 · this host is too small to serve");
+    expect(row.caption).toBe("Served by Vega Studio · Mellum2 · this host is too small to serve");
     expect(row.hostCanServe).toBe(false);
     expect(row.models).toEqual([MELLUM]);
   });
@@ -118,7 +118,7 @@ describe("placementRow", () => {
       })
     );
 
-    expect(row.caption).toBe("Served by Mac Studio · Sweep Next-Edit 1.5B");
+    expect(row.caption).toBe("Served by Vega Studio · Sweep Next-Edit 1.5B");
   });
 
   test("a model Polaris has no prompt for names what it can prompt today", () => {
@@ -166,10 +166,10 @@ describe("memoryLine", () => {
             { name: "ollama", rssBytes: 33 * 1024 ** 2 },
           ],
         },
-        "Mac Studio"
+        "Vega Studio"
       )
     ).toBe(
-      "On Mac Studio: llama-server 9.4 GB · Ollama with nothing loaded · counted apart from Polaris"
+      "On Vega Studio: llama-server 9.4 GB · Ollama with nothing loaded · counted apart from Polaris"
     );
     expect(
       memoryLine(

@@ -22,7 +22,7 @@ const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Ef
       Effect.gen(function* () {
         const host = yield* makeFakeHost();
         const source = daemonThreadSource({ live: host.live, capabilities: new Set() });
-        const thread = openThread(source, sessionId, { hostName: "lucas-rpi" });
+        const thread = openThread(source, sessionId, { hostName: "attic-rpi" });
 
         yield* Effect.ensuring(
           run(host, thread),
@@ -192,7 +192,7 @@ describe("a follow-up whose answer was lost (20-6)", () => {
         host.dropNextAnswer();
         yield* host.push(ended(2, turn(1)));
         yield* host.push(stateChanged(3, "idle"));
-        yield* until(thread, (s) => s.error === lostAnswer("lucas-rpi"));
+        yield* until(thread, (s) => s.error === lostAnswer("attic-rpi"));
 
         // The Host may hold it; its retry is refused, and the next one must still reuse its id.
         host.refuseNext("busy");

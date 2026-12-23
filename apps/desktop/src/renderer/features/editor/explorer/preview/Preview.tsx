@@ -87,7 +87,7 @@ const remote = (scene: Scene) => reconnecting(scene) || isSaveScene(scene);
 
 const host = (scene: Scene): HostView => ({
   key: LOCAL,
-  label: remote(scene) ? "Linux VM" : "Mac Studio",
+  label: remote(scene) ? "Linux VM" : "Vega Studio",
   colour: null,
   alias: remote(scene) ? "linux-vm" : null,
   kind: remote(scene) ? "ssh" : "local",

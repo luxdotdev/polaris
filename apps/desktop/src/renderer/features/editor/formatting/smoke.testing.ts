@@ -109,7 +109,7 @@ try {
         await page.getByText("Saving unformatted: main.ts").first().waitFor();
         await page
           .getByText(
-            "The selected formatter is unavailable on this Host. Saving your text without formatting."
+            "The selected formatter is unavailable on this host. Saving your text without formatting."
           )
           .waitFor();
 

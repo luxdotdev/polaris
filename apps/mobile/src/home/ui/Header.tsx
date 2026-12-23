@@ -110,7 +110,7 @@ export const HostsPill = ({
   );
 };
 
-/** "2 need you · 3 working · lucas-rpi reconnecting". */
+/** "2 need you · 3 working · attic-rpi reconnecting". */
 const Summary = ({ home }: { readonly home: Home }) => {
   const styles = useStyles();
   const rest: Array<string> = [];

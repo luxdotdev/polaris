@@ -73,7 +73,7 @@ export const ContextGallery = () => {
           context={context}
           files={files}
           rows={rows}
-          failure={data === "failed" ? "Couldn't send: lucas-mac-studio is reconnecting." : null}
+          failure={data === "failed" ? "Couldn't send: ada-vega-studio is reconnecting." : null}
           actions={ACTIONS}
           onOpenReview={() => undefined}
           onPick={() => undefined}

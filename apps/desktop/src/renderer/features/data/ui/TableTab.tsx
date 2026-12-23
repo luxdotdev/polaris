@@ -66,7 +66,7 @@ const Failed = ({ title, fact }: { readonly title: string; readonly fact: string
   </div>
 );
 
-const NO_DETAIL_FACT = "The Host answered without the table's columns";
+const NO_DETAIL_FACT = "The host answered without the table's columns";
 
 const Reading = () => (
   <div className="text-caption text-text-subtle grid flex-1 place-items-center">

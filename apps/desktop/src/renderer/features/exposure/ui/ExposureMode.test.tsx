@@ -85,7 +85,7 @@ test("while the Host is offline the last routes stay, as of their scan, with pro
 
   const away = await screen.findByTestId("exposure-host-away");
 
-  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(away.textContent).toContain("Vega Studio is offline");
   expect(away.textContent).toContain("This is what it found 2h ago");
   expect(screen.getAllByTestId("exposure-route").length).toBeGreaterThan(0);
   expect(screen.queryByTestId("exposure-probe-button")).toBeNull();
@@ -256,7 +256,7 @@ test("06-7: opening Exposure while the Host is offline with no snapshot shows Ho
 
   const away = await screen.findByTestId("exposure-host-away-empty");
 
-  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(away.textContent).toContain("Vega Studio is offline");
   expect(within(away).getByRole("button", { name: "Reconnect" })).toBeTruthy();
   expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
 });
@@ -355,7 +355,7 @@ test("06-7: end(error) arriving before Host flips away still resolves to HostAwa
 
   const away = await screen.findByTestId("exposure-host-away-empty");
 
-  expect(away.textContent).toContain("Reconnecting to Mac Studio");
+  expect(away.textContent).toContain("Reconnecting to Vega Studio");
   expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
 
   // Reconnect bumps the epoch: watch reopens and recovers to Ready.

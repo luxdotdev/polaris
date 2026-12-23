@@ -20,7 +20,7 @@ afterEach(cleanup);
 
 const host = (capabilities: ReadonlyArray<Capability>): HostView => ({
   key: "local",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

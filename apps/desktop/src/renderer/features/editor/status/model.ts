@@ -88,7 +88,7 @@ export interface StatusInput {
   readonly runtimes: readonly ContextRuntime[];
   readonly trust: TrustStatus | null;
   readonly tools: HostTools | null;
-  /** The Host's name as a fact ("Mac Studio") and in running text ("this Mac"). */
+  /** The Host's name as a fact ("Vega Studio") and in running text ("this Mac"). */
   readonly host: string;
   readonly hostInSentence: string;
   readonly workspace: string;

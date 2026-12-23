@@ -32,7 +32,7 @@ export const scrubIds = (text: string) =>
   text
     .replace(COMMAND, "background command")
     .replace(REF, (_, task: string, kind: string) =>
-      kind.toLowerCase() === "attempt" ? `${task}'s Attempt` : `${task}'s worker`
+      kind.toLowerCase() === "attempt" ? `${task}'s attempt` : `${task}'s worker`
     )
     .replace(SESSION_ID, (_, uuid: string) => uuid.slice(0, 8))
     .replace(HEAD, (head) => head.slice(0, 7));

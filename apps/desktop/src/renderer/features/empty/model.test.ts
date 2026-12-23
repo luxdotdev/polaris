@@ -19,8 +19,8 @@ describe("empty-state copy", () => {
   });
 
   test("kickers name the host, and the workspace when there is one", () => {
-    expect(stageKicker("Mac Studio", null)).toBe("Set up · Mac Studio");
-    expect(stageKicker("Mac Studio", "polaris")).toBe("polaris · Mac Studio");
+    expect(stageKicker("Vega Studio", null)).toBe("Set up · Vega Studio");
+    expect(stageKicker("Vega Studio", "polaris")).toBe("polaris · Vega Studio");
   });
 
   test("the host stage line changes once there are several hosts", () => {

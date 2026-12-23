@@ -87,7 +87,7 @@ const MACHINE: MachineView = {
   daemon: null,
   key: HOST,
   kind: "local",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   target: null,
@@ -211,7 +211,7 @@ const state = (scene: ScheduleScene): AppState => {
     hosts: [
       {
         key: HOST,
-        label: "Mac Studio",
+        label: "Vega Studio",
         colour: null,
         alias: null,
         kind: "local",

@@ -9,7 +9,7 @@ import { createMachine, type SnapshotFrom, types } from "xstate";
 export const KEPT_OUTPUT = 64 * 1024;
 
 /** The copy for a commit feed that closed without saying how the commit went. */
-export const NO_ANSWER = "The Host closed the commit without saying whether it landed.";
+export const NO_ANSWER = "The host closed the commit without saying whether it landed.";
 
 interface RunContext {
   /** The commit this run is (or last was); a feed's events carry the attempt they belong to. */
