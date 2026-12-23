@@ -49,7 +49,6 @@ import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
-import { awaitResetHandoff } from "./resetHandoff.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
@@ -480,8 +479,11 @@ const make = Effect.gen(function* () {
 
     const handoff = sessionId === null ? reaction : rt.serially(sessionId)(reaction);
 
-    if (waitForHandoff && sessionId !== null)
+    if (waitForHandoff && sessionId !== null) {
+      const { awaitResetHandoff } = yield* Effect.promise(() => import("./resetHandoff.ts"));
+
       return yield* awaitResetHandoff(rt, sessionId, result.envelopes, handoff);
+    }
 
     const fiber = yield* Effect.forkIn(handoff, rt.engineScope);
 
