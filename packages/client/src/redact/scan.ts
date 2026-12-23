@@ -1,8 +1,13 @@
 /** Value scanning shared by every rule: where a value starts, where it stops, and its range. */
 export const marker = "[redacted]";
 
-/** A value to replace with the marker; `keep` is a value that is already only the marker. */
-export type Range = { readonly start: number; readonly end: number; readonly keep?: boolean };
+/** A value to replace with the marker, or with `replacement`; `keep` is one that is already only the marker. */
+export type Range = {
+  readonly start: number;
+  readonly end: number;
+  readonly keep?: boolean;
+  readonly replacement?: string;
+};
 
 export type Stop = "assign" | "colon" | "sql" | "word";
 

@@ -25,7 +25,7 @@ import {
 import { sensitive, vendorToken } from "./keys.ts";
 import { numbered } from "./numbered.ts";
 import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, lineBreak, marker, nextIndex, pemEnd, type Range } from "./scan.ts";
+import { forgetLine, marker, pemEnd, type Range } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -82,12 +82,42 @@ export const tokensWith = (keySource: string) => {
 /** The scanner's pattern and the number of each of its groups. */
 export type Tokens = ReturnType<typeof tokensWith>;
 
+let attributeTokens: Tokens | undefined;
+
+// The outer scan is mid-match on its own pattern, so attributes are read with a second one.
+const redactAttributes = (attributes: string): string => {
+  const redacted = redactWith(attributes, attributeTokens ?? tokensWith(key.source));
+
+  attributeTokens = redacted.tokens;
+
+  return redacted.text;
+};
+
+// An element's content is hidden and its attributes are scanned, not skipped (V-249).
+const elementRange = (
+  text: string,
+  name: string,
+  attributes: string | undefined,
+  offset: number
+): Range | undefined => {
+  const range = xmlCredential(text, name, attributes, offset);
+
+  if (range === undefined || range.start <= offset + 1) return range;
+  const opening = text.slice(offset, range.start);
+  const safe = redactAttributes(opening);
+
+  if (safe === opening) return range;
+  const content = range.keep === true ? text.slice(range.start, range.end) : marker;
+
+  return { start: offset, end: range.end, replacement: `${safe}${content}` };
+};
+
 type Found = { readonly text: string; readonly match: RegExpExecArray; readonly offset: number };
 
 const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
   const element = match[tokens.xml];
 
-  if (element !== undefined) return xmlCredential(text, element, match[tokens.xattrs], offset);
+  if (element !== undefined) return elementRange(text, element, match[tokens.xattrs], offset);
   const head = match[tokens.tlabel];
 
   if (head !== undefined) return tupleCredential(text, head, match.index, offset);
@@ -141,37 +171,21 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Rang
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
 };
 
-/** The least hidden when the engine gives up, before the line's end; it doubles per give-up. */
-const GIVE_UP_STEP = 4096;
-
-type Scan = { tokens: Tokens; chunks: string[] | undefined; copied: number; step: number };
+type Scan = { tokens: Tokens; chunks: string[] | undefined; copied: number };
 
 const push = (scan: Scan, kept: string, replaced: string) => {
   scan.chunks ??= [];
   scan.chunks.push(kept, replaced);
 };
 
-// Scan on from a line break, never from the middle of a value, and past an open PEM block.
-const resumeAt = (text: string, start: number, step: number): number => {
-  const line = nextIndex(lineBreak, text, Math.min(text.length, start + step));
-  const hidden = text.slice(start, line);
-  const begin = hidden.lastIndexOf("-----BEGIN");
-
-  return begin > hidden.lastIndexOf("-----END") ? pemEnd(text, start + begin + 10) : line;
-};
-
-// The engine gave up at or after `from`: hide a stretch and scan on with a fresh pattern.
-// Why a fresh one, and why never pass the text through: ADR 0094, Storage (ENG-1516).
+// The engine gave up at or after `from`: the rest of the text is hidden, not passed through.
+// Why the rest, and why the next text gets a fresh pattern: ADR 0094, Storage (ENG-1516).
 const failClosed = (text: string, scan: Scan, from: number) => {
-  const start = Math.max(from, scan.copied);
-  const resume = resumeAt(text, start, scan.step);
   const { pattern } = scan.tokens;
 
-  push(scan, text.slice(scan.copied, start), marker);
-  scan.copied = resume;
-  scan.step *= 2;
+  push(scan, text.slice(scan.copied, Math.max(from, scan.copied)), marker);
+  scan.copied = text.length;
   scan.tokens = { ...scan.tokens, pattern: new RegExp(pattern.source, pattern.flags) };
-  scan.tokens.pattern.lastIndex = resume;
 };
 
 const redactUrl = (text: string, match: RegExpExecArray, url: string, scan: Scan) => {
@@ -180,6 +194,12 @@ const redactUrl = (text: string, match: RegExpExecArray, url: string, scan: Scan
   if (url === safeUrl) return;
   push(scan, text.slice(scan.copied, match.index), safeUrl);
   scan.copied = scan.tokens.pattern.lastIndex;
+};
+
+const replacementOf = (text: string, range: Range): string => {
+  if (range.replacement !== undefined) return range.replacement;
+
+  return range.keep === true ? text.slice(range.start, range.end) : marker;
 };
 
 const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
@@ -191,11 +211,7 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
 
   if (range === undefined || range.start < scan.copied) return;
 
-  push(
-    scan,
-    text.slice(scan.copied, range.start),
-    range.keep === true ? text.slice(range.start, range.end) : marker
-  );
+  push(scan, text.slice(scan.copied, range.start), replacementOf(text, range));
   scan.copied = range.end;
   tokens.pattern.lastIndex = Math.max(tokens.pattern.lastIndex, scan.copied);
 };
@@ -222,7 +238,7 @@ const redactTokens = (text: string, scan: Scan): string => {
  * Returns the pattern to use next, which is a fresh one after a give-up.
  */
 export const redactWith = (text: string, tokens: Tokens) => {
-  const scan: Scan = { tokens, chunks: undefined, copied: 0, step: GIVE_UP_STEP };
+  const scan: Scan = { tokens, chunks: undefined, copied: 0 };
 
   try {
     return { text: redactTokens(text, scan), tokens: scan.tokens };

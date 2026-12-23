@@ -1,5 +1,5 @@
 /** Credentials in fixed forms: userinfo, XML elements, Bearer tokens, SQL, calls and tuples. */
-import { sensitive, vendorToken } from "./keys.ts";
+import { sensitive } from "./keys.ts";
 import {
   closeOf,
   credential,
@@ -55,19 +55,6 @@ const elementEnd = (text: string, name: string, offset: number): number => {
 
 const valueAttribute = /(?:^|\s)value\s*=/i;
 
-const attributeName = /(?:^|\s)(?:[\w.-]{1,64}:)?([\w.-]{1,64})\s*=/g;
-
-// `<credentials password="x">`: an attribute that holds a credential itself.
-const secretAttribute = (attributes: string): boolean => {
-  if (valueAttribute.test(attributes) || vendorToken.test(attributes)) return true;
-
-  for (const attribute of attributes.matchAll(attributeName)) {
-    if (sensitive(attribute[1] ?? "")) return true;
-  }
-
-  return false;
-};
-
 const nameAttribute = /(?:^|\s)(?:name|key)\s*=\s*(?:"([^"]{1,128})"|'([^']{1,128})')/i;
 
 // `<param name="password">x</param>`: an element named by its attribute, with no `value` beside it.
@@ -78,7 +65,7 @@ const namedByAttribute = (attributes: string): boolean => {
   return named !== null && sensitive(named[1] ?? named[2] ?? "");
 };
 
-/** A sensitive element's content; self-closing or with a credential attribute, its attributes too. */
+/** A sensitive element's content; self-closing or with a `value` attribute, its attributes too. */
 export const xmlCredential = (
   text: string,
   name: string,
@@ -94,7 +81,8 @@ export const xmlCredential = (
   if (selfClosing) return credential(text, offset + 1, content - 2);
   const end = elementEnd(text, name, content);
 
-  if (!secretAttribute(attrs)) return credential(text, content, end);
+  // The attributes are kept here; the caller scans them like any other text.
+  if (!valueAttribute.test(attrs)) return credential(text, content, end);
 
   // Both hold a value: hide to the end of the closing tag's line, which a second pass leaves alone.
   return credential(text, offset + 1, end > content ? lineEnd(text, end) : content - 1);
@@ -135,11 +123,11 @@ const wholeValue = (text: string, index: number, start: number, end: number): bo
 
 const bearerToken = /[A-Za-z0-9+/_.~-]+=*/y;
 
-// A padded token (`dXNlcjpwYXNz=`) is not a key: only a sensitive name with one `=` and a value.
+// A padded token (`dXNlcjpwYXNz=`) is not a key: only a sensitive name, `=` and a value.
 const keyAhead = (text: string, start: number, end: number): boolean => {
-  if (text[end - 1] !== "=" || text[end - 2] === "=") return false;
+  if (text[end - 1] !== "=" || !/\S/.test(text[end] ?? " ")) return false;
 
-  return /\S/.test(text[end] ?? " ") && sensitive(text.slice(start, end - 1));
+  return sensitive(text.slice(start, end).replace(/=+$/, ""));
 };
 
 export const bearerCredential = (text: string, match: RegExpExecArray, offset: number) => {

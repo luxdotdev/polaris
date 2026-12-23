@@ -27,6 +27,22 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ["V-248", "Bearer dXNlcjpwYXNz=&x", ["dXNlcjpwYXNz"]],
   ["V-248", "Bearer dXNlcjpwYXNz==|x", ["dXNlcjpwYXNz"]],
   ["V-248", "Bearer abcdefgh1=hunter2", ["abcdefgh1"]],
+  ["V-248", "Bearer password==hunter2", ["hunter2"]],
+  [
+    "V-249",
+    '<password url="https://bob:hunter2@h.example/">hunter3</password>',
+    ["hunter2", "hunter3"],
+  ],
+  [
+    "V-249",
+    '<password data="Authorization: Bearer abc123def">hunter3</password>',
+    ["abc123def", "hunter3"],
+  ],
+  [
+    "V-249",
+    '<param name="password" src="https://h.example/?sig=abc123def">hunter3</param>',
+    ["abc123def", "hunter3"],
+  ],
   ["V-250", "https://x.test/?pass%2577ord=hunter2", ["hunter2"]],
   ["V-250", "https://x.test/?pass%252577ord=hunter2", ["hunter2"]],
   ["V-250", "https://x.test/?pass%2577ord%=hunter2", ["hunter2"]],
@@ -118,6 +134,10 @@ test.each<readonly [string, string]>([
     '<wsse:Password Type="PasswordText">[redacted]</wsse:Password><wsse:Nonce>n</wsse:Nonce>',
   ],
   ['<param name="password">hunter2</param>', '<param name="password">[redacted]</param>'],
+  [
+    '<credentials password="hunter2" type="x">hunter3</credentials> ok',
+    '<credentials password=[redacted] type="x">[redacted]</credentials> ok',
+  ],
   [
     "https://x.test/?a=1&pass%2577ord=hunter2&b=2",
     "https://x.test/?a=1&pass%2577ord=[redacted]&b=2",

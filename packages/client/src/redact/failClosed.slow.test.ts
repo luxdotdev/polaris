@@ -26,15 +26,15 @@ test.each([
   ["key", " password=hunter2secret"],
   ["header", "\nAuthorization: Bearer hunter2secret"],
   ["URL", " https://h.example/?token=hunter2secret"],
-  ["later run", ` ok ${"b".repeat(SIZE)} password=hunter2secret`],
+  ["glued key", "_password=hunter2secret\nok"],
+  ["YAML block", " ok\npassword: |\n  hunter2secret\n"],
+  ["private key", " -----BEGIN PRIVATE KEY-----\nhunter2secret\n-----END PRIVATE KEY-----\n"],
 ])(
   "when the engine gives up, a %s credential after the run is not passed through",
   (_, tail) => {
     const text = `kept=1 ${"a".repeat(SIZE)}${tail}`;
-    const redacted = redactWith(text, tokensWith(overflowingKey)).text;
 
-    expect(redacted.includes("hunter2secret")).toBe(false);
-    expect(redacted.startsWith("kept=")).toBe(true);
+    expect(redactWith(text, tokensWith(overflowingKey)).text).toBe("kept=[redacted]");
   },
   TIMEOUT_MS
 );
@@ -43,42 +43,25 @@ test(
   "when the engine gives up, text before the run is still redacted and kept",
   () => {
     const text = `token=abc123 user=bob ${"a".repeat(SIZE)}`;
-    const redacted = redactWith(text, tokensWith(overflowingKey)).text;
 
-    expect(redacted.startsWith("token=[redacted] user=")).toBe(true);
+    expect(redactWith(text, tokensWith(overflowingKey)).text).toBe(
+      "token=[redacted] user=[redacted]"
+    );
   },
   TIMEOUT_MS
 );
 
 test(
-  "a give-up hides to the end of the line, and the scan goes on with a fresh pattern",
+  "after a give-up the next text is scanned with a pattern that works again",
   () => {
-    const tail = `\n${"note ".repeat(64)}password=hunter2secret end`;
     const gaveUp = tokensWith(overflowingKey);
-    const redacted = redactWith(`${"a".repeat(SIZE)}${tail}`, gaveUp);
+    const { tokens } = redactWith("a".repeat(SIZE), gaveUp);
+    const words = "note ".repeat(SIZE / 5);
 
-    expect(redacted.text).toBe(`[redacted]\n${"note ".repeat(64)}password=[redacted]`);
-    expect(redacted.tokens).not.toBe(gaveUp);
-  },
-  TIMEOUT_MS
-);
-
-const pemBody = "QUJD\n".repeat(2000);
-
-// The scan must not go on inside a value: its tail would have no key in front of it.
-test.each([
-  ["a value whose key the run is glued to", `${"a".repeat(SIZE)}_password=TAILSECRET\nok`],
-  [
-    "a private key",
-    `${"a".repeat(SIZE)} -----BEGIN PRIVATE KEY-----\n${pemBody}TAILSECRET\n-----END PRIVATE KEY-----\nok`,
-  ],
-])(
-  "a give-up never resumes inside %s",
-  (_, text) => {
-    const redacted = redactWith(text, tokensWith(overflowingKey)).text;
-
-    expect(redacted.includes("TAILSECRET")).toBe(false);
-    expect(redacted.endsWith("\nok")).toBe(true);
+    expect(tokens).not.toBe(gaveUp);
+    expect(redactWith(`${words}password=hunter2secret`, tokens).text).toBe(
+      `${words}password=[redacted]`
+    );
   },
   TIMEOUT_MS
 );
