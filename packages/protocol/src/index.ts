@@ -132,8 +132,6 @@ export * from "./shellIntegration.ts";
 
 export * from "./git.ts";
 
-export * from "./gitDiff.ts";
-
 export * from "./slashCommands.ts";
 
 export * from "./streams.ts";

@@ -23,7 +23,7 @@ import { ExtensionTokenRejected, type GrantKind, NotGranted } from "./extensions
 import type { DaemonRpcTag } from "./grants.ts";
 import { Hello, LanguageIdentityError, ProtocolMismatch } from "./hello.ts";
 import type { SessionId } from "./ids.ts";
-import { GitDiff } from "./gitDiff.ts";
+import { GitDiff } from "./git.ts";
 import { CommandRejected, Dispatch, SubscribeSession } from "./rpc.ts";
 import {
   isShareLive,

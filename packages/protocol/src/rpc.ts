@@ -55,7 +55,6 @@ import { AutoArchiveRpcs } from "./autoArchive.ts";
 import { IdleCompactionRpcs } from "./idleCompaction.ts";
 import { SuggestedReplyRpcs } from "./suggestedReply.ts";
 import { VisualsRpcs } from "./visuals.ts";
-import { GitDiff } from "./gitDiff.ts";
 import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
 import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
@@ -149,7 +148,7 @@ import { HarnessCommands } from "./slashCommands.ts";
 import { UsageReport, UsageStreamItem } from "./usage.ts";
 import { DiagnosticsRpcs } from "./diagnostics.ts";
 import { SessionTurnRpcs, TurnDetail } from "./turns.ts";
-import { GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
+import { GitDiff, GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
 import { OriginRpcs } from "./origins.ts";
 
 export { NotFound, Unsupported } from "./errors.ts";

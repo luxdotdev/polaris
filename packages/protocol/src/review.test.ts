@@ -15,7 +15,7 @@ import {
   ReviewerSettings,
 } from "./review.ts";
 import { at, feedback, finding, prSubject, repo } from "./review.testing.ts";
-import { DiffFile, GitDiff } from "./gitDiff.ts";
+import { DiffFile, GitDiff } from "./git.ts";
 import { HostStreamItem, RunRiskSummary } from "./rpc.ts";
 
 describe("Review contract", () => {
