@@ -83,8 +83,8 @@ test.skipIf(process.platform === "win32")(
     await withPeer(
       "worker.write(JSON.stringify({kind:'completed',pid:process.pid})+'\\n');",
       async (registry, target) => {
-        // A stranded request never settles, and the test's own limit reports it.
-        const outcome = await registry.open(target, 1).then(
+        // A capture that outlasts the test, so its expiry can't pass for the refusal.
+        const outcome = await registry.open(target, 60).then(
           () => "opened",
           () => "refused"
         );
