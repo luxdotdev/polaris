@@ -20,6 +20,9 @@ const ignoreStatError = () => undefined;
 
 const fallbackRemote = (): "remote" => "remote";
 
+/** How long one lsof or docker call may take: a loaded Host can need more than a second. */
+const PROBE_LIMIT_MS = 5000;
+
 /**
  * Settles within `limit` ms even when the child never exits (lsof stuck in state U).
  * `startTimer` lets a test decide when the limit passes.
@@ -27,7 +30,7 @@ const fallbackRemote = (): "remote" => "remote";
 export const command = (
   file: string,
   args: string[],
-  limit = 1000,
+  limit = PROBE_LIMIT_MS,
   startTimer: (expire: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout
 ) =>
   new Promise<string>(function runListenerCommand(resolve) {
@@ -85,28 +88,29 @@ export const lsofOwners = (text: string, connection: ListenerAddress): Owner[] =
   return [...owners.values()];
 };
 
-const macOwners = async (connection: ListenerAddress) => {
+const macOwners = async (connection: ListenerAddress, limit?: number) => {
   const owners = lsofOwners(
-    await command("/usr/sbin/lsof", [
-      "-nP",
-      "+c",
-      "0",
-      "-Fpcn",
-      ...(socketPath(connection) ? ["-U"] : [`-iTCP:${connection.port}`, "-sTCP:LISTEN"]),
-    ]),
+    await command(
+      "/usr/sbin/lsof",
+      [
+        "-nP",
+        "+c",
+        "0",
+        "-Fpcn",
+        ...(socketPath(connection) ? ["-U"] : [`-iTCP:${connection.port}`, "-sTCP:LISTEN"]),
+      ],
+      limit
+    ),
     connection
   );
 
   return Promise.all(
     owners.map(async (owner) => {
-      const text = await command("/usr/sbin/lsof", [
-        "-a",
-        "-p",
-        String(owner.pid),
-        "-d",
-        "txt",
-        "-Fn",
-      ]);
+      const text = await command(
+        "/usr/sbin/lsof",
+        ["-a", "-p", String(owner.pid), "-d", "txt", "-Fn"],
+        limit
+      );
 
       const executable =
         text
@@ -119,11 +123,12 @@ const macOwners = async (connection: ListenerAddress) => {
   );
 };
 
-export const listenerOwners = (connection: ListenerAddress): Promise<Owner[]> => {
+/** `limit` bounds each lsof call; a caller that holds up Daemon start passes a short one. */
+export const listenerOwners = (connection: ListenerAddress, limit?: number): Promise<Owner[]> => {
   // Windows has no supported listener-owner inspection; locality remains unverified.
   if (process.platform === "win32") return Promise.resolve([]);
 
-  return process.platform === "darwin" ? macOwners(connection) : linuxOwners(connection);
+  return process.platform === "darwin" ? macOwners(connection, limit) : linuxOwners(connection);
 };
 
 const Inspection = Schema.Array(
