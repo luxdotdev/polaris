@@ -37,12 +37,18 @@ const Muted = ({ children }: { readonly children: ReactNode }) => (
   <p className="text-body text-text-subtle">{children}</p>
 );
 
-function sender(record: FeedbackRecord): ReactNode {
-  if (record.sender.kind === "anonymous") return "Anonymous";
+/** Sender text without the controls that could reorder it to read as something else. */
+const withoutBidi = (text: string): string => text.replaceAll(/\p{Bidi_Control}/gu, "").trim();
 
-  const { login, name, email } = record.sender;
+/** The login identifies the sender; the name is whatever they chose, so it never shares its row. */
+function senderRows(sender: FeedbackRecord["sender"]): ReadonlyArray<readonly [string, string]> {
+  if (sender.kind === "anonymous") return [["From", "Anonymous"]];
 
-  return [name, `@${login}`, email].filter((part) => part !== null).join(" · ");
+  return [
+    ["From", `@${withoutBidi(sender.login)}`],
+    ["Display name", withoutBidi(sender.name ?? "") || "None"],
+    ["Email", withoutBidi(sender.email ?? "") || "None"],
+  ];
 }
 
 function Message({ record }: { readonly record: FeedbackRecord }) {
@@ -52,7 +58,7 @@ function Message({ record }: { readonly record: FeedbackRecord }) {
       <Fields
         rows={[
           ["Status", STATUS[record.status]],
-          ["From", sender(record)],
+          ...senderRows(record.sender),
           [
             "Crash Signature",
             record.crashSignature === null ? "None" : formatCrashSignature(record.crashSignature),

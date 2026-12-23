@@ -76,7 +76,19 @@ const iso = (at: number) => new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z")
 
 const BUNDLE_TEXT = JSON.stringify({ logs: ["synthetic log line"], version: "0.14.0" });
 
-function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
+const SENDER = {
+  kind: "account",
+  personId: "p_sender",
+  login: "sample-user",
+  name: "Sample User",
+  email: null,
+} as const;
+
+function seed(
+  receivedAgoDays: number,
+  withBundle: boolean,
+  overrides: Partial<(typeof FeedbackRecord)["Encoded"]> = {}
+): FeedbackRecord {
   const received = Date.now() - receivedAgoDays * DAY_MS;
   const receivedAt = iso(received);
   const id = `${receivedAt.slice(0, 10)}_0b6f3c1e-5d1a-4f6e-9a3b-${String(receivedAgoDays).padStart(12, "0")}`;
@@ -89,13 +101,7 @@ function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
     expiresAt: iso(received + 180 * DAY_MS),
     status: "filed",
     text: "The Review pane jumps to the top whenever a new Turn arrives.",
-    sender: {
-      kind: "account",
-      personId: "p_sender",
-      login: "sample-user",
-      name: "Sample User",
-      email: null,
-    },
+    sender: SENDER,
     context: {
       appVersion: "0.14.0",
       channel: "stable",
@@ -125,6 +131,7 @@ function seed(receivedAgoDays: number, withBundle: boolean): FeedbackRecord {
       labels: ["Review"],
       filedAt: receivedAt,
     },
+    ...overrides,
   });
 
   objects.set(
@@ -263,6 +270,44 @@ describe("the Feedback page's gate", () => {
     for (const id of [old.id, "2026-12-15_unknown-record", "../../etc", "not-a-dated-id"]) {
       expect(await digestOf(render(id))).toContain(NOT_FOUND);
     }
+  });
+});
+
+describe("the sender", () => {
+  const rows = (html: string) =>
+    new Map(
+      [...html.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(
+        ([, label = "", value = ""]) => [label, value] as const
+      )
+    );
+
+  test("a crafted Account name can't pass for another sender's login or email (ENG-1697)", async () => {
+    sessionCookie = sessionFor("p_admin");
+
+    const { id } = seed(1, false, {
+      sender: {
+        ...SENDER,
+        name: "Owner · @owner · \u202Emoc.elpmaxe\u2066@renwo\u200F",
+        email: "sample@example.test",
+      },
+    });
+
+    const shown = rows(await render(id));
+    expect(shown.get("From")).toBe("@sample-user");
+    expect(shown.get("Display name")).toBe("Owner · @owner · moc.elpmaxe@renwo");
+    expect(shown.get("Email")).toBe("sample@example.test");
+  });
+
+  test("a name of only direction controls is no name, and an anonymous sender has neither row", async () => {
+    sessionCookie = sessionFor("p_admin");
+    const blank = seed(1, false, { sender: { ...SENDER, name: "\u202E \u2069" } });
+    expect(rows(await render(blank.id)).get("Display name")).toBe("None");
+
+    const anonymous = seed(2, false, { sender: { kind: "anonymous" } });
+    const shown = rows(await render(anonymous.id));
+    expect(shown.get("From")).toBe("Anonymous");
+    expect(shown.has("Display name")).toBe(false);
+    expect(shown.has("Email")).toBe(false);
   });
 });
 
