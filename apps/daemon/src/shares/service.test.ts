@@ -145,20 +145,23 @@ const onHost = <A, E>(
 
 const TIMING = { waitS: 2, pauseMs: 5, retryMs: 20 };
 
-/** `server`, recording each request the Host sends it; `polled` holds its polls' signals. */
+/** `server`, recording each request the Host sends it; `held` has the signal of each poll not yet answered. */
 const recorded = (server: FakeIssuer) => {
   const asked: Array<string> = [];
-  const polled: Array<AbortSignal> = [];
+  const held = new Set<AbortSignal>();
 
   const fetch: FakeIssuer["fetch"] = (url, init) => {
     asked.push(new URL(url).pathname);
+    const answer = server.fetch(url, init);
+    const signal = init?.signal;
 
-    if (new URL(url).searchParams.has("wait") && init?.signal) polled.push(init.signal);
+    if (!new URL(url).searchParams.has("wait") || !signal) return answer;
+    held.add(signal);
 
-    return server.fetch(url, init);
+    return answer.finally(() => held.delete(signal));
   };
 
-  return { asked, polled, server: { ...server, fetch } };
+  return { asked, held, server: { ...server, fetch } };
 };
 
 /**
@@ -498,7 +501,7 @@ test.each(unvouched)(
 );
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
-  const { asked, polled, server } = recorded(await issuer());
+  const { asked, held, server } = recorded(await issuer());
   const { listed: phone, serve } = withSession();
 
   await onHost(
@@ -512,11 +515,12 @@ test("revoking ends the person's session and stops admitting the device at once,
       const session = serve(shares);
 
       expect(session.isClosed).toBe(false);
-      expect(polled.length).toBeGreaterThan(0);
+      yield* until(() => held.size === 1, "the next poll to be held");
+      const [poll] = held;
       const revoked = yield* shares.revoke(share.id, OWNER);
 
       // The poll in flight is dropped rather than left to the issuer's answer.
-      expect(polled.every((signal) => signal.aborted)).toBe(true);
+      expect(poll?.aborted).toBe(true);
       // The person's open session is over by the time the owner has their answer.
       expect(session.isClosed).toBe(true);
       expect(revoked.revokedAt).not.toBeNull();
