@@ -91,7 +91,7 @@ export const CellInspector = ({
       <div className="flex min-h-0 flex-1 flex-col px-2 pt-2 pb-2">
         <pre
           tabIndex={0}
-          className="border-hairline bg-well text-code-inline min-h-0 flex-1 overflow-auto rounded-[12px] border p-3 font-mono break-all whitespace-pre-wrap"
+          className="bg-well text-code-inline min-h-0 flex-1 overflow-auto rounded-[12px] p-3 font-mono break-all whitespace-pre-wrap"
         >
           <span className={cell.raw === null ? "text-text-faint" : "text-text-default"}>
             {showBidi(shown)}

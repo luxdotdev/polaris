@@ -127,6 +127,14 @@ const STATES: ReadonlyArray<readonly [string, AcceptPanelState]> = [
   ],
   ["done", stateOf(PanelView.Done({ progress: DONE }))],
   [
+    "drafting",
+    stateOf(PanelView.Ready({ plan: PLAN }), {
+      draft: { kind: "loading" },
+      fields: null,
+      canSubmit: false,
+    }),
+  ],
+  [
     "draft refused",
     stateOf(PanelView.Ready({ plan: PLAN }), {
       draft: { kind: "failed", message: "The Harness quit before drafting the message" },
@@ -137,7 +145,7 @@ const STATES: ReadonlyArray<readonly [string, AcceptPanelState]> = [
   ["plan unreadable", stateOf(PanelView.PlanFailed({ message: "The session's Worktree is gone" }))],
 ];
 
-const States = () => (
+export const AcceptStates = () => (
   <div
     className="bg-bg flex min-h-screen flex-wrap content-start gap-6 p-6"
     data-testid="accept-states"
@@ -145,7 +153,10 @@ const States = () => (
     {STATES.map(([name, state]) => (
       <div key={name} className="flex w-[400px] flex-col gap-2">
         <span className="text-caption text-text-subtle font-mono uppercase">{name}</span>
-        <div className="bg-surface-raised border-hairline overflow-clip rounded-[14px] border">
+        <div
+          data-surface="raised"
+          className="bg-raised border-hairline overflow-clip rounded-[14px] border"
+        >
           <AcceptPanel
             state={state}
             harness="Claude Code"
@@ -160,7 +171,7 @@ const States = () => (
 );
 
 export const mountAcceptPreview = (root: HTMLElement) => {
-  createRoot(root).render(<States />);
+  createRoot(root).render(<AcceptStates />);
 
   return noop;
 };

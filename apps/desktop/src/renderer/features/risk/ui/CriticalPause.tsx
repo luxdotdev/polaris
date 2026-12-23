@@ -53,7 +53,7 @@ export const CriticalPause = ({ subjectKey, onClose, children }: SubmitPauseProp
       <span className="text-heading-sm text-text-strong font-medium">
         {pauseTitle(criticals.length)}
       </span>
-      <div className="bg-well border-hairline flex flex-col gap-2 rounded-[12px] border px-3 py-2.5">
+      <div className="bg-well flex flex-col gap-2 rounded-[12px] px-3 py-2.5">
         {criticals.slice(0, 3).map((finding) => (
           <div
             key={finding.id}

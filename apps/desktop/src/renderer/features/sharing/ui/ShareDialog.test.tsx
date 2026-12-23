@@ -18,6 +18,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { wellAround } from "../../../test/wells.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
 import { refreshSharedSessions, resetSharedSessions } from "../data/feeds.ts";
@@ -261,4 +262,15 @@ test("a refused invite says why, under the handle", async () => {
   await settle();
 
   expect(page().getByTestId("share-refusal").textContent).toContain("@octocat");
+});
+
+test("the login warning's well is flat inside the bordered sheet (ENG-1316)", async () => {
+  sheet();
+  signIn([account("a1", "hubot")]);
+  await settle();
+
+  expect(wellAround(page().getByTestId("share-login-warning"))).toEqual({
+    outlined: false,
+    raised: true,
+  });
 });

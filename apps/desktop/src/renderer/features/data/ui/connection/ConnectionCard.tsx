@@ -26,7 +26,7 @@ const Line = ({ label, value }: { readonly label: string; readonly value: string
 
 const Details = ({ source }: { readonly source: DataSource }) => (
   <div
-    className="border-hairline bg-well flex flex-col gap-1.5 rounded-[12px] border px-3 py-2.5"
+    className="bg-well flex flex-col gap-1.5 rounded-[12px] px-3 py-2.5"
     data-testid="data-connection-details"
   >
     {source.engine === "sqlite" ? (
@@ -141,7 +141,7 @@ const ManualActions = ({
     );
 
   return (
-    <div className="border-hairline bg-well flex flex-col gap-2 rounded-[12px] border px-3 py-2.5">
+    <div className="bg-well flex flex-col gap-2 rounded-[12px] px-3 py-2.5">
       <p className="text-caption text-text-default">
         Agents in this checkout can't query <span dir="auto">{source.name}</span> after this, and
         its saved password is deleted. You can add it again.
@@ -265,6 +265,7 @@ const CardBody = ({ at, source, canEdit: connected, onRemoved }: ConnectionCardP
 export const ConnectionCard = (props: ConnectionCardProps) => (
   <PopoverContent
     align="start"
+    data-surface="raised"
     data-testid="data-connection-card"
     className="bg-raised rounded-card border-hairline flex w-[440px] flex-col gap-3 border p-3.5"
   >

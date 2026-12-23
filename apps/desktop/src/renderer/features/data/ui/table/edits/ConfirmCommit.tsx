@@ -134,7 +134,11 @@ export const ConfirmCommit = (props: ConfirmCommitProps) => {
         if (!open) props.onCancel();
       }}
     >
-      <DialogContent data-testid="data-confirm-commit" className="w-[430px] p-0">
+      <DialogContent
+        data-surface="raised"
+        data-testid="data-confirm-commit"
+        className="w-[430px] p-0"
+      >
         <div
           aria-hidden
           data-testid="data-confirm-bar"
@@ -159,7 +163,7 @@ export const ConfirmCommit = (props: ConfirmCommitProps) => {
             they're confirmed first. Single-row edits commit without this.
           </DialogDescription>
         </div>
-        <div className="bg-well ring-hairline text-code-inline mx-3.5 rounded-[12px] px-3 py-2.5 font-mono ring-1 ring-inset">
+        <div className="bg-well text-code-inline mx-3.5 rounded-[12px] px-3 py-2.5 font-mono">
           {lines.map((line, i) => (
             <Line key={i} table={props.table} line={line} />
           ))}

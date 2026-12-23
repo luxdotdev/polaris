@@ -22,9 +22,7 @@ export const Heading = ({ title, fact }: { readonly title: string; readonly fact
 );
 
 export const Well = ({ children }: { readonly children: ReactNode }) => (
-  <div className="bg-well border-hairline px-row-x py-gap flex flex-col gap-1 rounded-[12px] border">
-    {children}
-  </div>
+  <div className="bg-well px-row-x py-gap flex flex-col gap-1 rounded-[12px]">{children}</div>
 );
 
 export const WellLine = ({ text }: { readonly text: string }) => (
