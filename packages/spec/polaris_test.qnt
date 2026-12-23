@@ -981,6 +981,66 @@ module polaris_test {
       .expect(harness == Set() and safety)
 
   /**
+   * ENG-1685: a Stop that names its Turn. The phone still shows Turn 1 when the Mac has started
+   * Turn 2: its Stop of Turn 1 is refused and Turn 2 goes on; a Stop naming Turn 2 is recorded.
+   */
+  run aStopNamingAnotherTurnIsRefusedTest =
+    turnRunning
+      .then(harnessReports("s1", HTurnEnded))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(clientSends("mac", "k2", SendTurn("s1")))
+      .then(clientSends("phone", "k3", InterruptTurn({ session: "s1", turn: 1 })))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k3") == [Rejected],
+        viewOf(log, "s1").turn == "working",
+        viewOf(log, "s1").turns == 2,
+        not(viewOf(log, "s1").stopAsked),
+        safety,
+      })
+      .then(clientSends("phone", "k4", InterruptTurn({ session: "s1", turn: 2 })))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(viewOf(log, "s1").stopAsked and log[log.length() - 1].kind == InterruptRequested and safety)
+
+  /**
+   * ENG-1181: a forced Stop whose restart fails. The command was already acknowledged, so the
+   * Daemon records an Error item on the Turn, which stays in flight until a restart works.
+   */
+  run aForcedStopThatCantRestartSaysSoOnTheTurnTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopStuck))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(clientSends("mac", "k3", ForceStop("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HStopForceFailed))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k3") == [Ok(0)],
+        log[6] == { seq: 7, session: "s1", cmd: "", kind: ItemCompleted(1) },
+        log.length() == 7,
+        viewOf(log, "s1").turn == "working",
+        viewOf(log, "s1").stuck,
+        viewOf(log, "s1").state == "needs-you",
+        viewOf(log, "s1").pending == Set("r1"),
+        harness == Set("s1"),
+        reactor == Set(),
+        safety,
+      })
+      .then(harnessReports("s1", HStopForced))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(viewOf(log, "s1").turn == "interrupted" and viewOf(log, "s1").state == "dormant" and safety)
+
+  /**
    * ENG-1131: the session beside a forced Stop loses its Harness with the server. Its Turn is
    * Interrupted by the recovery rule, so it Needs You: no Turn ends unnoticed, none continues.
    */

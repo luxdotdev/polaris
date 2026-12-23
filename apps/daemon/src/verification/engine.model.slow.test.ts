@@ -202,6 +202,18 @@ const acceptCommand = (world: World, action: DispatchAction, sessionId: SessionI
   });
 };
 
+/** One Stop in three names a Turn, often not the one in flight: such a Stop must be refused. */
+const interruptCommand = (world: World, action: DispatchAction, sessionId: SessionId) => {
+  const turns = world.model().sessions.get(sessionId)?.turns ?? [];
+
+  if (action.pick % 3 !== 0 || turns.length === 0)
+    return Command.cases.Interrupt.make({ sessionId });
+
+  const turnId = turns[action.pick % turns.length]!.id;
+
+  return Command.cases.Interrupt.make({ sessionId, turnId });
+};
+
 const commandFor = (world: World, action: DispatchAction): Command | null => {
   const sessionId = SessionId.make(action.s);
 
@@ -213,7 +225,7 @@ const commandFor = (world: World, action: DispatchAction): Command | null => {
     case "Retry":
       return Command.cases.Retry.make({ sessionId });
     case "Interrupt":
-      return Command.cases.Interrupt.make({ sessionId });
+      return interruptCommand(world, action, sessionId);
     case "ForceStop":
       return Command.cases.Interrupt.make({ sessionId, force: true });
     case "RecallSteer":

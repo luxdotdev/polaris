@@ -75,8 +75,17 @@ export const eventSchemas = {
   ),
   /** `RecallSteer`: it commits nothing; the reactor asks the Harness what became of the steer. */
   "turn.recall": Nothing,
-  /** `force`: restart the shared Harness server of a Turn whose Stop went unconfirmed. */
-  "turn.interrupt": standard(Schema.Struct({ force: Schema.Boolean, ...At })),
+  /**
+   * `force`: restart the shared Harness server of a Turn whose Stop went unconfirmed. `turnId`:
+   * the Turn the Client means, refused when another is in flight; absent, the Turn in flight.
+   */
+  "turn.interrupt": standard(
+    Schema.Struct({
+      force: Schema.Boolean,
+      turnId: Schema.optionalKey(Schema.NullOr(TurnId)),
+      ...At,
+    })
+  ),
   "background.stop": standard(
     Schema.Struct({
       taskIds: Schema.NullOr(Schema.Array(Schema.String)),
@@ -258,6 +267,10 @@ export const eventSchemas = {
       ...At,
     })
   ),
+  /** A forced Stop of `turnId` couldn't restart its Harness server: the Turn stays in flight. */
+  "turn.forceStopFailed": standard(
+    Schema.Struct({ turnId: TurnId, requestedAt: Schema.String, ...At })
+  ),
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),
@@ -314,6 +327,8 @@ export const normalizedInput = (input: SessionInput, at: string) => {
   if (input.type === "session.fail") return { ...input, delivery: input.delivery ?? null };
 
   if (input.type === "approval.respond") return { ...input, actor: input.actor ?? null };
+
+  if (input.type === "turn.interrupt") return { ...input, turnId: input.turnId ?? null };
 
   if (input.type === "session.start" || input.type === "permissionMode.set")
     return { ...input, modeRefusal: input.modeRefusal ?? null };

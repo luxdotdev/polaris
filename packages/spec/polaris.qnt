@@ -125,6 +125,7 @@ module polaris {
     | RecordVerdict
     | RemoveWorkspace
     | Interrupt(str)
+    | InterruptTurn({ session: str, turn: int }) // `Interrupt { turnId }`: Stop that Turn only
     | ForceStop(str) // `Interrupt { force: true }`: restart the Harness server under the Turn
     | MarkSeen(str) // `MarkSessionSeen`: the user looked at the session on a Client
 
@@ -145,6 +146,7 @@ module polaris {
     | HStopExpired // the Daemon: the grace after InterruptRequested ran out (`interruptDeadline`)
     | HStopStuck // the Daemon: the grace ran out on a server that closing wouldn't stop
     | HStopForced // the Daemon: a forced Stop restarted the server (`reactors.ts` `forceStop`)
+    | HStopForceFailed // the Daemon: a forced Stop couldn't restart the server; the Turn says so
     | HServerLost // the Daemon: another session's forced Stop restarted this one's server
 
   /**
@@ -374,6 +376,11 @@ module polaris {
         if (v.turn != "working") Refuse
         else if (v.stopAsked) Accept([])
         else Accept([InterruptRequested])
+      | InterruptTurn(x) =>
+        // The same Stop, refused unless the Turn it names is the one in flight (ENG-1685).
+        if (not(inFlight(v, x.turn))) Refuse
+        else if (v.stopAsked) Accept([])
+        else Accept([InterruptRequested])
       | ForceStop(_) =>
         // Only for a Turn that didn't stop. It records nothing: its reactor restarts the server.
         if (v.turn == "working" and v.stuck) Accept([]) else Refuse
@@ -477,6 +484,9 @@ module polaris {
       | HStopForced =>
         // The server was restarted under it: now the work is over, and the Turn ends.
         if (inFlight(v, turn) and v.stuck) endStoppedTurn(v) else []
+      | HStopForceFailed =>
+        // The server is still up: the Turn stays in flight and gains only an Error item.
+        if (inFlight(v, turn) and v.stuck) [ItemCompleted(turn)] else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
       | HServerLost => recovery(v, true)
     }
@@ -493,6 +503,7 @@ module polaris {
       | RecordVerdict => ""
       | RemoveWorkspace => HOST
       | Interrupt(s) => s
+      | InterruptTurn(x) => x.session
       | ForceStop(s) => s
       | MarkSeen(s) => s
     }
@@ -510,6 +521,7 @@ module polaris {
       | RecordVerdict => false
       | RemoveWorkspace => false
       | Interrupt(_) => false
+      | InterruptTurn(_) => false
       | ForceStop(_) => false
       | MarkSeen(_) => false
     }
@@ -721,6 +733,7 @@ module polaris {
       | HStopExpired => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopStuck => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopForced => v.turn == "working" and v.stuck
+      | HStopForceFailed => v.turn == "working" and v.stuck
       | HServerLost => true
     },
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: turn })),
@@ -1073,7 +1086,8 @@ module polaris {
       .union(SESSIONS.map(s => Unarchive(s)))
       .union(if (REVIEW_COMMANDS) REVIEW_COMMAND_SET else Set())
       .union(if (WORKSPACE_REMOVAL) Set(RemoveWorkspace) else Set())
-      .union(if (INTERRUPTS) SESSIONS.map(s => Interrupt(s)).union(SESSIONS.map(s => ForceStop(s))) else Set())
+      .union(if (INTERRUPTS) SESSIONS.map(s => Interrupt(s)).union(SESSIONS.map(s => ForceStop(s)))
+        .union(tuples(SESSIONS, Set(1, 2)).map(((s, n)) => InterruptTurn({ session: s, turn: n }))) else Set())
       .union(if (UNSEEN != "off") SESSIONS.map(s => MarkSeen(s)) else Set())
 
   pure val REVIEW_COMMAND_SET: Set[Command] =
@@ -1083,7 +1097,7 @@ module polaris {
     REQUESTS.map(r => HRequest(r)).union(REQUESTS.map(r => HWithdraw(r))).union(REQUESTS.map(r => HExpire(r)))
       .union(Set(HItem, HTurnStarted, HUserTurnStarted, HTurnEnded, HTurnFailed))
       .union(if (USAGE_LIMITS) Set(HTurnLimited) else Set())
-      .union(if (INTERRUPTS) Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HServerLost) else Set())
+      .union(if (INTERRUPTS) Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HStopForceFailed, HServerLost) else Set())
 
   action step = any {
     nondet c = CLIENTS.oneOf()
@@ -1142,11 +1156,12 @@ module polaris {
     nondet s = SESSIONS.oneOf()
     any {
       clientSends(c, id, Interrupt(s)),
+      { nondet n = Set(1, 2).oneOf(); clientSends(c, id, InterruptTurn({ session: s, turn: n })) },
       clientSends(c, id, ForceStop(s)),
       clientSends(c, id, Continue(s)),
     },
     nondet s = SESSIONS.oneOf()
-    nondet ev = Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced).oneOf()
+    nondet ev = Set(HTurnInterrupted, HStopExpired, HStopStuck, HStopForced, HStopForceFailed).oneOf()
     harnessReports(s, ev),
   }
 
@@ -1277,6 +1292,17 @@ module polaris {
   /** Dormant sessions have no Harness that can start a Turn. */
   val dormantHasNoHarness: bool =
     harness.forall(s => viewOf(log, s).state != "dormant")
+
+  /**
+   * A Stop that names a Turn is recorded only for that Turn: never for one the Client didn't
+   * mean, such as a Turn another Client started while this one was away (ENG-1685).
+   */
+  val stopNamesItsTurn: bool =
+    log.indices().forall(i => (log[i].kind == InterruptRequested and CMD_IDS.contains(log[i].cmd)) implies
+      match sentCmd.get(log[i].cmd) {
+        | InterruptTurn(x) => inFlight(viewOf(log.slice(0, i), log[i].session), x.turn)
+        | _ => true
+      })
 
   /**
    * A Stop that ran out is recorded unconfirmed once, by the Daemon, for a Turn in flight whose
@@ -1444,6 +1470,7 @@ module polaris {
     expiryNeedsAStop,
     dormantHasNoHarness,
     unconfirmedOncePerStop,
+    stopNamesItsTurn,
     stuckIsNotStopped,
     stuckBlocksTurns,
     approvalsNeedATurn,

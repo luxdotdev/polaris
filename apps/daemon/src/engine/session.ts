@@ -38,7 +38,12 @@ import {
   type SessionInput,
 } from "./session.inputs.ts";
 import { interruptedSetup, setupChanged } from "./session.setup.ts";
-import { interruptExpired, interruptRequested, interruptUnattended } from "./session.interrupt.ts";
+import {
+  forceStopFailed,
+  interruptExpired,
+  interruptRequested,
+  interruptUnattended,
+} from "./session.interrupt.ts";
 import { acceptTurns, lastIsAccepted } from "./session.accept.ts";
 import { endBackgroundWork, subagentEnded, subagentStarted } from "./session.subagents.ts";
 import { attributeApproval } from "./approvals/subagents.ts";
@@ -528,6 +533,7 @@ export const sessionMachine = createMachine({
       interruptUnattended(need(context), event, enq, true),
     "turn.interruptExpired": ({ context, event }, enq) =>
       interruptExpired(need(context), event, enq, true),
+    "turn.forceStopFailed": ({ context, event }, enq) => forceStopFailed(need(context), event, enq),
     "daemon.recover": ({ context, event }, enq) => recover(need(context), event, enq),
   },
   states: {

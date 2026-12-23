@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { ApprovalRequest, DomainEvent, RequestId, TurnId } from "@polaris/protocol";
 import { foldSession, type SessionRecord, workingTurn } from "../store/model.ts";
-import { INTERRUPT_FORCED, INTERRUPT_UNCONFIRMED } from "./session.interrupt.ts";
+import {
+  forceStopFailedMessage,
+  INTERRUPT_FORCED,
+  INTERRUPT_UNCONFIRMED,
+} from "./session.interrupt.ts";
 import {
   AT,
   initialSnapshot,
@@ -294,6 +298,33 @@ describe("Stop in the session machine", () => {
     expect(forced.events[2]).toMatchObject({ state: "dormant", reason: INTERRUPT_FORCED });
     expect(forced.after.turns[0]).toMatchObject({ status: "interrupted", endedAt: LATER });
     expect(forced.effects).toEqual(["stopHarness"]);
+  });
+
+  test("a forced Stop that couldn't restart the server leaves only an Error item on that Turn", () => {
+    const left = stuck(["start", "requestApproval"]).after;
+    const turnId = left.turns[0]!.id;
+
+    const fail = (before: SessionRecord, id = turnId, requestedAt = REQUESTED) =>
+      step(before, { type: "turn.forceStopFailed", turnId: id, requestedAt, at: LATER });
+
+    const failed = fail(left);
+
+    expect(failed.tags).toEqual(["TurnItemCompleted"]);
+    expect(failed.events[0]).toMatchObject({
+      turnId,
+      item: { message: forceStopFailedMessage("claude") },
+    });
+    expect(failed.effects).toEqual([]);
+    expect(failed.after.turns[0]).toMatchObject({ status: "working", endedAt: null });
+    expect(failed.after.session.state).toBe(left.session.state);
+    expect(failed.after.pending.size).toBe(1);
+    // The Turn can still be forced: a later restart that works ends it.
+    expect(expire(failed.after).after.turns[0]?.status).toBe("interrupted");
+
+    // Nothing for another Turn, an earlier Stop, or a Stop still inside its grace.
+    expect(fail(left, TurnId.make("another")).events).toEqual([]);
+    expect(fail(left, turnId, LATER).events).toEqual([]);
+    expect(fail(interrupted(["start"])).events).toEqual([]);
   });
 
   test("the Harness ending a Turn that didn't stop ends it as usual", () => {

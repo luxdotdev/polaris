@@ -60,6 +60,7 @@ import {
   type SubagentPairing,
 } from "./sessionGrantPolicy.ts";
 import { userTurn } from "./session.turns.ts";
+import { stopScope } from "./session.interrupt.ts";
 import { reviewDeciders } from "./review.ts";
 import { commentDeciders } from "./comments.ts";
 import { type PairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
@@ -800,7 +801,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
       }),
     RecallSteer: (c) => onSession(d, c.sessionId, { type: "turn.recall" }),
     Interrupt: (c) =>
-      onSession(d, c.sessionId, { type: "turn.interrupt", at: ctx.now, force: c.force ?? false }),
+      onSession(d, c.sessionId, { type: "turn.interrupt", at: ctx.now, ...stopScope(c) }),
     StopBackgroundTasks: (c) =>
       onSession(d, c.sessionId, {
         type: "background.stop",

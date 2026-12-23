@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Command, CommandRejected, type SessionId } from "@polaris/protocol";
-import { Clock, Duration, Effect, Latch, Layer } from "effect";
+import { Clock, Duration, Effect, Latch, Layer, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { Engine } from "./Engine.ts";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./Engine.interrupt.testing.ts";
 import { child, commandTask, setup, tighten, worker } from "./subagentBackground.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { HarnessError, HarnessEvent, type HarnessRestart } from "../harness/HarnessDriver.ts";
 import { type FakeDriver, makeFakeDriver, makeFakes, waitFor, waitUntil } from "./testing.ts";
 
 const layerFor = (driver: FakeDriver) => layerOn(makeFakes(), driver, GRACE);
@@ -219,6 +219,77 @@ describe("Stop on a shared Harness server", () => {
           expect(record.subagents.has(worker)).toBe(replaced);
           expect(record.turns[0]?.status).toBe(replaced ? "working" : "interrupted");
         }).pipe(Effect.ensuring(finish.open))
+      );
+    }
+  );
+
+  test.each([
+    ["has no server of its own to restart", undefined],
+    ["doesn't confirm the restart", Effect.succeed(false)],
+    ["fails the restart", new HarnessError({ harness: "codex", message: "it won't die" })],
+  ] satisfies ReadonlyArray<[string, HarnessRestart["stop"] | undefined]>)(
+    "a forced Stop on a Harness that %s says so on the Turn, which stays in flight",
+    async (_, stop) => {
+      const fake = makeFakeDriver("codex", { sharedServer: () => true });
+
+      const driver: FakeDriver = {
+        ...fake,
+        driver: {
+          ...fake.driver,
+          open: (options) =>
+            fake.driver.open(options).pipe(
+              Effect.map((session) => ({
+                ...session,
+                restartServer: () => stop && { owner: fake.server, stop },
+              }))
+            ),
+        },
+      };
+
+      await run(layerFor(driver), (expire) =>
+        Effect.gen(function* () {
+          const harness = yield* working(driver);
+          const store = yield* EventStore;
+
+          const errors = Effect.gen(function* () {
+            const events = yield* store.readEvents({
+              after: 0,
+              upTo: (yield* store.model).sequence,
+              sessionId: S,
+            });
+
+            return events.flatMap(({ event }) =>
+              Predicate.isTagged(event, "TurnItemCompleted") &&
+              Predicate.isTagged(event.item, "Error")
+                ? [{ turnId: event.turnId, message: event.item.message }]
+                : []
+            );
+          });
+
+          yield* interrupt;
+          yield* expire;
+          yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
+          expect(yield* errors).toEqual([]);
+
+          yield* force;
+          // The session's next command runs after the forced Stop's reactor.
+          yield* interrupt;
+          yield* waitUntil(() => harness.interrupts === 2);
+
+          expect(yield* errors).toEqual([
+            {
+              turnId: harness.turns[0]!.turnId,
+              message:
+                "Couldn't restart the Codex server, so this turn is still working. Stop that server yourself to end it.",
+            },
+          ]);
+          expect((yield* session).turns[0]).toMatchObject({ status: "working", endedAt: null });
+          expect((yield* session).session.state).toBe("working");
+
+          // The attachment is live again: the Harness ending the Turn still frees the session.
+          harness.emit(...confirms(harness));
+          yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+        })
       );
     }
   );
