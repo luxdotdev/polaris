@@ -69,7 +69,12 @@ beforeAll(async () => {
   });
   relay = startProcessRelay(binary, RELAY);
   const relayUrl = `ws://127.0.0.1:${relay.port}/v1`;
-  gw = await reserved.start({ issuer: accounts.origin, relayUrls: [relayUrl] });
+  gw = await reserved.start({
+    issuer: accounts.origin,
+    relayUrls: [relayUrl],
+    // The real wait is random, and one past a call's deadline reads its Host as offline.
+    backoff: () => 100,
+  });
 
   for (let i = 0; i < HOSTS; i++) hosts.push(await startFakeHost(relayUrl, defaultHandlers));
 }, 120_000);
