@@ -8,6 +8,7 @@ import {
   decodePending,
   gateConfigured,
   issueSession,
+  lapsedSession,
   parseAllowlist,
   readCookie,
   readSession,
@@ -279,9 +280,14 @@ export async function signOut(request: Request, deps: SignInDeps) {
 
   if (store === null || request.headers.get("origin") !== siteOrigin(deps.env))
     return response(404);
-  const admin = await readSession(readCookie(request, SESSION_COOKIE), deps.env, deps.now(), store);
+  const session = readCookie(request, SESSION_COOKIE);
 
-  if (admin === null) return response(404);
+  if ((await readSession(session, deps.env, deps.now(), store)) === null) {
+    const lapsed = await lapsedSession(session, deps.env, deps.now(), store);
+
+    // A lapsed session clears only its own cookie; revoking everyone takes a live one.
+    return lapsed ? signedOut() : response(404);
+  }
 
   try {
     await store.revoke();
@@ -289,6 +295,10 @@ export async function signOut(request: Request, deps: SignInDeps) {
     return response(503, "Could not sign out all sessions. Try again.");
   }
 
+  return signedOut();
+}
+
+function signedOut() {
   const result = redirect(SIGN_IN_PATH);
   result.headers.append("set-cookie", cookieHeader(SESSION_COOKIE, "", "/telemetry", 0));
   result.headers.append("set-cookie", cookieHeader(SIGN_IN_COOKIE, "", SIGN_IN_PATH, 0));

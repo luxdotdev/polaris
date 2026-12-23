@@ -238,6 +238,24 @@ describe("the Feedback page's gate", () => {
     );
   });
 
+  test("the proxy lets a lapsed admin's sign-out reach the route that clears the cookie", async () => {
+    const signOut = (method: string, cookie: string) =>
+      proxy(
+        new NextRequest("https://polaris.lux.dev/telemetry/sign-out", {
+          method,
+          headers: { cookie: `polaris_telemetry_session=${cookie}` },
+        })
+      );
+
+    const at = Date.now() - (SESSION_TTL_S + 60) * 1000;
+    const lapsed = sessionFor("p_admin", at);
+    expect((await signOut("POST", lapsed)).headers.get("x-middleware-next")).toBe("1");
+    expect((await signOut("GET", lapsed)).status).toBe(303);
+
+    const hidden = await signOut("POST", sessionFor("p_member", at));
+    expect(hidden.headers.get("x-middleware-rewrite")).toContain("/_not-found-telemetry");
+  });
+
   test("an unknown, malformed or past-180-days id is a 404 for an admin too", async () => {
     sessionCookie = sessionFor("p_admin");
     const old = seed(181, false);

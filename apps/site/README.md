@@ -38,7 +38,8 @@ limits use Vercel's source header or the actual socket peer (the reverse proxy's
 is one); caller-supplied forwarding headers aren't used. Starts and callbacks have no
 deployment-wide limit, so strangers can't spend an admin's sign-in; only sessions issued to admins
 share one. **Sign out all sessions** revokes every
-site telemetry session, not anyone's Polaris Cloud sign-in.
+site telemetry session, not anyone's Polaris Cloud sign-in; from a session past its 12 hours it only
+clears that browser's cookie.
 
 For local sign-in, run the site on `http://localhost:3000` and point `TELEMETRY_ACCOUNT_ISSUER` at a
 local Account Server running with `NODE_ENV=development`. `TELEMETRY_DEV_ADMIN=1` instead skips

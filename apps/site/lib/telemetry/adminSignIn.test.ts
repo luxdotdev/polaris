@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import type { Fetcher } from "../log";
 import {
   hideFromVisitor,
+  issueSession,
   lapsedSession,
   readSession,
   SESSION_COOKIE,
@@ -362,6 +363,44 @@ test("sign-out clears the browser cookie and revokes all signed sessions across 
   browser.redis.clear();
   await signIn(browser, "p_admin");
   expect(await hideFromVisitor("/telemetry/latency", fresh, env, now, worker.store)).toBe(true);
+});
+
+test("signing out a lapsed session clears its cookie and revokes no one (ENG-1492)", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  const later = now + SESSION_TTL_S * 1000;
+  const deps = browser.instance({ now: () => later });
+
+  const secret = new TextEncoder().encode(env.TELEMETRY_ADMIN_SESSION_SECRET);
+  const generation = (await deps.store?.generation()) ?? "";
+  const live = issueSession(secret, "p_other_admin", generation, later);
+  const member = issueSession(secret, "p_member", generation, now);
+
+  const logout = (cookie: string | undefined, origin = SITE_ORIGIN) =>
+    signOut(
+      new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+        method: "POST",
+        headers: { origin, cookie: `${SESSION_COOKIE}=${cookie}` },
+      }),
+      deps
+    );
+
+  for (const refused of [
+    await logout(lapsed, "https://untrusted.example.test"),
+    await logout(member),
+    await logout("garbage"),
+  ]) {
+    expect(refused.status).toBe(404);
+    expect(refused.headers.getSetCookie()).toEqual([]);
+  }
+
+  const response = await logout(lapsed);
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe("/telemetry/sign-in");
+  expect(response.headers.getSetCookie()[0]).toContain(
+    `${SESSION_COOKIE}=; Path=/telemetry; Max-Age=0`
+  );
+  expect(await readSession(live, env, later, deps.store)).toEqual({ personId: "p_other_admin" });
 });
 
 test("production without Redis fails closed, including on an outage", async () => {
