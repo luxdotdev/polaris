@@ -2857,6 +2857,7 @@ module schedules {
     stage: FiringId -> str, boot: Set[FiringId], deliveries: List[FiringId],
     issued: Set[FiringId], outcomes: List[FiringId], cleared: Set[FiringId],
     pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str], ownSession: bool,
+    replacedUnasked: bool,
   }
   var s: State
 
@@ -2898,6 +2899,7 @@ module schedules {
     lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
     stage: Map(), boot: Set(), deliveries: [], issued: Set(), outcomes: [], cleared: Set(),
     pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(), ownSession: ownSession,
+    replacedUnasked: false,
   }
   action init = {
     nondet oneOff = Set(true, false).oneOf()
@@ -3050,10 +3052,31 @@ module schedules {
       request(cmd, { ...sent(by, true), state: "active", failures: 0, next: following, pausedBy: "" }),
     }
   }
-  action cancel(cmd: str): bool = all {
-    s.state != "cancelled",
+  def userPaused: bool = s.state == "paused" and s.pausedBy == "user"
+  /**
+   * While the user's pause stands, an agent's cancel of it, and any create, or change that could make
+   * another Schedule do its work, in its maker's chain commits only when the user allowed that very call (`asked`), a remembered Grant or not (V-508).
+   */
+  def mayReplace(by: str, asked: bool): bool = by == "user" or asked or not(userPaused)
+  def replacing(by: str, asked: bool): State =
+    { ...s, replacedUnasked: s.replacedUnasked or (userPaused and by != "user" and not(asked)) }
+  action cancel(cmd: str, by: str, asked: bool): bool = all {
+    s.state != "cancelled", mayReplace(by, asked),
     // ScheduleCancelled.clearedFiringIds in the deletion commit. No Engine Stop is part of it.
-    request(cmd, { ...s, state: "cancelled", next: -1, cleared: pending }),
+    request(cmd, { ...replacing(by, asked), state: "cancelled", next: -1, cleared: pending }),
+  }
+  /** Another Schedule made beside this one, itself not modelled; `other` is outside the maker's chain. */
+  action createAnother(cmd: str, by: str, asked: bool): bool = all {
+    by == "other" or mayReplace(by, asked),
+    request(cmd, if (by == "other") s else replacing(by, asked)),
+  }
+  /**
+   * A change of another Schedule; `alters` when it gives it another message, time, zone or target,
+   * or reopens a done one. Any other change replaces nothing and asks no more than before.
+   */
+  action changeAnother(cmd: str, by: str, asked: bool, alters: bool): bool = all {
+    by == "other" or not(alters) or mayReplace(by, asked),
+    request(cmd, if (by == "other" or not(alters)) s else replacing(by, asked)),
   }
   /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
   action runNow(cmd: str, refusedByPolicy: bool, by: str): bool = {
@@ -3126,7 +3149,12 @@ module schedules {
     any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused, by) },
     nondet cmd = CMDS.oneOf()
     nondet by = CALLERS.oneOf()
-    any { pause(cmd, by), resume(cmd, by), cancel(cmd), replay(cmd) },
+    nondet asked = Set(true, false).oneOf()
+    nondet alters = Set(true, false).oneOf()
+    any {
+      pause(cmd, by), resume(cmd, by), cancel(cmd, by, asked), createAnother(cmd, by, asked),
+      changeAnother(cmd, by, asked, alters), replay(cmd),
+    },
     s' = s,
   }
 
@@ -3157,9 +3185,12 @@ module schedules {
     and (s.ownSession implies not(s.sentBy.contains("chain")))
   /** Only the user lifts the user's pause (V-328). */
   val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
+  /** No agent cancels what the user paused, or makes or turns another into it, unless the user allowed it (V-508). */
+  val userPauseIsNotReplaced = not(s.replacedUnasked)
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
     and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce and oneOutcome and trueReceipt
     and cancellationIsTerminal and onlyMakerOrUserSends and userPauseIsTheUsers
+    and userPauseIsNotReplaced
 
   /** Handed off at `o`: the Harness opens, the prompt is sent, and the firing is recorded. */
   action deliveredId(id: FiringId): bool = openHarness(id).then(send(id, true)).then(receipt(id)).then(settle(id))
@@ -3193,10 +3224,10 @@ module schedules {
     .expect(s.state == "active" and s.next == -1 and pending == Set(Auto(40)))
     .then(delivered(40)).expect(s.state == "done" and s.fired == [40] and s.next == -1)
 
-  run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
+  run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a", "maker", false)).then(replay("a"))
     .expect(s.state == "cancelled" and s.next == -1)
   run cancelClearsAllPendingWithoutStoppingWorkTest = start(false).then(runNow("a", false, "user"))
-    .then(runNow("b", false, "user")).then(openHarness(Manual("a"))).then(cancel("c"))
+    .then(runNow("b", false, "user")).then(openHarness(Manual("a"))).then(cancel("c", "user", false))
     .expect(s.cleared == Set(Manual("a"), Manual("b")) and pending == Set() and s.working == s.cleared)
     .then(send(Manual("a"), true)).then(receipt(Manual("a"))).then(endWorking(Manual("a")))
     .then(crash).then(replay("c")).expect(safety and s.outcomes == [] and s.deliveries == [Manual("a")])
@@ -3227,7 +3258,7 @@ module schedules {
   run anotherChainPausesButCantResumeTest = start(false).then(pause("a", "other"))
     .expect(s.state == "paused" and s.pausedBy == "requested")
     .then(resume("b", "other")).fail()
-  run anotherChainCancelsTest = start(false).then(cancel("a")).expect(s.state == "cancelled")
+  run anotherChainCancelsTest = start(false).then(cancel("a", "other", false)).expect(s.state == "cancelled")
 
   /** V-334: the maker's chain sends a new-session Schedule, but only pauses or cancels an own-session one. */
   run theChainSendsANewSessionOneTest = start(false).then(runNow("a", false, "chain"))
@@ -3253,6 +3284,30 @@ module schedules {
     .expect(s.state == "active" and s.pausedBy == "" and s.liftedBy == Set("user"))
   run theMakerLiftsItsOwnPauseTest = start(false).then(pause("a", "maker")).then(resume("b", "maker"))
     .expect(s.state == "active")
+
+  /** V-508: replacing what the user paused takes the user's Approval; anything else asks as before. */
+  run anAgentCantCancelTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
+    .then(cancel("b", "maker", false)).fail()
+  run anotherChainCantCancelTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
+    .then(cancel("b", "other", false)).fail()
+  run theChainCantCreateBesideTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
+    .then(createAnother("b", "chain", false)).fail()
+  run theMakerCantChangeAnotherIntoTheUsersPauseUnaskedTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", false, true)).fail()
+  run anApprovedChangeOfAnotherCommitsTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", true, true)).expect(s.state == "paused" and safety)
+  run aChangeThatReplacesNothingAsksNothingTest = start(false).then(pause("a", "user"))
+    .then(changeAnother("b", "maker", false, false)).expect(s.state == "paused" and safety)
+  run noChangeAsksOnceTheUserResumesTest = start(false).then(pause("a", "user")).then(resume("b", "user"))
+    .then(changeAnother("c", "maker", false, true)).expect(s.state == "active" and safety)
+  run anApprovedReplacementCommitsTest = start(false).then(pause("a", "user"))
+    .then(createAnother("b", "maker", true)).then(cancel("c", "maker", true))
+    .expect(s.state == "cancelled" and safety)
+  run anotherChainCreatesUnaskedTest = start(false).then(pause("a", "user"))
+    .then(createAnother("b", "other", false)).expect(s.state == "paused" and safety)
+  run theMakersOwnPauseAsksNothingTest = start(false).then(pause("a", "maker"))
+    .then(createAnother("b", "maker", false)).then(cancel("c", "maker", false))
+    .expect(s.state == "cancelled" and safety)
 
   /** V-325: a Schedule the pass can't evaluate pauses as invalid and never fires. */
   run anInvalidScheduleNeverFiresTest = start(false).then(poison).then(s' = { ...s, clock: 10 })

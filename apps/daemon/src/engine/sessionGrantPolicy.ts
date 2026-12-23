@@ -57,6 +57,10 @@ const SCHEDULE_READ_RPCS = new Set(["schedules.pause", "schedules.cancel", "sche
 /** Checked by the Schedules service itself, which can show the Schedule in the Approval. */
 export const isScheduleRpc = (rpc: string) => SCHEDULE_RPCS.has(rpc) || SCHEDULE_READ_RPCS.has(rpc);
 
+/** A cancel the user must answer asks for the Grant a create does. */
+const scheduleGrant = (rpc: string, ask: boolean | undefined): GrantKind =>
+  SCHEDULE_RPCS.has(rpc) || ask === true ? "schedule" : "read";
+
 const hostSettingGrant = (settingKey: string | undefined): GrantKind | "client" => {
   if (settingKey === undefined || settingKey === "sessions.defaults") return "client";
 
@@ -73,20 +77,21 @@ export interface SessionAction {
   readonly settingKey?: string | undefined;
   /** What the Grant Approval shows when the action isn't a Command, such as a Schedule. */
   readonly detail?: string;
+  /** The user answers this one each time: a remembered Grant doesn't pass it, nor is it remembered. */
+  readonly ask?: boolean;
 }
 
 export const sessionActionGrant = ({
   rpc,
   command,
   settingKey,
+  ask,
 }: SessionAction): GrantKind | "open" | "client" => {
   if (rpc === "settings.set") return hostSettingGrant(settingKey);
 
   if (rpc === "clientSettings.set") return "settings";
 
-  if (SCHEDULE_RPCS.has(rpc)) return "schedule";
-
-  if (SCHEDULE_READ_RPCS.has(rpc)) return "read";
+  if (isScheduleRpc(rpc)) return scheduleGrant(rpc, ask);
 
   if (rpc === "dispatch" && command !== undefined) {
     if (
@@ -317,7 +322,7 @@ export const sessionActionRefusal = (
 };
 
 export const sessionActionAllowed = (model: ReadModel, caller: SessionId, input: SessionAction) => {
-  if (sessionActionRefusal(model, caller, input) !== null) return false;
+  if (input.ask === true || sessionActionRefusal(model, caller, input) !== null) return false;
   const needed = sessionActionGrant(input);
 
   if (needed === "open") return true;
