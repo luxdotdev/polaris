@@ -4,10 +4,10 @@ status: accepted
 
 # Every change reaches main through the required lane
 
-> ENG-1738 update: PRs and pushes to main use the same deterministic lane. macOS, Daemon and
-> Desktop benchmarks, and bounded Apalache now run only in Nightly. Nightly still re-runs jobs
-> that no runner acquired. [Checks](../../CONTRIBUTING.md#checks) describes the current policy;
-> the decision and measurements below record the original lane.
+> Superseded in part by [ADR 0151](0151-only-deterministic-checks-gate-a-merge-and-the-nightly-finds.md):
+> macOS, benchmarks and the darwin build are nightly only, and an expired quarantine entry fails
+> nothing. [Checks](../../CONTRIBUTING.md#checks) has the current policy; what follows records the
+> original lane.
 
 ## Context
 

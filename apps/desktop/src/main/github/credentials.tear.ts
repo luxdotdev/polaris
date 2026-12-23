@@ -420,7 +420,8 @@ const runReSignIn = async (app: LiveApp): Promise<Reply> => {
   return { op: "reSignIn", ok: true, state: await accountStateOf(app.ctx) };
 };
 
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+/** A turn of the event loop: a poked poll loop wakes within one, and then is no longer at rest. */
+const turn = () => new Promise<void>((resolve) => void setImmediate(resolve));
 
 /** The poll loop waits for its next poll, or is stopped at a token read the model holds. */
 const loopAtRest = (app: LiveApp) =>
@@ -429,7 +430,7 @@ const loopAtRest = (app: LiveApp) =>
 /** Waits until the polls a sign-in and a removal poked have finished, and their saves with them. */
 const settled = async (app: LiveApp) => {
   for (let quiet = 0; quiet < 3;) {
-    await tick();
+    await turn();
     quiet = app.inFlightRequests === 0 && loopAtRest(app) ? quiet + 1 : 0;
   }
 };

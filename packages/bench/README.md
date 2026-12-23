@@ -1,11 +1,11 @@
 # @polaris/bench
 
-Benchmarks for the Daemon: memory, CPU and latency, measured on the real `polaris serve` driven through `@polaris/client` exactly as a Client drives it. Performance is a product requirement (PRODUCT.md): the Daemon has to stay light on a Raspberry Pi 4 and a small Linux VM as well as on a Mac, and the Desktop App has budgets of its own (< 1 GB in a heavy session, ≥ 120 Hz, Workspace switch < 100 ms). This package is where those numbers are measured and guarded.
+Benchmarks for the Daemon: memory, CPU and latency, measured on the real `polaris serve` driven through `@polaris/client` exactly as a Client drives it. Performance is a product requirement (PRODUCT.md): the Daemon has to stay light on a Raspberry Pi 4 and a small Linux VM as well as on a Mac, and the Desktop App has budgets of its own (< 1 GB in a heavy session, ≥ 120 Hz, Workspace switch < 100 ms). This package is where those numbers are measured. No measurement gates a merge ([ADR 0151](../../docs/adr/0151-only-deterministic-checks-gate-a-merge-and-the-nightly-finds.md)): the nightly reports trends, and the start-up module budget (below) is the static limit.
 
 ```sh
 bun run bench                       # every scenario, full sizes, one run
 bun run bench sessions idle         # just these
-bun run bench --quick               # small sizes (what CI runs)
+bun run bench --quick               # small sizes (what the nightly runs)
 bun run bench --runs 3 --compare packages/bench/baselines/mac14-13-apple-m2-max-12c.json
 bun run bench --list
 ```
@@ -17,12 +17,12 @@ Each scenario run gets a **fresh Daemon** with a throwaway `POLARIS_HOME` (under
 | Option | What |
 |---|---|
 | `[scenario...]` | Scenarios to run (default: all), see below. |
-| `--quick` | Smaller sizes: seconds instead of minutes. CI runs this. |
+| `--quick` | Smaller sizes: seconds instead of minutes. The nightly runs this. |
 | `--runs N` | Run each scenario N times (fresh Daemons every time); every metric reports the median, with the min–max range. |
 | `--json PATH` | Also write the result JSON to PATH. |
 | `--compare PATH` | Compare with a baseline JSON; exits 1 on a regression beyond tolerance. |
 | `--fail-on GATES` | What gates `--compare` (default all kinds): kinds from `memory,cpu,latency,time,throughput,count`, single metrics as `scenario.metric` (e.g. `cold-start.startup_modules`), or `none`; `-scenario.metric` drops one metric from the gate. |
-| `--gate-same-machine` | Narrow the gates when the baseline is from another machine: memory, counts and named metrics gate only on the baseline's OS, arch, core count and CPU models; CPU, latency, time and throughput only on its CPU model. The rest is compared and reported without failing (CI). |
+| `--gate-same-machine` | Narrow the gates when the baseline is from another machine: memory, counts and named metrics gate only on the baseline's OS, arch, core count and CPU models; CPU, latency, time and throughput only on its CPU model. The rest is compared and reported without failing. |
 | `--save-baseline` | Write the result to `baselines/<machine>[-quick].json`. |
 | `--markdown PATH` | Append a Markdown summary (e.g. `$GITHUB_STEP_SUMMARY`). |
 | `--profile` | CPU profile and heap snapshot for each scenario run (below). |
@@ -120,26 +120,20 @@ bun run bench --quick --runs 3 --save-baseline        # writes baselines/<machin
 
 and commit it with a message saying why the numbers moved. Never regenerate a baseline to make a regression disappear: fix it, or explain it in the commit.
 
-**Nightly** (`.github/workflows/nightly.yml`, jobs `bench-shards` and `bench`): three parallel `ubuntu-latest` jobs run `--quick` once each and upload `bench-shard-<n>`. The report merges their medians as `bench-result` and compares them against the last three scheduled nights with an available result (out of the last seven completed nights). With no history it uses `baselines/ci-ubuntu-latest-quick.json`. No metric gates; scenario failures fail the shard. Check runner differences before attributing a change to the code.
+**Nightly** (`.github/workflows/nightly.yml`, jobs `bench-shards` and `bench`): three parallel `ubuntu-latest` jobs run `--quick` once each and upload `bench-shard-<n>`. The report merges their medians as `bench-result` and compares them against the last three scheduled nights with an available result (out of the last seven completed nights). With no history it uses `baselines/ci-ubuntu-latest-quick.json`. No metric gates; scenario failures fail the shard. Check runner differences before attributing a change to the code: memory agrees across `ubuntu-latest` CPU models, timings don't (ENG-743).
 
-The former CI gate used the checked-in baseline. The original measurements explain why runner medians are useful and which comparisons are noisy:
+**Start-up module budget.** `bun run lint` runs `tooling/imports/check.ts`, which walks the static import graph of `transport/serve.ts` and fails above the limits in `tooling/imports/budget.json` (Polaris modules and dependencies). Each module costs about 0.1 MiB at start. Limits only go down (`--update` lowers them, `--report` shows the largest cuts); load a feature on first use instead (`apps/daemon/src/transport/lazy*.ts`).
 
-- **Why medians of three runners, and which metrics are left out** (ENG-743). With one run, the gate failed 7 of 12 runs of one unchanged commit. Mostly the baseline had gone stale (`history.seed_rss_peak_mib` 147 → 182 MiB over two weeks of commits, so ordinary jitter crossed the line), and single runs spike (`editor.tabs20_daemon_rss_mib` once +22 MiB). Over 12 medians of three on one commit, every gated metric stayed within 41% of its tolerance of the median of all 12 (`files.fallback.index_*`; 33 of 48 within 15%), except the five left out: the git and upload RSS peaks (single-sample maxima); `blobs.rss_retained_mib` / `blobs.footprint_retained_mib`, which spread 4.3–10.4 MiB against a 4 MiB floor; and `traces.rss_peak_over_base_mib`, about 120 MiB on EPYC 9V45 and 100 elsewhere. Medians across three runners are no noisier than three runs on one: over all 220 triples of 12 single runs, the worst use of any tolerance was 36% (41% for the 12 one-runner triples). Measure again with `src/noise.ts` (below) before gating more or tightening.
-- **The CPU models.** A mixed baseline lists the CPUs it was taken on; a runner on another model (GitHub also hands out Xeon 6973P-C and Platinum 8370C) reports without gating, and the log says `not gating …: the baseline covers …`. Refresh the baseline with results from that model if it becomes common.
-- **Memory doesn't depend on the CPU model; timings do.** GitHub hands the 4-core `ubuntu-latest` runners out on AMD EPYC 7763, 9V74 and 9V45 and on Intel Xeon. Across 26 runs on 2026-10-13, steady memory agreed within a few MiB on all of them (sessions `rss_before_mib` 112.9–118.1, cold-start `rss_settled_mib` 110.6–115.5), while `burst.deltas_per_s` ranged from 37k (EPYC 7763) to 78k (EPYC 9V45). So memory gates on OS + arch + core count, and timings would gate only on the same CPU model.
-- **Why the core count.** The earlier baseline was keyed to the CPU model of a 2-core runner; once the runners became 4-core, no run matched it and `--gate-same-machine` never gated anything. A different core count still disables the gate (memory was only shown to agree within one runner shape), and the job's log says `not gating memory, …` with both machines' classes; refresh the baseline when that happens.
-- **The module count has no noise.** Each Polaris or dependency module the Daemon imports at start costs about 0.1 MiB, and the count is the same on every run of a commit. A feature that adds a dozen eager imports fails it: load the feature on first use (see `apps/daemon/src/transport/lazy*.ts`), or explain the growth and refresh the baseline.
-- **Why `tabs20` no longer flips** (ENG-766). `editor.tabs20_daemon_*` sat in two modes 19 MiB apart, depending on whether JavaScriptCore had returned the pages of the 20 watch snapshots before the sample. The Daemon now releases after a burst of file reads: 2 of 24 runners high before, none of 36 after, on every CPU model the proof drew. A retained 30 MiB still fails both metrics at the median of three.
-- **Refreshing it** (after an intended change, or a new runner shape): take 10 or more `--quick` results of one commit from `ubuntu-latest` runners (the `bench-shard-<n>` artifacts of Nightly runs, or a temporary matrix job), and merge them; each metric becomes its median:
+**Refreshing the reference** (after an intended change, or a new runner shape): take 10 or more `--quick` results of one commit from `ubuntu-latest` runners (the `bench-shard-<n>` artifacts of Nightly runs, or a temporary matrix job), and merge them; each metric becomes its median:
 
-  ```sh
-  gh run download <id> -p 'bench-shard-*' -D /tmp/bench-ci/<id>     # for each run
-  bun packages/bench/src/merge.ts packages/bench/baselines/ci-ubuntu-latest-quick.json /tmp/bench-ci/*/*/bench-result.json
-  bun packages/bench/src/noise.ts --baseline packages/bench/baselines/ci-ubuntu-latest-quick.json \
-    --fail-on <metrics to assess> --gate-same-machine /tmp/bench-ci/*/*/bench-result.json      # add --per-run for single runs
-  ```
+```sh
+gh run download <id> -p 'bench-shard-*' -D /tmp/bench-ci/<id>     # for each run
+bun packages/bench/src/merge.ts packages/bench/baselines/ci-ubuntu-latest-quick.json /tmp/bench-ci/*/*/bench-result.json
+bun packages/bench/src/noise.ts --baseline packages/bench/baselines/ci-ubuntu-latest-quick.json \
+  --fail-on <metrics to assess> --gate-same-machine /tmp/bench-ci/*/*/bench-result.json      # add --per-run for single runs
+```
 
-  `merge.ts` refuses results from different OS, arch or core counts, and names the merged baseline for the CPUs it spans (`linux-x64-4c-mixed`), so its timings gate no CPU model. `noise.ts` prints which results the gate would fail and, per gated metric and CPU model, the spread and the worst value's use of its tolerance. Commit the baseline with a message saying why the numbers moved. Never refresh it to make a regression disappear.
+`merge.ts` refuses results from different OS, arch or core counts, and names the merged baseline for the CPUs it spans (`linux-x64-4c-mixed`), so its timings gate no CPU model. `noise.ts` prints which results the gate would fail and, per gated metric and CPU model, the spread and the worst value's use of its tolerance. Commit the baseline with a message saying why the numbers moved. Never refresh it to make a regression disappear.
 
 ## Comparing and tolerances
 

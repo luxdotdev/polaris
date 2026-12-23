@@ -403,7 +403,10 @@ describe("accept requests", () => {
 
       // A harmless scroll/write while rAF is held accepts instead of leaking \r.
       output(feed, "\x1b[0m");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // xterm parses on a timer each write sets, so once a later terminal's is parsed, this one's is.
+      mount("host", `${id}-later`);
+      output(latestFeed(`${id}-later`), "later");
+      await until(() => screen(`${id}-later`)?.includes("later") === true, "a later write parsed");
       press(container, { key: "Enter", keyCode: 13 });
       expect(typed(id).join("")).not.toContain("\r");
       expect(typed(id).map((b) => decodeShellAcceptRequest(b, nonce))).toEqual([

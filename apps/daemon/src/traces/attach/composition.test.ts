@@ -11,8 +11,13 @@ import { withInstrumentation } from "../instrumentation/integration.testing.ts";
 import { appendNodeImport } from "../nodeOptions.ts";
 import { TargetRegistry } from "./registry.ts";
 
+/** Bounds a hang, not the work: every wait below ends as soon as its state is there. */
+const HANG_MS = 20_000;
+
 const eventually = async <A>(read: () => Promise<A>, accept: (value: A) => boolean) => {
-  for (let n = 0; n < 250; n++) {
+  const started = Date.now();
+
+  while (Date.now() - started < HANG_MS) {
     const value = await read();
 
     if (accept(value)) return value;
@@ -125,5 +130,5 @@ server.listen(0,'127.0.0.1', async () => {
       await removeTempDirSettled(root);
     }
   },
-  30000
+  60_000
 );

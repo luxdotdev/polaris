@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { ApprovalDecision, DataSource, type RequestId } from "@polaris/protocol";
-import { Effect, Fiber, Predicate, type Scope } from "effect";
+import { Effect, Fiber, Layer, Predicate, type Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals } from "./approvals.ts";
-import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
+import { approvalLayer, seedDataSession, started, startWaiting } from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { decideSession } from "../engine/session.ts";
 
@@ -23,8 +24,11 @@ const remote = new DataSource({
   reachable: true,
 });
 
+/** On a test clock: no approval wait runs out because the machine was slow. */
 const run = <A, E>(program: Effect.Effect<A, E, DataApprovals | EventStore | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(approvalLayer())));
+  Effect.runPromise(
+    Effect.scoped(program).pipe(Effect.provide(Layer.merge(approvalLayer(), TestClock.layer())))
+  );
 
 const request = Effect.gen(function* () {
   const approvals = yield* DataApprovals;
@@ -59,7 +63,7 @@ test("a revoke withdraws the requests it covers: a late Allow for one is refused
       yield* seedDataSession;
       const approvals = yield* DataApprovals;
       const id = yield* request;
-      const wait = yield* approvals.awaitApproval(id, 1000).pipe(Effect.forkScoped);
+      const wait = yield* startWaiting(approvals.awaitApproval(id, 1000));
 
       yield* approvals.change(remote, undefined, true);
 

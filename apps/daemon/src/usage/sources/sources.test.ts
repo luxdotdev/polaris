@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
-import { Clock, Effect, Queue, type Scope } from "effect";
+import { Clock, Effect, Fiber, Queue, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { usageCommand } from "./command.ts";
 import { startLimitSources } from "./index.ts";
@@ -215,6 +215,34 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
       })
     ));
 
+  /** The command's own limit, held until the returned function lets it pass. */
+  const heldLimit = (limitMs: number) =>
+    Effect.gen(function* () {
+      const armed = Promise.withResolvers<() => void>();
+      const schedule = globalThis.setTimeout;
+
+      const timers = spyOn(globalThis, "setTimeout").mockImplementation(
+        Object.assign(
+          (...args: Parameters<typeof schedule>) => {
+            const [run, ms] = args;
+
+            if (ms !== limitMs) return schedule(...args);
+            armed.resolve(() => run());
+
+            return schedule(() => {}, 0);
+          },
+          { __promisify__: schedule.__promisify__ }
+        )
+      );
+
+      yield* Effect.addFinalizer(() => Effect.sync(() => timers.mockRestore()));
+
+      return Effect.map(
+        Effect.promise(() => armed.promise),
+        (expire) => expire()
+      );
+    });
+
   test.each(["timeout", "overflow", "nonzero"])(
     "a CLI %s returns no payload and is reaped",
     (failure) =>
@@ -236,13 +264,21 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
             `${publishFileScript(pidFile, "String(process.pid)")} ${body} ${code}`
           );
 
-          const output = yield* usageCommand(bin, {
-            env: {},
-            timeoutMs: failure === "timeout" ? 600 : 5_000,
-            maxBytes: 1024,
-          });
+          const limitMs = 123_456;
+          const passLimit = yield* heldLimit(limitMs);
 
-          expect(output).toBeNull();
+          const running = yield* usageCommand(bin, {
+            env: {},
+            timeoutMs: limitMs,
+            maxBytes: 1024,
+          }).pipe(Effect.forkScoped);
+
+          if (failure === "timeout") {
+            yield* waitForFile(pidFile);
+            yield* passLimit;
+          }
+
+          expect(yield* Fiber.join(running)).toBeNull();
 
           const pid = Number(readFileSync(pidFile, "utf8"));
 

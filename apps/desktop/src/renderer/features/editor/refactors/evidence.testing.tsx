@@ -364,6 +364,7 @@ const controls = {
       view.state.sliceDoc() === "aλb\r\n",
       "Actual CodeMirror view receives accepted persistent draft"
     );
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- a page opened by hand in a real browser; its real autosave timer must have had time to fire
     await new Promise((resolve) => setTimeout(resolve, 1100));
     check(
       writes === 0 && diskText === "base\r\n",

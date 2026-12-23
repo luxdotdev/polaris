@@ -193,11 +193,9 @@ test("F13: a held target lock allows another target through and queues its own s
           Effect.sync(() => {
             sameTargetRan = true;
           })
-        ).pipe(Effect.forkChild);
+        ).pipe(Effect.forkChild({ startImmediately: true }));
 
-        const other = yield* lock("B", Effect.succeed("B completed")).pipe(
-          Effect.timeout("1 second")
-        );
+        const other = yield* lock("B", Effect.succeed("B completed"));
 
         expect(other).toBe("B completed");
         expect(sameTargetRan).toBe(false);

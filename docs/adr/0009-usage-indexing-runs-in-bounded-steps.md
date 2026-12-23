@@ -25,7 +25,7 @@ The Usage index reads the Harness logs on the Daemon's own thread, in the backgr
 
 ## Testing
 
-`apps/daemon/src/usage/nonBlocking.test.ts` streams a delta every 10 ms through a first pass over ~220 MB and bounds the longest the session waited between deltas because the Daemon was busy. That wait is measured as the lesser of the wall-clock gap and the CPU time of the Daemon's thread in the gap (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)` through `bun:ffi`):
+`apps/daemon/src/usage/nonBlocking.nightly.test.ts` streams a delta every 10 ms through a first pass over ~220 MB and bounds the longest the session waited between deltas because the Daemon was busy. That wait is measured as the lesser of the wall-clock gap and the CPU time of the Daemon's thread in the gap (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)` through `bun:ffi`):
 
 - A stall on the Daemon's thread is long in both: 260–490 ms with the pass's yields and write slices removed, loaded or not (300–350 ms measured with the thread's CPU time, quiet and beside 48 busy loops).
 - A loaded machine pausing the process is long in wall time only. On GitHub's 2-core runner the wall-clock gap reached 127 ms (run 36808352850), and locally, with 48 busy loops on 12 cores, 250–340 ms; the CPU time in those gaps stayed at 45–70 ms.

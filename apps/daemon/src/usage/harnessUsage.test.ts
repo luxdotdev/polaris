@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SessionId, type UsageBucket } from "@polaris/protocol";
+import { Schema } from "effect";
 import { openUsageDb } from "./db.ts";
 import openCodeFixture from "./fixtures/opencode-v2-rows.json";
 import { type Env, type UsageHarness } from "./indexer.ts";
@@ -441,7 +442,9 @@ test("OpenCode updates a counted partial message from WAL at the inclusive water
   expect(idx.changes()).toEqual([]);
 });
 
-test("OpenCode skips a locked WAL without stalling a 10 ms timer and catches up next pass", async () => {
+const BusyTimeout = Schema.Struct({ timeout: Schema.Number });
+
+test("OpenCode skips a locked WAL without waiting for the lock and catches up next pass", async () => {
   const host = newHost();
   const OPENCODE_DB = join(host.root, "locked.db");
   using db = openUsageDb(":memory:");
@@ -453,11 +456,30 @@ test("OpenCode skips a locked WAL without stalling a 10 ms timer and catches up 
     source.run("PRAGMA journal_mode = WAL");
     seedLegacy(source);
 
-    const started = performance.now();
-    const tick = Bun.sleep(10).then(() => performance.now() - started);
-    await idx.pass();
+    // SQLite sleeps on the Daemon's thread for up to the reader's busy timeout: read it at each BEGIN.
+    const waits: Array<number> = [];
+    // oxlint-disable-next-line typescript/unbound-method -- The spy below applies it to its own connection.
+    const run = Database.prototype.run;
 
-    expect(await tick).toBeLessThan(400);
+    const runs = spyOn(Database.prototype, "run").mockImplementation(function (
+      this: Database,
+      ...args
+    ) {
+      if (args[0] === "BEGIN" && this.filename === OPENCODE_DB)
+        waits.push(
+          Schema.decodeUnknownSync(BusyTimeout)(this.query("PRAGMA busy_timeout").get()).timeout
+        );
+
+      return run.apply(this, args);
+    });
+
+    try {
+      await idx.pass();
+    } finally {
+      runs.mockRestore();
+    }
+
+    expect(waits).toEqual([0]);
     expect(idx.changes()).toEqual([]);
   }
 

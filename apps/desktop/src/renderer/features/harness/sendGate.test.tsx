@@ -21,6 +21,7 @@ import { standInBridge } from "../bridge.ts";
 import { openAsSession } from "../editor-inline/data/openAsSession.ts";
 import { dispatch } from "../session/dispatch.ts";
 import { forkCommand } from "../session/model/intent.ts";
+import { drained } from "../session/drain.testing.ts";
 import { startAgent } from "../traces/ui/setup/actions.ts";
 import { fetchModels } from "./listings.ts";
 import { useHarnessModels, resetLive } from "./live.ts";
@@ -118,11 +119,6 @@ const dispatched = (bridge: FakeBridge): ReadonlyArray<ReadonlyArray<string | nu
   bridge
     .sent("dispatch")
     .map(({ command }) => [command._tag, "model" in command ? command.model : null]);
-
-const settle = () =>
-  act(async () => {
-    await Bun.sleep(5);
-  });
 
 test.each([
   ["notGranted", []],
@@ -256,11 +252,11 @@ test.each([
     const composer = renderHook(() => useHarnessModels(hostKey, "codex"));
     const forkPicker = renderHook(() => useHarnessModels(hostKey, "codex"));
 
-    await settle();
+    await act(drained);
     bridge.answerOk("harness.models", listing("codex", after, "unknown"));
     await act(async () => {
       forkPicker.result.current.refresh();
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect(composer.result.current.access.daybreak).toBe(after);
@@ -289,13 +285,13 @@ test.each([
   // The send waits on the first listing; a refresh starts before it answers and finds no access.
   const sending = switchToDaybreak(hostKey);
 
-  await Bun.sleep(1);
+  await drained();
   void fetchModels(hostKey, "codex", true);
-  await Bun.sleep(1);
+  await drained();
 
   for (const at of order) {
     answers[at]?.(at === 0 ? "granted" : "notGranted");
-    await Bun.sleep(1);
+    await drained();
   }
 
   expect(await sending).toBe(false);

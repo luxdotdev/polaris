@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import type { PolarisClient, Transcript } from "@polaris/sdk";
+import { drained } from "../drain.testing.ts";
 import { fakeGlasses } from "../glasses/fake.testing.ts";
 import { listen } from "./voice.ts";
-
-const tick = () => Bun.sleep(10);
 
 const provider = (heard: Array<number>, closed: () => void): Pick<PolarisClient, "transcribe"> => ({
   transcribe: async function* (_host, audio) {
@@ -38,11 +37,11 @@ test("cancel discards buffered audio and closes the provider without reporting a
     }
   );
 
-  await tick();
+  await drained();
   recording.push(new Uint8Array(3200));
   recording.push(new Uint8Array(3200));
   recording.cancel();
-  await tick();
+  await drained();
   expect(heard).toEqual([]);
   expect(results).toEqual([]);
   expect(closed).toBe(true);
@@ -75,7 +74,7 @@ test("a slow microphone start cannot turn recording back on after cancel; retry 
     callbacks
   );
 
-  await tick();
+  await drained();
   old.cancel();
 
   const next = listen(
@@ -86,10 +85,10 @@ test("a slow microphone start cannot turn recording back on after cancel; retry 
   );
 
   enabled.resolve();
-  await tick();
+  await drained();
   expect(glasses.microphoneOn()).toBe(true);
   next.cancel();
-  await tick();
+  await drained();
   expect(glasses.microphoneOn()).toBe(false);
 });
 
@@ -116,10 +115,10 @@ test("a stalled transcription stops the microphone and reports overflow", async 
     { heard: () => {}, failed: (error) => failures.push(error) }
   );
 
-  await tick();
+  await drained();
 
   for (let i = 0; i < 21; i++) recording.push(new Uint8Array(3200));
-  await tick();
+  await drained();
   expect(failures.map(String)).toEqual(["Error: Audio dropped. Try speaking again."]);
   expect(glasses.microphoneOn()).toBe(false);
 });
@@ -142,7 +141,7 @@ test("a finished transcript closes its iterator and microphone", async () => {
     "h",
     { heard: (value) => results.push(value), failed: () => {} }
   );
-  await tick();
+  await drained();
   expect(results.map((value) => value.finalText)).toEqual(["hello"]);
   expect(released).toBe(true);
   expect(glasses.microphoneOn()).toBe(false);

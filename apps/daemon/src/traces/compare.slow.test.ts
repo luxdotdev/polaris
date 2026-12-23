@@ -287,16 +287,28 @@ test("Baseline rejects invalid selector placement, mixed pairs and unknown Turn 
   }));
 
 test("retention-pruned partial traces are reported and excluded from sample counts", () =>
-  withComparisons(
-    async ({ store, ingest }) => {
-      await ingest(1, [1000], { child: { name: "POST /invoices", ms: 800, at: 15000 } });
-      await ingest(2, [800, 840, 900]);
-      const route = (await read(store)).routes[0]!;
-      expect(route.partial).toEqual({ before: 0, after: 1 });
-      expect(route.after).toEqual({ count: 3, p50Ms: null, p95Ms: null });
-    },
-    { maxAgeMs: 15000 }
-  ));
+  withComparisons(async ({ store, file, ingest }) => {
+    const [pruned] = await ingest(1, [1000], {
+      child: { name: "POST /invoices", ms: 800, at: 15000 },
+    });
+
+    await ingest(2, [800, 840, 900]);
+    await Effect.runPromise(store.flush);
+
+    {
+      // Ages the root and its handler past any limit; the Span that starts in Turn 3 stays.
+      using db = new Database(file);
+
+      expect(
+        db.query("UPDATE spans SET age=0 WHERE trace_id=? AND id<>'3333333333333333'").run(pruned!)
+          .changes
+      ).toBe(2);
+    }
+
+    const route = (await read(store)).routes[0]!;
+    expect(route.partial).toEqual({ before: 0, after: 1 });
+    expect(route.after).toEqual({ count: 3, p50Ms: null, p95Ms: null });
+  }));
 
 test("comparison statistics aren't truncated by the listing tool's fifty-Trace cap", () =>
   withComparisons(async ({ store, ingest }) => {

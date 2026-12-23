@@ -36,6 +36,5 @@ for (const escape of HELPER_ESCAPES)
       expect(output).toBe("[]\n");
       expect(pids).toHaveLength(1);
       expect(pids.filter(helperAlive)).toEqual([]);
-    },
-    10_000
+    }
   );

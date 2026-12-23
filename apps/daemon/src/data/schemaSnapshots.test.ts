@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import {
   DataSource,
   DomainEvent,
@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import {
+  FIXTURE_NOW,
   catalog,
   entry,
   fixture,
@@ -16,6 +17,15 @@ import {
   source,
   turn,
 } from "./schemaSnapshots.testing.ts";
+
+// Baselines, activity and Turns are compared by timestamp: one instant for all of them.
+beforeEach(() => {
+  setSystemTime(FIXTURE_NOW);
+});
+
+afterEach(() => {
+  setSystemTime();
+});
 
 const run = (
   work: Effect.Effect<

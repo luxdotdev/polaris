@@ -12,6 +12,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { useAvailability, resetLive } from "../live.ts";
 import type { AvailabilityReport } from "../model/options.ts";
 import { HarnessChoiceRow } from "./HarnessCards.tsx";
@@ -101,9 +102,7 @@ const mount = async (
     </AppProvider>
   );
 
-  await act(async () => {
-    await Bun.sleep(5);
-  });
+  await act(drained);
 
   return { screen, bridge };
 };
@@ -145,7 +144,7 @@ describe("The new-session Harness cards and 'No harness is ready' (06-13)", () =
 
     await act(async () => {
       fireEvent.click(screen.getByTestId("other-harnesses"));
-      await Bun.sleep(5);
+      await drained();
     });
     expect(screen.queryByTestId("availability-refresh")).toBeNull();
     expect(screen.getByTestId("availability-cannot-check").textContent).toContain(
@@ -163,7 +162,7 @@ describe("The new-session Harness cards and 'No harness is ready' (06-13)", () =
     bridge.refuse("harness.availability", { code: "Timeout", message: "No answer from the host" });
     await act(async () => {
       fireEvent.click(screen.getByTestId("availability-refresh"));
-      await Bun.sleep(5);
+      await drained();
     });
     expect(screen.getByRole("alert").textContent).toContain("No answer from the host");
   });

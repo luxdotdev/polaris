@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, writeFile, rm, symlink, open } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { Redacted } from "effect";
@@ -6,6 +6,7 @@ import { discover, prisma } from "./discovery.ts";
 import { read } from "./read.ts";
 import { metadata, parseConnection, connectionUrl } from "./connection.ts";
 import { scrubCredentials } from "@polaris/protocol";
+import { namedBlocks } from "./literals.ts";
 import { knownFromConnection } from "./knownCredentials.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 
@@ -72,11 +73,24 @@ test("R3: oversized regular files cannot enter discovery", async () => {
   const root = await fixture();
 
   const huge = await open(join(root, ".env"), "w");
+  // A read of any prefix would find this source.
+  await huge.write("DATABASE_URL=postgres://u:p@db.test/huge\n");
   await huge.truncate(2 * 1024 ** 3);
+  const reads = spyOn(Object.getPrototypeOf(huge), "read");
   await huge.close();
-  const started = performance.now();
-  expect(await discover(root)).toEqual([]);
-  expect(performance.now() - started).toBeLessThan(1000);
+
+  try {
+    expect(await discover(root)).toEqual([]);
+    expect(reads).not.toHaveBeenCalled();
+    await writeFile(join(root, ".env.local"), "DATABASE_URL=postgres://u:p@db.test/control");
+    expect((await discover(root)).map((item) => metadata(root, item)?.database)).toEqual([
+      "control",
+    ]);
+    expect(reads).toHaveBeenCalled();
+  } finally {
+    reads.mockRestore();
+  }
+
   await writeFile(
     join(root, ".env.local"),
     `DATABASE_URL=postgres://u:p@db.test/too_big\n${"#".repeat(65536)}`
@@ -106,9 +120,13 @@ test("R2/F7: config and prisma directory symlinks cannot read another checkout",
 });
 
 test("F8: an unterminated Prisma block is scanned once; datasource names survive generator blocks", () => {
-  const started = performance.now();
-  expect(prisma("datasource x {".repeat(50000), "schema.prisma", {})).toEqual([]);
-  expect(performance.now() - started).toBeLessThan(1000);
+  const text = "datasource x {".repeat(1000);
+  const pattern = /\bdatasource\s+(\w+)\s*\{/g;
+  const searches = spyOn(pattern, "exec");
+  expect(namedBlocks(text, pattern)).toEqual([]);
+  // The block that never closes, then the end of the text: nothing inside it is searched again.
+  expect(searches).toHaveBeenCalledTimes(2);
+  expect(prisma(text, "schema.prisma", {})).toEqual([]);
 
   const found = prisma(
     'generator client { provider = "prisma-client-js" }\ndatasource primary { url = "postgres://u:p@db.test/app" }',

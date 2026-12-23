@@ -43,7 +43,7 @@ test("bounded requests, deadline cancellation, matching responses and unknown ID
     () => {}
   );
 
-  const requests = Array.from({ length: 64 }, () => connection.request("hover", {}, 1000));
+  const requests = Array.from({ length: 64 }, () => connection.request("hover", {}, 30_000));
 
   const outcomes = requests.map(({ result }) =>
     result.then(
@@ -56,7 +56,6 @@ test("bounded requests, deadline cancellation, matching responses and unknown ID
   f.emit(encodeFrame({ jsonrpc: "2.0", id: 999, result: "unknown" }));
   expect(connection.stats().pending).toBe(64);
   f.emit(encodeFrame({ jsonrpc: "2.0", id: requests[0]!.id, result: "first" }));
-  await Bun.sleep(1);
   expect(await outcomes[0]).toBe("result");
 
   for (const request of requests.slice(1)) connection.cancel(request.id);

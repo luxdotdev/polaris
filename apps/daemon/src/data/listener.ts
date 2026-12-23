@@ -20,8 +20,16 @@ const ignoreStatError = () => undefined;
 
 const fallbackRemote = (): "remote" => "remote";
 
-/** Settles within `limit` ms even when the child never exits (lsof stuck in state U). */
-export const command = (file: string, args: string[], limit = 1000) =>
+/**
+ * Settles within `limit` ms even when the child never exits (lsof stuck in state U).
+ * `startTimer` lets a test decide when the limit passes.
+ */
+export const command = (
+  file: string,
+  args: string[],
+  limit = 1000,
+  startTimer: (expire: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout
+) =>
   new Promise<string>(function runListenerCommand(resolve) {
     function onCommandExit(error: Error | null, stdout: string) {
       clearTimeout(timer);
@@ -42,7 +50,7 @@ export const command = (file: string, args: string[], limit = 1000) =>
       resolve("");
     }
 
-    const timer = setTimeout(killTimedOutCommand, limit);
+    const timer = startTimer(killTimedOutCommand, limit);
   });
 
 const socketPath = (connection: ListenerAddress) =>

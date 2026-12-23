@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cachedDiscovery } from "./discoveryCache.ts";
 import { parseConnection } from "./connection.ts";
@@ -17,11 +17,17 @@ test("unchanged checkouts reuse discovery, while env and compose changes invalid
   });
 
   try {
-    await writeFile(join(root, ".env"), "DATABASE_URL=postgres://u:p@localhost/one\n");
+    // Same-length edits differ only in their timestamps, so the test sets them.
+    const env = async (database: string, modified: number) => {
+      await writeFile(join(root, ".env"), `DATABASE_URL=postgres://u:p@localhost/${database}\n`);
+      await utimes(join(root, ".env"), modified, modified);
+    };
+
+    await env("one", 1_700_000_000);
     expect(parseConnection((await cached(root))[0]!)?.connection.database).toBe("one");
     await cached(root);
     expect(reads).toBe(1);
-    await writeFile(join(root, ".env"), "DATABASE_URL=postgres://u:p@localhost/two\n");
+    await env("two", 1_700_000_060);
     const changed = await cached(root);
     expect(parseConnection(changed[0]!)?.connection.database).toBe("two");
     expect(reads).toBe(2);
