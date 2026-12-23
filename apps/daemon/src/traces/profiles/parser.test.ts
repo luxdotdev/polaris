@@ -423,43 +423,60 @@ const rawBunProfile = (dir: string, source: string) => {
   return readFileSync(join(dir, artifact!), "utf8");
 };
 
-test.each(["setTimeout", ".then"])(
-  "real Bun profile keeps a standalone %s callback off the same-line named function's totals and hot path",
-  async (kind) => {
-    const dir = newTempDir("profile-bun-deferred-", { short: true });
+for (const { kind, column } of [
+  { kind: "setTimeout", column: 43 },
+  { kind: ".then", column: 62 },
+])
+  test(`Bun profile keeps a standalone ${kind} callback off the same-line named function's totals and hot path`, () => {
+    // Reduced from Bun profiles of two same-line callbacks; their stacks and columns are retained.
+    const checkout = resolve("/checkout");
+    const url = pathToFileURL(join(checkout, "sample.ts")).href;
 
-    const schedule =
-      kind === "setTimeout"
-        ? "function schedule() { burn(40); setTimeout(() => { burn(140); }, 1); }"
-        : "function schedule() { burn(40); return Promise.resolve().then(() => { burn(140); }); }";
+    const raw = {
+      startTime: 0,
+      endTime: 18_000,
+      nodes: [
+        { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: -1 }, children: [2, 5] },
+        {
+          id: 2,
+          callFrame: { functionName: "(module)", url, lineNumber: 0, columnNumber: 0 },
+          children: [3],
+        },
+        {
+          id: 3,
+          callFrame: { functionName: "schedule", url, lineNumber: 1, columnNumber: 17 },
+          children: [4],
+        },
+        { id: 4, callFrame: { functionName: "burn", url, lineNumber: 0, columnNumber: 13 } },
+        {
+          id: 5,
+          callFrame: { functionName: "", url, lineNumber: 1, columnNumber: column },
+          children: [6],
+        },
+        { id: 6, callFrame: { functionName: "burn", url, lineNumber: 0, columnNumber: 13 } },
+      ],
+      samples: [4, 6, 6],
+      timeDeltas: [4000, 7000, 7000],
+    };
 
-    try {
-      const raw = rawBunProfile(
-        dir,
-        [
-          "function burn(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }",
-          schedule,
-          "await schedule();",
-        ].join("\n")
-      );
+    const { hotFunctions, hotPath } = parseProfile(JSON.stringify(raw), checkout);
 
-      const { hotFunctions, hotPath } = parseProfile(raw, dir);
-      const named = hotFunctions.find((f) => f.name === "schedule");
-      const callback = hotFunctions.find((f) => f.name === "(anonymous in schedule)");
-
-      expect(named).toMatchObject({ file: "sample.ts", line: 2 });
-      expect(callback).toMatchObject({ file: "sample.ts", line: 2 });
-      expect(named!.totalMs).toBeGreaterThan(0);
-      expect(callback!.totalMs).toBeGreaterThan(named!.totalMs);
-      expect(hotPath.map((i) => hotFunctions[i]!.name)).toEqual([
-        "(anonymous in schedule)",
-        "burn",
-      ]);
-    } finally {
-      await removeTempDirSettled(dir);
-    }
-  }
-);
+    expect(hotFunctions.find((f) => f.name === "schedule")).toEqual({
+      name: "schedule",
+      file: "sample.ts",
+      line: 2,
+      selfMs: 0,
+      totalMs: 4,
+    });
+    expect(hotFunctions.find((f) => f.name === "(anonymous in schedule)")).toEqual({
+      name: "(anonymous in schedule)",
+      file: "sample.ts",
+      line: 2,
+      selfMs: 0,
+      totalMs: 14,
+    });
+    expect(hotPath.map((i) => hotFunctions[i]!.name)).toEqual(["(anonymous in schedule)", "burn"]);
+  });
 
 test.each([
   { deltas: [4000, 3000, 2000, 1000], expected: "(anonymous)" },

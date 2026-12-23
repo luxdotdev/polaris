@@ -1,55 +1,62 @@
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
+import { once } from "node:events";
 import { Effect } from "effect";
 import { postTraces, withTraceFixture } from "./testing.ts";
 
-test(
-  "a slow authenticated token cannot occupy another token's slot and has a total deadline",
-  () =>
-    withTraceFixture(async (f) => {
+test("a slow authenticated token cannot occupy another token's slot and has a total deadline", () => {
+  const deadline = Promise.withResolvers<{ milliseconds: number; fire: () => void }>();
+  const linger = Promise.withResolvers<{ milliseconds: number; fire: () => void }>();
+
+  return withTraceFixture(
+    async (f) => {
       const url = new URL(`${f.endpoint}/v1/traces`);
       const socket = connect(f.port, "127.0.0.1");
+      const response = Promise.withResolvers<string>();
       let output = "";
-      let answeredAt: number | undefined;
-      let closedAt: number | undefined;
       socket.on("data", (data) => {
         output += data.toString();
-        answeredAt ??= Date.now();
+
+        if (output.includes("OTLP body deadline exceeded")) response.resolve(output);
       });
-      socket.on("error", () => {});
-
-      const closed = new Promise<void>((resolve) =>
-        socket.once("close", () => {
-          closedAt = Date.now();
-          resolve();
-        })
-      );
-
-      await new Promise<void>((resolve) => socket.once("connect", resolve));
-      socket.write(
-        `POST ${url.pathname} HTTP/1.1\r\nHost: 127.0.0.1:${f.port}\r\nContent-Type: application/json\r\nContent-Length: 10000\r\n\r\n`
-      );
-      const started = Date.now();
-      // Never stops, so only a total deadline ends it, and the Daemon closes with bytes in flight.
-      const drip = setInterval(() => socket.write(" "), 5);
+      socket.on("error", response.reject);
+      // The connect and close observers are also awaited below; handle a response error on early exit.
+      void response.promise.catch(() => {});
+      const closed = new Promise<boolean>((resolve) => socket.once("close", resolve));
 
       try {
-        await Bun.sleep(100);
+        await once(socket, "connect");
+        socket.write(
+          `POST ${url.pathname} HTTP/1.1\r\nHost: 127.0.0.1:${f.port}\r\nContent-Type: application/json\r\nContent-Length: 10000\r\n\r\n `
+        );
+        const admitted = await deadline.promise;
+        expect(admitted.milliseconds).toBe(5000);
         expect((await postTraces(f.endpoint!)).status).toBe(429);
         const other = await Effect.runPromise(f.runtime.terminalEnvironment(f.root, {}));
         expect((await postTraces(other.OTEL_EXPORTER_OTLP_ENDPOINT!)).status).toBe(200);
-        await Bun.sleep(4500 - (Date.now() - started));
         expect(output).toBe("");
-        await Promise.race([closed, Bun.sleep(6500 - (Date.now() - started))]);
-        expect(output).toContain("408");
-        expect(closedAt).toBeNumber();
-        // A close right behind the answer resets it away from a client on Windows (ENG-802).
-        expect(closedAt! - answeredAt!).toBeGreaterThan(100);
+
+        admitted.fire();
+        expect(await response.promise).toMatch(/^HTTP\/1\.1 408 /);
+        // The answer is readable while the receiver is still draining the incomplete body.
+        expect(socket.destroyed).toBe(false);
+        const draining = await linger.promise;
+        expect(draining.milliseconds).toBe(500);
+        draining.fire();
+        await closed;
         expect((await postTraces(f.endpoint!)).status).toBe(200);
       } finally {
-        clearInterval(drip);
         socket.destroy();
+        await closed;
       }
-    }),
-  10_000
-);
+    },
+    {
+      bodyTimer: (phase, milliseconds, fire) => {
+        const timer = phase === "linger" ? linger : deadline;
+        timer.resolve({ milliseconds, fire });
+
+        return () => {};
+      },
+    }
+  );
+});

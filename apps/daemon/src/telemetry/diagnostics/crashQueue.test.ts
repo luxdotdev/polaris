@@ -42,22 +42,17 @@ test("crashQueue persists with mode 0600, deduplicates, expires past 7 days, and
   const second = crashAt(BASE - HOUR_MS, 20);
   const third = crashAt(BASE, 30);
 
-  expect(queue.enqueue(first, BASE)).toBe(true);
-  expect(queue.enqueue(first, BASE)).toBe(false);
   expect(queue.enqueue(second, BASE)).toBe(true);
+  expect(queue.enqueue(second, BASE)).toBe(false);
+  expect(queue.read(BASE)).toEqual([second]);
   expect(queue.enqueue(third, BASE)).toBe(true);
+  expect(queue.enqueue(first, BASE)).toBe(true);
 
   if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
 
-  // Small 700-byte cap keeps only newest crashes.
   const reopened = crashQueue(path, 700);
-  const kept = reopened.read(BASE);
-
-  expect(kept.length).toBeGreaterThan(0);
-  expect(kept.length).toBeLessThan(3);
-  expect(kept.at(-1)?.hour).toBe(third.hour);
-
-  // Past 7 days, all crashes expire.
+  expect(reopened.read(BASE)).toEqual([second, third]);
+  expect(reopened.read(BASE + TELEMETRY_QUEUE_MAX_AGE_MS - HOUR_MS)).toEqual([third]);
   expect(reopened.read(BASE + TELEMETRY_QUEUE_MAX_AGE_MS + HOUR_MS)).toEqual([]);
 
   // Clear deletes file immediately.

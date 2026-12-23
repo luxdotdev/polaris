@@ -1,6 +1,11 @@
-import { Effect, Option, Predicate, Stream } from "effect";
+import type { DomainEvent } from "@polaris/protocol";
+import { Context, Effect, Option, Predicate, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import type { TraceTokenVault } from "./tokens.ts";
+
+export class TraceTokenReconciled extends Context.Reference<
+  ((event: DomainEvent | null) => void) | undefined
+>("polaris/traces/TraceTokenReconciled", { defaultValue: () => undefined }) {}
 
 /** The event log owns token lifetime; Harness scopes may close without ending their sessions. */
 export const followTokenLifecycle = Effect.fnUntraced(function* (vault: TraceTokenVault) {
@@ -8,6 +13,7 @@ export const followTokenLifecycle = Effect.fnUntraced(function* (vault: TraceTok
 
   if (Option.isNone(service)) return;
   const store = service.value;
+  const reconciled = yield* TraceTokenReconciled;
 
   const reconcile = Effect.gen(function* () {
     const model = yield* store.model;
@@ -34,6 +40,7 @@ export const followTokenLifecycle = Effect.fnUntraced(function* (vault: TraceTok
     });
 
     yield* reconcile;
+    reconciled?.(null);
     yield* events.pipe(
       Stream.runForEach((item) =>
         Effect.gen(function* () {
@@ -45,6 +52,7 @@ export const followTokenLifecycle = Effect.fnUntraced(function* (vault: TraceTok
           }
 
           yield* reconcile;
+          reconciled?.(event);
         })
       )
     );

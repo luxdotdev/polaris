@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { ApprovalDecision, ApprovalRequest, DomainEvent, RequestId } from "@polaris/protocol";
-import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
-import { EventStore, LiveItem } from "../store/EventStore.ts";
+import { Deferred, Effect, Fiber, Layer, Option, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { EventStore } from "../store/EventStore.ts";
 import { DataApprovals } from "./approvals.ts";
 import { seedDataSession, started } from "./approvals.testing.ts";
 import { DataDatabase } from "./database.ts";
+import { observeSubscriptions, publishUnrelatedActivity } from "./liveObservers.testing.ts";
 
 const requestId = RequestId.make("watched-data-approval");
 
@@ -36,20 +38,16 @@ for (const waiting of [false, true])
   test(`approval projection${waiting ? " and waiter" : ""} skip unrelated live items`, () => {
     const reads = { model: 0, events: 0 };
     const waiterReady = Deferred.makeUnsafe<void>();
-    let subscriptions = 0;
+
+    const observed = observeSubscriptions((index) =>
+      index === 1 ? Deferred.succeed(waiterReady, undefined) : Effect.void
+    );
 
     const counted = Layer.effect(
       EventStore,
       Effect.map(EventStore, (store) => ({
         ...store,
-        subscribe: (options) =>
-          Effect.map(store.subscribe(options), (stream) => {
-            subscriptions++;
-
-            return subscriptions === 2
-              ? stream.pipe(Stream.onStart(Deferred.succeed(waiterReady, undefined)))
-              : stream;
-          }),
+        subscribe: observed.subscribe(store),
         model: Effect.tap(store.model, () => Effect.sync(() => reads.model++)),
         readEvents: (options) =>
           Effect.tap(store.readEvents(options), () => Effect.sync(() => reads.events++)),
@@ -80,48 +78,22 @@ for (const waiting of [false, true])
 
           if (waiting) yield* Deferred.await(waiterReady);
           const before = { ...reads };
+          const admittedCounts = () => observed.admitted.map((items) => items.length);
+          const initial = admittedCounts();
+          expect(initial).toHaveLength(waiting ? 2 : 1);
 
-          for (let n = 0; n < 64; n++) {
-            yield* store.publishEphemeral(
-              LiveItem.Delta({
-                sessionId: started.session.id,
-                turnId: started.turns[0]!.id,
-                itemId: "streaming-message",
-                field: "text",
-                text: "delta",
-                subagentId: null,
-              })
-            );
-          }
-
-          yield* store.commit({
-            commandId: null,
-            decide: () =>
-              Effect.succeed([
-                DomainEvent.cases.SessionRenamed.make({
-                  sessionId: started.session.id,
-                  title: "Unrelated change",
-                }),
-              ]),
-          });
-          yield* Effect.sleep(10);
+          yield* publishUnrelatedActivity(store);
+          expect(admittedCounts()).toEqual(initial);
           expect(reads).toEqual(before);
 
-          const projectionReady = yield* Deferred.make<void>();
-
-          const projected = yield* approvals.changes.pipe(
-            Stream.drop(1),
-            Stream.onStart(Deferred.succeed(projectionReady, undefined)),
-            Stream.runHead,
-            Effect.forkScoped
-          );
-
-          yield* Deferred.await(projectionReady);
+          const changes = yield* approvals.changes.pipe(Stream.toQueue({ capacity: 1 }));
+          yield* Queue.take(changes);
           yield* store.commit({
             commandId: null,
             decide: () => Effect.succeed([requested(RequestId.make("other-approval"))]),
           });
-          yield* Fiber.join(projected);
+          yield* Queue.take(changes);
+          expect(admittedCounts()).toEqual(initial.map((count, i) => count + (i === 0 ? 1 : 0)));
           // Only the projection reads for another request; the waiter stays asleep.
           expect(reads.model - before.model).toBe(1);
           expect(reads.events - before.events).toBe(1);
@@ -142,7 +114,7 @@ for (const waiting of [false, true])
           if (waiter) expect(yield* Fiber.join(waiter)).toEqual({ status: "approved" });
           expect(yield* approvals.awaitApproval(requestId, 10)).toEqual({ status: "approved" });
         })
-      ).pipe(Effect.provide(layer))
+      ).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
     );
   });
 
@@ -158,7 +130,7 @@ test("initial sync replays approvals committed before the projection subscribed"
         });
         yield* Effect.gen(function* () {
           const approvals = yield* DataApprovals;
-          expect(yield* approvals.awaitApproval(requestId, 1)).toEqual({ status: "pending" });
+          expect(yield* Stream.runHead(approvals.changes)).toEqual(Option.some(undefined));
         }).pipe(Effect.provide(DataApprovals.layer));
       })
     ).pipe(

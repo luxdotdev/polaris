@@ -6,7 +6,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { TraceTokenVault } from "./tokens.ts";
-import { postTraces, TEST_SESSION, TEST_WORKSPACE, until, withTraceFixture } from "./testing.ts";
+import { postTraces, TEST_SESSION, TEST_WORKSPACE, withTraceFixture } from "./testing.ts";
 
 /** An unauthenticated local process: no token, a path that 404s, and a body that never arrives. */
 const slowPost = (port: number): Promise<Socket> =>
@@ -72,19 +72,21 @@ test("trace-tokens.json does not gain a hash per Daemon restart for the same bin
 test("the receiver binds once the port is freed after a conflict", async () => {
   const holder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = holder.port!;
-  let seen = "";
+  const listening = Promise.withResolvers<number>();
 
-  await withTraceFixture(
-    async (f) => {
-      await holder.stop(true);
-
-      await until(async () => {
-        seen = (await Effect.runPromise(f.runtime.setup(TEST_SESSION))).availability._tag;
-
-        return seen === "Listening";
-      });
-    },
-    { port, owner: async () => null }
-  );
-  expect(seen).toBe("Listening");
+  try {
+    await withTraceFixture(
+      async (f) => {
+        expect(f.endpoint).toBeNull();
+        await holder.stop(true);
+        expect(await listening.promise).toBe(port);
+        const setup = await Effect.runPromise(f.runtime.setup(TEST_SESSION));
+        expect(setup.availability._tag).toBe("Listening");
+        expect((await postTraces(setup.endpoint!)).status).toBe(200);
+      },
+      { port, owner: async () => null, onListening: listening.resolve }
+    );
+  } finally {
+    await holder.stop(true);
+  }
 });

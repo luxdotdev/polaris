@@ -1,7 +1,7 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { expect, test } from "bun:test";
-import { writeFile, readdir, stat, symlink, link } from "node:fs/promises";
-import { join } from "node:path";
+import { writeFile, mkdir, readdir, stat, symlink, link } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Profile, ProfileError, ProfileId, Timestamp } from "@polaris/protocol";
 import { Schema } from "effect";
 import { profileDirectory, profileJob } from "./workerClient.ts";
@@ -65,22 +65,64 @@ const withWorker = async (
   }
 };
 
-test("retention removes aged artifacts and their parsed details, and enforces per-checkout disk budgets", () =>
-  withWorker(async ({ job, profile, directory }) => {
-    await job("start", profile.id, profile);
-    await writeFile(join(directory, "cpu.cpuprofile"), JSON.stringify(sampled()));
-    await job("complete");
-    expect((await readdir(directory)).sort()).toEqual([
-      "cpu.cpuprofile",
-      "detail.json",
-      "profile.json",
+const retainedFiles = ["cpu.cpuprofile", "detail.json", "profile.json"];
+
+const seedRetained = async (directory: string, profile: Profile, startedAt: number) => {
+  const path = join(directory, "cpu.cpuprofile");
+
+  const completed = Profile.make({
+    ...profile,
+    startedAt: Timestamp.make(new Date(startedAt).toISOString()),
+    durationMs: 10,
+    path,
+    status: "completed",
+  });
+
+  await mkdir(directory, { recursive: true });
+  await Promise.all([
+    writeFile(path, JSON.stringify(sampled())),
+    writeFile(join(directory, "detail.json"), JSON.stringify({ profile: completed })),
+    writeFile(join(directory, "profile.json"), JSON.stringify(completed)),
+  ]);
+
+  return completed;
+};
+
+const retentionNow = Date.UTC(2026, 0, 9);
+
+const dayMs = 86400_000;
+
+test("retention removes aged artifacts and their parsed details, keeping fresh recordings", () =>
+  withWorker(async ({ root, job, profile, directory }) => {
+    const freshId = ProfileId.make(crypto.randomUUID());
+    const fresh = await profileDirectory(root, "/checkout", freshId);
+
+    const [, retained] = await Promise.all([
+      seedRetained(directory, profile, retentionNow - 8 * dayMs),
+      seedRetained(fresh, Profile.make({ ...profile, id: freshId }), retentionNow - dayMs),
     ]);
-    const result = await job("list", profile.id, undefined, { now: Date.now() + 8 * 86400_000 });
-    expect(result).toEqual({ profiles: [] });
-    expect(await stat(directory).catch(() => null)).toBe(null);
-    await job("start", profile.id, profile);
-    await job("list", profile.id, undefined, { maxBytes: 1 });
-    expect(await stat(directory).catch(() => null)).toBe(null);
+
+    expect(await job("list", profile.id, undefined, { now: retentionNow })).toEqual({
+      profiles: [retained],
+    });
+    expect(await readdir(dirname(directory))).toEqual([freshId]);
+    expect((await readdir(fresh)).sort()).toEqual(retainedFiles);
+  }));
+
+test("retention enforces the disk budget without pruning another checkout", () =>
+  withWorker(async ({ root, job, profile, directory }) => {
+    const otherCheckout = await profileDirectory(root, "/other", profile.id);
+
+    await Promise.all([
+      seedRetained(directory, profile, retentionNow - dayMs),
+      seedRetained(otherCheckout, profile, retentionNow - dayMs),
+    ]);
+
+    expect(await job("list", profile.id, undefined, { now: retentionNow, maxBytes: 1 })).toEqual({
+      profiles: [],
+    });
+    expect(await readdir(dirname(directory))).toEqual([]);
+    expect((await readdir(otherCheckout)).sort()).toEqual(retainedFiles);
   }));
 
 for (const { kind, create } of [

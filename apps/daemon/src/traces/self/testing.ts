@@ -1,7 +1,37 @@
 /** A settable Developer Mode for Self-Trace tests. */
 import { DeveloperMode, type WorkspaceId } from "@polaris/protocol";
-import { Effect, Layer, SubscriptionRef } from "effect";
+import { Effect, Layer, Queue, SubscriptionRef } from "effect";
 import { DeveloperModeState } from "../../developerMode/service.ts";
+import { TraceStore } from "../storeService.ts";
+import { SelfTracer, type SelfTraceSink } from "./tracer.ts";
+
+export const observeSelfExport = Effect.fnUntraced(function* (store: TraceStore["Service"]) {
+  const transitions = yield* Queue.unbounded<boolean>();
+  const batches = yield* Queue.unbounded<number>();
+  let submitted = 0;
+
+  class TestTracer extends SelfTracer {
+    override setSink(sink: SelfTraceSink | null): void {
+      super.setSink(sink);
+      Queue.offerUnsafe(transitions, this.exporting);
+    }
+  }
+
+  return {
+    tracer: new TestTracer({ warn: () => {}, error: () => {} }),
+    transition: Queue.take(transitions),
+    batch: Queue.take(batches),
+    submitted: () => submitted,
+    store: TraceStore.of({
+      ...store,
+      ingest: (request) => {
+        submitted++;
+
+        return store.ingest(request).pipe(Effect.tap((count) => Queue.offer(batches, count)));
+      },
+    }),
+  };
+});
 
 /** A valid Developer Mode: `effective` follows from the rest, as the Host derives it. */
 export const developerMode = (

@@ -342,73 +342,37 @@ describe("live DaemonTelemetrySource collector", () => {
     );
   });
   test("does not subscribe when consent is off; unsubscribes and discards in-memory drafts on opt-out", async () => {
-    const layer = daemonTelemetrySourceLayer({
-      version: "0.14.0",
-      channel: "stable",
-      usageDbPath: null,
-    }).pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
-
     await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* EventStore;
-          const source = yield* DaemonTelemetrySource;
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        yield* TestClock.setTime(at("09:00"));
 
-          expect(yield* store.subscriberCount).toBe(0);
-          source.consentChanged?.(offConsent);
-          expect(yield* store.subscriberCount).toBe(0);
+        expect(yield* store.subscriberCount).toBe(0);
+        source.consentChanged?.(offConsent);
+        expect(yield* store.subscriberCount).toBe(0);
 
-          source.consentChanged?.(sendingConsent);
-          expect(yield* store.subscriberCount).toBe(1);
+        source.consentChanged?.(sendingConsent);
+        expect(yield* store.subscriberCount).toBe(1);
+        yield* setupSession(store);
+        yield* commitEvents(store, "previous-hour", turnEvents("previous-hour", "09:05", 31));
+        yield* TestClock.setTime(at("10:10"));
+        yield* commitEvents(store, "current-hour", turnEvents("current-hour", "10:05", 150));
 
-          const sid = SessionId.make("s-opt-out");
-          const tid = TurnId.make("t-opt-out");
+        // Collect waits for both commits to be folded but only drains the completed hour.
+        const sent = yield* source.collect(at("10:10"), sendingConsent);
+        expect(sent.map((draft) => [draft.hour, draft.usage[0]?.outputTokens])).toEqual([
+          ["2026-12-09T09:00:00Z", 31],
+        ]);
 
-          yield* commitEvents(store, "cmd-ws", [
-            DomainEvent.cases.WorkspaceRegistered.make({
-              workspace: makeWorkspace("2026-12-09T10:00:00.000Z"),
-            }),
-          ]);
+        source.consentChanged?.(offConsent);
+        expect(yield* store.subscriberCount).toBe(0);
+        source.consentChanged?.(sendingConsent);
+        expect(yield* store.subscriberCount).toBe(1);
 
-          yield* commitEvents(store, "cmd-turn", [
-            DomainEvent.cases.SessionCreated.make({ session: makeSession(sid) }),
-            DomainEvent.cases.TurnStarted.make({
-              turn: makeTurn(sid, tid, { startedAt: "2026-12-09T10:05:00.000Z" }),
-            }),
-            DomainEvent.cases.TurnItemCompleted.make({
-              sessionId: sid,
-              turnId: tid,
-              subagentId: null,
-              item: TurnItem.cases.AssistantMessage.make({
-                id: "m-1",
-                text: "done",
-                stats: new ReplyStats({ outputTokens: 150, latencyMs: 250, durationMs: 1_000 }),
-              }),
-            }),
-            DomainEvent.cases.TurnEnded.make({
-              turn: makeTurn(sid, tid, {
-                status: "completed",
-                startedAt: "2026-12-09T10:05:00.000Z",
-                endedAt: "2026-12-09T10:05:02.000Z",
-              }),
-            }),
-          ]);
-
-          // Withdraw consent mid-hour: must unsubscribe and drop accumulated in-memory drafts.
-          source.consentChanged?.(offConsent);
-          expect(yield* store.subscriberCount).toBe(0);
-
-          source.consentChanged?.(sendingConsent);
-          expect(yield* store.subscriberCount).toBe(1);
-
-          const drafts = yield* source.collect(
-            Date.parse("2026-12-09T11:05:00.000Z"),
-            sendingConsent
-          );
-
-          expect(drafts).toEqual([]);
-        }).pipe(Effect.provide(layer))
-      )
+        yield* TestClock.setTime(at("11:05"));
+        expect(yield* source.collect(at("11:05"), sendingConsent)).toEqual([]);
+      }).pipe(Effect.provide(collectorLayer()))
     );
   });
 

@@ -8,7 +8,6 @@ import {
   buildCrashReport,
   EXTERNAL_CRASH_FRAME,
   mapLocationToPackage,
-  MAX_CRASH_FRAMES,
   scrubStack,
 } from "./scrub.ts";
 
@@ -57,7 +56,7 @@ test("scrubStack caps frames at 64", () => {
 
   const frames = scrubStack(stack, { message: "Demo" });
 
-  expect(frames).toHaveLength(MAX_CRASH_FRAMES);
+  expect(frames).toHaveLength(64);
   expect(frames.every((frame) => frame === EXTERNAL_CRASH_FRAME)).toBe(true);
 });
 

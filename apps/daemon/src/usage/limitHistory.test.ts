@@ -31,7 +31,8 @@ const reading = (kind: string, at: number, used: number, resets: number) =>
 
 describe("plan limit history", () => {
   test("readings older than the retention go on the next write", () => {
-    const history = limitHistory(new Database(":memory:"));
+    using db = new Database(":memory:");
+    const history = limitHistory(db);
     const key = planLimitKey({ provider: "claude", account: null, kind: "five-hour", scope: null });
 
     history.record(reading("five-hour", T0, 10, T0 + 5 * HOUR));
@@ -42,7 +43,8 @@ describe("plan limit history", () => {
   });
 
   test("a window keeps at most MAX_READINGS", () => {
-    const history = limitHistory(new Database(":memory:"));
+    using db = new Database(":memory:");
+    const history = limitHistory(db);
     const key = planLimitKey({ provider: "claude", account: null, kind: "five-hour", scope: null });
 
     for (let i = 0; i < MAX_READINGS + 5; i++)
@@ -85,7 +87,8 @@ describe("plan limit history", () => {
   );
 
   test("status-only readings aren't kept", () => {
-    const history = limitHistory(new Database(":memory:"));
+    using db = new Database(":memory:");
+    const history = limitHistory(db);
 
     const statusOnly = PlanLimit.make({
       provider: "claude",

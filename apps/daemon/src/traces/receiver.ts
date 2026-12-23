@@ -26,8 +26,14 @@ async function listenerOwner(port: number): Promise<string | null> {
 }
 
 export interface ReceiverOptions {
-  /** Tests may use an isolated fixed port. Production always uses TRACE_PORT, including collisions. */
+  /** Tests can pass 0 for a kernel-assigned port. */
   readonly port?: number;
+  readonly onListening?: (port: number) => void;
+  readonly bodyTimer?: (
+    phase: "deadline" | "linger",
+    milliseconds: number,
+    fire: () => void
+  ) => () => void;
   /** Production supplies the shared lazy graph; standalone receivers capture their provided services. */
   readonly handler?: Effect.Effect<(request: Request) => Promise<Response>>;
   readonly forwarding?: ForwardQueue;
@@ -39,6 +45,9 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
     const runtime = yield* TraceRuntime;
     const context = yield* Effect.context<TraceRuntime | TraceStore | Scope.Scope>();
 
+    const port = options.port ?? TRACE_PORT;
+    let listeningPort = port;
+
     const handler = yield* cacheDaemonBuild(
       options.handler ??
         Effect.gen(function* () {
@@ -46,14 +55,13 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
             () => import("./receiverHandler.ts")
           );
 
-          return yield* traceRequestHandler(options);
+          return yield* traceRequestHandler(options, () => listeningPort);
         }).pipe(Effect.provide(context))
     );
 
     const fetch = (request: Request) =>
       Effect.runPromise(Effect.flatMap(handler, (handle) => Effect.promise(() => handle(request))));
 
-    const port = options.port ?? TRACE_PORT;
     let stopping = false;
     let server: ReturnType<typeof Bun.serve> | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -98,7 +106,9 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
         return;
       }
 
+      listeningPort = server.port ?? port;
       await Effect.runPromise(runtime.setAvailability(TraceAvailability.cases.Listening.make({})));
+      options.onListening?.(listeningPort);
     }
 
     async function stopTraceReceiver() {

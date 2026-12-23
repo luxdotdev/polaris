@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Effect, Layer, Stream } from "effect";
 import { UsageSessions } from "../sessions.ts";
@@ -20,15 +20,26 @@ export const fakeSource = (root: string, name: string, code: string) => {
   return bin;
 };
 
-export const waitForFile = (path: string) =>
-  Effect.promise(async () => {
-    for (let attempt = 0; attempt < 150; attempt++) {
-      if (existsSync(path)) return;
-      await Bun.sleep(10);
-    }
+export const publishFile = (path: string, value: string) => {
+  writeFileSync(`${path}.tmp`, value);
+  renameSync(`${path}.tmp`, path);
+};
 
-    throw new Error("Fake source did not start");
-  });
+export const publishFileScript = (path: string, valueExpression: string) => `{
+  const { writeFileSync, renameSync } = require("node:fs");
+  writeFileSync(${JSON.stringify(`${path}.tmp`)}, ${valueExpression});
+  renameSync(${JSON.stringify(`${path}.tmp`)}, ${JSON.stringify(path)});
+}`;
+
+export const waitForFile = (path: string) =>
+  Effect.gen(function* () {
+    while (!existsSync(path)) yield* Effect.sleep("10 millis");
+  }).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.catchTag("TimeoutError", () =>
+      Effect.die(new Error(`Fake source did not publish ${path}`))
+    )
+  );
 
 export const EMAIL = "skyler@example.test";
 

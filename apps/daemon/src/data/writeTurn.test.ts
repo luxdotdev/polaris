@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, Exit } from "effect";
-import { DomainEvent } from "@polaris/protocol";
 import { duringWriteTurn } from "./writeTurn.ts";
 import { approvalLayer, seedDataSession, started } from "./approvals.testing.ts";
-import { EventStore, LiveItem } from "../store/EventStore.ts";
+import { observeSubscriptions, publishUnrelatedActivity } from "./liveObservers.testing.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { decideSession } from "../engine/session.ts";
 
 test("an active write does not read the model for Deltas or unrelated events", () =>
@@ -15,9 +15,14 @@ test("an active write does not read the model for Deltas or unrelated events", (
         const entered = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
         let reads = 0;
+        const observed = observeSubscriptions();
 
         const running = yield* duringWriteTurn(
-          { ...store, model: Effect.tap(store.model, () => Effect.sync(() => reads++)) },
+          {
+            ...store,
+            subscribe: observed.subscribe(store),
+            model: Effect.tap(store.model, () => Effect.sync(() => reads++)),
+          },
           started.session.id,
           started.turns[0]!.id,
           () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish)))
@@ -25,33 +30,11 @@ test("an active write does not read the model for Deltas or unrelated events", (
 
         yield* Deferred.await(entered);
 
-        for (let n = 0; n < 64; n++)
-          yield* store.publishEphemeral(
-            LiveItem.Delta({
-              sessionId: started.session.id,
-              turnId: started.turns[0]!.id,
-              itemId: "streaming-message",
-              field: "text",
-              text: "delta",
-              subagentId: null,
-            })
-          );
-
-        yield* store.commit({
-          commandId: null,
-          decide: () =>
-            Effect.succeed([
-              DomainEvent.cases.SessionRenamed.make({
-                sessionId: started.session.id,
-                title: "Unrelated change",
-              }),
-            ]),
-        });
-        yield* Effect.sleep(10);
-        const readsAfterNoise = reads;
+        yield* publishUnrelatedActivity(store);
+        expect(observed.admitted).toEqual([[]]);
         yield* Deferred.succeed(finish, undefined);
         yield* Fiber.join(running);
-        expect(readsAfterNoise).toBe(1);
+        expect(reads).toBe(1);
       })
     ).pipe(Effect.provide(approvalLayer()))
   ));

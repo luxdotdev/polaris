@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { renameSync, truncateSync, writeFileSync } from "node:fs";
+import { renameSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openUsageDb } from "./db.ts";
 import { discoverLogs, indexFile } from "./indexer.ts";
@@ -46,7 +46,7 @@ const index = (host: FixtureHost) => {
 
   return {
     db,
-    writer,
+    [Symbol.dispose]: () => db.close(),
     pass: async () => {
       let read = 0;
 
@@ -61,12 +61,6 @@ const index = (host: FixtureHost) => {
           "SELECT native, model, input, cache_read, cache_write, output, reasoning, cost FROM usage WHERE harness = ? ORDER BY ts, id"
         )
         .all(harness),
-    total: (harness: string) =>
-      db
-        .query<{ n: number | null }, [string]>(
-          "SELECT SUM(input + cache_read + cache_write + output) AS n FROM usage WHERE harness = ?"
-        )
-        .get(harness)?.n ?? 0,
   };
 };
 
@@ -85,7 +79,7 @@ describe("Claude transcripts", () => {
     );
     host.appendText(claudeFile(host), "not json at all");
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude").map((r) => [r.output, r.input, r.cache_read, r.cache_write])).toEqual(
@@ -104,7 +98,7 @@ describe("Claude transcripts", () => {
       claudeLine({ ts: "2026-09-01T10:00:01Z", msg: "m1", output: 10000000001 }),
       claudeLine({ ts: "2026-09-01T10:00:02Z", msg: "m2", output: 0.5 })
     );
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude").map((row) => row.output)).toEqual([40]);
@@ -120,7 +114,7 @@ describe("Claude transcripts", () => {
       claudeFile(host, "s2"),
       claudeLine({ session: "s2", ts: "2026-09-01T11:00:00Z", msg: "m1" })
     );
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude")).toHaveLength(1);
@@ -135,7 +129,7 @@ describe("Claude transcripts", () => {
       claudeLine({ ts: "2026-09-01T10:01:00Z", msg: "gw", req: null })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude")).toHaveLength(2);
@@ -159,7 +153,7 @@ describe("Claude transcripts", () => {
       claudeLine({ ts: "2026-09-01T10:02:00Z", msg: "m9", req: "r3", sidechain: true })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude").map((r) => r.cache_read)).toEqual([500, 100]);
@@ -180,7 +174,7 @@ describe("Claude transcripts", () => {
       claudeLine({ ts: "2026-09-01T10:00:02Z", msg: "c", costUSD: 0.25 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude").map((r) => [r.model, r.cost])).toEqual([
@@ -206,7 +200,7 @@ describe("Claude transcripts", () => {
     };
 
     host.append(claudeFile(host), { ...line, message: { ...line.message, usage } });
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("claude").map((r) => [r.model, r.input, r.output])).toEqual([
@@ -235,7 +229,7 @@ describe("Codex rollouts", () => {
       )
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("codex")).toEqual([
@@ -282,7 +276,7 @@ describe("Codex rollouts", () => {
       codexTokenCount("2026-09-01T10:02:00Z", { input: 300, output: 35 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("codex").map((r) => [r.native, r.input, r.output])).toEqual([
@@ -302,7 +296,7 @@ describe("Codex rollouts", () => {
       codexTokenCount("2026-09-01T10:05:00Z", { input: 300, output: 35 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("codex").map((r) => [r.input, r.output])).toEqual([[50, 5]]);
@@ -321,8 +315,8 @@ describe("Codex rollouts", () => {
       join(host.home, ".codex", "archived_sessions", "2026", "09", "01", "rollout-x.jsonl"),
       ...lines
     );
-    const idx = index(host);
-    await idx.pass();
+    using idx = index(host);
+    expect(await idx.pass()).toBe(statSync(active).size);
     expect(idx.rows("codex")).toHaveLength(1);
 
     renameSync(active, join(host.home, ".codex", "archived_sessions", "rollout-x-moved.jsonl"));
@@ -340,7 +334,7 @@ describe("incremental passes", () => {
       claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1" })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
     expect(await idx.pass()).toBe(0);
 
@@ -359,18 +353,22 @@ describe("incremental passes", () => {
 
     const file = host.append(
       claudeFile(host),
-      claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1" }),
-      claudeLine({ ts: "2026-09-01T10:01:00Z", msg: "m2" })
+      claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1", output: 1 }),
+      claudeLine({ ts: "2026-09-01T10:01:00Z", msg: "m2", output: 2 }),
+      claudeLine({ ts: "2026-09-01T10:02:00Z", msg: "m3", output: 3 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
-    const before = idx.total("claude");
     truncateSync(file, 0);
-    host.append(file, claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1" }));
+    host.append(
+      file,
+      claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1", output: 1 }),
+      claudeLine({ ts: "2026-09-01T10:03:00Z", msg: "m4", output: 4 })
+    );
     await idx.pass();
 
-    expect(idx.total("claude")).toBe(before);
+    expect(idx.rows("claude").map((row) => row.output)).toEqual([1, 2, 3, 4]);
   });
 
   test("a huge Codex line without a usage type is skipped without buffering it", async () => {
@@ -382,7 +380,7 @@ describe("incremental passes", () => {
     });
     host.append(file, codexTokenCount("2026-09-01T10:00:01Z", { input: 100, output: 10 }));
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("codex").map((r) => r.input)).toEqual([100]);
@@ -401,7 +399,7 @@ describe("what pricing needs", () => {
       claudeLine({ ts: "2026-09-01T10:20:00Z", msg: "c", cacheRead: 300_000, output: 9 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
     const [bucket] = queryBuckets(idx.db, allTime);
 
@@ -425,7 +423,7 @@ describe("what pricing needs", () => {
       codexTokenCount("2026-09-01T10:00:05Z", { input: 600, output: 60 })
     );
 
-    const idx = index(host);
+    using idx = index(host);
     await idx.pass();
 
     expect(idx.rows("codex").map((r) => [r.model, r.output])).toEqual([

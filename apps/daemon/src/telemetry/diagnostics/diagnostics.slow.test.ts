@@ -37,6 +37,7 @@ import {
   verifyIdentity,
   verifySignatures,
 } from "@polaris/telemetry/identity";
+import type { TelemetryFetch } from "@polaris/telemetry/send";
 import { Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { EventStore } from "../../store/EventStore.ts";
@@ -159,6 +160,8 @@ const fakeServer = (options?: {
   const crashes: Array<typeof SignedCrashReport.Type> = [];
   const profileReqs: Array<typeof ProfileUpload.Type> = [];
   const uploadedBlobs: Array<UploadedBlob> = [];
+  const validPuts: Array<string> = [];
+  const attempts: Array<string> = [];
   const profileDays = new Map<string, string>();
 
   const expectedPuts = new Map<
@@ -187,6 +190,7 @@ const fakeServer = (options?: {
       return new Response(null, { status: 400 });
     }
 
+    validPuts.push(new URL(request.url).pathname);
     const putStatus = options?.putStatus ?? 200;
 
     if (putStatus >= 200 && putStatus < 300) {
@@ -310,12 +314,24 @@ const fakeServer = (options?: {
     },
   });
 
+  const request: TelemetryFetch = async (url, init) => {
+    const target = new URL(url);
+    attempts.push(`${init.method} ${target.pathname}`);
+
+    if (target.origin !== server.url.origin) throw new Error(`Unexpected telemetry URL: ${url}`);
+
+    return fetch(url, init);
+  };
+
   return {
     registered,
     crashes,
     profileReqs,
     uploadedBlobs,
     reports,
+    validPuts,
+    attempts,
+    request,
     reportUrl: new URL(reportPath, server.url).href,
     registrationUrl: new URL(registerPath, server.url).href,
     crashUrl: new URL(crashPath, server.url).href,
@@ -336,6 +352,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
       channel: STABLE_BUILD.channel,
       performanceClass: "low",
       now: () => now,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
@@ -360,8 +377,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
 
     // Held: zero network calls.
     expect(await diag.flushCrashes()).toBe(0);
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(server.attempts).toEqual([]);
 
     // Release hold: registers and uploads both signed CrashReports.
     diag.updateConsent(resolveConsent(DISMISSED, {}, STABLE_BUILD));
@@ -400,6 +416,8 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
     expect(diag.pendingCrashCount()).toBe(0);
     expect(existsSync(join(telemetryDir, "crashes.json"))).toBe(false);
     expect(diag.recordCrash("uncaughtException", "at apps/daemon/src/main.ts:6:1")).toBe(false);
+    expect(await diag.flushCrashes()).toBe(0);
+    expect(server.attempts).toHaveLength(3);
   } finally {
     detach();
     diag.stop();
@@ -537,6 +555,7 @@ test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
       version: "0.15.0-nightly.20261209",
       channel: NIGHTLY_BUILD.channel,
       now: () => START,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
@@ -550,7 +569,8 @@ test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
       status: "skipped",
       reason: "upload-failed",
     });
-    expect(diag.takeUploadedProfileId()).toBeNull();
+    expect(server.validPuts).toHaveLength(1);
+    expect(diag.takeUploadedProfileId(toUtcHour(START))).toBeNull();
   } finally {
     diag.stop();
     await server.close();
@@ -677,37 +697,36 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
       env: scenario.env,
       build: STABLE_BUILD,
       version: VERSION,
+      request: server.request,
       registrationUrl: server.registrationUrl,
       crashUrl: server.crashUrl,
       profileUrl: server.profileUrl,
       processTarget: emitter,
     });
 
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+
+        return yield* Effect.gen(function* () {
           const diagnostics = yield* DaemonDiagnostics;
 
           emitter.emit("uncaughtExceptionMonitor", raisePolarisCrash(), "uncaughtException");
-          yield* Effect.promise(() => diagnostics.flushCrashes());
-        }).pipe(Effect.provide(layer))
-      )
+
+          return yield* Effect.promise(() => diagnostics.flushCrashes());
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(TestClock.layer()))
     );
   };
 
   try {
-    // 1. crashReports off: nothing sent.
-    await runScenario({ crashReports: false, env: {} });
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(await runScenario({ crashReports: false, env: {} })).toBe(0);
+    expect(server.attempts).toEqual([]);
 
-    // 2. POLARIS_TELEMETRY=no (C4 override): nothing sent even when crashReports is on.
-    await runScenario({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } });
-    expect(server.crashes).toHaveLength(0);
-    expect(server.registered.size).toBe(0);
+    expect(await runScenario({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } })).toBe(0);
+    expect(server.attempts).toEqual([]);
 
-    // 3. Enabled & dismissed: real Polaris crash reaches /crashes verified and scrubbed.
-    await runScenario({ crashReports: true, env: {} });
+    expect(await runScenario({ crashReports: true, env: {} })).toBe(1);
     expect(server.crashes).toHaveLength(1);
     const received = server.crashes[0]!;
     const wire = JSON.stringify(received);
