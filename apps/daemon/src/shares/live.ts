@@ -225,13 +225,16 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
     }
   };
 
+  /** Counts each expiry not logged yet, not only live Shares: one may pass while settle runs. */
   const arm = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
 
     const next = Math.min(
       table.nextLapse() ?? Number.POSITIVE_INFINITY,
-      ...live().map(({ share }) => Date.parse(share.expiresAt))
+      ...[...shares.values()].flatMap(({ share, expiredLogged }) =>
+        share.revokedAt === null && !expiredLogged ? [Date.parse(share.expiresAt)] : []
+      )
     );
 
     if (!Number.isFinite(next)) return;
