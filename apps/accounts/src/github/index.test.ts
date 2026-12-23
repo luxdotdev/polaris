@@ -82,7 +82,7 @@ describe("asking GitHub", () => {
     return { outcome, requests };
   };
 
-  test.each([
+  test.concurrent.each([
     { statuses: [502], outcome: "octocat", requests: 2 },
     { statuses: [503, 500], outcome: "octocat", requests: 3 },
     { statuses: [502, 502, 502, 502], outcome: "unavailable", requests: 3 },
@@ -95,7 +95,7 @@ describe("asking GitHub", () => {
     });
   });
 
-  test("a GitHub nothing listens for is unavailable", async () => {
+  test.concurrent("a GitHub nothing listens for is unavailable", async () => {
     const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const url = `http://127.0.0.1:${closed.port}`;
     await closed.stop(true);
