@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DataError, type DataSource, WorkspaceId } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { Effect, Layer, Queue, Stream } from "effect";
 import { developerMode, makeTestDeveloperMode } from "../traces/self/testing.ts";
 import { fileSecrets } from "../secrets/index.ts";
 import { sweepingEvents } from "../constellation/sweeps/testing.ts";
@@ -148,30 +148,18 @@ test("a new Daemon file appears on the next list, without a watcher", () =>
 
 test("the Data watch adds and drops Daemon Sources live as Developer Mode changes", () =>
   withDaemon(({ sources, set }) =>
-    Effect.gen(function* () {
-      const seen: string[][] = [];
+    Effect.scoped(
+      Effect.gen(function* () {
+        const changes = yield* sources.watch({ sessionId }).pipe(Stream.toQueue({ capacity: 1 }));
+        expect(names(yield* Queue.take(changes))).toEqual([]);
 
-      const fiber = yield* sources.watch({ sessionId }).pipe(
-        Stream.map(names),
-        Stream.tap((list) => Effect.sync(() => seen.push([...list]))),
-        Stream.take(3),
-        Stream.runDrain,
-        Effect.forkChild
-      );
+        yield* set(on);
+        expect(names(yield* Queue.take(changes))).toContain("Daemon · state");
 
-      const waitFor = (count: number) =>
-        Effect.gen(function* () {
-          while (seen.length < count) yield* Effect.sleep(5);
-        });
-
-      yield* waitFor(1);
-      yield* set(on);
-      yield* waitFor(2);
-      yield* set(developerMode());
-      yield* Fiber.join(fiber);
-
-      expect(seen.map((list) => list.includes("Daemon · state"))).toEqual([false, true, false]);
-    })
+        yield* set(developerMode());
+        expect(names(yield* Queue.take(changes))).toEqual([]);
+      })
+    )
   ));
 
 test("agents query a Daemon Source while Developer Mode is on, and lose it when it turns off", () =>
