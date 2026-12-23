@@ -6,6 +6,7 @@ import type { SessionId, Turn, TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import {
+  DiffNotFound,
   type DiffOptions,
   type DiffResult,
   diffTrees,
@@ -39,15 +40,19 @@ const findTurn = (
 };
 
 /** The other sessions that may have worked in the checkout during the Turns; null when none did. */
-const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun) {
+const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, teammate: boolean) {
   const model = yield* store.model;
   const viewer = model.sessions.get(run.sessionId);
 
-  if (viewer === undefined) return null;
+  // Nothing to attribute with: the owner sees everything, a Teammate nothing.
+  const unknown = (what: string, id: string) =>
+    teammate ? Effect.fail(new DiffNotFound(what, id)) : Effect.succeed(null);
+
+  if (viewer === undefined) return yield* unknown("session", run.sessionId);
   const first = yield* findTurn(store, viewer.turns, run.sessionId, run.firstTurnId);
   const last = yield* findTurn(store, viewer.turns, run.sessionId, run.lastTurnId);
 
-  if (first === null || last === null) return null;
+  if (first === null || last === null) return yield* unknown("turn", run.lastTurnId);
   const window = windowOf(first, last);
   const nearby = neighbours(model.sessions, model.worktrees, viewer, window);
 
@@ -67,9 +72,10 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun) {
 export const attributeTurns = Effect.fn("git.attributeTurns")(function* <E, R>(
   store: Store,
   run: TurnRun,
-  ends: Effect.Effect<TurnEnds, E, R>
+  ends: Effect.Effect<TurnEnds, E, R>,
+  teammate = false
 ) {
-  const during = yield* othersDuring(store, run);
+  const during = yield* othersDuring(store, run, teammate);
 
   if (during === null) return null;
   const { attribute } = yield* Effect.promise(() => import("./attribute.ts"));
@@ -85,17 +91,23 @@ export interface TurnsDiff {
 
 const asIs = (cause: unknown) => cause;
 
+export interface AttributedDiffOptions extends DiffOptions {
+  /** Read through a Share: refused, never whole, when there is nothing to attribute with. */
+  readonly teammate?: boolean;
+}
+
 /** The diff of a run of Turns, less what its session didn't change. */
 export const attributedDiff = Effect.fn("git.attributedDiff")(function* (
   store: Store,
   cwd: string,
   run: TurnRun,
-  options: DiffOptions = {}
+  options: AttributedDiffOptions = {}
 ) {
   const own = yield* attributeTurns(
     store,
     run,
-    interruptibleGit({ try: () => turnEnds(cwd, run, options), catch: asIs })
+    interruptibleGit({ try: () => turnEnds(cwd, run, options), catch: asIs }),
+    options.teammate
   );
 
   const diff = yield* interruptibleGit({

@@ -2,7 +2,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { Actor } from "@polaris/protocol";
+import { Actor, SessionId } from "@polaris/protocol";
+import { Effect } from "effect";
+// oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- a fake channel for tests, not a service of the Daemon.
+import { makeFakeBlobChannel } from "../../files/testing.ts";
+import { RequestShare } from "../../shares/connection.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { DiffSpec } from "../diff.ts";
+import { handleGitDiff } from "../GitRpcs.ts";
 import { HEAVY_GIT_MS, removeTempDir, tempDir } from "../testing.ts";
 import { SharedCheckout } from "./testing.ts";
 
@@ -25,6 +32,13 @@ const FILES = {
   "src/shared.ts": lines("shared"),
   "old.ts": lines("old"),
 };
+
+/** What the Share gate puts on a Teammate's request it let through. */
+const TEAMMATE = {
+  actor: Actor.cases.Client.make({}),
+  grant: ["read"],
+  role: "commenter",
+} satisfies RequestShare["Service"];
 
 /** Two sessions at work in one checkout, both Turns started. */
 const two = async (cwd?: (root: string) => string) => {
@@ -379,11 +393,7 @@ describe("a session with nobody to share with", () => {
     await mine.edit("src/shared.ts", { from: "theirs\n", to: "mine\n" });
     await mine.end();
 
-    const { answer } = await mine.diff("turn", true, {
-      actor: Actor.cases.Client.make({}),
-      grant: ["read"],
-      role: "commenter",
-    });
+    const { answer } = await mine.diff("turn", true, TEAMMATE);
 
     expect(answer.otherChanges).toEqual({ files: [], more: 1 });
     expect(answer.fileIndex[0]?.alsoChangedBy).toEqual([{ sessionId: null, title: "" }]);
@@ -398,5 +408,55 @@ describe("a session with nobody to share with", () => {
     const { panel } = await mine.diff("turn", false);
     expect(Object.keys(panel.files)).toEqual(["src/pears.ts", "src/plums.ts"]);
     expect(panel.others).toBeNull();
+  });
+});
+
+describe("a Teammate's Share of one session", () => {
+  it("the other's changes stay out whether its Client asks, declines or predates the question", async () => {
+    const { mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
+    await mine.end();
+
+    for (const scope of ["turn", "session"] as const)
+      for (const attributed of [true, false, undefined]) {
+        const { answer, text } = await mine.diff(scope, attributed, TEAMMATE);
+
+        expect(answer.fileIndex.map(({ path }) => path)).toEqual(["src/pears.ts"]);
+        expect(answer.otherChanges).toEqual({ files: [], more: 1 });
+        expect(text).not.toContain("plum");
+      }
+  });
+
+  it("is refused, never answered whole, when there is nothing to attribute with", async () => {
+    const { checkout, mine } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+    const { id, turns } = mine;
+
+    const refused = (spec: DiffSpec, store: "store" | "none") =>
+      checkout.run(
+        Effect.flatMap(EventStore, (found) =>
+          handleGitDiff({ cwd: checkout.root, spec }, store === "store" ? found : null)
+        ).pipe(
+          Effect.provideService(RequestShare, TEAMMATE),
+          Effect.provide(makeFakeBlobChannel().layer),
+          Effect.flip,
+          Effect.map(({ _tag }) => _tag)
+        )
+      );
+
+    const turn = DiffSpec.cases.Turn.make({ sessionId: id, turnId: turns[0]!.id });
+
+    expect(await refused(turn, "none")).toBe("GitError");
+    expect(await refused(DiffSpec.cases.WorkingTree.make({ base: null }), "store")).toBe(
+      "GitError"
+    );
+    expect(
+      await refused(
+        DiffSpec.cases.Turn.make({ sessionId: SessionId.make("gone"), turnId: turns[0]!.id }),
+        "store"
+      )
+    ).toBe("NotFound");
   });
 });

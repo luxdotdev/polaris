@@ -31,15 +31,9 @@ import { RequestShare } from "../shares/connection.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ReadContent, toContent } from "../files/fs.ts";
 import { generatedPaths } from "../reviewer/generated.ts";
-import type { Attribution, TurnsDiff } from "./attribution/index.ts";
-import {
-  computeDiff,
-  DiffNotFound,
-  type DiffOptions,
-  type DiffResult,
-  type DiffSpec,
-  turnsOf,
-} from "./diff.ts";
+import type { AttributedDiffOptions, Attribution, TurnsDiff } from "./attribution/index.ts";
+import { computeDiff, DiffNotFound, type DiffResult, type DiffSpec, turnsOf } from "./diff.ts";
+import { GitCommandError } from "./git.ts";
 import { finishingGit, interruptibleGit, interruptibleGitPromise } from "./interrupt.ts";
 import { gitLog } from "./log.ts";
 import { showFile } from "./show.ts";
@@ -154,15 +148,23 @@ const whatElse = ({ base, head, others }: Attribution, shared: boolean) => {
 
 const unnamed: Named = () => [{ sessionId: null, title: "" }];
 
+/**
+ * A Teammate's diff is always attributed, whatever its Client asked for, and refused when it
+ * can't be: the rest of the checkout isn't shared (ADR 0153).
+ */
 const readDiff = (
   store: EventStore["Service"] | null,
   cwd: string,
   spec: DiffSpec,
-  options: DiffOptions
+  options: AttributedDiffOptions
 ): Effect.Effect<TurnsDiff, unknown> => {
   const turns = turnsOf(spec);
+  const teammate = options.teammate === true;
 
-  return store !== null && turns?.attributed === true
+  if (teammate && (store === null || turns === null))
+    return Effect.fail(new Error("Only a diff of the shared session's own changes can be read"));
+
+  return store !== null && turns !== null && (teammate || turns.attributed === true)
     ? Effect.flatMap(
         // Loaded with the first diff that asks for it: start-up doesn't pay for it.
         Effect.promise(() => import("./attribution/index.ts")),
@@ -179,6 +181,12 @@ const notFoundOr = (cwd: string) => (cause: unknown) =>
     ? new NotFound({ what: cause.what, id: cause.id })
     : gitError(cwd)(cause);
 
+/** For a Teammate: git's own words can name files their Share doesn't cover. */
+const withoutPaths = (cwd: string) => (cause: unknown) =>
+  notFoundOr(cwd)(
+    cause instanceof GitCommandError ? new Error("git couldn't read this diff") : cause
+  );
+
 /** `store` tells whose changes are whose; without it a diff holds everything that changed. */
 export const handleGitDiff = Effect.fn("git.diff")(function* (
   { cwd, spec }: typeof GitDiff.payloadSchema.Type,
@@ -187,8 +195,8 @@ export const handleGitDiff = Effect.fn("git.diff")(function* (
   const workingTree = yield* WorkingTreeFallback;
   const shared = Option.isSome(yield* Effect.serviceOption(RequestShare));
 
-  const { diff, own } = yield* readDiff(store, cwd, spec, { workingTree }).pipe(
-    Effect.mapError(notFoundOr(cwd))
+  const { diff, own } = yield* readDiff(store, cwd, spec, { workingTree, teammate: shared }).pipe(
+    Effect.mapError(shared ? withoutPaths(cwd) : notFoundOr(cwd))
   );
 
   const fileIndex = yield* interruptibleGitPromise(() =>

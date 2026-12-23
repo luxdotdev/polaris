@@ -259,17 +259,19 @@ export class SharedSession {
   /** The raw answer; `attributed` false is what an older Client asks for, `share` a Teammate's. */
   async diff(
     scope: "turn" | "session" = "turn",
-    attributed = true,
+    attributed: boolean | undefined = true,
     share: RequestShare["Service"] | null = null
   ) {
+    const asked = attributed === undefined ? {} : { attributed };
+
     const spec =
       scope === "turn"
-        ? GitDiffSpec.cases.Turn.make({ sessionId: this.id, turnId: this.turn.id, attributed })
+        ? GitDiffSpec.cases.Turn.make({ sessionId: this.id, turnId: this.turn.id, ...asked })
         : GitDiffSpec.cases.Turns.make({
             sessionId: this.id,
             firstTurnId: this.turns[0]!.id,
             lastTurnId: this.turn.id,
-            attributed,
+            ...asked,
           });
 
     const answer = await this.checkout.run(
