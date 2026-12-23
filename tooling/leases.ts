@@ -1,6 +1,6 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
-import { constants as os } from "node:os";
+import { constants as os, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -30,8 +30,10 @@ const run = (argv: ReadonlyArray<string>, options: SpawnOptions = {}) => {
 
 const SELF = fileURLToPath(import.meta.url);
 
-export const lockPath = (name: LeaseName, root = process.env.POLARIS_LEASE_LOCK_DIR ?? "/tmp") =>
-  join(root, `polaris-${name}.lock`);
+export const lockPath = (
+  name: LeaseName,
+  root = process.env.POLARIS_LEASE_LOCK_DIR ?? (process.platform === "win32" ? tmpdir() : "/tmp")
+) => join(root, `polaris-${name}.lock`);
 
 /** Set beside `POLARIS_LEASE_HELD` once the local lock is held too, which `polaris lease` never does. */
 const heldEnv = (name: LeaseName) => ({
@@ -59,9 +61,6 @@ const libc = async () => {
 
 /** The local lock can't be taken here; its message says why and what to do instead. */
 export class LocalLeaseRefused extends Error {}
-
-const WINDOWS_REFUSAL =
-  "Windows has no local lease yet: a lock there would outlive a killed holder. Run the command without `bun run lease`.";
 
 const OPEN_LOCK =
   constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -93,9 +92,9 @@ const openOwnLockFile = (path: string) => {
   return fd;
 };
 
-/** A held local lock: its open file, which a child inherits to hold the lock with it. */
+/** A held local lock. A child holds it too: given `fd`, or on Windows by inheriting the handle. */
 export interface LocalLock {
-  readonly fd: number;
+  readonly fd: number | null;
   readonly release: () => void;
 }
 
@@ -127,16 +126,86 @@ const flockWhenFree = async (
   }
 };
 
-/**
- * Takes the local lock, a `flock` on `path`: exclusive outside Polaris, shared for a run that
- * already holds the Daemon's lease. The kernel drops it when every process holding the file's
- * descriptor has exited, so a dead holder never leaves it behind.
- */
-export const takeLocalLock = async (path: string, mode: LockMode): Promise<LocalLock> => {
-  if (process.platform === "win32") throw new LocalLeaseRefused(WINDOWS_REFUSAL);
+/** The Win32 calls behind the Windows lock; tests replace them. */
+export interface WindowsLocks {
+  /** Opens `path` so nobody else can until the handle and every inherited copy are closed. */
+  readonly openAlone: (path: string) => { readonly handle: bigint } | { readonly refused: number };
+  readonly close: (handle: bigint) => void;
+}
 
-  const fd = openOwnLockFile(path);
-  await flockWhenFree(fd, path, mode);
+const GENERIC_READ = 0x8000_0000;
+
+const OPEN_ALWAYS = 4;
+
+const OPEN_REPARSE_POINT = 0x0020_0000;
+
+const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
+
+const HANDLE_FLAG_INHERIT = 1;
+
+const ERROR_SHARING_VIOLATION = 32;
+
+const windowsLocks = async (): Promise<WindowsLocks> => {
+  const { dlopen } = await import("bun:ffi");
+
+  const { symbols: k32 } = dlopen("kernel32.dll", {
+    CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "u64"], returns: "u64" },
+    SetHandleInformation: { args: ["u64", "u32", "u32"], returns: "i32" },
+    GetLastError: { args: [], returns: "u32" },
+    CloseHandle: { args: ["u64"], returns: "i32" },
+  });
+
+  return {
+    openAlone: (path) => {
+      const name = Buffer.from(`${path}\0`, "utf16le");
+
+      // Share mode 0: every other open fails while this file object lives.
+      const handle = k32.CreateFileW(
+        name,
+        GENERIC_READ,
+        0,
+        null,
+        OPEN_ALWAYS,
+        OPEN_REPARSE_POINT,
+        0n
+      );
+
+      if (handle === INVALID_HANDLE) return { refused: k32.GetLastError() };
+
+      if (k32.SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) === 0) {
+        const refused = k32.GetLastError();
+        k32.CloseHandle(handle);
+
+        return { refused };
+      }
+
+      return { handle };
+    },
+    close: (handle) => {
+      k32.CloseHandle(handle);
+    },
+  };
+};
+
+/** Takes the Windows lock, always exclusive; Windows closes a dead holder's handles. */
+export const takeWindowsLock = async (path: string, locks: WindowsLocks): Promise<LocalLock> => {
+  let waiting = false;
+
+  while (true) {
+    const opened = locks.openAlone(path);
+
+    if ("handle" in opened) return heldLock(null, () => locks.close(opened.handle));
+
+    if (opened.refused !== ERROR_SHARING_VIOLATION)
+      throw new LocalLeaseRefused(`${path} can't be locked (Win32 error ${opened.refused})`);
+
+    if (!waiting) console.error(`waiting on ${path}`);
+    waiting = true;
+    await setTimeout(POLL_MS);
+  }
+};
+
+const heldLock = (fd: number | null, close: () => void): LocalLock => {
   let held = true;
 
   return {
@@ -144,9 +213,23 @@ export const takeLocalLock = async (path: string, mode: LockMode): Promise<Local
     release: () => {
       if (!held) return;
       held = false;
-      closeSync(fd);
+      close();
     },
   };
+};
+
+/**
+ * Takes the local lock on `path`: exclusive outside Polaris, shared for a run that already holds
+ * the Daemon's lease. The kernel drops it when every process holding the open file has exited,
+ * so a dead holder never leaves it behind.
+ */
+export const takeLocalLock = async (path: string, mode: LockMode): Promise<LocalLock> => {
+  if (process.platform === "win32") return takeWindowsLock(path, await windowsLocks());
+
+  const fd = openOwnLockFile(path);
+  await flockWhenFree(fd, path, mode);
+
+  return heldLock(fd, () => closeSync(fd));
 };
 
 /**
@@ -200,9 +283,9 @@ const underLocalLock = async (name: LeaseName, mode: LockMode, command: Readonly
   const lock = await takeLocalLock(lockPath(name), mode);
 
   try {
-    // fd 3 shares the locked file: the lock lasts while this wrapper or the command lives.
+    // The command inherits the open file: the lock lasts while this wrapper or the command lives.
     return await run(command, {
-      stdio: ["inherit", "inherit", "inherit", lock.fd],
+      stdio: ["inherit", "inherit", "inherit", ...(lock.fd === null ? [] : [lock.fd])],
       env: heldEnv(name),
     });
   } finally {
@@ -217,7 +300,8 @@ const leaseAndRun = (name: LeaseName, command: ReadonlyArray<string>): Promise<n
       ? run(command)
       : underLocalLock(name, "shared", command);
 
-  return process.env.POLARIS_HOST_SOCKET === undefined
+  // `polaris lease` starts its command through /bin/sh, so Windows has only the local lock (ENG-318).
+  return process.env.POLARIS_HOST_SOCKET === undefined || process.platform === "win32"
     ? underLocalLock(name, "exclusive", command)
     : underDaemon(name, command);
 };
