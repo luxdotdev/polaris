@@ -4,18 +4,17 @@
  * `DaemonRpcs`. Built with the Daemon's handlers; it binds itself into the route's `GatewayPeer`.
  */
 import { type ByteTransport, type HarnessKind, RemoteAgentRpcs, makeWire } from "@polaris/protocol";
-import { Effect, Layer, Option, Predicate, Queue } from "effect";
+import { type Duration, Effect, Fiber, Layer, Option, Predicate, Queue } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
 import { Engine } from "../engine/Engine.ts";
 import { Availability } from "../harness/availability/Availability.ts";
-import { modelListing } from "../harness/modelListing.ts";
+import { HarnessModelLists } from "../harness/HarnessRpcs.ts";
 import { GatewayPeer } from "../linkedDevices/route.ts";
 import { remoteCall, type RemotePorts, remoteSummary } from "../mcp/remote/index.ts";
 import { startedBy } from "../mcp/remote/ports.ts";
 import { hostSessionDefaultsAt } from "../mcp/sessions/defaults.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
-import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { VERSION } from "../service/platform.ts";
 import { RemoteAgentRoute } from "./route.ts";
@@ -27,22 +26,21 @@ const makePorts = Effect.gen(function* () {
   const engine = yield* Engine;
   const store = yield* EventStore;
   const availability = Option.getOrNull(yield* Effect.serviceOption(Availability));
-  const registry = yield* Effect.serviceOption(HarnessRegistry);
+  const list = yield* HarnessModelLists;
+  const scope = yield* Effect.scope;
 
-  const listed = new Map<HarnessKind, ReadonlyArray<string>>();
-
-  const ask = (harness: HarnessKind) =>
-    Option.match(registry, {
-      onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
-      onSome: (harnesses) =>
-        harnesses.get(harness).pipe(
-          Effect.flatMap(modelListing),
-          Effect.map(({ models }) => models.map((model) => model.id)),
-          Effect.tap((ids) => Effect.sync(() => listed.set(harness, ids))),
-          Effect.timeout("10 seconds"),
-          Effect.orElseSucceed(() => [])
-        ),
-    });
+  // Forked: giving up on a slow listing must not cancel the one other askers share.
+  const listed = (harness: HarnessKind, patience: Duration.Input) =>
+    list({ harness, refresh: false }).pipe(
+      Effect.map(({ models }) => models.map((model) => model.id)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      Effect.forkIn(scope),
+      Effect.flatMap(Fiber.join),
+      Effect.timeoutOrElse({
+        duration: patience,
+        orElse: () => Effect.succeed<ReadonlyArray<string>>([]),
+      })
+    );
 
   const ports: RemotePorts = {
     store,
@@ -57,11 +55,8 @@ const makePorts = Effect.gen(function* () {
               status: entry.status,
             }))
           ),
-    models: (harness, wanted) => {
-      const cached = listed.get(harness);
-
-      return cached !== undefined || !wanted ? Effect.succeed(cached ?? []) : ask(harness);
-    },
+    // The summary waits less: the gateway gives a Host 5 seconds in all.
+    models: (harness, wanted) => listed(harness, wanted ? "10 seconds" : "3 seconds"),
     defaults: hostSessionDefaultsAt(),
     idempotency: idempotency(),
     version: VERSION,

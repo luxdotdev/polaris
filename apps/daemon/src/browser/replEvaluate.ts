@@ -1,11 +1,12 @@
 /**
- * The agent's `Runtime.evaluate` in REPL mode, as the DevTools console runs it (ENG-1158): a
+ * The eval tool's `Runtime.evaluate` in REPL mode, as the DevTools console runs it (ENG-1158): a
  * script may redeclare an earlier `const` and use top-level `await`. REPL mode doesn't await a
  * promise the script ends with, so the relay asks for a handle and finishes the command with
  * `Runtime.callFunctionOn`, applying the agent's own `awaitPromise` and `returnByValue`.
  */
 import type { CdpMessage } from "@polaris/protocol";
 import { Option, Predicate, Schema } from "effect";
+import { EVAL_MARKER } from "../harness/browser/allowlist.ts";
 
 /** Each command's handles get their own group, released once the agent has its answer. */
 const groupOf = (agentId: number) => `polaris-repl-${agentId}`;
@@ -61,18 +62,22 @@ export class ReplEvaluate {
   private readonly releasing = new Set<number>();
   private nextId = -1;
 
-  /** The agent's command as it goes to the Desktop App. */
+  /** The agent's command as it goes to the Desktop App; agent-browser's own pass unchanged. */
   outgoing(message: CdpMessage): CdpMessage {
     if (message.method !== "Runtime.evaluate" || !Predicate.isNumber(message.id)) return message;
     const params = decodeParams(message.params);
 
     if (Option.isNone(params) || "replMode" in params.value) return message;
+    const { expression } = params.value;
+
+    if (!Predicate.isString(expression) || !expression.startsWith(EVAL_MARKER)) return message;
     this.evaluating.set(message.id, { params: params.value, sessionId: message.sessionId });
 
     return {
       ...message,
       params: {
         ...params.value,
+        expression: expression.slice(EVAL_MARKER.length),
         replMode: true,
         awaitPromise: true,
         returnByValue: false,

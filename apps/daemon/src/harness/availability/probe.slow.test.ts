@@ -76,8 +76,9 @@ const entry = (kind: KnownHarnessKind) => {
   return found;
 };
 
-const probe = (kind: KnownHarnessKind, env: ProbeEnv) =>
-  Effect.runPromise(probeHarness(entry(kind), env));
+/** As on Linux unless said: only Muse's report depends on the platform. */
+const probe = (kind: KnownHarnessKind, env: ProbeEnv, platform: NodeJS.Platform = "linux") =>
+  Effect.runPromise(probeHarness(entry(kind), env, platform));
 
 const claudeStatus = (loggedIn: boolean) =>
   `echo '{"loggedIn": ${loggedIn}, "authMethod": "claude.ai", "email": "someone@example.com"}'; exit ${loggedIn ? 0 : 1}`;
@@ -113,6 +114,20 @@ describe("probeHarness", () => {
       permissionModes: ["auto", "full-access"],
     });
     expect(JSON.stringify(report)).not.toContain("private status diagnostic");
+  });
+
+  test("on a Windows Host Muse is reported unsupported and never run", async () => {
+    const host = fakeHost();
+    fakeBinary(host, "muse", { version: 'echo "Muse Code 1.4.28"; exit 0', status: "exit 0" });
+
+    const report = await probe("muse", host.env, "win32");
+
+    expect(report).toMatchObject({
+      status: "not-installed",
+      detail: "Muse Code isn't supported on Windows Hosts.",
+      signInArgv: null,
+    });
+    expect(host.calls()).toEqual([]);
   });
 
   test("fx installed at POLARIS_FX uses FX_HOME and advertises the supported modes", async () => {

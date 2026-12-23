@@ -1,3 +1,6 @@
+/** Starts an `agent_browser_eval` script: the relay runs only these in REPL mode (ENG-1180). */
+export const EVAL_MARKER = "/*polaris:eval*/";
+
 /** agent-browser 0.41.0. Even core tools accept session, restore and extraArgs overrides. */
 export const BROWSER_TOOLS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   agent_browser_open: ["url"],

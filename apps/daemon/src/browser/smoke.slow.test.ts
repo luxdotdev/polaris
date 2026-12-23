@@ -18,6 +18,7 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { EVAL_MARKER } from "../harness/browser/allowlist.ts";
 import { BrowserMcp, browserSessionName } from "../harness/browser/index.ts";
 import { makeClaudeDriver } from "../harness/claude/ClaudeDriver.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
@@ -286,7 +287,7 @@ smoke(
     const { url } = await Effect.runPromise(relay.issue(mine));
 
     const evaluated = (script: string) =>
-      run(["--cdp", url, "eval", script], "polaris-smoke-drive");
+      run(["--cdp", url, "eval", `${EVAL_MARKER}${script}`], "polaris-smoke-drive");
 
     const output = async (script: string) => {
       const result = await evaluated(script);
