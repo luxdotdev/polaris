@@ -11,10 +11,24 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SunriseIcon,
   Tile,
 } from "@polaris/ui";
-import { choose, type ModelData, shortlist, useHarnessModels } from "../../harness/index.ts";
-import { type Choice, effortLabel, prettyModel } from "../model/reviewer.ts";
+import {
+  DaybreakRow,
+  daybreakRowOf,
+  type ModelData,
+  shortlist,
+  useHarnessModels,
+} from "../../harness/index.ts";
+import { hasCapability, useHost } from "../../session/hooks.ts";
+import {
+  type Choice,
+  effortLabel,
+  prettyModel,
+  setDaybreak,
+  withModel,
+} from "../model/reviewer.ts";
 
 const AUTO = "auto";
 
@@ -71,16 +85,59 @@ export const useModelName = (hostKey: string | null, harness: string) => {
   return (id: string) => models.find((m) => m.id === id)?.name ?? prettyModel(id);
 };
 
+const ON_OFF: ReadonlyArray<Option> = [
+  { value: "off", label: "Off" },
+  { value: "on", label: "On" },
+];
+
+/** Daybreak on a Model that takes it (ADR 0147); once on, it stays shown so it can be turned off. */
+const DaybreakChip = ({
+  choice,
+  modelHost,
+  onChange,
+}: {
+  readonly choice: Choice;
+  readonly modelHost: string | null;
+  readonly onChange: (choice: Choice) => void;
+}) => {
+  const host = useHost(modelHost ?? "");
+  const { models, access } = useHarnessModels(modelHost ?? "", choice.harness, modelHost !== null);
+  const on = choice.daybreak === true;
+
+  const row = daybreakRowOf({
+    harness: choice.harness,
+    capable: hasCapability(host, "session.daybreak-choices"),
+    model: models.find((m) => m.id === choice.model),
+    access,
+    on,
+  });
+
+  if (!on && !DaybreakRow.$is("Offered")(row)) return null;
+
+  return (
+    <Chip
+      label="Daybreak"
+      lead={<SunriseIcon size={14} />}
+      value={on ? "on" : "off"}
+      options={ON_OFF}
+      onChange={(v) => onChange(setDaybreak(choice, v === "on"))}
+    />
+  );
+};
+
 export const ModelChips = ({
   choice,
   modelHost,
   onChange,
   modelOnly,
+  daybreak = false,
 }: {
   readonly choice: Choice;
   readonly modelHost: string | null;
   readonly onChange: (choice: Choice) => void;
   readonly modelOnly: boolean;
+  /** What is saved here can carry Daybreak. */
+  readonly daybreak?: boolean;
 }) => {
   const models = useModels(modelHost, choice.harness);
   const model = models.find((m) => m.id === choice.model);
@@ -103,14 +160,14 @@ export const ModelChips = ({
         label="Model"
         value={choice.model ?? DEFAULT}
         options={modelOptions}
-        onChange={(v) => {
-          const next = models.find((m) => m.id === v);
-
-          onChange({
-            ...choice,
-            ...(next === undefined ? { model: null, effort: null } : choose(next, choice.effort)),
-          });
-        }}
+        onChange={(v) =>
+          onChange(
+            withModel(
+              choice,
+              models.find((m) => m.id === v)
+            )
+          )
+        }
       />
       {modelOnly ? null : (
         <Chip
@@ -124,6 +181,7 @@ export const ModelChips = ({
           onChange={(v) => onChange({ ...choice, effort: v === DEFAULT ? null : v })}
         />
       )}
+      {daybreak ? <DaybreakChip choice={choice} modelHost={modelHost} onChange={onChange} /> : null}
     </>
   );
 };
@@ -146,6 +204,7 @@ export const ReviewerChoice = ({
   modelHost,
   allowAuto,
   modelOnly = false,
+  daybreak = false,
   only,
 }: {
   /** Null: automatic. */
@@ -156,6 +215,8 @@ export const ReviewerChoice = ({
   readonly allowAuto: boolean;
   /** Harness and Model only, no Default or Effort (Settings → Editor's commit messages). */
   readonly modelOnly?: boolean;
+  /** What is saved here can carry Daybreak: the Reviewer, its walkthrough, Suggested Replies. */
+  readonly daybreak?: boolean;
   /** The Harnesses offered; absent offers every one. */
   readonly only?: ReadonlyArray<string>;
 }) => {
@@ -182,6 +243,7 @@ export const ReviewerChoice = ({
           modelHost={modelHost(value.harness)}
           onChange={onChange}
           modelOnly={modelOnly}
+          daybreak={daybreak}
         />
       )}
     </div>

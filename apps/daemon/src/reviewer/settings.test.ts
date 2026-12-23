@@ -6,6 +6,7 @@ import {
   type HarnessStatus,
   ReviewerChoice,
   ReviewerSettings,
+  WalkthroughSettings,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -89,8 +90,11 @@ describe("which Reviewer runs", () => {
     expect(resolveReviewer(settings, null, ready).source).toBe("settings");
   });
 
-  test("a choice keeps its Daybreak, and a retired Blue id saved before it becomes gpt-6-sol with it", () => {
+  test("a choice keeps its Daybreak, and a retired Blue id saved before it loads as gpt-6-sol with it", async () => {
     const ready = host({ codex: "ready" });
+    const dir = tempDir();
+    cleanup.push(dir);
+    const path = join(dir, "reviewer-settings.json");
 
     const legacy = ReviewerChoice.make({
       harness: "codex",
@@ -105,8 +109,17 @@ describe("which Reviewer runs", () => {
       daybreak: true,
     });
 
-    const settings = ReviewerSettings.make({ default: legacy, workspaces: { [ws]: on } });
+    const walkthrough = WalkthroughSettings.make({ harness: "codex", model: "daybreak-blue" });
 
+    await Effect.runPromise(
+      saveSettings(
+        path,
+        ReviewerSettings.make({ default: on, workspaces: { [ws]: legacy }, walkthrough })
+      )
+    );
+    const settings = await Effect.runPromise(loadSettings(path));
+
+    expect(settings.walkthrough).toMatchObject({ model: "gpt-6-sol", daybreak: true });
     expect(resolveReviewer(settings, null, ready).choice).toEqual(on);
     expect(resolveReviewer(settings, ws, ready).choice).toEqual(on);
   });

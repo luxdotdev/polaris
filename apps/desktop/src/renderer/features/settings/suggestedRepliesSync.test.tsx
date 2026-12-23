@@ -155,3 +155,17 @@ test("a Host without the capability is skipped silently", async () => {
 
   expect(asked).not.toContain("old");
 });
+
+test("the fallback's Daybreak reaches the Host, and a saved retired id is sent as gpt-6-sol with it", async () => {
+  const luna = { harness: "codex", model: "gpt-6-luna", effort: null };
+
+  stored.studio = { enabled: true, fallback: luna };
+  setUser({ enabled: true, fallback: { ...luna, daybreak: true } });
+  publish([capable("studio")]);
+  await act(drained);
+  expect(stored.studio?.fallback).toEqual({ ...luna, daybreak: true });
+
+  act(() => setUser({ enabled: true, fallback: { ...luna, model: "gpt-daybreak-blue-latest" } }));
+  await act(drained);
+  expect(stored.studio?.fallback).toEqual({ ...luna, model: "gpt-6-sol", daybreak: true });
+});

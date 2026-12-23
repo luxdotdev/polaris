@@ -1,6 +1,7 @@
 import "../../../test/dom.testing.ts";
 import {
   type Schedule,
+  SchedulePlacement,
   ScheduleRule,
   ScheduleTarget,
   SessionId,
@@ -55,12 +56,15 @@ const mount = async (
     sessions = [],
     editing = null,
     codex = false,
+    older = false,
   }: {
     readonly state?: "connected" | "offline" | "reconnecting";
     readonly sessions?: ReadonlyArray<SessionSpec>;
     readonly editing?: Schedule["id"] | null;
     /** Codex alone, on a Daemon with `session.daybreak`, its saved default the retired alias. */
     readonly codex?: boolean;
+    /** That Daemon predates Daybreak on Schedules. */
+    readonly older?: boolean;
   } = {}
 ) => {
   hosts += 1;
@@ -138,6 +142,7 @@ const mount = async (
             "harness.availability",
             "schedules",
             ...(codex ? (["session.daybreak"] as const) : []),
+            ...(codex && !older ? (["session.daybreak-choices"] as const) : []),
           ],
         },
       },
@@ -311,14 +316,18 @@ test("editing names itself, and New schedule leaves it for a blank one", async (
   expect(screen.queryByTestId("schedule-new")).toBeNull();
 });
 
-test("a saved Daybreak default starts a Schedule on GPT-6-Sol without it, and says so", async () => {
-  const { screen, bridge } = await mount([], "Audit the auth module", { codex: true });
+test("on an older Daemon a saved Daybreak default starts a Schedule without it, and says so", async () => {
+  const { screen, bridge } = await mount([], "Audit the auth module", {
+    codex: true,
+    older: true,
+  });
+
   const chip = screen.getByTestId("model-picker");
 
   expect(chip.getAttribute("aria-label")).toContain("GPT-6-Sol");
   expect(chip.getAttribute("aria-label")).not.toContain("Daybreak on");
   expect(screen.getByTestId("daybreak-note").textContent).toBe(
-    "Daybreak can't be scheduled yet, so each session starts without it."
+    "This host's daemon can't schedule Daybreak yet, so each session starts without it."
   );
 
   await setWeekdays(screen);
@@ -332,6 +341,53 @@ test("a saved Daybreak default starts a Schedule on GPT-6-Sol without it, and sa
   const [created] = bridge.sent("schedules.create");
 
   expect(
-    Predicate.isTagged(created?.target, "NewSession") ? created.target.start.model : null
+    Predicate.isTagged(created?.target, "NewSession") ? created.target.start : null
+  ).toMatchObject({ model: "gpt-6-sol" });
+  expect(JSON.stringify(created)).not.toContain("daybreak");
+});
+
+test("a Schedule carries the picker's Daybreak, and a saved one loads with it to be turned off", async () => {
+  const { screen, bridge } = await mount([], "Audit the auth module", { codex: true });
+  const chip = screen.getByTestId("model-picker");
+
+  expect(chip.getAttribute("aria-label")).toContain("Daybreak on");
+  expect(screen.queryByTestId("daybreak-note")).toBeNull();
+  await setWeekdays(screen);
+  await press(send(screen));
+
+  const [created] = bridge.sent("schedules.create");
+
+  expect(
+    Predicate.isTagged(created?.target, "NewSession") ? created.target.start : null
+  ).toMatchObject({ model: "gpt-6-sol", daybreak: true });
+
+  cleanup();
+
+  const saved = fixtureSchedule(1, {
+    message: "Audit the auth module",
+    target: ScheduleTarget.cases.NewSession.make({
+      start: {
+        harness: "codex",
+        model: "gpt-6-sol",
+        effort: null,
+        daybreak: true,
+        permissionMode: "supervised",
+        placement: SchedulePlacement.cases.InPlace.make({}),
+      },
+    }),
+  });
+
+  const edit = await mount([saved], "", { codex: true, editing: saved.id });
+
+  await press(edit.screen.getByTestId("model-picker"));
+  await press(edit.screen.getByTestId("daybreak-toggle"));
+  await press(edit.screen.getByTestId("model-picker"));
+  await press(send(edit.screen));
+
+  const [changed] = edit.bridge.sent("schedules.change");
+
+  expect(
+    Predicate.isTagged(changed?.target, "NewSession") ? changed.target.start.model : null
   ).toBe("gpt-6-sol");
+  expect(JSON.stringify(changed)).not.toContain("daybreak");
 });

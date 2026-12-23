@@ -37,7 +37,7 @@ The Agent layer of a Risk Summary (CONTEXT.md: Reviewer, Risk Summary, Risk Find
 
 <!-- Reviewer settings persistence from settings.ts and ../settings/registry.ts -->
 
-`reviewer.*` in `~/.polaris/host-settings.json` (the old `reviewer-settings.json` is migrated once): `{ default, workspaces, onPullRequests, onSessions, askAboveLines }` (the last three default to true, true, 2,000 and are host-wide), written atomically. Resolution: the Workspace's override, else the default, else the first ready of Claude Code `claude-opus-5-5` `high` and Codex `gpt-6.1-sol` (from `Availability`), else none: the agent layer is skipped and the summary's note says "Rules only…". A choice carries `daybreak` with its Model, and a retired Daybreak Blue id resolves to `gpt-6-sol` with it on (ADR 0147).
+`reviewer.*` in `~/.polaris/host-settings.json` (the old `reviewer-settings.json` is migrated once): `{ default, workspaces, onPullRequests, onSessions, askAboveLines }` (the last three default to true, true, 2,000 and are host-wide), written atomically. Resolution: the Workspace's override, else the default, else the first ready of Claude Code `claude-opus-5-5` `high` and Codex `gpt-6.1-sol` (from `Availability`), else none: the agent layer is skipped and the summary's note says "Rules only…". A choice carries `daybreak` with its Model, and a retired Daybreak Blue id loads as `gpt-6-sol` with it on (ADR 0147).
 
 ## Cost and Plan Limits (`cost.ts`)
 

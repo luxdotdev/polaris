@@ -5,6 +5,8 @@ import type { ProbedHost } from "./harnesses.ts";
 import {
   AUTO_CHAIN,
   chainLabel,
+  type Choice,
+  choiceLabel,
   DEFAULT_POLICY,
   type HostReviewer,
   overridesOf,
@@ -15,6 +17,8 @@ import {
   sharedDefault,
   sharedPolicy,
   sharedWalkthrough,
+  sameChoice,
+  type Settings,
   SOL,
   thresholdLabel,
   withDefault,
@@ -188,4 +192,19 @@ describe("the walkthrough's settings", () => {
       harness: "codex",
     });
   });
+});
+
+test("Daybreak tells two reviewers apart, is named, and stays with the walkthrough's own choice", () => {
+  const sol: Choice = { harness: "codex", model: "gpt-6-sol", effort: "high" };
+  const on: Choice = { ...sol, daybreak: true };
+  const settings: Settings = { default: null, workspaces: {}, ...DEFAULT_POLICY };
+
+  expect(sameChoice(sol, on)).toBe(false);
+  expect(sameChoice(sol, { ...sol, daybreak: false })).toBe(true);
+  expect(choiceLabel(on)).toBe("Codex · GPT-6-Sol with Daybreak · High");
+
+  const own = withWalkthrough(settings, { choice: on });
+
+  // Turning the walkthrough off and on again rewrites its settings.
+  expect(withWalkthrough(own, { enabled: false }).walkthrough).toMatchObject({ daybreak: true });
 });

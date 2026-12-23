@@ -173,6 +173,7 @@ const ChoiceRows = ({
             modelHost={modelHost(choice.harness)}
             onChange={onChange}
             modelOnly={false}
+            daybreak
           />
         </div>
       )}
@@ -293,7 +294,13 @@ const WalkthroughRows = ({
     </SettingsRow>
     {value === null ? null : (
       <div className="px-panel pb-[calc(var(--spacing-gap)+4px)] pl-[calc(var(--spacing-panel)+24px)]">
-        <ReviewerChoice value={value} onChange={onChange} modelHost={modelHost} allowAuto={false} />
+        <ReviewerChoice
+          value={value}
+          onChange={onChange}
+          modelHost={modelHost}
+          allowAuto={false}
+          daybreak
+        />
       </div>
     )}
   </div>
@@ -379,6 +386,7 @@ const OverridesWell = ({
               onChange={(next) => set(key, next)}
               modelHost={modelHost}
               allowAuto={false}
+              daybreak
             />
           </div>
         );

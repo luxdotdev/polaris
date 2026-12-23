@@ -14,6 +14,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { withDaybreak } from "../../harness/model/daybreak.ts";
 import type { PlacementChoice } from "../../session/model/newSession.ts";
 import type { ScheduleWhen } from "./when.ts";
 
@@ -47,6 +48,8 @@ export interface ScheduleDraft {
   readonly harness: HarnessKind | null;
   readonly model: string | null;
   readonly effort: string | null;
+  /** Each session starts with Daybreak (ADR 0147). */
+  readonly daybreak?: boolean | undefined;
   readonly permissionMode: PermissionMode;
   readonly placement: PlacementChoice;
 }
@@ -57,13 +60,16 @@ export const savable = (draft: ScheduleDraft) =>
 
 const targetOf = (draft: ScheduleDraft, harness: HarnessKind): ScheduleTarget =>
   ScheduleTarget.cases.NewSession.make({
-    start: {
-      harness,
-      model: draft.model,
-      effort: draft.effort,
-      permissionMode: draft.permissionMode,
-      placement: schedulePlacement(draft.placement),
-    },
+    start: withDaybreak(
+      {
+        harness,
+        model: draft.model,
+        effort: draft.effort,
+        permissionMode: draft.permissionMode,
+        placement: schedulePlacement(draft.placement),
+      },
+      draft.daybreak
+    ),
   });
 
 /** A new Schedule, or null while the draft isn't savable. */

@@ -10,11 +10,11 @@ import {
   type HostHarnesses,
   normalizedPick,
   ResolvedReviewer,
-  ReviewerChoice,
+  type ReviewerChoice,
   ReviewerSettings,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Record, Struct } from "effect";
 import { polarisHome } from "../paths.ts";
 import { ServiceError } from "../services.ts";
 
@@ -25,7 +25,23 @@ export const EMPTY_SETTINGS = ReviewerSettings.make({ default: null, workspaces:
 
 export const settingsPath = (): string => join(polarisHome(), "reviewer-settings.json");
 
-export const loadSettings = (path: string) => Effect.sync(() => readGroup(path, "reviewer"));
+/** Every saved choice with a retired Daybreak id mapped forward (ADR 0147). */
+const forwarded = (settings: ReviewerSettings): ReviewerSettings => {
+  const next = {
+    ...Struct.pick(settings, ["onPullRequests", "onSessions", "askAboveLines"]),
+    default: settings.default === null ? null : normalizedPick(settings.default),
+    workspaces: Record.map(settings.workspaces, (choice) => normalizedPick(choice)),
+  };
+
+  return ReviewerSettings.make(
+    settings.walkthrough === undefined
+      ? next
+      : { ...next, walkthrough: normalizedPick(settings.walkthrough) }
+  );
+};
+
+export const loadSettings = (path: string) =>
+  Effect.sync(() => forwarded(readGroup(path, "reviewer")));
 
 export const saveSettings = (path: string, settings: ReviewerSettings) =>
   Effect.try({
@@ -41,9 +57,6 @@ export const saveSettings = (path: string, settings: ReviewerSettings) =>
 const isReady = (harnesses: HostHarnesses, choice: ReviewerChoice): boolean =>
   harnesses.harnesses.some((h) => h.harness === choice.harness && h.status === "ready");
 
-/** A saved choice with a retired Daybreak id mapped forward (ADR 0147). */
-const saved = (choice: ReviewerChoice) => ReviewerChoice.make(normalizedPick(choice));
-
 /** The Reviewer for `workspaceId` (or the Host default for null) given what is ready. */
 export const resolveReviewer = (
   settings: ReviewerSettings,
@@ -53,15 +66,11 @@ export const resolveReviewer = (
   const override = workspaceId === null ? undefined : settings.workspaces[workspaceId];
 
   if (override !== undefined) {
-    return ResolvedReviewer.make({ choice: saved(override), source: "workspace", note: null });
+    return ResolvedReviewer.make({ choice: override, source: "workspace", note: null });
   }
 
   if (settings.default !== null) {
-    return ResolvedReviewer.make({
-      choice: saved(settings.default),
-      source: "settings",
-      note: null,
-    });
+    return ResolvedReviewer.make({ choice: settings.default, source: "settings", note: null });
   }
 
   const auto = AUTO_REVIEWERS.find((choice) => isReady(harnesses, choice)) ?? null;

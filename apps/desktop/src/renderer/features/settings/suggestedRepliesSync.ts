@@ -3,7 +3,7 @@
  * Sessions, ENG-887): written to each Host with the capability when it changes and when it
  * connects, after reading the Host's copy. Hosts without the capability are skipped.
  */
-import type { SuggestedReplyFallback } from "@polaris/protocol";
+import { normalizedPick, type SuggestedReplyFallback } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -28,7 +28,10 @@ const sameFallback = (
 ) =>
   host === null || user === null
     ? host === user
-    : host.harness === user.harness && host.model === user.model && host.effort === user.effort;
+    : host.harness === user.harness &&
+      host.model === user.model &&
+      host.effort === user.effort &&
+      (host.daybreak === true) === (user.daybreak === true);
 
 const sameSetting = (host: SuggestedRepliesPref, user: SuggestedRepliesPref) =>
   host.enabled === user.enabled && sameFallback(host.fallback, user.fallback);
@@ -36,8 +39,14 @@ const sameSetting = (host: SuggestedRepliesPref, user: SuggestedRepliesPref) =>
 /** True when the Host holds `user` afterwards. */
 export const syncHostSuggestedReplies = async (
   hostKey: string,
-  user: SuggestedRepliesPref
+  saved: SuggestedRepliesPref
 ): Promise<boolean> => {
+  // The Host maps a retired Daybreak id forward (ADR 0147), so compare and send it that way.
+  const user = {
+    ...saved,
+    fallback: saved.fallback === null ? null : normalizedPick(saved.fallback),
+  };
+
   const current = await polaris().request("sessions.suggestedReplies", { hostKey });
 
   if (current.ok) {

@@ -153,11 +153,12 @@ Client keeps offering the alias's row while it lasts.
 These are picks a Host saves and runs later, so the choice is read again each time:
 
 - A retired Blue id saved in one maps forward when it is read (`normalizedPick`): a Schedule in
-  its fold and its row, a Reviewer choice as it resolves, a fallback as its setting loads.
+  its fold and its row, a Reviewer choice and a fallback as their settings load.
 - A Schedule that names Daybreak Red, or Daybreak off Codex, is refused when it is made or
   changed. The Reviewer's settings are saved as given and its session's start is refused.
 - An agent's Schedule starts a session with Daybreak only when the agent's own session has it,
-  and the Grant Approval names it.
+  and the Grant Approval names it. An agent without it can't change, resume or run such a
+  Schedule, and a firing is refused once the session that made it runs without Daybreak.
 - A Suggested Reply is a one-shot request, not a Turn of a session. It asks for
   `cyberAccessProgram: "daybreakBlue"` the same way, and checks the Model's row first, because a
   Model without Daybreak fails only after about 20 s. A fallback that can't run (Red, off Codex,
