@@ -353,6 +353,60 @@ esac
   );
 });
 
+describe("signed Daemon check", () => {
+  const VERSION_LINE = "polaris 0.3.0 darwin-arm64";
+
+  const CHECKS = [
+    "fff: ok",
+    "rules: ok (ast-grep, betterleaks 8.30.0)",
+    "libsodium: ok",
+    "ml-kem: ok",
+  ];
+
+  /** The step with Apple's tools passing and a Daemon whose selftest prints `lines`. */
+  const assess = (lines: ReadonlyArray<string>, status = 0) => {
+    const f = fixture();
+    const macos = "apps/daemon/dist/darwin-arm64/PolarisDaemon.app/Contents/MacOS";
+
+    mkdirSync(join(f.root, macos), { recursive: true });
+
+    for (const tool of ["codesign", "spctl", "xcrun"]) f.executable(tool, "exit 0\n");
+    f.file("selftest", `${lines.join("\n")}\n`);
+
+    for (const [name, body] of [
+      ["polaris", `test "$1" = selftest\ncat selftest\nexit ${status}\n`],
+      ["betterleaks", "echo betterleaks >> calls\n"],
+    ] as const)
+      writeFileSync(join(f.root, macos, name), `#!/bin/bash\nset -e\n${body}`, { mode: 0o755 });
+
+    return { ...f.run(script("dmg", "selftest"), { VERSION: "0.3.0" }), calls: f.calls() };
+  };
+
+  test("a selftest that passes on every line goes on to the next check, and is in the log", () => {
+    const result = assess([VERSION_LINE, ...CHECKS]);
+
+    expect(result).toMatchObject({ code: 0, calls: ["betterleaks"] });
+    expect(result.output).toContain("libsodium: ok");
+  });
+
+  test.each([
+    ["exits non-zero after the right lines", [VERSION_LINE, ...CHECKS], 1],
+    [
+      "can't load a library, whatever it exits with",
+      [VERSION_LINE, "fff: ok", "libsodium: unavailable (not signed by this team)"],
+      0,
+    ],
+    ["stops after its version", [VERSION_LINE], 0],
+    ["is another version", ["polaris 0.2.0 darwin-arm64", ...CHECKS], 0],
+  ])("a selftest that %s fails the step, with its output in the log", (_, lines, status) => {
+    const result = assess(lines, status);
+
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain(lines.at(-1)!);
+    expect(result.calls).toEqual([]);
+  });
+});
+
 test("G2 Hosts are arguments: commas and whitespace split, shell syntax never executes or globs", () => {
   const f = fixture();
 

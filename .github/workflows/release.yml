@@ -276,7 +276,17 @@ jobs:
           done
           daemon=apps/daemon/dist/darwin-arm64/PolarisDaemon.app
           codesign --verify --deep --strict "$daemon"
-          test "$("$daemon/Contents/MacOS/polaris" selftest | head -n 1)" = "polaris $VERSION darwin-arm64"
+          # A native library the signed Daemon refuses fails selftest's status and its own line.
+          status=0
+          selftest=$("$daemon/Contents/MacOS/polaris" selftest) || status=$?
+          printf '%s\n' "$selftest"
+          test "$status" -eq 0
+          test "$(head -n 1 <<<"$selftest")" = "polaris $VERSION darwin-arm64"
+          checks=$(tail -n +2 <<<"$selftest")
+          test -n "$checks"
+          if grep -vE '^[a-z0-9-]+: ok( |$)' <<<"$checks"; then
+            echo "::error::The signed Daemon's selftest has a line that isn't ok"; exit 1
+          fi
           "$daemon/Contents/MacOS/betterleaks" version
       - name: Smoke-test the signed app
         timeout-minutes: 5
