@@ -164,6 +164,8 @@ export const FINDINGS = [
     main: "finding4",
     invariant: "acceptedNeverInFlight",
     what: "Continue reopens an accepted Turn",
+    // After ENG-1266 the fixed walk takes about 4,500 traces to find this counterexample.
+    minSamples: 6000,
   },
   {
     main: "finding5",

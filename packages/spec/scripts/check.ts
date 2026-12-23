@@ -82,8 +82,7 @@ const simulate = (
   main: string,
   invariants: ReadonlyArray<string>,
   witnesses: ReadonlyArray<string> = [],
-  file = "polaris.qnt",
-  step = "step"
+  { file = "polaris.qnt", step = "step", minSamples = 1 } = {}
 ) => [
   "run",
   file,
@@ -91,7 +90,7 @@ const simulate = (
   `--step=${step}`,
   "--invariants",
   ...invariants,
-  `--max-samples=${samples}`,
+  `--max-samples=${Math.max(Number(samples), minSamples)}`,
   "--max-steps=60",
   ...(witnesses.length > 0 ? ["--witnesses", ...witnesses] : []),
 ];
@@ -108,7 +107,7 @@ const simulateWitnessed = (
 
   run(
     `simulate ${label}: safety, ${samples} traces of up to 60 steps`,
-    simulate(main, ["safety"], witnesses, file, step)
+    simulate(main, ["safety"], witnesses, { file, step })
   );
 };
 
@@ -762,7 +761,7 @@ simulateWitnessed("unseen", UNSEEN_WITNESSES);
 for (const finding of FINDINGS) {
   run(
     `simulate ${finding.main}: ${finding.invariant} is violated (${finding.what})`,
-    simulate(finding.main, [finding.invariant]),
+    simulate(finding.main, [finding.invariant], [], { minSamples: finding.minSamples }),
     true
   );
 }
@@ -782,7 +781,7 @@ run("scenario tests (Unseen recommits mutant)", [
 for (const mutant of MUTANTS) {
   run(
     `simulate ${mutant.main}: ${mutant.invariant} is violated (${mutant.what})`,
-    simulate(mutant.main, [mutant.invariant], [], "polaris.qnt", mutant.step),
+    simulate(mutant.main, [mutant.invariant], [], { step: mutant.step }),
     true
   );
 }

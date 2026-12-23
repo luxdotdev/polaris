@@ -62,8 +62,8 @@ Spec replays stay in the required lane, balanced across four jobs by `replay-tim
 | Required job | Previous hosted mean | Estimated wall time | Basis (ENG-1740 audit, December 2026) |
 |---|---:|---:|---|
 | Quint typecheck and scenarios | 13.2 min | ~5.5 min | Four-worker local run took 194 s vs 580 s serial. |
-| Quint simulator | 23.8 min | ~4.6 min on 4 cores; ~7.6 min on 2 | Queue the measured per-run durations on the new shards: the slower shard uses ~194 s on 4 workers or ~355 s on 2, vs ~1298 s in the old serial queue. |
-| Spec replays | 18.8 min | ~7.9 min | Longest shard was ~337 s of ~922 s total in the serial file timings, before increasing replay parallelism. |
+| Quint simulator | 23.8 min | ~4.6 min on 4 cores; ~7.6 min on 2 | Shard 1 measured 195 s on 4 workers; modelling its queue on 2 workers gives ~355 s, vs ~1298 s in the old serial queue. |
+| Spec replays | 18.8 min | ~7.9 min | Navigator's shard took 151 s locally. The estimate uses its older 337 s of ~922 s total, before increasing replay parallelism. |
 | Trace validation | 3.8 min | ≤3.8 min | The model was already run at 30 trials here; this change does not add replay work. The hosted sample still included Apalache setup. |
 
 Estimates scale the old hosted means by the measured work ratios and allow one minute of setup for the new jobs. Hosted timing still needs confirmation, especially on a cold install cache.
@@ -216,7 +216,7 @@ Measured on an Apple M-series laptop.
 | `quint run --main=finding2 --invariant=archivedIsClosed` | | violation in the first traces |
 | `quint run --main=finding3 --invariant=approvalsNeedATurn` | | violation in the first traces |
 | `quint run --main=review --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation, ~17 s; an accept in 5% of traces, a refused accept in 76%, a Verdict in 51% |
-| `quint run --main=finding4 --invariant=acceptedNeverInFlight` | | violation within the first traces |
+| `quint run --main=finding4 --invariant=acceptedNeverInFlight` | 6000 traces, seed `0x5eed` | violation after about 4500 traces after ENG-1266 changed the walk |
 | `quint run --main=finding5 --invariant=feedsFailVisibly` | | violation within the first traces |
 | `quint run --main=removal --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a removal in 0.2% of traces (both sessions must be Archived first), a refused removal in 22%, a command for a purged session refused in 0.2% |
 | `quint run --main=stop --step=stopStep --invariant=safety` | 3000 traces × 60 steps, seed `0x5eed` | no violation; a pending Stop in 2.2% of traces, one its Harness confirmed in 0.5%, one the grace ended in 0.8%, one that didn't stop in 0.3%, one forced in 0.03%, one its Harness ended late in 0.2%, a session beside a restart in 2%, a second Stop of the same Turn in 0.2%, a stopped Turn continued in 0.1% |
