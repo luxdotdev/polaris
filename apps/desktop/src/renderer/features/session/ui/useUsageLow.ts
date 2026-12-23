@@ -2,7 +2,7 @@
  * The composer's usage-low notice: its closes, kept for the app's life across sessions, Models
  * and Hosts, and the clock its expiry and countdown read.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { SessionData } from "../../../store/plain.ts";
@@ -49,17 +49,14 @@ const useClock = (active: (now: number) => boolean): number => {
   const [now, setNow] = useState(() => Date.now());
   const on = active(now);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return undefined;
     const tick = () => setNow(Date.now());
-    // Catch up at once: the clock may have stood still since a reading arrived.
-    const first = setTimeout(tick, 0);
+    // Catch up before paint: the clock may have stood still since a reading arrived.
+    tick();
     const timer = setInterval(tick, 60_000);
 
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, [on]);
 
   return now;
