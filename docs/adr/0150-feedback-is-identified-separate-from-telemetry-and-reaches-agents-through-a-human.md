@@ -87,3 +87,11 @@ earlier with live Reports on at least 3 distinct days, the floor the public stat
 opens and reopens share one daily cap. Desktop App installations now record registration and
 receipt days on their live Reports too, so their crashes can count. Installations that send only
 Diagnostics still show in the counts but never trigger filing.
+
+## Amendment, 2026-12-23: shared Feedback budgets are spent only by proven requests (ENG-1699)
+
+The deployment-wide ceilings were charged on arrival, so about a hundred junk requests closed
+Feedback for everyone for an hour. Now a request pays from its source's budget first, from its
+network's once its challenge checks out, and from the deployment ceiling only after its
+proof-of-work and any Account statement verify. The ceilings stay hard, because they bound model
+and storage spend, but refill every 12 minutes, and issuing a challenge has none.
