@@ -121,7 +121,9 @@ describe("fallback supervisor", () => {
       expect(alive(daemon!)).toBe(true);
       // A second launch (cron, profile, reinstall) is a no-op: still one Daemon.
       expect(sup.launch()).toBe(0);
-      await Bun.sleep(300);
+      // What a launch detaches, run here to its end: it finds the first supervisor and leaves.
+      const second = Bun.spawnSync([sup.script, "--foreground"], { timeout: 10_000 });
+      expect(second.exitCode).toBe(0);
       expect(sup.starts()).toHaveLength(2);
       expect(readFileSync(join(root, "logs", "supervisor.log"), "utf8")).toContain(
         "polaris serve exited 1"

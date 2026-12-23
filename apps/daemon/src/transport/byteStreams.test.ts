@@ -33,6 +33,7 @@ import {
   eventually,
   freshHome,
   hardConnection,
+  movesAsMuch,
   roundTrip,
   run,
   sha,
@@ -221,12 +222,17 @@ describe("Host-address streams", () => {
           port: firehose.port,
         });
 
-        // Read nothing for a while: the Daemon may send one window and must then wait.
-        yield* Effect.sleep("600 millis");
-        const stalled = connection.wire.stats().bufferedBlobBytes;
+        // Read nothing: the Daemon may send one window and must then wait.
+        yield* eventually(
+          () => connection.wire.stats().bufferedBlobBytes >= BYTE_STREAM_WINDOW_BYTES
+        );
         const started = performance.now();
         yield* connection.roundTrip;
         const pingMs = performance.now() - started;
+
+        // Anything past the window that was ready to go would cross ahead of another stream's megabytes.
+        yield* movesAsMuch(session, TOTAL);
+        const stalled = connection.wire.stats().bufferedBlobBytes;
 
         // Now drain it all; the credits let the rest through.
         const total = yield* collectAll(stream.incoming);
@@ -235,8 +241,7 @@ describe("Host-address streams", () => {
       })
     );
 
-    expect(result.stalled).toBeGreaterThan(0);
-    expect(result.stalled).toBeLessThanOrEqual(BYTE_STREAM_WINDOW_BYTES);
+    expect(result.stalled).toBe(BYTE_STREAM_WINDOW_BYTES);
     expect(result.pingMs).toBeLessThan(500);
     expect(result.total).toBe(TOTAL);
   }, 20_000);
@@ -271,7 +276,8 @@ describe("Host-address streams", () => {
           stream.write(bytes(TOTAL, 9)).pipe(Effect.ensuring(Effect.sync(() => (done = true))))
         );
 
-        yield* Effect.sleep("400 millis");
+        // A Host that reads takes as much meanwhile, so the write waits for nothing else.
+        yield* movesAsMuch(session, TOTAL);
         const blocked = !done;
         let read = 0;
         held!.on("data", (chunk: Buffer) => {

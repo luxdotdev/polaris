@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -7,7 +7,12 @@ import { posixTest } from "../platform/testing.ts";
 
 const fixture = join(import.meta.dir, "fixtures/stuck-serve.ts");
 
-test("a deadline reports the phase it expired in, and a cleared one never fires", async () => {
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+test("a deadline reports the phase it expired in, and a cleared one never fires", () => {
+  jest.useFakeTimers();
   const expired: Array<string> = [];
 
   const missed = deadline("starting", { ms: 20, onExpire: (phase) => expired.push(phase) });
@@ -15,8 +20,10 @@ test("a deadline reports the phase it expired in, and a cleared one never fires"
   const met = deadline("starting", { ms: 20, onExpire: (phase) => expired.push(`met ${phase}`) });
   met.clear();
 
-  await Bun.sleep(60);
+  jest.advanceTimersByTime(19);
+  expect(expired).toEqual([]);
 
+  jest.advanceTimersByTime(60_000);
   expect(expired).toEqual(["building handlers"]);
 });
 
