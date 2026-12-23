@@ -30,6 +30,9 @@ test.skipIf(!elevated)("a state file another account owns is not trusted", () =>
 });
 
 describe("a server a previous Daemon left", () => {
+  /** The recorded server, gone by now; only its listener still runs. */
+  const RECORDED_PID = 0x7fff_fff0;
+
   /** A stand-in for its listener: a cmd.exe whose command line ends in `note`. */
   const standIn = (note: string) =>
     Bun.spawn(
@@ -77,7 +80,7 @@ describe("a server a previous Daemon left", () => {
           writePrivateFile(
             stateFile,
             JSON.stringify({
-              pid: 0x7fff_fff0,
+              pid: RECORDED_PID,
               version: null,
               codexPath: "codex.cmd",
               socketPath: join(home, "codex.sock"),
@@ -96,7 +99,7 @@ describe("a server a previous Daemon left", () => {
           unrelated: null,
           otherHome: null,
           reusedPid: null,
-          ours: children.ours.pid,
+          ours: RECORDED_PID,
         });
 
         const exitDeadline = Date.now() + 10_000;
