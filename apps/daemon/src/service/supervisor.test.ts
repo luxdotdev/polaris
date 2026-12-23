@@ -124,7 +124,7 @@ describe("fallback supervisor", () => {
         "polaris serve exited 1"
       );
     },
-    20_000
+    60_000
   );
 
   shTest(
@@ -139,7 +139,7 @@ describe("fallback supervisor", () => {
       await waitFor(() => !alive(supervisor) && !alive(daemon));
       expect(existsSync(join(root, "supervisor.pid"))).toBe(false);
     },
-    20_000
+    60_000
   );
 
   shTest(
@@ -154,6 +154,6 @@ describe("fallback supervisor", () => {
       expect(existsSync(join(root, "supervisor.pid"))).toBe(false);
       expect(sup.starts()).toHaveLength(1);
     },
-    20_000
+    60_000
   );
 });

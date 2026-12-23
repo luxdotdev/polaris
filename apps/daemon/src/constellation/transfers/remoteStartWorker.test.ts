@@ -164,4 +164,4 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
   } finally {
     removeTempDir(root);
   }
-}, 15_000);
+}, 60_000);

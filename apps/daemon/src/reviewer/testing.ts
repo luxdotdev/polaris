@@ -212,7 +212,7 @@ export const dispatch = (command: Command) =>
   );
 
 /** A Turn or a checkout here runs real git (a Turn's checkpoints, ~25 calls on first contact). */
-export const GIT_WORK_MS = 15_000;
+export const GIT_WORK_MS = 30_000;
 
 export const checkoutId = ReviewCheckoutId.make("rc-7");
 

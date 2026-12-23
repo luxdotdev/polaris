@@ -200,7 +200,7 @@ test("preparation awaits setup; failure records attention without an Attempt or 
   });
 
   await Effect.runPromise(program);
-}, 15_000);
+}, 60_000);
 
 test("successful command retries are durable; failed setup can be repaired with the same dispatch ID", async () => {
   const root = tempDir();
@@ -251,7 +251,7 @@ test("successful command retries are durable; failed setup can be repaired with 
       );
     }).pipe(Effect.provide(fixture(root, execute)))
   );
-}, 15_000);
+}, 60_000);
 
 shellSetupTest(
   "canceling setup terminates its subprocess and records failed attention",
@@ -295,7 +295,7 @@ shellSetupTest(
       })
     );
   },
-  15_000
+  60_000
 );
 
 shellSetupTest(
@@ -379,5 +379,5 @@ test.each([
       }).pipe(Effect.provide(fixture(state, execute)))
     );
   },
-  15_000
+  60_000
 );

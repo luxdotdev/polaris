@@ -40,7 +40,7 @@ test("fixture Daemon and bridge exclude inherited and overridden handoff", async
     if (previous === undefined) delete process.env.POLARIS_HANDOFF;
     else process.env.POLARIS_HANDOFF = previous;
   }
-}, 40_000);
+}, 60_000);
 
 test("a zero-process Daemon report fails the scenario visibly", async () => {
   const logs: Array<string> = [];
@@ -82,7 +82,7 @@ test("a zero-process Daemon report fails the scenario visibly", async () => {
   expect(result.error).toContain("measured zero Daemon processes");
   expect(result.metrics).toEqual({});
   expect(logs.some((message) => message.includes("failed"))).toBe(true);
-}, 40_000);
+}, 60_000);
 
 test("a Daemon with POLARIS_DEBUG_MODULES reports its start-up graph in the form cold-start reads", async () => {
   const daemon = await launchDaemon({ binary: null, env: { POLARIS_DEBUG_MODULES: "1" } });
@@ -99,4 +99,4 @@ test("a Daemon with POLARIS_DEBUG_MODULES reports its start-up graph in the form
     await daemon.stop();
     cleanup(daemon.home);
   }
-}, 40_000);
+}, 60_000);

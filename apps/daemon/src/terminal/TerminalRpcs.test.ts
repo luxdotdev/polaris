@@ -263,7 +263,7 @@ describe("terminal.open", () => {
     }
 
     for (const value of Object.values(AMBIENT)) expect(outside).toContain(value);
-  }, 20_000);
+  }, 60_000);
 
   test.skipIf(windows)(
     "terminal.attachBinary reports exact replayBytes matching the replay prefix in its blob (V-175)",

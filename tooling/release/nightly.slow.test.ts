@@ -17,7 +17,7 @@ const SCRIPT = join(import.meta.dir, "nightly.py");
 const REPO_ROOT = join(import.meta.dir, "../..");
 
 // Each test spawns python3; CI's macOS runners take over 5 s for some (ENG-976).
-setDefaultTimeout(30_000);
+setDefaultTimeout(60_000);
 
 const REPO = "luxdotdev/polaris";
 

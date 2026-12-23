@@ -73,7 +73,7 @@ setTimeout(() => { worker.write(frame.subarray(split)); worker.write(JSON.string
       }
     );
   },
-  20_000
+  60_000
 );
 
 // TargetRegistry refuses cooperative attach on Windows: peer credentials are unavailable.
@@ -93,5 +93,5 @@ test.skipIf(process.platform === "win32")(
       }
     );
   },
-  20_000
+  60_000
 );

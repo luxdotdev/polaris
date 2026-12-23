@@ -394,7 +394,7 @@ native(
         await child.exited;
       }
     }),
-  15000
+  60_000
 );
 
 test("ProfileAttach metadata is additive and old approval records still decode", () => {

@@ -139,7 +139,7 @@ test.skipIf(process.platform === "win32")(
         )
       );
     }),
-  20000
+  60_000
 );
 
 // Claude trace hooks explicitly refuse Windows because launch rewrites require POSIX Bash.

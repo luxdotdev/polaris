@@ -154,7 +154,7 @@ describe("a pairing that may only read", () => {
       expect(failure.title).toBe(title);
       expect(failure.message).toContain(`pair Raycast again with ${grant} on`);
     },
-    30_000
+    60_000
   );
 });
 
@@ -168,7 +168,7 @@ describe("Connection States", () => {
     if (view === undefined) throw new Error("no view");
     expect(connectionState(view)).toBe("needs-attention");
     expect(describeFailure(view.error, "connect").title).toBe("This pairing was revoked");
-  }, 30_000);
+  }, 60_000);
 
   test("a Host nothing answers for is Offline, and the command shows why instead of its list", async () => {
     const polaris = await client(nowhere);
@@ -177,14 +177,14 @@ describe("Connection States", () => {
     expect(views.map(connectionState)).toEqual(["offline"]);
     expect(availability(views, polaris.hosts.length)).toBe("unavailable");
     expect(unavailableMarkdown(views)).toContain("**Mac Studio**: Can't reach Mac Studio\\.");
-  }, 30_000);
+  }, 60_000);
 
   test("one reachable Host is enough to show the command", async () => {
     const polaris = await client(await daemon.pair("Raycast", ["read"]), nowhere);
     const views = await until(polaris.subscribeHosts(), (v) => v.length === 2);
 
     expect(availability(views, polaris.hosts.length)).toBe("available");
-  }, 30_000);
+  }, 60_000);
 
   test("a Daemon restart reads Reconnecting, then Connected again", async () => {
     const polaris = await client(await daemon.pair("Restarts", ["read"]));

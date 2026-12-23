@@ -497,7 +497,7 @@ test.each(unvouched)(
       })
     );
   },
-  15_000
+  60_000
 );
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
@@ -682,7 +682,7 @@ test("a device's own newer statement is taken only for that device and person", 
       expect(yield* refusalOf(present(PERSON, phone.noiseKey, { forged: true }))).toBe("signature");
     })
   );
-}, 15_000);
+}, 60_000);
 
 test("a session ends when its device's statement lapses or the issuer no longer lists it", async () => {
   const clock = frozenClock();

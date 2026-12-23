@@ -83,7 +83,7 @@ test(
         })
       ).pipe(Effect.provide(TestClock.layer()))
     ),
-  15_000
+  60_000
 );
 
 test.each([
@@ -158,7 +158,7 @@ test("npm's cli.js runs under the shim's own node, never a bare one", async () =
 
   expect(identity(ran)).toEqual(identity(node));
   expect(argv).toEqual(["--print"]);
-}, 15_000);
+}, 60_000);
 
 test("a child gone without the exit Bun lost still exits for the SDK (ENG-357)", async () => {
   // A child node never reports exiting: its stdout closes, its PID is gone, `exit` never comes.
@@ -192,4 +192,4 @@ test("a child gone without the exit Bun lost still exits for the SDK (ENG-357)",
   child.stdout.resume();
 
   expect(await exited).toBeNull();
-}, 10_000);
+}, 60_000);

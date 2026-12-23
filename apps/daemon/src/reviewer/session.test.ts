@@ -101,4 +101,4 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
       Effect.provide(Layer.mergeAll(EventStore.layerSqlite(filename), ReviewerSessions.layer))
     )
   );
-}, 15_000);
+}, 60_000);

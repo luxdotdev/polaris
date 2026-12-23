@@ -392,7 +392,7 @@ describe("transport", () => {
     expect(result.events.map((e) => Number(e.envelope.sequence))).toEqual(
       Array.from({ length: 50 }, (_, i) => i + 1)
     );
-  }, 20_000);
+  }, 60_000);
 
   test("many Clients connect at once and get the same stream", async () => {
     const seen = await run(
@@ -519,7 +519,7 @@ describe("transport", () => {
     expect(result.latencies.some((ms) => ms !== null && ms >= 0 && ms < 5000)).toBe(true);
     expect(result.lastSeen.length).toBeGreaterThan(0);
     expect(result.lastSeen.every((at) => at !== null)).toBe(true);
-  }, 20_000);
+  }, 60_000);
 
   test("after the upstream goes idle, a subscriber paints from the cache before catching up", async () => {
     const first = await run(
@@ -697,7 +697,7 @@ describe("transport", () => {
     // (`files` is not checked: git/diff.ts counts over an ArrayBuffer and reports 0; see README.)
     expect(diff.text.length).toBe(diff.result.size);
     expect(diff.text).toContain("+b");
-  }, 20_000);
+  }, 60_000);
 
   test("attachments.stage streams an upload to disk through the socket", async () => {
     const payload = bytes(3 * 1024 * 1024 + 17, 5);
@@ -728,7 +728,7 @@ describe("transport", () => {
 
     expect(staged.size).toBe(payload.byteLength);
     expect(sha(new Uint8Array(await Bun.file(staged.hostPath).arrayBuffer()))).toBe(sha(payload));
-  }, 20_000);
+  }, 60_000);
 
   conPty(
     "terminal output is the same as raw bytes (terminal.binary) and base64",
@@ -789,7 +789,7 @@ describe("transport", () => {
         expect(text).toContain("done");
       }
     },
-    20_000
+    60_000
   );
 
   signalStop(
@@ -822,7 +822,7 @@ describe("transport", () => {
       for (const file of ["daemon.sock", "daemon.lock", "daemon.pid"])
         expect(existsSync(join(home, file))).toBe(false);
     },
-    20_000
+    60_000
   );
 });
 

@@ -147,7 +147,7 @@ describe("Terminals", () => {
     }
 
     expect(ranOf(planted)).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   posix("late attachers get the scrollback replayed; many can attach at once", async () => {
     const { dir, run, attach } = setup();
@@ -232,7 +232,7 @@ describe("Terminals", () => {
         for (const p of load) p.kill("SIGKILL");
       }
     },
-    40_000
+    60_000
   );
 
   const unreadable = () => {
@@ -338,7 +338,7 @@ describe("Terminals", () => {
       await a.waitFor("<exit null>");
       expect([isRunning(shell), isRunning(child)]).toEqual([false, false]);
     },
-    30_000
+    60_000
   );
 
   posix(

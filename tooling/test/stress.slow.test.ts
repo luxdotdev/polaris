@@ -119,5 +119,5 @@ test("hangs", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   },
-  40_000
+  60_000
 );

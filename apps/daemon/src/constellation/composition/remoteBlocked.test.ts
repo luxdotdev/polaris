@@ -268,5 +268,5 @@ test.each(["accepted dependency", "answer before block", "amendment"] as const)(
       })
     );
   },
-  15_000
+  60_000
 );

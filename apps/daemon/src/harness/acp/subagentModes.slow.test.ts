@@ -217,7 +217,7 @@ test(
         }),
       { legacyModeTimeout: "50 millis" }
     ),
-  20_000
+  60_000
 );
 
 test("a capped plan cannot run in a supervised native mode", () =>

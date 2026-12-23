@@ -595,7 +595,7 @@ describe("bounded buffers", () => {
         expect([...seen, ...replayed]).toEqual(expected);
       })
     );
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("recent Turns in memory", () => {

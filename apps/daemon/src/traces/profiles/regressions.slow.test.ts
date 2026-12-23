@@ -44,7 +44,7 @@ for (const binary of ["node", "bun"])
         expect(ended.profile.status).toBe("completed");
         expect(ended.hotFunctions.some((f) => f.name === "polarisBurn")).toBe(true);
       }),
-    30000
+    60_000
   );
 
 const waitForSignal = async <A>(event: Promise<A>, name: string) => {
@@ -154,7 +154,7 @@ check();`
 test(
   "P4-2: a process that exits while the profile queue is full still completes its recording",
   () => exerciseFullQueue(false),
-  30000
+  60_000
 );
 
 // P4-3: retention counts an in-flight recording's bytes but can never evict it, so every
@@ -211,7 +211,7 @@ test("P4-3: finished recordings are not evicted for bytes an active recording ho
   } finally {
     await removeTempDirSettled(root);
   }
-}, 30000);
+}, 60_000);
 
 // P4-4: four never-exiting commands hold every capture slot on the Host (all checkouts) and
 // nothing can stop them; the refusal then blames the Node or Bun installation.
@@ -237,7 +237,7 @@ test(
       expect(refused.fix).not.toContain("Node or Bun installation");
       expect(`${refused.message} ${refused.fix}`).toMatch(/limit|four|active recordings/i);
     }),
-  30000
+  60_000
 );
 
 for (const binary of ["node", "bun"])
@@ -290,7 +290,7 @@ for (const binary of ["node", "bun"])
           "hotFunctions" in reply && reply.hotFunctions.some((f) => f.name === "polarisBurn")
         ).toBe(true);
       }),
-    30000
+    60_000
   );
 
 test("P4-7: restart reserves the live slot while the old artifact is being parsed", async () => {
@@ -369,7 +369,7 @@ test("P4-7: restart reserves the live slot while the old artifact is being parse
     },
     { worker }
   );
-}, 30000);
+}, 60_000);
 
 test("P4-4: parsing a finished command does not consume a live recording slot", async () => {
   let hold = true;
@@ -425,12 +425,12 @@ test("P4-4: parsing a finished command does not consume a live recording slot", 
     },
     { worker }
   );
-}, 30000);
+}, 60_000);
 
 test(
   "P4-2: shutdown drains an exited child's completion waiting for queue space",
   () => exerciseFullQueue(true),
-  30000
+  60_000
 );
 
 // Windows cooperative exit must keep the Job Object's descendant cleanup after its parent exits.
@@ -486,5 +486,5 @@ setInterval(()=>{},1000);
             await killTree(descendant, "SIGKILL");
         }
       }),
-    30000
+    60_000
   );

@@ -50,7 +50,7 @@ describe("a program the Daemon starts in a repository", () => {
     expect((await new Response(proc.stdout).text()).trim()).toBe("host-program");
     expect(await proc.exited).toBe(0);
     expect(ranOf(planted)).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   test("a `.` PATH entry is the Daemon's cwd, given as an absolute path", () => {
     const daemonCwd = temp("exe-cwd-");

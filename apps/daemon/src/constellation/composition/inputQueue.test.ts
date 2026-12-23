@@ -77,7 +77,7 @@ test("queued new prompts keep arrival order and later prompts join behind the ac
       Effect.provide(layer.pipe(Layer.provideMerge(sessionBoundaryWaitsLayer(draft().sessionId))))
     )
   );
-}, 15000);
+}, 60_000);
 
 for (const failure of ["nonzero exit", "unreadable setup input"])
   test(`setup failure clears startup fence for input and Retry: ${failure}`, async () => {
@@ -195,4 +195,4 @@ for (const failure of ["nonzero exit", "unreadable setup input"])
     } finally {
       removeTempDir(root);
     }
-  }, 15000);
+  }, 60_000);

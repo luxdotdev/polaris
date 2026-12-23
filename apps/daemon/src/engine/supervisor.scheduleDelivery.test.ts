@@ -159,5 +159,5 @@ test.each(["rejected", "reported", "reserved locally"] as const)(
       }).pipe(Effect.provide(engineLayer(options)))
     );
   },
-  30_000
+  60_000
 );

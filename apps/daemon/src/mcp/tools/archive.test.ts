@@ -243,7 +243,7 @@ for (const kind of ["claude", "codex"] as const) {
     } finally {
       removeTempDir(root);
     }
-  }, 20000);
+  }, 60_000);
 }
 
 const Texts = Schema.Struct({ content: Schema.Array(Schema.Struct({ text: Schema.String })) });
@@ -309,4 +309,4 @@ test("set_state Complete over MCP HTTP lists every Lead dismissal, one per line,
   } finally {
     removeTempDir(root);
   }
-}, 20000);
+}, 60_000);

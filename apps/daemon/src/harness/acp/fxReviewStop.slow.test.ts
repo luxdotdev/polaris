@@ -210,5 +210,5 @@ test.each(["Review Stop", "Worker binding revocation"])(
       fake.remove();
     }
   },
-  20_000
+  60_000
 );

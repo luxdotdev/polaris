@@ -138,4 +138,4 @@ test("dictating on a Host without a voice key ends with the Host's own message",
   });
 
   expect(failure).toStartWith("No Deepgram key on this Host.");
-}, 30_000);
+}, 60_000);

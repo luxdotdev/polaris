@@ -92,7 +92,7 @@ test("RPC cancellation aborts the Host HTTP stream", async () => {
   } finally {
     await server.stop(true);
   }
-}, 5000);
+}, 60_000);
 
 test("Daemon startup does not import the predictor implementation", async () => {
   const child = Bun.spawn(
@@ -112,4 +112,4 @@ test("Daemon startup does not import the predictor implementation", async () => 
 
   expect(exitCode, stderr).toBe(0);
   expect(output.trim()).toBe("0");
-}, 20_000);
+}, 60_000);

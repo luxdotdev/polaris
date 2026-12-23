@@ -358,7 +358,7 @@ test("a signed browser is announced as a Linked Device, cannot grant access or h
       })
     )
   );
-}, 30_000);
+}, 60_000);
 
 test("a browser can refresh only its own statement with a later expiry", async () => {
   await Effect.runPromise(
@@ -535,4 +535,4 @@ test("a phone can unlink a browser; a browser can unlink only itself and gets it
       })
     )
   );
-}, 30_000);
+}, 60_000);

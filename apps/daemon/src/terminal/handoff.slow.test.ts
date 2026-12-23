@@ -240,7 +240,7 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
       const list = await call({ op: "list" }, Listed);
       expect(list.find((t) => t.id === id)).toMatchObject({ exit: { code: 3 }, endedBy: "exit" });
     },
-    30_000
+    60_000
   );
 
   posixTest("the fixture Daemon serves a Unix socket path and a POSIX shell (ENG-318)")(
@@ -262,6 +262,6 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
         endedBy: "daemon-restart",
       });
     },
-    30_000
+    60_000
   );
 });

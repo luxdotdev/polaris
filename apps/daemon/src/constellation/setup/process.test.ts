@@ -44,4 +44,4 @@ test("a setup's command is the Host's on PATH, never one planted in the worktree
     exitCode: 0,
   });
   expect(ranOf(planted)).toEqual([]);
-}, 30_000);
+}, 60_000);

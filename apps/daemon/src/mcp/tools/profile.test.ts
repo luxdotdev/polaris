@@ -220,7 +220,7 @@ test(
         message: "Polaris didn't start this process",
       });
     }),
-  20_000
+  60_000
 );
 
 test("profile text ranks project locations first in each view, preserves function indices and stays below 16000 characters", () => {

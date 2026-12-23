@@ -88,7 +88,7 @@ posixTest(
     expect(opened).toHaveLength(WATCH_MAX_DIRECTORIES);
     expect(opened.every((entry) => !entry.recursive)).toBe(true);
   },
-  20_000
+  60_000
 );
 
 test("a huge flat git directory is not handed to Bun's native enumerator", async () => {

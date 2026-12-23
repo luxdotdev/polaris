@@ -27,7 +27,7 @@ import {
 
 const REACTOR_WAIT_MS = 15_000;
 
-const TEST_TIMEOUT_MS = Math.max(30_000, HEAVY_GIT_MS);
+const TEST_TIMEOUT_MS = HEAVY_GIT_MS;
 
 type Env = Engine | EventStore;
 

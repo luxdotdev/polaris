@@ -286,7 +286,7 @@ describe("SES Insights route mapping", () => {
       uncertain: 0,
       unavailable: 1,
     });
-  }, 7000);
+  }, 60_000);
 
   test("abort rejection and ordinary network failure fail closed", async () => {
     for (const failure of [new DOMException(email, "AbortError"), new Error(email)]) {

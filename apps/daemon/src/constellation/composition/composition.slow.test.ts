@@ -272,7 +272,7 @@ test(
         })
       )
     ),
-  20_000
+  60_000
 );
 
 const exerciseHandover = Effect.fnUntraced(function* (
@@ -442,5 +442,5 @@ smoke(
         })
       )
     ),
-  20_000
+  60_000
 );

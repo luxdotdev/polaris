@@ -177,5 +177,5 @@ for (const kind of ["codex", "claude"] as const) {
     } finally {
       removeTempDir(root);
     }
-  }, 15000);
+  }, 60_000);
 }

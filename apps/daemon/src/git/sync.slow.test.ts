@@ -322,7 +322,7 @@ describe("git.sync never prompts", () => {
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(await gitText(bare, ["rev-parse", "main"])).toBe(remoteHead);
     },
-    15_000
+    60_000
   );
 });
 

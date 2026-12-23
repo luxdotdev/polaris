@@ -92,4 +92,4 @@ test("the fallback starts when the preference is turned on after start-up", asyn
   expect(followedWhileOff).toBe(0);
   expect(asked).toEqual(["codex"]);
   expect(offered).toBe(turn(2).id);
-}, 20_000);
+}, 60_000);

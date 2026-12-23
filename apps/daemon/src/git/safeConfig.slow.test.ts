@@ -309,7 +309,7 @@ describe("automatic git never goes into a submodule", () => {
     // The unprotected control runs both commands: the fsmonitor and the dirty file's filter.
     await runGitRaw(root, ["status", "--porcelain"], { config: "host" });
     expect(ran(markers)).toEqual(["clean", "fsmonitor"]);
-  }, 30_000);
+  }, 60_000);
 
   test("a submodule moved to another commit still shows as changed", async () => {
     const { root } = await withSubmodule();

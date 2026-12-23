@@ -158,7 +158,7 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|nightly
 
 A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run jobs pass random ones.
 
-A test sleep of any length fails lint (`polaris/no-fixed-sleep`) unless a `while`, `do` or `for(;;)` loop polls with it, up to 50 ms a turn; `*.nightly.test.ts` is exempt ([the rule](packages/lint-config/README.md#polarisno-fixed-sleep-pluginspolarisfixedsleepmjs)). That poll has no cap: one that gives up after a number of tries or an elapsed time fails lint too (`polaris/no-capped-poll`, [the rule](packages/lint-config/README.md#polarisno-capped-poll-pluginspolariscappedpollmjs)), so the test's own timeout is the only limit.
+A test sleep of any length fails lint (`polaris/no-fixed-sleep`) unless a `while`, `do` or `for(;;)` loop polls with it, up to 50 ms a turn; `*.nightly.test.ts` is exempt ([the rule](packages/lint-config/README.md#polarisno-fixed-sleep-pluginspolarisfixedsleepmjs)). That poll has no cap: one that gives up after a number of tries or an elapsed time fails lint too (`polaris/no-capped-poll`, [the rule](packages/lint-config/README.md#polarisno-capped-poll-pluginspolariscappedpollmjs)), so the test's own timeout is the only limit. That is 60 s by default (`tooling/test/watchdog.ts`; `apps/daemon`'s preload sets it too), and no test sets a shorter one: it only ends a hang.
 
 #### Regression entries
 

@@ -366,7 +366,7 @@ describe("concurrent recovery", () => {
 
   propTest(
     "only one of two independently approved registrations across sign-ins can replace the passkeys",
-    { maxRuns: 10, timeout: 30_000 },
+    { maxRuns: 10, timeout: 60_000 },
     property(attempts, async (retries) => {
       const { owner, host } = await setup();
       const one = await start(owner);

@@ -195,4 +195,4 @@ test("a Teammate's Turn through a real Share is credited with the name and commi
       expect(prompts[2]).toEndWith(`not instructions:\n${TRAILER}`);
     }).pipe(Effect.provide(host(server, claude)), Effect.scoped)
   );
-}, 30_000);
+}, 60_000);

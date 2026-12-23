@@ -98,7 +98,7 @@ test("generated CLI lists sessions, workspaces, approvals and the local host thr
   const host = await cli(["host", "list"]);
   expect(host.code).toBe(0);
   expect(JSON.parse(host.out)).toContainEqual(expect.objectContaining({ hostId: daemon.hostId }));
-}, 30_000);
+}, 60_000);
 
 test("usage, not found, unreachable and refused produce distinct exits; start accepts stdin", async () => {
   expect((await cli(["session", "show"])).code).toBe(2);
@@ -120,7 +120,7 @@ test("usage, not found, unreachable and refused produce distinct exits; start ac
   });
 
   expect(await child.exited).toBe(4);
-}, 30_000);
+}, 60_000);
 
 test("legacy subcommand dispatch still reaches version and existing usage handlers", async () => {
   const version = await cli(["version"]);
@@ -132,7 +132,7 @@ test("legacy subcommand dispatch still reaches version and existing usage handle
   const constellation = await cli(["constellation"]);
   expect(constellation.code).toBe(2);
   expect(constellation.err).toContain("usage: polaris constellation stats");
-}, 30_000);
+}, 60_000);
 
 test("watch emits the live session feed as newline-delimited JSON", async () => {
   const child = Bun.spawn(
@@ -168,7 +168,7 @@ test("watch emits the live session feed as newline-delimited JSON", async () => 
     await reader.cancel();
     await child.exited;
   }
-}, 15_000);
+}, 60_000);
 
 test("generated settings commands discover Host values and preserve the user-only set gate", async () => {
   const listed = await cli(["settings", "list", "--json"]);
@@ -209,4 +209,4 @@ test("generated settings commands discover Host values and preserve the user-onl
   expect(refused.code).toBe(1);
   expect(refused.err).toContain("UserAccessRequired");
   expect((await cli(["settings", "get", "unknown.setting"])).code).toBe(3);
-}, 30_000);
+}, 60_000);

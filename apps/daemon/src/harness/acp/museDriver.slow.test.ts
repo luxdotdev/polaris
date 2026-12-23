@@ -185,7 +185,7 @@ test.each(["refuseConfigValue", "staleConfigValue"] as const)(
       fake.remove();
     }
   },
-  20_000
+  60_000
 );
 
 // Muse ships for macOS and Linux only: a Windows .cmd shim refuses its -c JSON argv.

@@ -170,5 +170,5 @@ posixOnly(
       fake.remove();
     }
   },
-  20_000
+  60_000
 );

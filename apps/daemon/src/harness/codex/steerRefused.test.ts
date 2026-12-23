@@ -191,7 +191,7 @@ test("a steer sent while /compact waits for its turn/started stays in the Turn, 
     { text: "then fix the tests" },
     { message: "This message didn't reach the agent: No Turn is in progress to steer" },
   ]);
-}, 20_000);
+}, 60_000);
 
 test("a steer Codex refuses on its running Turn stays in the Turn, refused", async () => {
   let connection: FakeConnection | null = null;
@@ -234,7 +234,7 @@ test("a steer Codex refuses on its running Turn stays in the Turn, refused", asy
     message:
       "This message didn't reach the agent: turn/steer: cannot steer a compact turn (code -32600)",
   });
-}, 20_000);
+}, 60_000);
 
 /** The driver, with each session's TurnEnded held from the Engine until `release` completes. */
 const holdingTurnEnded =
@@ -309,7 +309,7 @@ test("a steer sent after turn/completed, before the Engine folds TurnEnded, stay
     { message: "This message didn't reach the agent: No Turn is in progress to steer" },
   ]);
   expect(ended).toMatchObject({ status: "completed" });
-}, 20_000);
+}, 60_000);
 
 test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and its Turn shows it", async () => {
   let connection: FakeConnection | null = null;
@@ -357,4 +357,4 @@ test("a recalled steer is reported taken in (ENG-1135): Codex can't drop it, and
     ["UserMessage", "also lint"],
   ]);
   expect(refusedIn(found)).toEqual([]);
-}, 20_000);
+}, 60_000);

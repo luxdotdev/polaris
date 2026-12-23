@@ -27,7 +27,7 @@ const Report = Schema.Struct({
 });
 
 /** Spawning oxlint with its JS plugins takes several seconds on a cold CI runner. */
-const SPAWN_TIMEOUT_MS = 30_000;
+const SPAWN_TIMEOUT_MS = 60_000;
 
 /** Runs oxlint on one plugin's fixtures with that plugin's fixture config. */
 function runFixtures(plugin: string) {

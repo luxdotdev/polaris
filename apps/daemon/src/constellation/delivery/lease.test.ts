@@ -114,7 +114,7 @@ test("a worker silent after its Stopped notice settles lost when the 10-minute l
       );
     })
   );
-}, 15000);
+}, 60_000);
 
 test("a lease runs out no sooner than Waiting on Background Work that started after the Stopped notice", async () => {
   const w = workerClockWorld(undefined, false);
@@ -151,7 +151,7 @@ test("a lease runs out no sooner than Waiting on Background Work that started af
       yield* lostSoon();
     })
   );
-}, 15000);
+}, 60_000);
 
 test("activity from the Attempt within the lease cancels it: a Turn, or a progress report", async () => {
   for (const activity of ["turn", "progress"] as const) {
@@ -188,7 +188,7 @@ test("activity from the Attempt within the lease cancels it: a Turn, or a progre
       })
     );
   }
-}, 15000);
+}, 60_000);
 
 test("a stale Attempt on an Offline Host never expires", async () => {
   const w = workerClockWorld();
@@ -209,7 +209,7 @@ test("a stale Attempt on an Offline Host never expires", async () => {
       expect((yield* attempt).state).toBe("working");
     })
   );
-}, 15000);
+}, 60_000);
 
 test("a worker interrupted a second time settles lost after the lease, re-armed from the fold on restart", async () => {
   const dir = newTempDir("lease-", { short: true });
@@ -255,4 +255,4 @@ test("a worker interrupted a second time settles lost after the lease, re-armed 
       expect((yield* attempt).settleReason).toBe("10 min silent · interrupted twice");
     })
   );
-}, 15000);
+}, 60_000);

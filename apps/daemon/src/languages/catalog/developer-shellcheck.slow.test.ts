@@ -126,7 +126,7 @@ posixTools(
     expect((await probeDeveloperShellCheck(f.input)).status).toBe("probe-failed");
     await reaped(await ownedPid(join(f.root, "child.pid")));
   },
-  15000
+  60_000
 );
 
 // The fixture runs with no PATH, so its shebang names this machine's python3 outright.
@@ -176,5 +176,5 @@ ${ending}
       }
     }
   },
-  15000
+  60_000
 );

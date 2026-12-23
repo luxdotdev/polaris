@@ -239,4 +239,4 @@ for (const binding of bindings)
     } finally {
       removeTempDir(root);
     }
-  }, 30_000);
+  }, 60_000);

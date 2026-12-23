@@ -280,7 +280,7 @@ test("open file watches survive consecutive atomic saves and release their paren
   expect(versions.at(-1)).toBeNull();
   expect(openFileWatchCount()).toBe(0);
   expect(await currentVersion(path)).toBeNull();
-}, 30_000);
+}, 60_000);
 
 test("an open file's save read in the same burst as a sibling's still reaches its watch", async () => {
   const path = join(root, "file");
@@ -354,7 +354,7 @@ test.each([".env", "~draft"])(
       )
     );
   },
-  15_000
+  60_000
 );
 
 test("20 open tabs share one parent watcher and cancel all native watches", async () => {
@@ -439,7 +439,7 @@ posixTest("windows-latest never reports a retargeted symlink, though Windows 11 
     );
     expect(openFileWatchCount()).toBe(0);
   },
-  15_000
+  60_000
 );
 
 posixTest("no mkfifo on Windows, whose named pipes aren't in the file system")(

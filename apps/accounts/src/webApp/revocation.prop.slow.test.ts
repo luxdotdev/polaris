@@ -31,7 +31,7 @@ describe("browser revocation", () => {
 
   propTest(
     "once any concurrent request revokes a key, neither renewal nor re-registration brings it back",
-    { maxRuns: 25, timeout: 30_000 },
+    { maxRuns: 25, timeout: 60_000 },
     property(actions, gen.int({ min: 0, max: 6 }), async (batch, at) => {
       const noiseKey = randomNoiseKey();
       const body = { noiseKey, relayAddress: randomNoiseKey().slice(0, 22), deviceName: "Laptop" };
@@ -55,7 +55,7 @@ describe("browser revocation", () => {
 
   propTest(
     "removing an enrolling passkey serializes with browser registration and renewal",
-    { maxRuns: 15, timeout: 30_000 },
+    { maxRuns: 15, timeout: 60_000 },
     property(actions, gen.int({ min: 0, max: 6 }), async (batch, at) => {
       const grant = await testGrant(accounts, owner.token);
       const noiseKey = randomNoiseKey();

@@ -35,7 +35,7 @@ describe.skipIf(!launcherRuns)(`agent-desktop inside the helper${MAC_ONLY}`, () 
     const stdout = await run(["facts", "--session", "run-7"], { POLARIS_TEST_VAR: "display" });
 
     expect(stdout.split("\n").slice(0, 3)).toEqual(["--session", "run-7", "display"]);
-  }, 45_000);
+  }, 60_000);
 
   test("an aborted call stops the tool instead of waiting it out", async () => {
     const controller = new AbortController();
@@ -43,5 +43,5 @@ describe.skipIf(!launcherRuns)(`agent-desktop inside the helper${MAC_ONLY}`, () 
     controller.abort();
 
     expect(await running).toBeString();
-  }, 45_000);
+  }, 60_000);
 });

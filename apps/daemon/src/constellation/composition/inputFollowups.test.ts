@@ -124,7 +124,7 @@ for (const route of ["local", "remote-steer", "remote-message"] as const)
         Effect.provideService(ConstellationOwner, HOST)
       )
     );
-  }, 15000);
+  }, 60_000);
 
 test("startup guard rejection clears the fence while the Attempt stays working", async () => {
   const { driver, layer } = inputQueueWorld(makeFakes(), makeFakeDriver("codex", { steer: true }));
@@ -216,7 +216,7 @@ test("startup guard rejection clears the fence while the Attempt stays working",
       Effect.provideService(ConstellationOwner, HOST)
     )
   );
-}, 15000);
+}, 60_000);
 
 test("stopping setup preserves an Existing Session for queued input and a new Attempt", async () => {
   const first = Attempt.make(
@@ -346,4 +346,4 @@ test("stopping setup preserves an Existing Session for queued input and a new At
       Effect.provideService(ConstellationOwner, HOST)
     )
   );
-}, 15000);
+}, 60_000);

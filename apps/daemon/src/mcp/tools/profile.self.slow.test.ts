@@ -514,7 +514,7 @@ test("SR-1/V-120: turning Developer Mode off mid-capture over MCP HTTP stops the
     expect(await Effect.runPromise(f.profiles.list(plainBinding.sessionId))).toEqual([]);
     await assertNoArtifacts(f.root);
   });
-}, 45_000);
+}, 60_000);
 
 test("SR-3: interrupting after Profiler.start resolves runs Profiler.stop and disconnect, discards recording and releases single-flight (ENG-1394)", () => {
   const fake = fakeInspector();
@@ -572,7 +572,7 @@ test("SR-3: interrupting after Profiler.start resolves runs Profiler.stop and di
       },
     }
   );
-}, 40_000);
+}, 60_000);
 
 test(
   "SR-3: oversized self-profile payload discards the recording from real Profiles storage and leaves nothing retained",
@@ -592,7 +592,7 @@ test(
         self: { createSession: () => fakeInspector().inspector, secondMs: 0, maxBytes: 16 },
       }
     ),
-  30_000
+  60_000
 );
 
 test("V-119/V-121: a hung Profiler.stop against real Profiles disconnects, discards and releases both slots", () => {
@@ -654,7 +654,7 @@ test("V-119/V-121: a hung Profiler.stop against real Profiles disconnects, disca
       },
     }
   );
-}, 40_000);
+}, 60_000);
 
 const whilePaused = async <A>(
   gate: ReturnType<typeof pauseGate>,
@@ -803,4 +803,4 @@ test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real 
       worker: gatedWorker,
     }
   );
-}, 30_000);
+}, 60_000);

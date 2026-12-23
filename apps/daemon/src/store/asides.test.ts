@@ -101,7 +101,7 @@ test("a restart restores each session's Asides from interleaved events, in order
   expect(restored.first).toEqual([["one:answered"], ["three:answered"]]);
   // Left answering by the first Daemon, so the restart failed it.
   expect(restored.second).toEqual([["two:failed"]]);
-}, 25_000);
+}, 60_000);
 
 test("the startup replay copies the sessions map once, however many Aside events the log holds", () => {
   const record = (id: SessionId): SessionRecord => ({

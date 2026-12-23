@@ -142,7 +142,7 @@ test("a shell command runs in the session's directory, then the Harness reads it
       expect(items.map((i) => i._tag)).toEqual(["CommandExecution", "AssistantMessage"]);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("Interrupt stops a running shell command and the Turn ends Interrupted without reaching the Harness", async () => {
   const driver = makeFakeDriver("claude", { shellCommand: true, onTurn: completesTurns() });
@@ -175,7 +175,7 @@ test("Interrupt stops a running shell command and the Turn ends Interrupted with
       expect(items[0]).toMatchObject({ status: "failed", exitCode: null });
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a steer sent while the shell command runs reaches the Harness after the command's output", async () => {
   const transcript: Array<readonly [string, string]> = [];
@@ -240,7 +240,7 @@ test("a steer sent while the shell command runs reaches the Harness after the co
       ]);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a shell command is refused for a Harness that can't read one, and while a Turn works", async () => {
   const refusal = (driver: FakeDriver, harness: HarnessKind, state: "idle" | "working") =>

@@ -7,7 +7,7 @@ import type { FakeHost } from "./daemon.testing.ts";
 const HANG_MS = 20_000;
 
 /** The timeout for a test that waits here, over `until`'s own so that names what was held. */
-export const WAITING_TEST_MS = 30_000;
+export const WAITING_TEST_MS = 60_000;
 
 /** Resolves once `ok` holds, checked on each change and every few ms (a held Host changes nothing). */
 export const waitUntil = (

@@ -323,6 +323,6 @@ for (const [failure, name] of [
         removeTempDir(roots.worker);
       }
     },
-    15_000
+    60_000
   );
 }

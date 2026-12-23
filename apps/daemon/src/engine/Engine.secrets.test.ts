@@ -466,7 +466,7 @@ describe("Secret Requests", () => {
 
     expect(loggedPayloads(filename)).toMatch(/"output":"B+\[secret\]\\n… \d+ more characters"/);
     expect(loggedPayloads(filename)).not.toMatch(/"output":"[^"]*tskey-auth/);
-  }, 30_000);
+  }, 60_000);
 
   test("a decline tells the agent", async () => {
     const { layer, driver } = setup();

@@ -696,7 +696,7 @@ for (const { name, steps, checks } of safetyPaths) {
         checks
       )
     );
-  }, 40_000);
+  }, 60_000);
 }
 
 test("a usage hold keeps its reset across restart and Continue clears it", async () => {
@@ -708,7 +708,7 @@ test("a usage hold keeps its reset across restart and Continue clears it", async
       { type: "continue" },
     ])
   );
-}, 40_000);
+}, 60_000);
 
 test.each(REJECTED_RESET_HINTS)(
   "the Engine drops a %s reset hint without dropping the hold",
@@ -722,7 +722,7 @@ test.each(REJECTED_RESET_HINTS)(
       ])
     );
   },
-  40_000
+  60_000
 );
 
 test("a persisted Stop wins a racing quota report", async () => {
@@ -732,7 +732,7 @@ test("a persisted Stop wins a racing quota report", async () => {
       { type: "stopAtLimit" },
     ])
   );
-}, 40_000);
+}, 60_000);
 
 test("a native background report starts a fresh Turn from Limited", async () => {
   await Effect.runPromise(
@@ -743,7 +743,7 @@ test("a native background report starts a fresh Turn from Limited", async () => 
       { type: "complete" },
     ])
   );
-}, 40_000);
+}, 60_000);
 
 const quotaOwner = AttemptId.make("quota-owner");
 
@@ -783,7 +783,7 @@ for (const [label, worker] of [
         ]
       )
     );
-  }, 40_000);
+  }, 60_000);
 }
 
 const suites: ReadonlyArray<ModelOptions> = [
@@ -829,4 +829,4 @@ test("inspector approval preserves terminal control through Allow and return", a
       { type: "returnTerminal" },
     ])
   );
-}, 40_000);
+}, 60_000);

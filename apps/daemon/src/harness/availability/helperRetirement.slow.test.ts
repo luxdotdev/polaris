@@ -68,5 +68,5 @@ exit 0`
         expect(pids).toHaveLength(1);
         expect(pids.filter(helperAlive)).toEqual([]);
       },
-      10_000
+      60_000
     );

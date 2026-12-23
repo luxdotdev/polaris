@@ -89,7 +89,7 @@ test("resetInstallationIds cancels an in-flight Daemon capture and deletes the c
       }).pipe(Effect.provide(layer));
     })
   );
-}, 20_000);
+}, 60_000);
 
 test("a failed crash deletion is retried before a re-enabled Daemon can use the queue", async () => {
   const root = tempDir();

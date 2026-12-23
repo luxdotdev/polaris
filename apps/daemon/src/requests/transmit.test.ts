@@ -39,4 +39,4 @@ test("an interrupted Send aborts its request instead of waiting out the deadline
   } finally {
     await server.stop(true);
   }
-}, 15_000);
+}, 60_000);

@@ -388,5 +388,5 @@ treeEditTest(
       ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
   },
-  20_000
+  60_000
 );

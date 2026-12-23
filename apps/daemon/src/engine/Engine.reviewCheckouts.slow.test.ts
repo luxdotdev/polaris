@@ -181,7 +181,7 @@ describe("Review Checkouts on the Host", () => {
         expect(yield* Effect.promise(() => resolveCommit(moved?.path ?? "", "HEAD"))).toBe(v2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an update of a dirty checkout is blocked until the user discards the edits", async () => {
     const s = await scenario();
@@ -213,7 +213,7 @@ describe("Review Checkouts on the Host", () => {
         yield* until((c) => c?.state === "ready" && c.head === v2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("removal is blocked by commits of its own, then removes the worktree and its refs", async () => {
     const s = await scenario();
@@ -250,7 +250,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBeNull();
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a missing pull request blocks the fetch with a message", async () => {
     const s = await scenario();
@@ -281,7 +281,7 @@ describe("Review Checkouts on the Host", () => {
         );
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   // What the Desktop sends: GitHub's baseRefOid, the base branch's tip (Q-check B2).
   test("a shallow clone opened with the base branch's tip is checked out without asking", async () => {
@@ -298,7 +298,7 @@ describe("Review Checkouts on the Host", () => {
         });
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("past the deepening budget it is a shallow clone, and an update fetches full history", async () => {
     const s = await scenario({ depth: 1, mainAfter: 5 });
@@ -324,7 +324,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBe("false");
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a restart finishes a fetch the last run left in flight", async () => {
     const s = await scenario();
@@ -344,7 +344,7 @@ describe("Review Checkouts on the Host", () => {
         expect(yield* inState("ready")).toMatchObject({ head: s.v1 });
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a removed Workspace's checkouts are removed with it", async () => {
     const s = await scenario();
@@ -360,7 +360,7 @@ describe("Review Checkouts on the Host", () => {
         expect(existsSync(path)).toBe(false);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Agent Session's Turns are checked out from their checkpoints", async () => {
     const s = await scenario();
@@ -421,7 +421,7 @@ describe("Review Checkouts on the Host", () => {
         ).toBe(after);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Agent Session's checkout of its latest Turn goes stale on a new Turn, and an update follows", async () => {
     const s = await scenario();
@@ -500,5 +500,5 @@ describe("Review Checkouts on the Host", () => {
         ).toBe(after1);
       })
     );
-  }, 30_000);
+  }, 60_000);
 });

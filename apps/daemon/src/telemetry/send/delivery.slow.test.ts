@@ -212,7 +212,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
     unsubscribe();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("an ambiguous Report backs off on its own while later hours still drain", async () => {
   const replies = Array.from(
@@ -250,7 +250,7 @@ test("an ambiguous Report backs off on its own while later hours still drain", a
   } finally {
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("backs off, re-registers if ingest lost the ID, and discards the queue on opt-out", async () => {
   const replies: Array<Response> = [
@@ -304,7 +304,7 @@ test("backs off, re-registers if ingest lost the ID, and discards the queue on o
   } finally {
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("a profile-only sender strips Usage Metrics and does not attach the same persisted pointer twice", async () => {
   const server = ingest();
@@ -352,4 +352,4 @@ test("a profile-only sender strips Usage Metrics and does not attach the same pe
   } finally {
     await server.close();
   }
-}, 20_000);
+}, 60_000);

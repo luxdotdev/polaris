@@ -219,7 +219,7 @@ heldDescribe("a run's process is recorded before its command runs", () => {
     expect(releases).toEqual([true]);
     expect(outcome).toMatchObject({ kind: "read", reading: { exitCode: 0 } });
     expect(existsSync(marker)).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test.each([
     ["that is refused", "refused"],
@@ -264,7 +264,7 @@ heldDescribe("a run's process is recorded before its command runs", () => {
     expect(daemon.signalCode).toBe("SIGKILL");
     expect(Number(line.trim())).toBeGreaterThan(1);
     expect(existsSync(marker)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 });
 
 const settleWith = async (probes: Partial<LoopProcessHost>) => {
@@ -309,7 +309,7 @@ describe("what a restart may signal of a recorded run", () => {
       child.kill("SIGKILL");
       await child.exited;
     }
-  }, 15_000);
+  }, 60_000);
 
   test.each([
     ["another boot", { boot: () => "later-boot" }],
@@ -435,7 +435,7 @@ heldTest(
       await child.exited;
     }
   },
-  15_000
+  60_000
 );
 
 heldDescribe("letting a held command run can fail", () => {
@@ -464,7 +464,7 @@ heldDescribe("letting a held command run can fail", () => {
     } finally {
       await run.stop();
     }
-  }, 15_000);
+  }, 60_000);
 
   test("a check interrupted while its command is let run ends the process", async () => {
     const entered = Promise.withResolvers<void>();

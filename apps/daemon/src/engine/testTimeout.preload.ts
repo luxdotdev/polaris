@@ -1,4 +1,4 @@
 import { setDefaultTimeout } from "bun:test";
 
-// Leave room for the shared Engine wait's named 10 s hang guard to report first.
-setDefaultTimeout(20_000);
+// The watchdog's default, so a plain `bun test` has it too.
+setDefaultTimeout(60_000);

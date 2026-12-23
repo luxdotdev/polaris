@@ -252,7 +252,7 @@ test("origins names the session and Turn behind agent lines, committed or not, a
       }
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("origins holds another session's Turns from a pair's worker of running paired Sweeps", async () => {
   const repo = await makeRepo();
@@ -289,7 +289,7 @@ test("origins holds another session's Turns from a pair's worker of running pair
       }
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("origins refuses a path outside the checkout and input that names neither or both", async () => {
   const repo = await makeRepo();
@@ -314,4 +314,4 @@ test("origins refuses a path outside the checkout and input that names neither o
       expect(backwards.text).toContain("lines must be a range from 1");
     })
   );
-}, 30_000);
+}, 60_000);

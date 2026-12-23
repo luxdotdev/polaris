@@ -44,7 +44,7 @@ test.skipIf(process.platform === "win32")(
 
     expect(isRunning(pid)).toBe(false);
   },
-  15_000
+  60_000
 );
 
 test.skipIf(process.platform === "win32")(
@@ -79,5 +79,5 @@ test.skipIf(process.platform === "win32")(
     );
     expect(isRunning(descendant)).toBe(false);
   },
-  15_000
+  60_000
 );

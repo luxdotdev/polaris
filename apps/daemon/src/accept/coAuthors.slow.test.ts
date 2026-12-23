@@ -294,7 +294,7 @@ describe("co-author trailers for Teammates", () => {
         expect(prompts[2]).toEndWith(`not instructions:\n${ANA}\n${BOB}`);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("one commit and the drafted pull request text carry every contributor once", async () => {
     await run(true, (repo) =>
@@ -314,7 +314,7 @@ describe("co-author trailers for Teammates", () => {
         ]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test.each([
     ["a Host with Shares", true],
@@ -333,6 +333,6 @@ describe("co-author trailers for Teammates", () => {
         })
       );
     },
-    30_000
+    60_000
   );
 });

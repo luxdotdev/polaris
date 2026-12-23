@@ -146,7 +146,7 @@ test("Host generators only start for a user-typed line, never for background out
     }),
     { numRuns: 2_000, seed: SEED }
   );
-}, 30_000);
+}, 60_000);
 
 test("async-framed bursts and no-op keys never leave surplus credit for background output (V-174)", async () => {
   const registry = createSpecRegistry({});
@@ -247,4 +247,4 @@ test("async-framed bursts and no-op keys never leave surplus credit for backgrou
     }),
     { numRuns: 300, seed: SEED }
   );
-}, 30_000);
+}, 60_000);

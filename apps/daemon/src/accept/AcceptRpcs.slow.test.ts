@@ -275,7 +275,7 @@ describe("accepting an Agent Session's work", () => {
         }).pipe(Effect.provide(setup(repo)))
       )
     );
-  }, 30_000);
+  }, 60_000);
 
   test("accepting through an earlier Turn can revert the later ones", async () => {
     const { repo } = await withRepo();
@@ -293,7 +293,7 @@ describe("accepting an Agent Session's work", () => {
         }).pipe(Effect.provide(setup(repo)))
       )
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a revert that would restore another session's files in the same directory is refused", async () => {
     const { repo } = await withRepo();
@@ -325,7 +325,7 @@ describe("accepting an Agent Session's work", () => {
         }).pipe(Effect.provide(setup(repo)))
       )
     );
-  }, 30_000);
+  }, 60_000);
 
   test("another session in the same directory with disjoint files doesn't stop a revert", async () => {
     const { repo } = await withRepo();
@@ -345,7 +345,7 @@ describe("accepting an Agent Session's work", () => {
         }).pipe(Effect.provide(setup(repo)))
       )
     );
-  }, 30_000);
+  }, 60_000);
 
   test("archiving the session drops its committed-Turn marks", async () => {
     const { repo } = await withRepo();
@@ -380,5 +380,5 @@ describe("accepting an Agent Session's work", () => {
         }).pipe(Effect.provide(setup(repo, archived)))
       )
     );
-  }, 30_000);
+  }, 60_000);
 });

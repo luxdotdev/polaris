@@ -306,7 +306,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
       expect(JSON.stringify(result.own)).toContain("Fake Browser Title");
       expect(result.other).toMatchObject({ result: { isError: true } });
     },
-    15_000
+    60_000
   );
 
   test("a session with no tools still hides the others'", async () => {

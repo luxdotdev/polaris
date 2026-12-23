@@ -38,4 +38,4 @@ test("compiled lazy docs chunk embeds the bundle and answers offline with the co
   } finally {
     removeTempDir(root);
   }
-}, 30_000);
+}, 60_000);

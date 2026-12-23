@@ -97,7 +97,7 @@ describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
     await checkout(root);
 
     expect(ranOf([agent])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   test("never runs an LFS extension the repository's config names", async () => {
     const root = await repo({ "README.md": "hello\n" });
@@ -124,7 +124,7 @@ describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
     await checkout(root);
 
     expect(ranOf([extension])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   test("downloads nothing, even through the Host's own agent: the file stays its pointer", async () => {
     const root = await lfsRepo();
@@ -138,7 +138,7 @@ describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
 
     expect(recorded(mine)).toBeNull();
     expect(await Bun.file(join(path, "a.bin")).text()).toStartWith("version https://git-lfs");
-  }, 30_000);
+  }, 60_000);
 
   test("an agent named in the checkout's own .lfsconfig never runs either", async () => {
     const root = await lfsRepo();
@@ -154,7 +154,7 @@ describe.skipIf(!hasLfs)("git-lfs in a Review Checkout", () => {
     await checkout(root);
 
     expect(ranOf([agent])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 /** A listener that records every connection made to it, and answers none. */
@@ -201,7 +201,7 @@ describe("a repository's http settings on automatic git", () => {
       expect(proxy.connections).toEqual([]);
       expect(target.connections).toHaveLength(1);
     },
-    30_000
+    60_000
   );
 
   test("the Host's own proxy still carries the fetch", async () => {
@@ -215,7 +215,7 @@ describe("a repository's http settings on automatic git", () => {
 
     expect(evil.connections).toEqual([]);
     expect(host.connections).toHaveLength(1);
-  }, 30_000);
+  }, 60_000);
 
   test("a fetch never resolves a host where the repository's curloptResolve says", async () => {
     const target = listener();
@@ -227,7 +227,7 @@ describe("a repository's http settings on automatic git", () => {
     await fetchOrigin(root, { http_proxy: "", all_proxy: "" });
 
     expect(target.connections).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 const hasOpenssl = Bun.which("openssl") !== null;
@@ -288,7 +288,7 @@ describe.skipIf(!hasOpenssl)("an HTTPS fetch on automatic git", () => {
       expect(server.requests).toEqual([]);
       expect(recorded(helper)).toBeNull();
     },
-    30_000
+    60_000
   );
 });
 
@@ -327,7 +327,7 @@ describe("transports on automatic git", () => {
 
       expect(ranOf(helpers)).toEqual([]);
     },
-    30_000
+    60_000
   );
 
   test("url.<x>.insteadOf a local repository is refused, running nothing either names", async () => {
@@ -344,7 +344,7 @@ describe("transports on automatic git", () => {
 
     await Promise.resolve(expect(fetched).rejects.toBeInstanceOf(GitUrlRewriteRefused));
     expect(ranOf([hook, fsmonitor])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("the Host's ssh on automatic git", () => {
@@ -367,7 +367,7 @@ describe("the Host's ssh on automatic git", () => {
       expect(recorded(evil)).toBeNull();
       expect(recorded(mine)).toContain("127.0.0.1");
     },
-    30_000
+    60_000
   );
 
   test("a Review fetch's ssh command is the Host's GIT_SSH when no config names one", async () => {
@@ -411,7 +411,7 @@ describe("a repository's include on automatic git", () => {
       expect(proxy.connections).toEqual([]);
       expect(target.connections).toHaveLength(1);
     },
-    30_000
+    60_000
   );
 });
 
@@ -425,5 +425,5 @@ describe("drivers on a Review Checkout", () => {
     await checkout(root);
 
     expect(ranOf([smudge])).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });

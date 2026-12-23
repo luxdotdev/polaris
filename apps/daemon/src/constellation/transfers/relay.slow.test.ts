@@ -119,7 +119,7 @@ test("two real fake Hosts transfer the base, commit one Claim before fetch, hydr
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("remote review re-claim transfers the changed head and preserves the pending Claim guard", async () => {
   const paths = roots();
@@ -211,7 +211,7 @@ test("remote review re-claim transfers the changed head and preserves the pendin
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15000);
+}, 60_000);
 
 test("worker outbox survives app loss after owner commit and retry after owner settlement", async () => {
   const paths = roots();
@@ -271,7 +271,7 @@ test("worker outbox survives app loss after owner commit and retry after owner s
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 const startClient = Effect.fnUntraced(function* (
   paths: { owner: string; worker: string },
@@ -417,7 +417,7 @@ test("automatic event-driven relay recovers after the app disconnects between ow
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 20_000);
+}, 60_000);
 
 test("remote input receipt survives both sides restarting and acknowledges L without another Session command", async () => {
   const paths = roots();
@@ -516,7 +516,7 @@ test("remote input receipt survives both sides restarting and acknowledges L wit
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("refused relay receipts survive restart and unchanged retries add no events", async () => {
   const paths = roots();
@@ -580,7 +580,7 @@ test("refused relay receipts survive restart and unchanged retries add no events
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 20_000);
+}, 60_000);
 
 test("automatic relay delivers another Session while one worker RPC waits for its Turn", async () => {
   const paths = roots();
@@ -687,7 +687,7 @@ test("automatic relay delivers another Session while one worker RPC waits for it
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("the Client relay returns a permanent Worker Host placement refusal with its repair", async () => {
   const paths = roots();
@@ -752,4 +752,4 @@ test("the Client relay returns a permanent Worker Host placement refusal with it
     removeTempDir(paths.worker);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);

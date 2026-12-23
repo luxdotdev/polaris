@@ -115,7 +115,7 @@ describe.each(["socket", "gateway"] as const)(
       workspaceId = await daemon.registerWorkspace();
       pairing = await daemon.pair("Full", ["read", "approve", "turn", "start"], via);
       polaris = await client(pairing);
-    }, 30_000);
+    }, 60_000);
 
     test("sees the Host's Workspaces", async () => {
       const view = await until(polaris.subscribeHost(daemon.hostId), (v) =>
@@ -124,7 +124,7 @@ describe.each(["socket", "gateway"] as const)(
 
       expect(view.connected).toBe(true);
       expect(polaris.hosts.map((host) => host.hostId)).toEqual([daemon.hostId]);
-    }, 30_000);
+    }, 60_000);
 
     test("starts a session, answers its approval and sends a Turn", async () => {
       const sessionId = await polaris.startSession(daemon.hostId, {
@@ -226,7 +226,7 @@ describe.each(["socket", "gateway"] as const)(
       expect(view.sessions.find((e) => e.session.id === sessionId)?.session.permissionMode).toBe(
         "plan"
       );
-    }, 30_000);
+    }, 60_000);
   }
 );
 
@@ -251,7 +251,7 @@ describe("an Extension with read only", () => {
     );
 
     expect(viaEffect).toBe("turn");
-  }, 30_000);
+  }, 60_000);
 });
 
 test("an Extension asking an Aside is refused with a typed error, never a defect", async () => {
@@ -281,7 +281,7 @@ test("an Extension asking an Aside is refused with a typed error, never a defect
 
   expect(Option.getOrNull(failure)).toBeInstanceOf(NotGranted);
   expect(Option.getOrNull(failure)).toMatchObject({ what: "aside.ask" });
-}, 30_000);
+}, 60_000);
 
 test("a revoked pairing can't connect", async () => {
   const pairing = await daemon.pair("Revoked", ["read"]);
@@ -291,7 +291,7 @@ test("a revoked pairing can't connect", async () => {
   const error = await rejection(polaris.connect(daemon.hostId), ExtensionTokenRejected);
 
   expect(error.reason).toBe("revoked");
-}, 30_000);
+}, 60_000);
 
 test("a Host feed reconnects after the Daemon restarts and keeps applying events", async () => {
   const polaris = await client(await daemon.pair("Restarts", ["read"]));
@@ -327,7 +327,7 @@ test("closing the client ends an idle Host feed", async () => {
 
   await polaris.close();
   expect(await pending).toMatchObject({ done: true });
-}, 30_000);
+}, 60_000);
 
 test("a rejected pairing falls back to another pairing for the same Host", async () => {
   const revoked = await daemon.pair("Fallback revoked", ["read"], "gateway");
@@ -341,7 +341,7 @@ test("a rejected pairing falls back to another pairing for the same Host", async
 
   expect(view.connected).toBe(true);
   expect(polaris.hosts.map((host) => host.hostId)).toEqual([daemon.hostId]);
-}, 30_000);
+}, 60_000);
 
 test("multiple Hosts keep their own Workspaces and a refused Host stays separate", async () => {
   const other = await launchDaemon();
@@ -422,7 +422,7 @@ describe("transcribe", () => {
     );
 
     expect(error.reason).toBe("no-key");
-  }, 30_000);
+  }, 60_000);
 
   test("without the voice Grant is refused with the Grant it lacks", async () => {
     const polaris = await client(await daemon.pair("No voice", ["read"], "gateway"));
@@ -433,5 +433,5 @@ describe("transcribe", () => {
     );
 
     expect(error.needed).toBe("voice");
-  }, 30_000);
+  }, 60_000);
 });

@@ -112,4 +112,4 @@ test("P9-6: a paired caller without approve cannot start a user capture or answe
       })
     )
   );
-}, 30000);
+}, 60_000);

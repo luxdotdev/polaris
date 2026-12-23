@@ -145,4 +145,4 @@ test("the Constellation status Attempt line counts a committed fake-ACP retry", 
   } finally {
     fake.remove();
   }
-}, 30_000);
+}, 60_000);

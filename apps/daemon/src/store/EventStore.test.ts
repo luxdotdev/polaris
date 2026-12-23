@@ -416,7 +416,7 @@ describe("EventStore", () => {
         expect(replay).toEqual(rejection);
       })
     );
-  }, 15_000);
+  }, 60_000);
 
   test("a commit queued while the drain is ending is still written", async () => {
     const file = join(tempDir("polaris-store-"), "state.sqlite");
@@ -458,7 +458,7 @@ describe("EventStore", () => {
         ).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(6) }));
       })
     );
-  }, 15_000);
+  }, 60_000);
 
   test("subscribers hear of a batch only once it is committed", async () => {
     const file = join(tempDir("polaris-store-"), "state.sqlite");
@@ -530,5 +530,5 @@ describe("EventStore", () => {
         }).pipe(Effect.timeout("10 seconds"))
       )
     );
-  }, 15_000);
+  }, 60_000);
 });

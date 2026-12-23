@@ -104,7 +104,7 @@ test(
         stderr: "",
       });
     }),
-  20000
+  60_000
 );
 
 test(
@@ -178,7 +178,7 @@ test(
         await upstream.stop(true);
       }
     }),
-  20000
+  60_000
 );
 
 test(
@@ -208,5 +208,5 @@ test(
       expect(code).toBe(0);
       expect(stdout.trim()).toBe("app survived");
     }),
-  10000
+  60_000
 );

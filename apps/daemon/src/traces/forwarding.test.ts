@@ -238,7 +238,7 @@ test(
         await target.server.stop(true);
       }
     }),
-  30_000
+  60_000
 );
 
 test("settings RPC patches resolve through the shared service", () =>

@@ -89,7 +89,7 @@ test.skipIf(process.platform === "win32")(
       )
     );
   },
-  30_000
+  60_000
 );
 
 const parentOf = (pid: number) =>
@@ -129,7 +129,7 @@ describe("the shared app-server outlives the Daemon", () => {
         )
       );
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -145,7 +145,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(isOurAppServer(old, socketPath)).toBe(false);
       expect(readAppServerState(stateFile)?.sanitizedEnv).toBe(true);
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -166,7 +166,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(recordedPid(stateFile)).not.toBe(old);
       expect(readAppServerState(stateFile)?.sanitizedEnv).toBe(true);
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -181,7 +181,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(isOurAppServer(pid, socketPath)).toBe(true);
       expect(parentOf(pid)).not.toBe(process.pid);
     },
-    20_000
+    60_000
   );
 
   detachedServer(
@@ -193,7 +193,7 @@ describe("the shared app-server outlives the Daemon", () => {
       await connectOnce(options);
       expect(recordedPid(stateFile)).toBe(first);
     },
-    20_000
+    60_000
   );
 
   detachedServer(
@@ -209,7 +209,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(readAppServerState(stateFile)?.version).toBe("1.1.0");
       expect(isOurAppServer(old, socketPath)).toBe(false);
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -224,7 +224,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(recordedPid(stateFile)).toBe(old);
       expect(readAppServerState(stateFile)?.version).toBe("1.0.0");
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -245,7 +245,7 @@ describe("the shared app-server outlives the Daemon", () => {
       await connectOnce(options);
       expect(recordedPid(stateFile)).not.toBe(old);
     },
-    30_000
+    60_000
   );
 
   detachedServer(
@@ -260,7 +260,7 @@ describe("the shared app-server outlives the Daemon", () => {
       expect(existsSync(stateFile)).toBe(false);
       expect(existsSync(socketPath)).toBe(false);
     },
-    20_000
+    60_000
   );
 
   test("stopAppServer leaves an unrelated process alone when the pid was reused", async () => {
@@ -280,7 +280,7 @@ describe("the shared app-server outlives the Daemon", () => {
     );
     expect((await Effect.runPromise(stopAppServer({ stateFile }))).stopped).toBeNull();
     expect(unrelated.exitCode).toBeNull();
-  }, 20_000);
+  }, 60_000);
 
   test("under systemd it runs in its own transient scope", () => {
     const argv = launchArgv({

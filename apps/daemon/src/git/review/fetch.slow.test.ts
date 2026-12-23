@@ -25,7 +25,7 @@ import {
 afterAll(forgetHostRewrites);
 
 // Each test runs tens of real gits: past bun's 5 s default on a loaded runner (as commit.slow.test.ts).
-setDefaultTimeout(15_000);
+setDefaultTimeout(60_000);
 
 /** The deepening test runs about 41 s on a Windows desktop, where every git spawn is slow. */
 const DEEPEN_MS = process.platform === "win32" ? 120_000 : 30_000;
@@ -345,7 +345,7 @@ describe("fetchPullRequest", () => {
       await blockerOf(fetchPullRequest(pr(user, { baseCommit: tip, deepenSteps: [1, 2] })))
     ).toEqual(ReviewCheckoutBlocker.cases.ShallowClone.make({}));
     expect(await gitText(user, ["rev-parse", "--is-shallow-repository"])).toBe("true");
-  }, 30_000);
+  }, 60_000);
 
   test("unshallow fetches full history, only when asked", async () => {
     const { forge, head } = await setup();

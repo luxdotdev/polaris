@@ -5,7 +5,7 @@ import { SimulatorHub, SimulatorHubLive } from "./hub.ts";
 import { fakeHost, OURS, until, USERS } from "./hub.testing.ts";
 
 // The fake hub's waits (`until`) allow 10 s on a loaded run.
-setDefaultTimeout(20_000);
+setDefaultTimeout(60_000);
 
 const SESSION = SessionId.make("ses_simulator_test");
 

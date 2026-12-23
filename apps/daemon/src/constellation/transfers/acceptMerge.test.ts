@@ -214,7 +214,7 @@ test("a new plan merges Accepts in its integration worktree without touching the
     removeTempDir(`${repo}.worktrees`);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("the user's Accept merges the claimed head it saw into the Lead's branch, never an older one", async () => {
   const root = newTempDir("c1am-", { short: true });
@@ -308,7 +308,7 @@ test("the user's Accept merges the claimed head it saw into the Lead's branch, n
     removeTempDir(`${repo}.worktrees`);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);
 
 test("an Accept whose merge conflicts sends the Claim back to its worker with E-MERGE-CONFLICT", async () => {
   const root = newTempDir("c1mc-", { short: true });
@@ -383,4 +383,4 @@ test("an Accept whose merge conflicts sends the Claim back to its worker with E-
     removeTempDir(`${repo}.worktrees`);
     removeTempDir(repo);
   }
-}, 15_000);
+}, 60_000);

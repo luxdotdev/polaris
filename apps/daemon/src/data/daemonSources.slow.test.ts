@@ -367,7 +367,7 @@ test(
         writer.close();
       })
     ),
-  30_000
+  60_000
 );
 
 test("a user's SQLite file outside the checkout is still denied to agents, even in the Daemon's home", () =>

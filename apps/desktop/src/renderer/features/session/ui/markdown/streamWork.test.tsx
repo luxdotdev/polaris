@@ -137,4 +137,4 @@ test("a long streamed answer does the same work per chunk however long it alread
 
   expect(settled.length).toBeLessThanOrEqual(5);
   expect(view.container.querySelectorAll("h2")).toHaveLength(SECTIONS);
-}, 30_000);
+}, 60_000);

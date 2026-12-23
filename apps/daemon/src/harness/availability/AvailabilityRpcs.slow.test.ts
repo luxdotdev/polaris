@@ -159,7 +159,7 @@ test.skipIf(process.platform === "win32")(
       if (pid !== undefined && pid > 0 && isRunning(pid)) process.kill(pid, "SIGKILL");
     }
   },
-  20_000
+  60_000
 );
 
 describe("harness.availability", () => {
@@ -218,7 +218,7 @@ describe("harness.availability", () => {
         }).pipe(Effect.provide(TestClock.layer()))
       );
     },
-    15_000
+    60_000
   );
 
   test("only user access receives the sign-in command in reads and watches", async () => {
@@ -414,7 +414,7 @@ echo '{"connected_providers":[]}'`
 
       expect(await host.probes()).toBe(1);
     },
-    20_000
+    60_000
   );
 
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
@@ -613,7 +613,7 @@ echo '{"connected_providers":[]}'`
     } finally {
       host.release();
     }
-  }, 20_000);
+  }, 60_000);
 
   test("a watcher unsubscribing mid-probe leaves availability working for the next one", async () => {
     const host = fakeHost();
@@ -639,7 +639,7 @@ echo '{"connected_providers":[]}'`
     } finally {
       host.release();
     }
-  }, 20_000);
+  }, 60_000);
 
   test("a refresh during a probe joins it instead of starting another", async () => {
     const host = fakeHost();
@@ -667,7 +667,7 @@ echo '{"connected_providers":[]}'`
     } finally {
       host.release();
     }
-  }, 20_000);
+  }, 60_000);
 
   test("a sign-in after the report goes stale reaches the next ask that needs it current", async () => {
     const host = fakeHost();

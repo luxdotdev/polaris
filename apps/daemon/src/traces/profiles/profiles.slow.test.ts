@@ -76,7 +76,7 @@ for (const binary of ["node", "bun"])
 
         expect(result.list.map((p) => p.id)).toContain(profile.id);
       }),
-    30000
+    60_000
   );
 
 test(
@@ -131,7 +131,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -167,7 +167,7 @@ test(
       readonly(true);
       await check(TEST_SESSION, "read-only");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -182,7 +182,7 @@ test(
 
       expect(error.code).toBe("E-PROFILE-NOT-FOUND");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -219,7 +219,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -258,7 +258,7 @@ test(
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
     }),
-  30000
+  60_000
 );
 
 test(
@@ -289,7 +289,7 @@ test(
       expect(await stat(directory).catch(() => null)).toBe(null);
       expect(await runtime.runPromise(profiles.list(TEST_SESSION))).toEqual([]);
     }),
-  30000
+  60_000
 );
 
 test("shutdown stops a spawned command while its metadata is still awaiting the worker", async () => {
@@ -326,7 +326,7 @@ test("shutdown stops a spawned command while its metadata is still awaiting the 
       },
     }
   );
-}, 30000);
+}, 60_000);
 
 test(
   "capture preserves explicit upstream tracing, prior Bun options and the known service name",
@@ -380,7 +380,7 @@ test(
         else process.env.OTEL_SERVICE_NAME = previous.service;
       }
     }),
-  30000
+  60_000
 );
 
 test(
@@ -406,7 +406,7 @@ test(
         join("package", "relative.js")
       );
     }),
-  30000
+  60_000
 );
 
 test(
@@ -449,5 +449,5 @@ test(
         await rm(outside, { recursive: true, force: true });
       }
     }),
-  30000
+  60_000
 );

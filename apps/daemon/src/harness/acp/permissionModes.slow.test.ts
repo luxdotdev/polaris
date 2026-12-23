@@ -198,7 +198,7 @@ test(
         })
       )
     ),
-  20_000
+  60_000
 );
 
 test.each([FX, COPILOT])(
@@ -284,7 +284,7 @@ test.each([FX, COPILOT])(
         })
       )
     ),
-  20_000
+  60_000
 );
 
 test.each(["Dormant reopen", "settings replacement"] as const)(
@@ -335,7 +335,7 @@ test.each(["Dormant reopen", "settings replacement"] as const)(
         })
       )
     ),
-  20_000
+  60_000
 );
 
 test(
@@ -368,5 +368,5 @@ test(
         })
       )
     ),
-  20_000
+  60_000
 );

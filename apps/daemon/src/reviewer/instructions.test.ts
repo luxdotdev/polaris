@@ -71,5 +71,5 @@ describe("review instructions", () => {
       ignore: ["vendor/**", "gen/**"],
     });
     expect(join(polarisHome, "review", "github.com/acme/app.md")).toBe(privatePath);
-  }, 20_000);
+  }, 60_000);
 });

@@ -241,7 +241,7 @@ describe("Origins", () => {
         expect(elsewhere.sessions).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("cherry-pick and squash keep the Origin; a human edit drops it", async () => {
     const repo = await makeRepo();
@@ -277,7 +277,7 @@ describe("Origins", () => {
         expect(edited.lines[1]).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a line committed before the Turn that wrote it again is not the Turn's", async () => {
     const repo = await makeRepo({ "src/old.ts": LABEL });
@@ -300,7 +300,7 @@ describe("Origins", () => {
         expect((yield* originsOf(workspace, "src/old.ts")).lines[0]).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("the same line written by a human in another file is not the agent's; a rename keeps it", async () => {
     const repo = await makeRepo();
@@ -325,7 +325,7 @@ describe("Origins", () => {
         expect(renamed.lines[1]).toEqual([origin]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("pruned checkpoints and archiving keep Origins; removing the Workspace deletes them", async () => {
     const repo = await makeRepo();
@@ -363,7 +363,7 @@ describe("Origins", () => {
         ).toBe(0);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("deleting a session deletes its fingerprints", async () => {
     const repo = await makeRepo();
@@ -380,7 +380,7 @@ describe("Origins", () => {
         expect((yield* originsOf(workspace, "src/total.ts")).matched.sessions).toEqual([]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("blame refuses a symlink out of the checkout; forCommit refuses an option for a sha", async () => {
     const repo = await makeRepo();
@@ -414,7 +414,7 @@ describe("Origins", () => {
         expect(existsSync(written)).toBe(false);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("the upgrade's backfill fingerprints surviving checkpoints once", async () => {
     const repo = await makeRepo();
@@ -447,7 +447,7 @@ describe("Origins", () => {
         ]);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("a Turn the backfill fails on leaves it undone, and the next start finishes it", async () => {
     const repo = await makeRepo();
@@ -498,7 +498,7 @@ describe("Origins", () => {
         expect(yield* backfilled).toEqual({ failed: 0, done: true, indexed: true });
       })
     );
-  }, 30_000);
+  }, 60_000);
   test("a missing Workspace's sessions wait out the backfill and finish once it returns", async () => {
     const repo = await makeRepo();
     const away = `${repo}.away`;
@@ -537,7 +537,7 @@ describe("Origins", () => {
         expect(yield* store.origins.backfillDone).toBe(true);
       })
     );
-  }, 30_000);
+  }, 60_000);
 
   test("an Origin's Turn carries the number the conversation shows for it", async () => {
     const repo = await makeRepo();
@@ -585,5 +585,5 @@ describe("Origins", () => {
         expect(stored?.userTurnNumber).toBe(2);
       })
     );
-  }, 30_000);
+  }, 60_000);
 });

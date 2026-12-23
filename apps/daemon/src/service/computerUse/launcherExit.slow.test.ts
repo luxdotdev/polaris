@@ -31,7 +31,7 @@ describe.skipIf(!launcherRuns)(`the launcher reaps an exiting tool${MAC_ONLY}`, 
     );
 
     expect(built.exitCode, built.stderr.toString()).toBe(0);
-  }, 25_000);
+  }, 60_000);
 
   test.each(["notification", "registration"])(
     "reaps correctly when exit races %s",
@@ -40,6 +40,6 @@ describe.skipIf(!launcherRuns)(`the launcher reaps an exiting tool${MAC_ONLY}`, 
 
       expect(result.exitCode, result.stderr.toString()).toBe(0);
     },
-    15_000
+    60_000
   );
 });

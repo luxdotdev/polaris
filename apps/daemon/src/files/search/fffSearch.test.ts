@@ -68,7 +68,7 @@ beforeAll(async () => {
 
   if (!ready.ok) throw new Error(`fff indexing failed: ${ready.error}`);
   expect(ready.value, "the fixture index must be ready before grep").toBe(true);
-}, 20_000);
+}, 60_000);
 
 afterAll(async () => {
   finder?.destroy();

@@ -295,7 +295,7 @@ test.skipIf(process.platform !== "darwin")(
       ["--mode", "supervised"],
     ]);
   },
-  20_000
+  60_000
 );
 
 test("a crash only fails the session on that process", async () => {
@@ -355,7 +355,7 @@ test("loosening during a Turn keeps the process and cancel route while Polaris a
   expect(open.events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(1);
   await run(open.session.interrupt);
   await open.waitFor("TurnEnded", 2);
-}, 20_000);
+}, 60_000);
 
 test("Polaris asks for approval on a permission request received after auto tightens to supervised", async () => {
   const deleteRequest = {
@@ -392,7 +392,7 @@ test("Polaris asks for approval on a permission request received after auto tigh
   expect(await open.waitFor("ApprovalWithdrawn")).toEqual(
     HarnessEvent.ApprovalWithdrawn({ requestId: second.requestId })
   );
-}, 20_000);
+}, 60_000);
 
 test("if the replacement cannot resume, it stops and preserves the saved cursor", async () => {
   const agent = await start({});
@@ -481,7 +481,7 @@ for (const ending of endings) {
 
     if (process.platform !== "win32" && ending !== "crash")
       expect(agent.methods()).toContain("fake/tool-term");
-  }, 20_000);
+  }, 60_000);
 }
 
 test.each(["", "--another-option"])(
@@ -576,7 +576,7 @@ test("reducing a deferred loosening keeps fx's supervised Turn running", async (
       yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted", WAIT_MS);
     }).pipe(onEngine(agent.driver))
   );
-}, 20_000);
+}, 60_000);
 
 test("tightening fx to supervised interrupts the Turn and starts the next with ask on argv", async () => {
   const agent = await start(
@@ -631,7 +631,7 @@ test("tightening fx to supervised interrupts the Turn and starts the next with a
       expect(agent.methods()).not.toContain("session/set_config_option");
     }).pipe(onEngine(agent.driver))
   );
-}, 20_000);
+}, 60_000);
 
 const sendAfterModeChange = Effect.gen(function* () {
   yield* dispatch(
@@ -661,7 +661,7 @@ test("a forced Stop reaps the dedicated agent's tool after its cancel goes unans
       expect(agent.methods()).toContain("session/cancel");
     }).pipe(onEngine(agent.driver, { interruptGrace: "200 millis" }))
   );
-}, 20_000);
+}, 60_000);
 
 test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] as const)(
   "a committed Stop settles a pending ACP reconnect without sending the prompt (%s)",
@@ -746,7 +746,7 @@ test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] a
       )
     );
   },
-  25_000
+  60_000
 );
 
 test("Retry after a failed settings change preserves the cursor when the agent cannot resume", async () => {
@@ -783,7 +783,7 @@ test("Retry after a failed settings change preserves the cursor when the agent c
       expect(agent.methods().filter((m) => m === "session/prompt")).toHaveLength(1);
     }).pipe(onEngine(agent.driver))
   );
-}, 20_000);
+}, 60_000);
 
 test("Engine shutdown signals all dedicated processes before waiting for their scopes together", async () => {
   const fake = makeFakeDriver("copilot");
@@ -832,4 +832,4 @@ test("Engine shutdown signals all dedicated processes before waiting for their s
     { signalled: 2, overlapped: true },
   ]);
   expect(fake.sessions.map((each) => each.closed)).toEqual([true, true]);
-}, 20_000);
+}, 60_000);

@@ -133,7 +133,7 @@ test("send back reaches the lead as the user's verdict with their answer", async
   expect(await toLead()).toContain(
     `Send back B2 (claim ${input.head}): Wrap to two lines past four workspaces`
   );
-}, 30_000);
+}, 60_000);
 
 test("an accept the Host refuses tells the lead nothing and can be cancelled", async () => {
   const before = await toLead();
@@ -149,7 +149,7 @@ test("an accept the Host refuses tells the lead nothing and can be cancelled", a
   expect(await toLead()).toEqual(before);
   outbox.cancel(delivery.key);
   expect(outbox.find(id, "B2", null)).toBeNull();
-}, 30_000);
+}, 60_000);
 
 test("a double-tapped send back, and one tapped again after it landed, reach the lead once", async () => {
   const outbox = createVerdictOutbox();
@@ -162,7 +162,7 @@ test("a double-tapped send back, and one tapped again after it landed, reach the
   expect(
     count(await toLead(), `Send back B2 (claim ${input.head}): Keep the chips on one line`)
   ).toBe(1);
-}, 30_000);
+}, 60_000);
 
 // No handed-up claim can be seeded without a worker's binding, so Approve succeeds at the
 // boundary here; the lead's message goes to the real Daemon.
@@ -209,11 +209,11 @@ test.each(["before", "after"] as const)(
 
     expect(count(await toLead(), text)).toBe(1);
   },
-  30_000
+  60_000
 );
 
 test("the composer's message reaches the lead", async () => {
   await connection.run((client) => messageLead(client, id, "Hold B2 until the tokens land"));
 
   expect(await toLead()).toContain("Hold B2 until the tokens land");
-}, 30_000);
+}, 60_000);

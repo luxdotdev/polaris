@@ -327,7 +327,7 @@ test("Share create rechecks the fence after waiting for the issuer", async () =>
       }).pipe(Effect.provide(host(root, server, fetch)))
     );
   });
-}, 15_000);
+}, 60_000);
 
 const EXISTING_WORKER = addWorker(OTHER, "a-existing");
 

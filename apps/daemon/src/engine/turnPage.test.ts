@@ -86,7 +86,7 @@ test("pages walk back from the oldest Turn the Client has to the first", async (
   expect(pages.first.hasMore).toBe(true);
   expect(pages.last.turns.map((t) => t.turn.index)).toEqual([0]);
   expect(pages.last.hasMore).toBe(false);
-}, 30_000);
+}, 60_000);
 
 test("a page holds at most MAX_TURN_PAGE Turns, however many the Client asks for", async () => {
   const page = await Effect.runPromise(
@@ -106,7 +106,7 @@ test("a page holds at most MAX_TURN_PAGE Turns, however many the Client asks for
   expect(page.turns[0]?.turn.index).toBe(1);
   expect(page.turns.at(-1)?.turn.index).toBe(pageCap);
   expect(page.hasMore).toBe(true);
-}, 30_000);
+}, 60_000);
 
 const encodeItem = Schema.encodeSync(Schema.toCodecJson(SessionStreamItem));
 

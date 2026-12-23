@@ -163,7 +163,7 @@ test("an unregistered answer for an old token keeps the registration made since 
       held.length = 0;
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a wake too large to fit is refused here, and the Host's relay socket stays up (RV3 / RX1-6)", async () => {
   await run(
@@ -197,4 +197,4 @@ test("a wake too large to fit is refused here, and the Host's relay socket stays
       held.length = 0;
     })
   );
-}, 30_000);
+}, 60_000);

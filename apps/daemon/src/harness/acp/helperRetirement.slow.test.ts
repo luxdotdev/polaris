@@ -137,5 +137,5 @@ for (const escape of HELPER_ESCAPES)
             HarnessEvent.TurnEnded({ turnId: turn.turnId, status: "completed", error: null })
           );
       },
-      30_000
+      60_000
     );

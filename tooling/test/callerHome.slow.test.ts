@@ -50,7 +50,7 @@ test("ordinary", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+}, 60_000);
 
 test("only live nightly tests take the caller's home", () => {
   const { stdout } = Bun.spawnSync(

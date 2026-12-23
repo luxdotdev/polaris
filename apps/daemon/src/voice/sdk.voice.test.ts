@@ -116,4 +116,4 @@ test("the SDK streams an audio iterator to the relay and yields its snapshots", 
     ["8000 bytes", "", false],
     ["8000 bytes", "", true],
   ]);
-}, 15_000);
+}, 60_000);

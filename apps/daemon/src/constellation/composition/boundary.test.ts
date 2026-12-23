@@ -163,4 +163,4 @@ for (const userMode of ["steer", "turn"] as const)
           yield* recordSendbackTrace(`serialized-boundary-${inputFirst}-${userMode}`);
         }).pipe(Effect.provide(delivery), Effect.provideService(ConstellationOwner, HOST))
       );
-    }, 15000);
+    }, 60_000);

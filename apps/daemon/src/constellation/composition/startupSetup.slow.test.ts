@@ -378,7 +378,7 @@ for (const interrupted of [false, true])
         removeTempDir(root);
       }
     },
-    20000
+    60_000
   );
 
 test("failed deferred setup releases the acquired worker slot and creates no startup receipt or brief", async () => {

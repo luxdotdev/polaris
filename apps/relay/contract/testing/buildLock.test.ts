@@ -51,7 +51,7 @@ test("processes that build at once take turns", async () => {
 
   expect(await exits(children)).toEqual(clean);
   expect(readFileSync(`${path}.log`, "utf8")).toBe("+-".repeat(HOLDERS));
-}, 30_000);
+}, 60_000);
 
 test("locks held by a process that is killed pass to its waiters, one at a time", async () => {
   const holder = start(`

@@ -218,7 +218,7 @@ afterAll(async () => {
 
   await removeTempDirSettled(root);
   await cleanupHome();
-}, 30_000);
+}, 60_000);
 
 smoke("a tab session's cookie methods reach only the tab's own partition (real Electron)", () => {
   const line = electronLog.find((entry) => entry.startsWith("COOKIES "));

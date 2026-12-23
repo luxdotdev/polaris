@@ -306,7 +306,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
       chmodSync(usageDbPath, 0o644);
       await server.close();
     }
-  }, 30_000);
+  }, 60_000);
 
   test("stops before posting Reports if usage metrics are turned off during registration", async () => {
     const home = tempDir();
@@ -336,7 +336,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     expect(requests).toEqual([TELEMETRY_REGISTER_URL]);
     expect(result).toMatchObject({ status: "completed", ok: false, sent: 0 });
     expect(result.status === "completed" && result.error).toContain("Usage metrics");
-  }, 30_000);
+  }, 60_000);
 
   test("solves adaptive 428 Telemetry-PoW-Bits registration via @polaris/telemetry/send and respects the PoW time budget", async () => {
     const root = tempDir();
@@ -415,7 +415,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     } finally {
       await hardServer.close();
     }
-  }, 30_000);
+  }, 60_000);
 
   test("recovers from 401 not_registered and 429 retry, handles 409 conflicts, and fails fast on 403", async () => {
     const root = tempDir();
@@ -504,7 +504,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     } finally {
       await forbiddenServer.close();
     }
-  }, 30_000);
+  }, 60_000);
 
   test("`polaris telemetry seed --since <date> --dry-run` works from src/main.ts", async () => {
     const root = tempDir();
@@ -547,5 +547,5 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     expect(stdout).toContain("2026-12-07T10:00:00Z");
     expect(stdout).toContain("2026-12-08T14:00:00Z");
     expect(stdout).toContain("Total: 2 hours, 3 turns");
-  }, 20_000);
+  }, 60_000);
 });

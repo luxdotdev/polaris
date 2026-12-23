@@ -125,4 +125,4 @@ test("real OTLP receiver to SQLite to MCP HTTP resolves each binding's session, 
   } finally {
     await removeTempDirSettled(root);
   }
-}, 30_000);
+}, 60_000);

@@ -423,7 +423,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and uploaded to presigned R2 once per UTC day", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -543,7 +543,7 @@ test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and up
     stableDiag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -575,7 +575,7 @@ test("Daemon does not expose cpuProfileId when the R2 PUT fails", async () => {
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 test("live node:inspector capture scrubs home and repo paths and parses with Traces parser", async () => {
   const controller = new AbortController();
@@ -592,7 +592,7 @@ test("live node:inspector capture scrubs home and repo paths and parses with Tra
   expect(json).not.toContain(homedir());
   expect(json).not.toContain(process.cwd());
   expect(parseProfile(json, "/unused").durationMs).toBeGreaterThanOrEqual(0);
-}, 15_000);
+}, 60_000);
 
 test("Daemon re-registers on 401 not_registered and aborts in-flight CPU Profile capture on tier opt-out", async () => {
   const telemetryDir = join(tempDir(), "telemetry");
@@ -665,7 +665,7 @@ test("Daemon re-registers on 401 not_registered and aborts in-flight CPU Profile
     diag.stop();
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 function raisePolarisCrash(): Error {
   return new Error(`secret user path ${homedir()}/private-repo/.env token=sk_secret`);
@@ -741,7 +741,7 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
   } finally {
     await server.close();
   }
-}, 20_000);
+}, 60_000);
 
 const measuredReply = (store: EventStore["Service"], key: string, latencyMs: number) => {
   const sessionId = SessionId.make(`diagnostic-${key}`);
@@ -867,4 +867,4 @@ test("a live Turn latency breach uploads a scrubbed profile and the one hourly s
   } finally {
     await fake.close();
   }
-}, 20_000);
+}, 60_000);

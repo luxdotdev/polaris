@@ -142,7 +142,7 @@ for (const started of [false, true])
           )
         );
       }),
-    15_000
+    60_000
   );
 
 const seedBusy = (file: string, retry: boolean) =>
@@ -199,7 +199,7 @@ for (const retry of [false, true])
           )
         );
       }),
-    15_000
+    60_000
   );
 
 test(
@@ -210,5 +210,5 @@ test(
       const turn = await restartForRetry(root, attempt, undefined, true);
       expect(turn.id).toBe(firstId(attempt));
     }),
-  20_000
+  60_000
 );

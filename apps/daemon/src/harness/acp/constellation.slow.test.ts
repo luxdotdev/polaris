@@ -422,7 +422,7 @@ test.each([
       }).pipe(Effect.provide(layer))
     );
   },
-  25_000
+  60_000
 );
 
 test("an internal fx claim hold ends the Turn unclaimed and the Lead hears that the Worker stopped", async () => {
@@ -493,7 +493,7 @@ test("an internal fx claim hold ends the Turn unclaimed and the Lead hears that 
       expect(fake.methods()).not.toContain("fake/mcp");
     }).pipe(Effect.provide(layer))
   );
-}, 25_000);
+}, 60_000);
 
 test("Auto Edits refuses fx dispatch and remote placement before a Worker Session is created", async () => {
   const { layer, seed, fake, head, repo } = await workerWorld("auto-edits", () => ({}));
@@ -561,7 +561,7 @@ test("Auto Edits refuses fx dispatch and remote placement before a Worker Sessio
       expect(fake.received()).toEqual([]);
     }).pipe(Effect.provide(layer))
   );
-}, 15_000);
+}, 60_000);
 
 const leadAutoEdits = Effect.gen(function* () {
   yield* (yield* Engine).dispatch({
@@ -629,7 +629,7 @@ test("fx placement prepared under auto is refused if the Lead changes modes befo
       expect(fake.methods()).not.toContain("session/prompt");
     }).pipe(Effect.provide(layer))
   );
-}, 15_000);
+}, 60_000);
 
 test("an fx Attempt queued for a worker slot refuses its first Turn after the Lead switches to Auto Edits", async () => {
   const gate = Latch.makeUnsafe(false);
@@ -664,7 +664,7 @@ test("an fx Attempt queued for a worker slot refuses its first Turn after the Le
       expect(fake.methods()).not.toContain("session/prompt");
     }).pipe(Effect.provide(layer))
   );
-}, 25_000);
+}, 60_000);
 
 test("a running fx Worker retains its dispatched mode and Turn when the Lead switches to Auto Edits", async () => {
   const { layer, seed, fake } = await workerWorld("auto", () => ({
@@ -696,4 +696,4 @@ test("a running fx Worker retains its dispatched mode and Turn when the Lead swi
       expect(fake.methods()).not.toContain("session/cancel");
     }).pipe(Effect.provide(layer))
   );
-}, 25_000);
+}, 60_000);

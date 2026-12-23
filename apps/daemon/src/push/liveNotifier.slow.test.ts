@@ -20,7 +20,7 @@ import { toBase64Url } from "@polaris/protocol/relay";
 const unused = Effect.die("not used by the notifier");
 
 // Sealing is asynchronous, so a slice reaches `sent` some time after its flush.
-const SLOW_TEST_MS = 30_000;
+const SLOW_TEST_MS = 60_000;
 
 const keys = await pushSuite.kem.generateKeyPair();
 

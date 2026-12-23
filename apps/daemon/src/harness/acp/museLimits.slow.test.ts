@@ -130,7 +130,7 @@ test.skipIf(process.platform === "win32")(
       fake.remove();
     }
   },
-  15_000
+  60_000
 );
 
 const runner = join(import.meta.dir, "museLimitsLinearGuard.runner.testing.ts");

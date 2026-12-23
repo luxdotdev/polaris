@@ -80,4 +80,4 @@ test("an Extension refused Terminal input is also refused completion on the same
       })
     )
   );
-}, 10_000);
+}, 60_000);

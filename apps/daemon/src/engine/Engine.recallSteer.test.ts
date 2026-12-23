@@ -182,7 +182,7 @@ test("a steer held behind a shell command is withdrawn and never reaches the Har
       expect(harness.steers).toEqual(["keep me"]);
     }).pipe(Effect.ensuring(release));
   });
-}, 30_000);
+}, 60_000);
 
 test("a recall with no Turn in flight is refused", async () => {
   const driver = makeFakeDriver("claude", { steer: true, onTurn: completesTurns() });

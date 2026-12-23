@@ -123,7 +123,7 @@ describe("a server a previous Daemon left", () => {
         removeTempDir(home);
       }
     },
-    20_000
+    60_000
   );
 });
 

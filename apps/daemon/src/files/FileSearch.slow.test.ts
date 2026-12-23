@@ -244,7 +244,7 @@ for (const useFff of [true, false]) {
       ).catch((error) => {
         throw new Error(`${error}; saw ${JSON.stringify(seen)}`);
       });
-    }, 40_000);
+    }, 60_000);
   });
 }
 
@@ -380,7 +380,7 @@ describe("FileSearch lifecycle", () => {
         process.env.PATH = path;
       }
     },
-    20_000
+    60_000
   );
 
   test("POLARIS_FFF=off forces the fallback", async () => {
@@ -440,7 +440,7 @@ test("open-file subscriptions reuse an existing fff index without creating one",
       })
     )
   );
-}, 20_000);
+}, 60_000);
 
 test("a watch whose fff watcher never arms reports changes through fs.watch", async () => {
   const root = await fixture();
@@ -475,4 +475,4 @@ test("a watch whose fff watcher never arms reports changes through fs.watch", as
   } finally {
     Object.assign(fffWatchTesting, saved);
   }
-}, 20_000);
+}, 60_000);

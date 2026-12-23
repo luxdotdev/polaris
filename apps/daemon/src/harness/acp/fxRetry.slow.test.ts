@@ -155,7 +155,7 @@ test.each([
 
     expect(replies.map(({ text }) => text)).toEqual(status === "completed" ? ["Done"] : []);
   },
-  20_000
+  60_000
 );
 
 test.each(["committed Stop", "driver Interrupt"])(

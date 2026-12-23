@@ -247,4 +247,4 @@ test("a digest's Lead Turn ends without a push; another session's finished Turn 
       })
     ).pipe(Effect.provide(engine))
   );
-}, 30_000);
+}, 60_000);

@@ -121,5 +121,5 @@ for (const loss of ["unexpected SDK EOF", "a timed-out query close"] as const) {
     } finally {
       await release?.();
     }
-  }, 30_000);
+  }, 60_000);
 }

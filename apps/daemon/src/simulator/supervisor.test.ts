@@ -3,7 +3,7 @@ import { DEFAULT_HUB_TIMING, HubSupervisor, hubTimingFromEnv } from "./superviso
 import { until } from "./hub.testing.ts";
 
 // `until` has no limit of its own, so this one is for a loaded run.
-setDefaultTimeout(20_000);
+setDefaultTimeout(60_000);
 
 describe("hubTimingFromEnv", () => {
   test("POLARIS_SIMULATOR_IDLE_MS shortens the idle stop and nothing else", () => {

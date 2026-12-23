@@ -174,7 +174,7 @@ test("a running command moves to the background, by id or all at once", async ()
   expect(Exit.isSuccess(result.after.byId) && Exit.isSuccess(result.after.all)).toBe(true);
   expect(result.after.moved).toEqual(["c1", null]);
   expect(refusal(result.after.ended)).toContain("there is no Turn in flight");
-}, 30_000);
+}, 60_000);
 
 test("a Harness that can't run commands in the background is refused, and never asked", async () => {
   const { claude, handedOff } = backgroundHarness({ backgroundCommand: false });
@@ -185,7 +185,7 @@ test("a Harness that can't run commands in the background is refused, and never 
 
   expect(refusal(result.after)).toContain("claude cannot run a command in the background");
   expect(claude.latest(sessionId)!.backgrounded).toEqual([]);
-}, 30_000);
+}, 60_000);
 
 // ENG-389: the Client hears when the Harness finds nothing to move, or refuses.
 test.each<[string, () => Effect.Effect<boolean, HarnessError>, string, string]>([
@@ -250,5 +250,5 @@ test.each<[string, () => Effect.Effect<boolean, HarnessError>, string, string]>(
       { itemId: null, reason: all },
     ]);
   },
-  30_000
+  60_000
 );

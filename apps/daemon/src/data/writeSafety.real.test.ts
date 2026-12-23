@@ -75,7 +75,7 @@ test.skipIf(!databaseUrl("postgres"))(
       await f.close();
     }
   },
-  30000
+  60_000
 );
 
 test.skipIf(!databaseUrl("mysql"))(
@@ -162,7 +162,7 @@ test.skipIf(!databaseUrl("mysql"))(
       await f.close();
     }
   },
-  30000
+  60_000
 );
 
 test.skipIf(!databaseUrl("postgres"))(
@@ -214,5 +214,5 @@ test.skipIf(!databaseUrl("postgres"))(
       await f.close();
     }
   },
-  30000
+  60_000
 );

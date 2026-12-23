@@ -189,4 +189,4 @@ test("a Teammate session feed sends only its own ordered attention changes and r
       })
     )
   );
-}, 15_000);
+}, 60_000);

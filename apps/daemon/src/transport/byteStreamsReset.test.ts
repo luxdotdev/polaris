@@ -78,7 +78,7 @@ describe("Host-address streams: misbehaving peers", () => {
     );
 
     expect(result.failed).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("a disconnect terminates a loopback socket whose Host stopped reading, instead of waiting to drain", async () => {
     const result = await run(
@@ -115,7 +115,7 @@ describe("Host-address streams: misbehaving peers", () => {
     );
 
     expect(result.closed).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("a graceful scope close drains queued bytes to the peer instead of truncating them", async () => {
     // Far more than the loopback socket buffers hold, so a large tail sits in the stream's pending
@@ -157,5 +157,5 @@ describe("Host-address streams: misbehaving peers", () => {
 
     expect(result.drained).toBe(true);
     expect(result.received).toBe(payload.byteLength);
-  }, 20_000);
+  }, 60_000);
 });

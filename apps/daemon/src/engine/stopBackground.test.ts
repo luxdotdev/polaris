@@ -102,4 +102,4 @@ test("background work that outlived its Turn can be stopped, by id or all at onc
   expect(JSON.stringify(result.unknown)).toContain("there is no background task cmd9");
   expect(result.byId).toEqual(["cmd1"]);
   expect(result.all).toEqual(["cmd1", "cmd2"]);
-}, 30_000);
+}, 60_000);

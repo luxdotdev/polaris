@@ -13,4 +13,4 @@ test("the Daemon's git is the one on PATH, never a git planted in the repository
 
   expect(await gitText(root, ["status", "--porcelain"])).toBe("");
   expect(planted.filter((p) => recorded(p) !== null)).toEqual([]);
-}, 30_000);
+}, 60_000);

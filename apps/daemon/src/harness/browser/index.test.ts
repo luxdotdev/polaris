@@ -309,5 +309,5 @@ describe("BrowserMcp", () => {
     expect(signals.slice(0, 2).every((signal) => signal.aborted)).toBe(true);
     expect(h.logs.join("\n")).toContain("installing agent-browser failed (timed out after 0 min)");
     expect(signals).toHaveLength(3);
-  }, 15_000);
+  }, 60_000);
 });

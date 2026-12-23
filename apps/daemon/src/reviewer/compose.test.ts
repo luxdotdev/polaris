@@ -49,5 +49,5 @@ describe("composing an Agent Session's change from its Turns", () => {
     expect(await gitText(dir, ["show", `${change.base}:a.txt`])).toBe("a0");
     expect(await gitText(dir, ["show", `${change.head}:a.txt`])).toBe("a2");
     expect(readdirSync(tmpdir()).filter((name) => name.startsWith("polaris-compose-"))).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });

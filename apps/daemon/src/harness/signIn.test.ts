@@ -127,4 +127,4 @@ test("a Turn refused for its sign-in re-probes and shows Codex signed out until 
       });
     }).pipe(Effect.scoped, Effect.provide(Availability.layer({ env: host.env, bench: false })))
   );
-}, 30_000);
+}, 60_000);

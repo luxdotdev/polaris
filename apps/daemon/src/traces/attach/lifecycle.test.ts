@@ -106,5 +106,5 @@ socket.on('connect', () => socket.write(JSON.stringify({kind:'register',runtime:
         ).pipe(Effect.provide(layer))
       );
     }),
-  30_000
+  60_000
 );

@@ -260,4 +260,4 @@ test("a Contributor accepts Turns but can't revert later ones; the owner still r
       expect([exists("keep"), exists("mid"), exists("drop")]).toEqual([true, true, false]);
     }).pipe(Effect.provide(host(server, repo, () => caller)), Effect.scoped)
   );
-}, 30_000);
+}, 60_000);

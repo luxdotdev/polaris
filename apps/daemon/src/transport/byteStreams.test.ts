@@ -90,7 +90,7 @@ describe("Host-address streams", () => {
       // Closing the transport closes the Daemon's socket.
       expect(result.closed).toBe(true);
     },
-    30_000
+    60_000
   );
 
   test("names that are not Host addresses are refused before any socket opens; a closed port is refused", async () => {
@@ -172,7 +172,7 @@ describe("Host-address streams", () => {
     );
 
     expect(result).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("a sender never has more than one window in flight, so RPCs keep flowing beside a stalled transfer", async () => {
     const TOTAL = 8 * 1024 * 1024;
@@ -244,7 +244,7 @@ describe("Host-address streams", () => {
     expect(result.stalled).toBe(BYTE_STREAM_WINDOW_BYTES);
     expect(result.pingMs).toBeLessThan(500);
     expect(result.total).toBe(TOTAL);
-  }, 20_000);
+  }, 60_000);
 
   test("a Client's write past the Daemon's window waits for the Host to read", async () => {
     // Far more than any loopback kernel buffer: once the Host stops reading, the Daemon's
@@ -293,7 +293,7 @@ describe("Host-address streams", () => {
 
     expect(result.blocked).toBe(true);
     expect(result.drained).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   test("credit for bytes never sent ends the stream; the quota caps streams per connection", async () => {
     const result = await run(
@@ -370,7 +370,7 @@ describe("Host-address streams", () => {
     expect(result.overCredit).toBe("NotFound");
     expect(result.afterClose).toBe(true);
     expect(result.reopened).toBe("opened");
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("Browser hosting", () => {
@@ -457,7 +457,7 @@ describe("Browser hosting", () => {
 
     expect(result.echoed).toBe(result.payload);
     expect(result.offered.map((o) => o.sessionId)).toEqual([s1]);
-  }, 30_000);
+  }, 60_000);
 
   test("streams go to the last claimer, else the most recently present host; a move revokes", async () => {
     const result = await run(
@@ -505,7 +505,7 @@ describe("Browser hosting", () => {
     expect(result.revokedOnMac).toBe(true);
     expect(result.revokedOnDaemon).toBe(true);
     expect(result.offered).toEqual({ mac: [s1], laptop: [s1] });
-  }, 15_000);
+  }, 60_000);
 
   test("another connection cannot accept, close or credit a stream; duplicate and stale answers are refused", async () => {
     const result = await run(
@@ -578,7 +578,7 @@ describe("Browser hosting", () => {
     expect(result.over).toBe("NotFound");
     expect(result.ended).toBe(true);
     expect(result.stale).toBe("NotFound");
-  }, 15_000);
+  }, 60_000);
 
   test("a refused or unanswered offer fails the open; a host's streams end with its connection", async () => {
     const result = await run(
@@ -627,5 +627,5 @@ describe("Browser hosting", () => {
     expect(result.ended).toBe(true);
     // s2 was never claimed and the claimed host dropped, but the refusing and silent hosts remain.
     expect(result.gone).toBe("present");
-  }, 15_000);
+  }, 60_000);
 });

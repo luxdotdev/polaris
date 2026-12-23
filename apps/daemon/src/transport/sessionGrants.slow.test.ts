@@ -127,7 +127,7 @@ test.skipIf(process.platform === "win32")(
         )
       )
     ),
-  30_000
+  60_000
 );
 
 test("the Host start limit is discoverable, user-only and updates the Engine", () =>

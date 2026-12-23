@@ -383,7 +383,7 @@ test("registering a Host ID again with a new Host closes the old link; calls rea
 
   expect(before.received).toHaveLength(1);
   expect(after.received).toHaveLength(1);
-}, 30_000);
+}, 60_000);
 
 test("a body over the cap is refused before it is read in full", async () => {
   const ada = await person();
@@ -434,4 +434,4 @@ test("a link closes its relay socket once idle, and the next call opens a new on
   await client.callTool({ name: "delegate", arguments: { workspace: "w", prompt: "p" } });
   expect(studio.handshakes).toBe(2);
   await client.close();
-}, 30_000);
+}, 60_000);

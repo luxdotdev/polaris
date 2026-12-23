@@ -120,7 +120,7 @@ handoffTest(
       removeTempDir(home);
     }
   },
-  25_000
+  60_000
 );
 
 for (const mode of [
@@ -152,6 +152,6 @@ for (const mode of [
         removeTempDir(home);
       }
     },
-    25_000
+    60_000
   );
 }

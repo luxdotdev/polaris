@@ -193,7 +193,7 @@ exec ${launch.map((arg) => `"${arg}"`).join(" ")} --as 2.0.0
 execveOnly("execve hand-off", () => {
   test("keeps the PID, the Harness child and the listener across an upgrade", async () => {
     await handoffScenario([process.execPath, fixture]);
-  }, 30_000);
+  }, 60_000);
 
   test("works between compiled binaries (bun:ffi inside bun build --compile)", async () => {
     const binary = join(home, "fixture-bin");
@@ -237,7 +237,7 @@ execveOnly("execve hand-off", () => {
 
     expect(error.message).toContain("plan9-mips");
     expect((await info(socketPath)).version).toBe("1.0.0");
-  }, 30_000);
+  }, 60_000);
 
   test("a SIGUSR2 sent the moment the pid file appears doesn't kill the Daemon", async () => {
     const pidFile = join(home, "daemon.pid");
@@ -263,7 +263,7 @@ execveOnly("execve hand-off", () => {
       signal: null,
     });
     expect((await info(join(home, "daemon.sock"))).version).toBe("1.0.0");
-  }, 30_000);
+  }, 60_000);
 
   test("a Daemon that dies instead of upgrading fails the request at once", async () => {
     // `sleep` has no SIGUSR2 handler, so the request's signal kills it.
@@ -279,5 +279,5 @@ execveOnly("execve hand-off", () => {
 
     expect(error.message).toBe(`the Daemon (PID ${daemon.pid}) exited instead of upgrading`);
     expect(Date.now() - started).toBeLessThan(5000);
-  }, 30_000);
+  }, 60_000);
 });

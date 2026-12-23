@@ -11,7 +11,7 @@ import { SimulatorMcp, SimulatorMcpLive } from "./index.ts";
 import { callTool } from "./mcp.testing.ts";
 
 // The fake hub's waits (`until`) allow 10 s on a loaded run.
-setDefaultTimeout(20_000);
+setDefaultTimeout(60_000);
 
 const SESSION = SessionId.make("feed-session");
 

@@ -91,7 +91,7 @@ test.each(["Stop", "unexpected exit"])(
       await finishOutput();
     }
   },
-  20_000
+  60_000
 );
 
 test("Cursor's unscoped to-do requests reach only the owner of an unambiguous tool call", async () => {
@@ -166,7 +166,7 @@ test("Cursor's unscoped to-do requests reach only the owner of an unambiguous to
   } finally {
     fake.remove();
   }
-}, 20_000);
+}, 60_000);
 
 test("a confirmed ACP exit drains buffered updates before closing", async () => {
   const { child, finishOutput } = startUnresponsiveAgent();
@@ -210,7 +210,7 @@ test("a confirmed ACP exit drains buffered updates before closing", async () => 
     await child.exited;
     await finishOutput();
   }
-}, 20_000);
+}, 60_000);
 
 type Stdin = ReturnType<typeof spawnAgentProcess>["child"]["stdin"];
 
@@ -330,7 +330,7 @@ test.each(["thrown", "rejected, as for a 16 KiB line"])(
       fake.remove();
     }
   },
-  20_000
+  60_000
 );
 
 test("Stop with lines queued behind a starved socket sends nothing more and leaves no retry timer", async () => {
@@ -385,7 +385,7 @@ test("Stop with lines queued behind a starved socket sends nothing more and leav
   } finally {
     fake.remove();
   }
-}, 20_000);
+}, 60_000);
 
 test("Stop still stops the agent when ending its stdin throws EPIPE", async () => {
   const fake = fakeBinary({});
@@ -419,4 +419,4 @@ test("Stop still stops the agent when ending its stdin throws EPIPE", async () =
   } finally {
     fake.remove();
   }
-}, 20_000);
+}, 60_000);

@@ -227,7 +227,7 @@ test(
         expect(yield* f.engine.sessionStartLimit).toBe(5);
       })
     ),
-  30_000
+  60_000
 );
 
 test.skipIf(process.platform === "win32")(
@@ -378,5 +378,5 @@ test.skipIf(process.platform === "win32")(
         });
       })
     ),
-  30_000
+  60_000
 );

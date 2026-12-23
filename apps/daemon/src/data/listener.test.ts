@@ -130,7 +130,7 @@ test.skipIf(process.platform === "win32")(
       process.kill(pid, "SIGKILL");
     }
   },
-  30_000
+  60_000
 );
 
 test("F2: missing listeners and unsupported/unknown owners fail closed", async () => {

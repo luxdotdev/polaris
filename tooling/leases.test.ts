@@ -142,7 +142,7 @@ posix(
     holder.kill("SIGKILL");
     expect(await Promise.all(contenders.map((child) => child.exited))).toEqual([0, 0, 0, 0, 0, 0]);
   },
-  15_000
+  60_000
 );
 
 test("an unknown lease or a missing command is a usage error", async () => {

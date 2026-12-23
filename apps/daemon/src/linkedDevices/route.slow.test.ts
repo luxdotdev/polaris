@@ -353,7 +353,7 @@ test("a linked device reaches the Daemon with Client power and is recorded as th
       })
     )
   );
-}, 30_000);
+}, 60_000);
 
 test("a Linked Device keeps one session: a new handshake from it ends the one before", async () => {
   await Effect.runPromise(
@@ -398,7 +398,7 @@ test("a Linked Device keeps one session: a new handshake from it ends the one be
       })
     )
   );
-}, 30_000);
+}, 60_000);
 
 test("a watcher sees a device's presence flip as its session opens and closes (ENG-629)", async () => {
   await Effect.runPromise(
@@ -447,7 +447,7 @@ test("a watcher sees a device's presence flip as its session opens and closes (E
       })
     )
   );
-}, 30_000);
+}, 60_000);
 
 test("unknown keys, someone else's key and a used or wrong link are refused", async () => {
   await Effect.runPromise(
@@ -505,7 +505,7 @@ test("unknown keys, someone else's key and a used or wrong link are refused", as
       })
     )
   );
-}, 40_000);
+}, 60_000);
 
 test("a cancelled, replaced or abandoned link no longer links (RX1-2)", async () => {
   await Effect.runPromise(
@@ -547,7 +547,7 @@ test("a cancelled, replaced or abandoned link no longer links (RX1-2)", async ()
       })
     )
   );
-}, 40_000);
+}, 60_000);
 
 test("a phone that unlinks itself is refused from then on (RX1-3)", async () => {
   await Effect.runPromise(
@@ -579,7 +579,7 @@ test("a phone that unlinks itself is refused from then on (RX1-3)", async () => 
       })
     )
   );
-}, 30_000);
+}, 60_000);
 
 test("the Daemon declares its peers again after the relay restarts", async () => {
   await Effect.runPromise(
@@ -607,7 +607,7 @@ test("the Daemon declares its peers again after the relay restarts", async () =>
       })
     )
   );
-}, 40_000);
+}, 60_000);
 
 test.each(["cancelled", "expired"] as const)(
   "a link %s after the device proved it, before it completed, links nothing (RX2-2)",
@@ -661,5 +661,5 @@ test.each(["cancelled", "expired"] as const)(
       )
     );
   },
-  40_000
+  60_000
 );

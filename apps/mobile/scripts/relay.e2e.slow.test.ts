@@ -100,7 +100,7 @@ test("a v2 link names every Host, the linking one first", async () => {
   );
 
   expect(hosts.map((h) => h.hostName)).toEqual([link.hostName, "Mac Studio"]);
-}, 30_000);
+}, 60_000);
 
 test("a used link is refused, so the relay or a second phone can't reuse it", async () => {
   const offer = await Effect.runPromise(host.client["devices.link"]());
@@ -111,7 +111,7 @@ test("a used link is refused, so the relay or a second phone can't reuse it", as
 
   const failure = await Effect.runPromise(Effect.flip(linkDevice(envelope, second, "Second")));
   expect(failure.reason).toBe("no-answer");
-}, 30_000);
+}, 60_000);
 
 test("a linked device connects with Client power, and its feed resumes across a relay restart", async () => {
   const { device, hosts } = await linkFresh();

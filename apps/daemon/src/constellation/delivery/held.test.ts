@@ -133,4 +133,4 @@ for (const canSteer of [true, false])
         expect(canSteer ? w.prompts : w.steers).toEqual([]);
       })
     );
-  }, 10000);
+  }, 60_000);

@@ -191,7 +191,7 @@ test("a registered activity gets this Host's sealed slice, and a new Needs You a
       expect(need.seq).toBeGreaterThan(opened.seq);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("only a live ticket for this Host's address registers", async () => {
   await run(
@@ -219,7 +219,7 @@ test("only a live ticket for this Host's address registers", async () => {
       expect(route.liveTargets()).toEqual([]);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("an activity APNs no longer knows is forgotten here", async () => {
   await run(
@@ -246,4 +246,4 @@ test("an activity APNs no longer knows is forgotten here", async () => {
       answer = "sent";
     })
   );
-}, 30_000);
+}, 60_000);

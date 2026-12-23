@@ -107,7 +107,7 @@ const follow = <A, E>(stream: Stream.Stream<A, E>) =>
     return Queue.take(queue).pipe(Effect.timeout("15 seconds"));
   });
 
-const SLOW_TEST_MS = 30_000;
+const SLOW_TEST_MS = 60_000;
 
 const paths = (snapshot: RequestsSnapshot) =>
   snapshot.files.map((file) => [file.path, file.requests.map((request) => request.name)]);

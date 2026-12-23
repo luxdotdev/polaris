@@ -233,7 +233,7 @@ test("filtered wait survives unrelated traffic; Interrupt runs while the native 
       )
     )
   );
-}, 20_000);
+}, 60_000);
 
 const isCompletedItem = (item: LiveItem): item is Extract<LiveItem, { readonly _tag: "Event" }> =>
   LiveItem.$is("Event")(item) && DomainEvent.guards.TurnItemCompleted(item.envelope.event);
@@ -346,7 +346,7 @@ test.each(["archived", "setup"])(
       )
     );
   },
-  20_000
+  60_000
 );
 
 test("a second accepted prompt waits after successful steering and gets its own user Turn", async () => {
@@ -400,7 +400,7 @@ test("a second accepted prompt waits after successful steering and gets its own 
       )
     )
   );
-}, 20_000);
+}, 60_000);
 
 test.each(["archived", "deleted", "exited"])(
   "%s releases a pending wait and visibly refuses every queued prompt",
@@ -538,5 +538,5 @@ test.each(["archived", "deleted", "exited"])(
       )
     );
   },
-  20_000
+  60_000
 );

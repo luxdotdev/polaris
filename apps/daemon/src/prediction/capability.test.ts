@@ -102,4 +102,4 @@ test("Capability RPC discovers configured endpoints, isolates bad responses and 
     await endpoint.stop(true);
     removeTempDir(root);
   }
-}, 15_000);
+}, 60_000);

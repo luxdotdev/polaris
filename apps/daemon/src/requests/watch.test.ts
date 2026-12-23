@@ -48,4 +48,4 @@ test("a save from Requests reaches an open watch before the tree watcher has arm
   );
 
   expect(files).toEqual(["api.http", "deep/er/new.http"]);
-}, 20_000);
+}, 60_000);

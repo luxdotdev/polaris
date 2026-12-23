@@ -181,7 +181,7 @@ test("a session gets the Browser, the Simulator and computer use under Claude's 
   expect(outcome.call.result.isError).toBeUndefined();
   expect(outcome.call.result.content[0]?.text).toContain("TextEdit");
   expect(calls.some((args) => args.includes("list-apps"))).toBe(true);
-}, 20_000);
+}, 60_000);
 
 test("a Host with no Simulator support and no desktop adds neither server", async () => {
   const { runner } = fakeRunner({});
@@ -270,4 +270,4 @@ test("Antigravity CLI gets every server behind one polaris gateway entry, and a 
   );
   expect(outcome.call.result.content[1]?.text).toContain("TextEdit");
   expect(calls.some((args) => args.includes("list-apps"))).toBe(true);
-}, 20_000);
+}, 60_000);

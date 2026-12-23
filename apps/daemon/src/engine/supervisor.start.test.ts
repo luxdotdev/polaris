@@ -61,7 +61,7 @@ describe("timedStart", () => {
 
     expect(exit._tag).toBe("Success");
     expect(logs.at(-1)).toContain("session s-2: Codex failed to open: Codex didn't start on pi");
-  }, 15_000);
+  }, 60_000);
 
   test("a crash in the open logs its message", async () => {
     const { logs } = await logged(

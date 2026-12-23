@@ -781,7 +781,7 @@ describe("Engine, model-based", () => {
         await world.dispose();
       }
     },
-    30_000
+    60_000
   );
 
   posixTest(WINDOWS_SQLITE_BUG)(

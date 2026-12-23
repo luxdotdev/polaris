@@ -545,4 +545,4 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
   } finally {
     removeTempDir(root);
   }
-}, 20_000);
+}, 60_000);

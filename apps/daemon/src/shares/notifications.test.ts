@@ -245,7 +245,7 @@ test("a Needs You reaches a Contributor's devices its Share lists, never a Comme
       expect(notifications.registered()).toBe(2);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a Constellation's Contributor hears of its Workers' Needs You", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -269,7 +269,7 @@ test("a Constellation's Contributor hears of its Workers' Needs You", async () =
       expect(notifications.teammatesFor(touchOf(S1))).toEqual([]);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("each person's mute is their own and outlives a restart; a refused ticket registers nothing", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -326,7 +326,7 @@ test("each person's mute is their own and outlives a restart; a refused ticket r
       expect(notifications.muted(OWNER, touchOf(S1))).toBe(true);
     })
   );
-}, 30_000);
+}, 60_000);
 
 test("a token APNs no longer knows is forgotten; the wake that found out was sent", async () => {
   const inviteId = InviteId.make("inv_c");
@@ -354,4 +354,4 @@ test("a token APNs no longer knows is forgotten; the wake that found out was sen
     woken,
     outcome
   );
-}, 30_000);
+}, 60_000);

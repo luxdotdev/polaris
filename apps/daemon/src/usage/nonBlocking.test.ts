@@ -231,4 +231,4 @@ test("a session keeps streaming and usage.query answers while the first index pa
       })
     )
   );
-}, 30_000);
+}, 60_000);

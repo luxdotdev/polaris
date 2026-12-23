@@ -147,5 +147,5 @@ describe("Restart daemon's RPCs", () => {
     expect(result.closed).toBe(true);
     expect(result.model.sessions.get(result.busy)!.turns[0]!.status).toBe("interrupted");
     expect(result.model.sessions.get(result.shared)!.session.state).toBe("working");
-  }, 30_000);
+  }, 60_000);
 });

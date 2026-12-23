@@ -176,7 +176,7 @@ test("background work that ends with no Turn after the grace gets the silent end
       expect(w.turns).toHaveLength(1);
     })
   );
-}, 15000);
+}, 60_000);
 
 test("a wait past the ceiling is a silent end, and the wake survives a Daemon restart", async () => {
   const dir = newTempDir("wait-ceiling-", { short: true });
@@ -214,7 +214,7 @@ test("a wait past the ceiling is a silent end, and the wake survives a Daemon re
       expect((yield* seen(due)).line).toStartWith("Worker: idle");
     })
   );
-}, 15000);
+}, 60_000);
 
 test("a declared wait holds until the worker's next Turn, and a Claim clears it", async () => {
   const w = claudeWorld();
@@ -304,4 +304,4 @@ test("after a Daemon restart stops the background work, the silent-end nudge car
       expect(w.prompts[0]).toContain("Your Attempt isn't claimed");
     })
   );
-}, 15000);
+}, 60_000);

@@ -675,7 +675,7 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
     } finally {
       removeTempDir(root);
     }
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {

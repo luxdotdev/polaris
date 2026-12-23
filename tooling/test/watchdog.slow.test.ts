@@ -183,7 +183,7 @@ test("detaches a child", () => {
       expect(output).toContain("bun test was killed by SIGKILL, last in b.test.ts");
       expect(output).toContain("last result: (pass) first");
     },
-    20_000
+    60_000
   );
 
   test.each([
@@ -201,7 +201,7 @@ test("detaches a child", () => {
       expect(code).toBe(exit);
       expect(output).not.toContain("stalled");
     },
-    20_000
+    60_000
   );
 
   test("uses the common timeout by default and permits an explicit timeout", async () => {
@@ -211,7 +211,7 @@ test("detaches a child", () => {
 
     expect((await watch(dir, 30)).code).toBe(0);
     expect((await watch(dir, 30, false, ["--timeout=20"])).code).toBe(1);
-  }, 30_000);
+  }, 60_000);
 
   /** Each file waits for the other's flag, so the run passes only when both run at once. */
   const rendezvous = (mine: string, theirs: string, limitMs: number) =>
@@ -289,7 +289,7 @@ test("detaches a child", () => {
       if (skipped === 0) expect(output).not.toContain("nightly test file(s)");
       else expect(output).toContain(`Skipped ${skipped} nightly test file(s)`);
     },
-    20_000
+    60_000
   );
 
   test.each(["slow", "nightly"])(
@@ -299,7 +299,7 @@ test("detaches a child", () => {
 
       expect(code).toBe(0);
     },
-    20_000
+    60_000
   );
 
   test("an unknown tier fails the run", async () => {
@@ -309,7 +309,7 @@ test("detaches a child", () => {
 
     expect(code).not.toBe(0);
     expect(output).toContain("--tier must be fast, slow, nightly or all");
-  }, 20_000);
+  }, 60_000);
 
   test("a fast file over its 2 s budget is listed, also in the GitHub job summary, and the run still passes", async () => {
     const dir = suite({
@@ -331,7 +331,7 @@ test("detaches a child", () => {
     expect(listed).toContain("over.test.ts");
     expect(listed).not.toContain("exempt.slow.test.ts");
     expect(readFileSync(summary, "utf8")).toMatch(/\| `[^`]*over\.test\.ts` \| \d+\.\d s \|/);
-  }, 20_000);
+  }, 60_000);
 
   test("a package without a bunfig gets isolated homes, including Bun subprocesses with implicit env", async () => {
     const dir = suite({
@@ -358,7 +358,7 @@ test("home", () => {
     expect(code).toBe(0);
     expect(home).toMatch(/polaris-test-run-[^/\\]+[/\\]polaris-home$/);
     expect(childHome).toMatch(/polaris-test-env-[^/\\]+$/);
-  }, 20_000);
+  }, 60_000);
 
   const tearSuite = (files: Record<string, string>) => {
     const dir = suite(files);

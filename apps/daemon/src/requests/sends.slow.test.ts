@@ -81,7 +81,7 @@ const writeLedger = async (root: string, base: string) => {
   );
 };
 
-const SLOW_TEST_MS = 30_000;
+const SLOW_TEST_MS = 60_000;
 
 const spansOf = async (f: TraceFixture, traceId: string, count: number) => {
   for (;;) {

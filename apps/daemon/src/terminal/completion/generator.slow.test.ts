@@ -13,7 +13,7 @@ import { TerminalRpcs, TerminalRpcsLive } from "../TerminalRpcs.ts";
 import { TerminalsLive } from "../Terminals.ts";
 import type { Request } from "./command.ts";
 
-setDefaultTimeout(30_000);
+setDefaultTimeout(60_000);
 
 /** The time limit each request here asks for, in ms: no other timer asks for this many. */
 const DEADLINE_MS = 4_321;

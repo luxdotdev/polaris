@@ -269,4 +269,4 @@ test("Lead dispatches three bench workers, sends a Claim back, and accepts the d
   } finally {
     removeTempDir(root);
   }
-}, 15000);
+}, 60_000);

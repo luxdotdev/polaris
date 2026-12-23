@@ -368,7 +368,7 @@ test("finding 22: holding Down in the sidebar opens only the row it stops on", a
   expect(document.activeElement).toBe(last ?? null);
   expect(fake.gets).toEqual([]);
   await waitFor(() => expect(fake.gets).toEqual([last?.dataset.trace ?? ""]), { timeout: 10_000 });
-}, 15_000);
+}, 60_000);
 
 test("finding 18: Output reads the first five failing traces, the rest when asked", async () => {
   const failing = detailOf(ERROR_TRACE.id).summary;

@@ -89,7 +89,7 @@ test.each([
       fake.remove();
     }
   },
-  20_000
+  60_000
 );
 
 test("a repeated unannounced fx permission request still requires user approval after denial", async () => {
@@ -170,7 +170,7 @@ test("a repeated unannounced fx permission request still requires user approval 
   } finally {
     fake.remove();
   }
-}, 20_000);
+}, 60_000);
 
 test("a supervised fx Worker asks Polaris before an inherited profile MCP call", async () => {
   const toolCall = {
@@ -277,7 +277,7 @@ test("a supervised fx Worker asks Polaris before an inherited profile MCP call",
   } finally {
     fake.remove();
   }
-}, 20_000);
+}, 60_000);
 
 test("fx startup reports the credential setup step on a credential storage refusal", async () => {
   const fake = fakeBinary({
@@ -357,5 +357,5 @@ test.each([
       fake.remove();
     }
   },
-  20_000
+  60_000
 );

@@ -183,7 +183,7 @@ test("a same-requestId run and cancel after a restart replay their receipts inst
       }),
     false
   );
-}, 30_000);
+}, 60_000);
 
 test("a failed run is an error with its fix, and its retry after a restart reports it without firing again", async () => {
   using w = await world();
@@ -222,4 +222,4 @@ test("a failed run is an error with its fix, and its retry after a restart repor
       }),
     false
   );
-}, 30_000);
+}, 60_000);

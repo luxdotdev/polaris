@@ -124,7 +124,7 @@ describe("the required lane", () => {
     // The twin has the same name in another file, and still runs (and fails).
     expect(output).toContain('"ran twin"');
     expect(code).toBe(1);
-  }, 30_000);
+  }, 60_000);
 
   test("keeps serial, concurrent and failing, and skips a quarantined test under them", async () => {
     const file = "pkg/modifiers.test.ts";
@@ -136,21 +136,21 @@ describe("the required lane", () => {
     for (const name of names) expect(output).toContain(`(quarantined) skipped ${file} > ${name}`);
     expect(output).toMatch(/^ 8 pass$/m);
     expect(code).toBe(0);
-  }, 30_000);
+  }, 60_000);
 
   test("passes once its only failures are quarantined", async () => {
     const rows = entry({ test: "outer > row %p" });
     const { code } = await watch(repo([entry(), rows]));
 
     expect(code).toBe(0);
-  }, 30_000);
+  }, 60_000);
 
   test("runs an entry quarantined only on another OS", async () => {
     const { output } = await watch(repo([entry({ os: [elsewhere] })]));
 
     expect(output).not.toContain("(quarantined)");
     expect(output).toContain('"ran flaky"');
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("with a tier", () => {
@@ -166,7 +166,7 @@ describe("with a tier", () => {
       expect(output).not.toContain('"ran');
       expect(code).toBe(0);
     },
-    30_000
+    60_000
   );
 
   test("--quarantined ignores --tier=fast, which would drop a quarantined slow file", async () => {
@@ -177,7 +177,7 @@ describe("with a tier", () => {
 
     expect(output).toContain('"ran heavy"');
     expect(code).toBe(1);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("--quarantined", () => {
@@ -189,7 +189,7 @@ describe("--quarantined", () => {
     expect(output).not.toContain('"ran twin"');
     expect(output).not.toContain("(pass) outer > inner > steady");
     expect(code).toBe(1);
-  }, 30_000);
+  }, 60_000);
 
   test("runs quarantined nightly files only with an explicit nightly tier", async () => {
     const file = "pkg/heavy.nightly.test.tsx";
@@ -206,7 +206,7 @@ describe("--quarantined", () => {
     expect(nightly.code).toBe(1);
     expect(nightly.output).toContain('"ran heavy"');
     expect(nightly.output).not.toContain('"ran flaky"');
-  }, 30_000);
+  }, 60_000);
 
   test("passes with nothing to run in a package without entries", async () => {
     const { output, code } = await watch(repo([entry({ file: "other/a.test.ts" })]), [
@@ -215,7 +215,7 @@ describe("--quarantined", () => {
 
     expect(output).toContain("No quarantined test in this package on this OS.");
     expect(code).toBe(0);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("the check", () => {

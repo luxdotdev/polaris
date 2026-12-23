@@ -176,7 +176,7 @@ test("the worst case shows the changed columns, 20 of the rows, and offers the r
   fireEvent.click(screen.getByText("Show all 256 columns"));
   expect(rows.querySelectorAll("thead th")).toHaveLength(257);
   // 10,000 cells: a busy machine can take over bun's 5 s to render them.
-}, 30_000);
+}, 60_000);
 
 test("Approve from outside a card on screen opens it and runs nothing: the SQL is seen first", async () => {
   const request = fixtureWriteApproval();

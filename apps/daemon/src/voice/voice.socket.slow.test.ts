@@ -59,7 +59,7 @@ const identity = { clientName: "test", clientVersion: "0", deviceLabel: "Test", 
 
 const pcm = (bytes: number) => new Uint8Array(bytes).fill(1);
 
-const SLOW_TEST_MS = 15_000;
+const SLOW_TEST_MS = 60_000;
 
 const run = <A>(
   body: (helpers: Helpers) => Effect.Effect<A, unknown, Scope.Scope>,

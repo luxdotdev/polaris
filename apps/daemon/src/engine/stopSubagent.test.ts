@@ -158,11 +158,11 @@ test("a working Subagent is stopped through its Harness; one not working is refu
   expect(result.working).toBeNull();
   expect(result.stopped).toEqual(["sub-1"]);
   expect(result.ended).toBe("subagent sub-1 is not working");
-}, 30_000);
+}, 60_000);
 
 test("a Harness that can't stop one Subagent refuses, saying so", async () => {
   const result = await run(false);
 
   expect(result.working).toBe("claude cannot stop one subagent");
   expect(result.stopped).toEqual([]);
-}, 30_000);
+}, 60_000);

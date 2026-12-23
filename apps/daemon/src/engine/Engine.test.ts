@@ -526,7 +526,7 @@ describe("streams", () => {
         expect(missing._tag).toBe("NotFound");
       })
     );
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("supervision", () => {

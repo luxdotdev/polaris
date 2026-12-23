@@ -29,4 +29,4 @@ test("two runs with no seed set draw the same cases, and POLARIS_PBT_SEED change
   expect(other.map((line) => line.split(" ")[2])).toEqual(["seed=7", "seed=7"]);
   expect(other[0]?.split(" ")[3]).not.toBe(first[0]?.split(" ")[3]);
   expect(other[1]?.split(" ")[3]).not.toBe(first[1]?.split(" ")[3]);
-}, 30_000);
+}, 60_000);

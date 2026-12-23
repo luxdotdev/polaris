@@ -127,7 +127,7 @@ describe("the OpenCode server", () => {
     const third = await lease(server);
     expect(third.handle.password).not.toBe(first.handle.password);
     await third.release();
-  }, 20_000);
+  }, 60_000);
 
   test("an acquire racing an exclusive close gets a new process, never a share in the retiring one", async () => {
     const { dir, bin, stateFile } = setup();
@@ -252,7 +252,7 @@ describe("the OpenCode server", () => {
     await first.release();
     expect(await Effect.runPromise(server.running)).toBe(true);
     await second.release();
-  }, 20_000);
+  }, 60_000);
 
   test("fails without a binary, or when serve exits before listening", async () => {
     const { dir, bin, stateFile } = setup();

@@ -126,7 +126,7 @@ const assertRangesTile = (bytes: Uint8Array, files: ReturnType<typeof indexDiff>
 type ChangeKind = "added" | "deleted" | "modified" | "binary" | "mode-changed" | "renamed";
 
 /** Each run spawns git several times: the nightly profile's 1000 runs need far longer than a PR's. */
-const PROPERTY_TIMEOUT_MS = process.env.PBT_PROFILE === "nightly" ? 900_000 : 30_000;
+const PROPERTY_TIMEOUT_MS = process.env.PBT_PROFILE === "nightly" ? 900_000 : 60_000;
 
 const safeChar = gen.constantFrom("a", "0", "7", '"', "\\", "\t", "\n", "\x01", "é", "中", "😀");
 

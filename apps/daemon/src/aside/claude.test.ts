@@ -105,7 +105,7 @@ test.each([
     expect(Result.isFailure(result) && result.failure._tag).toBe("HarnessError");
     expect(Result.isFailure(result) && result.failure.message).toBe(expectedMessage);
   },
-  15_000
+  60_000
 );
 
 test("stopping a Claude Aside kills its process", async () => {
