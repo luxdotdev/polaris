@@ -44,6 +44,14 @@ Startup reads only unfinished checks, in bounded batches.
 
 Local Agent Session deliveries consult the original authors of nonempty text inside the EventStore writer decision. A private recipient inherits a fence before Turn publication or live steer. Restricted recipients receive assignment and review metadata without the fenced prose. This applies to Worker briefs and titles, live operator and peer messages, Lead digests, Handover headers, Navigator Watches and Inspector briefs. The fold pins the original operator, including for held messages, and the original authors of retained Task descriptions (including accepted proposals). Inspectors remain restricted: they receive safe review inputs but never inherit permission to read fenced prose. Owner review, Workspace diffs and inter-Host transfer contracts are unchanged.
 
+A refresh finds what is due under one gate and never waits for a Harness. Each delivery (a resumed
+or new Watch, a digest, inputs without worker admission, a nudge) runs in its recipient Session's
+lane (`lanes.ts`, ENG-1322): in order within a Session, independent across Sessions, so a Harness
+that is slow to open or submit holds back only its own. A job reads its state as it starts, a failed
+one is tried again a second later, and a delivered window refreshes its Constellation so that news
+from the launch gets a window of its own. `lanes.tear.ts` models the lanes, and
+`slowHarness.test.ts` covers a stuck launch and a stuck resume after a restart.
+
 ## Evidence
 
 `delivery.test.ts` (burst debounce, ceiling, blocking questions), `watch.test.ts` (the Navigator's window), `schedule.test.ts`, `lease.test.ts`, `../../verification/constellation.lease.slow.test.ts`, `receipts.test.ts`, `../recovery.test.ts` and `../handover/handover.test.ts` exercise real SQLite commits and Session-machine decisions. Quint scenarios and the real-log replay reader cover request ordering, cancelled and superseded requests, old-Lead delivery, stale facts and recipient receipts. `idle.fixture.ts on|off` seeds 128 idle Constellations in a temporary `POLARIS_HOME`; the on variant starts the actual delivery observer and reports its pending timer count for process-tree sampling.

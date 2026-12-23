@@ -43,8 +43,9 @@ import { deliverDigest } from "./digest.ts";
 import { watchWindow } from "./watch.ts";
 import { DaemonListening } from "../../transport/listening.ts";
 import { queuedWatchRecoveries, resumeQueuedWatch } from "./watchRecovery.ts";
-import { deliverWatch, type WatchMark } from "./watchTurn.ts";
+import { deliverWatch, type WatchMark, watchRecipient } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker, watchArchivedWorkers } from "./failures.ts";
+import { deliveryLanes } from "./lanes.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
@@ -117,7 +118,9 @@ const make = Effect.gen(function* () {
     EventStore | ConstellationOwner | ConstellationSessionEffects
   >();
 
+  /** Holds a refresh, never a Harness: what a refresh finds due goes to its recipient's lane. */
   const gate = yield* Semaphore.make(1);
+  const lanes = deliveryLanes(scope);
   const timers = new Map<ConstellationId, DigestTimer>();
   /** One Navigator wake per Constellation (ADR 0124): its Lead's ended Turns, coalesced. */
   const watchTimers = new Map<ConstellationId, Timer>();
@@ -181,6 +184,30 @@ const make = Effect.gen(function* () {
       )
     );
 
+  const attemptOf = (record: ConstellationRecord, input: PendingInput) =>
+    record.graph.attempts.findLast((a) => a.sessionId === input.sessionId);
+
+  const heldInput = (record: ConstellationRecord, input: PendingInput) => {
+    const attempt = attemptOf(record, input);
+
+    return (
+      attempt !== undefined &&
+      (record.stale.has(attempt.id) ||
+        (attempt.state === "blocked" && !unblocksAttempt(record, attempt, input.id)))
+    );
+  };
+
+  /** One Session's inputs in order, read as the job starts: a later one never passes an earlier. */
+  const sendToSession = Effect.fnUntraced(function* (id: ConstellationId, sessionId: SessionId) {
+    const record = (yield* store.model).constellations.get(id);
+
+    if (record === undefined) return;
+
+    for (const input of pendingInputs(record))
+      if (input.sessionId === sessionId && !heldInput(record, input))
+        yield* deliverLocalInput(id, input, false);
+  });
+
   const sendInputs = Effect.fnUntraced(function* (id: ConstellationId) {
     const model = yield* store.model;
     const record = model.constellations.get(id);
@@ -189,19 +216,20 @@ const make = Effect.gen(function* () {
       return;
 
     for (const input of pendingInputs(record)) {
-      const attempt = record.graph.attempts.findLast((a) => a.sessionId === input.sessionId);
-
-      if (attempt?.state === "blocked" && !unblocksAttempt(record, attempt, input.id)) continue;
-
+      const attempt = attemptOf(record, input);
       const key = JSON.stringify([input.id, input.sessionId]);
 
-      if (inputs.has(key) || (attempt !== undefined && record.stale.has(attempt.id))) continue;
+      if (inputs.has(key) || heldInput(record, input)) continue;
       inputs.add(key);
 
       if (attempt === undefined || attempt.hostId === owner) {
         if (!hasWorkerAdmission(store, input.sessionId)) {
           inputs.delete(key);
-          yield* deliverLocalInput(id, input, false);
+          yield* lanes.submit(
+            input.sessionId,
+            `inputs:${id}`,
+            sendToSession(id, input.sessionId).pipe(Effect.provide(dependencies))
+          );
           continue;
         }
 
@@ -361,13 +389,14 @@ const make = Effect.gen(function* () {
     id: ConstellationId
   ): Effect.fn.Return<void, ServiceFailure, never> {
     yield* listening;
-    const queuedWatches = recoveries.get(id);
 
-    if (queuedWatches !== undefined) {
-      for (const watch of queuedWatches)
-        yield* resumeQueuedWatch(watch.sessionId, watch.turnId).pipe(Effect.provide(dependencies));
-      recoveries.delete(id);
-    }
+    for (const { sessionId, turnId } of recoveries.get(id) ?? [])
+      yield* lanes.submit(
+        sessionId,
+        `recovery:${turnId}`,
+        resumeQueuedWatch(sessionId, turnId).pipe(Effect.provide(dependencies))
+      );
+    recoveries.delete(id);
 
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
@@ -399,9 +428,10 @@ const make = Effect.gen(function* () {
     );
     const current = model.constellations.get(id);
     const watch = current === undefined ? null : watchWindow(current);
+    const navigatorId = current === undefined ? undefined : watchRecipient(current);
 
-    if (watch === null) yield* cancelTimer(id, watchTimers);
-    else yield* armWatch(id, watch, now);
+    if (watch === null || navigatorId === undefined) yield* cancelTimer(id, watchTimers);
+    else yield* armWatch(id, navigatorId, watch, now);
 
     const window = digestWindow(record, model.sessions, source);
 
@@ -411,7 +441,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    yield* armDigest(id, window, now);
+    yield* armDigest(id, record.graph.leadSessionId, window, now);
   });
 
   /** One wake per Constellation in `map`; a delivered window ends it. */
@@ -424,8 +454,23 @@ const make = Effect.gen(function* () {
     ) => Schedule | null,
     deliver: (id: ConstellationId) => Effect.Effect<boolean, ServiceFailure>,
     queued: string
-  ) =>
-    Effect.fnUntraced(function* (id: ConstellationId, window: Window, now: number) {
+  ) => {
+    const deliverDue = Effect.fnUntraced(function* (id: ConstellationId) {
+      const timer = map.get(id);
+
+      if (timer?.due !== true || !(yield* deliver(id))) return;
+
+      if (map.get(id) === timer) map.delete(id);
+      // What came in during the launch gets a window of its own.
+      yield* gate.withPermits(1)(refresh(id));
+    });
+
+    return Effect.fnUntraced(function* (
+      id: ConstellationId,
+      recipient: SessionId,
+      window: Window,
+      now: number
+    ) {
       let timer = map.get(id);
       const next = plan(timer, window, now);
 
@@ -451,8 +496,9 @@ const make = Effect.gen(function* () {
       }
 
       // A held window stays due without another timer; a recipient Session event refreshes it.
-      if (timer?.due && (yield* deliver(id))) map.delete(id);
+      if (timer?.due) yield* lanes.submit(recipient, `${queued}:${id}`, deliverDue(id));
     });
+  };
 
   const armDigest = arm<DigestSchedule, DigestWindow>(
     timers,
@@ -490,10 +536,16 @@ const make = Effect.gen(function* () {
       )
   );
 
-  const flush = Effect.fn("ConstellationDelivery.flush")(function* () {
+  const wake = Effect.fn("ConstellationDelivery.wake")(function* () {
     for (const record of (yield* store.model).constellations.values())
       yield* refresh(record.graph.id);
   }, gate.withPermits(1));
+
+  /** For a test's observer: every delivery the events up to `at` started has ended too. */
+  const report = (at: number) =>
+    observed === undefined
+      ? Effect.void
+      : lanes.idle.pipe(Effect.andThen(observed(at)), Effect.forkIn(scope), Effect.asVoid);
 
   /** A declared wait changes what the worker's row shows before any Harness event does. */
   const touchWaiting = Effect.fnUntraced(function* (event: DomainEvent) {
@@ -564,8 +616,12 @@ const make = Effect.gen(function* () {
         turn.status === "completed" &&
         record.graph.attempts.some((a) => a.sessionId === turn.sessionId && a.state === "working")
       )
-        yield* nudgeSilentWorker(record.graph.id, turn.sessionId, turn.id).pipe(
-          Effect.provide(dependencies)
+        yield* lanes.submit(
+          turn.sessionId,
+          `nudge:${record.graph.id}:${turn.id}`,
+          nudgeSilentWorker(record.graph.id, turn.sessionId, turn.id).pipe(
+            Effect.provide(dependencies)
+          )
         );
     }
   });
@@ -606,7 +662,7 @@ const make = Effect.gen(function* () {
 
     if (Predicate.isTagged(event, "TurnEnded")) yield* onTurnEnded(event.turn);
 
-    yield* flush();
+    yield* wake();
   });
 
   const resumeDelivery = Effect.fnUntraced(function* () {
@@ -676,17 +732,15 @@ const make = Effect.gen(function* () {
 
         if (sequence === 0) yield* resumeDelivery();
         sequence = cut;
-        yield* flush();
-
-        if (observed !== undefined) yield* observed(cut);
+        yield* wake();
+        yield* report(cut);
         yield* feed.pipe(
           Stream.runForEach(
             Effect.fnUntraced(function* (i) {
               if (!Predicate.isTagged(i, "Event") || i.envelope.sequence <= sequence) return;
               yield* committed(i.envelope.event);
               sequence = i.envelope.sequence;
-
-              if (observed !== undefined) yield* observed(sequence);
+              yield* report(sequence);
             })
           )
         );
@@ -711,9 +765,12 @@ const make = Effect.gen(function* () {
 
   return {
     start,
-    flush,
+    /** Finds what is due and starts it, without waiting for any Harness. */
+    wake,
+    /** `wake`, then waits for every delivery to end. */
+    flush: () => Effect.andThen(wake(), lanes.idle),
     acknowledge: (id: string, sessionId: SessionId) =>
-      acknowledge(id, sessionId).pipe(Effect.provide(dependencies), Effect.andThen(flush)),
+      acknowledge(id, sessionId).pipe(Effect.provide(dependencies), Effect.andThen(wake())),
     pendingTimers: Effect.sync(() => timers.size + waitTimers.size + watchTimers.size),
   };
 });
