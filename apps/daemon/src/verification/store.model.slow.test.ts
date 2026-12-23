@@ -795,7 +795,7 @@ const subscriberArb = fc.record({ target: targetArb, paused: fc.boolean() });
 
 // ── The property ────────────────────────────────────────────────────────────
 
-const RUNS = pbtRuns(25);
+const RUNS = pbtRuns(100);
 
 describe("EventStore, model-based", () => {
   test(

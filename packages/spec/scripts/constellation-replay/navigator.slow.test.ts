@@ -125,7 +125,7 @@ const navigated = [batch([...started, attached]), batch(running)];
 
 setDefaultTimeout(600_000);
 
-test("a final Watch redelivering an open question retains its recovered steer revision", async () => {
+test.concurrent("a final Watch redelivering an open question retains its recovered steer revision", async () => {
   const captured = decodeConstellationTrace(
     await Bun.file(new URL("./recovered-question-final.trace.json", import.meta.url)).text()
   );
@@ -145,7 +145,7 @@ test("a final Watch redelivering an open question retains its recovered steer re
   ]);
 });
 
-test("a Navigator replays as attached once, never the Lead, and released with the end", async () => {
+test.concurrent("a Navigator replays as attached once, never the Lead, and released with the end", async () => {
   await expectVerdicts([
     ["released with the completion", trace([...navigated, batch([completed, released])]), true],
     ["a completion that keeps its Navigator", trace([...navigated, batch([completed])]), false],
@@ -172,7 +172,7 @@ test("a Navigator replays as attached once, never the Lead, and released with th
   ]);
 });
 
-test("an empty end or rider cannot justify a standalone Watch even at the ceiling", async () => {
+test.concurrent("an empty end or rider cannot justify a standalone Watch even at the ceiling", async () => {
   const ended = batch([
     E.TurnEnded.make({
       replyPreviewKnown: true,
@@ -205,7 +205,7 @@ test("an empty end or rider cannot justify a standalone Watch even at the ceilin
   ]);
 });
 
-test("Watch Turns replay as one per window of ended Lead Turns", async () => {
+test.concurrent("Watch Turns replay as one per window of ended Lead Turns", async () => {
   const ended = batch([leadTurnEnded("lead-1"), leadTurnEnded("lead-2")]);
 
   await expectVerdicts([
@@ -334,7 +334,7 @@ const settled = (ids: ReadonlyArray<string>, recovered = false, at = ceiling) =>
   return E.NavigatorWatched.make(recovered ? { ...receipt, phase: "recovered" } : receipt);
 };
 
-test("a receipt after release spends only its prepared prefix, never the final Watch Turn", async () => {
+test.concurrent("a receipt after release spends only its prepared prefix, never the final Watch Turn", async () => {
   const ended = batch([leadTurnEnded("old")]);
 
   const handover = E.LeadChanged.make({
@@ -407,7 +407,7 @@ const leadInput = (turnId: string) =>
     turnId: TurnId.make(turnId),
   });
 
-test("late Lead receipt wakes its existing Turn and lets recovery redeliver only that reply", async () => {
+test.concurrent("late Lead receipt wakes its existing Turn and lets recovery redeliver only that reply", async () => {
   const ended = batch([leadTurnEnded("routine"), leadTurnEnded("reply")]);
   const working = batch([E.TurnStarted.make({ turn: turn("reply", lead) }), toLead]);
   const delivered = [...navigated, liveNavigator, working, ended, batch([leadInput("reply")])];
@@ -447,7 +447,7 @@ test("late Lead receipt wakes its existing Turn and lets recovery redeliver only
   ]);
 });
 
-test("standalone and steer-recovery Watch Turns replay repeated interruption at launch", async () => {
+test.concurrent("standalone and steer-recovery Watch Turns replay repeated interruption at launch", async () => {
   const id = "watch";
   const leadTurnIds = [TurnId.make("reply")];
 
@@ -571,7 +571,7 @@ test("standalone and steer-recovery Watch Turns replay repeated interruption at 
   ]);
 });
 
-test("a Daemon interruption of the final Watch Turn replays with one receipt and the same Turn ID", async () => {
+test.concurrent("a Daemon interruption of the final Watch Turn replays with one receipt and the same Turn ID", async () => {
   const id = "final";
 
   const trigger = TurnTrigger.cases.WatchTurn.make({
@@ -644,7 +644,7 @@ test("a Daemon interruption of the final Watch Turn replays with one receipt and
   ]);
 });
 
-test("answers replay against who may answer a question", async () => {
+test.concurrent("answers replay against who may answer a question", async () => {
   const open = (to: "user" | "lead") => [...navigated, batch([began]), batch([asked(to)])];
 
   await expectVerdicts([

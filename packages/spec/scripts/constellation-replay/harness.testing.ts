@@ -3,6 +3,7 @@ import { expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { quintParallelism } from "../quint-checks.ts";
 import { constellationTraceToQuint, type ConstellationTrace } from "./index.ts";
 
 const spec = join(import.meta.dir, "../..");
@@ -27,7 +28,7 @@ const verdict = (main: string, exitCode: number | null, stdout: string, stderr: 
 const CHECK_LIMIT_MS = 120_000;
 
 // Each `quint test` is a CPU-bound Node process, so concurrent checks share a bounded pool.
-let free = Math.max(2, Math.floor(navigator.hardwareConcurrency / 2));
+let free = quintParallelism();
 
 const queue: Array<() => void> = [];
 

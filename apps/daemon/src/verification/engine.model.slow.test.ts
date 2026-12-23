@@ -614,7 +614,7 @@ const codexDriver = (): FakeDriver => {
   });
 };
 
-const RUNS = pbtRuns(12);
+const RUNS = pbtRuns(30);
 
 const setUp = async (world: World) => {
   await world.open();
