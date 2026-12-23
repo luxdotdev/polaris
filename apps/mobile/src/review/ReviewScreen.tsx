@@ -8,6 +8,7 @@ import {
   harnessEntry,
   type RiskFinding,
   type RiskSummary,
+  type RiskSummaryId,
   type VerdictReason,
 } from "@polaris/protocol";
 import { useCallback, useSyncExternalStore } from "react";
@@ -33,6 +34,10 @@ export interface ReviewScreenProps {
   readonly sessionId: string;
   /** The Turn to review; null reviews the latest one that ended. */
   readonly turnId?: string | null;
+  /** The Turn's Risk Summary already on the Host, followed instead of running one; key by it. */
+  readonly summaryId?: RiskSummaryId | null;
+  /** How far down the window this review starts: a pane's top. Default 0, the whole screen. */
+  readonly windowTop?: number;
   /** The colourblind (`-cvd`) diff palette. */
   readonly colourblind?: boolean;
   readonly onBack?: () => void;
@@ -66,11 +71,13 @@ export const ReviewScreen = ({
   hostId,
   sessionId,
   turnId = null,
+  summaryId = null,
+  windowTop = 0,
   colourblind = false,
   onBack,
 }: ReviewScreenProps) => {
   const connection = useHost(hostId);
-  const review = useReview(connection, sessionId, turnId);
+  const review = useReview(connection, sessionId, turnId, summaryId);
   const { live, turn } = review;
   const session = review.session.kind === "ready" ? review.session.value.session : null;
   const summary = review.risk.kind === "ready" ? review.risk.value : null;
@@ -170,6 +177,7 @@ export const ReviewScreen = ({
       summary={summary}
       accept={accept}
       colourblind={colourblind}
+      windowTop={windowTop}
       notice={notice ?? (review.risk.kind === "failed" ? review.risk.message : null)}
       sent={sent}
       asks={asks.asks}

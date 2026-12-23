@@ -103,6 +103,11 @@ describe("outputView", () => {
       id: "S1",
       title: "Relay pairing",
       round: "round 2 of 3",
+      chip: {
+        parts: [{ text: "until every check on the round's claims passes", code: false }],
+        met: false,
+        notMet: false,
+      },
     });
   });
 });

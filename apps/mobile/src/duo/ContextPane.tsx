@@ -10,7 +10,7 @@ import {
   type VerdictReason,
 } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { counted, grouped } from "../home/model/format.ts";
 import { askToFixCommand, flaggedCode, verdictCommand } from "../review/actions.ts";
@@ -21,10 +21,7 @@ import { diffPalette } from "../review/palette.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../review/severity.tsx";
 import { reviewSlot } from "../review/submissions.ts";
 import { useReviewSubmissions } from "../review/useSubmissions.ts";
-import { shownConnection } from "../constellation/feed.ts";
-import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../runtime/hosts.tsx";
-import { useAfter } from "../runtime/useAfter.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
 import { contextOf, type OtherFile, type TurnContext } from "./context.ts";
@@ -32,6 +29,7 @@ import { ContextGate } from "./ContextGate.tsx";
 import type { ContextShownInput } from "./contextShown.ts";
 import { contextRows, summaryOf, type TurnFiles } from "./contextRows.ts";
 import { useSessionContext, useTurnFiles } from "./useSessionContext.ts";
+import { useShownConnection } from "./useShownConnection.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface ContextPaneProps {
@@ -140,18 +138,6 @@ const Also = ({
 };
 
 const NOTHING = new Set<string>();
-
-const noSubscribe = () => () => undefined;
-
-/** The Host's Connection State, a brief reconnect kept quiet; null connection reads connected. */
-const useShownConnection = (connection: HostConnection | null) => {
-  const state = useSyncExternalStore(
-    connection?.subscribe ?? noSubscribe,
-    () => connection?.status().state ?? "connected"
-  );
-
-  return shownConnection(state, useAfter(state !== "connected"));
-};
 
 export const ContextPane = ({
   hostId,

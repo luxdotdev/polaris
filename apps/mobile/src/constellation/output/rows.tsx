@@ -16,6 +16,7 @@ import { GroupGlyph, TaskGlyph } from "../glyphs.tsx";
 import type { Check, GroupRow, TaskRow, Tone } from "../model.ts";
 import type { AnswerQuestion } from "./answer.ts";
 import { AskSlot } from "./ask.tsx";
+import type { LoopChip } from "./loop.ts";
 import type { PaneVerdicts } from "./verdicts.ts";
 import {
   type Ask,
@@ -355,17 +356,44 @@ const GroupRowView = ({
   );
 };
 
+/** The exit condition in its own words; ✓ once it held, "· not met" when it stopped short. */
+const LoopCondition = ({ chip }: { readonly chip: LoopChip }) => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.chip}>
+      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.chipText}>
+        {chip.met ? (
+          <Text accessibilityLabel="met" style={styles.met}>
+            ✓{" "}
+          </Text>
+        ) : null}
+        {chip.parts.map((part, i) => (
+          <Text key={part.text} style={part.code ? styles.chipCode : null}>
+            {i === 0 ? "" : " "}
+            {part.text}
+          </Text>
+        ))}
+        {chip.notMet ? <Text style={styles.notMet}> · not met</Text> : null}
+      </Text>
+    </View>
+  );
+};
+
 const LoopRowView = ({ row, narrow }: { readonly row: LoopRow; readonly narrow: boolean }) => {
   const styles = useStyles();
 
   return (
-    <View style={[styles.row, styles.line]}>
-      <Text style={styles.loopGlyph}>↻</Text>
-      <Text style={styles.id}>{row.id}</Text>
-      <Text style={styles.title} numberOfLines={1}>
-        Loop · {row.title}
-      </Text>
-      {narrow ? null : <Text style={styles.round}>{row.round}</Text>}
+    <View style={styles.row}>
+      <View style={styles.line}>
+        <Text style={styles.loopGlyph}>↻</Text>
+        <Text style={styles.id}>{row.id}</Text>
+        <Text style={styles.title} numberOfLines={1}>
+          Loop · {row.title}
+        </Text>
+        {narrow ? null : <Text style={styles.round}>{row.round}</Text>}
+      </View>
+      <LoopCondition chip={row.chip} />
     </View>
   );
 };
@@ -439,4 +467,18 @@ const useStyles = themedStyles((c) => ({
   groupTally: { ...mobileType.callout, flex: 1, color: c.textSubtle, textAlign: "right" },
   loopGlyph: { width: 16, textAlign: "center", color: c.textSubtle },
   round: { ...mobileType.index, color: c.textSubtle },
+  chip: {
+    alignSelf: "flex-start",
+    marginLeft: 26,
+    marginBottom: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: c.hairline,
+  },
+  chipText: { ...mobileType.footnote, color: c.textDefault },
+  chipCode: { fontFamily: mobileFont.mono, color: c.textStrong },
+  met: { color: c.acceptedText },
+  notMet: { color: c.textSubtle },
 }));
