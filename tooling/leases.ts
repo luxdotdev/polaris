@@ -1,6 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
-import { dlopen, FFIType } from "bun:ffi";
 import { constants as os } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -19,21 +18,26 @@ const exitOf = (child: ReturnType<typeof spawn>) =>
     child.on("error", () => resolve(127));
   });
 
-/** Runs `argv` under `polaris lease <name>`, forwarding SIGINT and SIGTERM; resolves its exit code. */
+/** Runs `argv`, forwarding SIGINT and SIGTERM; resolves its exit code. */
+const run = (argv: ReadonlyArray<string>, options: SpawnOptions = {}) => {
+  const child = spawn(argv[0]!, argv.slice(1), { stdio: "inherit", ...options });
+
+  process.on("SIGINT", () => child.kill("SIGINT"));
+  process.on("SIGTERM", () => child.kill("SIGTERM"));
+
+  return exitOf(child);
+};
+
+const SELF = fileURLToPath(import.meta.url);
+
+/** Runs `argv` under `polaris lease <name>`; resolves its exit code. */
 const underDaemon = (name: LeaseName, argv: ReadonlyArray<string>) => {
   const source = fileURLToPath(new URL("../apps/daemon/src/main.ts", import.meta.url));
 
   const cli =
     process.env.POLARIS_BINARY === undefined ? ["bun", source] : [process.env.POLARIS_BINARY];
 
-  const child = spawn(cli[0]!, [...cli.slice(1), "lease", name, "--", ...argv], {
-    stdio: "inherit",
-  });
-
-  process.on("SIGINT", () => child.kill("SIGINT"));
-  process.on("SIGTERM", () => child.kill("SIGTERM"));
-
-  return exitOf(child);
+  return run([...cli, "lease", name, "--", ...argv]);
 };
 
 export const lockPath = (name: LeaseName, root = "/tmp") => join(root, `polaris-${name}.lock`);
@@ -42,10 +46,14 @@ const LOCK_EX = 2;
 
 const LOCK_NB = 4;
 
-const libc = () =>
-  dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
-    flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+/** Loads `bun:ffi` on use: Node, which runs the Desktop smokes, can't import it. */
+const libc = async () => {
+  const { dlopen } = await import("bun:ffi");
+
+  return dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+    flock: { args: ["i32", "i32"], returns: "i32" },
   });
+};
 
 /** The local lock can't be taken here; its message says why and what to do instead. */
 export class LocalLeaseRefused extends Error {}
@@ -97,7 +105,7 @@ export interface LocalLock {
 export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLock> => {
   if (process.platform === "win32") throw new LocalLeaseRefused(WINDOWS_REFUSAL);
 
-  const library = libc();
+  const library = await libc();
   const fd = openOwnLockFile(path);
   let waiting = false;
 
@@ -120,25 +128,6 @@ export const takeLocalLock = async (path: string, pollMs = 100): Promise<LocalLo
   };
 };
 
-/** Scripts use their Host's resource under Polaris, or the shared local lock. */
-export const takeScriptLease = async (name: LeaseName): Promise<void> => {
-  if (process.env.POLARIS_LEASE_HELD === name) return;
-
-  if (process.env.POLARIS_HOST_SOCKET !== undefined)
-    process.exit(await underDaemon(name, [process.execPath, ...process.argv.slice(1)]));
-
-  const { release } = await takeLocalLock(lockPath(name));
-  process.once("exit", release);
-  process.once("SIGINT", () => {
-    release();
-    process.exit(130);
-  });
-  process.once("SIGTERM", () => {
-    release();
-    process.exit(143);
-  });
-};
-
 /** `bun run lease <name> -- <command…>`: runs the command holding the lease, exits with its code. */
 export const runWithLease = async (args: ReadonlyArray<string>): Promise<number> => {
   const [name, separator, ...command] = args;
@@ -151,8 +140,7 @@ export const runWithLease = async (args: ReadonlyArray<string>): Promise<number>
     return 2;
   }
 
-  if (process.env.POLARIS_LEASE_HELD === lease)
-    return exitOf(spawn(command[0]!, command.slice(1), { stdio: "inherit" }));
+  if (process.env.POLARIS_LEASE_HELD === lease) return run(command);
 
   if (process.env.POLARIS_HOST_SOCKET !== undefined) return underDaemon(lease, command);
 
@@ -169,18 +157,26 @@ export const runWithLease = async (args: ReadonlyArray<string>): Promise<number>
 
   try {
     // fd 3 shares the locked file: the lock lasts while this wrapper or the command lives.
-    const child = spawn(command[0]!, command.slice(1), {
+    return await run(command, {
       stdio: ["inherit", "inherit", "inherit", lock.fd],
       env: { ...process.env, POLARIS_LEASE_HELD: lease },
     });
-
-    process.on("SIGINT", () => child.kill("SIGINT"));
-    process.on("SIGTERM", () => child.kill("SIGTERM"));
-
-    return await exitOf(child);
   } finally {
     lock.release();
   }
+};
+
+/**
+ * A script's own lease: runs the script again under `bun run lease <name>` and exits with its
+ * code, or returns when it already holds the lease. A script running under Node asks Bun.
+ */
+export const takeScriptLease = async (name: LeaseName): Promise<void> => {
+  if (process.env.POLARIS_LEASE_HELD === name) return;
+  const args = [name, "--", process.execPath, ...process.argv.slice(1)];
+
+  process.exit(
+    await (process.versions.bun === undefined ? run(["bun", SELF, ...args]) : runWithLease(args))
+  );
 };
 
 if (import.meta.main) process.exit(await runWithLease(process.argv.slice(2)));

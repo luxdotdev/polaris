@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const cli = join(import.meta.dir, "leases.ts");
 
@@ -84,7 +85,7 @@ const local = () => {
     return pid;
   };
 
-  return { dir, run, holding, commandPid };
+  return { dir, env, run, holding, commandPid };
 };
 
 /** Returns as soon as `predicate` holds; 10 s is only a hang guard. */
@@ -183,4 +184,49 @@ test.if(windows)("Windows refuses the local lease and says what to do instead", 
   expect(await child.exited).toBe(1);
   expect(await new Response(child.stderr).text()).toContain("Windows has no local lease yet");
   expect(existsSync(join(dir, "ran"))).toBe(false);
+});
+
+const smoke = join(import.meta.dir, "../apps/desktop/scripts/smoke.ts");
+
+// Playwright's Electron launcher doesn't connect under Bun, so the smokes run under Node (ENG-1554).
+posix("the Desktop smoke loads under Node and waits for its lease", async () => {
+  const { dir, env, run } = local();
+
+  const holder = run(
+    "smoke",
+    "--",
+    "sh",
+    "-c",
+    `touch "${dir}/held"; while [ ! -f "${dir}/stop" ]; do sleep 0.02; done`
+  );
+
+  await until(() => existsSync(join(dir, "held")), "the holder to take the smoke lease");
+  const waiter = Bun.spawn(["node", smoke], { env, stdout: "ignore", stderr: "pipe" });
+  children.push(waiter);
+  await saysWaiting(waiter);
+
+  // Stopped while it waits: the smoke itself must never start here.
+  waiter.kill("SIGTERM");
+  expect(await waiter.exited).toBe(143);
+  writeFileSync(join(dir, "stop"), "");
+  expect(await holder.exited).toBe(0);
+});
+
+test("a script under Node runs once, holding its lease, and its exit code comes back", async () => {
+  const { dir, env } = local();
+  const script = join(dir, "script.ts");
+  writeFileSync(
+    script,
+    `import { appendFileSync } from "node:fs";
+import { takeScriptLease } from ${JSON.stringify(pathToFileURL(cli).href)};
+await takeScriptLease("bench");
+appendFileSync(${JSON.stringify(join(dir, "ran"))}, [process.env.POLARIS_LEASE_HELD, process.versions.bun, process.argv[2]].join() + ";");
+process.exit(5);
+`
+  );
+
+  const child = Bun.spawn(["node", script, "arg"], { env, stdout: "ignore", stderr: "ignore" });
+  children.push(child);
+  expect(await child.exited).toBe(5);
+  expect(readFileSync(join(dir, "ran"), "utf8")).toBe("bench,,arg;");
 });
