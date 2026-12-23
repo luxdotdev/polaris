@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
-import { fixture } from "./fixtures.testing.ts";
-import { LanguageError } from "@polaris/protocol";
+import { expect } from "bun:test";
+import assert from "node:assert/strict";
+import {
+  providerReady,
+  runtimeTest as test,
+  settlementFixture as fixture,
+} from "./cleanup.testing.ts";
 import { rm } from "node:fs/promises";
 
 test("repeated broker close retains permanent owned stop rejection", async () => {
@@ -17,7 +21,7 @@ test("repeated broker close retains permanent owned stop rejection", async () =>
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const error = await f.broker.close().then(
@@ -47,7 +51,7 @@ test("repeated successful broker close settles with no retained cleanup", async 
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
 
     for (let attempt = 0; attempt < 3; attempt++) {
       await f.broker.close();
@@ -60,11 +64,8 @@ test("repeated successful broker close settles with no retained cleanup", async 
 });
 
 test("repeated broker close stays bounded while owned teardown is pending", async () => {
-  let release = () => {};
-
-  const finalizer = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const finalizer = Promise.withResolvers<void>();
+  const childStopped = Promise.withResolvers<void>();
 
   const f = await fixture(
     "ordinary",
@@ -73,7 +74,11 @@ test("repeated broker close stays bounded while owned teardown is pending", asyn
     undefined,
     (port) => ({
       ...port,
-      stop: (graceful) => port.stop(graceful).then(() => finalizer),
+      stop: async (graceful) => {
+        await port.stop(graceful);
+        childStopped.resolve();
+        await finalizer.promise;
+      },
     }),
     false,
     // A short stand-in for the 2.5 s close deadline.
@@ -83,25 +88,21 @@ test("repeated broker close stays bounded while owned teardown is pending", asyn
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reason = await f.broker.close().then(
-        () => "success",
-        (error: LanguageError) => error.reason
-      );
-
-      expect(reason).toBe("timeout");
+      await assert.rejects(f.broker.close(), { reason: "timeout" });
       expect(f.broker.stats().cleanup).toBeGreaterThan(0);
       expect(f.broker.stats().processSlots).toBe(1);
     }
 
-    release();
+    await childStopped.promise;
+    finalizer.resolve();
     await f.broker.close();
     expect(f.broker.stats().cleanup).toBe(0);
     expect(f.broker.stats().processSlots).toBe(0);
   } finally {
-    release();
+    finalizer.resolve();
     await f.dispose();
   }
 });
@@ -133,32 +134,22 @@ test("broker close cancels held stderr without waiting for its source finalizer"
   });
 
   let closing: Promise<void> | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
     closing = f.broker.close();
 
-    const settled = await Promise.race([
-      closing.then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), 300);
-      }),
-    ]);
-
-    expect(settled).toBe(true);
+    await closing;
     expect(cancelled).toBe(true);
     expect(f.broker.stats().cleanup).toBe(0);
     expect(f.broker.stats().processSlots).toBe(0);
     expect(stderr.locked).toBe(false);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
-
     if (!cancelled) controller?.close();
     release();
-    await closing;
+    await closing?.catch(() => {});
     await f.dispose();
   }
 });
@@ -174,6 +165,8 @@ for (const mode of ["stdout", "both", "reject"]) {
       release = resolve;
     });
 
+    const readerReleased = Promise.withResolvers<void>();
+
     const cancellation = () =>
       mode === "reject"
         ? Promise.reject(new Error("Owned stream cancellation rejected"))
@@ -181,6 +174,11 @@ for (const mode of ["stdout", "both", "reject"]) {
 
     const f = await fixture("ordinary", 10, undefined, undefined, (port) => {
       const reader = port.stdout.getReader();
+
+      const releaseReader = () => {
+        reader.releaseLock();
+        readerReleased.resolve();
+      };
 
       const stdout = new ReadableStream<Uint8Array>({
         pull: async (controller) => {
@@ -190,7 +188,7 @@ for (const mode of ["stdout", "both", "reject"]) {
 
           if (value.done) {
             controller.close();
-            reader.releaseLock();
+            releaseReader();
           } else controller.enqueue(value.value);
         },
         cancel: () => {
@@ -198,7 +196,7 @@ for (const mode of ["stdout", "both", "reject"]) {
           void reader
             .cancel()
             .catch(() => {})
-            .then(() => reader.releaseLock());
+            .then(releaseReader);
 
           return cancellation();
         },
@@ -218,27 +216,20 @@ for (const mode of ["stdout", "both", "reject"]) {
       return { ...port, stdout, stderr };
     });
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let closing: Promise<void> | undefined;
 
     try {
       const { context } = await f.acquire();
       await f.open("one", context);
-      await f.ready("one", context);
+      await providerReady(f, "one", context);
       closing = f.broker.close();
 
-      const settled = await Promise.race([
-        closing.then(() => true),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), 300);
-        }),
-      ]);
-
-      expect(settled).toBe(true);
+      await closing;
       expect(stdoutCancelled).toBe(true);
       expect(stderrCancelled).toBe(mode !== "stdout");
       expect(f.broker.stats().cleanup).toBe(0);
       expect(f.broker.stats().processSlots).toBe(0);
+      await readerReleased.promise;
 
       for (const port of f.processes) {
         await port.exited;
@@ -247,20 +238,16 @@ for (const mode of ["stdout", "both", "reject"]) {
         expect(port.stderr.locked).toBe(false);
       }
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
       release();
-      await closing;
+      await closing?.catch(() => {});
       await f.dispose();
     }
   });
 }
 
 test("close deadline rejects while actual teardown remains owned until settlement", async () => {
-  let release = () => {};
-
-  const finalizer = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const finalizer = Promise.withResolvers<void>();
+  const childStopped = Promise.withResolvers<void>();
 
   const f = await fixture(
     "ordinary",
@@ -269,7 +256,11 @@ test("close deadline rejects while actual teardown remains owned until settlemen
     undefined,
     (port) => ({
       ...port,
-      stop: (graceful) => port.stop(graceful).then(() => finalizer),
+      stop: async (graceful) => {
+        await port.stop(graceful);
+        childStopped.resolve();
+        await finalizer.promise;
+      },
     }),
     false,
     // A short stand-in for the 2.5 s close deadline.
@@ -279,22 +270,18 @@ test("close deadline rejects while actual teardown remains owned until settlemen
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
-    await f.ready("one", context);
+    await providerReady(f, "one", context);
 
-    const reason = await f.broker.close().then(
-      () => "success",
-      (error: LanguageError) => error.reason
-    );
-
-    expect(reason).toBe("timeout");
+    await assert.rejects(f.broker.close(), { reason: "timeout" });
     expect(f.broker.stats().cleanup).toBeGreaterThan(0);
     expect(f.broker.stats().processSlots).toBe(1);
-    release();
-    await f.broker.close();
+    await childStopped.promise;
+    finalizer.resolve();
+    await f.broker.disconnectAndWait("one");
     expect(f.broker.stats().cleanup).toBe(0);
     expect(f.broker.stats().processSlots).toBe(0);
   } finally {
-    release();
+    finalizer.resolve();
     await f.dispose();
   }
 });
