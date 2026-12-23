@@ -18,6 +18,7 @@ import {
   type Window,
   windowOf,
 } from "./neighbours.ts";
+import { comparedPaths, ownFilesOnly } from "./ownFiles.ts";
 import {
   type ChangedEntry,
   changedEntries,
@@ -66,6 +67,8 @@ export interface AttributionRequest {
   readonly before: string;
   readonly after: string;
   readonly upTo: number;
+  /** Read through a Share: a file another session also changed is left out, not marked. */
+  readonly teammate: boolean;
 }
 
 /** A Turn that overlapped the window, and whose work it is. */
@@ -253,9 +256,9 @@ const evidenceOf = (
       continue;
     }
 
+    // Paths that changed back or are gone count too: their text may have been moved.
     for (const path of lone.paths)
-      if (changed.has(path))
-        writerOf(owner).add(path, { how: "turn", edits: editsOf(turn.id, path) });
+      writerOf(owner).add(path, { how: "turn", edits: editsOf(turn.id, path) });
   }
 
   for (const { record, owner } of late)
@@ -311,10 +314,17 @@ const decided = async (
   const changed = [...entries.keys()];
   const named = evidenceWith(() => null);
   const contested = contestedPaths(changed, named);
-  const editsOf = await loneEdits(root, alone, contested);
+
+  const compared = request.teammate
+    ? [...new Set([...contested, ...comparedPaths(named, entries)])]
+    : contested;
+
+  const editsOf = await loneEdits(root, alone, compared);
   const diffs = await editsBetween(root, { before, after }, contested);
 
-  const found = verdicts(changed, contested.length === 0 ? named : evidenceWith(editsOf), diffs);
+  const evidence = compared.length === 0 ? named : evidenceWith(editsOf);
+  const weighed = verdicts(changed, evidence, diffs);
+  const found = request.teammate ? ownFilesOnly(weighed, evidence, entries) : weighed;
 
   return anyUnexplained(found)
     ? followRenames(found, await renamesBetween(root, before, after))

@@ -48,20 +48,21 @@ export const Verdict = Data.taggedEnum<Verdict>();
 const byteOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
 /** A path past a cut-short list may be one of the files the command left out. */
-const claimsOn = (writer: Writer, path: string): ReadonlyArray<Claim> =>
+export const claimsOn = (writer: Writer, path: string): ReadonlyArray<Claim> =>
   writer.claims.get(path) ??
   (writer.unlistedAfter.some((last) => byteOrder(path, last) > 0)
     ? [{ how: "command", edits: null }]
     : []);
 
-const known = (claims: ReadonlyArray<Claim>) => claims.flatMap((claim) => claim.edits ?? []);
+export const known = (claims: ReadonlyArray<Claim>) => claims.flatMap((claim) => claim.edits ?? []);
 
 const isCommand = (claim: Claim) => claim.how === "command";
 
 const setOf = (claims: ReadonlyArray<Claim>): EditSet =>
   editSet(known(claims.filter((claim) => !isCommand(claim))), known(claims.filter(isCommand)));
 
-const nameOnly = (claims: ReadonlyArray<Claim>) => claims.some((claim) => claim.edits === null);
+export const nameOnly = (claims: ReadonlyArray<Claim>) =>
+  claims.some((claim) => claim.edits === null);
 
 /**
  * `command` less what file-tool `edits` account for, null when nothing is left. `unsure` answers

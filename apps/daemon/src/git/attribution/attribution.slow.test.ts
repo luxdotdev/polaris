@@ -9,9 +9,10 @@ import { makeFakeBlobChannel } from "../../files/testing.ts";
 import { RequestShare } from "../../shares/connection.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { DiffSpec } from "../diff.ts";
+import { gitText } from "../git.ts";
 import { handleGitDiff } from "../GitRpcs.ts";
 import { HEAVY_GIT_MS, removeTempDir, tempDir } from "../testing.ts";
-import { SharedCheckout } from "./testing.ts";
+import { SharedCheckout, type SharedSession } from "./testing.ts";
 
 const open: Array<SharedCheckout> = [];
 
@@ -39,6 +40,11 @@ const TEAMMATE = {
   grant: ["read"],
   role: "commenter",
 } satisfies RequestShare["Service"];
+
+const move = (checkout: SharedCheckout, from: string, to: string) => {
+  checkout.write(to, checkout.read(from));
+  checkout.remove(from);
+};
 
 /** Two sessions at work in one checkout, both Turns started. */
 const two = async (cwd?: (root: string) => string) => {
@@ -386,19 +392,6 @@ describe("a session with nobody to share with", () => {
     expect((await mine.panel()).others).toBeNull();
   });
 
-  it("a Teammate is told that others changed files, not who or which", async () => {
-    const { mine, theirs } = await two();
-    await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
-    await theirs.edit("src/shared.ts", { from: "shared 3\n", to: "theirs\n" });
-    await mine.edit("src/shared.ts", { from: "theirs\n", to: "mine\n" });
-    await mine.end();
-
-    const { answer } = await mine.diff("turn", true, TEAMMATE);
-
-    expect(answer.otherChanges).toEqual({ files: [], more: 1 });
-    expect(answer.fileIndex[0]?.alsoChangedBy).toEqual([{ sessionId: null, title: "" }]);
-  });
-
   it("a Client that doesn't ask gets everything that changed", async () => {
     const { mine, theirs } = await two();
     await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
@@ -458,5 +451,113 @@ describe("a Teammate's Share of one session", () => {
         "store"
       )
     ).toBe("NotFound");
+  });
+
+  /** What a Teammate reads of `session`'s Turn: its paths, how much was left out, and the patch. */
+  const read = async (session: SharedSession, scope: "turn" | "session" = "turn") => {
+    const { answer, text } = await session.diff(scope, true, TEAMMATE);
+
+    return {
+      files: answer.fileIndex.flatMap(({ path, oldPath }) => [path, ...(oldPath ? [oldPath] : [])]),
+      other: answer.otherChanges,
+      marked: answer.fileIndex.some((file) => file.alsoChangedBy !== undefined),
+      text,
+      trees: answer.trees,
+    };
+  };
+
+  it("a file both changed that can't be told apart is left out and counted", async () => {
+    const { mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.edit("src/shared.ts", { from: "shared 3\n", to: "theirs\n" });
+    await mine.edit("src/shared.ts", { from: "theirs\nshared 4\n", to: "theirs and mine\n" });
+    await mine.end();
+
+    const { files, other, marked, text } = await read(mine);
+    expect({ files, other, marked }).toEqual({
+      files: ["src/pears.ts"],
+      other: { files: [], more: 1 },
+      marked: false,
+    });
+    expect(text).not.toContain("theirs");
+    // The owner's own Clients still see it, marked.
+    expect((await mine.panel()).marked).toEqual({ "src/shared.ts": ["Water the plums"] });
+  });
+
+  it("a file whose edits are told apart is left out too: the other's lines are its context", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.edit("src/shared.ts", { from: "shared 5\n", to: "secret plan\n" });
+    await mine.edit("src/shared.ts", { from: "shared 7\n", to: "mine\n" });
+    await mine.end();
+
+    expect((await mine.diff()).text).toContain("secret plan");
+    const { files, other, text, trees } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+    expect(text).not.toContain("secret plan");
+
+    for (const tree of [trees!.base, trees!.head])
+      expect(await gitText(checkout.root, ["show", `${tree}:src/shared.ts`])).not.toContain(
+        "secret plan"
+      );
+  });
+
+  it("moving a file the other had edited doesn't carry its lines over", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.edit("src/shared.ts", { from: "shared 5\n", to: "secret plan\n" });
+    await mine.command(() => move(checkout, "src/shared.ts", "src/moved.ts"));
+    await mine.command(() => checkout.write("built.js", "built\n"));
+    await mine.end();
+
+    const { files, other, text } = await read(mine);
+    expect(files).toEqual(["built.js", "src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 2 });
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("nor does moving a file the other had just made, which leaves no trace of the old path", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.create("plan.md", "secret plan\n");
+    await mine.command(() => move(checkout, "plan.md", "notes.md"));
+    await mine.end();
+
+    const { files, other, text } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("across Turns, a file made in the other's lone Turn and moved in a later one stays out", async () => {
+    const checkout = await SharedCheckout.make(FILES);
+    open.push(checkout);
+    const mine = await checkout.session("Prune the pears");
+    const theirs = await checkout.session("Water the plums");
+    await mine.start();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+    await theirs.start();
+    await theirs.create("plan.md", "secret plan\n");
+    await theirs.end();
+    await mine.start();
+    await mine.command(() => move(checkout, "plan.md", "notes.md"));
+    await mine.end();
+
+    const { files, text } = await read(mine, "session");
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("its own rename is still shown as one", async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
+    await mine.command(() => move(checkout, "old.ts", "renamed.ts"));
+    await mine.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["renamed.ts", "old.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
   });
 });

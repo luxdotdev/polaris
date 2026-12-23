@@ -62,12 +62,13 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, te
 
   return alone
     ? null
-    : { store, sessions: model.sessions, viewer, nearby, window, upTo: model.sequence };
+    : { store, sessions: model.sessions, viewer, nearby, window, upTo: model.sequence, teammate };
 });
 
 /**
  * The session's own part of what changed between `ends`; null when it was alone in its checkout,
- * so everything is. `ends` is read only once another session was there.
+ * so everything is. `ends` is read only once another session was there. For a `teammate`, files
+ * another session also changed are left out too.
  */
 export const attributeTurns = Effect.fn("git.attributeTurns")(function* <E, R>(
   store: Store,

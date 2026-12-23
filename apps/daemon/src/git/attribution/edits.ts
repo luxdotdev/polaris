@@ -147,9 +147,12 @@ const lineCovered = (edit: LineEdit, set: EditSet) =>
 export const covers = (set: EditSet, edit: LineEdit): boolean =>
   set.exact.has(keyOf(edit)) || lineCovered(edit, set);
 
-const touches = (set: EditSet, edit: LineEdit) =>
-  edit.removed.some((line) => telling(line) && set.removed.has(line)) ||
+/** Whether `edit` puts in a line that `set` put in somewhere. */
+export const addsAny = (set: EditSet, edit: LineEdit): boolean =>
   edit.added.some((line) => telling(line) && set.added.has(line));
+
+const touches = (set: EditSet, edit: LineEdit) =>
+  edit.removed.some((line) => telling(line) && set.removed.has(line)) || addsAny(set, edit);
 
 /** Whether `edit` is `mine`'s and can't be `theirs`. */
 export const proves = (mine: EditSet, theirs: EditSet, edit: LineEdit): boolean =>

@@ -4,7 +4,6 @@
  */
 import { WorkingTreeFallback } from "./diffScope.ts";
 import {
-  type ChangedBy,
   DiffFile,
   GitCommit,
   GitCommitItem,
@@ -97,13 +96,10 @@ const trackingOf = async (cwd: string, status: Status) => ({
       : null,
 });
 
-type Named = (by: ReadonlyArray<ChangedBy>) => ReadonlyArray<ChangedBy>;
-
 /** The file index with each file's `generated` verdict; null where it couldn't be read. */
 const indexWithGenerated = async (
   diff: DiffResult,
-  own: Attribution | null,
-  named: Named
+  own: Attribution | null
 ): Promise<ReadonlyArray<DiffFile>> => {
   const { index } = diff;
 
@@ -129,14 +125,14 @@ const indexWithGenerated = async (
       generated: generated?.has(file.path) ?? null,
     };
 
-    return new DiffFile(by === undefined ? entry : { ...entry, alsoChangedBy: named(by) });
+    return new DiffFile(by === undefined ? entry : { ...entry, alsoChangedBy: by });
   });
 };
 
 /** What an attributed diff left out is listed this far, and counted past it. */
 const MAX_OTHERS_LISTED = 500;
 
-/** A Teammate's Share covers this Agent Session only: others' names and files stay out. */
+/** A Teammate's Share covers this Agent Session only: others' files are counted, not named. */
 const whatElse = ({ base, head, others }: Attribution, shared: boolean) => {
   const files = shared ? [] : others.slice(0, MAX_OTHERS_LISTED);
 
@@ -145,8 +141,6 @@ const whatElse = ({ base, head, others }: Attribution, shared: boolean) => {
     otherChanges: { files, more: others.length - files.length },
   };
 };
-
-const unnamed: Named = () => [{ sessionId: null, title: "" }];
 
 /**
  * A Teammate's diff is always attributed, whatever its Client asked for, and refused when it
@@ -199,9 +193,7 @@ export const handleGitDiff = Effect.fn("git.diff")(function* (
     Effect.mapError(shared ? withoutPaths(cwd) : notFoundOr(cwd))
   );
 
-  const fileIndex = yield* interruptibleGitPromise(() =>
-    indexWithGenerated(diff, own, shared ? unnamed : (by) => by)
-  );
+  const fileIndex = yield* interruptibleGitPromise(() => indexWithGenerated(diff, own));
 
   const blobs = yield* BlobChannel;
   const blobId = yield* blobs.offer(diff.bytes);
