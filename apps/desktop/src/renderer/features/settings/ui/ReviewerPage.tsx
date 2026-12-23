@@ -31,6 +31,13 @@ import { useApp } from "../../../shell/hooks.ts";
 import { hasClientCapability, polaris } from "../../bridge.ts";
 import { harnessGroups, type RowAction } from "../model/harnesses.ts";
 import {
+  asksDaybreak,
+  type OlderHost,
+  reviewerLeftOut,
+  sharedReviewer,
+  takesDaybreakChoices,
+} from "../model/daybreakHosts.ts";
+import {
   AUTO_CHAIN,
   type Choice,
   chainLabel,
@@ -57,6 +64,7 @@ import type { WorkspaceOption } from "../model/workspaces.ts";
 import { hostColour } from "./AutoArchive.tsx";
 import { useHostProbes } from "./hostProbes.ts";
 import { type SignIn, signInKey, SignInTerminal, useSignIns } from "./signIns.tsx";
+import { LeftOutNote } from "./LeftOutNote.tsx";
 import { ModelChips, ReviewerChoice, useModelName } from "./ReviewerChoice.tsx";
 import { ChecksAgainst, UsageLine, WhenItRuns } from "./ReviewerRuns.tsx";
 import { useReviewers } from "./useReviewers.ts";
@@ -71,15 +79,25 @@ const ScreenGlyph = () => (
   </svg>
 );
 
-/** A Host where the Harness is ready, to list its Models: `preferred` when it is ready there. */
+/**
+ * A Host where the Harness is ready, to list its Models: `preferred` when it is ready there, else
+ * one that takes Daybreak picks, so an older Host first in the list doesn't hide the switch.
+ */
 export const useModelHost = (preferred?: string) => {
   const { hosts } = useHostProbes();
+  const views = useApp((s) => s.hosts);
   const groups = harnessGroups(hosts);
+
+  const takes = (key: string) =>
+    takesDaybreakChoices(views.find((h) => h.key === key)?.status.capabilities ?? []);
 
   return (harness: string) => {
     const ready = groups.find((g) => g.kind === harness)?.rows.filter((r) => r.ready) ?? [];
 
-    return (ready.find((r) => r.hostKey === preferred) ?? ready[0])?.hostKey ?? null;
+    const best =
+      ready.find((r) => r.hostKey === preferred) ?? ready.find((r) => takes(r.hostKey)) ?? ready[0];
+
+    return best?.hostKey ?? null;
   };
 };
 
@@ -330,9 +348,11 @@ const AddWorkspace = ({
 /** The workspaces that review with their own reviewer, kept on their host. */
 const OverridesWell = ({
   reviewers,
+  older,
   save,
 }: {
   readonly reviewers: Reviewers;
+  readonly older: ReadonlyArray<OlderHost>;
   readonly save: (hostKey: string, settings: Settings) => void;
 }) => {
   const options = useWorkspaceOptions().filter(
@@ -343,6 +363,16 @@ const OverridesWell = ({
   const modelHost = useModelHost();
   const { choice } = sharedDefault(Object.values(reviewers));
   const keys = Object.keys(overrides).toSorted();
+
+  const takesDaybreak = (key: string) => !older.some((h) => key.startsWith(`${h.key}/`));
+
+  /** The shared Reviewer; where that is a Daybreak pick an older Host can't save, the Host's own. */
+  const starting = (key: string): Choice => {
+    if (!asksDaybreak(choice) || takesDaybreak(key)) return choice ?? SOL;
+    const held = reviewers[key.split("/")[0] ?? ""];
+
+    return (held?.kind === "loaded" ? held.settings.default : null) ?? SOL;
+  };
 
   const set = (key: string, next: Choice | null) => {
     const option = options.find((o) => o.key === key);
@@ -386,7 +416,7 @@ const OverridesWell = ({
               onChange={(next) => set(key, next)}
               modelHost={modelHost}
               allowAuto={false}
-              daybreak
+              daybreak={takesDaybreak(key)}
             />
           </div>
         );
@@ -397,7 +427,7 @@ const OverridesWell = ({
       >
         <AddWorkspace
           options={options.filter((o) => !keys.includes(o.key))}
-          onAdd={(key) => set(key, choice ?? SOL)}
+          onAdd={(key) => set(key, starting(key))}
         />
       </SettingsRow>
     </SettingsWell>
@@ -406,11 +436,13 @@ const OverridesWell = ({
 
 const ReviewerCard = ({
   reviewers,
+  older,
   save,
   saveAll,
   onWalkthrough,
 }: {
   readonly reviewers: Reviewers;
+  readonly older: ReadonlyArray<OlderHost>;
   readonly save: (hostKey: string, settings: Settings) => void;
   readonly saveAll: (choice: Choice | null) => void;
   readonly onWalkthrough: (choice: Choice | null) => void;
@@ -421,7 +453,8 @@ const ReviewerCard = ({
   const [signingIn, change] = useSignIns();
   const [editing, setEditing] = useState(false);
   const modelHost = useModelHost();
-  const { choice, differs } = sharedDefault(Object.values(reviewers));
+  const { choice, differs } = sharedReviewer(reviewers, older);
+  const leftOut = reviewerLeftOut(reviewers, older);
   const walkthrough = sharedWalkthrough(Object.values(reviewers));
   const overrides = Object.keys(overridesOf(reviewers)).length;
 
@@ -464,6 +497,11 @@ const ReviewerCard = ({
             modelHost={modelHost}
           />
         ) : null}
+        {leftOut === null ? null : (
+          <div className="px-panel py-[calc(var(--spacing-gap)+4px)]">
+            <LeftOutNote line={leftOut} />
+          </div>
+        )}
       </SettingsWell>
       {/* Beside the rows, not in them: a Host leaving the rows for a moment keeps its run. */}
       {signingIn.map((signIn) => (
@@ -474,14 +512,14 @@ const ReviewerCard = ({
           onClose={() => change({ type: "close", key: signInKey(signIn) })}
         />
       ))}
-      {editing ? <OverridesWell reviewers={reviewers} save={save} /> : null}
+      {editing ? <OverridesWell reviewers={reviewers} older={older} save={save} /> : null}
     </SettingsCard>
   );
 };
 
 export const ReviewerPage = () => {
   const info = sectionInfo("reviewer");
-  const { reviewers, save } = useReviewers();
+  const { reviewers, older, save } = useReviewers();
 
   /** Host-wide settings go to every Host that has a Reviewer. */
   const saveAll = (change: (settings: Settings) => Settings) => {
@@ -499,6 +537,7 @@ export const ReviewerPage = () => {
     >
       <ReviewerCard
         reviewers={reviewers}
+        older={older}
         save={save}
         saveAll={(choice) => saveAll((settings) => withDefault(settings, choice))}
         onWalkthrough={(choice) => saveAll((settings) => withWalkthrough(settings, { choice }))}

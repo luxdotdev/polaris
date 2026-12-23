@@ -7,9 +7,12 @@ import { AUTO_SUGGESTED_REPLY_FALLBACKS, normalizedPick } from "@polaris/protoco
 import { cn, SettingsCard, SettingsSwitch, SettingsWell } from "@polaris/ui";
 import type { SuggestedRepliesPref } from "../../../../shared/contract.ts";
 import { commitMessageModel } from "../../../../shared/sessionPrefs.ts";
+import { useApp } from "../../../shell/hooks.ts";
+import { asksDaybreak, leftOutLine, takesDaybreakChoices } from "../model/daybreakHosts.ts";
 import { type Choice, setDaybreak } from "../model/reviewer.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
-import { useResolvedFallbacks } from "../suggestedRepliesSync.ts";
+import { SUGGESTED_REPLIES_CAPABILITY, useResolvedFallbacks } from "../suggestedRepliesSync.ts";
+import { LeftOutNote } from "./LeftOutNote.tsx";
 import { ReviewerChoice, useModelName } from "./ReviewerChoice.tsx";
 import { useModelHost } from "./ReviewerPage.tsx";
 
@@ -34,6 +37,25 @@ const useResolved = (fallback: SuggestedRepliesPref["fallback"]): Choice | null 
   return fallback ?? Object.values(resolved).find((choice) => choice != null) ?? null;
 };
 
+/** Names the connected Hosts that write replies but can't take the picked Daybreak; null for none. */
+const useLeftOut = ({ enabled, fallback }: SuggestedRepliesPref): string | null => {
+  const hosts = useApp((s) => s.hosts);
+
+  if (!enabled || !asksDaybreak(fallback)) return null;
+
+  const left = hosts.filter(
+    ({ status }) =>
+      status.state === "connected" &&
+      status.capabilities.includes(SUGGESTED_REPLIES_CAPABILITY) &&
+      !takesDaybreakChoices(status.capabilities)
+  );
+
+  return leftOutLine(
+    "replies",
+    left.map((h) => h.label)
+  );
+};
+
 /** The cost, stated once: one small request on the resolved model after each Turn. */
 export const fallbackCost = (model: string | null) =>
   model === null
@@ -49,6 +71,7 @@ export const SuggestedRepliesCard = () => {
   const resolvedHost = resolved === null ? null : modelHost(resolved.harness);
   const modelName = useModelName(resolvedHost, resolved?.harness ?? "");
   const model = resolved?.model == null ? null : modelName(resolved.model);
+  const leftOut = useLeftOut({ enabled, fallback });
 
   const save = (next: Partial<SuggestedRepliesPref>) =>
     setSessionPrefs({ suggestedReplies: { enabled, fallback, ...next } });
@@ -90,6 +113,7 @@ export const SuggestedRepliesCard = () => {
               }
             />
           </div>
+          <LeftOutNote line={leftOut} />
         </div>
       </SettingsWell>
     </SettingsCard>

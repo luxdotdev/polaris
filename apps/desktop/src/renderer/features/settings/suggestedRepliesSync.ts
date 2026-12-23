@@ -1,9 +1,10 @@
 /**
  * Keeps every connected Host's Suggested Replies preference equal to the user's (Settings →
  * Sessions, ENG-887): written to each Host with the capability when it changes and when it
- * connects, after reading the Host's copy. Hosts without the capability are skipped.
+ * connects, after reading the Host's copy. Hosts without the capability are skipped; one that
+ * can't take a Daybreak pick is kept on Automatic instead (`repliesFor`).
  */
-import { normalizedPick, type SuggestedReplyFallback } from "@polaris/protocol";
+import type { SuggestedReplyFallback } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -11,6 +12,7 @@ import type { SuggestedRepliesPref } from "../../../shared/contract.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { hostPublisher } from "./hostPublisher.ts";
+import { repliesFor } from "./model/daybreakHosts.ts";
 import { useSettings } from "./store.ts";
 
 export const SUGGESTED_REPLIES_CAPABILITY = "sessions.suggested-replies";
@@ -36,17 +38,11 @@ const sameFallback = (
 const sameSetting = (host: SuggestedRepliesPref, user: SuggestedRepliesPref) =>
   host.enabled === user.enabled && sameFallback(host.fallback, user.fallback);
 
-/** True when the Host holds `user` afterwards. */
+/** True when the Host holds `user`, as `repliesFor` gives it, afterwards. */
 export const syncHostSuggestedReplies = async (
   hostKey: string,
-  saved: SuggestedRepliesPref
+  user: SuggestedRepliesPref
 ): Promise<boolean> => {
-  // The Host maps a retired Daybreak id forward (ADR 0147), so compare and send it that way.
-  const user = {
-    ...saved,
-    fallback: saved.fallback === null ? null : normalizedPick(saved.fallback),
-  };
-
   const current = await polaris().request("sessions.suggestedReplies", { hostKey });
 
   if (current.ok) {
@@ -79,7 +75,7 @@ export const SuggestedRepliesPublisher = () => {
       if (host.status.state !== "connected") continue;
 
       if (!host.status.capabilities.includes(SUGGESTED_REPLIES_CAPABILITY)) continue;
-      publisher.publish(host.key, host.status.epoch, user);
+      publisher.publish(host.key, host.status.epoch, repliesFor(host.status.capabilities, user));
     }
   }, [hosts, user, loaded]);
 
