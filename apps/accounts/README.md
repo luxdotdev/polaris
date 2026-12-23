@@ -226,7 +226,10 @@ here, which signs the tokens with the statements' keys.
 - **Refresh token.** Opaque, 30 days, rotated on every use (a rotated one is honoured for 30 s
   more, for a client that retries), issued with `offline_access`. It dies when the person
   removes the agent, signs out the browser session they connected it in or everywhere, or
-  deletes the Account. The browser session merely expiring leaves it.
+  deletes the Account. The browser session merely expiring leaves it. A spent token's row stays
+  until its own 30 days are over, so replaying it still ends every refresh token that agent holds
+  for the person; each token request then removes up to 100 rows (and 100 client assertions) that
+  expired over an hour ago.
 - **A statement is never a token, and the reverse.** A statement has no `typ: "at+jwt"`, no
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).

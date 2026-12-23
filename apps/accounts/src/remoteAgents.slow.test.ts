@@ -10,8 +10,10 @@ import {
   GATEWAY_REGISTRATION_SCOPE,
   RemoteAgentTokenClaims,
 } from "@polaris/protocol";
+import { isNotNull, lt } from "drizzle-orm";
 import { Schema } from "effect";
 import { decodeJwt, decodeProtectedHeader } from "jose";
+import { oauthClientAssertion, oauthRefreshToken } from "./db/oauth.ts";
 import { challengeOf } from "./signIn/index.ts";
 import type { FakeGitHubUser } from "./testing/fakeGitHub.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "./testing/harness.ts";
@@ -509,4 +511,46 @@ test("a statement is never accepted as a gateway token", async () => {
   );
 
   expect(await gatewayStatus(jwt)).toBe(401);
+});
+
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+
+test("issuing a token clears long-expired rows a batch at a time and keeps every row still in use", async () => {
+  const { db } = accounts;
+  const first = await connectClaude(browserFor({ ...ada, id: 510, login: "sweeper" }));
+
+  const seed = (prefix: string, count: number, hours: number) =>
+    db.insert(oauthClientAssertion).values(
+      Array.from({ length: count }, (_, n) => ({
+        id: `${prefix}-${n}`,
+        expiresAt: hoursFromNow(hours),
+      }))
+    );
+
+  await seed("old", 150, -2);
+  await seed("just-expired", 1, -0.5);
+  await seed("live", 1, 1);
+
+  const second = await readJson(await refresh(first.refresh_token ?? ""), TokenResponse);
+  expect(await db.$count(oauthClientAssertion)).toBe(52);
+
+  // The spent token's row, once its own 30 days are over, goes; its successor doesn't.
+  await db
+    .update(oauthRefreshToken)
+    .set({ expiresAt: hoursFromNow(-2) })
+    .where(isNotNull(oauthRefreshToken.rotatedAt));
+  const third = await readJson(await refresh(second.refresh_token ?? ""), TokenResponse);
+
+  const left = await db.select({ id: oauthClientAssertion.id }).from(oauthClientAssertion);
+  expect(left.map((row) => row.id).toSorted()).toEqual(["just-expired-0", "live-0"]);
+  const expired = lt(oauthRefreshToken.expiresAt, new Date());
+  expect(await db.$count(oauthRefreshToken, expired)).toBe(0);
+
+  // An unexpired spent token still gives its thief away: replaying it ends the whole family.
+  await db
+    .update(oauthRefreshToken)
+    .set({ rotationReplayExpiresAt: hoursFromNow(-1) })
+    .where(isNotNull(oauthRefreshToken.rotatedAt));
+  expect((await refresh(second.refresh_token ?? "")).status).toBe(400);
+  expect((await refresh(third.refresh_token ?? "")).status).toBe(400);
 });
