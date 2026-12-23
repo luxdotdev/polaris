@@ -62,15 +62,14 @@ describe("approvalCardViewOf (03-10)", () => {
     answer: ["approved", "denied", null],
     auto: [false, true],
     alreadyApproved: [false, true],
+    forUser: [false, true],
   } as const;
 
   test("Deny and Approve show exactly while nothing is in flight or taken and no answer is due for the user", () => {
     forEveryCombination(domains, (input) => {
       const asking = ApprovalCardView.$is("Asking")(approvalCardViewOf(input));
 
-      expect(asking).toBe(
-        input.state === "refused" || (input.state === "open" && !input.alreadyApproved)
-      );
+      expect(asking).toBe(input.state === "refused" || (input.state === "open" && !input.forUser));
     });
   });
 

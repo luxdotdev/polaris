@@ -2,6 +2,7 @@
  * When the Data Sources list may answer a Data Source Approval for the user (V-387). A pending
  * request proves the Host held no rule when it asked, so a list read before it can't approve it:
  * only one the card sees turn approved, from not approved or its feed's first read, on a live feed.
+ * The list may lag a revoke, so it answers only on a Host where the revoke wins anyway (V-380).
  */
 import { ResourceView } from "@polaris/view-state";
 import { Data } from "effect";
@@ -40,40 +41,63 @@ export interface ListedSeen {
   readonly last: "loading" | "approved" | "not-approved" | null;
   /** It saw the target turn approved: an approval recorded after the request was raised. */
   readonly turned: boolean;
+  /** Ever since it did, the Host was one where a revoke wins: none it took before is hidden here. */
+  readonly trusted: boolean;
 }
 
-export const LISTED_START: ListedSeen = { last: null, turned: false };
+export const LISTED_START: ListedSeen = { last: null, turned: false, trusted: false };
 
-/** The next reading; the same object when nothing changed. */
-export const listedStep = (seen: ListedSeen, listing: Listing): ListedSeen =>
+const read = (seen: ListedSeen, listing: Listing): Pick<ListedSeen, "last" | "turned"> =>
   Listing.$match(listing, {
     Loading: () => (seen.last === null ? { last: "loading" as const, turned: false } : seen),
     Unknown: () => seen,
-    NotApproved: () =>
-      seen.last === "not-approved" && !seen.turned
-        ? seen
-        : { last: "not-approved" as const, turned: false },
-    Approved: () => {
-      const turned = seen.turned || seen.last === "not-approved" || seen.last === "loading";
-
-      return seen.last === "approved" && seen.turned === turned
-        ? seen
-        : { last: "approved" as const, turned };
-    },
+    NotApproved: () => ({ last: "not-approved" as const, turned: false }),
+    Approved: () => ({
+      last: "approved" as const,
+      turned: seen.turned || seen.last === "not-approved" || seen.last === "loading",
+    }),
   });
 
-/** The card answers for the user only while the live list says approved and it saw it turn so. */
-export const answersForUser = (seen: ListedSeen, listing: Listing) =>
+/** The next reading; the same object when nothing changed. */
+export const listedStep = (seen: ListedSeen, listing: Listing, revokeWins: boolean): ListedSeen => {
+  const { last, turned } = read(seen, listing);
+  const trusted = turned && revokeWins && (seen.trusted || !seen.turned);
+
+  return last === seen.last && turned === seen.turned && trusted === seen.trusted
+    ? seen
+    : { last, turned, trusted };
+};
+
+/** The live list says approved, and the card saw it turn so: approved after the request was raised. */
+export const approvedSince = (seen: ListedSeen, listing: Listing) =>
   seen.turned && Listing.$is("Approved")(listing);
 
-/** For one card: whether the Data Sources list lets it answer its request for the user now. */
-export const useListedApproval = (sources: SourcesView, target: DataSourceTarget): boolean => {
+/** The card answers for the user only then, and only where a revoke the list lags wins anyway. */
+export const answersForUser = (seen: ListedSeen, listing: Listing) =>
+  seen.trusted && approvedSince(seen, listing);
+
+export interface ListedApproval {
+  /** The target was approved while the card showed its request. */
+  readonly alreadyApproved: boolean;
+  /** The card may answer the request for the user now. */
+  readonly forUser: boolean;
+}
+
+/** For one card: what the Data Sources list says of its target, and whether it may answer on it. */
+export const useListedApproval = (
+  sources: SourcesView,
+  target: DataSourceTarget,
+  revokeWins: boolean
+): ListedApproval => {
   const listing = listingOf(sources, target);
   const [seen, setSeen] = useState(LISTED_START);
-  const next = listedStep(seen, listing);
+  const next = listedStep(seen, listing, revokeWins);
 
   // Derived from what this card was shown, so it is set while rendering (React's derived state).
   if (next !== seen) setSeen(next);
 
-  return answersForUser(next, listing);
+  return {
+    alreadyApproved: approvedSince(next, listing),
+    forUser: answersForUser(next, listing),
+  };
 };

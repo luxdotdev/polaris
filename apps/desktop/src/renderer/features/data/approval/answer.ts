@@ -106,6 +106,8 @@ export interface ApprovalCardInput {
   readonly auto: boolean;
   /** The Data Sources list says the target is approved. */
   readonly alreadyApproved: boolean;
+  /** The card may answer for the user on that list: the Host lets a revoke it lags win. */
+  readonly forUser: boolean;
 }
 
 const settledLine = (answer: Answer | null, alreadyApproved: boolean) => {
@@ -119,7 +121,7 @@ const refusedProblem = ({ answer, auto }: ApprovalCardInput) =>
 
 /** What the card shows for its answer's state and the Data Sources list. */
 export const approvalCardViewOf = (input: ApprovalCardInput): ApprovalCardView => {
-  const { state, answer, auto, alreadyApproved } = input;
+  const { state, answer, auto, alreadyApproved, forUser } = input;
 
   if (state === "accepted")
     return ApprovalCardView.Settled({ line: settledLine(answer, alreadyApproved) });
@@ -131,7 +133,7 @@ export const approvalCardViewOf = (input: ApprovalCardInput): ApprovalCardView =
 
   if (state === "refused") return ApprovalCardView.Asking({ problem: refusedProblem(input) });
 
-  return alreadyApproved
+  return forUser
     ? ApprovalCardView.Sending({ line: LETTING_GO_ON })
     : ApprovalCardView.Asking({ problem: null });
 };
@@ -139,11 +141,12 @@ export const approvalCardViewOf = (input: ApprovalCardInput): ApprovalCardView =
 /** The snapshot as the view reads it. */
 export const approvalCardInput = (
   snapshot: ApprovalAnswerSnapshot,
-  alreadyApproved: boolean
+  { alreadyApproved, forUser }: Pick<ApprovalCardInput, "alreadyApproved" | "forUser">
 ): ApprovalCardInput => ({
   // SAFETY: the machine's states are exactly APPROVAL_ANSWER_STATES.
   state: snapshot.value,
   answer: snapshot.context.answer,
   auto: snapshot.context.auto,
   alreadyApproved,
+  forUser,
 });

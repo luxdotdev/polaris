@@ -9,6 +9,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { useDataSourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
 import { sameTarget } from "./decide.ts";
+import { useRevokeWins } from "./revokeWins.ts";
 import { askedBy, type DataSourceTarget, dataSourceTarget } from "./model.ts";
 
 export interface PendingDataApprovalEntry {
@@ -57,6 +58,7 @@ const PendingCard = ({
   const { request, target, sessionId, sessionTitle } = pending;
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
   const { view } = useDataSourcesView({ hostKey, sessionId });
+  const revokeWins = useRevokeWins(hostKey);
 
   return (
     <DataSourceApprovalCard
@@ -66,6 +68,7 @@ const PendingCard = ({
       who={askedBy(sessionTitle)}
       hostLabel={hostLabel}
       sources={view}
+      revokeWins={revokeWins}
     />
   );
 };
