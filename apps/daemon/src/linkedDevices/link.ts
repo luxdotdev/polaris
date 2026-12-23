@@ -48,7 +48,8 @@ export type Admission =
   | { readonly kind: "device"; readonly deviceId: string }
   // Record a verified browser only once the rest of the hybrid handshake succeeds.
   | { readonly kind: "web-app"; readonly commit: () => ((session: DeviceSession) => void) | null }
-  | { readonly kind: "link"; readonly complete: () => void }
+  // `use` spends the link once the rest of the handshake succeeds; `complete` stores the device.
+  | { readonly kind: "link"; readonly use: () => void; readonly complete: () => void }
   /** A peer that is no Linked Device: a Teammate's device (`RelayGuests`). */
   | { readonly kind: "guest"; readonly guestId: string }
   /** The Polaris Gateway's Host link while Remote Agents are on (`GatewayPeer`). */
@@ -311,7 +312,7 @@ export class RelayLink {
 
   private onInit(source: RelayAddress, init: Uint8Array): void {
     const decided: Decision = { admission: null };
-    let accepted: { session: RelaySession; reply: Uint8Array };
+    let accepted: { session: RelaySession; reply: Uint8Array } | null = null;
     let serveBrowser: ((session: DeviceSession) => void) | null | undefined;
 
     try {
@@ -324,15 +325,24 @@ export class RelayLink {
       if (decided.admission?.kind === "web-app") serveBrowser = decided.admission.commit();
     } catch {
       // Unknown keys, failed proofs and browsers we couldn't record get no reply.
+      accepted?.session.dispose();
+
       return;
     }
 
     const admitted = decided.admission;
 
-    if (admitted === null || serveBrowser === null) return;
+    if (admitted === null || serveBrowser === null) {
+      accepted.session.dispose();
+
+      return;
+    }
+
+    if (admitted.kind === "link") admitted.use();
     const replied = this.sendRecords(source, [accepted.reply]);
 
     if (admitted.kind === "link") {
+      accepted.session.dispose();
       // The link's address leaves the peers once it is used: only after the reply went out.
       replied.then(admitted.complete, () => undefined);
 

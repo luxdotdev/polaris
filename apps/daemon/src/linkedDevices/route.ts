@@ -435,10 +435,11 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
 
     if (!open.verifyProof(new Uint8Array(proof), deviceKey, request.address)) return null;
 
-    open.used = true;
-
     return {
       kind: "link",
+      use: () => {
+        open.used = true;
+      },
       complete: () => {
         open.listed = false;
         runFork(completeWith(completeLink(open, request, deviceKey)));

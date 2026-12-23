@@ -47,10 +47,11 @@ const runThroughShim = async () => {
 
     if ((await child.exited) !== 0) throw new Error(stderr);
 
-    // SAFETY: the probe prints one line of `JSON.stringify({ results, nativeCalls })`.
+    // SAFETY: the probe prints one line of `JSON.stringify({ results, nativeCalls, padsLeft })`.
     return JSON.parse(stdout) as {
       results: Array<{ ok: boolean; name: string; detail: string }>;
       nativeCalls: number;
+      padsLeft: number;
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -66,11 +67,13 @@ describe("the relay's cryptography", () => {
   });
 
   test("matches them through the shim the phone resolves sodium-universal to", async () => {
-    const { results, nativeCalls } = await runThroughShim();
+    const { results, nativeCalls, padsLeft } = await runThroughShim();
 
     expect(failures(results)).toEqual([]);
     expect(results.length).toBe(4);
     // The checks ran on the shim's native side, not on a sodium-universal left in the bundle.
     expect(nativeCalls).toBeGreaterThan(50);
+    // No copy of an HMAC key pad outlives its hash: a session's keys follow from one (V-10).
+    expect(padsLeft).toBe(0);
   }, 60_000);
 });

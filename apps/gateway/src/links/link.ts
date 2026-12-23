@@ -233,6 +233,7 @@ export const openHostLink = async (
     open = false;
     end();
     socket.close();
+    session.dispose();
     void Effect.runPromise(Scope.close(scope, Exit.void));
     onEnd(why);
   };
