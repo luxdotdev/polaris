@@ -194,6 +194,7 @@ test.each<readonly [string, string]>([
     "{&quot;password&quot;:[redacted],&quot;n&quot;:1}",
   ],
   ["password&#61;hunter2 user&#61;bob", "password&#61;[redacted] user&#61;bob"],
+  ["<password required>hunter2</password> ok", "<password required>[redacted]</password> ok"],
 ])("redactText keeps the text around a round-3 credential (%#)", (input, expected) => {
   expect(redactText(input)).toBe(expected);
 });
@@ -238,3 +239,12 @@ propTest(
     (input, pre) => expect(redactText(`${pre}${input}`)).toBe(`${pre}${input}`)
   )
 );
+
+test.each([
+  "copilot --resume=<session id> exited with ENOENT",
+  "Stream<LiveSession | null>): host refused, exit 7",
+  "resume <session id>, 40 rows returned",
+  "Map<Session | null, () => void> is not assignable",
+])("redactText leaves a placeholder or a generic type alone: %s", (text) => {
+  expect(redactText(text)).toBe(text);
+});

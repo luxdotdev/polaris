@@ -72,6 +72,17 @@ const namedByAttribute = (attributes: string): boolean => {
   return named !== null && sensitive(named[1] ?? named[2] ?? "");
 };
 
+const attributeAssignment = /[\w:.-]\s*=/;
+
+// `resume <session id>, 40 rows` and `Stream<Session | null>` are text: no attribute, no closer.
+const isPlaceholder = (text: string, name: string, attrs: string, content: number): boolean => {
+  if (/^\s*\/?$/.test(attrs) || attributeAssignment.test(attrs)) return false;
+
+  return [...text.slice(content, content + 1024).matchAll(closingTag)].every(
+    (closer) => closer[1]?.toLowerCase() !== name.toLowerCase()
+  );
+};
+
 /** A sensitive element's content; self-closing or with a `value` attribute, its attributes too. */
 export const xmlCredential = (
   text: string,
@@ -84,6 +95,8 @@ export const xmlCredential = (
   const selfClosing = attrs.endsWith("/");
 
   if (!sensitive(name) && (selfClosing || !namedByAttribute(attrs))) return;
+
+  if (isPlaceholder(text, name, attrs, content)) return;
 
   if (selfClosing) return credential(text, offset + 1, content - 2);
   const end = elementEnd(text, name, content);
