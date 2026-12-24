@@ -3,8 +3,11 @@ import { Command, type SessionId, SessionPlacement } from "@polaris/protocol";
 import type { ReadModel } from "../store/model.ts";
 import type { SessionAction } from "./sessionGrantPolicy.ts";
 
+/** A name or path an agent may have chosen, on one line: a break in it can't pass for another line. */
+export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
+
 const sessionName = (model: ReadModel, id: SessionId) =>
-  model.sessions.get(id)?.session.title || id;
+  oneLine(model.sessions.get(id)?.session.title || id);
 
 const MAX_PROMPT = 600;
 
@@ -16,9 +19,9 @@ const promptPreview = (prompt: string) =>
 const placed = SessionPlacement.match({
   InPlace: () => [],
   NewWorktree: ({ branch, baseRef }) => [
-    `In a new worktree: ${branch}${baseRef === null ? "" : ` from ${baseRef}`}`,
+    oneLine(`In a new worktree: ${branch}${baseRef === null ? "" : ` from ${baseRef}`}`),
   ],
-  ExistingWorktree: ({ path }) => [`In ${path}`],
+  ExistingWorktree: ({ path }) => [oneLine(`In ${path}`)],
   ReviewCheckout: ({ checkoutId }) => [`In review checkout ${checkoutId}`],
 });
 
@@ -28,7 +31,7 @@ const chosen = ({
   serviceTier,
   daybreak,
 }: Pick<typeof Command.cases.SetModel.Type, "effort" | "serviceTier" | "daybreak">) => [
-  ...(effort === null ? [] : [`Effort: ${effort}`]),
+  ...(effort === null ? [] : [oneLine(`Effort: ${effort}`)]),
   ...(serviceTier == null ? [] : [`Service tier: ${serviceTier}`]),
   ...(daybreak === undefined ? [] : [`Daybreak: ${daybreak ? "on" : "off"}`]),
 ];
@@ -45,9 +48,11 @@ const grantActionDescription = (model: ReadModel, action: SessionAction): string
     {
       StartSession: (c) =>
         lines(
-          `Start ${c.harness} in ${model.workspaces.get(c.workspaceId)?.name ?? c.workspaceId} · ${c.permissionMode}`,
+          oneLine(
+            `Start ${c.harness} in ${model.workspaces.get(c.workspaceId)?.name ?? c.workspaceId} · ${c.permissionMode}`
+          ),
           ...placed(c.placement),
-          `Model: ${c.model ?? "Harness default"}`,
+          oneLine(`Model: ${c.model ?? "Harness default"}`),
           ...chosen(c),
           promptPreview(c.prompt)
         ),
@@ -60,7 +65,9 @@ const grantActionDescription = (model: ReadModel, action: SessionAction): string
         ),
       SetModel: (c) =>
         lines(
-          `Set ${sessionName(model, c.sessionId)} to ${c.model ?? "the Harness default model"}`,
+          oneLine(
+            `Set ${sessionName(model, c.sessionId)} to ${c.model ?? "the Harness default model"}`
+          ),
           ...chosen(c)
         ),
       SetPermissionMode: (c) => `Set ${sessionName(model, c.sessionId)} to ${c.permissionMode}`,

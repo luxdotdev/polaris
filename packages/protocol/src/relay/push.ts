@@ -131,8 +131,8 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 export const hasUnseen = (text: string) => UNSEEN.test(text);
 
-/** An expanded notification has more room than the takeover, but not for an arbitrary script. */
-const fitsCommandBody = (body: string) => body.length <= 300 && body.split("\n").length <= 6;
+/** An expanded notification has more room than the takeover, but not for any text: a long one, or blank lines, would push the rest out of view. */
+const fitsBody = (body: string) => body.length <= 300 && body.split("\n").length <= 6;
 
 /** A cut body is only a preview, not a request the phone can answer (V-531, V-542). */
 export const showsRequest = (shown: string, request: Asked): boolean =>
@@ -141,7 +141,7 @@ export const showsRequest = (shown: string, request: Asked): boolean =>
   shown === approvalText(request) &&
   statesRequest(request) &&
   !hasUnseen(shown.replaceAll("\n", "")) &&
-  (request.kind !== "command" || fitsCommandBody(shown));
+  fitsBody(shown);
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));
 

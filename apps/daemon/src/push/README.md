@@ -117,7 +117,7 @@ socket; only Schedule trouble waits for it while it is down.
   (the Engine's word that the text is all of the request and redaction changed nothing); and a file
   change or a data write never offers approval, as only the app shows its content (V-547, V-554).
   A Daemon that sends no `textExact` opens the app.
-  An expanded notification offers approval only with the whole body, a command's in at most 300
-  characters and six lines, and no control or format characters except newlines in any body.
+  An expanded notification offers approval only with the whole body, in at most 300 characters and
+  six lines, with no control or format characters except newlines.
   Everything else opens the app without approval buttons.
   A secret and a question carry no buttons: only the app answers them.

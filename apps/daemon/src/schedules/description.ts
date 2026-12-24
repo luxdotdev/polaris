@@ -7,6 +7,7 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { oneLine } from "../engine/grantAction.ts";
 import type { ReadModel } from "../store/model.ts";
 import { defaultGrace } from "./time.ts";
 
@@ -64,6 +65,8 @@ export const scheduleDescription = (model: ReadModel, fields: Described, caller?
     ...(fields.endsAt == null ? [] : [`Until ${fields.endsAt}`]),
     ...graceText(fields),
     ...targetText(model, fields.target, caller),
-    fields.message,
-  ].join("\n");
+  ]
+    .map(oneLine)
+    .concat(fields.message)
+    .join("\n");
 };

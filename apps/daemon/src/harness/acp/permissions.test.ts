@@ -329,6 +329,7 @@ test("a colliding fx name leaves the approval title and input intact", () => {
     kind: "tool",
     title: browser,
     detail: JSON.stringify(rawInput),
+    textWhole: true,
   });
 });
 

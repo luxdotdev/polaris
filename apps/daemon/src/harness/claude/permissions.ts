@@ -108,7 +108,12 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
       return {
         title: "Fetch a web page",
         detail: present([i.url, i.prompt]).join("\n") || null,
-        textWhole: i.url !== null && i.prompt !== null && holdsOnly(input, ["url", "prompt"]),
+        // A line break in the address would read as the prompt.
+        textWhole:
+          i.url !== null &&
+          !/\s/.test(i.url) &&
+          i.prompt !== null &&
+          holdsOnly(input, ["url", "prompt"]),
       };
     case "WebSearch":
       return {

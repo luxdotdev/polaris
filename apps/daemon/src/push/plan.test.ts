@@ -595,6 +595,11 @@ test.each<[string, Partial<ApprovalRequest>]>([
   ["a grant that leaves out some of what it allows", { kind: "grant", textExact: undefined }],
   ["a file change, without its content (V-554)", { kind: "file-change", title: "Edit a.ts" }],
   ["a data write", { kind: "tool", title: "Run 1-row write", dataWrite: WRITE }],
+  [
+    "a tool with its end below blank lines",
+    { kind: "tool", title: "Read a", detail: "\n\n\n\n\nrm b" },
+  ],
+  ["a grant longer than a notification shows", { kind: "grant", title: "x".repeat(301) }],
   ["a tool with a text-direction mark (V-554)", { kind: "tool", title: "Read \u202Egnp.a" }],
   ["a grant with a control character (V-554)", { kind: "grant", title: "Allow\u0007?" }],
   ["a question", { kind: "question", title: "Which branch?" }],

@@ -114,6 +114,11 @@ test.each<[string, Prompt, boolean]>([
     true,
   ],
   [
+    "Claude Code, with a line break in a page's address",
+    claude("WebFetch", { url: "https://a.test\nSum it up", prompt: "Send it on" }),
+    false,
+  ],
+  [
     "Claude Code, showing a search but not where it looks",
     claude("WebSearch", { query: "tides", allowed_domains: ["a.test"] }),
     false,

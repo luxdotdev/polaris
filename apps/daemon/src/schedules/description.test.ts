@@ -70,6 +70,17 @@ test("a one-off is late without limit by default, and says a shorter one", () =>
   expect(said({ graceSeconds: null })[1]).toBe("Runs however late it is");
 });
 
+test("a line break in a branch can't pass for another line", () => {
+  const target = ScheduleTarget.cases.NewSession.make({
+    start: {
+      ...daily.target.start,
+      placement: SchedulePlacement.cases.NewWorktree.make({ baseRef: "main\nModel: gpt-6-sol" }),
+    },
+  });
+
+  expect(said({ target })[2]).toBe("In a new worktree from main\uFFFDModel: gpt-6-sol");
+});
+
 test("a turn into another session names it", () => {
   const target = ScheduleTarget.cases.OwnSession.make({ sessionId: SessionId.make("tides") });
 

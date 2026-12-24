@@ -8,6 +8,8 @@ const CARD = "home/ui/NeedsYouCard.tsx";
 
 const APPROVAL = "home/ui/ApprovalActions.tsx";
 
+const HIDDEN_NOTE = "home/ui/HiddenNote.tsx";
+
 const HEADER = "home/ui/Header.tsx";
 
 const BADGE = "home/ui/NeedsYouBadge.tsx";
@@ -47,6 +49,7 @@ export const HOME_PAIRS: ReadonlyArray<ColourPair> = [
     opacity: 0.55,
     reason: "disabled controls (WCAG 1.4.3's exception)",
   }),
+  ...onAnySurface(HIDDEN_NOTE, "what an approval leaves out", "text", ["needsYouText"]),
   ...onAnySurface(HEADER, "summary", "text", ["needsYouText", "textSubtle"]),
   ...pairsOf(
     HEADER,
