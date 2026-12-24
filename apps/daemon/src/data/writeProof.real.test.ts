@@ -141,7 +141,13 @@ for (const engine of ["postgres", "mysql"] as const) {
       // One row's time would leave the other row's own value unchecked.
       `INSERT INTO ${f.name}(id,at) VALUES (3, now()), (4, '2020-01-01')`,
       ...(pg
-        ? [`UPDATE ${f.name} SET v = extract(epoch FROM clock_timestamp())`]
+        ? [
+            `UPDATE ${f.name} SET v = extract(epoch FROM clock_timestamp())`,
+            `UPDATE ${f.name} SET v = (VALUES (extract(epoch FROM clock_timestamp())))`,
+            `UPDATE ${f.name} SET v = coalesce((SELECT 1 WHERE false), extract(epoch FROM now()))`,
+            `INSERT INTO ${f.name}(id,v) (VALUES (3, extract(epoch FROM clock_timestamp())))`,
+            `INSERT INTO ${f.name}(id,v) SELECT 3, n FROM extract(epoch FROM clock_timestamp()) n`,
+          ]
         : [
             `UPDATE ${f.name} SET v = CONNECTION_ID()`,
             `DELETE FROM ${f.name} WHERE id = @@pseudo_thread_id`,

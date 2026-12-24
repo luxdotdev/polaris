@@ -34,9 +34,9 @@ const AROUND = words(
   "( ) + - , : at time zone interval microsecond second minute hour day week month quarter year timestamp timestamptz date text uuid varchar pg_catalog . date_add date_sub date_trunc"
 );
 
-const STARTS_CONDITION = words("where when on having filter");
+const STARTS_CONDITION = words("where when on having");
 
-const STARTS_VALUE = words("select then else set values");
+const STARTS_VALUE = words("select then else end set values join union intersect except");
 
 const isClock = (tokens: Tokens, i: number) =>
   CLOCK_WORDS.has(tokens[i]!.word) ||
@@ -57,16 +57,18 @@ const generated = (value: Tokens) =>
       (token.word === "literal" && token.raw.startsWith("'"))
   );
 
-/** Whether a clock is part of a value, not just of a condition such as `CASE WHEN at < now()`. */
+/**
+ * Whether a clock is part of a value, not just of a condition such as `CASE WHEN at < now()`. A
+ * bracket's own condition ends with it.
+ */
 function clockInValue(tokens: Tokens) {
+  const outer: Array<boolean> = [];
   let value = true;
-  let query = false;
 
   return tokens.some((token, i) => {
-    query ||= QUERY.has(token.word);
-
-    // A FROM without a query is EXTRACT's, whose clock is still the value.
-    if (STARTS_CONDITION.has(token.word) || (query && token.word === "FROM")) value = false;
+    if (token.word === "(") outer.push(value);
+    else if (token.word === ")") value = outer.pop() ?? true;
+    else if (STARTS_CONDITION.has(token.word)) value = false;
     else if (STARTS_VALUE.has(token.word)) value = true;
 
     return value && isClock(tokens, i);
