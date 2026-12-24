@@ -1,7 +1,7 @@
 /** `terminal.open` through the real handler, store and terminals: whose environment a terminal gets. */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   DomainEvent,
   PullRequestRef,
@@ -219,6 +219,9 @@ posixTest("the tool is a shell script")(
       ["/bin/sh", "-c", "./bin/../tool"],
       "on-path",
       ["/usr/bin/env", "on-path"],
+      "sh -c './rev*/tool'",
+      ["/bin/sh", "-c", "sh -c 'D=review; ./$D/tool'"],
+      ["/usr/bin/env", "-C", "..", `./${basename(root)}/review/tool`],
     ];
 
     const own = [["./own-tool"], "./own-tool --help", "true | ./own-tool 'a b' \"c\""];
@@ -243,7 +246,8 @@ posixTest("the tool is a shell script")(
       ...review.map(() => "marker="),
       ...own.map(() => "marker=set"),
     ]);
-  }
+  },
+  60_000
 );
 
 test("a newly recorded Review Checkout does not reuse results cached before its policy applied", () => {

@@ -35,8 +35,8 @@ both before any filesystem lookup and after resolving symlinks. A generator runs
 string through the Host user's shell. It uses the allowlisted environment if the Terminal opened
 with that policy, or if the resolved cwd, or any argument or shell word taken as a path (through its
 links) or as a program on `PATH`, is inside a Review Checkout. While the Host has a Review Checkout,
-shell text whose words are only known as it runs (escapes, variables, substitutions, globs, `cd`,
-`eval`) gets the allowlisted environment too; that still has `PATH` and `HOME`. A path that another
+a script whose paths are only known as it runs (shell escapes, variables, substitutions, globs, `cd`,
+`eval` or a nested shell; `-C`, `--cwd` and the like in any script) gets the allowlisted environment too; that still has `PATH` and `HOME`. A path that another
 program builds in its own code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell.
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),

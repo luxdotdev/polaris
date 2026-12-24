@@ -20,9 +20,15 @@ const OPERATORS = /[\s|;&<>()]+/y;
 /** Commands that change what a later word names, or that run text built from their words. */
 const REDIRECTING = new Set(["cd", "pushd", "popd", "chdir", "eval"]);
 
+/** Options that run a program in another directory, so its relative paths start there. */
+const CHANGES_DIRECTORY = /^(?:-C|--(?:chdir|directory|cwd)(?:=|$))/;
+
+const isShell = (word: string) => SHELL.test(win32.basename(word));
+
 /** The words of shell text, or null when only the shell can tell what they will be. */
 const shellWords = (text: string): ReadonlyArray<string> | null => {
   const words: Array<string> = [];
+  let afterWord = false;
 
   for (let at = 0; at < text.length;) {
     OPERATORS.lastIndex = at;
@@ -30,10 +36,13 @@ const shellWords = (text: string): ReadonlyArray<string> | null => {
     const gap = OPERATORS.exec(text)?.[0];
     const word = gap === undefined ? PLAIN_WORD.exec(text)?.[0] : undefined;
 
-    if (word !== undefined) words.push(word.replaceAll(/['"]/g, ""));
     const step = gap ?? word;
 
-    if (step === undefined) return null;
+    // Two pieces with no gap are one word to the shell, such as ~/'dir'.
+    if (step === undefined || (word !== undefined && afterWord)) return null;
+
+    if (word !== undefined) words.push(word.replaceAll(/['"]/g, ""));
+    afterWord = word !== undefined;
     at += step.length;
   }
 
@@ -50,7 +59,8 @@ const addShellWords = (args: ReadonlyArray<string>, words: Set<string>): boolean
   for (const arg of args) {
     const parsed = shellWords(arg);
 
-    if (parsed === null) return false;
+    // A shell started by the text itself would read its own words a second time.
+    if (parsed === null || parsed.some((word) => word !== arg && isShell(word))) return false;
 
     for (const word of parsed) words.add(word);
   }
@@ -60,8 +70,8 @@ const addShellWords = (args: ReadonlyArray<string>, words: Set<string>): boolean
 
 /**
  * The paths a script may run or read: each argument and shell word taken as a path from `cwd`,
- * with its `..` kept for the kernel to follow, and as a program on PATH. Null when the script is
- * shell text whose words can't be known before it runs, or has too many of them.
+ * with its `..` kept for the kernel to follow, and as a program on PATH. Null when they can't be
+ * known before it runs: shell text that expands or nests, another directory, or too many words.
  */
 export const namedPaths = (
   script: Script,
@@ -72,12 +82,13 @@ export const namedPaths = (
   const args = Predicate.isString(script) ? [script] : script;
   const words = new Set(args.flatMap((arg) => [arg, ...looseWords(arg)]));
 
-  const isShell = Predicate.isString(script) || args.some((arg) => SHELL.test(win32.basename(arg)));
+  const readsShell = Predicate.isString(script) || args.some(isShell);
 
-  if (isShell && (windows || !addShellWords(args, words))) return null;
+  if (readsShell && (windows || !addShellWords(args, words))) return null;
   words.delete("");
 
-  if (words.size > MAX_WORDS) return null;
+  if (words.size > MAX_WORDS || [...words].some((word) => CHANGES_DIRECTORY.test(word)))
+    return null;
   const { isAbsolute, sep } = windows ? win32 : posix;
   const paths = new Set<string>();
 
