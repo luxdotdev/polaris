@@ -1,7 +1,7 @@
 /**
  * The real `Shares` service on its SQLite store against `packages/spec/shares.qnt` (ENG-951):
- * random creates, renewals, revokes, ticks, listings, connections, statements and restarts, with
- * a fake Account Server. After each step admission, the gate's answers, the open connections and
+ * random creates, renewals, role changes, revokes, ticks, listings, connections, statements and
+ * restarts, with a fake Account Server. After each step admission, the gate's answers, the open connections and
  * the share log must agree with the reference in `shares.reference.testing.ts`.
  */
 import { expect, test } from "bun:test";
@@ -160,6 +160,14 @@ const step = fc.oneof(
   {
     weight: 2,
     arbitrary: fc.record({ action: fc.constant("renew" as const), id: slot, lifetime }),
+  },
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      action: fc.constant("role" as const),
+      id: slot,
+      role: fc.constantFrom("contributor" as const, "commenter" as const),
+    }),
   },
   { weight: 1, arbitrary: fc.record({ action: fc.constant("revoke" as const), id: slot }) },
   { weight: 3, arbitrary: fc.record({ action: fc.constant("tick" as const), elapsed }) },
@@ -614,6 +622,14 @@ const apply = async (hosted: Host, m: reference.Model, next: Step) => {
     const renewed = hosted.shares().renew(id, expiryAt(m.now, next.lifetime), OWNER);
 
     expect(await outcome(renewed)).toBe(reference.renewShare(m, next.id, next.lifetime));
+  } else if (next.action === "role") {
+    const id = hosted.ids.get(next.id);
+
+    if (id === undefined) return;
+
+    expect(await outcome(hosted.shares().setRole(id, next.role, OWNER))).toBe(
+      reference.setRole(m, next.id, next.role)
+    );
   } else if (next.action === "revoke") {
     const id = hosted.ids.get(next.id);
 

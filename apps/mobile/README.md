@@ -115,7 +115,8 @@ the cards, each opening a sheet: the workspace's sessions with a Turn, then that
 Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
 Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
 opens the fork with it in the composer, and one whose answer was lost waits in the fork's thread to be sent
-again under the same command id (`sendFork.ts`, `thread/handoff.ts`). The fork keeps its session's permission mode
+again under the same command id (`sendFork.ts`, `thread/handoff.ts`). That prompt is kept on the phone, with
+its command id, until its Turn shows, so an app restart doesn't lose it (`thread/unsentStore.ts`, ENG-1798). The fork keeps its session's permission mode
 and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
@@ -144,7 +145,7 @@ pulling them in, rebuild the development client (`bun run --cwd apps/mobile ios`
 
 ## The constellation view
 
-`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
+`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"; a first Snapshot 10 s late says "Still loading · {Host} is taking longer than usual"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
 
 ## Widgets
 
@@ -321,7 +322,8 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
   on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
   the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review holds the
   latest ended turn's review in the pane (`output/OutputReview.tsx`), following the Risk Summary the
-  Host already has for that turn (`turnSummary.ts`); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
+  Host already has for that turn (`turnSummary.ts`, by `review.turn-summary` where the Host has it, so another agent session ending
+  on the same commit doesn't hide it); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
 - A constellation is its Lead's thread (MR-2a): once its screen names the Lead's agent session
   (`useLeadThread`), `frontOf` arranges it as that thread, with its Output or as the laptop.
 - Any other screen unfolded keeps the first pane (`aside`).

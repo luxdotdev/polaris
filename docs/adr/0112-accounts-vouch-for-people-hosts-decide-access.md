@@ -27,6 +27,13 @@ real identity, no way to find a person, and no base for Teams, shared always-on 
   Host admits it only if a statement from that issuer, verified against keys fetched from that
   issuer over TLS, binds its key to that person, and a live Share names them. Each new device is
   recorded in the share log.
+- The share log names a new device by what it announced in `hello`, and lists devices the Host
+  refused (ENG-952). A name comes from another person's machine: it is cleaned, kept as first
+  given, and never identifies the device; its relay key does.
+- The owner may change a live Share's role in place (ENG-960). It takes effect at once: the
+  Teammate's connections end and come back with the new role, a Turn they queued is checked again
+  as it would start, and a command in flight as it commits. An Invite not yet accepted still
+  shows the role it was sent with, since the Account Server holds that copy and decides nothing.
 - The relay routes only devices a Host lists, so creating an Invite gives the Host a capability for
   that Share, and the Daemon asks the issuer for the Teammate's accepted devices while the Share is
   live (never when no Share is), then lists them. A Teammate can join while the owner's apps are

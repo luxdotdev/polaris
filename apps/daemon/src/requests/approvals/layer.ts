@@ -11,6 +11,8 @@ import { Effect, Layer, Option, Predicate, PubSub, Semaphore, Stream } from "eff
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn } from "../../store/model.ts";
 import { decideSession } from "../../engine/session.ts";
+import { liveRedaction } from "../../secrets/liveRedaction.ts";
+import { MIN_SUBSTRING_LENGTH } from "../secretForms.ts";
 import { DataDatabase } from "../../data/database.ts";
 import { approvalItem } from "../../data/approvals.ts";
 import { originLocality, parseOrigin, type LocalityProbes, type ParsedOrigin } from "./locality.ts";
@@ -56,6 +58,20 @@ const requestOf = (sessionId: SessionId, turnId: ApprovalRequest["turnId"], o: O
     questions: [],
     openedAt: new Date().toISOString(),
   });
+
+/** Whether an origin holds a live Secret Request value; a URL's host is lowercase, so any case counts. */
+const holdsLiveSecret = (origin: string) => {
+  const live = liveRedaction();
+
+  if (live === null) return false;
+
+  return (
+    live.text(origin) !== origin ||
+    live.forms.some(
+      (form) => form.length >= MIN_SUBSTRING_LENGTH && origin.includes(form.toLowerCase())
+    )
+  );
+};
 
 export const originApprovalsLayer = (probes?: LocalityProbes) =>
   Layer.effect(
@@ -166,11 +182,19 @@ export const originApprovalsLayer = (probes?: LocalityProbes) =>
 
         if (granted && active && turnMatches) {
           const spent = yield* storage(() =>
-            store.consume(granted, sessionId, active.id, parsed.origin, write)
+            store.consume(granted, sessionId, active.id, approvalOf(send, parsed))
           );
 
           if (spent) return;
         }
+
+        // An approval is kept in the event log and names the origin, so it can't be opened for one.
+        if (holdsLiveSecret(parsed.origin))
+          return yield* new RequestsError({
+            code: "E-INPUT",
+            message: "The URL's host holds a secret the user gave through a Secret Request.",
+            fix: "Send the secret in a header or the body, never in the host name.",
+          });
 
         const approvalId = yield* raise(sessionId, approvalOf(send, parsed), context.turn);
 

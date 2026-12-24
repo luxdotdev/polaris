@@ -6,12 +6,14 @@
  */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { gitText, runGitRaw } from "../git/git.ts";
+import { emptyTree, GitOutputLost, gitText, runDiff, runGit } from "../git/git.ts";
 
 export interface LaterTurn {
   readonly before: string;
   readonly after: string;
 }
+
+const decoder = new TextDecoder();
 
 export const splitPaths = (out: string) => out.split("\0").filter((path) => path !== "");
 
@@ -23,7 +25,7 @@ export const changedPaths = async (
   const paths = new Set<string>();
 
   for (const turn of later) {
-    const out = await gitText(root, [
+    const { stdout } = await runDiff(root, [
       "diff",
       "--name-only",
       "-z",
@@ -33,7 +35,7 @@ export const changedPaths = async (
       "--",
     ]);
 
-    for (const path of splitPaths(out)) paths.add(path);
+    for (const path of splitPaths(decoder.decode(stdout))) paths.add(path);
   }
 
   return paths;
@@ -76,10 +78,15 @@ export const revertLaterTurns = async (
 
 /** Which of `paths` exist in `target`'s tree. */
 const filesIn = async (root: string, target: string, paths: ReadonlyArray<string>) => {
-  const result = await runGitRaw(root, ["ls-tree", "-r", "-z", "--name-only", target]);
+  const { stdout } = await runGit(root, ["ls-tree", "-r", "-z", "--name-only", target]);
   const wanted = new Set(paths);
 
-  return new Set(
-    splitPaths(new TextDecoder().decode(result.stdout)).filter((path) => wanted.has(path))
-  );
+  // The revert deletes what isn't listed, so an empty list has to be the empty tree's.
+  if (stdout.length === 0) {
+    const tree = await gitText(root, ["rev-parse", `${target}^{tree}`]);
+
+    if (tree !== (await emptyTree(root))) throw new GitOutputLost(["ls-tree"]);
+  }
+
+  return new Set(splitPaths(decoder.decode(stdout)).filter((path) => wanted.has(path)));
 };

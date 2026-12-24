@@ -15,6 +15,7 @@ import { childEnv } from "../../service/childEnv.ts";
 import { isEmbeddedPath } from "../../platform/detect.ts";
 import type { CatalogJob, CatalogOutput, ReadJob, ReadOutput, SqliteValue } from "./jobs.ts";
 import { ChildFailure } from "./protocol.ts";
+import { hiddenColumns } from "../readVisibility.ts";
 
 const childCommand = (): ReadonlyArray<string> =>
   isEmbeddedPath(import.meta.path)
@@ -214,23 +215,40 @@ export function sqliteParams(params: ReadonlyArray<DataValue>): SqliteValue[] {
 
 export const sqliteRead = (
   file: string,
-  input: { sql: string; params?: ReadonlyArray<DataValue>; limit: number; timeoutMs?: number }
+  input: {
+    sql: string;
+    params?: ReadonlyArray<DataValue>;
+    limit: number;
+    timeoutMs?: number;
+    redact?: boolean;
+  }
 ) =>
   Effect.tryPromise({
-    try: async (signal) =>
-      decodeSqliteRead(
-        await runSqliteJob<ReadOutput>(
-          {
-            kind: "read",
-            file,
-            sql: input.sql,
-            params: sqliteParams(input.params ?? []),
-            limit: input.limit,
-          },
-          signal,
-          input.timeoutMs
-        )
-      ),
+    try: async (signal) => {
+      const output = await runSqliteJob<ReadOutput>(
+        {
+          kind: "read",
+          file,
+          sql: input.sql,
+          params: sqliteParams(input.params ?? []),
+          limit: input.limit,
+          relations: input.redact === true,
+        },
+        signal,
+        input.timeoutMs
+      );
+
+      const { relations } = output;
+
+      return {
+        ...decodeSqliteRead(output),
+        ...(relations === undefined
+          ? undefined
+          : {
+              hidden: hiddenColumns(input.sql, output.columns, { engine: "sqlite" }, { relations }),
+            }),
+      };
+    },
     catch: (error) =>
       error instanceof DataError ? error : sqliteError({ message: "The SQLite query failed." }),
   });

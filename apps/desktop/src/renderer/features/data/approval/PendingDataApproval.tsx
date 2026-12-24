@@ -6,6 +6,7 @@ import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalRequest, DataSource, SessionId } from "@polaris/protocol";
 import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
+import { useOnSharedHost } from "../../sharing/index.ts";
 import { useDataSourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
 import { sameTarget } from "./decide.ts";
@@ -58,6 +59,7 @@ const PendingCard = ({
   const { request, target, sessionId, sessionTitle } = pending;
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
   const { view } = useDataSourcesView({ hostKey, sessionId });
+  const theirs = useOnSharedHost(hostKey);
   const revokeWins = useRevokeWins(hostKey);
 
   return (
@@ -67,6 +69,7 @@ const PendingCard = ({
       target={target}
       who={askedBy(sessionTitle)}
       hostLabel={hostLabel}
+      theirs={theirs}
       sources={view}
       revokeWins={revokeWins}
     />

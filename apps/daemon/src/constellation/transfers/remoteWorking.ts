@@ -2,7 +2,7 @@ import { limitHeld } from "../liveness/limitHeld.ts";
 import { resolveTurnOwner } from "../liveness/turnOwner.ts";
 import { WORKER_ARCHIVED } from "../delivery/failures.ts";
 import type { SessionRecord } from "../../store/model.ts";
-import { reportAttemptEnd } from "./endReport.ts";
+import { reportAttemptEnd, withResetTime } from "./endReport.ts";
 import {
   CommandId,
   type DomainEvent,
@@ -18,6 +18,7 @@ import {
   Exit,
   Layer,
   Match,
+  Option,
   Scope,
   Predicate,
   Semaphore,
@@ -33,6 +34,7 @@ import {
   workerBusy,
   workerResetEligibilityChanged,
 } from "../../resources/workerAdmission.ts";
+import { UsageIndex } from "../../usage/service.ts";
 import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import type { AttemptRevocation } from "../../mcp/revocation.ts";
@@ -105,6 +107,8 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       const storage = yield* TransferStorage;
       const hostId = yield* ConstellationOwner;
       const parent = yield* Effect.scope;
+      const usage = yield* Effect.serviceOption(UsageIndex);
+      const planLimits = Option.isSome(usage) ? usage.value.planLimits : Effect.succeed([]);
       const context = yield* Effect.context<R>();
 
       const unmount = store.setTurnAttemptSource?.(
@@ -189,7 +193,9 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         if (end === null) return false;
         yield* working.get(attempt.id)?.retire ?? Effect.void;
         yield* stopLocked(attempt.id);
-        yield* reportAttemptEnd(attempt.id, end).pipe(
+        yield* withResetTime(end, attempt.sessionId, planLimits).pipe(
+          Effect.flatMap((dated) => reportAttemptEnd(attempt.id, dated)),
+          Effect.provideService(EventStore, store),
           Effect.provideService(TransferStorage, storage),
           Effect.provideService(ConstellationOwner, hostId),
           Effect.catchCause((cause) =>

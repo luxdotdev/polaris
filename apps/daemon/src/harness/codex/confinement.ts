@@ -8,6 +8,7 @@ import { isWithin } from "../../files/fs.ts";
 import { type ReadConfinement, readConfinement } from "../confinement.ts";
 import type * as Gen from "./generated/index.ts";
 import type { HarnessError } from "../HarnessDriver.ts";
+import type { ThreadResponse } from "./protocol.ts";
 import { codexError } from "./RpcConnection.ts";
 import { appServerExecutable } from "./executable.ts";
 
@@ -76,19 +77,43 @@ const READ_ONLY: Gen.SandboxPolicy["type"] = "readOnly";
 /** Who a read-only thread is for. */
 type ReadOnlyRole = "reviewer" | "inspector";
 
-/** Why a started read-only thread isn't known to be one, or null; no answer is no. */
-export const writableThread = (
-  role: ReadOnlyRole | null,
-  sandbox: { readonly type: string } | undefined
+/** What Codex's answer to `thread/start` or `thread/resume` says holds the thread. */
+type ReportedConfinement = Pick<typeof ThreadResponse.Type, "sandbox" | "activePermissionProfile">;
+
+const UPDATE_CODEX = `Update Codex to ${PROFILE_MIN_VERSION} or later, then try again.`;
+
+const CHECK_CONFIG =
+  "Check the Codex config of this checkout and of this user for permission overrides.";
+
+/**
+ * Why a started thread isn't held as `asked`, or null; what Codex doesn't say counts as a
+ * difference. A thread still loaded elsewhere keeps the profile it had, so it differs too.
+ */
+export const confinementRefusal = (
+  asked: Pick<ThreadSandboxing, "role" | "config">,
+  { sandbox, activePermissionProfile: active }: ReportedConfinement
 ): string | null => {
-  if (role === null) return null;
+  if (asked.role === null || asked.config === null) return null;
+  const thread = `the ${asked.role}'s thread`;
 
   if (sandbox === undefined)
-    return `Codex didn't say which sandbox the ${role}'s thread has, so it was closed. Update Codex and try again.`;
+    return `Codex didn't say which sandbox ${thread} has, so it was closed. ${UPDATE_CODEX}`;
 
-  return sandbox.type === READ_ONLY
+  if (sandbox.type !== READ_ONLY)
+    return `Codex started ${thread} with a ${sandbox.type} sandbox, so it was closed. ${CHECK_CONFIG}`;
+
+  if (sandbox.networkAccess === undefined)
+    return `Codex didn't say whether ${thread} has network access, so it was closed. ${UPDATE_CODEX}`;
+
+  if (sandbox.networkAccess !== false)
+    return `Codex started ${thread} with network access, so it was closed. ${CHECK_CONFIG}`;
+
+  if (active === undefined)
+    return `Codex didn't say which permission profile ${thread} has, so it was closed. ${UPDATE_CODEX}`;
+
+  return active?.id === asked.config.default_permissions && (active.extends ?? null) === null
     ? null
-    : `Codex started the ${role}'s thread with a ${sandbox.type} sandbox, so it was closed. Check the Codex config of this checkout and of this user for permission overrides.`;
+    : `Codex started ${thread} under another permission profile than Polaris asked for, so it was closed. Close it in any other Codex window, then try again. ${CHECK_CONFIG}`;
 };
 
 /** `thread/start`'s `config` for a read-only thread: the profile, chosen by default. */
@@ -136,7 +161,7 @@ export const confinesReads = (userAgent: string): boolean => {
 
 /** How a thread is sandboxed: by its permission mode's `sandbox`, or (read-only) by the profile. */
 export interface ThreadSandboxing {
-  /** Null for a thread that may write; else Codex must report it read-only (`writableThread`). */
+  /** Null for a thread that may write; else Codex must report it held as asked (`confinementRefusal`). */
   readonly role: ReadOnlyRole | null;
   readonly mode: { readonly sandbox?: Gen.SandboxMode };
   readonly config: ReturnType<typeof reviewerConfig> | null;

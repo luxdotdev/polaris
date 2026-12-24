@@ -604,32 +604,36 @@ const make = (
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
       const limit = yield* limitOf(sessionId, event, at);
-      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+      const access = yield* queueAccess(store, shares, pairings, sessionId);
 
       const errorRecorded =
         event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
 
-      const ended = yield* rt.signalWith(sessionId, (record, model) => {
-        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+      const ended = yield* rt.signalWith(
+        sessionId,
+        (record, model, _assigned, barred) => {
+          const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
 
-        return {
-          type: "harness.turnEnded",
-          turnId: event.turnId,
-          status: event.status,
-          error: redactNullable(event.error),
-          checkpoint: after,
-          limit:
-            limit === null || turn === undefined
-              ? null
-              : {
-                  ...limit,
-                  resetSeat: resetSeatAtLimit(model, turn),
-                },
-          barred,
-          errorRecorded,
-          at,
-        };
-      });
+          return {
+            type: "harness.turnEnded",
+            turnId: event.turnId,
+            status: event.status,
+            error: redactNullable(event.error),
+            checkpoint: after,
+            limit:
+              limit === null || turn === undefined
+                ? null
+                : {
+                    ...limit,
+                    resetSeat: resetSeatAtLimit(model, turn),
+                  },
+            barred,
+            errorRecorded,
+            at,
+          };
+        },
+        { barred: access }
+      );
 
       yield* runQueued(sessionId, ended);
     });

@@ -21,11 +21,13 @@ export const useStop = (hostKey: string, sessionId: SessionId, view: TurnView | 
   const press = (force: boolean) => {
     const turn = view?.turn;
 
-    const command = force
-      ? forceStopCommand(sessionId)
-      : interruptCommand(sessionId, turn?.status ?? null);
+    if (turn === undefined) return;
 
-    if (command === null || turn === undefined) return;
+    const command = force
+      ? forceStopCommand(sessionId, turn.id)
+      : interruptCommand(sessionId, turn);
+
+    if (command === null) return;
     setPressed({ turn, force });
     void send(hostKey, command, "Couldn't stop").then((ok) => {
       if (!ok) setPressed(null);

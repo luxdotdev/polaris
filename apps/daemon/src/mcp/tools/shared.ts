@@ -192,6 +192,7 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: new Constellation({
       ...graphData(graph),
       attempts: graph.attempts.filter((a) => latest.has(a.id)),
@@ -204,17 +205,22 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
 /** What status JSON holds: `tasks` and proposals, and with `graph` the graph they came from. */
 export type JsonView = "none" | "tasks" | "graph";
 
-/** Status JSON: `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
+/** Status JSON: `leaderless` only when true, `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
 const statusJson = (result: ConstellationResult, graph: boolean) =>
   JSON.stringify(
     graph
       ? {
+          leaderless: result.leaderless || undefined,
           tasks: encodeStatusTasks(result),
           constellation: result.constellation,
           projections: result.projections,
           proposals: result.proposals,
         }
-      : { tasks: encodeStatusTasks(result), proposals: result.proposals }
+      : {
+          leaderless: result.leaderless || undefined,
+          tasks: encodeStatusTasks(result),
+          proposals: result.proposals,
+        }
   );
 
 export { TEXT_CAP };

@@ -5,7 +5,12 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { HARNESS_CATALOGUE, harnessEntry, type PermissionMode } from "@polaris/protocol";
+import {
+  HARNESS_CATALOGUE,
+  harnessEntry,
+  type HarnessStatus,
+  type PermissionMode,
+} from "@polaris/protocol";
 import { Deferred, type Duration, Effect, RcRef, type Scope, Semaphore } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
@@ -49,6 +54,13 @@ interface Agent {
   readonly path: string;
 }
 
+/** The statuses a Harness can't run with on this Host at all. */
+const UNAVAILABLE: ReadonlySet<HarnessStatus> = new Set([
+  "not-installed",
+  "unsupported",
+  "outdated",
+]);
+
 /** Everything the availability probe says, as a driver probe: `--version`, never a session. */
 const probeAcp = (harness: AcpHarness): Effect.Effect<HarnessProbe> => {
   const entry = HARNESS_CATALOGUE.find((known) => known.kind === harness.kind);
@@ -62,7 +74,7 @@ const probeAcp = (harness: AcpHarness): Effect.Effect<HarnessProbe> => {
 
   return probeHarness(entry, process.env).pipe(
     Effect.map((report) => ({
-      available: report.status !== "not-installed" && report.status !== "outdated",
+      available: !UNAVAILABLE.has(report.status),
       version: report.version,
       detail: report.detail,
     }))

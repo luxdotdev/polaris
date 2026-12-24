@@ -70,9 +70,11 @@ import {
   b2Model,
   LATER_DIGEST_TURN,
   leadModel,
+  leadModelArchived,
   leadModelSteered,
   leadModelWithLaterDigest,
   STEERED_TURN,
+  archivedLead,
   leadSession,
   previousLead,
   workerSessions,
@@ -126,6 +128,7 @@ const SCENES = [
   "handed-menu",
   "handed-approved",
   "paused",
+  "leaderless",
   "empty",
   "large",
   "handover",
@@ -305,6 +308,7 @@ const UI: Readonly<Record<Scene, Partial<LeadUi> & { readonly tab?: LeadTab }>> 
   "handed-menu": { selected: "task:B1", menu: "task:B1" },
   "handed-approved": { focus: { kind: "task", taskId: "B1" }, selected: "task:B1" },
   paused: {},
+  leaderless: {},
   empty: {},
   large: { selected: "task:C5" },
   handover: { focus: { kind: "handover", revision: 37 }, selected: "handover:37" },
@@ -352,6 +356,7 @@ const UI: Readonly<Record<Scene, Partial<LeadUi> & { readonly tab?: LeadTab }>> 
 const LEADS = new Map<Scene, () => SessionModel>([
   ["digests", leadModelWithLaterDigest],
   ["steered", leadModelSteered],
+  ["leaderless", leadModelArchived],
 ]);
 
 const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
@@ -359,8 +364,10 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
 
   const navigating = scene.startsWith("navigator");
 
+  const ownLead = scene === "leaderless" ? archivedLead : leadSession;
+
   const sessions = [
-    ...(navigating ? [navigatorSession, navigatedLead] : [leadSession]),
+    ...(navigating ? [navigatorSession, navigatedLead] : [ownLead]),
     previousLead,
     ...(scene === "startup" ? workerSessions.map(withStartupSetups) : workerSessions),
     ...setupSessions,

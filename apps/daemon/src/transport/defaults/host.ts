@@ -176,8 +176,8 @@ const remoteAgentDefaults = RemoteAgentRouteRpcs.toLayer({
   "remoteAgents.enable": (config) =>
     Effect.flatMap(RemoteAgentRoute, (route) => route.enable(config)),
   "remoteAgents.disable": () => Effect.flatMap(RemoteAgentRoute, (route) => route.disable),
-  "remoteAgents.setGrant": ({ grant, permissionMode }) =>
-    Effect.flatMap(RemoteAgentRoute, (route) => route.setGrant(grant, permissionMode)),
+  "remoteAgents.setGrant": ({ grant, permissionMode, expected }) =>
+    Effect.flatMap(RemoteAgentRoute, (route) => route.setGrant(grant, permissionMode, expected)),
 });
 
 // Token-less Clients only: the Relay route and Linked Devices (ADR 0083).

@@ -33,6 +33,7 @@ import {
 } from "@polaris/feedback";
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  crashOf,
   DIAGNOSTICS_TOO_LARGE,
   FEEDBACK_ACCOUNT_CHANGED,
   type FeedbackAccountView,
@@ -274,8 +275,7 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
         submittedAt: now().toISOString(),
       };
 
-      const { crashSignature } = draft;
-      const crashed = crashSignature === undefined ? plain : { ...plain, crashSignature };
+      const crashed = { ...plain, ...crashOf(draft) };
       const unsigned = diagnostics === null ? crashed : { ...crashed, diagnostics };
 
       const statement = yield* statementFor(account, () =>

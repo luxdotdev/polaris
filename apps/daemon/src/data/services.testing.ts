@@ -68,7 +68,7 @@ await Effect.runPromise(
             }).events
           ),
       });
-      assert.deepEqual(yield* queries.awaitApproval(pending.approvalId, 100), {
+      assert.deepEqual(yield* queries.awaitApproval(pending.approvalId, 100, sessionId), {
         status: "denied",
         reason: "Use staging",
       });

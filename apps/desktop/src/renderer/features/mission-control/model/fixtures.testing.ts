@@ -1,6 +1,6 @@
 /** Synthetic rows for the model's tests. */
 import { ConstellationId, SessionId, TaskId, WorkspaceId } from "@polaris/protocol";
-import type { LeadItem, PlaceItem, SessionItem } from "./types.ts";
+import type { LeadItem, PlaceItem, ReviewItem, SessionItem } from "./types.ts";
 
 export const NOW = Date.parse("2026-12-08T12:00:00Z");
 
@@ -31,6 +31,20 @@ export const place = (id: string, title = id, aliases: ReadonlyArray<string> = [
   aliases,
   placeId: id,
   hostKey: null,
+});
+
+/** A file of the open Review. */
+export const reviewFile = (path: string): ReviewItem => ({
+  kind: "review",
+  id: `review:file:${path}`,
+  placeId: `review:file:${path}`,
+  title: path.slice(path.lastIndexOf("/") + 1),
+  aliases: [path],
+  target: {
+    kind: "file",
+    subject: { kind: "session", hostKey: "studio", sessionId: SessionId.make("s1") },
+    path,
+  },
 });
 
 export const lead = (id: string, asks = 0): LeadItem => ({

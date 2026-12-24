@@ -12,6 +12,7 @@ import {
   parseAllowlist,
   readCookie,
   readSession,
+  retireLapsedSession,
   safeNext,
   SESSION_COOKIE,
   SESSION_COOKIE_MAX_AGE_S,
@@ -40,11 +41,8 @@ const CLOUD_ISSUER = "https://auth.polaris.lux.dev";
 
 const WINDOW_MS = 15 * 60 * 1000;
 
-/** No shared total here: strangers on many networks could spend it and lock an admin out. */
-const LIMITS = {
-  start: { source: 3, network: 10 },
-  callback: { source: 6, network: 20 },
-};
+/** Per IPv4 address or IPv6 /64. A budget anyone else shares would let them lock an admin out. */
+const LIMITS = { start: 3, callback: 6 };
 
 /** Sessions issued per window, charged only once an admin's code has been accepted. */
 const SESSIONS_PER_WINDOW = 200;
@@ -99,24 +97,11 @@ async function rateStatus(
 
   if (source === undefined) return 404;
 
-  const digest = (value: string) =>
-    createHmac("sha256", secret).update(`limit.${value}`).digest("hex");
-
-  const prefix = windowPrefix(action, deps);
-  const limits = LIMITS[action];
-
-  const counters = [
-    { key: `${prefix}:${digest(source.host)}`, budget: limits.source },
-    { key: `${prefix}:network:${digest(source.network)}`, budget: limits.network },
-  ];
+  const digest = createHmac("sha256", secret).update(`limit.${source.host}`).digest("hex");
+  const key = `${windowPrefix(action, deps)}:${digest}`;
 
   try {
-    // A refused source spends no network budget.
-    for (const { key, budget } of counters) {
-      if ((await store.limits.increment(key, WINDOW_MS)).count > budget) return 429;
-    }
-
-    return null;
+    return (await store.limits.increment(key, WINDOW_MS)).count > LIMITS[action] ? 429 : null;
   } catch {
     return 404;
   }
@@ -282,17 +267,16 @@ export async function signOut(request: Request, deps: SignInDeps) {
     return response(404);
   const session = readCookie(request, SESSION_COOKIE);
 
-  if ((await readSession(session, deps.env, deps.now(), store)) === null) {
-    const lapsed = await lapsedSession(session, deps.env, deps.now(), store);
+  const live = (await readSession(session, deps.env, deps.now(), store)) !== null;
 
-    // A lapsed session clears only its own cookie; revoking everyone takes a live one.
-    return lapsed ? signedOut() : response(404);
-  }
+  if (!live && !(await lapsedSession(session, deps.env, deps.now(), store))) return response(404);
 
   try {
-    await store.revoke();
+    // A lapsed session ends only itself; revoking everyone takes a live one.
+    if (live) await store.revoke();
+    else if (session !== undefined) await retireLapsedSession(session, deps.env, store);
   } catch {
-    return response(503, "Could not sign out all sessions. Try again.");
+    return response(503, `Could not sign out${live ? " all sessions" : ""}. Try again.`);
   }
 
   return signedOut();

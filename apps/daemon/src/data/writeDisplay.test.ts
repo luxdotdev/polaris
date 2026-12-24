@@ -192,3 +192,26 @@ test("every before and after cell of a table named like a credential is hidden (
   expect(JSON.stringify(preview)).not.toContain("tok-");
   expect(preview.redactedCells).toContainEqual({ row: 0, column: 1, changed: true });
 });
+
+test("a change that only touches a scrubbed credential is still reported (V-299)", () => {
+  const preview = cappedPreview(
+    {
+      columns: [
+        { name: "id", type: 23 },
+        { name: "headers", type: 25 },
+      ],
+      rows: [
+        [1, "X-Api-Key: old-private"],
+        [2, "X-Api-Key: same-private"],
+      ],
+    },
+    [
+      [1, "X-Api-Key: new-private"],
+      [2, "X-Api-Key: same-private"],
+    ],
+    input
+  );
+
+  expect(JSON.stringify(preview)).not.toContain("private");
+  expect(preview.redactedCells).toEqual([{ row: 0, column: 1, changed: true }]);
+});

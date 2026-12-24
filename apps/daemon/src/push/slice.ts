@@ -16,6 +16,7 @@ import {
   harnessEntry,
   type HostStreamItem,
   type TurnItem,
+  plainAlwaysAllowed,
 } from "@polaris/protocol";
 import {
   commandLine,
@@ -92,9 +93,8 @@ const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string)
   // Inline answers must carry the exact title; the question takeover opens the app.
   const appOnly =
     line !== request.title ||
-    request.kind === "question" ||
-    request.kind === "secret" ||
-    request.profileAttach !== undefined;
+    // The takeover always shows Always here, so what can't take it is answered in the app.
+    !plainAlwaysAllowed(request);
 
   return {
     requestKind: request.kind,

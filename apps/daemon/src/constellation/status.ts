@@ -1,5 +1,6 @@
 import {
   inspecting,
+  isLeaderless,
   ConstellationEvent,
   type Task,
   type AttemptId,
@@ -369,6 +370,17 @@ const proposalLines = (
         : [`${label}: ${PRIVATE_WORKER_TEXT}`];
     });
 
+type Sessions = ReadonlyMap<Attempt["sessionId"], SessionRecord> | undefined;
+
+/** Whether the graph's Lead is archived in `sessions` while it hasn't ended (ENG-1262). */
+export const leaderlessIn = (graph: ConstellationRecord["graph"], sessions: Sessions) =>
+  isLeaderless(graph, sessions?.get(graph.leadSessionId)?.session.state);
+
+const leadLine = (graph: ConstellationRecord["graph"], sessions: Sessions) =>
+  leaderlessIn(graph, sessions)
+    ? `Lead: ${graph.leadSessionId} · archived, so this Constellation is leaderless; its Attempts carry on`
+    : `Lead: ${graph.leadSessionId}`;
+
 /** A stable, readable outline, computed only when requested. */
 export const statusOutline = (
   record: ConstellationRecord,
@@ -382,7 +394,7 @@ export const statusOutline = (
 
   const lines = [
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision}`,
-    `Lead: ${graph.leadSessionId}`,
+    leadLine(graph, sessions),
     ...navigatorDigestLine(record),
     ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
   ];
@@ -616,6 +628,7 @@ export const statusSince = (
 
   return [
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    ...(leaderlessIn(graph, sessions) ? [leadLine(graph, sessions)] : []),
     ...navigatorDigestLine(record),
     ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),

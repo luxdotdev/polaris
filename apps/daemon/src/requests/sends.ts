@@ -1,9 +1,10 @@
 /** The send engine: prepare, gate an agent's Send, transmit, record the root Span and the Send Log. */
-import { isWriteMethod, type Send, type SendLookup } from "@polaris/protocol";
+import { isWriteMethod, RequestsError, type Send, type SendLookup } from "@polaris/protocol";
 import { Effect, Layer, Match, PubSub, Stream } from "effect";
 import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { TraceSessions } from "../traces/sessionsService.ts";
 import { TraceStore } from "../traces/storeService.ts";
+import { hostHoldsCredential } from "./hostCredentials.ts";
 import { prepare, type PreparedRequest } from "./prepare.ts";
 import { masker, sendRecord, type Masker } from "./record.ts";
 import { rootSpanRequest, sendTraceContext, type SendTraceContext } from "./rootSpan.ts";
@@ -52,6 +53,18 @@ const pending = (
     by,
   };
 };
+
+/** An agent's Send can't name its host with a credential: the Origin Approval shows and keeps the host. */
+const refuseCredentialHost = ({ request, credentials }: PreparedRequest) =>
+  hostHoldsCredential(request.url, parts(request.url).origin, credentials)
+    ? Effect.fail(
+        new RequestsError({
+          code: "E-INPUT",
+          message: "The URL's host holds a credential.",
+          fix: "Send the credential in a header or the body, never in the host name.",
+        })
+      )
+    : Effect.void;
 
 const runHooks = (hooks: ReadonlySet<PreSendHook>, send: PendingSend) =>
   Effect.gen(function* () {
@@ -218,6 +231,7 @@ export const requestSendsLayerAt = (filename: string, options: RequestSendsOptio
         const mask = masker(prepared.secrets, liveRedaction());
 
         if (input.by.kind === "agent") {
+          yield* refuseCredentialHost(prepared);
           const verdict = yield* runHooks(hooks, pending(input, prepared, mask, input.by));
 
           if (!verdict.allow) return yield* denied(input, prepared, mask, verdict.message);

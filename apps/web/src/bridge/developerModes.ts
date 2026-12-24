@@ -13,14 +13,20 @@ export interface RelayDeveloperModes {
   readonly watch: (hostKey: string, connection: RelayHostConnection) => () => void;
 }
 
-const plainMode = (mode: DeveloperMode): Plain<DeveloperMode> => ({
-  stored: mode.stored,
-  leases: mode.leases,
-  fromSource: mode.fromSource,
-  effective: mode.effective,
-  polarisWorkspaceId: mode.polarisWorkspaceId,
-  polarisWorkspaceSource: mode.polarisWorkspaceSource,
-});
+const plainMode = (mode: DeveloperMode): Plain<DeveloperMode> => {
+  const plain = {
+    stored: mode.stored,
+    leases: mode.leases,
+    fromSource: mode.fromSource,
+    effective: mode.effective,
+    polarisWorkspaceId: mode.polarisWorkspaceId,
+    polarisWorkspaceSource: mode.polarisWorkspaceSource,
+  };
+
+  return mode.polarisWorkspaceSetting === undefined
+    ? plain
+    : { ...plain, polarisWorkspaceSetting: mode.polarisWorkspaceSetting };
+};
 
 /** The connection's live session on every status change, once per new one. */
 const liveSessions = (connection: RelayHostConnection): Stream.Stream<LiveRelayHost | null> =>

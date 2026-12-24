@@ -10,7 +10,7 @@ const MODES: ReadonlyArray<PermissionMode> = ["supervised", "auto-edits", "auto"
 const probe = (harness: string, status: HarnessStatus) => ({
   harness,
   status,
-  version: status === "not-installed" ? null : "2.1.300",
+  version: status === "not-installed" || status === "unsupported" ? null : "2.1.300",
   minVersion: "2.0.0",
   signInKind: null,
   olderThanTested: null,
@@ -43,6 +43,8 @@ const DOMAINS = {
     report(probe("codex", "unknown")),
     report(probe("codex", "not-installed"), probe("claude", "ready")),
     report(probe("claude", "outdated"), probe("codex", "ready")),
+    report(probe("claude", "unsupported"), probe("codex", "ready")),
+    report(probe("claude", "unsupported")),
   ],
 };
 
@@ -52,6 +54,7 @@ const MAY_START: Readonly<Record<HarnessStatus, boolean>> = {
   unknown: true,
   "needs-sign-in": false,
   "not-installed": false,
+  unsupported: false,
   outdated: false,
 };
 

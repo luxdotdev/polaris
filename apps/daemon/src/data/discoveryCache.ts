@@ -13,9 +13,9 @@ export async function discoveryStamp(checkout: string, packages: ReadonlyArray<s
     packages,
     await Promise.all(
       names.sort().map(async (name) => {
-        const info = await stat(join(checkout, name)).catch(() => null);
+        const info = await stat(join(checkout, name), { bigint: true }).catch(() => null);
 
-        return [name, info?.ino, info?.size, info?.mtimeMs, info?.ctimeMs];
+        return [name, info && `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`];
       })
     ),
   ]);

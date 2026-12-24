@@ -7,18 +7,27 @@ import {
   Turn,
   TurnId,
   ApprovalDecision,
+  Actor,
   ApprovalRequest,
   DataSource,
   DomainEvent,
   EventEnvelope,
+  PersonId,
   RequestId,
   Sequence,
+  ShareId,
 } from "@polaris/protocol";
 import { Schema } from "effect";
 import fc from "fast-check";
 import { decideSession } from "../engine/session.ts";
 import { started } from "../data/approvals.testing.ts";
-import { ApprovalStore, targetOf } from "../data/approvalStore.ts";
+import {
+  ApprovalStore,
+  serverKey,
+  TEAMMATE_ANSWERED,
+  targetKey,
+  targetOf,
+} from "../data/approvalStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
@@ -58,7 +67,11 @@ test(
               "server",
               "once",
               "deny",
+              "teammate",
+              "teammate-deny",
               "revoke",
+              "earlier-revoke",
+              "rebuild",
               "restart",
               "local",
               "remote",
@@ -92,10 +105,11 @@ test(
           ];
 
           let sequence = 0;
-          const exact = new Map<number, "approved" | "denied">();
+          const log: Array<EventEnvelope> = [];
+          const exact = new Map<number, Decided>();
           const local = new Set<number>();
           const writes = new Map<number, { local: boolean; policy: "ask" | "off" }>();
-          const servers = new Set<string>();
+          const servers = new Map<string, number>();
 
           const apply = (events: ReadonlyArray<DomainEvent>) => {
             const envelopes = events.map(
@@ -108,7 +122,11 @@ test(
                 })
             );
 
+            log.push(...envelopes);
             repository.apply(envelopes, sequence);
+
+            return envelopes.find(({ event }) => DomainEvent.isAnyOf(["ApprovalResolved"])(event))
+              ?.sequence;
           };
 
           try {
@@ -125,12 +143,21 @@ test(
                 exact,
                 servers,
                 local,
-                writes
+                writes,
+                apply
               );
 
               if (step.action === "restart") repository = new ApprovalStore(db);
-              else if (!handled) {
-                records[step.session] = decideApproval(
+              else if (step.action === "earlier-revoke") {
+                revokeAsBefore(db, target);
+                exact.delete(step.target);
+                servers.delete(key);
+                writes.delete(step.target);
+              } else if (step.action === "rebuild") {
+                apply(repository.unloggedRevokes(log, Sequence.make(sequence)));
+                checkRebuilt(log, sequence, exact, servers, local);
+              } else if (!handled) {
+                const decided = decideApproval(
                   records[step.session]!,
                   sequence,
                   target,
@@ -138,7 +165,16 @@ test(
                   apply,
                   repository
                 );
-                updateModelDecision(step.action, step.target, key, exact, servers);
+
+                records[step.session] = decided.record;
+                updateModelDecision(
+                  step.action,
+                  step.target,
+                  key,
+                  decided.resolvedAt,
+                  exact,
+                  servers
+                );
               }
 
               checkPolicy(repository, exact, servers, local, writes);
@@ -154,12 +190,59 @@ test(
   pbtTimeout(RUNS, 100)
 );
 
+/** The owner's decision for one target, and the event that recorded it. */
+interface Decided {
+  readonly access: "approved" | "denied";
+  readonly sequence: number;
+}
+
+/** A revoke as Daemons before `DataAccessRevoked` made it: in data.sqlite, not in the log. */
+function revokeAsBefore(db: Database, source: DataSource) {
+  const target = targetOf(source);
+
+  db.query("DELETE FROM data_approval_rules WHERE key IN (?,?)").run(
+    targetKey(target),
+    serverKey(target)
+  );
+}
+
+/** data.sqlite lost: a store folded from the log alone gives every target the same access. */
+function checkRebuilt(
+  log: ReadonlyArray<EventEnvelope>,
+  sequence: number,
+  exact: ReadonlyMap<number, Decided>,
+  servers: ReadonlyMap<string, number>,
+  local: ReadonlySet<number>
+) {
+  const db = new Database(":memory:");
+
+  try {
+    const rebuilt = new ApprovalStore(db);
+    rebuilt.apply(log, sequence);
+
+    for (let target = 0; target < 4; target++) {
+      const { writes: _setting, ...access } = rebuilt.read(source(target, local.has(target)));
+      expect(access).toEqual(expectedAccess(target, exact, servers, local));
+    }
+  } finally {
+    db.close();
+  }
+}
+
+const JOINED = "joined";
+
+const teammate = Actor.cases.Teammate.make({
+  shareId: ShareId.make("share"),
+  personId: PersonId.make("person"),
+  name: "Rowan",
+});
+
 function decideApproval(
   record: typeof started,
   sequence: number,
   target: DataSource,
   action: string,
-  apply: (events: ReadonlyArray<DomainEvent>) => void,
+  apply: (events: ReadonlyArray<DomainEvent>) => number | undefined,
   repository: ApprovalStore
 ) {
   const id = RequestId.make(`data-source-${sequence}`);
@@ -194,6 +277,8 @@ function decideApproval(
   expect(record.session.state).toBe("needs-you");
 
   repository.join(id, record.session.id, turn.id);
+  // Another Agent Session waits on the same card.
+  repository.join(id, JOINED, JOINED);
 
   if (action === "end") {
     const ended = decideSession(record, {
@@ -206,7 +291,7 @@ function decideApproval(
     });
 
     apply(ended.events);
-    expect(repository.outcome(id)?.status).toBe("denied");
+    expect(repository.outcome(id, record.session.id)?.status).toBe("denied");
     expect(ended.next.context.record!.pending.size).toBe(0);
 
     const next = new Turn({
@@ -219,14 +304,14 @@ function decideApproval(
     apply(continued.events);
     expect(workingTurn(continued.next.context.record!)?.id).toBe(next.id);
 
-    return continued.next.context.record!;
+    return { record: continued.next.context.record!, resolvedAt: undefined };
   }
 
   const decision =
-    action === "deny"
+    action === "deny" || action === "teammate-deny"
       ? ApprovalDecision.cases.Deny.make({ reason: "No" })
       : ApprovalDecision.cases.Allow.make({
-          remember: action !== "once",
+          remember: action !== "once" && action !== "teammate",
           dataScope: action === "server" ? "server" : "target",
         });
 
@@ -237,37 +322,70 @@ function decideApproval(
     resolvedBy: "test",
   });
 
-  apply(closed.events);
+  const byTeammate = action === "teammate" || action === "teammate-deny";
+
+  const resolvedAt = apply(
+    byTeammate
+      ? closed.events.map((event) =>
+          DomainEvent.matchOrElse(
+            event,
+            {
+              ApprovalResolved: (resolved) =>
+                DomainEvent.cases.ApprovalResolved.make({ ...resolved, actor: teammate }),
+            },
+            () => event
+          )
+        )
+      : closed.events
+  );
+
   record = closed.next.context.record!;
   expect(record.session.state).toBe("working");
   expect(record.pending.size).toBe(0);
 
-  if (action === "once") {
+  if (action === "once" || action === "teammate") {
     expect(repository.consume(id, record.session.id, turn.id, target)).toBe(true);
     expect(repository.consume(id, record.session.id, turn.id, target)).toBe(false);
+    expect(repository.consume(id, JOINED, JOINED, target)).toBe(action === "once");
   }
 
-  return record;
+  if (byTeammate)
+    expect(repository.outcome(id, JOINED)).toEqual({
+      status: "expired",
+      reason: TEAMMATE_ANSWERED,
+    });
+
+  return { record, resolvedAt };
+}
+
+function expectedAccess(
+  target: number,
+  exact: ReadonlyMap<number, Decided>,
+  servers: ReadonlyMap<string, number>,
+  local: ReadonlySet<number>
+) {
+  const own = exact.get(target);
+
+  if (own?.access === "denied") return { access: "denied" as const };
+
+  const approvedSequence =
+    own?.sequence ?? servers.get(`${source(target).host}/${source(target).user}`);
+
+  if (approvedSequence !== undefined) return { access: "approved" as const, approvedSequence };
+
+  return { access: local.has(target) ? ("read" as const) : ("needs-approval" as const) };
 }
 
 function checkPolicy(
   repository: ApprovalStore,
-  exact: Map<number, "approved" | "denied">,
-  servers: Set<string>,
+  exact: ReadonlyMap<number, Decided>,
+  servers: ReadonlyMap<string, number>,
   local: Set<number>,
   writes: Map<number, { local: boolean; policy: "ask" | "off" }>
 ) {
   for (let target = 0; target < 4; target++) {
-    const expected =
-      exact.get(target) ??
-      (servers.has(`${source(target).host}/${source(target).user}`)
-        ? "approved"
-        : local.has(target)
-          ? "read"
-          : "needs-approval");
-
     expect(repository.read(source(target, local.has(target)))).toEqual({
-      access: expected,
+      ...expectedAccess(target, exact, servers, local),
       writes:
         writes.get(target)?.local === local.has(target)
           ? writes.get(target)!.policy
@@ -282,12 +400,15 @@ function updateModelDecision(
   action: string,
   target: number,
   key: string,
-  exact: Map<number, "approved" | "denied">,
-  servers: Set<string>
+  resolvedAt: number | undefined,
+  exact: Map<number, Decided>,
+  servers: Map<string, number>
 ) {
-  if (action === "server") servers.add(key);
+  if (resolvedAt === undefined) return;
+
+  if (action === "server") servers.set(key, resolvedAt);
   else if (action === "allow" || action === "deny") {
-    exact.set(target, action === "deny" ? "denied" : "approved");
+    exact.set(target, { access: action === "deny" ? "denied" : "approved", sequence: resolvedAt });
   }
 }
 
@@ -297,14 +418,15 @@ function applyPolicy(
   target: DataSource,
   key: string,
   repository: ApprovalStore,
-  exact: Map<number, "approved" | "denied">,
-  servers: Set<string>,
+  exact: Map<number, Decided>,
+  servers: Map<string, number>,
   local: Set<number>,
-  writes: Map<number, { local: boolean; policy: "ask" | "off" }>
+  writes: Map<number, { local: boolean; policy: "ask" | "off" }>,
+  apply: (events: ReadonlyArray<DomainEvent>) => number | undefined
 ) {
   switch (action) {
     case "revoke":
-      repository.change(target, undefined, true);
+      apply([DomainEvent.cases.DataAccessRevoked.make({ target: targetOf(target) })]);
       exact.delete(index);
       servers.delete(key);
       writes.delete(index);
@@ -320,7 +442,7 @@ function applyPolicy(
       return true;
     case "writes":
     case "writes-ask":
-      repository.change(target, action === "writes" ? "off" : "ask");
+      repository.setWrites(target, action === "writes" ? "off" : "ask");
       writes.set(index, { local: local.has(index), policy: action === "writes" ? "off" : "ask" });
 
       return true;

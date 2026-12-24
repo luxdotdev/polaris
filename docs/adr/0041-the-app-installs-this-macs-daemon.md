@@ -17,7 +17,8 @@ shell and a binary from inside the app bundle.
 ## Decision
 
 - When the local Host is the installed system Daemon (`LocalDaemon.installedHome`,
-  never the app's dev Daemon or a given socket) and nothing is installed there,
+  never the app's dev Daemon, a given socket, or any Daemon under a development
+  build, ADR 0007) and nothing is installed there,
   the socket transport reports `polaris-not-installed` and the app installs the
   `darwin-*` build it carries: `polaris install` through `Ssh.local(home)`,
   the same planner, copy and SHA-256 check as a remote Host.
@@ -33,6 +34,11 @@ shell and a binary from inside the app bundle.
   installed Daemon isn't listening.
 
 ## Consequences
+
+A packaged app manages this Mac's Daemon whatever its version, a locally
+packaged `-dev` one included: otherwise a Mac with only that build could never
+get a Daemon. `bun run dev` and any unpackaged app connect to it and never
+install, upgrade or restart it (ADR 0007, ENG-1077).
 
 Remote Hosts still ask before a first install. A Mac with nothing installed
 and a dev build of the app still uses the app's own dev Daemon (ADR 0007).

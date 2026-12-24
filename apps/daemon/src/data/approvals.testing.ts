@@ -1,4 +1,4 @@
-import { AgentSession, DomainEvent, Workspace } from "@polaris/protocol";
+import { AgentSession, DomainEvent, SessionId, Turn, TurnId, Workspace } from "@polaris/protocol";
 import { Effect, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { EventStore } from "../store/EventStore.ts";
@@ -42,6 +42,34 @@ export const seedDataSessionAt = (cwd: string) =>
   });
 
 export const seedDataSession = seedDataSessionAt(started.session.cwd);
+
+export const second = {
+  sessionId: SessionId.make("second-data-session"),
+  turnId: TurnId.make("second-data-turn"),
+};
+
+/** Another Agent Session with a working Turn, beside the seeded one. */
+export const seedSecondSession = Effect.gen(function* () {
+  yield* (yield* EventStore).commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionCreated.make({
+          session: new AgentSession({
+            ...Schema.decodeUnknownSync(Schema.Struct(AgentSession.fields))(started.session),
+            id: second.sessionId,
+          }),
+        }),
+        DomainEvent.cases.TurnStarted.make({
+          turn: new Turn({
+            ...Schema.decodeUnknownSync(Schema.Struct(Turn.fields))(started.turns[0]!),
+            id: second.turnId,
+            sessionId: second.sessionId,
+          }),
+        }),
+      ]),
+  });
+});
 
 export const approvalLayer = () =>
   DataApprovals.layer.pipe(

@@ -29,7 +29,7 @@ import {
   makeFakeDriver,
   makeFakes,
 } from "../engine/testing.ts";
-import { Availability } from "../harness/availability/Availability.ts";
+import { Availability, type AvailabilityRefresh } from "../harness/availability/Availability.ts";
 import { HarnessModelLists } from "../harness/HarnessRpcs.ts";
 import {
   DeviceSocket,
@@ -98,6 +98,9 @@ const codex = new HarnessAvailability({
   signInArgv: null,
 });
 
+/** How each reader asked this Host what is ready. */
+const asked: Array<AvailabilityRefresh> = [];
+
 const harnesses = new HostHarnesses({ harnesses: [codex], checkedAt: new Date().toISOString() });
 
 const model = Model.make({
@@ -131,7 +134,12 @@ const handlersIn = (root: string) => {
   );
 
   const availability = Layer.succeed(Availability)({
-    get: () => Effect.succeed(harnesses),
+    get: (refresh) =>
+      Effect.sync(() => {
+        asked.push(refresh);
+
+        return harnesses;
+      }),
     changes: Stream.make(harnesses),
   });
 
@@ -273,6 +281,11 @@ test("a gateway with a valid token delegates and reads a session; other people a
         });
 
         expect(started.isError).toBe(false);
+        // Neither read may start a Harness's usage check on the Host (ENG-1290).
+        expect(asked.filter((refresh) => refresh === "without-usage")).toHaveLength(2);
+        expect(
+          asked.filter((refresh) => refresh !== "without-usage" && refresh !== "cache-only")
+        ).toEqual([]);
 
         const read = yield* link.client["remoteAgent.call"]({
           token: yield* token(),

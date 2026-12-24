@@ -11,7 +11,13 @@ import { MISSING_WORKSPACE } from "../home/model/format.ts";
 import { FormSheet, SheetHeader, Well } from "../sheet";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { displayPath, type RecentChip, type SheetHost, type Target } from "./model.ts";
+import {
+  displayPath,
+  pinnedWorkspaces,
+  type RecentChip,
+  type SheetHost,
+  type Target,
+} from "./model.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** "4 ms" while connected; otherwise the state, as Hosts words it. */
@@ -35,7 +41,7 @@ export const HostGroup = ({
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const workspaces = host.workspaces.filter((w) => !w.hidden);
+  const workspaces = pinnedWorkspaces(host);
   const off = !host.connected;
 
   return (
@@ -54,7 +60,10 @@ export const HostGroup = ({
       </View>
       <Well style={styles.well}>
         {workspaces.length === 0 ? (
-          <Text style={styles.empty}>No workspaces on {host.hostName}</Text>
+          <Text style={styles.empty}>
+            {host.workspaces.length === 0 ? "No workspaces" : "No pinned workspaces"} on{" "}
+            {host.hostName}
+          </Text>
         ) : (
           workspaces.map((w, i) => {
             const unavailable = off || w.missing;

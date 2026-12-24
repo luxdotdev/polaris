@@ -307,8 +307,8 @@ export const coreDaemonHandlers = (
     "developerMode.get": ({ hostKey }) => on(hostKey, (s) => s.client["developerMode.get"]({})),
     "developerMode.set": ({ hostKey, enabled }) =>
       on(hostKey, (s) => s.client["developerMode.set"]({ enabled })),
-    "developerMode.setWorkspace": ({ hostKey, workspaceId }) =>
-      on(hostKey, (s) => s.client["developerMode.setWorkspace"]({ workspaceId })),
+    "developerMode.setWorkspace": ({ hostKey, ...payload }) =>
+      on(hostKey, (s) => s.client["developerMode.setWorkspace"](payload)),
     "continuity.markRead": ({ hostKey, ...payload }) =>
       on(hostKey, (s) => s.client["continuity.markRead"](payload)),
     "continuity.saveDraft": ({ hostKey, ...payload }) =>

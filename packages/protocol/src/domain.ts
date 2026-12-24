@@ -21,6 +21,7 @@ import {
   CommentId,
   HostId,
   RequestId,
+  Sequence,
   SessionId,
   SubagentId,
   Timestamp,
@@ -696,6 +697,11 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   ),
   grant: Schema.optionalKey(GrantApproval),
   dataSource: Schema.optionalKey(DataSourceApproval),
+  /**
+   * For a `dataSource`: the Host's last event before this request. Only an approval recorded after
+   * it (`DataSource.approvedSequence`) can answer it for the user. Absent from older Daemons.
+   */
+  afterSequence: Schema.optionalKey(Sequence),
   origin: Schema.optionalKey(OriginApproval),
   /** For `app` and `headed-input`: the app the session asks to use; always set for them. */
   app: Schema.optionalKey(DesktopApp),

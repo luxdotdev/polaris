@@ -26,6 +26,7 @@ afterEach(() => {
 const ThreadConfig = Schema.Struct({
   config: Schema.Struct({
     "features.computer_use": Schema.Boolean,
+    thread_unload_delay_secs: Schema.optionalKey(Schema.Number),
     "mcp_servers.polaris_desktop": Schema.optionalKey(
       Schema.Struct({
         url: Schema.String,
@@ -59,6 +60,7 @@ describe("polaris_desktop in Codex", () => {
     const server = config["mcp_servers.polaris_desktop"];
 
     expect(config["features.computer_use"]).toBe(false);
+    expect(config.thread_unload_delay_secs).toBe(10);
     expect(server?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/desktop\/[a-f0-9]{64}$/);
     expect(server?.tools["type"]).toEqual({ approval_mode: "approve" });
   });
@@ -71,6 +73,7 @@ describe("polaris_desktop in Codex", () => {
       const config = await threadConfig(state, options);
 
       expect(config["mcp_servers.polaris_desktop"]).toBeUndefined();
+      expect(config.thread_unload_delay_secs).toBeUndefined();
       expect(config["features.computer_use"]).toBe(false);
     }
   });

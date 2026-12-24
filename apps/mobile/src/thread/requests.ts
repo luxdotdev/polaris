@@ -3,7 +3,7 @@
  * its whole command or file, never cut short, and every structured question
  * with its options, so anything Home sends here can be answered here.
  */
-import { ApprovalDecision, type ApprovalRequest } from "@polaris/protocol";
+import { ApprovalDecision, type ApprovalRequest, plainAlwaysAllowed } from "@polaris/protocol";
 import { Match } from "effect";
 import { approvalDetail, askLine } from "../home/model/lines.ts";
 
@@ -111,6 +111,5 @@ export const answersDecision = (approval: ApprovalRequest, picks: Picks): Approv
   return ApprovalDecision.cases.Answer.make({ text, answers });
 };
 
-/** Headed input is asked each time: the Daemon refuses remembering it from anyone. */
-export const offersAlwaysAllow = (request: ApprovalRequest) =>
-  request.profileAttach === undefined && request.kind !== "headed-input";
+/** "Always here" is offered only where the Daemon takes it from this phone (ENG-1793). */
+export const offersAlwaysAllow = (request: ApprovalRequest) => plainAlwaysAllowed(request);

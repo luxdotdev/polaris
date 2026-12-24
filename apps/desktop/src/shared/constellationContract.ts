@@ -45,7 +45,7 @@ export type ConstellationMethod = keyof typeof ConstellationRequestInputs;
 /** One of a Host's `constellation.*` Host Settings, by its last part; null leaves it unset. */
 export const ConstellationDefaultChange = Schema.Union([
   Schema.Struct({
-    key: Schema.Literals(["defaults", "backend", "ui", "inspector"]),
+    key: Schema.Literals(["defaults", "backend", "ui", "inspector", "navigatorLead"]),
     value: Schema.NullOr(HarnessSelection),
   }),
   Schema.Struct({ key: Schema.Literal("navigator"), value: Schema.Boolean }),

@@ -96,9 +96,6 @@ const scrubSegment = (segment: string) => {
   return redactText(plain) === plain ? redacted : REDACTED;
 };
 
-// A path's own query and fragment, read as a URL's; a whole URL's are left to the caller.
-const scrubTail = (tail: string): string => redactUrls(`x://h${tail}`).slice("x://h".length);
-
 /** A URL path (or whole URL) with credential-shaped segments redacted; `/` and `\\` both separate. */
 export const scrubPath = (url: string): string => {
   const end = url.search(/[?#]/);
@@ -111,7 +108,18 @@ export const scrubPath = (url: string): string => {
     .map((part, index) => (index % 2 === 1 ? part : scrubSegment(part)))
     .join("");
 
-  const tail = end < 0 ? "" : url.slice(end);
+  return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
+};
 
-  return `${origin}${path}${origin === "" ? scrubTail(tail) : tail}`;
+/** The URL rules need a scheme; only the query and fragment after this stand-in are scrubbed. */
+const QUERY_BASE = "https://x/";
+
+/** A URL path with credential-shaped segments, and credentials in its query, redacted. */
+export const scrubPathAndQuery = (path: string): string => {
+  const scrubbed = scrubPath(path);
+  const at = scrubbed.search(/[?#]/);
+
+  return at < 0
+    ? scrubbed
+    : scrubbed.slice(0, at) + redactUrls(QUERY_BASE + scrubbed.slice(at)).slice(QUERY_BASE.length);
 };

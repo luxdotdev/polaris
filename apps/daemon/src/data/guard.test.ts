@@ -245,3 +245,19 @@ for (const sql of [
       expect.objectContaining({ code: "E-DATA-READ-ONLY" })
     );
   });
+
+test("PostgreSQL identifiers are cut to 63 bytes, as the server cuts them (V-312)", () => {
+  const mode = { engine: "postgres", standardConformingStrings: true } as const;
+  const long = "f".repeat(63);
+  const accented = `${"f".repeat(62)}é`;
+
+  expect(functionCalls(`SELECT ${long}extra(), "${long}Extra"(1)`, mode)).toEqual([
+    { name: long },
+    { name: long },
+  ]);
+  // The 63rd byte would split the é, so the whole character goes.
+  expect(functionCalls(`SELECT ${accented}()`, mode)).toEqual([{ name: "f".repeat(62) }]);
+  expect(functionCalls(`SELECT ${long}extra()`, { engine: "mysql", sqlMode: "" })).toEqual([
+    { name: `${long}extra` },
+  ]);
+});

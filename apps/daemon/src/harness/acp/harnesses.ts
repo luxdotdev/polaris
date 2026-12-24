@@ -93,6 +93,18 @@ export const ANTIGRAVITY: AcpHarness = {
   toolGateway: true,
 };
 
+/** What `agy usage --json` answers signed out: exit 1 with this on stderr alone (agy 1.5.21). */
+const AGY_SIGNED_OUT =
+  "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.";
+
+/** Whether `agy usage --json` said the user is signed out, not that it failed some other way. */
+export const agySignedOut = (answer: {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}): boolean =>
+  answer.exitCode === 1 && answer.stdout.trim() === "" && answer.stderr.trim() === AGY_SIGNED_OUT;
+
 export const COPILOT: AcpHarness = {
   kind: "copilot",
   binary: "copilot",

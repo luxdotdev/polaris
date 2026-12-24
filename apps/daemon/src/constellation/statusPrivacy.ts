@@ -406,6 +406,7 @@ export const projectStatus = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     projections: result.projections.map((projection) => projectLiveness(projection, allow, source)),
     constellation: new Constellation({
       ...graphData(graph),

@@ -174,6 +174,23 @@ const PG_WORD = /^[a-z_\u{80}-\u{10ffff}][a-z0-9_$\u{80}-\u{10ffff}]*/iu;
 const MYSQL_WORD =
   /^(?:[a-z_$\u{80}-\u{10ffff}]|[0-9]+[a-z_$\u{80}-\u{10ffff}])[a-z0-9_$\u{80}-\u{10ffff}]*/iu;
 
+/** PostgreSQL cuts a longer identifier to 63 bytes (NAMEDATALEN - 1), at a character boundary. */
+const serverIdentifier = (name: string, pg: boolean) => {
+  if (!pg) return name;
+  let bytes = 0;
+  let end = 0;
+
+  for (const char of name) {
+    const code = char.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+
+    if (bytes > 63) return name.slice(0, end);
+    end += char.length;
+  }
+
+  return name;
+};
+
 const DIGIT = /[0-9]/;
 
 const MYSQL_IDENT_CHAR = /[a-z0-9_$\u0080-￿]/i;
@@ -242,7 +259,10 @@ export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
     const result: Token = { end: literal, token: "literal" };
 
     if (identifier)
-      result.identifier = sql.slice(i + 1, literal - 1).replaceAll(quote + quote, quote);
+      result.identifier = serverIdentifier(
+        sql.slice(i + 1, literal - 1).replaceAll(quote + quote, quote),
+        pg
+      );
 
     return result;
   }
@@ -255,7 +275,11 @@ export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
 
   const result: Token = { end: i + (word?.length ?? 1), token: word?.toUpperCase() ?? sql[i]! };
 
-  if (word) result.identifier = word.replace(/[A-Z]/g, (char) => char.toLowerCase());
+  if (word)
+    result.identifier = serverIdentifier(
+      word.replace(/[A-Z]/g, (char) => char.toLowerCase()),
+      pg
+    );
 
   return result;
 }

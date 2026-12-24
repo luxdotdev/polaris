@@ -1,15 +1,15 @@
 import { rejects } from "node:assert/strict";
 import { lstatSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { tempDir, write } from "../../git/testing.ts";
 import { posixTest } from "../../platform/testing.ts";
-import type { Identify } from "./opened.ts";
+import { type Identify, isOpenedAt } from "./opened.ts";
 import { type Entry, openEntry, scanFolder } from "./tree.ts";
 
 /** What Windows reports about the file now at a path. */
 const identify: Identify = (path) => {
-  const { dev, ino } = lstatSync(path);
+  const { dev, ino } = lstatSync(path, { bigint: true });
 
   return { path: realpathSync(path), dev, ino };
 };
@@ -27,13 +27,14 @@ const setup = async () => {
 
 /** The entry as the walk records it while `sub` leads outside the tree. */
 const outsideEntry = (root: string, entry: Entry): Entry => {
-  const stat = lstatSync(join(root, "outside/file"));
+  const stat = lstatSync(join(root, "outside/file"), { bigint: true });
 
   return {
     ...entry,
-    size: stat.size,
-    modified: stat.mtimeMs,
-    ctimeMs: stat.ctimeMs,
+    size: Number(stat.size),
+    modified: Number(stat.mtimeMs),
+    mtimeNs: stat.mtimeNs,
+    ctimeNs: stat.ctimeNs,
     dev: stat.dev,
     ino: stat.ino,
   };
@@ -90,4 +91,20 @@ posix("Windows opens an ordinary file it can identify", async () => {
   } finally {
     await handle.close();
   }
+});
+
+test("ENG-1781: Windows refuses another file whose id differs only past 2^53", async () => {
+  const path = "C:\\tree\\file";
+  const id = 2n ** 60n + 1n;
+
+  const same = (found: bigint, opened: bigint) =>
+    isOpenedAt({ os: "win32", identify: () => ({ path, dev: 7n, ino: found }) }, path, 3, {
+      dev: 7n,
+      ino: opened,
+    });
+
+  expect(await same(id, id)).toBe(true);
+  expect(await same(id + 1n, id)).toBe(false);
+  // A stat's signed reading of the same 64 bits.
+  expect(await same(2n ** 64n - 5n, -5n)).toBe(true);
 });

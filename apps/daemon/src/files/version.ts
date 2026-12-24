@@ -47,8 +47,6 @@ export const readVersioned = async (input: string) => {
           return {
             bytes,
             mode: after.mode,
-            ino: after.ino,
-            dev: after.dev,
             version: new FileVersion({
               mtimeMs: after.mtimeMs,
               size: bytes.length,

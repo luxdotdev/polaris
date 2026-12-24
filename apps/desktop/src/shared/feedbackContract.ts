@@ -3,6 +3,7 @@
  * sends a draft that main builds, signs and posts. "What's sent" rows come from the same payload.
  */
 import {
+  CrashOrigin,
   CrashSignature,
   type FeedbackContext,
   type FeedbackPowPayload,
@@ -31,6 +32,7 @@ export const FeedbackDraft = Schema.Struct({
   includeDiagnostics: Schema.Boolean,
   sender: FeedbackDraftSender,
   crashSignature: Schema.optionalKey(CrashSignature),
+  crashOrigin: Schema.optionalKey(CrashOrigin),
 });
 
 export type FeedbackDraft = typeof FeedbackDraft.Type;
@@ -75,7 +77,10 @@ export type FeedbackRequestOutputs = {
 };
 
 /** The parts of a payload "What's sent" describes; the preview and the sent request both fit. */
-export type WhatsSentSource = Pick<FeedbackPowPayload, "text" | "context" | "crashSignature"> & {
+export type WhatsSentSource = Pick<
+  FeedbackPowPayload,
+  "text" | "context" | "crashSignature" | "crashOrigin"
+> & {
   readonly sender: { readonly kind: "anonymous" | "account" };
   readonly diagnostics?: unknown;
   /** Ticked, but left out: the reason the row gives. */
@@ -101,6 +106,7 @@ export const WIRE_FIELD_ROWS = {
   "context.performanceClass": "system",
   "context.view": "view",
   crashSignature: "crash",
+  crashOrigin: "crash",
   "diagnostics.bundleId": "diagnostics",
   "diagnostics.sha256Hex": "diagnostics",
   "diagnostics.byteLength": "diagnostics",
@@ -143,6 +149,20 @@ const clientName = (client: FeedbackContext["client"]) =>
 const characters = (n: number) =>
   `your text, ${n.toLocaleString("en-US")} character${n === 1 ? "" : "s"}`;
 
+const CRASH_ORIGINS: Readonly<Record<CrashOrigin, string>> = {
+  "this-computer": " · this computer",
+  host: " · reported by a host",
+};
+
+const crashValue = (signature: CrashSignature, origin: CrashOrigin | undefined) =>
+  `${formatCrashSignature(signature)}${origin === undefined ? "" : CRASH_ORIGINS[origin]}`;
+
+/** The draft's crash as the request carries it. */
+export const crashOf = ({ crashSignature, crashOrigin }: FeedbackDraft) => ({
+  ...(crashSignature !== undefined && { crashSignature }),
+  ...(crashOrigin !== undefined && { crashOrigin }),
+});
+
 /** One row per field that leaves the machine, in the order the dialog lists them. */
 export const whatsSent = (
   payload: WhatsSentSource,
@@ -163,7 +183,7 @@ export const whatsSent = (
   ];
 
   if (payload.crashSignature !== undefined)
-    rows.push({ label: "crash", value: formatCrashSignature(payload.crashSignature) });
+    rows.push({ label: "crash", value: crashValue(payload.crashSignature, payload.crashOrigin) });
 
   if (payload.diagnostics !== undefined)
     rows.push({
@@ -197,8 +217,7 @@ export const previewSource = (draft: FeedbackDraft, view: FeedbackContextView): 
     },
   };
 
-  const { crashSignature } = draft;
-  const crashed = crashSignature === undefined ? preview : { ...preview, crashSignature };
+  const crashed = { ...preview, ...crashOf(draft) };
 
   if (!draft.includeDiagnostics) return crashed;
 

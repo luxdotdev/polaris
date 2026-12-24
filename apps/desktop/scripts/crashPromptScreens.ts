@@ -69,6 +69,7 @@ try {
         hostLabel: theme === "dark" ? "Linux VM" : "Build box",
         process: "daemon",
         signature: "7f3ac21e0011223344556677889900aa",
+        origin: "host",
         crashReports: theme === "dark",
       };
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Command, CommandId } from "@polaris/protocol";
+import { Command, CommandId, PlanLimit } from "@polaris/protocol";
 import { Context, Deferred, Effect, Fiber } from "effect";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
 import { Engine } from "../../engine/Engine.ts";
@@ -149,6 +149,92 @@ for (const where of places)
           yield* expectEnded(f, where, "lost", "Agent Session was archived");
           yield* f.awaitPrompt(NEXT);
         })
+      ),
+    LIMIT_MS
+  );
+
+/** The first worker's Turn, once its Harness has it, ends failed. */
+const failTurn = Effect.fnUntraced(function* (f: WorkerEndsFixture, error: string) {
+  yield* f.awaitPrompt(FIRST);
+  const model = yield* Context.get(f.worker, EventStore).model;
+  const turnId = model.sessions.get(FIRST)!.turns[0]!.id;
+  f.driver.latest(FIRST)!.emit(HarnessEvent.TurnEnded({ turnId, status: "failed", error }));
+});
+
+for (const where of places)
+  test(
+    `Retry doesn't send a ${where} worker the assignment of an Attempt that ended (ENG-1768)`,
+    () =>
+      workerEnds(where, "alone", hangingHarness(), (f) =>
+        Effect.gen(function* () {
+          yield* failTurn(f, "ModelError -32603");
+          yield* expectEnded(f, where, "failed", "ModelError -32603");
+
+          if (where === "remote") yield* f.assign((yield* f.record).graph);
+
+          const dispatch = (id: string, command: Command) =>
+            Context.get(f.worker, Engine).dispatch({
+              commandId: CommandId.make(id),
+              deviceLabel: "test",
+              command,
+            });
+
+          const sent = f.prompts(FIRST);
+
+          const refused = yield* Effect.flip(
+            dispatch("retry", Command.cases.Retry.make({ sessionId: FIRST }))
+          );
+
+          expect("reason" in refused ? refused.reason : refused.message).toContain(
+            "Attempt has ended"
+          );
+          yield* dispatch(
+            "message",
+            Command.cases.SendTurn.make({ sessionId: FIRST, prompt: "Why?", attachments: [] })
+          );
+          yield* wait(() => Effect.sync(() => f.prompts(FIRST).length > sent.length));
+          expect(f.prompts(FIRST)).toEqual([...sent, "Why?"]);
+        })
+      ),
+    LIMIT_MS
+  );
+
+const RESETS_AT = "2999-01-01T00:00:00.000Z";
+
+const weekly = PlanLimit.make({
+  provider: "codex",
+  harness: "codex",
+  source: "harness",
+  account: null,
+  kind: "weekly",
+  scope: null,
+  windowMinutes: 10_080,
+  status: "reached",
+  usedPercent: 100,
+  resetsAt: RESETS_AT,
+  plan: null,
+  observedAt: "2026-12-24T00:00:00.000Z",
+});
+
+for (const where of places)
+  test(
+    `a ${where} worker that fails for capacity tells the Lead when it resets (ENG-1773)`,
+    () =>
+      workerEnds(
+        where,
+        "alone",
+        hangingHarness(),
+        (f) =>
+          Effect.gen(function* () {
+            yield* failTurn(f, "Selected model is at capacity");
+            yield* expectEnded(f, where, "failed", "Selected model is at capacity");
+            yield* f.advanceUntil(() =>
+              f
+                .leadPrompts()
+                .some((prompt) => prompt.includes(`capacity-blocked until ${RESETS_AT}`))
+            );
+          }),
+        [weekly]
       ),
     LIMIT_MS
   );

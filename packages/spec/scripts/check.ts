@@ -217,7 +217,7 @@ run("Data write safety", [
   "--max-steps=60",
 ]);
 
-for (const mutant of ["default", "once", "cards"]) {
+for (const mutant of ["default", "once", "cards", "teammate", "revoke", "earlier"]) {
   const main = `data_approvals_${mutant}_mutant`;
   run(`Data approval ${mutant} regression witness`, ["test", "polaris.qnt", `--main=${main}`]);
   run(
@@ -471,9 +471,10 @@ run("Shares and Comments safety", [
   "witnessNotGranted",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
+  "witnessQueuedLostAccess",
 ]);
 
-for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"]) {
+for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert", "stale_role"]) {
   const main = `shares_${mutant}_mutant`;
   run(`Shares ${mutant} regression witness`, ["test", "shares.qnt", `--main=${main}`]);
   run(

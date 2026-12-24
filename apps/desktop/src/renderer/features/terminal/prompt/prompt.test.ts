@@ -56,7 +56,7 @@ describe("the prompt reader", () => {
 
     await t.write(`${zshPrompt(40, "main 12:00")}git sta${report(7, "git sta")}`);
 
-    expect(t.reading()).toEqual({
+    expect(t.reading()).toMatchObject({
       atPrompt: true,
       line: "git sta",
       cursor: 7,
@@ -88,12 +88,27 @@ describe("the prompt reader", () => {
     expect(t.reading()).toMatchObject({ atPrompt: true, line: "ls -l", cursor: 5 });
   });
 
+  test("a line is confirmed only while the shell's own report shows it", async () => {
+    const t = terminal();
+    const redraw = "\r\x1b[2C\x1b[K";
+
+    await t.write(`${mark("A")}$ ${mark("B")}foo/bar${report(7, "foo/bar")}`);
+    expect(t.reading()).toMatchObject({ line: "foo/bar", confirmed: true });
+    // Alt+Backspace left `foo/`; output then blanks the line without the nonce.
+    await t.write(`${report(4, "foo/")}${redraw}foo/`);
+    expect(t.reading()).toMatchObject({ line: "foo/", confirmed: true });
+    await t.write(redraw);
+    expect(t.reading()).toMatchObject({ line: "", cursor: 0, confirmed: false });
+    await t.write(report(0, ""));
+    expect(t.reading()).toMatchObject({ line: "", cursor: 0, confirmed: true });
+  });
+
   test("a multi-line prompt reads only the input row", async () => {
     const t = terminal();
 
     await t.write(`out\r\n${mark("A")}~/code on main\r\n❯ ${mark("B")}npm run b`);
 
-    expect(t.reading()).toEqual({
+    expect(t.reading()).toMatchObject({
       atPrompt: true,
       line: "npm run b",
       cursor: 9,
@@ -304,7 +319,7 @@ describe.each([
   test("a multi-line prompt and an insertion inside the input", async () => {
     const t = await open();
 
-    expect(t.reading()).toEqual({
+    expect(t.reading()).toMatchObject({
       atPrompt: true,
       line: "",
       cursor: 0,
@@ -315,7 +330,7 @@ describe.each([
     await t.write(recordedMarks(recording.edit.left));
     expect(t.reading()).toMatchObject({ line: "git stus", cursor: 6 });
     await t.write(recordedMarks(recording.edit.insert));
-    expect(t.reading()).toEqual({
+    expect(t.reading()).toMatchObject({
       atPrompt: true,
       line: "git status",
       cursor: 8,
@@ -340,7 +355,12 @@ describe.each([
     await t.write(recordedMarks(recording.wrap.home));
     expect(t.reading()).toMatchObject({ atPrompt: true, line, cursor: 0 });
     await t.write(recordedMarks(recording.wrap.right));
-    expect(t.reading()).toEqual({ atPrompt: true, line, cursor: 3, anchor: { col: 5, row: 1 } });
+    expect(t.reading()).toMatchObject({
+      atPrompt: true,
+      line,
+      cursor: 3,
+      anchor: { col: 5, row: 1 },
+    });
   });
 
   test("a quote continuation needs a fresh multi-line buffer report", async () => {
@@ -365,7 +385,7 @@ test("recorded Fish Ctrl-W reads the visible edit without a new report", async (
   await t.write(recordedMarks(fish.erase.typed));
   expect(t.reading()).toMatchObject({ atPrompt: true, line: "echo test", cursor: 9 });
   await t.write(fish.erase.word);
-  expect(t.reading()).toEqual({
+  expect(t.reading()).toMatchObject({
     atPrompt: true,
     line: "echo ",
     cursor: 5,

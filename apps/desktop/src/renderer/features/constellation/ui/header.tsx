@@ -2,7 +2,7 @@
  * The tab's header (DESIGN.md, Header): the mark, the name, "led by this session · running" and
  * Stats; the progress strip on its own full-width row; the next thing that needs you as a chip.
  */
-import { cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
+import { Button, cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
@@ -23,6 +23,8 @@ export interface HeaderProps {
   readonly ledBy: string;
   /** The selector at the row's end; it hides itself with a single Constellation. */
   readonly picker: Omit<PickerProps, "shownId">;
+  /** Unarchives the Lead of a leaderless Constellation; null while it has its Lead. */
+  readonly onUnarchiveLead: (() => void) | null;
   /** The progress strip and Stats, from the tab's body view (`progressShown`). */
   readonly progress: boolean;
 }
@@ -82,6 +84,25 @@ export const Header = (props: HeaderProps) => {
       {empty || segments.length === 0 ? null : (
         <span className="flex min-w-0 basis-full items-center" data-testid="constellation-strip">
           <ProgressStrip segments={segments} fill />
+        </span>
+      )}
+      {props.onUnarchiveLead === null ? null : (
+        <span
+          role="status"
+          className="flex min-w-0 basis-full items-center gap-3"
+          data-testid="constellation-leaderless"
+        >
+          <span className="text-body text-text-default min-w-0 flex-1">
+            Leaderless · its lead is archived, so claims wait
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="shrink-0"
+            onClick={props.onUnarchiveLead}
+          >
+            Unarchive lead
+          </Button>
         </span>
       )}
       {top === null ? null : (

@@ -111,6 +111,8 @@ async function run(
   options: {
     classify?: typeof decision;
     crash?: boolean;
+    /** Who reported the crash; null is an app that doesn't say. */
+    origin?: "this-computer" | "host" | null;
     account?: boolean;
     pages?: (typeof cron)[][];
     targets?: (typeof cron)[];
@@ -152,6 +154,8 @@ async function run(
       view: "orchestrate",
     },
     crashSignature: options.crash ? signature : null,
+    ...(options.crash &&
+      options.origin !== null && { crashOrigin: options.origin ?? "this-computer" }),
     diagnostics: null,
     classification: null,
     issueDraft: null,
@@ -387,6 +391,18 @@ test("V-451: a confident guess leaves the issue in Triage with a note, and never
   expect(record.status).toBe("filed");
   expect(record.linear).toMatchObject({ duplicateOf: null, duplicateMatch: null });
 });
+
+test.each(["host", null] as const)(
+  "V-455: a signature reported by %p leaves the issue in Triage with a note",
+  async (origin) => {
+    const { record, operations } = await run({ crash: true, origin, pages: [[cron]] });
+    const { description, duplicates } = filing(operations);
+
+    expect(duplicates).toEqual([]);
+    expect(description).toContain("Possible duplicate of ENG-8");
+    expect(record.linear).toMatchObject({ duplicateOf: null, duplicateMatch: null });
+  }
+);
 
 test("renews the app grant after a 401 and recovers a prior create before relating", async () => {
   const { record, tokens, operations } = await run({

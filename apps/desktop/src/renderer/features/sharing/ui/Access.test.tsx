@@ -16,7 +16,13 @@ const error: IpcError = { code: "Unavailable", message: "Host away" };
 
 const shown = (shares: Shares) => {
   const { container } = render(
-    <Access hostKey="local" shares={shares} onChanged={() => undefined} onRetry={() => undefined} />
+    <Access
+      hostKey="local"
+      setsRole
+      shares={shares}
+      onChanged={() => undefined}
+      onRetry={() => undefined}
+    />
   );
 
   return within(container);

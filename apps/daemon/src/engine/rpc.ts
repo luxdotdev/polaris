@@ -38,7 +38,9 @@ import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { opaqueAgentCommand, reservedReceiptNamespace } from "../store/receipts.ts";
+import { ClientCapabilities } from "../userAccess/connection.ts";
 import { Engine } from "./Engine.ts";
+import type { ReachStore } from "../git/attribution/reaching.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";
 import { isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
@@ -51,6 +53,8 @@ import {
   triggerTurnPageFor,
 } from "./triggerCompat.ts";
 
+export { ClientCapabilities };
+
 /** Client-declared presentation name; used only for Starter metadata, never authority. */
 export class ClientName extends Context.Service<ClientName, string>()(
   "polaris/daemon/engine/ClientName"
@@ -60,12 +64,6 @@ export class ClientName extends Context.Service<ClientName, string>()(
 export class DeviceLabel extends Context.Service<DeviceLabel, string>()(
   "polaris/daemon/engine/DeviceLabel"
 ) {}
-
-/** Per-connection annotation set by the `hello` handler: what the Client understands. */
-export class ClientCapabilities extends Context.Service<
-  ClientCapabilities,
-  ReadonlyArray<Capability>
->()("polaris/daemon/engine/ClientCapabilities") {}
 
 export const UNKNOWN_DEVICE = "Unknown device";
 
@@ -194,6 +192,9 @@ const sweepFeeds = Effect.promise(() => import("../constellation/sweeps/feeds.ts
 /** The read model a feed checks its reader's visibility against (`feeds.ts`, V-421). */
 type FeedModels = EventStore["Service"]["model"];
 
+/** What a feed reads of the store: the model, and for a Teammate what others did in the checkout. */
+type FeedStore = Pick<EventStore["Service"], "model"> & ReachStore;
+
 /** `subscribeHost` as `client` is served it: an agent reader sees only what its pairing allows. */
 export const hostFeed = (
   engine: Pick<Engine["Service"], "subscribeHost">,
@@ -281,7 +282,7 @@ export const sessionFeed = (
   engine: Pick<Engine["Service"], "subscribeSession">,
   client: Rpc.ServerClient,
   { sessionId, afterSequence, turnLimit }: typeof SubscribeSession.payloadSchema.Type,
-  models: FeedModels
+  store: FeedStore
 ) => {
   const capabilities = feedCapabilities(client);
   const teammate = teammateOf(client) !== null;
@@ -311,13 +312,13 @@ export const sessionFeed = (
     : Stream.unwrap(
         Effect.map(
           Effect.promise(() => import("../shares/feeds.ts")),
-          (feeds) => feeds.teammateSessionFeed(items, { sessionId, model: models })
+          (feeds) => feeds.teammateSessionFeed(items, { sessionId, store })
         )
       );
 
   const mapped = compat === null ? shown : Stream.map(shown, compat);
 
-  return readerSees(client, sessionId, models, mapped);
+  return readerSees(client, sessionId, store.model, mapped);
 };
 
 /**
@@ -359,7 +360,7 @@ const SubscribeSessionHandler = DaemonRpcs.toLayerHandler(
     const engine = yield* Engine;
     const store = yield* EventStore;
 
-    return (payload, { client }) => sessionFeed(engine, client, payload, store.model);
+    return (payload, { client }) => sessionFeed(engine, client, payload, store);
   })
 );
 
@@ -384,14 +385,14 @@ export const turnPage = (
   engine: Pick<Engine["Service"], "readTurnPage">,
   client: Rpc.ServerClient,
   { sessionId, beforeIndex, limit }: typeof ReadTurns.payloadSchema.Type,
-  models: FeedModels
+  store: FeedStore
 ) =>
   Effect.gen(function* () {
     const reader = connectionActorOf(client);
 
     if (reader.kind !== "user") {
       const { feedVisibility } = yield* sweepFeeds;
-      const visibility = feedVisibility(reader)(yield* models);
+      const visibility = feedVisibility(reader)(yield* store.model);
 
       if (visibility.hidesSession(sessionId))
         return yield* new NotFound({ what: "session", id: sessionId });
@@ -413,7 +414,7 @@ export const turnPage = (
         ? read
         : yield* Effect.flatMap(
             Effect.promise(() => import("../shares/feeds.ts")),
-            (feeds) => feeds.teammateTurnPage(read, { sessionId, model: models })
+            (feeds) => feeds.teammateTurnPage(read, { sessionId, store })
           );
 
     return compat === null ? page : compat(page);
@@ -425,7 +426,7 @@ const ReadTurnsHandler = DaemonRpcs.toLayerHandler(
     const engine = yield* Engine;
     const store = yield* EventStore;
 
-    return (payload, { client }) => turnPage(engine, client, payload, store.model);
+    return (payload, { client }) => turnPage(engine, client, payload, store);
   })
 );
 

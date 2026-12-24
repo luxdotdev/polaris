@@ -232,19 +232,26 @@ const scanFile = async (
   }
 };
 
+/** An inode as the index keeps it: the digits of a signed 64-bit integer, exact past 2^53. */
+const fileId = (ino: bigint) => BigInt.asIntN(64, ino).toString();
+
 /** Brings one source up to date. Returns how many log bytes it read. */
 export const indexFile = async (writer: UsageWriter, file: LogFile): Promise<number> => {
   let stat;
 
   try {
-    stat = file.harness === "muse" ? lstatSync(file.path) : statSync(file.path);
+    stat =
+      file.harness === "muse"
+        ? lstatSync(file.path, { bigint: true })
+        : statSync(file.path, { bigint: true });
   } catch {
     return 0;
   }
 
   if (!stat.isFile()) return 0;
   const { path, harness } = file;
-  const { ino, size } = stat;
+  const size = Number(stat.size);
+  const ino = fileId(stat.ino);
   const saved = writer.file(path);
 
   const record =

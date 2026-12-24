@@ -11,6 +11,7 @@ import {
   RemoteAgentRouteError,
   RemoteAgentRouteStatus,
   Timestamp,
+  sameRemoteAgentGrant,
 } from "@polaris/protocol";
 import { relayAddress } from "@polaris/protocol/relay";
 import { Effect, ManagedRuntime, Schema } from "effect";
@@ -84,9 +85,10 @@ const fakeHost = async (options: { readonly refusesEnable?: boolean | undefined 
 
       return status();
     }),
-    setGrant: (grant, permissionMode) =>
+    setGrant: ({ grant, permissionMode, expected }) =>
       Effect.sync(() => {
-        if (config !== null) config = { ...config, grant, permissionMode };
+        if (config !== null && sameRemoteAgentGrant(config, expected))
+          config = { ...config, grant, permissionMode };
 
         return status();
       }),
@@ -294,7 +296,9 @@ describe("cutting remote agents off", () => {
     await run(enable(host.route, gateway, { accountId: account.id, ...choice }));
     services.list.reachable = false;
 
-    const result = await run(setGrant(host.route, ["start"], null));
+    const result = await run(
+      setGrant(host.route, { grant: ["start"], permissionMode: null }, choice)
+    );
 
     expect(result.ok && result.value.accountHere).toBe(true);
     expect(result.ok && result.value.accessKnown).toBe(false);
@@ -331,7 +335,9 @@ describe("cutting remote agents off", () => {
     const { host, account, run, gateway, choice } = await setup();
     await run(enable(host.route, gateway, { accountId: account.id, ...choice }));
 
-    const result = await run(setGrant(host.route, ["start"], "supervised"));
+    const result = await run(
+      setGrant(host.route, { grant: ["start"], permissionMode: "supervised" }, choice)
+    );
 
     expect(result.ok && result.value.grant).toEqual(["read", "start"]);
     expect(result.ok && result.value.permissionMode).toBe("supervised");

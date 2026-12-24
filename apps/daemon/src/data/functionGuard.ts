@@ -162,6 +162,10 @@ const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: bo
     LIMIT 1`.catch(unreadableCatalog);
 };
 
+/** `pg_temp` is an alias: the catalog lists each session's own schema as `pg_temp_<n>`. */
+const inSchema = (called: string, schema: string) =>
+  called === schema || (called === "pg_temp" && schema.startsWith("pg_temp_"));
+
 export async function guardFunctions(
   tx: TransactionSQL,
   sql: string,
@@ -189,7 +193,8 @@ export async function guardFunctions(
     (fn) =>
       fn.unsafe &&
       calls.some(
-        (call) => call.name === fn.name && (call.schema === undefined || call.schema === fn.schema)
+        (call) =>
+          call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
       )
   );
 

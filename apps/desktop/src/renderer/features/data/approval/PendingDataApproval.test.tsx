@@ -21,6 +21,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { drained } from "../../session/drain.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import {
+  FIXTURE_ASKED_AFTER,
   FIXTURE_DATA_APPROVAL,
   FIXTURE_SESSIONS,
   FIXTURE_SOURCES,
@@ -121,6 +122,11 @@ test("another source's card shows no approval", async () => {
 });
 
 /** The fixture's analytics source, changed as `change` says. */
+/** Approved after the raised request, and before it (the list from before a revoke). */
+const APPROVED_LATER = { access: "approved", approvedSequence: FIXTURE_ASKED_AFTER + 1 } as const;
+
+const APPROVED_EARLIER = { access: "approved", approvedSequence: FIXTURE_ASKED_AFTER - 1 } as const;
+
 const analytics = (change: Partial<typeof DataSource.Encoded>) =>
   FIXTURE_SOURCES.map((s) =>
     s.name === "analytics" ? new DataSource({ ...Schema.encodeSync(DataSource)(s), ...change }) : s
@@ -260,10 +266,10 @@ test("a request whose source is approved while it waits settles itself, once, le
   raise("r-wait");
   const card = await openCard();
 
-  await sources.next(analytics({ access: "approved" }));
+  await sources.next(analytics(APPROVED_LATER));
 
   await waitFor(() => expect(card.textContent).toContain("Approved. Agents can read it now."));
-  expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+  expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false })]);
 });
 
 test("a Host that doesn't withdraw on revoke gets no answer from the list: the card asks (ENG-1754)", async () => {
@@ -276,7 +282,7 @@ test("a Host that doesn't withdraw on revoke gets no answer from the list: the c
   await sources.next(analytics({ access: "needs-approval" }));
   raise("r-old-host");
   await openCard();
-  await sources.next(analytics({ access: "approved" }));
+  await sources.next(analytics(APPROVED_LATER));
   await pause();
 
   expect(answers(bridge)).toEqual([]);
@@ -289,7 +295,7 @@ describe("a list that says approved from before the request never answers it (V-
     const sources = drivenSources();
     const { raise } = mountDriven(sources.api);
 
-    await sources.next(analytics({ access: "approved" }));
+    await sources.next(analytics(APPROVED_EARLIER));
     await openCard();
     // Data's list still says approved: the revoke's snapshot hasn't arrived.
     raise("r-after-revoke");
@@ -302,9 +308,9 @@ describe("a list that says approved from before the request never answers it (V-
     expect(answers(bridge)).toEqual([]);
     expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
 
-    await sources.next(analytics({ access: "approved" }));
+    await sources.next(analytics(APPROVED_LATER));
     await pause();
-    expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+    expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false })]);
   });
 
   test("with the sources feed failed, no request or retry is answered from the kept list", async () => {
@@ -312,7 +318,7 @@ describe("a list that says approved from before the request never answers it (V-
     const sources = drivenSources();
     const { raise } = mountDriven(sources.api);
 
-    await sources.next(analytics({ access: "approved" }));
+    await sources.next(analytics(APPROVED_EARLIER));
     await openCard();
     await sources.fail();
     raise("r-failed-feed");

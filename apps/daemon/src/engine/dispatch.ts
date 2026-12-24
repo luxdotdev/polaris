@@ -39,7 +39,7 @@ import { daybreakRefusal } from "../harness/codex/daybreakRefusal.ts";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
-import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
+import { type BarredAtCommit, PairingBook, queueAccess, teammateAtCommit } from "./queueAccess.ts";
 import { admitAttributedText } from "../store/attributedText.ts";
 import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -61,7 +61,7 @@ import {
   type SubagentDispatch,
 } from "./sessionGrantPolicy.ts";
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
-import { resumeDue } from "../constellation/liveness/resume.ts";
+import { endedAssignment, resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
 import {
@@ -122,6 +122,9 @@ export type Dispatch = (
   { readonly sequence: Sequence | null; readonly recall?: SteerRecall; readonly queued?: boolean },
   CommandRejected | NotFound | NotGranted
 >;
+
+/** Only a resume starts a queued Turn. */
+const NONE_BARRED: BarredAtCommit = () => Effect.succeed([]);
 
 /** What is at `path`; the probe is loaded on first use. */
 const probed = (path: string) =>
@@ -427,20 +430,6 @@ const make = Effect.gen(function* () {
       );
     });
 
-  /** For a Teammate's SendTurn: whether their live Share holds `approve`, as it may queue. */
-  const approvesNow = (command: Command, actor: Actor | undefined) =>
-    Effect.gen(function* () {
-      if (!Predicate.isTagged(command, "SendTurn") || actor === undefined) return null;
-
-      return teammateApproves(
-        yield* store.model,
-        command.sessionId,
-        Option.isSome(book) ? yield* book.value.all : null,
-        yield* Clock.currentTimeMillis,
-        actor
-      );
-    });
-
   // Bound concurrent automatic Continues through the Harness handoff (ADR 0130).
   const resetStarts = yield* Semaphore.make(2);
 
@@ -488,14 +477,17 @@ const make = Effect.gen(function* () {
 
   const commitPrepared = Effect.fnUntraced(function* (
     input: PreparedInput,
-    ctx: DecideContext,
-    argvSession: SessionId | null,
+    prepared: DecideContext & {
+      readonly extensionGrant: Grant | null;
+      readonly shareRole: ShareRole | null;
+    },
+    { argvSession, barred }: { argvSession: SessionId | null; barred: BarredAtCommit },
     childStopsConfirmed: boolean
   ) {
     const { commandId, command, agentSessionId } = input;
     const target = sessionOfCommand(command);
 
-    const caller = Predicate.isTagged(ctx.actor, "RemoteAgent") ? null : agentSessionId;
+    const caller = Predicate.isTagged(prepared.actor, "RemoteAgent") ? null : agentSessionId;
 
     const guarded =
       caller !== undefined &&
@@ -513,12 +505,18 @@ const make = Effect.gen(function* () {
         ? { ...input.reset, sessionId: command.sessionId }
         : undefined;
 
+    const retried = Predicate.isTagged(command, "Retry") ? command.sessionId : undefined;
+
     reset?.onSubmit();
 
     // The decider records this form; the reactor runs the command as the user typed it.
     const recorded = recordedCommand(command);
 
-    const decideCommand = (model: ReadModel, assigned: AttemptId | null | undefined) => {
+    const decideCommand = (
+      model: ReadModel,
+      assigned: AttemptId | null | undefined,
+      ctx: DecideContext
+    ) => {
       before = model;
       const unadmitted = input.admit?.(model) ?? null;
 
@@ -527,6 +525,10 @@ const make = Effect.gen(function* () {
 
       if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
         return refuseReset(commandId);
+
+      const ended = retried === undefined ? null : endedAssignment(model, retried, assigned);
+
+      if (ended !== null) return Effect.fail(new CommandRejected({ commandId, reason: ended }));
 
       const approvalRefusal = Predicate.isTagged(command, "RespondToApproval")
         ? approvalAuthority(model, command, ctx, input.memoryOwner)
@@ -568,18 +570,20 @@ const make = Effect.gen(function* () {
       .commit({
         commandId,
         internalReceipt: receiptNamespaceOf(input.starter, reset !== undefined),
-        readTurnAssignment: reset?.sessionId,
+        readTurnAssignment: reset?.sessionId ?? retried,
         recordRejection: reset === undefined && input.admit === undefined,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
         admitDelivery,
         decide: (model, _protect, _staged, assigned) =>
-          decideCommand(model, assigned).pipe(
-            Effect.map((events) => [...events, ...(input.also?.(model, events) ?? [])])
-          ),
+          Effect.gen(function* () {
+            const held = yield* teammateAtCommit(book, model, command, prepared);
+
+            return yield* decideCommand(model, assigned, { ...held, barred: yield* barred(model) });
+          }).pipe(Effect.map((events) => [...events, ...(input.also?.(model, events) ?? [])])),
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
-    yield* trustAtStart(input, ctx.actor, result);
+    yield* trustAtStart(input, prepared.actor, result);
 
     if (CommitResult.$is("Committed")(result))
       yield* reactAfterCommit(
@@ -588,7 +592,7 @@ const make = Effect.gen(function* () {
           command,
           result,
           before: before ?? result.model,
-          attachments: ctx.attachments,
+          attachments: prepared.attachments,
         },
         reset !== undefined
       );
@@ -630,10 +634,6 @@ const make = Effect.gen(function* () {
       extensionGrant: input.extensionGrant ?? null,
       shareRole: input.shareRole ?? null,
       shared: yield* isShared(command),
-      teammateApproves: yield* approvesNow(command, input.actor),
-      barred: Predicate.isTagged(command, "ResumeQueue")
-        ? yield* queueAccess(store, book, pairings, command.sessionId)
-        : [],
       newTurnId:
         input.subagentAction !== undefined &&
         "control" in input.subagentAction &&
@@ -661,8 +661,12 @@ const make = Effect.gen(function* () {
       judgedSummary: yield* judgedSummary(command),
     };
 
+    const barred = Predicate.isTagged(command, "ResumeQueue")
+      ? yield* queueAccess(store, book, pairings, command.sessionId)
+      : NONE_BARRED;
+
     const submit = (confirmed: boolean) =>
-      commitPrepared(input, ctx, modes?.argvSession ?? null, confirmed);
+      commitPrepared(input, ctx, { argvSession: modes?.argvSession ?? null, barred }, confirmed);
 
     const destructive = needsStopPreflight(command);
 

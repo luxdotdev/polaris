@@ -22,7 +22,7 @@ const opened = () => {
 
   render(
     <List
-      sections={null}
+      groups={null}
       rows={rows}
       focusedId={null}
       query=""

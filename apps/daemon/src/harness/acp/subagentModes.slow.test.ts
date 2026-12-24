@@ -143,7 +143,11 @@ const settled = (index: number, timeout = WAIT_MS) =>
 const prompts = (fake: FakeBinary) =>
   fake.methods().filter((method) => method === "session/prompt");
 
-const expectModeRefusal = Effect.fnUntraced(function* (model: ReadModel, index: number) {
+const expectFailure = Effect.fnUntraced(function* (
+  model: ReadModel,
+  index: number,
+  reason: string
+) {
   expect(model.sessions.get(child)?.turns[index]?.status).toBe("failed");
   const store = yield* EventStore;
   const events = yield* store.readEvents({ sessionId: child, after: 0, upTo: model.sequence });
@@ -153,8 +157,11 @@ const expectModeRefusal = Effect.fnUntraced(function* (model: ReadModel, index: 
     .filter(DomainEvent.guards.SessionStateChanged)
     .at(-1);
 
-  expect(failure?.reason).toContain("Choose a supported permission mode within the parent's cap");
+  expect(failure?.reason).toContain(reason);
 });
+
+const expectModeRefusal = (model: ReadModel, index: number) =>
+  expectFailure(model, index, "Choose a supported permission mode within the parent's cap");
 
 const legacyModes = {
   modes: {
@@ -517,4 +524,40 @@ test("an argv mode change cannot send a Polaris Subagent Turn if resume reports 
       expect(prompts(fake)).toHaveLength(1);
       yield* expectModeRefusal(final, 1);
     })
+  ));
+
+const effortConfig = {
+  id: "effort",
+  name: "Effort",
+  category: "thought_level",
+  type: "select",
+  currentValue: "low",
+  options: ["low", "high"].map((value) => ({ name: value, value })),
+};
+
+// The send replaces its own connection first, so the refusal comes from another owner (ENG-1435).
+test("an effort fx refuses after its argv reconnect fails the Subagent's Turn", () =>
+  withAgent(
+    FX,
+    {
+      ...staleFxResume,
+      setup: { configOptions: [modeConfig("auto"), effortConfig] },
+      refuseConfigValue: "high",
+    },
+    "auto",
+    (fake) =>
+      Effect.gen(function* () {
+        yield* send();
+        const first = yield* settled(0);
+        expect(first.sessions.get(child)?.turns[0]?.status).toBe("completed");
+        yield* dispatch(
+          Command.cases.SetModel.make({ sessionId: child, model: "fx-2", effort: "high" })
+        );
+        yield* send();
+        const final = yield* settled(1);
+
+        expect(fake.methods()).toContain("session/resume");
+        expect(prompts(fake)).toHaveLength(1);
+        yield* expectFailure(final, 1, "rejected effort = high");
+      })
   ));

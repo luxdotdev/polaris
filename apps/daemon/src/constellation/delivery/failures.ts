@@ -96,6 +96,13 @@ export const unfinishedAttempt = (graph: Constellation, attempt: Attempt) =>
   graph.state !== "archived" &&
   latestAttempt(graph, attempt.taskId)?.id === attempt.id;
 
+/** Another Host's time as a plain ISO time, or null: status and the Lead's Turns print it. */
+const readTimestamp = (value: string | null | undefined) => {
+  const at = Date.parse(value ?? "");
+
+  return Number.isNaN(at) ? null : new Date(at).toISOString();
+};
+
 /** Settle an unfinished Attempt whose worker can't go on; one that already ended is refused. */
 export const decideAttemptEnd = (
   record: ConstellationRecord,
@@ -125,6 +132,7 @@ export const decideAttemptEnd = (
       outcome: end.outcome,
       reason: end.reason,
       failureKind: end.outcome === "failed" ? classifyFailure(end.reason) : null,
+      resetsAt: readTimestamp(end.resetsAt),
     },
     journalContext(record, now)
   );

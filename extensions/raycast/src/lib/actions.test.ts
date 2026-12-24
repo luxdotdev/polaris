@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SessionState } from "@polaris/sdk";
 import { ConstellationId, TaskId, WorktreeSetupRun } from "@polaris/protocol";
-import { canSendTurn } from "./actions.ts";
+import { canSendTurn, interruptTurn } from "./actions.ts";
 import { approval, entry } from "./fixtures.testing.ts";
 
 const at = "2026-10-23T00:00:00.000Z";
@@ -39,4 +39,26 @@ test("worktree setup must finish before sending a turn", () => {
   });
 
   expect(canSendTurn({ ...idle, session: { ...idle.session, worktreeSetup } })).toBe(false);
+});
+
+test("Interrupt names the Turn the row shows, and none when an older Daemon didn't say (ENG-1760)", async () => {
+  const sent: Array<unknown> = [];
+
+  const client = {
+    interrupt: (...call: ReadonlyArray<unknown>) => {
+      sent.push(call);
+
+      return Promise.resolve();
+    },
+  };
+
+  const shown = entry("s1", "working", at);
+
+  await interruptTurn(client, { hostId: "studio", entry: { ...shown, latestTurnId: "t7" } });
+  await interruptTurn(client, { hostId: "studio", entry: shown });
+
+  expect(sent).toEqual([
+    ["studio", "s1", { turnId: "t7" }],
+    ["studio", "s1", {}],
+  ]);
 });

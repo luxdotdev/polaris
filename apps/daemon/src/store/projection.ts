@@ -430,6 +430,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
         },
   SessionStartLimitChanged: (event) => sessionRow(event.sessionId),
   HostSessionStartLimitChanged: () => () => Effect.void,
+  DataAccessRevoked: () => () => Effect.void,
   SessionStateChanged: ({ sessionId, state }) =>
     sessionRow(sessionId, ({ sql }) =>
       state === "archived" ? retireSubagentReports(sql, sessionId) : Effect.void

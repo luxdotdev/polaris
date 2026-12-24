@@ -3,6 +3,7 @@ export {
   type ApprovalResponse,
   type DispatchError,
   type HostError,
+  type InterruptOptions,
   mergeHosts,
   type Polaris,
   type PolarisOptions,

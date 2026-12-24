@@ -3,6 +3,13 @@
 export const SCHEDULE_GRANT_NOTE =
   "A schedule runs later, while you may be away, with the authority this session has now. Allowed for this workspace, it can also see and change the schedules other agents made here.";
 
+/** Cancelling a Schedule grants nothing later, so its card says what ends instead (ENG-1793). */
+export const SCHEDULE_CANCEL_NOTE =
+  "Cancelling ends the schedule: it won't run again, and can't be resumed.";
+
+const scheduleNote = (request: ApprovalRequest) =>
+  request.grant?.action === "schedules.cancel" ? SCHEDULE_CANCEL_NOTE : SCHEDULE_GRANT_NOTE;
+
 import { ApprovalDecision, type ApprovalRequest } from "@polaris/protocol";
 import { SettingsButton } from "@polaris/ui";
 
@@ -25,7 +32,7 @@ export const GrantApprovalCard = ({
     </p>
     {request.grant?.kind === "schedule" ? (
       <p className="text-caption text-text-default" data-testid="schedule-grant-note">
-        {SCHEDULE_GRANT_NOTE}
+        {scheduleNote(request)}
       </p>
     ) : null}
     <div className="flex flex-wrap gap-1.5">

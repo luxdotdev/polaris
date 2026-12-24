@@ -7,10 +7,10 @@ import { cn, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { hostTextOf } from "../../../store/hostKinds.ts";
 import { useHarnessModels } from "../../harness/index.ts";
-import { Commands } from "../../../commands.ts";
 import { mayDispatchKind } from "../deviceGrants.ts";
 import { send, stopSubagent } from "../dispatch.ts";
-import { hasCapability, useHost, useHostAway } from "../hooks.ts";
+import { hasCapability, useHost, useHostAway, useSession } from "../hooks.ts";
+import { interruptTurn } from "../model/intent.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
 import type { SessionTarget } from "./polarisTool/target.ts";
 import { useSubagentGate } from "./subagentGate.ts";
@@ -117,6 +117,7 @@ const PolarisStop = ({
   readonly className?: string | undefined;
 }) => {
   const gate = useSubagentGate(hostKey, session);
+  const turnId = useSession(hostKey, session).turns.at(-1)?.turn.id ?? null;
 
   if (gate.reason !== null)
     return <UnableStop label={label} reason={gate.reason} className={className} />;
@@ -125,8 +126,7 @@ const PolarisStop = ({
     <button
       type="button"
       onClick={() => {
-        if (gate.still())
-          void send(hostKey, Commands.Interrupt({ sessionId: session }), "Couldn't stop");
+        if (gate.still()) void send(hostKey, interruptTurn(session, turnId), "Couldn't stop");
       }}
       aria-label={`Stop ${label}`}
       data-testid="subagent-stop"

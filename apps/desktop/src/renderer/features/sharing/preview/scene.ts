@@ -31,7 +31,7 @@ export const isSharingScene = (scene: string): scene is SharingScene =>
   SHARING_SCENES.some((s) => s === scene);
 
 /** The owner's Host as the Teammate reaches it. */
-export const SHARED_HOST = "shared:lucas";
+export const SHARED_HOST = "shared:rvega";
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 
@@ -39,7 +39,7 @@ const daysAhead = (n: number) => new Date(Date.now() + n * 86_400_000).toISOStri
 
 const person = (login: string, name: string) => ({ login, name, avatar: null });
 
-const lucas = person("lucasdoell", "Lucas Doell");
+const owner = person("rvega", "Robin Vega");
 
 const maya = person("mchen", "Maya Chen");
 
@@ -68,7 +68,7 @@ const signedIn = (scene: string) => {
   if (scene === "shared-teammate")
     return [account("a1", "maya", true), account("a2", "maya-acme", false)];
 
-  return [account("a1", "lucasdoell", true)];
+  return [account("a1", "rvega", true)];
 };
 
 const accounts = (scene: string): PolarisAccountsView => ({
@@ -93,12 +93,13 @@ const SHARES: ReadonlyArray<ShareView> = [
       { kind: "accepted", at: minutesAgo(8900), actor: "Maya Chen", detail: null },
       { kind: "renewed", at: minutesAgo(3000), actor: "You", detail: null },
       { kind: "device-added", at: minutesAgo(31), actor: null, detail: "MacBook Air" },
+      { kind: "device-refused", at: minutesAgo(8), actor: null, detail: "person" },
     ],
   },
   {
     id: "sh-alex",
     person: alex,
-    role: "commenter",
+    role: "contributor",
     createdAt: minutesAgo(41),
     expiresAt: daysAhead(6),
     revokedAt: null,
@@ -106,6 +107,7 @@ const SHARES: ReadonlyArray<ShareView> = [
     log: [
       { kind: "invited", at: minutesAgo(41), actor: "You", detail: "commenter" },
       { kind: "accepted", at: minutesAgo(39), actor: "Alex Rivera", detail: null },
+      { kind: "granted", at: minutesAgo(14), actor: "You", detail: "contributor" },
     ],
   },
   {
@@ -123,7 +125,7 @@ const SHARES: ReadonlyArray<ShareView> = [
 const PRESENCE: ReadonlyArray<PresenceView> = [
   { key: "maya", person: maya, isOwner: false, self: false, since: minutesAgo(12) },
   { key: "alex", person: alex, isOwner: false, self: false, since: minutesAgo(5) },
-  { key: "lucas", person: lucas, isOwner: true, self: true, since: minutesAgo(40) },
+  { key: "owner", person: owner, isOwner: true, self: true, since: minutesAgo(40) },
   { key: "sam", person: sam, isOwner: false, self: false, since: minutesAgo(1) },
 ];
 
@@ -146,7 +148,7 @@ const withMe = (sessionId: string): SharedWithMeView => ({
       hostKey: SHARED_HOST,
       sessionId,
       title: "Orchestrator layouts",
-      owner: lucas,
+      owner,
       hostName: "Vega Studio",
       role: "commenter",
       selfPersonId: null,
@@ -209,7 +211,7 @@ export const sharingAnswer = (
       : { ok: true, value: SHARES[0] };
   }
 
-  if (method === "sharing.renew" || method === "sharing.revoke")
+  if (method === "sharing.renew" || method === "sharing.revoke" || method === "sharing.setRole")
     return { ok: true, value: SHARES[0] };
 
   return method.startsWith("sharing.") || method.startsWith("accounts.")

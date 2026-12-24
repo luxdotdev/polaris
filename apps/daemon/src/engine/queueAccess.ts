@@ -1,11 +1,15 @@
 /**
  * A queued Turn's sender is checked again as the Turn would start (ENG-941, README.md here):
  * whoever sent it must still be allowed to send a Turn into the session, and to approve in one
- * that approves for itself.
+ * that approves for itself. A Teammate's Command is checked again as it commits (ENG-960).
  */
 import {
   type Actor,
+  type Command,
+  decideShareAccess,
+  type Grant,
   isShareLive,
+  NotGranted,
   type Pairing,
   type QueuedTurn,
   queuedTurnMayStart,
@@ -13,6 +17,7 @@ import {
   type SessionId,
   type Share,
   shareCovers,
+  type ShareRole,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Match, Option, Predicate } from "effect";
 import { widenedModeRefusal } from "../schedules/authority.ts";
@@ -103,23 +108,6 @@ const lostAccess = (
     Match.orElse(() => null)
   );
 
-/**
- * Whether a Teammate's Turn queues holding `approve`, from their live Share; false with no
- * live Share. Null for anyone else, or when the Host's Shares are unknown.
- */
-export const teammateApproves = (
-  model: ReadModel,
-  sessionId: SessionId,
-  shares: ReadonlyArray<Share> | null,
-  now: number,
-  actor: Actor
-): boolean | null => {
-  if (shares === null || !Predicate.isTagged(actor, "Teammate")) return null;
-  const touch = { sessionId, constellationId: constellationOf(model, sessionId) };
-
-  return liveShare(shares, now, touch, actor.shareId)?.grant.includes("approve") ?? false;
-};
-
 /** A Schedule's queued Turn, when its Schedule is gone or its session's mode was widened since. */
 const scheduleBarred = (model: ReadModel, queued: QueuedTurn): string | null => {
   if (!Predicate.isTagged(queued.actor, "Schedule")) return null;
@@ -144,7 +132,7 @@ export const barredTurns = (
 ): ReadonlyArray<BarredTurn> => {
   const record = model.sessions.get(sessionId);
 
-  if (record === undefined) return [];
+  if (record === undefined || queueOf(record).length === 0) return [];
   const touch = { sessionId, constellationId: constellationOf(model, sessionId) };
   const selfApproves = !queuedTurnMayStart({ approves: false }, record.session.permissionMode);
 
@@ -156,22 +144,76 @@ export const barredTurns = (
   });
 };
 
-/** `barredTurns` now, from the Shares and Pairings the Host has (either may be absent in tests). */
+/** The queued Turns to drop, read inside the commit that would start one of them. */
+export type BarredAtCommit = (model: ReadModel) => Effect.Effect<ReadonlyArray<BarredTurn>>;
+
+/**
+ * `barredTurns` for the commit to come: the Shares are read as it decides, so none starts after
+ * its sender's Share ended or changed role. Pairings are read now; either may be absent in tests.
+ */
 export const queueAccess = (
   store: EngineRuntime["Service"]["store"],
   shares: Option.Option<ShareBook["Service"]>,
   pairings: Option.Option<PairingBook["Service"]>,
   sessionId: SessionId
-) =>
+): Effect.Effect<BarredAtCommit> =>
   Effect.gen(function* () {
-    const model = yield* store.model;
-    const record = model.sessions.get(sessionId);
+    const record = (yield* store.model).sessions.get(sessionId);
+    const queued = record !== undefined && queueOf(record).length > 0;
+    const paired = queued && Option.isSome(pairings) ? yield* pairings.value.all : null;
 
-    if (record === undefined || queueOf(record).length === 0) return [];
-
-    return barredTurns(model, sessionId, {
-      shares: Option.isSome(shares) ? yield* shares.value.all : null,
-      pairings: Option.isSome(pairings) ? yield* pairings.value.all : null,
-      now: yield* Clock.currentTimeMillis,
+    return Effect.fnUntraced(function* (model: ReadModel) {
+      return barredTurns(model, sessionId, {
+        shares: Option.isSome(shares) ? yield* shares.value.all : null,
+        pairings: paired,
+        now: yield* Clock.currentTimeMillis,
+      });
     });
   });
+
+/** A Teammate's refusal as `dispatch` can answer it. */
+const SHARE_CHANGED = "Your share no longer allows this";
+
+/** What the gate let a Command through on, or what a Share has become since. */
+interface Access {
+  readonly actor: Actor;
+  readonly extensionGrant: Grant | null;
+  readonly shareRole: ShareRole | null;
+}
+
+/**
+ * A Teammate's Command is decided on their Share as the commit finds it (ENG-960): the Grant and
+ * role it holds now, or a refusal when the gate let it through on what it no longer is.
+ */
+export const teammateAtCommit = Effect.fnUntraced(function* <A extends Access>(
+  shares: Option.Option<ShareBook["Service"]>,
+  model: ReadModel,
+  command: Command,
+  access: A
+) {
+  const { actor } = access;
+
+  if (!Predicate.isTagged(actor, "Teammate") || Option.isNone(shares)) return access;
+  const sessionId = "sessionId" in command ? command.sessionId : null;
+  const share = (yield* shares.value.all).find((held) => held.id === actor.shareId);
+
+  const refusal = decideShareAccess(
+    share === undefined ? [] : [share],
+    yield* Clock.currentTimeMillis,
+    "dispatch",
+    command._tag,
+    {
+      sessionId,
+      constellationId: sessionId === null ? null : constellationOf(model, sessionId),
+    }
+  );
+
+  if (Predicate.isTagged(refusal, "NotShared"))
+    return yield* new NotGranted({ what: refusal.what, needed: null, reason: SHARE_CHANGED });
+
+  if (refusal !== null) return yield* refusal;
+
+  return share === undefined
+    ? access
+    : { ...access, extensionGrant: share.grant, shareRole: share.role };
+});

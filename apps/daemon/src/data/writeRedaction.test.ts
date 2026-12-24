@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { DataSource, DataValueTags, type DataValue } from "@polaris/protocol";
-import { readParams, writeParams } from "./writeRedaction.ts";
+import { dataValue } from "../mcp/tools/dataFormat.ts";
+import { maskJsonCredentials } from "./jsonCredentials.ts";
+import { credentialColumn, readParams, scrubWriteValue, writeParams } from "./writeRedaction.ts";
 import { writePlan } from "./writeSql.ts";
 import type { LexicalMode } from "./guard.ts";
 
@@ -122,3 +124,69 @@ test("Postgres RRV F13: a reused binding stays redacted at every occurrence", ()
     expect(readParams("SELECT id FROM orders WHERE id = $1", [42], [])).toEqual([42]);
   });
 }
+
+test("a read's params are hidden when a quoted name holds a credential's words (V-308)", () => {
+  for (const sql of [
+    'SELECT * FROM u WHERE "api-key"=$1',
+    "SELECT * FROM u WHERE `private-key`=?",
+    'SELECT * FROM u WHERE "recovery code"=$1',
+    "SELECT * FROM u WHERE `recovery code`=?",
+    "SELECT * FROM u WHERE [recovery code]=?",
+    'SELECT * FROM u WHERE U&"\\0070assword"=$1',
+  ])
+    expect(readParams(sql, ["tok_9f8e"], []), sql).toEqual(["[redacted]"]);
+
+  for (const sql of [
+    "SELECT * FROM u WHERE name = $1 AND a-b > 0",
+    'SELECT "first name" FROM u WHERE "zip code" = $1',
+    "SELECT * FROM u WHERE note = 'recovery of code' AND name = $1",
+  ])
+    expect(readParams(sql, ["Ada"], []), sql).toEqual(["Ada"]);
+});
+
+test("an escaped credential key is masked in JSON that ends early (V-308)", () => {
+  for (const text of [
+    '{"\\u0070assword":"hunter2"',
+    '{"a":{"api\\u005fkey":"hunter2",',
+    '{"\\u0070ass\\word":"hunter2"',
+    '{"\\u0070assword":"hunter2","\\u0070assword":"[redacted]"}',
+  ])
+    expect(maskJsonCredentials(text, credentialColumn), text).not.toContain("hunter2");
+
+  const plain = '{"n\\u0061me":"Ada"';
+  expect(maskJsonCredentials(plain, credentialColumn)).toBe(plain);
+});
+
+test("write approvals hide the credential shapes Data output hides, and only those (V-299)", () => {
+  const credentials = [
+    "Authorization: Basic YXBwOlMzQ1JFVC12YWwtMTIz",
+    "X-Api-Key: S3CRET-val-123",
+    "Cookie: session=S3CRET-val-123",
+    "export DB_PASSWORD='S3CRET-val-123'",
+    "mysqldump --password S3CRET-val-123 db",
+    "CREATE USER app IDENTIFIED BY 'S3CRET-val-123'",
+    '%{"api_key" => "S3CRET-val-123"}',
+    "ENV DB_PASSWORD S3CRET-val-123",
+  ];
+
+  for (const text of credentials) {
+    expect<unknown>(scrubWriteValue(text, []), text).toBe(dataValue(text, "note", []));
+
+    for (const value of [
+      scrubWriteValue(text, []),
+      scrubWriteValue(DataValueTags.cases.Json.make({ text: JSON.stringify({ a: [text] }) }), []),
+      scrubWriteValue(DataValueTags.cases.Truncated.make({ preview: text, bytes: 90_000 }), []),
+    ])
+      expect(JSON.stringify(value), text).not.toMatch(/S3CRET|YXBwOlMz/);
+  }
+
+  for (const value of [
+    "Ship to 12 Main St; retries=3",
+    "line one\nline two",
+    42,
+    null,
+    DataValueTags.cases.Json.make({ text: '{"n":100.001000000000000001,"note":"paid é"}' }),
+    DataValueTags.cases.Timestamp.make({ iso: "2026-10-30T10:00:00+02:00" }),
+  ])
+    expect(scrubWriteValue(value, [])).toEqual(value);
+});

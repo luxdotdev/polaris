@@ -141,7 +141,7 @@ describe("workspaces", () => {
     expect(home.chips.filter((chip) => chip.missing).map((chip) => chip.label)).toEqual(["gone"]);
   });
 
-  test("chips list every workspace once across Hosts, most recently active first", () => {
+  test("chips list every workspace once across Hosts, whichever was active last", () => {
     const names = Array.from({ length: 12 }, (_, n) => `ws-${String(n).padStart(2, "0")}`);
 
     const a = host("A", [
@@ -160,8 +160,39 @@ describe("workspaces", () => {
     expect(home.workspaceCount).toBe(12);
     expect(home.chips.map((chip) => chip.label).slice(0, 3)).toEqual([
       "All workspaces",
-      "ws-11",
       "ws-00",
+      "ws-01",
+    ]);
+  });
+
+  test("chips follow the user's order on each Host; one not pinned shows only with sessions (ENG-1755)", () => {
+    const a = host("A", [
+      snapshot({
+        workspaces: [
+          workspace("new"),
+          workspace("third", "third", false, { position: 2 }),
+          workspace("idle", "idle", false, { position: 1, hidden: true }),
+          workspace("busy", "busy", false, { position: 0, hidden: true }),
+        ],
+        sessions: [summary(session({ id: "x", workspaceId: "busy" }))],
+      }),
+    ]);
+
+    const b = host("B", [
+      snapshot({
+        workspaces: [
+          workspace("third", "third", false, { position: 0 }),
+          workspace("last", "last", false, { position: 1 }),
+        ],
+      }),
+    ]);
+
+    expect(buildHome([a, b], null).chips.map((chip) => chip.label)).toEqual([
+      "All workspaces",
+      "busy",
+      "third",
+      "new",
+      "last",
     ]);
   });
 });

@@ -19,10 +19,11 @@ import { type RowHandlers, RowView } from "../../../constellation/ui/rows.tsx";
 import { ProgressStrip } from "../../../constellation/ui/strip.tsx";
 import { acceptedLine } from "../../constellation/index.ts";
 import { Footer } from "../chrome.tsx";
-import { DRILL_COPY, drillKeyHints } from "./copy.ts";
+import { DRILL_COPY, DRILL_GONE, drillKeyHints, insideKeyHints } from "./copy.ts";
 import { type DrillRow, isDrillRow } from "./drill.ts";
 import type { DrillView } from "./hooks.ts";
 import { numberOf } from "./keys.ts";
+import type { DrillKind } from "./state.ts";
 
 /** Rail keys hold spaces and colons; options get short stable DOM ids. */
 const domIds = new Map<string, string>();
@@ -174,16 +175,18 @@ export const DrillList = ({
   );
 };
 
-/** The list once the drilled-into Constellation has left the store. */
-export const DrillGone = () => (
+/** The list once what was drilled into has left the store. */
+export const DrillGone = ({ kind }: { readonly kind: DrillKind }) => (
   <div className="px-gap pt-1">
     <div role="status" className="text-caption text-text-subtle px-row-x py-3">
-      {DRILL_COPY.gone}
+      {DRILL_GONE[kind]}
     </div>
   </div>
 );
 
 const NO_PREFIXES: ReadonlyArray<readonly [string, string]> = [];
 
-/** The footer inside a Lead: the drill-in's keys, no prefixes (they don't apply there). */
-export const DrillFooter = () => <Footer keys={drillKeyHints()} prefixes={NO_PREFIXES} />;
+/** The footer while drilled in: that level's keys, no prefixes (they don't apply there). */
+export const DrillFooter = ({ kind }: { readonly kind: DrillKind }) => (
+  <Footer keys={kind === "lead" ? drillKeyHints() : insideKeyHints(kind)} prefixes={NO_PREFIXES} />
+);

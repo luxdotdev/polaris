@@ -207,6 +207,12 @@ export class EventStore extends Context.Service<
       readonly turnIds: ReadonlyArray<TurnId>;
       readonly upTo: number;
     }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
+    /** The Turns with a command, or a file tool's change, that names one of `paths`; Subagents' too. */
+    readonly turnsNaming: (options: {
+      readonly turnIds: ReadonlyArray<TurnId>;
+      readonly paths: ReadonlyArray<string>;
+      readonly upTo: number;
+    }) => Effect.Effect<ReadonlyArray<TurnId>, ServiceError>;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
     /** Loaded on first use: only a Host that has had a Share reads them. */
@@ -287,6 +293,25 @@ export class EventStore extends Context.Service<
 
           return new Map([...byTurn].map(([turnId, items]) => [turnId, [...items.values()]]));
         }).pipe(storeRead("read turn items", "EventStore.readTurnItems"));
+
+      const turnsNaming = (options: {
+        readonly turnIds: ReadonlyArray<TurnId>;
+        readonly paths: ReadonlyArray<string>;
+        readonly upTo: number;
+      }) =>
+        Effect.gen(function* () {
+          if (options.turnIds.length === 0 || options.paths.length === 0) return [];
+          // Loaded on first use: only a Teammate's reads ask.
+          const { namingGlob, WRITTEN_WHERE } = yield* Effect.promise(() => import("./naming.ts"));
+          const where = sql.literal(WRITTEN_WHERE);
+          const named = sql.or(options.paths.map((path) => sql`${where} GLOB ${namingGlob(path)}`));
+
+          const rows = yield* sql<{ turn_id: string }>`
+            SELECT DISTINCT turn_id FROM turn_items
+            WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`;
+
+          return rows.map((row) => TurnId.make(row.turn_id));
+        }).pipe(storeRead("search turn items", "EventStore.turnsNaming"));
 
       const readSubagents = (options: {
         readonly turnIds: ReadonlyArray<TurnId>;
@@ -448,6 +473,7 @@ export class EventStore extends Context.Service<
         lastKnownWorktree,
         readTurnItems,
         readSubagents,
+        turnsNaming,
         review: reviewReads(sql),
         credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),
         continuity: continuityStore(sql),

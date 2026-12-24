@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { streamRedactor, type TextRedaction } from "./redaction.ts";
+import { SECRET_MAX_BYTES } from "@polaris/protocol";
+import { redactDeep, streamRedactor, type TextRedaction } from "./redaction.ts";
 import { masker } from "../requests/record.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
@@ -21,6 +22,23 @@ const PRINTED = {
     "0000000   s   k   _   l   i   v   e   _   9   f   Q   2   x   L   m   T\n0000020   7   v   B   4   c   Z   8   1\n0000030\n",
   "fold -w 10": "sk_live_9f\nQ2xLmT7vB4\ncZ81",
   "grep --color=always live": "sk_\u001b[01;31m\u001b[Klive\u001b[m\u001b[K_9fQ2xLmT7vB4cZ81\n",
+};
+
+/** Real output of dumps that list bytes as numbers, group four of them, or are quoted. */
+const LISTED = {
+  "xxd -i":
+    "  0x73, 0x6b, 0x5f, 0x6c, 0x69, 0x76, 0x65, 0x5f, 0x39, 0x66, 0x51, 0x32,\n  0x78, 0x4c, 0x6d, 0x54, 0x37, 0x76, 0x42, 0x34, 0x63, 0x5a, 0x38, 0x31",
+  "od -b":
+    "0000000   163 153 137 154 151 166 145 137 071 146 121 062 170 114 155 124\n0000020   067 166 102 064 143 132 070 061                                \n0000030",
+  "od -An -tu1":
+    "          115 107  95 108 105 118 101  95  57 102  81  50 120  76 109  84\n           55 118  66  52  99  90  56  49                                ",
+  "od -t x4":
+    "0000000          6c5f6b73        5f657669        32516639        546d4c78\n0000020          34427637        31385a63                                \n0000030",
+  "xxd, quoted":
+    "> 00000000: 736b 5f6c 6976 655f 3966 5132 784c 6d54  sk_live_9fQ2xLmT\n> 00000010: 3776 4234 635a 3831                      7vB4cZ81",
+  "python list(bytes)":
+    "[115, 107, 95, 108, 105, 118, 101, 95, 57, 102, 81, 50, 120, 76, 109, 84, 55, 118, 66, 52, 99, 90, 56, 49]",
+  base32: "ONVV63DJOZSV6OLGKEZHQTDNKQ3XMQRUMNNDQMI=",
 };
 
 test("a secret a command prints split, coloured or as a hex dump is redacted (V-270)", () => {
@@ -46,6 +64,62 @@ test("base64 of text holding a secret, wrapped at 16 or 76 columns, is redacted 
     expect(Buffer.from(redacted.replace(/\s/g, ""), "base64").toString()).not.toContain(secret);
     expect(redacted).toContain("[secret]");
   }
+});
+
+test("a secret printed as a list of its bytes is redacted to its last byte (V-311)", () => {
+  // Every number, offsets aside, that stood for a byte of the secret.
+  const left = /0x[0-9a-f]{2}|\b(?:061|49|31385a63|3831|7vB4cZ81)\b/;
+
+  for (const [command, output] of Object.entries(LISTED)) {
+    const redacted = redaction.text(`$ x\n${output}\ndone\n`);
+
+    expect(redacted, command).toContain("[secret]");
+    expect(redacted, command).not.toMatch(left);
+    expect(redacted, command).toStartWith("$ x\n");
+    expect(redacted, command).toEndWith("\ndone\n");
+  }
+});
+
+test("a byte list is read whatever stands between its numbers (V-311)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+
+  for (const list of [
+    bytes.join(":"),
+    bytes.join("; "),
+    bytes.join(" | "),
+    bytes.map((byte) => `+ ${byte},`).join("\n"),
+    bytes.map((byte) => `(${byte})`).join(""),
+  ]) {
+    expect(redaction.text(list), list).toContain("[secret]");
+    expect(redaction.text(list), list).not.toMatch(/\d/);
+  }
+});
+
+test("a secret given as a JSON list or map of its bytes is redacted (V-311)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+
+  const redacted = redactDeep(
+    { data: bytes, map: Object.fromEntries(bytes.entries()), exit: 0 },
+    redaction.text
+  );
+
+  expect(JSON.stringify(redacted)).not.toMatch(/\b(?:115|107|49)\b/);
+  expect(redacted).toMatchObject({ exit: 0 });
+
+  for (const spread of [[bytes.slice(0, 9), bytes.slice(9)], bytes.map((b) => ({ b }))])
+    expect(JSON.stringify(redactDeep(spread, redaction.text))).not.toMatch(/\d/);
+
+  const plain = { data: [115, 107, 95, 108, 105, 118, 101], sizes: { a: 1, b: 2 } };
+  expect(redactDeep(plain, redaction.text)).toEqual(plain);
+});
+
+test("numbers that don't spell the secret are left alone", () => {
+  const table = "cpu 12 14 9 100 98 77 3\nmem 115 107 95 108 105 118 101 96\n[1, 2, 3, 4, 5, 6]\n";
+
+  expect(redaction.text(table)).toBe(table);
+  const stream = streamRedactor(() => redaction);
+  const sent = table.split("").map((chunk) => stream.push(["s"], chunk));
+  expect([...sent, stream.push(["s"], "done\n")].join("")).toBe(`${table}done\n`);
 });
 
 test("a dump or folded text without the secret is left alone", () => {
@@ -169,3 +243,74 @@ test("prose streams on while a secret is live: only a word that may begin one wa
   );
   expect(stream.push(["s"], "hip it.\n")).toBe("ship it.\n");
 });
+
+/** What each command prints for a secret, whole in one piece redacted; `$ x` and `done` surround it. */
+const SPLIT = {
+  "V-227 escapes after punctuation": [
+    ["p@ss'word!9", "p@ss&#x27;word!9"],
+    ["p@ss'word!9", "x p@ss\\u0027word!9"],
+    ["p@ss'word!9", "p%40ss%2527word!9"],
+    ["p@ss'word!9", "'p@ss'\"'\"'word!9'"],
+    [`P@$$w0rd'x"y z!`, JSON.stringify(JSON.stringify(JSON.stringify(`P@$$w0rd'x"y z!`)))],
+    [`P@$$w0rd'x"y z!`, JSON.stringify(`'P@$$w0rd'\\''x"y z!'`)],
+    ["héllo:s3cr3t", "h%C3%A9llo:s3cr3t"],
+  ],
+  "V-315 colons, coloured dumps, narrow base64": [
+    ["user:my_secret_pw", "\\u0075ser:my_secret_pw"],
+    [
+      "my-super-secret",
+      "\u001b[32m00000000:\u001b[0m 6d79 2d73 7570 6572  my-super\n\u001b[32m00000010:\u001b[0m 2d73 6563 7265 740a  -secret.",
+    ],
+    ["my-super-secret", "dXNlcjpteS1z\ndXBlci1zZWNyZXQ="],
+    ["my-super-secret", "dXNl\ncjpt\neS1z\ndXBl\nci1z\nZWNy\nZXQ="],
+  ],
+  "V-305 colour codes": [
+    [SECRET, "sk_\u001b[01;31m\u001b[Klive\u001b[m\u001b[K_9fQ2xLmT7vB4cZ81"],
+    [SECRET, "sk_live_9fQ2xLmT7vB4cZ8\u001b[31m1\u001b[m"],
+  ],
+  "V-297 dumps cut inside a line": [
+    [SECRET, PRINTED.xxd.trimEnd()],
+    [SECRET, PRINTED["hexdump -C"].trimEnd()],
+  ],
+  "V-311 byte lists and other dumps": Object.values(LISTED).map(
+    (printed) => [SECRET, printed] as const
+  ),
+};
+
+for (const [name, cases] of Object.entries(SPLIT))
+  test(`a secret cut at any character across deltas never reaches a Client (${name})`, () => {
+    for (const [secret, printed] of cases) {
+      const live = sessionRedaction([secret])!;
+      const text = `$ x\n${printed}\ndone.\n`;
+      expect(live.text(text), printed).toContain("[secret]");
+
+      const cuts = Array.from({ length: text.length - 1 }, (_, i) => [
+        text.slice(0, i + 1),
+        text.slice(i + 1),
+      ]);
+
+      for (const chunks of [...cuts, text.split("")]) {
+        const stream = streamRedactor(() => live);
+        const sent = chunks.map((chunk) => stream.push(["s", "item"], chunk)).join("");
+
+        expect(sent, JSON.stringify(chunks)).toContain("[secret]");
+        // Nothing the whole-text redaction would still replace has been sent.
+        expect(live.text(sent), JSON.stringify(chunks)).toBe(sent);
+        expect(sent, JSON.stringify(chunks)).not.toContain("vB4cZ81");
+        expect(sent).toEndWith("\ndone.\n");
+      }
+    }
+  });
+
+test("secrets of the largest size the user may give are redacted, two at once", () => {
+  const large = ["a", "b"].map((seed) =>
+    Array.from({ length: 1300 }, (_, i) => Bun.hash(`${seed}${i}`).toString(36))
+      .join("")
+      .slice(0, SECRET_MAX_BYTES)
+  );
+
+  const text = large.join(" and ");
+  expect(large[0]).toHaveLength(SECRET_MAX_BYTES);
+  expect(sessionRedaction(large)!.text(text)).toBe("[secret] and [secret]");
+  expect(masker(large).text(text)).toBe("•••••••• and ••••••••");
+}, 60_000);

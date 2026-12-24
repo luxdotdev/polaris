@@ -25,7 +25,12 @@ export const NOW = Date.parse(AT);
 
 export const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-export const workspace = (id: string, name = id, missing = false) =>
+export const workspace = (
+  id: string,
+  name = id,
+  missing = false,
+  placed: { readonly position?: number; readonly hidden?: boolean } = {}
+) =>
   new Workspace({
     id: WorkspaceId.make(id),
     path: `/code/${name}`,
@@ -35,6 +40,7 @@ export const workspace = (id: string, name = id, missing = false) =>
     hidden: false,
     missing,
     registeredAt: AT,
+    ...placed,
   });
 
 export interface SessionInput {

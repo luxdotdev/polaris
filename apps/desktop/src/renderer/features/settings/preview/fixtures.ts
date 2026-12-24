@@ -332,4 +332,5 @@ export const OTHER_WORKER_DEFAULTS: HostDefaults = {
   defaults: null,
   inspector: { harness: "claude" },
   navigator: true,
+  navigatorLead: { harness: "codex", model: "gpt-6.2-sol", effort: "high" },
 };

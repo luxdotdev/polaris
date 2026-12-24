@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { useApp } from "../../../shell/hooks.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { decide } from "../../needs-you/respond.ts";
+import { forgetLeftAnswers } from "../write/answer.ts";
 import { denyStore, forgetDeny } from "../write/deny.ts";
 import {
   coveredPending,
@@ -28,7 +29,7 @@ const pendingOn = (model: HostModel): ReadonlyArray<PendingOn> =>
 
 /**
  * One pass over what each Host has pending: grants follow it, covered requests are answered for
- * the user, and answers and unsent Deny reasons of requests that left go. Runs on every change.
+ * the user, and answers and Deny reasons, sent or not, of requests that left go. Runs on every change.
  */
 export const settleCovered = (
   asking: ReadonlyMap<string, ReadonlyArray<PendingOn>>,
@@ -55,6 +56,7 @@ export const settleCovered = (
   const pending = new Set([...perHost.values()].flatMap((keys) => [...keys]));
 
   forgetAnswersExcept(pending);
+  forgetLeftAnswers(pending);
 
   for (const key of Object.keys(denyStore.getState())) if (!pending.has(key)) forgetDeny(key);
 };

@@ -69,8 +69,8 @@ export const bylineOf = (actor: Actor, viewer: Viewer): Byline =>
         ? { label: "You", initials: initialsOf(a.name) }
         : { label: a.name, initials: initialsOf(a.name) },
     RemoteAgent: (a) => ({ label: `from ${a.name}`, initials: "" }),
-    // A firing sends the owner's saved message on their behalf.
-    Schedule: () => ownerByline(viewer),
+    // An agent may have made the Schedule, so its Turn is never labelled as the owner's.
+    Schedule: () => ({ label: "a schedule", initials: "" }),
     AgentSession: () => ({ label: "an agent", initials: "" }),
   });
 

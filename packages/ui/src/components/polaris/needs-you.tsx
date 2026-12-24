@@ -17,6 +17,8 @@ export interface NeedsYouCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   readonly approval?: {
     readonly command: string;
     readonly onApprove?: () => void;
+    /** "Allow once" where the request's own card can allow more. */
+    readonly approveLabel?: string;
     readonly onAlwaysAllow?: () => void;
     readonly onDeny?: () => void;
   };
@@ -66,7 +68,7 @@ export function NeedsYouCard({
           </CodeWell>
           <div className="flex gap-1.5">
             <Button variant="primary" size="xs" onClick={approval.onApprove}>
-              Approve
+              {approval.approveLabel ?? "Approve"}
             </Button>
             {approval.onAlwaysAllow === undefined ? null : (
               <Button size="xs" className="px-2" onClick={approval.onAlwaysAllow}>

@@ -78,6 +78,7 @@ export const lazyShares = (options: {
         Shares.of({
           create: (input, by) => use((loaded) => loaded.create(input, by)),
           renew: (id, expiresAt, by) => use((loaded) => loaded.renew(id, expiresAt, by)),
+          setRole: (id, role, by) => use((loaded) => loaded.setRole(id, role, by)),
           revoke: (id, by) => use((loaded) => loaded.revoke(id, by)),
           list: (target) =>
             Effect.suspend(() => (real === null ? Effect.succeed([]) : real.list(target))),
@@ -85,6 +86,7 @@ export const lazyShares = (options: {
           sharesOf: (device) => real?.sharesOf(device) ?? [],
           standing: (device) => use((loaded) => loaded.standing(device)),
           present: (device, statement) => use((loaded) => loaded.present(device, statement)),
+          nameDevice: (device, announced) => use((loaded) => loaded.nameDevice(device, announced)),
           // No store, no Teammate: nobody is listed and no handshake is admitted.
           guests: {
             peers: () => real?.guests.peers() ?? [],

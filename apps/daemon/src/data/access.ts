@@ -17,7 +17,7 @@ export class DataSourceAccess extends Context.Service<
     readonly read: (input: {
       readonly sessionId: SessionId;
       readonly source: DataSource;
-    }) => Effect.Effect<Pick<DataSource, "access" | "writes">, DataError>;
+    }) => Effect.Effect<Pick<DataSource, "access" | "writes" | "approvedSequence">, DataError>;
   }
 >()("polaris/daemon/data/DataSourceAccess") {
   static readonly live = Layer.effect(

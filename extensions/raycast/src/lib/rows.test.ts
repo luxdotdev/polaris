@@ -117,3 +117,20 @@ test("P9-10: Raycast offers no Always Approve for attach", () => {
     )
   ).toBe(false);
 });
+
+test("a Data Source's approval, which its own card remembers, offers no Always Approve (ENG-1793)", () => {
+  const read = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("s1", "r1", day(1))),
+    dataSource: {
+      sourceId: "app",
+      sourceName: "app",
+      engine: "postgres",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "reader",
+    },
+  });
+
+  expect(offersAlwaysAllow(read)).toBe(false);
+});

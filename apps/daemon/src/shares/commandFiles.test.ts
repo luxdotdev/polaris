@@ -103,13 +103,13 @@ const inTurns = (turns: ReadonlyArray<TurnDetail>) =>
 const read = (client: Rpc.ServerClient, live: DomainEvent) =>
   Effect.gen(function* () {
     const engine = yield* Engine;
-    const { model } = yield* EventStore;
+    const store = yield* EventStore;
 
     const items = yield* sessionFeed(
       engine,
       client,
       { sessionId: MINE, afterSequence: null, turnLimit: 20 },
-      model
+      store
     ).pipe(
       Stream.tap((item) => (Predicate.isTagged(item, "Synchronized") ? commit(live) : Effect.void)),
       Stream.takeUntil((item) => Predicate.isTagged(item, "Event")),
@@ -120,7 +120,7 @@ const read = (client: Rpc.ServerClient, live: DomainEvent) =>
       engine,
       client,
       { sessionId: MINE, beforeIndex: 10, limit: 10 },
-      model
+      store
     );
 
     return {
@@ -211,4 +211,42 @@ test("a session alone in its checkout shares its commands' files", async () => {
     live: ["live"],
     page: ["earlier", "late", "now", "live"],
   });
+});
+
+test.each([
+  ["writes here by its absolute path", "/tmp/plan.md", []],
+  ["writes only in its own folder", "/elsewhere/plan.md", ["earlier"]],
+])("a session started in another folder that %s", async (_, path, listed) => {
+  const away = turn(THEIRS, 0, 1, null);
+
+  const wrote = DomainEvent.cases.TurnItemCompleted.make({
+    sessionId: THEIRS,
+    turnId: away.id,
+    subagentId: null,
+    item: TurnItem.cases.FileChange.make({
+      id: "wrote",
+      startedAt: away.startedAt,
+      changes: [{ path, kind: "add" }],
+      status: "completed",
+    }),
+  });
+
+  const seen = await run(
+    Effect.andThen(
+      commit(
+        DomainEvent.cases.SessionCreated.make({ session: session(MINE) }),
+        started(turn(MINE, 0, 0, null)),
+        ran(earlier, "earlier"),
+        DomainEvent.cases.SessionCreated.make({
+          session: session(THEIRS, "codex", "/elsewhere"),
+        }),
+        started(away),
+        wrote
+      ),
+      () => read(teammate(), ran(earlier, "live"))
+    )
+  );
+
+  expect(seen.first).toEqual(listed);
+  expect(seen.live).toEqual(listed.length === 0 ? [] : ["live"]);
 });

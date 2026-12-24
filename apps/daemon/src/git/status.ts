@@ -1,7 +1,7 @@
 /**
  * `git status --porcelain=v2 --branch -z`, parsed into the `git.status` shape.
  */
-import { runGit } from "./git.ts";
+import { GitOutputLost, runGit } from "./git.ts";
 
 export interface StatusEntry {
   readonly path: string;
@@ -156,5 +156,10 @@ export const gitStatus = async (cwd: string, options: StatusOptions = {}): Promi
     ...(options.ignored === true ? ["--ignored=matching"] : []),
   ]);
 
-  return parsePorcelainV2(new TextDecoder().decode(result.stdout));
+  const output = new TextDecoder().decode(result.stdout);
+
+  // `--branch` always prints this, in a clean tree too: without it the tree isn't known to be clean.
+  if (!output.startsWith("# branch.oid ")) throw new GitOutputLost(["status"]);
+
+  return parsePorcelainV2(output);
 };

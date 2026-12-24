@@ -1,16 +1,15 @@
 import { dlopen } from "bun:ffi";
-import { constants, type Stats } from "node:fs";
+import { constants } from "node:fs";
 import { readlink } from "node:fs/promises";
 import { toNamespacedPath } from "node:path";
+import { type FileIdentity, sameFile } from "../sameFile.ts";
 
 /** A file as a handle to it reports it: where it really is, and which file it is. */
-export interface FileIdentity {
+export interface IdentifiedFile extends FileIdentity {
   readonly path: string;
-  readonly dev: number;
-  readonly ino: number;
 }
 
-export type Identify = (path: string) => FileIdentity;
+export type Identify = (path: string) => IdentifiedFile;
 
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 
@@ -50,8 +49,8 @@ const identifyWindows: Identify = (path) => {
 
     return {
       path: withoutNamespace(target.toString("utf16le", 0, length * 2)),
-      dev: info.readUInt32LE(28),
-      ino: Number(index),
+      dev: BigInt(info.readUInt32LE(28)),
+      ino: index,
     };
   } finally {
     api.CloseHandle(handle);
@@ -70,6 +69,12 @@ export const hostPlatform: OpenPlatform = { os: process.platform, identify: iden
 export const noFollowFlag = (os: string) =>
   os === "darwin" ? 0x2000_0000 : (constants.O_NOFOLLOW ?? 0);
 
+/** A stat may give an id past 2^63 as a negative number, and Windows itself never does. */
+const unsigned = ({ dev, ino }: FileIdentity): FileIdentity => ({
+  dev,
+  ino: BigInt.asUintN(64, ino),
+});
+
 /**
  * Whether the open file is the one at `path` with no link on the way: an ancestor can be replaced
  * after the walk. Never answered from the pathname alone, which may have changed back since the
@@ -79,7 +84,7 @@ export const isOpenedAt = async (
   { os, identify }: OpenPlatform,
   path: string,
   fd: number,
-  opened: Pick<Stats, "dev" | "ino">
+  opened: FileIdentity
 ): Promise<boolean> => {
   if (os === "darwin") return true; // O_NOFOLLOW_ANY refused any link.
 
@@ -91,7 +96,7 @@ export const isOpenedAt = async (
     // Bun hides the descriptor's HANDLE, so a second one must name the path and be the same file.
     const found = identify(path);
 
-    return found.path === path && found.dev === opened.dev && found.ino === opened.ino;
+    return found.path === path && sameFile(unsigned(found), unsigned(opened));
   } catch {
     return false;
   }
