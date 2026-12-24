@@ -193,6 +193,38 @@ credential to it. Statements over tables without credential columns are unaffect
   A CTE may still take a catalog's name, because only its definition and the sources that read it are
   exempt, by position. Names fold as the server folds them: MySQL takes `İnformation_schema` for
   the catalog, and SQLite takes a string after `IN` for a table.
+- Polaris's own catalog reads before an agent's PostgreSQL statement run in a savepoint that is rolled
+  back, which releases their locks (V-567). Every catalog lock held after the statement is then its
+  own. A read of a catalog takes about 4 ms more on a local server, most of it planning the check below,
+  and one only of catalogs Polaris also inspects, such as `pg_class`, one more round trip. The locks are read through `pg_lock_status()`, which doesn't
+  lock the `pg_locks` view as reading it does; the login must still be able to read the view. A catalog
+  lock is allowed only for a catalog projected in the statement and what a projected view reads. A
+  listed catalog reached any other way is refused, because a routine gets it unprojected, and columns
+  such as `pg_constraint.conbin`, `pg_class.relpartbound` and `pg_type.typdefault` hold text a person wrote.
+  Two views read a catalog inside a function of PostgreSQL's own, which no rewrite rule names:
+  `information_schema.columns` reads `pg_database`, and `key_column_usage` reads `pg_index`. Each is
+  allowed only beside its view.
+  A lock can't say who took it, so a statement that projects a catalog can't also run code that could
+  read the same one whole. That code is a SQL or procedural function the user wrote, reached by:
+  - a call, or an aggregate with such a step. What the body reads isn't known, so any such call counts.
+  - a view, or a table with a row policy, whose definition uses one, reads a catalog itself, or calls
+    what an agent couldn't: an unreviewed built-in such as `query_to_xml`, or an unreviewed extension's.
+  - a cast, when the statement brings in its source type and, unless the cast is implicit, names its
+    target. A user type is brought in by its name, or by a table, function or operator that has it.
+  - an operator the statement writes, or that a word such as IN or LIKE stands for, when its operands'
+    types could be there. A one-character operator on a type the statement doesn't have doesn't count.
+  - a domain whose check runs one, named as a type, alone or inside another type, or in a table's
+    column when the statement also calls a function of any type, which can turn a literal into it.
+    Reading a stored value runs no check. A literal compared with an array of such a domain isn't
+    looked for: a check answers only true or false, which its error already tells in any statement.
+
+  Some cases can't be told apart cheaply and are refused: such an operator on two built-in types,
+  when the statement uses its symbol at all; such an implicit cast between two built-in types, which
+  takes a superuser to create; a column of a type that has such an operator, when the statement uses
+  that symbol on something else; and an alias spelled like
+  such a type. The error says to read them in two statements. C code is trusted here, as below.
+  Built-ins that open a catalog through the system cache, such as `pg_get_functiondef` and
+  `pg_get_indexdef`, release their locks at once, so this check can't see them inside a routine or view.
 - A PostgreSQL login may be unable to read `pg_locks`, so nothing shows which catalogs a statement
   reached (ENG-1643). An agent's read is then refused before it runs, and the error names the grant.
   One exception keeps plain table reads working for such a login: the statement names no catalog,
