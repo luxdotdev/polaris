@@ -133,7 +133,7 @@ export const readWorkerTool = (
 ) =>
   sessionTool(
     "read_worker",
-    "Read a worker's recent Turns as text: its prompts, replies, commands with their output tails, and file changes. Name it by short Task id or worker session name. turns is how many (default 2, at most 10); since starts from that Turn number to page back.",
+    "Read a worker's recent Turns as text: its prompts, replies, commands with their output tails, and file changes. Name it by short Task id or worker session name. turns is how many (default 2, at most 10); since starts from that Turn number to page back. Turns are numbered as the user sees them: one the Harness started by itself is (continued) and comes with the Turn before it.",
     Schema.Struct({
       task: Schema.NonEmptyString.annotate({
         description: "The worker's short Task id (A1) or its session name.",

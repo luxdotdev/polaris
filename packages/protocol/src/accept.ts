@@ -17,16 +17,19 @@ export const AcceptBranch = Schema.TaggedUnion({
 
 export type AcceptBranch = typeof AcceptBranch.Type;
 
-/** One commit for all the Turns, or one per Turn. */
+/** One commit for all the Turns, or one per user Turn (`Turn.userTurnNumber`). */
 export const CommitGranularity = Schema.Literals(["single", "per-turn"]);
 
 export type CommitGranularity = typeof CommitGranularity.Type;
 
-/** A Turn the next commit takes. */
+/**
+ * A user Turn the next commit takes, with the Turns the Harness started by itself after it;
+ * `turnId` and `index` are the last of them.
+ */
 export class AcceptTurn extends Schema.Class<AcceptTurn>("AcceptTurn")({
   turnId: TurnId,
   index: Schema.Int,
-  /** The Turn's prompt, first line, clipped. */
+  /** The user Turn's prompt, first line, clipped. */
   title: Schema.String,
   files: Schema.Int,
 }) {}
@@ -41,7 +44,7 @@ export class AcceptPlan extends Schema.Class<AcceptPlan>("AcceptPlan")({
   sessionId: SessionId,
   /** The repository's top level the commit is made in. */
   root: Schema.String,
-  /** Not yet committed, oldest first, through the Turn asked about. */
+  /** The user Turns not yet committed, oldest first, through the Turn asked about. */
   turns: Schema.Array(AcceptTurn),
   /** Turns after it, which accepting can revert. */
   laterTurns: Schema.Int,
@@ -64,7 +67,7 @@ export class AcceptDraft extends Schema.Class<AcceptDraft>("AcceptDraft")({
   body: Schema.String,
   prTitle: Schema.String,
   prBody: Schema.String,
-  /** Per-Turn commit titles, in the plan's order, for "one commit per Turn". */
+  /** A commit title per user Turn, in the plan's order, for "one commit per Turn". */
   turnTitles: Schema.Array(Schema.String),
   /** `harness`: the session's own Harness wrote it; `template`: built from the Turns. */
   source: Schema.Literals(["harness", "template"]),

@@ -31,8 +31,9 @@ export const clipTitle = (text: string): string => {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : line;
 };
 
+/** A user Turn, with the replies of the Turns that continued it. */
 export interface DraftTurn {
-  readonly index: number;
+  readonly number: number;
   readonly prompt: string;
   readonly reply: string | null;
 }
@@ -45,15 +46,15 @@ export interface DraftInput {
 }
 
 const turnLabel = (turns: ReadonlyArray<DraftTurn>): string => {
-  const first = turns[0]?.index ?? 0;
-  const last = turns.at(-1)?.index ?? first;
+  const first = turns[0]?.number ?? 1;
+  const last = turns.at(-1)?.number ?? first;
 
-  return first === last ? `Turn ${first + 1}` : `Turns ${first + 1}–${last + 1}`;
+  return first === last ? `Turn ${first}` : `Turns ${first}–${last}`;
 };
 
 /** The fallback: titles from the prompts, the body a list of the Turns. */
 export const templateDraft = (input: DraftInput, note: string | null): AcceptDraft => {
-  const turnTitles = input.turns.map((turn) => clipTitle(turn.prompt) || `Turn ${turn.index + 1}`);
+  const turnTitles = input.turns.map((turn) => clipTitle(turn.prompt) || `Turn ${turn.number}`);
 
   const title =
     input.turns.length === 1 ? (turnTitles[0] ?? "") : clipTitle(input.session.title) || "";

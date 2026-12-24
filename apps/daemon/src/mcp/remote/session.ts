@@ -206,7 +206,9 @@ const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSess
   const earlier = turns[0]?.index ?? 0;
 
   return (budget: number) => {
-    const text = transcriptText(`${session.title} · ${session.harness}`, entries, budget);
+    const text = transcriptText(`${session.title} · ${session.harness}`, entries, {
+      limit: budget,
+    });
 
     return earlier > 0
       ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`

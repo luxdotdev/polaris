@@ -16,7 +16,7 @@ import {
   type SearchOptions,
 } from "./history.ts";
 import { pairingVisibility } from "../../constellation/sweeps/index.ts";
-import { readTranscript } from "./read.ts";
+import { readUserTranscript } from "./read.ts";
 import { readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 import { WaitOutcome, waitForCommand } from "./wait.ts";
 import { SecretOutcome, type SecretRequestInput } from "../../secrets/requests.ts";
@@ -111,7 +111,7 @@ export interface SessionTools {
   /** `schedules` and `schedule`, where the Daemon runs `Schedules` (ADR 0145). */
   readonly schedules?: ScheduleSessionTools;
   /**
-   * The session's Turns as `Text`; `NotFound` when this Daemon doesn't hold the session or the
+   * The session's user Turns as `Text`, numbered as the conversation shows them; `NotFound` when this Daemon doesn't hold the session or the
    * caller may not read it, `Withheld` when `pairingVisibility` hides it (V-408).
    */
   readonly transcript: (
@@ -186,7 +186,7 @@ export const sessionTools = (
         if (hides(sessionId))
           return Effect.succeed(HistoryOutcome.NotFound({ reference: sessionId }));
 
-        return Effect.map(readTranscript(store, sessionId, options), (transcript) => {
+        return Effect.map(readUserTranscript(store, sessionId, options), (transcript) => {
           if (transcript?.hasContent === true) copies(sessionId);
 
           return transcript === null

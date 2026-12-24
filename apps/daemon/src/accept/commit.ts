@@ -18,10 +18,12 @@ export const COMMITTED_PREFIX = "refs/polaris/committed/";
 export const committedRef = (sessionId: string, turnId: string): string =>
   `${COMMITTED_PREFIX}${sessionId}/${turnId}`;
 
-/** A Turn with the commits its checkpoint refs point at. */
+/** A user Turn (`userTurns.ts`) with the commits its checkpoint refs point at. */
 export interface CheckpointedTurn {
-  readonly turnId: TurnId;
-  readonly index: number;
+  /** Its Turns, oldest first: itself, and those the Harness started after it. */
+  readonly turnIds: ReadonlyArray<TurnId>;
+  /** The number the user sees (`userTurnNumber`). */
+  readonly number: number;
   readonly before: string;
   readonly after: string;
   /** Its session's part, when others worked in the checkout meanwhile (ADR 0153): what is committed. */
@@ -121,8 +123,8 @@ const takeWhole = async (
   });
 };
 
-const entangled = ({ index }: CheckpointedTurn, path: string) =>
-  `Turn ${index + 1}'s part of ${path} can't be committed without another Agent Session's ` +
+const entangled = ({ number }: CheckpointedTurn, path: string) =>
+  `Turn ${number}'s part of ${path} can't be committed without another Agent Session's ` +
   "uncommitted changes to it; commit that file yourself first, or run the sessions in separate Worktrees";
 
 /**
@@ -223,6 +225,15 @@ const abandonBranch = async (root: string, name: string, previous: string) => {
   await runGitRaw(root, ["update-ref", "-d", `refs/heads/${name}`]);
 };
 
+const markCommitted = async (
+  root: string,
+  sessionId: string,
+  { turnIds, after }: CheckpointedTurn
+) => {
+  for (const turnId of turnIds)
+    await gitText(root, ["update-ref", committedRef(sessionId, turnId), after]);
+};
+
 /** Commits the groups; answers the new commits, oldest first. */
 export const commitTurns = async (options: CommitOptions): Promise<ReadonlyArray<string>> => {
   const { root, sessionId } = options;
@@ -251,7 +262,7 @@ export const commitTurns = async (options: CommitOptions): Promise<ReadonlyArray
         const { from, to } = changeOf(turn);
 
         for (const path of await changedPaths(root, from, to)) touched.add(path);
-        await gitText(root, ["update-ref", committedRef(sessionId, turn.turnId), turn.after]);
+        await markCommitted(root, sessionId, turn);
       }
     }
 

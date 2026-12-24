@@ -612,7 +612,7 @@ export const CommitAccepted = Rpc.make("session.commitAccepted", {
     granularity: CommitGranularity,
     title: Schema.String,
     body: Schema.String,
-    /** One per Turn of the plan, for `per-turn`. */
+    /** One per entry of the plan's `turns`, for `per-turn`. */
     turnTitles: Schema.Array(Schema.String),
   },
   success: AcceptCommitted,
