@@ -47,9 +47,10 @@ export const replayPreparedCommand = Effect.fnUntraced(function* <E>(
 ) {
   const paused = record === undefined ? null : sendBackPauseRefusal(record.graph, binding, command);
 
-  if (paused === null) return false;
+  if (paused === null && !Predicate.isTagged(command, "Dispatch")) return false;
+  const replay = yield* hasReceipt.pipe(Effect.orElseSucceed(() => false));
 
-  if (yield* hasReceipt.pipe(Effect.orElseSucceed(() => false))) return true;
+  if (paused === null || replay) return replay;
 
   return yield* refusal(record, [finding(paused.code, paused.message, paused.fix)]);
 });

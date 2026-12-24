@@ -60,21 +60,16 @@ export const resumeQueuedWatch = (sessionId: SessionId, turnId: TurnId) =>
       const store = yield* EventStore;
       const owner = yield* ConstellationOwner;
 
-      let held = false;
-
       const commit = yield* store.commit({
         commandId: null,
         decide: (model) => {
           const record = model.sessions.get(sessionId);
           const watch = record === undefined ? null : interruptedWatch(record);
 
-          const graph =
-            watch === null ? undefined : model.constellations.get(watch.constellationId)?.graph;
-
-          held = graph?.state === "paused";
-
           return Effect.succeed(
-            record !== undefined && watch?.turnId === turnId && graph?.hostId === owner && !held
+            record !== undefined &&
+              watch?.turnId === turnId &&
+              model.constellations.get(watch.constellationId)?.graph.hostId === owner
               ? decideSession(record, { type: "turn.continue" }).events
               : []
           );
@@ -82,7 +77,5 @@ export const resumeQueuedWatch = (sessionId: SessionId, turnId: TurnId) =>
       });
 
       yield* launchWatch(commit, true);
-
-      return held;
     })
   );

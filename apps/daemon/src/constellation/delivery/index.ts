@@ -400,29 +400,13 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<void, ServiceFailure, never> {
     yield* listening;
 
-    const queuedWatches = recoveries.get(id);
-
-    if (
-      queuedWatches !== undefined &&
-      (yield* store.model).constellations.get(id)?.graph.state !== "paused"
-    )
-      for (const { sessionId, turnId } of queuedWatches)
-        yield* lanes.submit(
-          sessionId,
-          `recovery:${turnId}`,
-          resumeQueuedWatch(sessionId, turnId).pipe(
-            Effect.provide(dependencies),
-            Effect.flatMap((held) =>
-              Effect.sync(() => {
-                if (held) return;
-                const remaining = recoveries.get(id)?.filter((watch) => watch.turnId !== turnId);
-
-                if (remaining === undefined || remaining.length === 0) recoveries.delete(id);
-                else recoveries.set(id, remaining);
-              })
-            )
-          )
-        );
+    for (const { sessionId, turnId } of recoveries.get(id) ?? [])
+      yield* lanes.submit(
+        sessionId,
+        `recovery:${turnId}`,
+        resumeQueuedWatch(sessionId, turnId).pipe(Effect.provide(dependencies))
+      );
+    recoveries.delete(id);
 
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
