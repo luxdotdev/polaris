@@ -14,6 +14,10 @@ export const Column = Schema.Struct({
   name: Schema.String,
   type: Schema.Int,
   flags: Schema.optionalKey(Schema.Int),
+  /** The column's origin: PostgreSQL's table OID (0 for an expression), MySQL's table alias. */
+  table: Schema.optionalKey(Schema.Union([Schema.Int, Schema.String])),
+  /** PostgreSQL's attribute number in that table; 0 for a whole row. */
+  number: Schema.optionalKey(Schema.Int),
 });
 
 export type Column = typeof Column.Type;

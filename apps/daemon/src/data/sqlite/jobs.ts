@@ -2,7 +2,7 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { guardSqliteRead } from "./guard.ts";
+import { guardSqliteRead, sqliteTokens } from "./guard.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -16,6 +16,15 @@ export interface ReadJob {
   readonly params: ReadonlyArray<SqliteValue>;
   /** Rows to return; one more is read to establish truncation. */
   readonly limit: number;
+  /** List the tables and views the statement names, for redaction. */
+  readonly relations?: boolean;
+}
+
+/** One table or view a read names, with a view's own SQL. */
+export interface NamedRelation {
+  readonly name: string;
+  readonly columns: ReadonlyArray<{ readonly name: string }>;
+  readonly definition?: string;
 }
 
 export interface CatalogJob {
@@ -35,6 +44,7 @@ export interface ReadOutput {
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
+  readonly relations?: ReadonlyArray<NamedRelation>;
 }
 
 export interface CatalogRelation {
@@ -98,13 +108,55 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
   if (checked.keyword === "EXPLAIN") {
     const rows = statement.values(...params).slice(0, job.limit + 1);
 
-    return finish(names, declared, rows, [], job.limit, statement.columnNames.length);
+    return withRelations(
+      db,
+      job,
+      finish(names, declared, rows, [], job.limit, statement.columnNames.length)
+    );
   }
 
   const { rows, clipped, over } = budgetedRows(db, checked.sql, params, job.limit);
-  const output = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
+
+  const output = withRelations(
+    db,
+    job,
+    finish(names, declared, rows, clipped, job.limit, statement.columnNames.length)
+  );
 
   return over ? { ...output, truncated: true } : output;
+}
+
+const withRelations = (db: Database, job: ReadJob, output: ReadOutput): ReadOutput =>
+  job.relations === true ? { ...output, relations: namedRelations(db, job.sql) } : output;
+
+/** Every table and view the SQL names, and those its views name; any token may be a name. */
+function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation> {
+  const find = db.query(
+    "SELECT name,sql,type FROM sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE"
+  );
+
+  const found = new Map<string, NamedRelation>();
+  const texts = [sql];
+
+  for (const source of texts)
+    for (const { text: token } of sqliteTokens(source)) {
+      const [row] = find.values(token.replace(/^["'`[](.*)["'`\]]$/s, "$1"));
+      const name = text(row?.[0]);
+
+      if (name === null || found.has(name)) continue;
+      const definition = row?.[2] === "view" ? text(row[1]) : null;
+
+      const columns = db
+        .query("SELECT name FROM pragma_table_xinfo(?)")
+        .values(name)
+        .map(([column]) => ({ name: String(column) }));
+
+      found.set(name, { name, columns, ...(definition === null ? undefined : { definition }) });
+
+      if (definition !== null) texts.push(definition);
+    }
+
+  return [...found.values()];
 }
 
 /** Bytes of cells one read returns at most, as the server engines' `READ_BYTES`. */

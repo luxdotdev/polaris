@@ -9,12 +9,12 @@ import {
   SchemaTree,
   TableSummary,
   type DataSource,
-  type QueryResult,
   type TableDetail,
 } from "@polaris/protocol";
-import { redactText } from "@polaris/client/redact";
+import { scrubCellText } from "../../data/cellText.ts";
+import type { AgentQueryResult } from "../../data/services.ts";
 import { maskJsonCredentials } from "../../data/jsonCredentials.ts";
-import { credentialHead, credentialName } from "../../secrets/credentialNames.ts";
+import { credentialHead } from "../../secrets/credentialNames.ts";
 import { liveRedaction } from "../../secrets/liveRedaction.ts";
 import { hiddenColumns } from "./dataColumns.ts";
 
@@ -37,37 +37,6 @@ const boundedText = (value: string, known: Known) => {
   return value.slice(0, end) + (end < Math.min(value.length, 32_000) ? "[redacted]" : "");
 };
 
-const MASK = "[redacted]";
-
-const QUOTED_OR_BARE = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;)}\]]+`;
-
-/** `key => value` with spaces around the arrow: PHP `var_export`, Ruby hashes, Elixir maps. */
-const ARROW = new RegExp(String.raw`(["':]?)([\w.-]{1,128})\1(\s*=>\s*)(${QUOTED_OR_BARE})`, "g");
-
-/** A PHP-serialized pair: `s:8:"password";s:14:"…";`. */
-const SERIALIZED = /(s:\d{1,6}:"([^"\n]{1,128})";s:)\d{1,9}:"[^"\n]*";/g;
-
-/** A netrc `password` token, after `machine` or at the start of a line. */
-const NETRC =
-  /((?:\bmachine\s+\S+(?:\s+(?:login|account)\s+\S+)*|^[ \t]*)\s*(?:password|passwd)[ \t]+)\S+/gm;
-
-/** A Dockerfile `ENV NAME value` line. */
-const DOCKER_ENV = /^([ \t]*ENV[ \t]+([A-Za-z_]\w{0,127})[ \t]+)(?!=)\S.*$/gm;
-
-/** Credential shapes the shared scrub doesn't read: spaced `=>`, PHP-serialized, netrc, `ENV`. */
-const scrubAssignedCredentials = (text: string) =>
-  text
-    .replace(ARROW, (whole, quote: string, key: string, arrow: string) =>
-      credentialName(key) ? `${quote}${key}${quote}${arrow}${MASK}` : whole
-    )
-    .replace(SERIALIZED, (whole, head: string, key: string) =>
-      credentialName(key) ? `${head}${MASK.length}:"${MASK}";` : whole
-    )
-    .replace(NETRC, `$1${MASK}`)
-    .replace(DOCKER_ENV, (whole, head: string, key: string) =>
-      credentialName(key) ? `${head}${MASK}` : whole
-    );
-
 /** Bound work before generic scanning; the rendering window is smaller than this guard. */
 export const safeDataText = (
   value: string,
@@ -77,8 +46,7 @@ export const safeDataText = (
   // Strip first, so control and VT sequences can't split a secret or keyword past the scrub.
   const stripped = stripVT(boundedText(value, known)).replace(/(?![\r\n\t])\p{Cc}/gu, "");
 
-  // The shared shapes: `DB_PASSWORD=`, `"apiKey":`, Bearer tokens, PEM keys, `ALTER USER … PASSWORD`.
-  const escaped = redactText(scrubCredentials(scrubAssignedCredentials(stripped), known))
+  const escaped = scrubCellText(stripped, known)
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
     .replace(/\t/g, "\\t");
@@ -192,10 +160,10 @@ export const aligned = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
 const countRows = (count: number) =>
   `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
 
-/** The query's result as text and data; with its SQL, columns it may hide a credential in are hidden. */
-export const queryView = (result: QueryResult, known: Known = [], sql?: string) => {
+/** The result as text and data. A read that didn't check its own columns has them checked by its SQL. */
+export const queryView = (result: AgentQueryResult, known: Known = [], sql?: string) => {
   const hidden =
-    sql === undefined
+    sql === undefined || result.credentialsHidden === true
       ? []
       : hiddenColumns(
           sql,

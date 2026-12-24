@@ -36,8 +36,15 @@ export function cappedPreview(
     const left = before.rows[i] ? scrub(before.rows[i]!) : undefined;
     const right = after[i] ? scrub(after[i]!) : undefined;
 
+    // A change only a scrub hid is still reported, as in a hidden column.
+    const scrubbedAway = (column: number) =>
+      left !== undefined &&
+      right !== undefined &&
+      JSON.stringify(left[column]) === JSON.stringify(right[column]) &&
+      JSON.stringify(before.rows[i]?.[column]) !== JSON.stringify(after[i]?.[column]);
+
     const cells = columns.flatMap((_, column) =>
-      hidden(column)
+      hidden(column) || scrubbedAway(column)
         ? [
             {
               row: i,
