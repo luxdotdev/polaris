@@ -35,7 +35,7 @@ import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { emptyResources } from "../resources/model.ts";
 import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
-import { statusOutline, statusSince } from "./status.ts";
+import { leaderlessIn, statusOutline, statusSince } from "./status.ts";
 import { statusRetries } from "./statusRetries.ts";
 import { projectRejection, projectStatus, withWorkerText } from "./statusPrivacy.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
@@ -114,12 +114,15 @@ const graphFullResult = (
   sessions: ReadModel["sessions"] | undefined,
   host: HostSlots | undefined,
   view: StatusView
-) =>
-  new ConstellationResult({
+) => {
+  const leaderless = leaderlessIn(record.graph, sessions);
+
+  return new ConstellationResult({
     summary: statusOutline(record, sessions, host, view),
-    next: nextAction(record, view.reader),
+    next: nextAction(record, view.reader, leaderless),
     revision: record.graph.revision,
     sequence,
+    leaderless,
     constellation: json ? record.graph : null,
     projections: json ? [...projections] : [],
     proposals: json
@@ -134,6 +137,7 @@ const graphFullResult = (
         )
       : [],
   });
+};
 
 const references = (command: ConstellationCommand): ReadonlyArray<CheckReceipt> => {
   if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept"))
@@ -305,6 +309,7 @@ const make = Effect.gen(function* () {
             next: projected.next,
             revision: projected.revision,
             sequence: projected.sequence,
+            leaderless: projected.leaderless,
             constellation: projected.constellation,
             projections: projected.projections,
             proposals: projected.proposals,
@@ -337,6 +342,7 @@ const make = Effect.gen(function* () {
       next: projected.next,
       revision: projected.revision,
       sequence: projected.sequence,
+      leaderless: projected.leaderless,
       constellation: projected.constellation,
       projections: projected.projections,
       proposals: projected.proposals,
@@ -761,6 +767,7 @@ const make = Effect.gen(function* () {
           next: [...notes, result.next].join(" "),
           revision: result.revision,
           sequence: result.sequence,
+          leaderless: result.leaderless,
           constellation: result.constellation,
           projections: result.projections,
           proposals: result.proposals,

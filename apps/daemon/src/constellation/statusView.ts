@@ -119,6 +119,7 @@ export const scopedResult = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: new Constellation({
       ...graphData(graph),
       tasks: graph.tasks.filter((t) => scope.shown(t.id)),

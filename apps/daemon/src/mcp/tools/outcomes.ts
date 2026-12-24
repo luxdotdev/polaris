@@ -29,6 +29,7 @@ export const restated = (result: ConstellationResult, summary: string, next = re
     next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: result.constellation,
     projections: result.projections,
     proposals: result.proposals,
