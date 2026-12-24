@@ -42,10 +42,12 @@ import { decideImport } from "./import/decide.ts";
 import {
   FINISH_OVER_BUDGET_FIX,
   finishCapError,
+  bookAfter,
   overBudget,
   scopeCapError,
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
+import { overShare } from "./sessionShare.ts";
 import type { PairBook } from "./pairBook.ts";
 import { pairStartRefusal } from "./pairStart.ts";
 import {
@@ -816,7 +818,9 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
 /** `decision`, refused when the list after it would pass what a feed's snapshot carries. */
 const bounded = (d: Deciding, decision: Decision, fix?: string): Decision =>
   Effect.flatMap(decision, (decided) => {
-    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE", d.projection?.book, fix);
+    const refused =
+      overShare(d.book, bookAfter(d.book, decided, d.at), d.caller, "E-TOO-LARGE") ??
+      overBudget(d.book, decided, d.at, "E-TOO-LARGE", d.projection?.book, fix);
 
     return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
   });

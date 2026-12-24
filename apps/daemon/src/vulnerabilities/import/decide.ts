@@ -34,6 +34,7 @@ import {
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
 import { writeBudget } from "../listSize.ts";
+import { overShare } from "../sessionShare.ts";
 import { pairStartRefusal } from "../pairStart.ts";
 import { storedGate } from "../storedGate.ts";
 import type { ImportedRecord, ImportedReport } from "./report.ts";
@@ -335,11 +336,13 @@ export const decideImport = Effect.fnUntraced(function* (
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
   // A feed's snapshot carries the whole list in one frame.
-  const refused = writeBudget(
-    () => decided.book,
-    "E-IMPORT",
-    d.projection === undefined ? undefined : () => decided.visible
-  );
+  const refused =
+    overShare(d.book, decided.book, d.caller, "E-IMPORT") ??
+    writeBudget(
+      () => decided.book,
+      "E-IMPORT",
+      d.projection === undefined ? undefined : () => decided.visible
+    );
 
   return refused === null ? decided.events : yield* refused;
 });

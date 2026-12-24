@@ -71,7 +71,7 @@ import {
   checkoutOf,
   type CheckoutScope,
   checkoutWorker,
-  loopOriginOf,
+  loopStamp,
   relatedSweeps,
   sameCheckout,
   sessionCheckout,
@@ -473,7 +473,7 @@ export const VulnerabilitiesLive = Layer.effect(
                 loopOrigin:
                   view.paired.pairing === null &&
                   (VulnerabilityCommand.$is("StartSweep")(request.command) || importing)
-                    ? loopOriginOf(model, workspaceId, sessionId, resolved.checkout)
+                    ? yield* loopStamp(model, workspaceId, sessionId, resolved.checkout)
                     : null,
                 numbers: {
                   sweep: storedAll.sweeps.size + 1,

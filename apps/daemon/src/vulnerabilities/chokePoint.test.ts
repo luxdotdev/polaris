@@ -35,7 +35,7 @@ import { fingerprintsOf } from "./fingerprint.ts";
 import { VulnerabilitiesLive } from "./layer.ts";
 import { LIST_BUDGET_BYTES, measureList } from "./listSize.ts";
 import { commit, pairSession, run, seeded } from "./runningRound.testing.ts";
-import { as, AT, finish, fix, fixtureSession, record, start } from "./service.testing.ts";
+import { as, AT, ballast, finish, fix, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
 const OUTSIDER = SessionId.make("outsider");
@@ -312,6 +312,7 @@ describe("V-372: checkHoldingBookBudgets never prints counted byte totals during
         yield* record(ONE, "Shared flaw", "src/shared.ts");
         yield* finish(ONE);
         yield* rest;
+        yield* ballast(WS, "/tmp/w1");
         // Round 2 pads w1 to ~8 MiB with hidden records while V-1 is visible to Lead and ORPHAN.
         yield* start(ONE);
 

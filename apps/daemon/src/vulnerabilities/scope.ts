@@ -163,6 +163,35 @@ export const loopOriginOf = (
   };
 };
 
+/**
+ * `loopOriginOf`, refused for a Loop's worker outside its Attempt's checkout: its Sweep would
+ * carry no Loop and the Loop's count would miss what it finds (V-106).
+ */
+export const loopStamp = Effect.fnUntraced(function* (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId,
+  checkout: CheckoutScope
+) {
+  const origin = loopOriginOf(model, workspaceId, sessionId, checkout);
+  const worker = workerContext(model, workspaceId, sessionId);
+
+  // The Lead carries a Gate from its own checkout: that Attempt is no Loop worker's.
+  if (
+    origin !== null ||
+    worker?.attempt.dispatchedInLoop == null ||
+    worker.graph.leadSessionId === sessionId
+  )
+    return origin;
+
+  return yield* new VulnerabilityRefused({
+    code: "E-CHECKOUT-UNSUPPORTED",
+    message:
+      "This session works a Loop's Task, but not in its Attempt's checkout, so the Loop would not count this Sweep",
+    fix: "No Sweep was started. Tell the Lead with ask; it can dispatch the Task again in a fresh Worktree.",
+  });
+});
+
 const activeSweeps = (context: ReturnType<typeof workerContext>) => {
   if (context === undefined) return undefined;
   const { graph, attempt } = context;
