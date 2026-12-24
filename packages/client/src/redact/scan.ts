@@ -95,7 +95,7 @@ const noLine = { text: "", from: 0, end: 0 };
 let lineCache = noLine;
 
 // Where a far-off closing quote is, by where its value starts; -1 when there is none.
-const farQuotes = new Map<number, number>();
+let farQuotes = new Map<number, number>();
 
 /**
  * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
@@ -105,6 +105,22 @@ export const forgetText = () => {
   lineCache = noLine;
 
   if (farQuotes.size > 0) farQuotes.clear();
+};
+
+/** Run `scan` over another text, such as a decoded copy, without touching what is remembered of this one. */
+export const scanApart = <A>(scan: () => A): A => {
+  const line = lineCache;
+  const quotes = farQuotes;
+
+  lineCache = noLine;
+  farQuotes = new Map();
+
+  try {
+    return scan();
+  } finally {
+    lineCache = line;
+    farQuotes = quotes;
+  }
 };
 
 /** The next `quote` (as spelled: `"` or `\\"`) from `from` on, across lines; -1 when there is none. */

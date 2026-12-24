@@ -415,6 +415,12 @@ test("record-shape-redaction-has-no-parser-gaps", () => {
   expect(mask.url(`https://api.test/v1%2F${ghp}`)).not.toContain(ghp);
   // A partial match keeps the rest of the segment, so an approval still shows the action.
   expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
+  expect(mask.path(`/v1#${ghp}`)).toBe("/v1#[redacted]");
+  expect(mask.path("/v1?page=2#top")).toBe("/v1?page=2#top");
+  expect(mask.url(`https://api.test/v1#${ghp}`)).toBe("https://api.test/v1#[redacted]");
+  expect(mask.url("https://sk-abc1234567890abcdef.api.test/v1")).toBe(
+    "https://[redacted].api.test/v1"
+  );
   // A partial match in the raw segment doesn't stop the decoded form from being checked.
   expect(mask.path(`/v1/token=abcdef0123456789;k=${ghp.replace("_", "%5F")}`)).not.toContain(
     "abcdefghijklmnop"

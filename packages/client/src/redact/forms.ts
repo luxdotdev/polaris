@@ -11,6 +11,7 @@ import {
   openLength,
   type Range,
   recent,
+  scanApart,
   spaces,
   valueEnd,
 } from "./scan.ts";
@@ -61,6 +62,10 @@ export const oracleCredential = (text: string, offset: number): Range | undefine
 
 // `<password>`, `<wsse:Password Type="…">`, `<input value="…">`: the match ends after the name.
 export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=[\s>]|\\+[nrt])/;
+
+// `&lt;password&gt;` and Go's `\u003cpassword\u003e`: the same element, escaped (V-249).
+export const escapedXml =
+  /(?:&(?:amp;){0,3}lt;|\\{1,8}u003c)(?:[\w.-]{1,64}:)?(?<exml>[\w.-]{1,64})(?=\s|&(?:amp;){0,3}gt;|\\{1,8}u003e|\\+[nrt])/;
 
 export const sql =
   /\b(?:PASSWORD(?=[^\S\r\n])|IDENTIFIED\s{1,16}(?:BY|(?:WITH|VIA)\s{1,16}["'`]?\w{1,64}["'`]?\s{1,16}(?:BY|AS|USING))(?:\s{1,16}PASSWORD)?(?=\s))/;
@@ -260,6 +265,9 @@ const namesValue = (attribute: Attribute): boolean =>
   (attribute.local === "id" && namesSecret(attribute)) ||
   (attribute.local === "type" && /^password$/i.test(attribute.text));
 
+// Where an element or a `<meta name="csrf-token">` keeps its value.
+const valueAttribute = /^(?:value|val|data|content)$/;
+
 const attributeRange = (text: string, { start, end, text: inner }: Attribute, inTag: boolean) => {
   // An empty value holds nothing, and a bracketed one (`{password}`) is the key rule's.
   if (inner === "" || (/[{[]/.test(text[start] ?? "") && !inner.startsWith(marker))) return;
@@ -296,7 +304,7 @@ const contentRange = (
   offset: number,
   close: number
 ): Range | undefined => {
-  const hasValue = tag.attributes.some(({ local }) => local === "value");
+  const hasValue = tag.attributes.some(({ local }) => valueAttribute.test(local));
   const selfClosing = text[close - 1] === "/";
   const named = !selfClosing && !hasValue && tag.attributes.some(isSecretName);
 
@@ -325,18 +333,87 @@ const contentRange = (
 export const elementCredentials = (text: string, name: string, offset: number) => {
   if (text[offset] === ">" && !sensitive(name)) return { ranges: [], whole: true };
   const tag = scanTag(text, name, offset);
-  const named = tag.attributes.some(namesValue);
+  // Cut before its `>`, a sensitive element still names its `value`.
+  const named = tag.attributes.some(namesValue) || (tag.close === undefined && sensitive(name));
 
   const content =
     tag.close === undefined ? undefined : contentRange(text, name, tag, offset, tag.close);
 
   const ranges = tag.attributes
-    .filter(({ local, name: key }) => isSensitiveAttribute(key) || (named && local === "value"))
+    .filter(
+      ({ local, name: key }) => isSensitiveAttribute(key) || (named && valueAttribute.test(local))
+    )
     .map((attribute) => attributeRange(text, attribute, tag.close !== undefined));
 
   return {
     ranges: [...ranges, content].filter((range) => range !== undefined),
     whole: tag.close !== undefined,
+  };
+};
+
+const markupEscape =
+  /&(?:amp;){0,3}(?:lt|gt|quot|apos|#0{0,4}(?:34|39|60|62)|#x0{0,4}(?:22|27|3c|3e));|\\{1,8}u00(?:22|27|3c|3e)/gi;
+
+const markupCharacter = (escape: string): string => {
+  if (/(?:lt|60|3c);?$/i.test(escape)) return "<";
+
+  if (/(?:gt|62|3e);?$/i.test(escape)) return ">";
+
+  return /(?:quot|34|22);?$/i.test(escape) ? '"' : "'";
+};
+
+// How much of an escaped element is decoded; content that goes on is hidden to its line's end.
+const MAX_ESCAPED = 2048;
+
+// Documentation's `&lt;password&gt; and …`: nothing glued to it.
+const escapedPlaceholder = /^\s*>(?:[\s)\]>,;:.({|'"`\\]|$)/;
+
+/** A sensitive element written with escapes: read decoded by the same scanner, its ranges mapped back. */
+export const escapedCredentials = (text: string, name: string, offset: number) => {
+  if (!sensitive(name)) return { ranges: [], whole: false };
+  let stop = Math.min(text.length, offset + MAX_ESCAPED);
+  const source = text.slice(offset, stop);
+  const steps: Array<readonly [plain: number, raw: number]> = [];
+  let plain = "";
+  let copied = 0;
+
+  for (const escape of source.matchAll(markupEscape)) {
+    plain += source.slice(copied, escape.index) + markupCharacter(escape[0]);
+    copied = escape.index + escape[0].length;
+    steps.push([plain.length, copied]);
+
+    // Another element opens before this one's `>`: the tag was cut here.
+    if (plain.endsWith("<") && !plain.includes(">")) {
+      stop = offset + copied;
+      break;
+    }
+  }
+
+  plain += source.slice(copied, stop - offset);
+
+  if (escapedPlaceholder.test(plain) && !hasCloser(plain, name, 0, plain.length)) {
+    return { ranges: [], whole: true };
+  }
+
+  const rawAt = (at: number): number => {
+    const [from, raw] = steps.findLast(([start]) => start <= at) ?? [0, 0];
+
+    return offset + raw + at - from;
+  };
+
+  const rawEnd = (at: number): number =>
+    at === plain.length && stop < text.length ? lineEnd(text, stop) : rawAt(at);
+
+  const { ranges, whole } = scanApart(() => elementCredentials(plain, name, 0));
+
+  return {
+    ranges: ranges.map((range) => ({
+      ...range,
+      start: rawAt(range.start),
+      end: rawEnd(range.end),
+      ...(range.after !== undefined && { after: rawAt(range.after) }),
+    })),
+    whole,
   };
 };
 
@@ -351,9 +428,14 @@ const standsAlone = (text: string, index: number, end: number): boolean => {
   return endOf(closesValue, text, end) > end || end === text.length;
 };
 
+const segmented = /^[^.-]+(?:[.-][^.-]+){2}/;
+
 // Prose says "a basic example"; a credential has a token shape, or follows the HTTP spelling.
 const looksLikeCredential = (scheme: string, token: string): boolean => {
   if (token.length >= 32) return true;
+
+  // `bearer abc-def-ghi` in any case; `bearer token-based` and `basic drag-and-drop` are prose (V-248).
+  if (/^bearer$/i.test(scheme) && token.length >= 8 && segmented.test(token)) return true;
 
   if (/^(?:Bearer|Basic)$/.test(scheme) && token.length >= 6 && /[0-9+/=_~.-]/.test(token)) {
     return true;
@@ -552,9 +634,23 @@ const rowGap = /\s{0,64},\s{0,64}(?=\()/y;
 const netrcEntry =
   /(?:\bmachine\s+\S+|\bdefault\s+login\s+\S+)\s+(?:(?:login|account)\s+\S+\s+){0,2}$/;
 
-/** netrc's `machine host login bob password x`: the word after `password` (V-251). */
+// A line of its own, `password hunter2`: only a word with letters and digits is no prose, and no algorithm.
+const passwordLine =
+  /[^\S\r\n]+(?!(?:sha|md|base|argon|pbkdf|oauth|utf|bcrypt|scrypt|totp|v)-?\d)(?=[^\s\d]*\d)(?=[^\sA-Za-z]*[A-Za-z])[^\s:=()[\]{}]{6,128}[^\S\r\n]*(?![^\r\n])/iy;
+
+const startsLine = /(?:^|[\r\n])[^\S\r\n]{0,64}$/;
+
+/** netrc's `machine host login bob password x`, or its `password` line alone: the word after `password` (V-251). */
 export const netrcCredential = (text: string, match: RegExpExecArray, offset: number) => {
-  if (match[0] !== "password" || !netrcEntry.test(recent(text, match.index))) return;
+  if (match[0] !== "password") return;
+  const before = recent(text, match.index);
+
+  const alone =
+    startsLine.test(before) &&
+    (before.length < match.index ? /[\r\n]/.test(before) : true) &&
+    endOf(passwordLine, text, offset) > offset;
+
+  if (!alone && !netrcEntry.test(before)) return;
   const start = endOf(spaces, text, offset);
 
   return credential(text, start, valueEnd(text, start, "word"));

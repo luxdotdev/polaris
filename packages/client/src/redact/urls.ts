@@ -143,7 +143,15 @@ const scrubPath = (url: string): string => {
 const scrubPair = (pair: string, lead: number): string => {
   const equals = pairEquals.exec(pair);
 
-  if (equals === null || equals.index <= lead) return pair;
+  // A bare `#sk-…` or `?sk-…`: the vendor's token alone, or an encoded one with all around it.
+  if (equals === null || equals.index <= lead) {
+    const safe = pair.replace(pathVendor, marker);
+
+    return safe === pair && pair.length > lead + 8 && secretValue(pair.slice(lead))
+      ? pair.slice(0, lead) + marker
+      : safe;
+  }
+
   const valueAt = equals.index + equals[0].length;
   const value = pair.slice(valueAt);
 
@@ -184,7 +192,17 @@ const scrubQuery = (url: string): string => {
   return changed ? chunks.join("") : url;
 };
 
-export const scrubUrl = (url: string): string => scrubQuery(scrubPath(scrubUserinfo(url)));
+// A vendor's token as a host label: `https://sk-….example/`.
+const scrubHost = (url: string): string => {
+  const host = url.indexOf("://") + 3;
+  const length = url.slice(host).search(/[/?#;]/);
+  const end = length < 0 ? url.length : host + length;
+
+  return url.slice(0, host) + url.slice(host, end).replace(pathVendor, marker) + url.slice(end);
+};
+
+export const scrubUrl = (url: string): string =>
+  scrubQuery(scrubPath(scrubHost(scrubUserinfo(url))));
 
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */
 export const redactUrls = (text: string): string =>

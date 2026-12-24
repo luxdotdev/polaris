@@ -16,6 +16,8 @@ import {
   call,
   callCredential,
   elementCredentials,
+  escapedCredentials,
+  escapedXml,
   insert,
   insertCredentials,
   isUserinfo,
@@ -61,6 +63,7 @@ const tokenSource = (keySource: string): string =>
     ),
     `(?<flag>${flag.source})`,
     xml.source,
+    escapedXml.source,
     `(?<tuple>${tuple.source})`,
     keySource,
     call.source,
@@ -89,6 +92,7 @@ export const tokensWith = (keySource: string) => {
     secure: at("secure"),
     flag: at("flag"),
     xml: at("xml"),
+    exml: at("exml"),
     tlabel: at("tlabel"),
     kpre: at("kpre"),
     label: at("label"),
@@ -290,8 +294,9 @@ const redactInsert = (text: string, columns: string, scan: Scan) => {
 };
 
 const redactElement = (text: string, match: RegExpExecArray, name: string, scan: Scan) => {
-  const { pattern } = scan.tokens;
-  const { ranges, whole } = elementCredentials(text, name, pattern.lastIndex);
+  const { pattern, exml } = scan.tokens;
+  const read = match[exml] === undefined ? elementCredentials : escapedCredentials;
+  const { ranges, whole } = read(text, name, pattern.lastIndex);
 
   addAhead(scan, ranges);
 
@@ -304,7 +309,7 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   const url = match[tokens.url];
 
   if (url !== undefined) return redactUrl(text, match, url, scan);
-  const element = match[tokens.xml];
+  const element = match[tokens.xml] ?? match[tokens.exml];
 
   if (element !== undefined) return redactElement(text, match, element, scan);
 
