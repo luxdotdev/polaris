@@ -2,15 +2,18 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  Actor as ProtocolActor,
   CommandId,
   ConstellationCommand,
   ConstellationRpcs,
   type ConstellationState,
   DomainEvent,
+  PersonId,
   PlanOperation,
   ReviewAction,
   SessionId,
   SetConstellationStateAction,
+  ShareId,
   TaskDefinition,
   TaskId,
   WorkerPlacement,
@@ -38,6 +41,7 @@ import { McpBinding } from "../mcp/binding.ts";
 import { CID, HOST, LEAD, runtime, seed, WS } from "../mcp/tools/eval.fixture.ts";
 import { McpTokens } from "../mcp/tokens.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
+import { RequestShare } from "../shares/connection.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Actor, authorize, ConnectionActor } from "../transport/actor.ts";
@@ -55,6 +59,14 @@ const C = ConstellationCommand.cases;
 const FINAL = TaskId.make("A");
 
 const user: ConstellationBinding = { kind: "user" };
+
+const teammateActor = ProtocolActor.cases.Teammate.make({
+  shareId: ShareId.make("share-review"),
+  personId: PersonId.make("person-review"),
+  name: "Taylor",
+});
+
+const teammate: ConstellationBinding = { kind: "user", actor: teammateActor };
 
 // ── The decision ────────────────────────────────────────────────────────────
 
@@ -105,8 +117,39 @@ test.each([
   }
 });
 
+test.each([
+  { from: "Lead", record: () => pausedBy(lead) },
+  { from: "legacy", record: legacyPause },
+])("the owner takes over a $from pause without resuming work", ({ record }) => {
+  const before = record();
+  const pause = set(A.Pause.make({}));
+  const takeover = decideConstellation(before, pause, ctx({ binding: user }));
+
+  expect(takeover.rejection).toBeNull();
+  expect(takeover.events).toEqual([
+    DomainEvent.cases.ConstellationStateChanged.make({
+      constellationId: GRAPH,
+      revision: before.graph.revision + 1,
+      state: "paused",
+      by: "user",
+    }),
+  ]);
+
+  const after = foldDecision(before, takeover.events);
+  expect(after.graph).toMatchObject({ state: "paused", pausedBy: "user" });
+  expect(decideConstellation(after, pause, ctx({ binding: user }))).toEqual({
+    events: [],
+    rejection: null,
+  });
+  expect(decideConstellation(after, pause, ctx({ binding: lead })).events).toEqual([]);
+  expect(
+    decideConstellation(after, set(A.Resume.make({})), ctx({ binding: lead })).rejection
+      ?.findings[0]?.code
+  ).toBe("E-AUTHORITY");
+});
+
 test.each(["review", "blocked"] as const)(
-  "the Lead cannot send back a %s Attempt during the user's pause",
+  "the Lead and a Teammate cannot send back a %s Attempt during the user's pause",
   (state) => {
     const started = dispatched();
     const attempt = started.graph.attempts.at(-1)!;
@@ -135,19 +178,26 @@ test.each(["review", "blocked"] as const)(
       action: ReviewAction.cases.SendBack.make({
         reason: "Revise the change",
         mergeConflictBase: null,
-        worker: WorkerPlacement.cases.Existing.make({ sessionId: current.sessionId }),
+        worker: WorkerPlacement.cases.New.make({ hostId: paused.graph.hostId }),
       }),
     });
 
-    const preparation = { attempts: [draft(current.taskId, "a2")] };
-    const decision = decideConstellation(paused, command, ctx({ ...preparation, binding: lead }));
+    const preparation = {
+      attempts: [draft(current.taskId, "a2", SessionId.make("replacement-worker"))],
+    };
 
-    expect(decision.rejection?.findings[0]?.code).toBe("E-AUTHORITY");
-    expect(decision.rejection?.findings[0]?.fix).toContain("ask the user to resume");
-    expect(decision.events).toEqual([]);
-    expect(foldDecision(paused, decision.events).graph.attempts.map((a) => a.state)).toEqual([
-      state,
-    ]);
+    for (const binding of [lead, teammate]) {
+      const decision = decideConstellation(paused, command, ctx({ ...preparation, binding }));
+
+      expect(decision.rejection?.findings[0]?.code).toBe("E-AUTHORITY");
+      const who = binding === teammate ? "owner" : "user";
+      expect(decision.rejection?.findings[0]?.fix).toContain(`ask the ${who} to resume`);
+      expect(decision.events).toEqual([]);
+      expect(foldDecision(paused, decision.events).graph.attempts.map((a) => a.state)).toEqual([
+        state,
+      ]);
+    }
+
     const leadPaused = apply(ready, set(A.Pause.make({})), ctx({ binding: lead }));
     const own = decideConstellation(leadPaused, command, ctx({ ...preparation, binding: lead }));
 
@@ -194,6 +244,7 @@ describe("accepting the final Task, which completes the Constellation (V-520)", 
   test.each([
     { name: "the user's pause, the Lead", pause: user, by: lead, ok: false },
     { name: "the user's pause, the user", pause: user, by: user, ok: true },
+    { name: "the user's pause, a Teammate", pause: user, by: teammate, ok: false },
     { name: "the Lead's pause, the Lead", pause: lead, by: lead, ok: true },
   ])("$name: $ok, before anything is merged and in the decision", ({ pause, by, ok }) => {
     const paused = pausedIn(inReview(), pause);
@@ -345,6 +396,24 @@ const world = Effect.fnUntraced(function* () {
 
 const run = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
+
+test("a shared request retains its Teammate authority at the lifecycle RPC", () =>
+  run(
+    Effect.gen(function* () {
+      const { rpc, state } = yield* world();
+
+      const result = yield* rpc({ kind: "user" }, A.Resume.make({})).pipe(
+        Effect.provideService(RequestShare, {
+          actor: teammateActor,
+          grant: ["read", "turn"],
+          role: "contributor",
+        })
+      );
+
+      expect(result).toHaveProperty("failure.findings.0.code", "E-AUTHORITY");
+      expect(yield* state).toBe("paused");
+    })
+  ));
 
 test.each(["Resume", "Complete"] as const)(
   "the Lead's set_state tool can't %s the user's pause, and says who can",

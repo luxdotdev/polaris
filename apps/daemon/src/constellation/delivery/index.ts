@@ -51,6 +51,7 @@ import { deliveryLanes } from "./lanes.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
 import { pauseHoldsInput, pendingInputs, type PendingInput } from "./messages.ts";
+import { isOwnerMessage } from "../userPause.ts";
 import { expiredWaits } from "./waits.ts";
 import { nextWaitExpiry } from "../stall.ts";
 import {
@@ -281,7 +282,7 @@ const make = Effect.gen(function* () {
       };
 
       yield* remote
-        .send(record.messages.get(input.id)?.by === "user" ? { ...packet, byUser: true } : packet)
+        .send(isOwnerMessage(record.messages.get(input.id)) ? { ...packet, byUser: true } : packet)
         .pipe(
           Effect.flatMap((result) =>
             result === "expired" ? Effect.void : acknowledge(input.id, input.sessionId)

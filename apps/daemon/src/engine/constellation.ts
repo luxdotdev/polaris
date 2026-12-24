@@ -32,7 +32,7 @@ import { finalAccepted } from "../constellation/final.ts";
 import { plan, taskRef, validateProposedIds, validateQuestionId } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
-import { userPauseRefusal } from "../constellation/userPause.ts";
+import { isOwnerBinding, userPauseRefusal } from "../constellation/userPause.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
 import {
   foldConstellation,
@@ -47,7 +47,7 @@ export const constellationMachine = createMachine({
   schemas: {
     events: {
       Dispatch: types<Record<string, never>>(),
-      Pause: types<Record<string, never>>(),
+      Pause: types<{ by: "lead" | "user" }>(),
       Resume: types<Record<string, never>>(),
       Complete: types<Record<string, never>>(),
       Archive: types<Record<string, never>>(),
@@ -76,6 +76,7 @@ export const constellationMachine = createMachine({
     },
     paused: {
       on: {
+        Pause: ({ event }) => (event.by === "user" ? {} : undefined),
         Resume: () => ({ target: "running" }),
         Complete: () => ({ target: "completed" }),
         Mutate: () => ({}),
@@ -300,11 +301,13 @@ const settle = (d: GraphDecision) => {
 
 /** Records who paused it, which decides who resumes it. */
 const pause = (d: GraphDecision) => {
-  const state = constellationTransition(d.record.graph.state, { type: "Pause" });
-  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
+  const graph = d.record.graph;
+  const by = isOwnerBinding(d.ctx.binding) ? "user" : "lead";
+  const input = { type: "Pause", by } as const;
+  const state = constellationTransition(graph.state, input);
 
-  if (state === null) refuseLifecycle(d, { type: "Pause" });
-  else
+  if (state === null) refuseLifecycle(d, input);
+  else if (state !== graph.state || by !== graph.pausedBy)
     d.emit(ConstellationEvent.cases.ConstellationStateChanged.make({ ...d.fields(), state, by }));
 };
 
@@ -320,6 +323,13 @@ const setState = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { _tag: "SetState" }>
 ) => {
+  if (d.ctx.binding.kind === "user" && !isOwnerBinding(d.ctx.binding))
+    return d.reject(
+      "E-AUTHORITY",
+      "A Teammate cannot change a Constellation's state",
+      "Ask the user to change its state from the Constellation view."
+    );
+
   SetConstellationStateAction.match(command.action, {
     Pause: () => pause(d),
     Resume: () => endPause(d, () => lifecycle(d, { type: "Resume" })),

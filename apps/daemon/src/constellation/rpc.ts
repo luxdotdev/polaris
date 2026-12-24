@@ -32,7 +32,7 @@ const caller = (annotations: Context.Context<never>): ConstellationBinding =>
  */
 const stateCaller = (client: Rpc.ServerClient) =>
   Match.value(actorOf(client)).pipe(
-    Match.when({ kind: "user" }, () => Effect.succeed(caller(client.annotations))),
+    Match.when({ kind: "user" }, () => actingCaller(client.annotations)),
     Match.when({ kind: "agentSession" }, ({ sessionId }) =>
       Effect.succeed<ConstellationBinding>({ kind: "session", sessionId })
     ),

@@ -7,6 +7,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { notifyStartupReceipt } from "../../engine/sessionBoundary.ts";
 import { decideSession } from "../../engine/session.ts";
 import { ServiceError } from "../../services.ts";
@@ -76,37 +77,45 @@ export const startupFailureReason = (error: {
     : `Worker startup failed: ${error.message}`;
 };
 
+export const STARTUP_PAUSED = "Worker startup is held while the Constellation is paused";
+
 /** A durable failed-startup receipt clears the fence even after manual setup repair or Retry. */
 export const recordStartupFailure = Effect.fnUntraced(function* (
   attempt: Attempt,
-  error: ServiceError
+  error: ServiceError,
+  paused: (model: ReadModel) => Effect.Effect<boolean>
 ) {
   const store = yield* EventStore;
   const commandId = CommandId.make(`${attempt.id}:startup-failed`);
-  yield* store
+
+  return yield* store
     .commit({
       recordRejection: false,
       internalReceipt: "startup",
       commandId,
-      decide: (model) => {
+      decide: Effect.fnUntraced(function* (model) {
+        if (yield* paused(model))
+          return yield* new CommandRejected({ commandId, reason: STARTUP_PAUSED });
+
         const decision = decideSession(model.sessions.get(attempt.sessionId), {
           type: "session.fail",
           at: new Date().toISOString(),
           message: startupFailureReason(error),
         });
 
-        return decision.rejection === null && decision.events.length > 0
-          ? Effect.succeed(decision.events)
-          : Effect.fail(
-              new CommandRejected({
-                commandId,
-                reason: decision.rejection ?? "Worker Session is unavailable",
-              })
-            );
-      },
+        if (decision.rejection === null && decision.events.length > 0) return decision.events;
+
+        return yield* new CommandRejected({
+          commandId,
+          reason: decision.rejection ?? "Worker Session is unavailable",
+        });
+      }),
     })
     .pipe(
-      Effect.catchTag("CommandRejected", () => Effect.void),
+      Effect.asVoid,
+      Effect.catchTag("CommandRejected", ({ reason }) =>
+        Effect.succeed(reason === STARTUP_PAUSED ? ("paused" as const) : undefined)
+      ),
       Effect.catchTag("ServiceError", Effect.die)
     );
 });

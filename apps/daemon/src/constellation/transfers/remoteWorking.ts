@@ -39,6 +39,7 @@ import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import type { AttemptRevocation } from "../../mcp/revocation.ts";
 import { ConstellationOwner } from "../runtime.ts";
+import { pauseHoldsStartup } from "../userPause.ts";
 import { workerEnvironment, type WorkerEnvironment } from "../host.ts";
 import { TransferStorage } from "./storage.ts";
 import { RemoteWorkers, type RemoteWorkerHooks } from "./assignments.ts";
@@ -49,11 +50,11 @@ export interface RemoteWorkingHooks<E, R> {
   readonly start: (
     assignment: RemoteWorkerAssignment,
     env: Readonly<WorkerEnvironment>
-  ) => Effect.Effect<void, E | StartupAbandoned, R>;
+  ) => Effect.Effect<void | "paused", E | StartupAbandoned, R>;
   readonly resume: (
     assignment: RemoteWorkerAssignment,
     env: Readonly<WorkerEnvironment>
-  ) => Effect.Effect<void, E | StartupAbandoned, R>;
+  ) => Effect.Effect<void | "paused", E | StartupAbandoned, R>;
   /** Its slot is already released; the hook tells the Lead's Host why. */
   readonly failed: (
     attempt: Attempt,
@@ -266,6 +267,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         );
 
         let abandoned = false;
+        let heldByPause = false;
         let resetAllowed = eligibleAt(assignment.graph, attempt);
 
         const mayRelease = Effect.gen(function* () {
@@ -275,7 +277,10 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
 
           return (
             current !== undefined &&
-            (limitHeld(session) || abandoned || assignmentAttempt(current).state === "blocked") &&
+            (heldByPause ||
+              limitHeld(session) ||
+              abandoned ||
+              assignmentAttempt(current).state === "blocked") &&
             !workerBusy(session)
           );
         });
@@ -321,23 +326,52 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           Effect.gen(function* () {
             begun.add(scope);
 
-            if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
-            const current = yield* currentAssignment;
+            const run = Effect.gen(function* () {
+              const initial = yield* currentAssignment;
 
-            if (current === undefined || !retainsAssignment(assignmentAttempt(current))) {
-              yield* stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid);
+              if (initial !== undefined && pauseHoldsStartup(initial.graph, attempt.id))
+                return "paused" as const;
 
-              return;
+              if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
+              const current = yield* currentAssignment;
+
+              if (current === undefined || !retainsAssignment(assignmentAttempt(current))) {
+                yield* stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid);
+
+                return;
+              }
+
+              if (pauseHoldsStartup(current.graph, attempt.id)) return "paused" as const;
+
+              const continuing = resume || attempt.state === "blocked" || started.has(attempt.id);
+              started.add(attempt.id);
+
+              return yield* (
+                continuing
+                  ? hooks.resume(current, workerEnvironment(attempt))
+                  : hooks.start(current, workerEnvironment(attempt))
+              ).pipe(Effect.provide(context));
+            });
+
+            while (true) {
+              heldByPause = (yield* run) === "paused";
+              yield* admission.suspend;
+
+              if (!heldByPause) return;
+              const changes = yield* storage.assignmentChanges(attempt.sessionId);
+              yield* SubscriptionRef.changes(changes).pipe(
+                Stream.filterEffect(() =>
+                  Effect.map(
+                    currentAssignment,
+                    (current) =>
+                      current === undefined || !pauseHoldsStartup(current.graph, attempt.id)
+                  )
+                ),
+                Stream.take(1),
+                Stream.runDrain
+              );
+              heldByPause = false;
             }
-
-            const continuing = resume || attempt.state === "blocked" || started.has(attempt.id);
-            started.add(attempt.id);
-            yield* (
-              continuing
-                ? hooks.resume(current, workerEnvironment(attempt))
-                : hooks.start(current, workerEnvironment(attempt))
-            ).pipe(Effect.provide(context));
-            yield* admission.suspend;
           }).pipe(
             Effect.catchTag("StartupAbandoned", () =>
               Effect.sync(() => {

@@ -353,7 +353,7 @@ const escalate = (sim: Sim, taskId: TaskId, variant: number) => {
 
 const LIFECYCLE = {
   Resume: ["planning", "paused"],
-  Pause: ["running"],
+  Pause: ["running", "paused"],
   Complete: ["running", "paused"],
   Archive: ["completed"],
 } as const;

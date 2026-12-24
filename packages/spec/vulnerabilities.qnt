@@ -531,7 +531,7 @@ module vulnerabilities_model {
     }
 
   pure def pause(v: View, by: str, c: int): View =
-    if (v.closed.contains(c) or v.paused.contains(c)) refused(v)
+    if (v.closed.contains(c) or (v.paused.contains(c) and by != "user")) refused(v)
     else {
       ...v, paused: v.paused.union(Set(c)), last: Done,
       pausedByUser: if (by == "user") v.pausedByUser.union(Set(c)) else v.pausedByUser,
@@ -1125,6 +1125,13 @@ module vulnerabilities {
     .then(publish(Resume({ by: "user", constellation: 1 }))).expect(view.paused == Set())
     .then(publish(Pause({ by: "agent", constellation: 1 })))
     .then(publish(Resume({ by: "agent", constellation: 1 }))).expect(view.paused == Set() and safety)
+
+  run ownerTakesOverLeadPauseTest = init
+    .then(publish(Pause({ by: "agent", constellation: 1 })))
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Resume({ by: "agent", constellation: 1 })))
+    .expect(view.last == Refused and view.paused == Set(1) and view.pausedByUser == Set(1) and safety)
 
   /** V-520: nor can the Lead leave the user's pause by completing; it completes its own. */
   run onlyTheUserClosesTheirPauseTest = ownAndTheirs

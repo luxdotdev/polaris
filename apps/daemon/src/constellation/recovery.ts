@@ -1,4 +1,4 @@
-import type { HostId } from "@polaris/protocol";
+import { CommandId, CommandRejected, type HostId } from "@polaris/protocol";
 import { Effect, Option, Predicate } from "effect";
 import { decideSession } from "../engine/session.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -33,66 +33,81 @@ export const recoverAttempt = Effect.fn("Constellation.recoverAttempt")(function
   const effects = yield* ConstellationSessionEffects;
   const note = yield* sessionRestartNote(store, candidate.sessionId);
 
-  const commit = yield* store.commit({
-    commandId: null,
-    decide: (model) => {
-      const graph = [...model.constellations.values()].find(
-        (r) =>
-          r.graph.hostId === hostId &&
-          r.graph.state !== "completed" &&
-          r.graph.state !== "archived" &&
-          r.graph.leadSessionId !== candidate.sessionId &&
-          r.graph.attempts.some((a) => a.sessionId === candidate.sessionId && a.state === "working")
-      );
+  const commit = yield* store
+    .commit({
+      commandId: null,
+      recordRejection: false,
+      decide: (model) => {
+        const graph = [...model.constellations.values()].find(
+          (r) =>
+            r.graph.hostId === hostId &&
+            r.graph.state !== "completed" &&
+            r.graph.state !== "archived" &&
+            r.graph.leadSessionId !== candidate.sessionId &&
+            r.graph.attempts.some(
+              (a) => a.sessionId === candidate.sessionId && a.state === "working"
+            )
+        );
 
-      const record = model.sessions.get(candidate.sessionId);
+        const record = model.sessions.get(candidate.sessionId);
 
-      const attempt = graph?.graph.attempts.findLast(
-        (a) => a.sessionId === candidate.sessionId && a.state === "working"
-      );
+        const attempt = graph?.graph.attempts.findLast(
+          (a) => a.sessionId === candidate.sessionId && a.state === "working"
+        );
 
-      if (
-        graph === undefined ||
-        record === undefined ||
-        attempt === undefined ||
-        attempt.hostId !== hostId ||
-        graph.stale.has(attempt.id) ||
-        record.pending.size !== 0
-      )
-        return Effect.succeed([]);
-      const proof = graph.interruptions.get(attempt.id);
-      const last = record.turns.at(-1);
+        if (
+          graph === undefined ||
+          record === undefined ||
+          attempt === undefined ||
+          attempt.hostId !== hostId ||
+          graph.stale.has(attempt.id) ||
+          record.pending.size !== 0
+        )
+          return Effect.succeed([]);
+        const proof = graph.interruptions.get(attempt.id);
+        const last = record.turns.at(-1);
 
-      if (
-        proof === undefined ||
-        !proof.eligible ||
-        proof.interruptionId !== candidate.interruptionId ||
-        last?.id !== proof.turnId ||
-        last.interruptRequestedAt != null ||
-        last.endedAt !== proof.at
-      )
-        return Effect.succeed([]);
-      const turnEvents = decideSession(record, { type: "turn.continue" }).events;
-      const turn = startedTurn(turnEvents);
+        if (
+          proof === undefined ||
+          !proof.eligible ||
+          proof.interruptionId !== candidate.interruptionId ||
+          last?.id !== proof.turnId ||
+          last.interruptRequestedAt != null ||
+          last.endedAt !== proof.at
+        )
+          return Effect.succeed([]);
 
-      if (turn === undefined) return Effect.succeed([]);
+        if (graph.graph.state === "paused")
+          return Effect.fail(
+            new CommandRejected({
+              commandId: CommandId.make(candidate.interruptionId),
+              reason: "Worker recovery is held while the Constellation is paused",
+            })
+          );
+        const turnEvents = decideSession(record, { type: "turn.continue" }).events;
+        const turn = startedTurn(turnEvents);
 
-      const decision = decideConstellationJournal(
-        graph,
-        {
-          type: "recoveryContinued",
-          attemptId: attempt.id,
-          turnId: turn.id,
-          interruptionId: candidate.interruptionId,
-          turnEvents,
-        },
-        journalContext(graph, new Date().toISOString())
-      );
+        if (turn === undefined) return Effect.succeed([]);
 
-      // A consumed allowance leaves the Session Needs You; there is no second automatic Continue.
-      return Effect.succeed(decision.rejection === null ? decision.events : []);
-    },
-  });
+        const decision = decideConstellationJournal(
+          graph,
+          {
+            type: "recoveryContinued",
+            attemptId: attempt.id,
+            turnId: turn.id,
+            interruptionId: candidate.interruptionId,
+            turnEvents,
+          },
+          journalContext(graph, new Date().toISOString())
+        );
+
+        // A consumed allowance leaves the Session Needs You; there is no second automatic Continue.
+        return Effect.succeed(decision.rejection === null ? decision.events : []);
+      },
+    })
+    .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed("paused" as const)));
+
+  if (commit === "paused") return commit;
 
   if (Predicate.isTagged(commit, "Committed")) {
     const turn = startedTurn(commit.envelopes.map((e) => e.event));
