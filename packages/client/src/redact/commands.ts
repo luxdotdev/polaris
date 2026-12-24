@@ -144,19 +144,22 @@ const configWord =
   /[^\S\r\n]*(?:"[^"\r\n]{0,256}"|'[^'\r\n]{0,256}'|[^\s=]{1,256})(?=[^\S\r\n]|=)=?/y;
 
 // Beside a flag, which word is the name and which the value is unknown: the rest of the line goes,
-// and a private key that starts on it.
+// and every PEM block that starts on it or on the line where the last one ends.
 const configValue = (text: string, start: number, besideFlag: boolean): Range | undefined => {
-  const end = valueEnd(text, start, "word");
+  let end = valueEnd(text, start, "word");
 
   if (!besideFlag && text[start] !== "-") return credential(text, start, end);
-  const line = lineEnd(text, start);
-  const pem = text.slice(start, line).indexOf("-----BEGIN");
+  end = Math.max(end, lineEnd(text, start));
 
-  return credential(
-    text,
-    start,
-    Math.max(end, line, pem < 0 ? 0 : lineEnd(text, pemEnd(text, start + pem)))
-  );
+  for (let from = start; from < end;) {
+    const pem = text.slice(from, end).indexOf("-----BEGIN");
+
+    if (pem < 0) break;
+    from = pemEnd(text, from + pem);
+    end = Math.max(end, lineEnd(text, from));
+  }
+
+  return credential(text, start, end);
 };
 
 /**

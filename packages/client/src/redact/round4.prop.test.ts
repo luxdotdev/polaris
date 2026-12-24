@@ -93,6 +93,11 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     'x config set --f api_key --p q "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----"',
     "x config set --f api_key [redacted]",
   ],
+  [
+    "V-499",
+    'x config set --f api_key --p "-----BEGIN CERTIFICATE-----\nzzz\n-----END CERTIFICATE-----" "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----"',
+    "x config set --f api_key [redacted]",
+  ],
   ["V-500", "password&#x003D;hunter2", "password&#x003D;[redacted]"],
   ["V-500", "password&#0061;hunter2", "password&#0061;[redacted]"],
   ["V-500", "password&equals;hunter2", "password&equals;[redacted]"],
