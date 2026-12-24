@@ -112,6 +112,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("overlong Google refresh token shapes", repeated(`1//0${"a-".repeat(270)} `)),
   linearCase("logins after a command", repeated("ssh bob:x@h ")),
   linearCase("Oracle commands without a login", repeated("sqlplus -s ")),
+  // V-557: a flag spelled like the tool was a new start.
+  linearCase("Oracle tools as their own flags", repeated("rman -rman ")),
+  linearCase("Oracle flags without a login", (n) => `rman${repeated(" -rman")(n)}`),
   linearCase("values before other fields", repeated('{"value":1,"b":"c",')),
   linearCase("unquoted values before a comma", repeated('"value":a,b ')),
   linearCase("names before an unclosed bracket", repeated('"name":"password","x":{')),

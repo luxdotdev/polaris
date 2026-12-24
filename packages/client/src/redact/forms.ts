@@ -47,8 +47,9 @@ export const isUserinfo = (text: string, match: RegExpExecArray, offset: number)
 };
 
 // `sqlplus scott/tiger@db` and `jdbc:oracle:thin:scott/tiger@//h`: the match ends after the user's `/`.
+// A tool's name after a blank and `-` is a flag, not a new start: `rman -rman …` was quadratic (V-557).
 export const oracle =
-  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target))*[^\S\r\n]+(?=["']?\w)(?:userid=)?)["']?[\w$#.-]{1,128}\//;
+  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target)){0,64}[^\S\r\n]+(?=["']?\w)(?:userid=)?)["']?[\w$#.-]{1,128}\//;
 
 const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
 
