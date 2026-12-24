@@ -573,6 +573,9 @@ const VULNERABILITY_MUTANTS = [
   "lead_resumes",
 ];
 
+// A run stops at its first violation; `lead_reopen` needs more than 3000 traces to reach one.
+const VULNERABILITY_MUTANT_SAMPLES = Math.max(Number(samples), 30_000);
+
 for (const mutant of VULNERABILITY_MUTANTS) {
   const main = `vulnerabilities_${mutant}_mutant`;
   run(`Vulnerabilities ${mutant} regression witness`, [
@@ -587,7 +590,7 @@ for (const mutant of VULNERABILITY_MUTANTS) {
       "vulnerabilities.qnt",
       `--main=${main}`,
       "--invariant=safety",
-      `--max-samples=${samples}`,
+      `--max-samples=${VULNERABILITY_MUTANT_SAMPLES}`,
       "--max-steps=30",
     ],
     true
