@@ -76,59 +76,76 @@ export class RemoteAssignments extends Context.Service<
       // One at a time: the revision check, the write and the worker callback stay in order (ENG-1451).
       const serial = yield* Semaphore.make(1);
 
-      return RemoteAssignments.of({
-        set: Effect.fnUntraced(function* (assignment) {
-          const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
+      /** Stores the assignment and starts its worker; null when a newer revision is stored. */
+      const mirror = Effect.fnUntraced(function* (assignment: RemoteWorkerAssignment) {
+        const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
+
+        if (
+          attempt === undefined ||
+          attempt.hostId !== hostId ||
+          assignment.graph.hostId === hostId
+        )
+          return yield* transferError(
+            "E-AUTHORITY",
+            "The assignment does not belong to this remote worker Host"
+          );
+        const assignments = yield* storage.assignments;
+
+        // V-8: the first assignment fixes the Constellation's owner Host here.
+        if (
+          assignments.some(
+            (a) => a.graph.id === assignment.graph.id && a.graph.hostId !== assignment.graph.hostId
+          )
+        )
+          return yield* transferError("E-ASSIGNMENT", "A Constellation's owner Host cannot change");
+
+        const previous = assignments.find((a) => a.attemptId === assignment.attemptId);
+
+        if (previous !== undefined) {
+          const prior = assignmentAttempt(previous);
 
           if (
-            attempt === undefined ||
-            attempt.hostId !== hostId ||
-            assignment.graph.hostId === hostId
+            prior.sessionId !== attempt.sessionId ||
+            prior.hostId !== attempt.hostId ||
+            prior.taskId !== attempt.taskId ||
+            previous.graph.id !== assignment.graph.id
           )
-            return yield* transferError(
-              "E-AUTHORITY",
-              "The assignment does not belong to this remote worker Host"
-            );
-          const assignments = yield* storage.assignments;
-          const previous = assignments.find((a) => a.attemptId === assignment.attemptId);
+            return yield* transferError("E-ASSIGNMENT", "An Attempt's identity cannot change");
 
-          if (previous !== undefined) {
-            const prior = assignmentAttempt(previous);
+          if (previous.graph.revision > assignment.graph.revision) return null;
+        }
 
-            if (
-              prior.sessionId !== attempt.sessionId ||
-              prior.hostId !== attempt.hostId ||
-              prior.taskId !== attempt.taskId ||
-              previous.graph.id !== assignment.graph.id
-            )
-              return yield* transferError("E-ASSIGNMENT", "An Attempt's identity cannot change");
+        const placement = (yield* storage.placements).find((p) =>
+          placedFor(p, assignment.graph.id, attempt)
+        );
 
-            if (previous.graph.revision > assignment.graph.revision) return;
-          }
+        const repoPath = placement?.prepared.repoPath ?? assignment.repoPath;
+        yield* storage.assign(
+          new RemoteWorkerAssignment({
+            graph: assignment.graph,
+            attemptId: assignment.attemptId,
+            repoPath,
+          })
+        );
+        // Persist before callback; an interrupted callback is retried by the next owner Snapshot.
+        yield* hooks.assigned(assignment);
 
-          const placement = (yield* storage.placements).find((p) =>
-            placedFor(p, assignment.graph.id, attempt)
-          );
+        return repoPath;
+      }, serial.withPermits(1));
 
-          const repoPath = placement?.prepared.repoPath ?? assignment.repoPath;
-          yield* storage.assign(
-            new RemoteWorkerAssignment({
-              graph: assignment.graph,
-              attemptId: assignment.attemptId,
-              repoPath,
-            })
-          );
-          // Persist before callback; an interrupted callback is retried by the next owner Snapshot.
-          yield* hooks.assigned(assignment);
+      return RemoteAssignments.of({
+        // Cleanup runs outside the permit, so its git holds up no other assignment (V-5).
+        set: Effect.fnUntraced(function* (assignment) {
+          const repoPath = yield* mirror(assignment);
 
-          if (cleanupEligible(assignment.graph))
+          if (repoPath !== null && cleanupEligible(assignment.graph))
             yield* cleanupConstellationWorktrees(
               assignment.graph,
               repoPath,
               hostId,
               constellationRef(assignment.graph.id, null)
             ).pipe(Effect.provide(context));
-        }, serial.withPermits(1)),
+        }),
         resumeWorking: Effect.fnUntraced(function* () {
           for (const assignment of yield* storage.assignments) {
             if (

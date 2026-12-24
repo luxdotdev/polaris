@@ -1,5 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -9,7 +16,9 @@ import {
   ConstellationId,
   ConstellationSettings,
   DomainEvent,
+  HostId,
   PlanOperation,
+  RemoteWorkerAssignment,
   SessionId,
   type SessionState,
   TaskDefinition,
@@ -324,4 +333,79 @@ test("a symlink swapped in after git's re-check never retargets removal (V-2)", 
   );
   expect(existsSync(join(victim, "polaris-victim.txt"))).toBe(true);
   expect(existsSync(join(moved, "polaris-A.txt"))).toBe(true);
+});
+
+test("a live Attempt of another owner Host's Constellation keeps the worktree (V-8)", async () => {
+  const results = await run(
+    Effect.gen(function* () {
+      yield* seed("idle");
+
+      const attempt = Attempt.make(
+        Struct.assign(draft(A, "b1", WORKER), {
+          worktree: tree,
+          branch: BRANCH,
+          state: "blocked" as const,
+        })
+      );
+
+      yield* (yield* TransferStorage).assign(
+        RemoteWorkerAssignment.make({
+          graph: Constellation.make(
+            Struct.assign(completed(), {
+              id: OTHER,
+              hostId: HostId.make("other-owner"),
+              name: "Other",
+              state: "running" as const,
+              attempts: [attempt],
+            })
+          ),
+          attemptId: attempt.id,
+          repoPath: repo,
+        })
+      );
+
+      return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
+    })
+  );
+
+  expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
+  expect(existsSync(tree)).toBe(true);
+});
+
+test("one cleanup resolves each session's directory once, and an archived one's never (V-7)", async () => {
+  const live = join(dir, "live");
+  const old = join(dir, "old");
+  mkdirSync(live);
+  mkdirSync(old);
+  const resolved = spyOn(realpathSync, "native");
+
+  try {
+    const results = await run(
+      Effect.gen(function* () {
+        yield* seed("idle");
+        yield* (yield* EventStore).commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionCreated.make({
+                session: session(SessionId.make("live"), live, "idle"),
+              }),
+              DomainEvent.cases.SessionCreated.make({
+                session: session(SessionId.make("old"), old, "archived"),
+              }),
+            ]),
+        });
+
+        return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
+      })
+    );
+
+    expect(reasons(results)).toEqual(["removed"]);
+    const paths = resolved.mock.calls.map(([path]) => path);
+
+    expect(paths.filter((path) => path === live)).toHaveLength(1);
+    expect(paths.filter((path) => path === old)).toHaveLength(0);
+  } finally {
+    resolved.mockRestore();
+  }
 });
