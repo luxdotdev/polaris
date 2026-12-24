@@ -121,6 +121,10 @@ where the expected text no longer matches. One read by a running program arrives
 escape sequence. The Desktop App therefore sends a request only at a prompt that announced the
 binding, in a single write.
 
+Suggestions from a generator are escaped as data. Inside an open `` `...` `` the shell removes the
+backslash before `` ` ``, `$` and `\` once more, so values that hold one of those are not offered
+there (V-184); `$(...)` needs no such rule.
+
 ## Acceptance moved into the shell
 
 The first version had the Desktop App work out the edit: it read the line from the screen, then
