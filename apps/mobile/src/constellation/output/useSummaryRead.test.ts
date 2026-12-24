@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import type { DaemonClient } from "@polaris/client/rpc";
 import { NotFound, type RiskSummary } from "@polaris/protocol";
 import { Effect } from "effect";
+import type { SummaryHost } from "../../duo/turnSummary.ts";
 import { mount } from "../../hookHarness.testing.ts";
 import { summary, turnReview } from "../../review/review.testing.ts";
 import { turn } from "../../thread/daemon.testing.ts";
-import { type SummaryHost, useSummaryRead } from "./useSummaryRead.ts";
+import { useSummaryRead } from "./useSummaryRead.ts";
 
 /** One connection, whose every ask answers `held`, or fails for "broken". */
 const connection = (held: RiskSummary | "broken"): SummaryHost => {
