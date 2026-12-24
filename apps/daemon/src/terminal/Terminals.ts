@@ -34,7 +34,7 @@ import { defaultShellArgv, programIn } from "./shell.ts";
 import {
   hasStaleIntegration,
   prepareShellIntegration,
-  removeFishNonceFile,
+  removeNonceFile,
   shellIntegrationEnabled,
   shellLaunch,
 } from "./shellIntegration.ts";
@@ -88,7 +88,7 @@ interface Live {
   readonly environment: TerminalEnvironment;
   readonly completionLifetime: AbortController;
   readonly shellIntegrationNonce?: string;
-  readonly fishNonceFile: string | undefined;
+  readonly nonceFile: string | undefined;
   pty: Pty | null;
   /** The PTY master fd, when known; what an upgrade hands over. */
   masterFd: number | null;
@@ -332,7 +332,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
     // An older Daemon did not record the Terminal’s original policy.
     environment: record.environment ?? "repository",
     ...shellIntegrationOf(record),
-    fishNonceFile: record.fishNonceFile,
+    nonceFile: record.fishNonceFile,
     completionLifetime: new AbortController(),
     pty: null,
     masterFd: null,
@@ -351,7 +351,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
 const endedLive = (record: TerminalRecord): Live => ({
   info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
   environment: "repository",
-  fishNonceFile: undefined,
+  nonceFile: undefined,
   completionLifetime: new AbortController(),
   pty: null,
   masterFd: null,
@@ -467,7 +467,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       if (live.exit !== null) return;
       live.completionLifetime.abort();
       flush(live);
-      removeFishNonceFile(live.fishNonceFile);
+      removeNonceFile(live.nonceFile);
       live.exit = { code };
       live.endedBy = endedBy;
       broadcast(live, TerminalItem.cases.Exit.make({ code }));
@@ -589,7 +589,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
               argv: [...live.info.argv],
               environment: live.environment,
               ...shellIntegrationOf(live),
-              fishNonceFile: live.fishNonceFile,
+              fishNonceFile: live.nonceFile,
               cols: live.cols,
               rows: live.rows,
               slave: live.slave,
@@ -610,7 +610,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
         for (const live of terminals.values()) {
           if (live.pending.timer !== null) clearTimeout(live.pending.timer);
           kill(live);
-          removeFishNonceFile(live.fishNonceFile);
+          removeNonceFile(live.nonceFile);
         }
 
         terminals.clear();
@@ -663,7 +663,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
             .pipe(Effect.orElseSucceed(() => ({})))
         : {};
 
-      let fishNonceFile: string | undefined;
+      let nonceFile: string | undefined;
 
       const spawned = yield* Effect.try({
         try: () => {
@@ -693,7 +693,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           );
 
           const { command } = launch;
-          fishNonceFile = launch.fishNonceFile;
+          nonceFile = launch.nonceFile;
           const before = handoffFile === null || windows ? null : openFdsOrNull();
 
           const proc = Bun.spawn(gateSpawns ? [...SPAWN_GATE, ...command] : command, {
@@ -723,7 +723,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           return { proc, master, shellIntegration: shellIntegrationOf(launch) };
         },
         catch: (cause) => {
-          removeFishNonceFile(fishNonceFile);
+          removeNonceFile(nonceFile);
 
           return new FileError({
             path: argv[0] ?? cwd,
@@ -738,7 +738,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       const live: Live = {
         info: { id, cwd, argv, pid: spawned.proc.pid },
         ...spawned.shellIntegration,
-        fishNonceFile,
+        nonceFile,
         environment,
         completionLifetime: new AbortController(),
         pty: {

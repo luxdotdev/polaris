@@ -34,9 +34,17 @@ export interface PromptReading {
   readonly line: string;
   readonly cursor: number;
   readonly anchor: ViewportCell | null;
+  /** The shell's authenticated report shows this very line and cursor: output didn't draw it. */
+  readonly confirmed: boolean;
 }
 
-export const notAtPrompt: PromptReading = { atPrompt: false, line: "", cursor: 0, anchor: null };
+export const notAtPrompt: PromptReading = {
+  atPrompt: false,
+  line: "",
+  cursor: 0,
+  anchor: null,
+  confirmed: false,
+};
 
 export interface PromptReader {
   readonly reading: () => PromptReading;
@@ -70,13 +78,20 @@ const readingOf = (term: Terminal, state: PromptState<InputStart>): PromptReadin
 
   if (read === null) return notAtPrompt;
 
-  return { atPrompt: true, line: read.text, cursor: read.cursor, anchor: anchorOf(term) };
+  return {
+    atPrompt: true,
+    line: read.text,
+    cursor: read.cursor,
+    anchor: anchorOf(term),
+    confirmed: state.report?.text === read.text && state.report.cursor === read.cursor,
+  };
 };
 
 const same = (a: PromptReading, b: PromptReading) =>
   a.atPrompt === b.atPrompt &&
   a.line === b.line &&
   a.cursor === b.cursor &&
+  a.confirmed === b.confirmed &&
   a.anchor?.col === b.anchor?.col &&
   a.anchor?.row === b.anchor?.row;
 

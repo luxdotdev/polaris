@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { hostSettings } from "../settings/index.ts";
-import { integrationScripts, SHELL_NONCE_ENV } from "./integrationScripts.ts";
+import { integrationScripts, SHELL_NONCE_FILE_ENV } from "./integrationScripts.ts";
 
 const SETTING = "terminal.shellIntegration";
 
@@ -20,7 +20,7 @@ interface ShellLaunch {
   readonly command: Array<string>;
   readonly env: Env;
   readonly shellIntegrationNonce?: string;
-  readonly fishNonceFile?: string;
+  readonly nonceFile?: string;
 }
 
 /** Only the Daemon's implicit login shell may get an integration wrapper. */
@@ -39,19 +39,30 @@ export const shellLaunch = (
   if (!enabled()) return launch;
 
   const shellIntegrationNonce = randomBytes(16).toString("hex");
-  const env = { ...launch.env, [SHELL_NONCE_ENV]: shellIntegrationNonce };
+  // Never in the environment: a shell that skips the shim would pass it to every child (V-169).
+  const nonceFile = join(integrationDir, `nonce-${randomUUID()}`);
+
+  try {
+    writeFileSync(nonceFile, `${shellIntegrationNonce}\n`, { flag: "wx", mode: 0o600 });
+  } catch {
+    return launch;
+  }
+
+  const env = { ...launch.env, [SHELL_NONCE_FILE_ENV]: nonceFile };
 
   switch (shell) {
     case "zsh":
       return {
         command: launch.command,
         shellIntegrationNonce,
+        nonceFile,
         env: { ...env, POLARIS_ZSH_ZDOTDIR: launch.env.ZDOTDIR, ZDOTDIR: integrationDir },
       };
     case "bash":
       return {
         command: [program, "--noprofile", "-il"],
         shellIntegrationNonce,
+        nonceFile,
         env: {
           ...env,
           POLARIS_BASH_INIT: join(integrationDir, "bash-rc"),
@@ -61,15 +72,7 @@ export const shellLaunch = (
           HISTFILE: "",
         },
       };
-    case "fish": {
-      const fishNonceFile = join(integrationDir, `nonce-${randomUUID()}`);
-
-      try {
-        writeFileSync(fishNonceFile, `${shellIntegrationNonce}\n`, { flag: "wx", mode: 0o600 });
-      } catch {
-        return launch;
-      }
-
+    case "fish":
       return {
         command: [
           program,
@@ -79,28 +82,21 @@ export const shellLaunch = (
           'source "$POLARIS_FISH_INIT"; set -e POLARIS_FISH_INIT',
         ],
         shellIntegrationNonce,
-        fishNonceFile,
-        env: {
-          ...launch.env,
-          [SHELL_NONCE_ENV]: undefined,
-          POLARIS_FISH_INIT: join(integrationDir, "fish-init"),
-          POLARIS_FISH_NONCE_FILE: fishNonceFile,
-        },
+        nonceFile,
+        env: { ...env, POLARIS_FISH_INIT: join(integrationDir, "fish-init") },
       };
-    }
-
     default:
       return launch;
   }
 };
 
-export const removeFishNonceFile = (path: string | undefined) => {
+export const removeNonceFile = (path: string | undefined) => {
   if (path === undefined) return;
 
   try {
     rmSync(path, { force: true });
   } catch {
-    // Fish usually removes this file itself before displaying its first prompt.
+    // The shell usually removes this file itself before displaying its first prompt.
   }
 };
 
