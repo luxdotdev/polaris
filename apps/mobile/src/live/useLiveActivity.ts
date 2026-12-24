@@ -252,14 +252,13 @@ const useAnswers = (loaded: boolean) => {
     const loadedPromise = ready.current?.promise ?? Promise.resolve();
 
     const send = async (taken: LiveAnswer) => {
-      const answer = liveAnswerOf(taken);
-
       try {
         await loadedPromise;
         const feed = await seenFeed(followed, taken.hostId, ANSWER_WAIT_MS);
-        const host = current.current.find((h) => h.hostId === answer.hostId);
+        const host = current.current.find((h) => h.hostId === taken.hostId);
+        const request = feed === null ? null : confirmedBy(feed, taken);
 
-        if (feed !== null && !confirmedBy(feed, taken)) {
+        if (feed !== null && request === null) {
           await Notifications.scheduleNotificationAsync({ content: UNCONFIRMED, trigger: null });
 
           return;
@@ -269,7 +268,9 @@ const useAnswers = (loaded: boolean) => {
 
         // An unseen feed means the Host never came up: unconfirmed, so it isn't sent.
         const outcome =
-          feed === null ? "offline" : await deliverAnswer(loadedPromise, hosts, answer);
+          request === null
+            ? "offline"
+            : await deliverAnswer(loadedPromise, hosts, liveAnswerOf(taken, request));
 
         const notice = unsentNotice(outcome, host?.name ?? null);
 

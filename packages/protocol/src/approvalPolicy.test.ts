@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-import { plainAlwaysAllowed } from "./approvalPolicy.ts";
-import { ApprovalRequest } from "./domain.ts";
+import { Predicate, Schema } from "effect";
+import { allowOnce, approveLabel, plainAlwaysAllowed } from "./approvalPolicy.ts";
+import { type ApprovalDecision, ApprovalRequest } from "./domain.ts";
 
 const TARGET = {
   sourceId: "app",
@@ -56,5 +56,45 @@ describe("a plain always is offered only where the Daemon takes it (ENG-1793)", 
     ],
   ] as const)("%s", (_case, request, expected) => {
     expect(plainAlwaysAllowed(request)).toBe(expected);
+  });
+});
+
+const send = (method: "GET" | "POST") =>
+  of("tool", {
+    origin: {
+      origin: "https://api.example.com",
+      method,
+      path: "/v1/items",
+      write: method === "POST",
+    },
+  });
+
+/** The scope a Daemon at 86c8a92f9 records for a decision: an absent one is reads only. */
+const olderScope = (decision: ApprovalDecision) =>
+  Predicate.isTagged(decision, "Allow") ? (decision.originScope ?? "reads") : null;
+
+describe("allowing once (ENG-1628)", () => {
+  test("an older Daemon lets an approved write go, and a read gets no more than reads", () => {
+    expect(olderScope(allowOnce(send("POST")))).toBe("reads-and-writes");
+    expect(olderScope(allowOnce(send("GET")))).toBe("reads");
+  });
+
+  test.each([
+    ["a write to an origin", send("POST")],
+    ["a read from an origin", send("GET")],
+    ["a Data Source", of("tool", { dataSource: TARGET })],
+    ["a command", of("command")],
+  ])("%s is never remembered, and only an origin gets a scope", (_case, request) => {
+    const decision = allowOnce(request);
+
+    expect(Predicate.isTagged(decision, "Allow") && !decision.remember).toBe(true);
+    // The Daemon refuses an origin scope on any other request.
+    expect("originScope" in decision).toBe(request.origin !== undefined);
+  });
+
+  test("the button says so where the request's own card would remember more", () => {
+    const labels = [send("POST"), of("tool", { dataSource: TARGET }), of("command")];
+
+    expect(labels.map(approveLabel)).toEqual(["Allow once", "Allow once", "Approve"]);
   });
 });

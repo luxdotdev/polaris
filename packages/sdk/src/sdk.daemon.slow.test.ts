@@ -141,7 +141,7 @@ describe.each(["socket", "gateway"] as const)(
       const approval = waiting.approvals.find((a) => a.sessionId === sessionId);
 
       if (approval === undefined) throw new Error("no approval");
-      await polaris.respondToApproval(daemon.hostId, sessionId, approval.id, { kind: "allow" });
+      await polaris.respondToApproval(daemon.hostId, sessionId, approval, { kind: "allow" });
 
       const first = await until(
         polaris.subscribeSession(daemon.hostId, sessionId),

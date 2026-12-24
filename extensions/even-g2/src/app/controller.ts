@@ -177,7 +177,7 @@ export const startApp = (options: AppOptions): App => {
 
     switch (action.kind) {
       case "allow":
-        return polaris.respondToApproval(hostId, sessionId, action.requestId, { kind: "allow" });
+        return polaris.respondToApproval(hostId, sessionId, action.approval, { kind: "allow" });
       case "deny":
         return polaris.respondToApproval(hostId, sessionId, action.requestId, { kind: "deny" });
       case "answer":

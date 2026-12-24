@@ -1,6 +1,12 @@
 /** Answering an approval from Home: the decision as a `RespondToApproval` command. */
 import type { DaemonClient } from "@polaris/client/rpc";
-import { ApprovalDecision, type ApprovalRequest, Command, CommandId } from "@polaris/protocol";
+import {
+  allowOnce,
+  ApprovalDecision,
+  type ApprovalRequest,
+  Command,
+  CommandId,
+} from "@polaris/protocol";
 import { Effect, Match } from "effect";
 import { tracedDispatch } from "../../selfTraces/index.ts";
 
@@ -11,10 +17,14 @@ export type Reply =
   /** A chosen option, or the user's own words. */
   | { readonly kind: "answer"; readonly text: string };
 
-export const decisionOf = (reply: Reply): ApprovalDecision =>
+/** `reply` as an answer to `approval`; Approve allows only what that request asks. */
+export const decisionOf = (
+  approval: Pick<ApprovalRequest, "origin">,
+  reply: Reply
+): ApprovalDecision =>
   Match.value(reply).pipe(
     Match.discriminatorsExhaustive("kind")({
-      approve: () => ApprovalDecision.cases.Allow.make({ remember: false }),
+      approve: () => allowOnce(approval),
       always: () => ApprovalDecision.cases.Allow.make({ remember: true }),
       deny: () => ApprovalDecision.cases.Deny.make({ reason: null }),
       answer: ({ text }) => ApprovalDecision.cases.Answer.make({ text, answers: [[text]] }),
@@ -40,7 +50,7 @@ export const approvalCommand = (
   });
 
 export const respondCommand = (approval: ApprovalRequest, reply: Reply): Command =>
-  approvalCommand(approval, decisionOf(reply));
+  approvalCommand(approval, decisionOf(approval, reply));
 
 export const respond = (
   client: DaemonClient,

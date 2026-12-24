@@ -4,6 +4,7 @@
  */
 import {
   type ApprovalRequest,
+  approveLabel,
   attentionRequests,
   type SessionEntry,
   type Turn,
@@ -13,7 +14,7 @@ import { clip, MAX_ROW_BYTES, MAX_ROWS } from "./sessions.ts";
 export type TurnStatus = Turn["status"];
 
 export type MenuAction =
-  | { readonly kind: "allow"; readonly requestId: string }
+  | { readonly kind: "allow"; readonly approval: ApprovalRequest }
   | { readonly kind: "deny"; readonly requestId: string }
   | { readonly kind: "answer"; readonly requestId: string; readonly text: string }
   | { readonly kind: "interrupt" }
@@ -43,8 +44,8 @@ const approvalItems = (approval: ApprovalRequest): ReadonlyArray<MenuItem> =>
       ]
     : [
         {
-          label: COMPUTER_USE.has(approval.kind) ? "Allow once" : "Approve",
-          action: { kind: "allow", requestId: approval.id },
+          label: COMPUTER_USE.has(approval.kind) ? "Allow once" : approveLabel(approval),
+          action: { kind: "allow", approval },
         },
         { label: "Deny", action: { kind: "deny", requestId: approval.id } },
       ];

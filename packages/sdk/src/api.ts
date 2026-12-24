@@ -1,6 +1,5 @@
 /** What both entry points export; each adds the transports its runtime has. */
 export {
-  type ApprovalResponse,
   type DispatchError,
   type HostError,
   type InterruptOptions,
@@ -12,7 +11,10 @@ export {
   type SubscribeSessionOptions,
 } from "./client.ts";
 
-export { alwaysAllowable } from "./approvals.ts";
+export { alwaysAllowable, type ApprovalRef, type ApprovalResponse } from "./approvals.ts";
+
+/** What a button that allows an approval once is called: "Approve", or "Allow once". */
+export { approveLabel } from "@polaris/protocol";
 
 export type { ConnectError, OpenTransport } from "./connection.ts";
 

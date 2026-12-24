@@ -25,7 +25,7 @@ never offered as clipboard actions; transport and validation errors redact crede
 | Hosts | Each pairing with its Connection State: Connected, Reconnecting, Needs attention (revoked, version mismatch) or Offline. |
 
 On an agent session: Open in Polaris ↵ (`polaris://session/<hostId>/<sessionId>`), Send Turn ⌘T,
-Approve ⌘⇧A (Answer, for a question), Deny ⌘⇧D, Interrupt ⌘., Show Details ⌘D, Pin ⌘⇧P,
+Approve ⌘⇧A (Allow once, for a data source or an origin; Answer, for a question), Deny ⌘⇧D, Interrupt ⌘., Show Details ⌘D, Pin ⌘⇧P,
 Copy Session ID ⌘⇧C. Pins stay in Raycast.
 
 When no paired host can be reached, or its Polaris speaks another protocol version, a

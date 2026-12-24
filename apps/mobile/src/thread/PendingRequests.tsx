@@ -4,7 +4,13 @@
  * and opens to every line (and Always here) otherwise; questions show their options and Send;
  * a Secret Request its masked field (`SecretCard.tsx`).
  */
-import type { ApprovalDecision, ApprovalRequest, HarnessKind, Subagent } from "@polaris/protocol";
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  approveLabel,
+  type HarnessKind,
+  type Subagent,
+} from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
 import { useEffect, useRef, useState } from "react";
@@ -164,12 +170,12 @@ const Permission = ({
 
   const approve = () => {
     haptics.approve();
-    card.onRespond(decisionOf({ kind: "approve" }));
+    card.onRespond(decisionOf(card.request, { kind: "approve" }));
   };
 
   const buttons = (
     <>
-      <Answer label="Approve" filled live={card.live} onPress={approve} />
+      <Answer label={approveLabel(card.request)} filled live={card.live} onPress={approve} />
       {whole && offersAlwaysAllow(card.request) ? (
         <Answer
           label="Always here"
@@ -177,7 +183,7 @@ const Permission = ({
           live={card.live}
           onPress={() => {
             haptics.approve();
-            card.onRespond(decisionOf({ kind: "always" }));
+            card.onRespond(decisionOf(card.request, { kind: "always" }));
           }}
         />
       ) : null}
@@ -185,7 +191,7 @@ const Permission = ({
         label="Deny"
         filled={false}
         live={card.live}
-        onPress={() => card.onRespond(decisionOf({ kind: "deny" }))}
+        onPress={() => card.onRespond(decisionOf(card.request, { kind: "deny" }))}
       />
     </>
   );
@@ -470,7 +476,7 @@ const Notice = ({
           headline={secret.headline}
           live={card.live}
           onProvide={(typed) => props.onProvideSecret(request, typed)}
-          onDecline={() => card.onRespond(decisionOf({ kind: "deny" }))}
+          onDecline={() => card.onRespond(decisionOf(request, { kind: "deny" }))}
         />
       ),
       approval: (approval) =>
@@ -481,7 +487,7 @@ const Notice = ({
             host={props.host.name}
             harness={approval.asker}
             live={card.live}
-            onReply={(reply) => card.onRespond(decisionOf(reply))}
+            onReply={(reply) => card.onRespond(decisionOf(request, reply))}
           />
         ) : (
           <Permission
