@@ -233,6 +233,9 @@ test.skipIf(!databaseUrl("mysql"))(
         `TABLE ${t}_view`,
         `(TABLE ${t}_view)`,
         `SELECT 1, (TABLE ${t}_view)`,
+        `SELECT * FROM (${t}_view)`,
+        `SELECT * FROM ((${t}_view))`,
+        `SELECT * FROM (SELECT * FROM (${t}_view)) x`,
       ])
         await Promise.resolve(
           expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toMatchObject({
@@ -240,6 +243,19 @@ test.skipIf(!databaseUrl("mysql"))(
           })
         );
 
+      for (const read of [
+        `SELECT v.* FROM ${t}_from f STRAIGHT_JOIN ${t}_view v`,
+        `SELECT * FROM {oj ${t}_view}`,
+      ])
+        await Promise.resolve(
+          expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toThrow("cannot be")
+        );
+
+      expect(
+        await write(`INSERT INTO ${t} SELECT * FROM (SELECT * FROM (${t}_from)) x`)
+      ).toMatchObject({
+        affected: 1,
+      });
       expect(await write(`INSERT INTO ${t} TABLE ${t}_from`)).toMatchObject({ affected: 1 });
     } finally {
       await admin.unsafe(`DROP VIEW IF EXISTS ${t}_view`);

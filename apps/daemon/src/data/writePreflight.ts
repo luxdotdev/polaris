@@ -13,35 +13,48 @@ const Names = Schema.Array(Schema.Struct({ name: Schema.String }));
 
 const unquote = (s: string) => (s.startsWith("`") ? s.slice(1, -1).replaceAll("``", "`") : s);
 
-const READS = new Set(["UPDATE", "INTO", "FROM", "JOIN"]);
+const READS = new Set(["UPDATE", "INTO", "FROM", "JOIN", "STRAIGHT_JOIN"]);
+
+const QUERIES = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
 
 const DDL = new Set(["CREATE", "TEMPORARY", "ALTER", "DROP", "TRUNCATE", "RENAME", "LOCK"]);
+
+/** Where the table read at a FROM, INTO, TABLE… starts; undefined at any other word or a query. */
+function tableAt(tokens: ReturnType<typeof sqlTokens>, i: number) {
+  const { word } = tokens[i]!;
+
+  // `INSERT … TABLE t` reads t; `ALTER TABLE t` names the table it changes.
+  if (word === "TABLE" ? DDL.has(tokens[i - 1]?.word ?? "") : !READS.has(word)) return undefined;
+  let at = i + 1;
+
+  // `FROM (t)` reads t; a query in the brackets has its own FROM or TABLE.
+  while (tokens[at]?.raw === "(") at++;
+  const table = tokens[at];
+
+  if (table?.raw === "{") throw writeError("ODBC join syntax cannot be previewed.");
+
+  return table === undefined || (at > i + 1 && QUERIES.has(table.word)) ? undefined : at;
+}
 
 function mysqlReferences(sql: string, source: DataSource, mode: LexicalMode) {
   refuseCommaJoins(sql, mode);
   const tokens = sqlTokens(sql, mode);
-  const references: string[] = [];
 
-  for (let i = 0; i < tokens.length; i++) {
-    const { word } = tokens[i]!;
+  return tokens.flatMap((_, i) => {
+    const at = tableAt(tokens, i);
 
-    // `INSERT … TABLE t` reads t; `ALTER TABLE t` names the table it changes.
-    if (word === "TABLE" ? DDL.has(tokens[i - 1]?.word ?? "") : !READS.has(word)) continue;
-    const raw = tokens[i + 1]?.raw;
+    if (at === undefined) return [];
+    const first = unquote(tokens[at]!.raw);
+    const qualified = tokens[at + 1]?.word === ".";
 
-    if (!raw || raw === "(") continue;
-    const qualified = tokens[i + 2]?.word === ".";
-    const schema = qualified ? unquote(raw) : source.database;
-
-    if (schema !== source.database)
+    if (qualified && first !== source.database)
       throw writeError(
         "The statement names a different database.",
         "Select that database as a data source and request approval there."
       );
-    references.push(qualified ? unquote(tokens[i + 3]?.raw ?? "") : unquote(raw));
-  }
 
-  return references;
+    return [qualified ? unquote(tokens[at + 2]?.raw ?? "") : first];
+  });
 }
 
 async function mysqlPreflight(

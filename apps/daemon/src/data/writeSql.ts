@@ -183,7 +183,11 @@ export function writePlan(sql: string, source: DataSource, mode: LexicalMode) {
   const target = explicitTarget(tokens, checked.keyword, source.engine);
   refuseCommaJoins(checked.sql, mode);
 
-  if (tokens.some((t) => ["RETURNING", "JOIN", "USING", "LIMIT", "ORDER", "WITH"].includes(t.word)))
+  if (
+    tokens.some((t) =>
+      ["RETURNING", "JOIN", "STRAIGHT_JOIN", "USING", "LIMIT", "ORDER", "WITH"].includes(t.word)
+    )
+  )
     throw writeError(
       "This write form cannot be safely previewed.",
       "Rewrite joins, aliases, CTEs, RETURNING and ORDER/LIMIT with a read-only subquery, or use your project's migration tool."
