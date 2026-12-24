@@ -71,12 +71,22 @@ export const encodedForms = (secret: string): ReadonlyArray<string> =>
         ...embedded(secret, (bytes) => bytes.toString("base64url"), 6, 3),
       ];
 
-/** Pattern source for every secret's {@link encodedForms}, longest first; never matches when empty. */
-export const encodedSource = (secrets: ReadonlyArray<string>) =>
-  [...new Set(secrets.flatMap(encodedForms))]
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
-    .join("|") || "(?!)";
+/** The engine refuses a pattern somewhere past 1 MB, which one 16 KB secret comes near. */
+const MAX_PATTERN_CHARS = 64 * 1024;
+
+/** Global patterns that together match every source, kept in order; a large source is one alone. */
+export const patternsOf = (sources: ReadonlyArray<string>): ReadonlyArray<RegExp> => {
+  const batches: string[] = [];
+
+  for (const source of sources) {
+    const last = batches.at(-1);
+
+    if (last === undefined || last.length + source.length > MAX_PATTERN_CHARS) batches.push(source);
+    else batches[batches.length - 1] = `${last}|${source}`;
+  }
+
+  return batches.map((source) => new RegExp(source, "g"));
+};
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

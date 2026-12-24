@@ -3,16 +3,17 @@
  * base64 at 76 columns), in a hex dump (`xxd`, `hexdump -C`, `od -c`), or quoted and escaped
  * (shell, repr, JSON `\uXXXX`, HTML). Each is found in a view of the text and its span replaced.
  */
-import { decodedRanges } from "../requests/decodedRuns.ts";
+import { decodedRanges, MAX_PERCENT_LAYERS } from "../requests/decodedRuns.ts";
 
 export interface Range {
   readonly start: number;
   readonly end: number;
 }
 
-/** What the views look for: a global pattern of the secrets' forms, and a test on decoded text. */
+/** What the views look for: patterns of the secrets' forms, literal text, and a test on decoded text. */
 export interface ViewMatchers {
-  readonly pattern: RegExp;
+  readonly patterns: ReadonlyArray<RegExp>;
+  readonly literals?: ReadonlyArray<string>;
   readonly holdsSecret: (decoded: string) => boolean;
 }
 
@@ -62,21 +63,22 @@ const identity = (text: string): View => {
   return { text, at, until: at.map((i) => i + 1) };
 };
 
-/** `text` without the matches of `drop`, each kept character mapped to its place in `text`. */
-const viewOf = (text: string, drop: RegExp): View => {
-  const source = identity(text);
+/** `source` without the matches of `drop`, each kept character mapped to its place in the original. */
+const dropping = (source: View, drop: RegExp): View => {
   const out = viewBuilder(source);
   let copied = 0;
 
-  for (const match of text.matchAll(drop)) {
+  for (const match of source.text.matchAll(drop)) {
     out.copy(copied, match.index);
     copied = match.index + match[0].length;
   }
 
-  out.copy(copied, text.length);
+  out.copy(copied, source.text.length);
 
   return out.view();
 };
+
+const viewOf = (text: string, drop: RegExp): View => dropping(identity(text), drop);
 
 const SPLICES = ["'\\''", `'"'"'`, "''"];
 
@@ -120,15 +122,19 @@ const entityText = ([whole, decimal, hex, named]: RegExpExecArray) => {
   return NAMED.get(named ?? "") ?? whole;
 };
 
-/** How a run of backslashes starting at `start` decodes, and where it ends. */
-const backslashRun = (text: string, start: number) => {
+/**
+ * How a run of backslashes starting at `start` decodes, and where it ends. Before `uXXXX` the whole
+ * run is dropped, however deep the nesting, unless `strict`: then an odd run keeps its pairs, and
+ * a backslash before an HTML entity stays one (`\&#39;` is `\'`).
+ */
+const backslashRun = (text: string, start: number, strict: boolean) => {
   let end = start;
 
   while (text[end] === "\\") end++;
 
   if (text[end] === "u" && HEX4.test(text.slice(end + 1, end + 5)))
     return {
-      pairs: 0,
+      pairs: strict && (end - start) % 2 === 1 ? (end - start) >> 1 : 0,
       decoded: String.fromCharCode(Number.parseInt(text.slice(end + 1, end + 5), 16)),
       next: end + 5,
     };
@@ -139,6 +145,10 @@ const backslashRun = (text: string, start: number) => {
     return { pairs: count >> 1, decoded: count % 2 === 0 ? "" : "\\", next: end };
 
   const escaped = text[end]!;
+  ENTITY.lastIndex = end;
+
+  if (strict && escaped === "&" && ENTITY.test(text))
+    return { pairs: count >> 1, decoded: "\\", next: end };
 
   if (escaped === "x" && HEX2.test(text.slice(end + 1, end + 3)))
     return {
@@ -174,7 +184,7 @@ const decodeView = (
     }
 
     if (escapes && text[i] === "\\") {
-      const run = backslashRun(text, i);
+      const run = backslashRun(text, i, !splices);
 
       for (let pair = 0; pair < run.pairs; pair++) out.emit("\\", i + 2 * pair, i + 2 * pair + 2);
 
@@ -210,11 +220,13 @@ const BOTH = { splices: true, escapes: true };
 
 /** Shell-quoted text inside a JSON string, one or two deep: every escape first, then the splices. */
 const splicedInsideEscapes = (source: View): ReadonlyArray<View> => {
-  // Without both a quote and an escape these equal the views below, so nothing is decoded twice.
-  if (!source.text.includes("'") || !/[\\&]/.test(source.text)) return [];
+  if (!/[\\&]/.test(source.text)) return [];
   const once = decodeView(source, ESCAPED);
 
-  return [decodeView(once, SPLICED), decodeView(decodeView(once, ESCAPED), SPLICED)];
+  // A quote may itself be escaped (`\u0027`, `&#39;`), so it is looked for after decoding.
+  return [once, decodeView(once, ESCAPED)].flatMap((view) =>
+    view.text.includes("'") ? [decodeView(view, SPLICED)] : []
+  );
 };
 
 /**
@@ -233,15 +245,112 @@ const unescapedViews = (source: View): ReadonlyArray<View> => {
   );
 };
 
-const matchRanges = (view: View, { pattern, holdsSecret }: ViewMatchers): Array<Range> => {
-  const found: Array<Range> = [...view.text.matchAll(new RegExp(pattern.source, "g"))].flatMap(
-    (match) => (match[0] === "" ? [] : [{ start: match.index, end: match.index + match[0].length }])
+const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g;
+
+/** Percent escapes decoded as UTF-8; a character cut at the end is left out. */
+const percentView = (source: View): View => {
+  const out = viewBuilder(source);
+  let copied = 0;
+
+  for (const match of source.text.matchAll(PERCENT_RUN)) {
+    const end = match.index + match[0].length;
+    const decoded = Buffer.from(match[0].replaceAll("%", ""), "hex").toString("utf8");
+    out.copy(copied, match.index);
+    out.emit(
+      end === source.text.length ? decoded.replace(/\ufffd$/, "") : decoded,
+      match.index,
+      end
+    );
+    copied = end;
+  }
+
+  out.copy(copied, source.text.length);
+
+  return out.view();
+};
+
+/** An escape or quote splice the text may end inside: `%2`, `\u00`, `&#x2`, `'"'`. */
+const OPEN_ESCAPE =
+  /(?:%[0-9a-fA-F]?|\\(?:u[0-9a-fA-F]{0,3}|x[0-9a-fA-F]?|')?|&(?:#(?:\d{0,7}|[xX][0-9a-fA-F]{0,6})|[a-z]{0,4})|'"(?:'"?)?)$/;
+
+/** Longer than any escape {@link OPEN_ESCAPE} matches, so only this much is searched. */
+const OPEN_ESCAPE_REACH = 16;
+
+const withoutOpenEscape = (view: View): View => {
+  const from = Math.max(0, view.text.length - OPEN_ESCAPE_REACH);
+  const open = OPEN_ESCAPE.exec(view.text.slice(from));
+
+  if (open === null) return view;
+  let end = from + open.index;
+
+  // The rest of a run of backslashes, and the quote a splice opens with.
+  while (view.text[end - 1] === "\\") end--;
+
+  if (view.text[end - 1] === "'" && view.text[end] === "\\") end--;
+
+  return {
+    text: view.text.slice(0, end),
+    at: view.at.slice(0, end),
+    until: view.until.slice(0, end),
+  };
+};
+
+/** `source` and each percent decoding of it, none ending inside an escape. */
+const percentLayers = (source: View): ReadonlyArray<View> => {
+  const layers = [withoutOpenEscape(source)];
+
+  while (layers.length <= MAX_PERCENT_LAYERS && layers.at(-1)!.text.includes("%")) {
+    const next = withoutOpenEscape(percentView(layers.at(-1)!));
+
+    if (next.text === layers.at(-1)!.text) break;
+    layers.push(next);
+  }
+
+  return layers;
+};
+
+/** The end of a text in one view: its characters without whitespace, and where each came from. */
+export interface TailView {
+  readonly text: string;
+  readonly at: ReadonlyArray<number>;
+}
+
+/** Every view of a text's end in which a secret may have begun, an escape cut short left out. */
+export const tailViews = (text: string): ReadonlyArray<TailView> => {
+  const controls = viewOf(text, VT);
+
+  if (!/[%\\&']/.test(controls.text)) return [];
+  const whole = withoutOpenEscape(controls);
+  const folded = withoutOpenEscape(dropping(controls, /\s+/g));
+
+  return (whole.text === folded.text ? [whole] : [whole, folded])
+    .flatMap((view) => [view, ...unescapedViews(view)])
+    .flatMap(percentLayers)
+    .map((view) => dropping(view, /\s+/g));
+};
+
+/** Every place `literal` starts in `text`, not counting ones that overlap the last. */
+const literalRanges = (text: string, literal: string) => {
+  const ranges: Array<Range> = [];
+
+  for (let at = text.indexOf(literal); at >= 0; at = text.indexOf(literal, at + literal.length))
+    ranges.push({ start: at, end: at + literal.length });
+
+  return ranges;
+};
+
+const matchRanges = (view: View, { patterns, literals, holdsSecret }: ViewMatchers) => {
+  const found: Array<Range> = patterns.flatMap((pattern) =>
+    [...view.text.matchAll(pattern)].flatMap((match) =>
+      match[0] === "" ? [] : [{ start: match.index, end: match.index + match[0].length }]
+    )
   );
 
-  return [...found, ...decodedRanges(view.text, holdsSecret)].map(({ start, end }) => ({
-    start: view.at[start]!,
-    end: view.until[end - 1]!,
-  }));
+  return [
+    ...found,
+    ...(literals ?? []).flatMap((literal) => literalRanges(view.text, literal)),
+    ...decodedRanges(view.text, holdsSecret),
+  ].map(({ start, end }) => ({ start: view.at[start]!, end: view.until[end - 1]! }));
 };
 
 const OFFSET = /^([0-9a-fA-F]{6,16}):?(?=\s|$)/;
@@ -314,6 +423,9 @@ export const compactView = (
   text: string
 ): { readonly text: string; readonly at: ReadonlyArray<number> } =>
   viewOf(text, new RegExp(`${VT.source}|\\s+`, "gu"));
+
+/** `text` without colour codes and other control sequences. */
+export const withoutControls = (text: string) => text.replace(VT, "");
 
 /** Whether a line starts with a dump offset (`xxd`, `hexdump`, `od`). */
 export const isDumpLine = (line: string) => OFFSET.test(line);

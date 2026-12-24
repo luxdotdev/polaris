@@ -5,10 +5,10 @@ const runner = fileURLToPath(new URL("./textViews.bounds.runner.testing.ts", imp
 
 const HANG_GUARD_MS = 120_000;
 
-test(
-  "every V-298 redaction view finishes on large inputs",
-  async () => {
-    const child = Bun.spawn([process.execPath, runner], {
+test.concurrent.each(["live", "send", "stream"])(
+  "the %s redaction finishes on every large input (V-298)",
+  async (view) => {
+    const child = Bun.spawn([process.execPath, runner, view], {
       stdout: "pipe",
       stderr: "pipe",
       timeout: HANG_GUARD_MS,
@@ -23,7 +23,7 @@ test(
 
     const last = stdout.trimEnd().split("\n").at(-1);
     expect(code, `Redaction child stopped at ${last ?? "startup"}: ${stderr}`).toBe(0);
-    expect(last).toBe("All redaction views finished");
+    expect(last).toBe(`All inputs finished: ${view}`);
   },
   HANG_GUARD_MS + 10_000
 );

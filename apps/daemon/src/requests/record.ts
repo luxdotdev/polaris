@@ -9,7 +9,7 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { heldTail, redactDeep, type TextRedaction } from "../secrets/redaction.ts";
+import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
@@ -18,9 +18,9 @@ import { scrubBody, scrubPath, scrubPathAndQuery } from "./scrub.ts";
 import {
   base64Forms,
   encodedForms,
-  encodedSource,
   enumeratedForms,
   MIN_SUBSTRING_LENGTH,
+  patternsOf,
   secretPatterns,
 } from "./secretForms.ts";
 import type { WireResponse } from "./transmit.ts";
@@ -43,10 +43,10 @@ const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 const compactMatchers = (secrets: ReadonlyArray<string>): ViewMatchers => {
   const long = secrets.filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH);
   const patterns = secretPatterns(long);
-  const sources = patterns.map((pattern) => pattern.source);
 
   return {
-    pattern: new RegExp([...sources, encodedSource(long)].join("|"), "g"),
+    patterns: patternsOf(patterns.map((pattern) => pattern.source)),
+    literals: long.flatMap(encodedForms),
     holdsSecret: (decoded) => patterns.some((pattern) => decoded.search(pattern) >= 0),
   };
 };
@@ -67,7 +67,7 @@ export const masker = (
   const holdsSecret = (decoded: string) => patterns.some((pattern) => decoded.search(pattern) >= 0);
 
   const views: ViewMatchers = {
-    pattern: new RegExp(patterns.map((pattern) => pattern.source).join("|") || "(?!)", "g"),
+    patterns: patternsOf(patterns.map((pattern) => pattern.source)),
     holdsSecret,
   };
 
@@ -101,9 +101,11 @@ export const masker = (
     ]),
   ];
 
+  const literals = [...textForms(secrets), ...(live?.literals ?? [])];
+
   const truncatedBody = (value: string) => {
     const masked = body(value);
-    const tail = forms.length === 0 ? 0 : heldTail(masked, forms);
+    const tail = forms.length === 0 ? 0 : heldTail(masked, { forms, literals });
 
     return tail === 0 ? masked : `${masked.slice(0, masked.length - tail)}${MASK}`;
   };

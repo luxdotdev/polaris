@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { SECRET_MAX_BYTES } from "@polaris/protocol";
 import { streamRedactor, type TextRedaction } from "./redaction.ts";
 import { masker } from "../requests/record.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
@@ -168,4 +169,72 @@ test("prose streams on while a secret is live: only a word that may begin one wa
     "The build passed on the first try.\nNext we "
   );
   expect(stream.push(["s"], "hip it.\n")).toBe("ship it.\n");
+});
+
+/** What each command prints for a secret, whole in one piece redacted; `$ x` and `done` surround it. */
+const SPLIT = {
+  "V-227 escapes after punctuation": [
+    ["p@ss'word!9", "p@ss&#x27;word!9"],
+    ["p@ss'word!9", "x p@ss\\u0027word!9"],
+    ["p@ss'word!9", "p%40ss%2527word!9"],
+    ["p@ss'word!9", "'p@ss'\"'\"'word!9'"],
+    [`P@$$w0rd'x"y z!`, JSON.stringify(JSON.stringify(JSON.stringify(`P@$$w0rd'x"y z!`)))],
+    [`P@$$w0rd'x"y z!`, JSON.stringify(`'P@$$w0rd'\\''x"y z!'`)],
+    ["héllo:s3cr3t", "h%C3%A9llo:s3cr3t"],
+  ],
+  "V-315 colons, coloured dumps, narrow base64": [
+    ["user:my_secret_pw", "\\u0075ser:my_secret_pw"],
+    [
+      "my-super-secret",
+      "\u001b[32m00000000:\u001b[0m 6d79 2d73 7570 6572  my-super\n\u001b[32m00000010:\u001b[0m 2d73 6563 7265 740a  -secret.",
+    ],
+    ["my-super-secret", "dXNlcjpteS1z\ndXBlci1zZWNyZXQ="],
+    ["my-super-secret", "dXNl\ncjpt\neS1z\ndXBl\nci1z\nZWNy\nZXQ="],
+  ],
+  "V-305 colour codes": [
+    [SECRET, "sk_\u001b[01;31m\u001b[Klive\u001b[m\u001b[K_9fQ2xLmT7vB4cZ81"],
+    [SECRET, "sk_live_9fQ2xLmT7vB4cZ8\u001b[31m1\u001b[m"],
+  ],
+  "V-297 dumps cut inside a line": [
+    [SECRET, PRINTED.xxd.trimEnd()],
+    [SECRET, PRINTED["hexdump -C"].trimEnd()],
+  ],
+};
+
+for (const [name, cases] of Object.entries(SPLIT))
+  test(`a secret cut at any character across deltas never reaches a Client (${name})`, () => {
+    for (const [secret, printed] of cases) {
+      const live = sessionRedaction([secret])!;
+      const text = `$ x\n${printed}\ndone.\n`;
+      expect(live.text(text), printed).toContain("[secret]");
+
+      const cuts = Array.from({ length: text.length - 1 }, (_, i) => [
+        text.slice(0, i + 1),
+        text.slice(i + 1),
+      ]);
+
+      for (const chunks of [...cuts, text.split("")]) {
+        const stream = streamRedactor(() => live);
+        const sent = chunks.map((chunk) => stream.push(["s", "item"], chunk)).join("");
+
+        expect(sent, JSON.stringify(chunks)).toContain("[secret]");
+        // Nothing the whole-text redaction would still replace has been sent.
+        expect(live.text(sent), JSON.stringify(chunks)).toBe(sent);
+        expect(sent, JSON.stringify(chunks)).not.toContain("vB4cZ81");
+        expect(sent).toEndWith("\ndone.\n");
+      }
+    }
+  });
+
+test("secrets of the largest size the user may give are redacted, two at once", () => {
+  const large = ["a", "b"].map((seed) =>
+    Array.from({ length: 1300 }, (_, i) => Bun.hash(`${seed}${i}`).toString(36))
+      .join("")
+      .slice(0, SECRET_MAX_BYTES)
+  );
+
+  const text = large.join(" and ");
+  expect(large[0]).toHaveLength(SECRET_MAX_BYTES);
+  expect(sessionRedaction(large)!.text(text)).toBe("[secret] and [secret]");
+  expect(masker(large).text(text)).toBe("•••••••• and ••••••••");
 });

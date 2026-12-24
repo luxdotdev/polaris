@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { compactView, isDumpLine } from "./textViews.ts";
+import { compactView, isDumpLine, tailViews, withoutControls } from "./textViews.ts";
 
 /**
  * Replacing live secrets with a marker: in text, longest secret first in one pass, and in JSON
@@ -188,6 +188,8 @@ const keyOf = (parts: ReadonlyArray<string>) => parts.map((part) => `${part}\u00
 export interface TextRedaction {
   readonly text: (text: string) => string;
   readonly forms: ReadonlyArray<string>;
+  /** The secrets' {@link textForms} alone, for looking in text whose other escapes were decoded. */
+  readonly literals: ReadonlyArray<string>;
 }
 
 /** A held run longer than this is released, so one endless run can't stall a stream. */
@@ -239,11 +241,14 @@ const lineBlock = (text: string) => {
 
   while (lineEnd > 0) {
     const lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1;
-    const line = text.slice(lineStart, lineEnd).replace(/\r$/, "");
 
     if (text.length - lineStart > MAX_HELD_RUN) break;
+    const line = withoutControls(text.slice(lineStart, lineEnd));
 
-    if (!(isDumpLine(line) || (open ? OPEN_LINE : BASE64_LINE).test(line)) || line === "") break;
+    // An open line can hold only a colour code so far; an empty complete line ends the block.
+    const joins = isDumpLine(line) || (open ? OPEN_LINE.test(line) : BASE64_LINE.test(line));
+
+    if (!joins) break;
     start = lineStart;
     open = false;
     lineEnd = lineStart - 1;
@@ -263,36 +268,73 @@ const compactWindow = (text: string, wanted: number) => {
   return from;
 };
 
+const withoutSpaces = (forms: ReadonlyArray<string>) =>
+  forms.map((form) => form.replace(/\s+/g, ""));
+
+const compactForms = new WeakMap<ReadonlyArray<string>, ReadonlyArray<string>>();
+
+/** `forms` without whitespace, worked out once per redaction rather than for every delta. */
+const compactOf = (forms: ReadonlyArray<string>) => {
+  const known = compactForms.get(forms) ?? withoutSpaces(forms);
+  compactForms.set(forms, known);
+
+  return known;
+};
+
+/** Where to read from so the end of `text` can hold a secret in any escaped or spread-out form. */
+const windowStart = (text: string, forms: ReadonlyArray<string>) =>
+  compactWindow(text, 16 * forms.reduce((most, form) => Math.max(most, form.length), 0) + 256);
+
 /** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
 const compactTail = (text: string, forms: ReadonlyArray<string>) => {
-  const longest = Math.max(0, ...forms.map((form) => form.length));
-  const from = compactWindow(text, 16 * longest + 256);
+  const from = windowStart(text, forms);
   const view = compactView(text.slice(from));
-
-  const tail = pendingTail(
-    view.text,
-    forms.map((form) => form.replace(/\s+/g, ""))
-  );
+  const tail = pendingTail(view.text, compactOf(forms));
 
   return tail === 0 ? 0 : text.length - from - view.at[view.text.length - tail]!;
 };
 
+/** Length of a suffix that may begin a secret once its escapes, also one cut short, are decoded. */
+const escapedTail = (text: string, literals: ReadonlyArray<string>) => {
+  const from = windowStart(text, literals);
+  const wanted = compactOf(literals);
+
+  return tailViews(text.slice(from)).reduce((longest, view) => {
+    const tail = pendingTail(view.text, wanted);
+
+    return tail === 0
+      ? longest
+      : Math.max(longest, text.length - from - view.at[view.text.length - tail]!);
+  }, 0);
+};
+
 /**
  * Length of the end of `text` to hold while a secret is live: a suffix that may begin one of
- * `forms` (also with line breaks and colour codes inside it), an encoded run, an open escape, or
- * a block of dump or base64 lines that a later line may complete.
+ * its forms (also escaped, or with line breaks and colour codes inside it), an encoded run, an open
+ * escape sequence with what is held before it, or a block of dump or base64 lines.
  */
-export const heldTail = (text: string, forms: ReadonlyArray<string>) => {
-  const run = encodedRun(text);
+export const heldTail = (text: string, { forms, literals }: Omit<TextRedaction, "text">) => {
+  const open = openEscape(text);
+  const settled = text.slice(0, text.length - open);
+  const run = encodedRun(settled);
 
-  return Math.max(
-    pendingTail(text, forms),
-    run > MAX_HELD_RUN ? 0 : run,
-    compactTail(text, forms),
-    openEscape(text),
-    lineBlock(text)
-  );
+  const tail =
+    open +
+    Math.max(
+      pendingTail(settled, forms),
+      run > MAX_HELD_RUN ? 0 : run,
+      compactTail(settled, forms),
+      escapedTail(settled, literals),
+      lineBlock(settled)
+    );
+
+  // Never cuts an escape sequence in two: the half held back would no longer read as one.
+  return tail + openEscape(text.slice(0, text.length - tail));
 };
+
+/** Length of a dump block whose last line is unfinished: its columns still repeat the same bytes. */
+const openDump = (text: string) =>
+  isDumpLine(withoutControls(text.slice(text.lastIndexOf("\n") + 1))) ? lineBlock(text) : 0;
 
 /** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
 const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
@@ -303,6 +345,7 @@ const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedac
       : {
           text: (text) => next.text(held.text(text)),
           forms: [...new Set([...held.forms, ...next.forms])],
+          literals: [...new Set([...held.literals, ...next.literals])],
         };
 
 export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {
@@ -317,10 +360,12 @@ export const streamRedactor = (current: () => TextRedaction | null): StreamRedac
       held.delete(key);
 
       if (redaction === null) return combined;
-      const redacted = redaction.text(combined);
-      const tail = heldTail(redacted, redaction.forms);
+      const dump = combined.length - openDump(combined);
+      const redacted = redaction.text(combined.slice(0, dump));
+      const tail = heldTail(redacted, redaction);
+      const rest = redacted.slice(redacted.length - tail) + combined.slice(dump);
 
-      if (tail > 0) held.set(key, { text: redacted.slice(redacted.length - tail), redaction });
+      if (rest !== "") held.set(key, { text: rest, redaction });
 
       return redacted.slice(0, redacted.length - tail);
     },

@@ -5,9 +5,9 @@
 import {
   base64Forms,
   encodedForms,
-  encodedSource,
   enumeratedForms,
   MIN_SUBSTRING_LENGTH,
+  patternsOf,
   secretPatterns,
 } from "../requests/secretForms.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
@@ -59,8 +59,12 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
   if (unique.length === 0) return null;
 
   const sources = unique.map(boundedSourceOf);
+
   // The marker comes first so a secret inside an earlier marker is left alone.
-  const pattern = new RegExp([escapeRegExp(REDACTED), ...sources].join("|"), "g");
+  const patterns = patternsOf(sources).map(
+    ({ source }) => new RegExp(`${escapeRegExp(REDACTED)}|${source}`, "g")
+  );
+
   const long = unique.filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH);
 
   const holders = unique
@@ -71,15 +75,20 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
 
   const longHolders = long.map((secret) => new RegExp(sourceOf(secret)));
 
-  const plain = { pattern: new RegExp(sources.join("|"), "g"), holdsSecret };
+  const plain = { patterns: patternsOf(sources), holdsSecret };
 
   const compact = {
-    pattern: new RegExp([...long.map(sourceOf), encodedSource(long)].join("|"), "g"),
+    patterns: patternsOf(long.map(sourceOf)),
+    literals: long.flatMap(encodedForms),
     holdsSecret: (decoded: string) => longHolders.some((holder) => holder.test(decoded)),
   };
 
   const once = (text: string) =>
-    maskDecoded(text.replace(pattern, REDACTED), holdsSecret, REDACTED);
+    maskDecoded(
+      patterns.reduce((out, pattern) => out.replace(pattern, REDACTED), text),
+      holdsSecret,
+      REDACTED
+    );
 
   const text = (input: string) => {
     let current = input;
@@ -94,5 +103,5 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
     return redactViews(current, plain, compact, REDACTED);
   };
 
-  return { text, forms: [...new Set(unique.flatMap(formsOf))] };
+  return { text, forms: [...new Set(unique.flatMap(formsOf))], literals: textForms(unique) };
 };

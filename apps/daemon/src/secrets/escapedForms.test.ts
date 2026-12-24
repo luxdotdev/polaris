@@ -64,7 +64,15 @@ test("a shell-quoted secret inside a JSON string, one or two deep, is redacted (
   const jq = String.raw`"'P@$$w0rd'\\''x\"y z!'"`;
 
   for (const redact of both(SHELLY))
-    for (const output of [jq, JSON.stringify(jq), JSON.stringify(QUOTED["shlex.quote"])]) {
+    for (const output of [
+      jq,
+      JSON.stringify(jq),
+      JSON.stringify(QUOTED["shlex.quote"]),
+      // PHP's and .NET's JSON, and HTML, escape the quotes too.
+      jq.replaceAll("'", String.raw`\u0027`),
+      QUOTED["set -x"].replaceAll("'", "&#39;"),
+      QUOTED["set -x"].replaceAll("'", "&amp;#39;"),
+    ]) {
       expect(redact(`ran ${output}\ndone`), output).not.toContain("w0rd");
       expect(redact(`ran ${output}\ndone`), output).toEndWith("done");
     }
