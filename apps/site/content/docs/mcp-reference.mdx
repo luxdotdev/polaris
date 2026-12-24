@@ -802,7 +802,7 @@ Ends the running sweep and records its coverage.
 | `noLongerFinds` | up to 200 vulnerability ids | no | Earlier open vulnerabilities in the scope that it looked for and no longer finds. |
 | `requestId` | string | no | |
 
-For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's. Naming a record in another checkout fails with `E-UNKNOWN` naming that checkout (when the caller may read it).
+For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's, by a session outside this one's chain of starters and subagent parents. Naming a record in another checkout fails with `E-UNKNOWN` naming that checkout (when the caller may read it).
 
 ### `vulnerabilities`
 
@@ -951,6 +951,8 @@ Changes the constellation's state. Also takes `requestId`.
 | --- | --- |
 | `Pause`, `Resume`, `Complete`, `Archive` | none |
 | `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
+
+Only the user resumes a constellation the user paused: a lead's `Resume` is refused with `E-AUTHORITY`. A lead can resume one it paused itself.
 
 ### `loop`
 

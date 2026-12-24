@@ -699,6 +699,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   leadCheckout: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   state: ConstellationState,
+  /** Who paused it, while it is paused (ENG-1640); absent on a pause from before it was recorded. */
+  pausedBy: Schema.optional(Schema.Literals(["user", "lead"])),
   revision: Revision,
   settings: ConstellationSettings,
   tasks: Schema.Array(Task),

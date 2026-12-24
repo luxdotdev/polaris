@@ -12,11 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { frameLine } from "../../constellation/delivery/framing.ts";
-import {
-  conditionText,
-  leadDismissalLines,
-  type ListedDismissal,
-} from "../../constellation/loop/format.ts";
+import { conditionText } from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
@@ -184,7 +180,7 @@ export const looped = (result: ConstellationResult, task: TaskId, action: LoopAc
 export const stated = (
   result: ConstellationResult,
   action: SetConstellationStateAction,
-  leadDismissed: ReadonlyArray<ListedDismissal> = []
+  leadDismissed: ReadonlyArray<string> = []
 ) =>
   restated(
     result,
@@ -194,7 +190,7 @@ export const stated = (
       Complete: () =>
         [
           "Completed. plan with start { name } begins the next Constellation.",
-          ...leadDismissalLines(leadDismissed),
+          ...leadDismissed,
         ].join("\n"),
       Archive: () => "Archived; every worker's tools are closed.",
       HandOver: () =>
@@ -205,8 +201,8 @@ export const stated = (
 /** A result that completed the Constellation, however: its Lead's dismissals follow (ADR 0146). */
 export const withLeadDismissals = (
   result: ConstellationResult,
-  leadDismissed: ReadonlyArray<ListedDismissal>
+  leadDismissed: ReadonlyArray<string>
 ) =>
   leadDismissed.length === 0
     ? result
-    : restated(result, [result.summary, ...leadDismissalLines(leadDismissed)].join("\n"));
+    : restated(result, [result.summary, ...leadDismissed].join("\n"));

@@ -296,13 +296,38 @@ const settle = (d: GraphDecision) => {
     complete(d);
 };
 
+/** Records who paused it, which decides who resumes it. */
+const pause = (d: GraphDecision) => {
+  const state = constellationTransition(d.record.graph.state, { type: "Pause" });
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
+
+  if (state === null) refuseLifecycle(d, { type: "Pause" });
+  else
+    d.emit(ConstellationEvent.cases.ConstellationStateChanged.make({ ...d.fields(), state, by }));
+};
+
+/** Only the user resumes a pause that isn't recorded as a Lead's own (V-413). */
+const resume = (d: GraphDecision) => {
+  const { name, state, pausedBy } = d.record.graph;
+
+  if (state === "paused" && d.ctx.binding.kind === "session" && pausedBy !== "lead")
+    d.reject(
+      "E-AUTHORITY",
+      pausedBy === "user"
+        ? `The user paused Constellation "${name}": only the user can resume it`
+        : `Constellation "${name}" was paused before Polaris recorded who paused it: only the user can resume it`,
+      "Leave it paused; ask the user to resume it from the Constellation view if work must go on."
+    );
+  else lifecycle(d, { type: "Resume" });
+};
+
 const setState = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { _tag: "SetState" }>
 ) => {
   SetConstellationStateAction.match(command.action, {
-    Pause: () => lifecycle(d, { type: "Pause" }),
-    Resume: () => lifecycle(d, { type: "Resume" }),
+    Pause: () => pause(d),
+    Resume: () => resume(d),
     Complete: () => complete(d),
     Archive: () => {
       lifecycle(d, { type: "Archive" });

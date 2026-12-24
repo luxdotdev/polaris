@@ -61,6 +61,7 @@ const whyNot = (check: FixCheck, sweep: Sweep, fixes: ReadonlyArray<Vulnerabilit
     Match.when("unknown-model", () =>
       `${runner}; its model can't be told apart from the fix's ${fix === undefined ? "" : fixRunner(fix)}`.trimEnd()
     ),
+    Match.when("same-chain", () => `${runner}; its session isn't independent of the fix's`),
     Match.when("not-later", () => `${runner}; it started before the fix`),
     Match.when("no-fix", () => `${runner}; no fix was recorded`),
     Match.orElse(() => runner)

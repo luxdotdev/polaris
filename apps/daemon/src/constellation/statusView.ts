@@ -1,6 +1,7 @@
-import type { ListedDismissal } from "./loop/format.ts";
+import type { LeadNames, ListedDismissal } from "./loop/format.ts";
 import {
   Constellation,
+  type ConstellationId,
   ConstellationResult,
   type ConstellationEvent,
   type Loop,
@@ -28,7 +29,15 @@ export interface StatusView {
   readonly workerText?: WorkerText | undefined;
   /** Set by the service once the Constellation completed: its Lead's dismissals (ADR 0146). */
   readonly leadDismissed?: ReadonlyArray<ListedDismissal> | undefined;
+  /** Set by the service: the Host's Constellations, to name another whose Lead dismissed a record. */
+  readonly constellations?: ReadonlyMap<ConstellationId, ConstellationRecord> | undefined;
 }
+
+/** Whose names this view's reader may have (`leadConstellation`). */
+export const leadNamesOf = (view: StatusView): LeadNames | undefined =>
+  view.constellations === undefined
+    ? undefined
+    : { constellations: view.constellations, allow: view.workerText };
 
 /** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */
 export interface StatusHeld {

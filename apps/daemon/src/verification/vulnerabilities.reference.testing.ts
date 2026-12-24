@@ -56,6 +56,14 @@ const same = (a: Runner, b: Runner) => a.harness === b.harness && a.model === b.
 const independent = (a: Runner, b: Runner) =>
   a.harness !== b.harness || (a.model > 0 && b.model > 0 && a.model !== b.model);
 
+const isOpus = (r: Runner) => r.harness === 0 && r.model === 1;
+
+const isHelper = (r: Runner) => r.harness === 1 && r.model === 3;
+
+/** The spec's helper is a Subagent of the opus runner's session. */
+const sameChain = (a: Runner, b: Runner) =>
+  same(a, b) || (isOpus(a) && isHelper(b)) || (isHelper(a) && isOpus(b));
+
 const lastFound = (r: Rec) => Math.max(0, ...r.credits.keys());
 
 export const severity = (r: Rec) => Math.max(0, ...r.credits.values());
@@ -74,7 +82,9 @@ const verdict = (r: Rec, s: RefSweep) => {
   if (fixes.some((f) => same(f.runner, s.runner) && f.runner.model > 0))
     return "same-harness-and-model";
 
-  return fixes.every((f) => independent(f.runner, s.runner)) ? "verified" : "unknown-model";
+  if (!fixes.every((f) => independent(f.runner, s.runner))) return "unknown-model";
+
+  return fixes.some((f) => sameChain(f.runner, s.runner)) ? "same-chain" : "verified";
 };
 
 const credit = (credits: ReadonlyMap<number, number>, sweep: number, given: number) =>
