@@ -1,11 +1,12 @@
 /**
- * Developer Mode on this Host (ENG-709): the stored setting and Polaris Workspace override in
+ * Developer Mode on this Host (ENG-709): the stored setting and the user's Polaris Workspace in
  * `developer-mode.json`, leases held in memory, and the Polaris Workspace found by remote.
  */
 import { join } from "node:path";
 import {
   DeveloperMode,
   DeveloperModeError,
+  type PolarisWorkspaceSetting,
   type Workspace,
   type WorkspaceId,
 } from "@polaris/protocol";
@@ -25,11 +26,26 @@ interface Internal extends StoredDeveloperMode {
   readonly known: ReadonlySet<WorkspaceId>;
 }
 
-const modeOf = (state: Internal, fromSource: boolean): DeveloperMode => {
-  const override =
-    state.workspaceId !== null && state.known.has(state.workspaceId) ? state.workspaceId : null;
+const settingOf = (state: Internal): PolarisWorkspaceSetting => {
+  if (state.workspaceOff === true) return "off";
 
-  const polarisWorkspaceId = override ?? state.detected;
+  return state.workspaceId === null ? "remote" : "chosen";
+};
+
+/** A chosen Workspace that is gone leaves none: a remote, which anyone can write, isn't tried. */
+const polarisWorkspaceOf = (state: Internal, setting: PolarisWorkspaceSetting) =>
+  Match.value(setting).pipe(
+    Match.when("off", () => null),
+    Match.when("remote", () => state.detected),
+    Match.when("chosen", () =>
+      state.workspaceId !== null && state.known.has(state.workspaceId) ? state.workspaceId : null
+    ),
+    Match.exhaustive
+  );
+
+const modeOf = (state: Internal, fromSource: boolean): DeveloperMode => {
+  const setting = settingOf(state);
+  const polarisWorkspaceId = polarisWorkspaceOf(state, setting);
 
   return DeveloperMode.make({
     stored: state.stored,
@@ -38,7 +54,8 @@ const modeOf = (state: Internal, fromSource: boolean): DeveloperMode => {
     effective: state.stored || state.leases > 0 || fromSource,
     polarisWorkspaceId,
     polarisWorkspaceSource:
-      polarisWorkspaceId === null ? null : override === null ? "remote" : "override",
+      polarisWorkspaceId === null ? null : setting === "chosen" ? "override" : "remote",
+    polarisWorkspaceSetting: setting,
   });
 };
 
@@ -47,7 +64,8 @@ const sameMode = (a: DeveloperMode, b: DeveloperMode) =>
   a.leases === b.leases &&
   a.effective === b.effective &&
   a.polarisWorkspaceId === b.polarisWorkspaceId &&
-  a.polarisWorkspaceSource === b.polarisWorkspaceSource;
+  a.polarisWorkspaceSource === b.polarisWorkspaceSource &&
+  a.polarisWorkspaceSetting === b.polarisWorkspaceSetting;
 
 const WORKSPACE_EVENTS = ["WorkspaceRegistered", "WorkspaceUpdated", "WorkspaceRemoved"] as const;
 
@@ -71,6 +89,8 @@ export class DeveloperModeControl extends Context.Service<
     readonly setWorkspace: (
       workspaceId: WorkspaceId | null
     ) => Effect.Effect<DeveloperMode, DeveloperModeError>;
+    /** Leaves this Host without a Polaris Workspace until `setWorkspace`. */
+    readonly turnWorkspaceOff: Effect.Effect<DeveloperMode, DeveloperModeError>;
     /** Counts a lease until the scope closes. */
     readonly lease: Effect.Effect<void, never, Scope.Scope>;
   }
@@ -125,7 +145,8 @@ const build = Effect.fnUntraced(function* (options: DeveloperModeOptions) {
     writes.withPermit(
       Effect.gen(function* () {
         const state = next(yield* SubscriptionRef.get(ref));
-        yield* file.write({ stored: state.stored, workspaceId: state.workspaceId });
+        const { stored, workspaceId, workspaceOff = false } = state;
+        yield* file.write({ stored, workspaceId, workspaceOff });
         yield* SubscriptionRef.set(ref, state);
 
         return mode(state);
@@ -140,9 +161,12 @@ const build = Effect.fnUntraced(function* (options: DeveloperModeOptions) {
       return yield* save((state) => ({
         ...state,
         workspaceId,
+        workspaceOff: false,
         known: workspaceId === null ? state.known : new Set([...state.known, workspaceId]),
       }));
     });
+
+  const turnWorkspaceOff = save((state) => ({ ...state, workspaceId: null, workspaceOff: true }));
 
   const lease = Effect.acquireRelease(
     SubscriptionRef.update(ref, (state) => ({ ...state, leases: state.leases + 1 })),
@@ -156,6 +180,7 @@ const build = Effect.fnUntraced(function* (options: DeveloperModeOptions) {
       changes,
       setStored: (enabled) => save((state) => ({ ...state, stored: enabled })),
       setWorkspace,
+      turnWorkspaceOff,
       lease,
     }),
   };

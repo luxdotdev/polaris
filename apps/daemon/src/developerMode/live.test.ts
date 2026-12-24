@@ -254,3 +254,92 @@ test("the override is read back after a restart", () =>
       expect(mode).toMatchObject({ polarisWorkspaceId: "app", polarisWorkspaceSource: "override" });
     })
   ));
+
+test("the user turns the Polaris Workspace off, across a restart, until they pick again (ENG-1402)", () =>
+  run(
+    Effect.gen(function* () {
+      const root = yield* temporary;
+      const file = join(root, "developer-mode.json");
+      const database = join(root, "state.sqlite");
+      const polaris = repo(root, "polaris", "git@github.com:luxdotdev/polaris.git");
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* daemon(join(root, "i"), file, { database });
+          yield* Effect.provide(
+            register(workspace("polaris", polaris, "2026-01-01T00:00:00Z")),
+            host.services
+          );
+          const client = yield* host.connect;
+          const watch = client["developerMode.watch"]({});
+          yield* until(watch, (m) => m.polarisWorkspaceId !== null);
+
+          expect(
+            yield* client["developerMode.setWorkspace"]({ workspaceId: null, off: true })
+          ).toMatchObject({ polarisWorkspaceId: null, polarisWorkspaceSetting: "off" });
+          // Turning Developer Mode on keeps it off.
+          expect(yield* client["developerMode.set"]({ enabled: true })).toMatchObject({
+            effective: true,
+            polarisWorkspaceId: null,
+          });
+        })
+      );
+
+      const restarted = yield* (yield* daemon(join(root, "j"), file, { database })).connect;
+
+      expect(yield* restarted["developerMode.get"]({})).toMatchObject({
+        polarisWorkspaceId: null,
+        polarisWorkspaceSetting: "off",
+      });
+
+      yield* restarted["developerMode.setWorkspace"]({ workspaceId: null });
+
+      const found = yield* until(
+        restarted["developerMode.watch"]({}),
+        (m) => m.polarisWorkspaceId !== null
+      );
+
+      expect(found).toMatchObject({
+        polarisWorkspaceId: "polaris",
+        polarisWorkspaceSetting: "remote",
+      });
+    })
+  ));
+
+test("a chosen Workspace that is removed doesn't hand Polaris to one that names its remote (V-122)", () =>
+  run(
+    Effect.gen(function* () {
+      const root = yield* temporary;
+      const app = repo(root, "app", "https://github.com/someone/app");
+      const forged = repo(root, "forged", "https://github.com/luxdotdev/polaris");
+      const host = yield* daemon(join(root, "k"), join(root, "developer-mode.json"));
+      const client = yield* host.connect;
+      const watch = client["developerMode.watch"]({});
+
+      for (const ws of [
+        workspace("app", app, "2026-01-01T00:00:00Z"),
+        workspace("forged", forged, "2026-01-02T00:00:00Z"),
+      ])
+        yield* Effect.provide(register(ws), host.services);
+      yield* until(watch, (m) => m.polarisWorkspaceId === "forged");
+      yield* client["developerMode.setWorkspace"]({ workspaceId: WorkspaceId.make("app") });
+
+      yield* Effect.provide(
+        Effect.flatMap(EventStore, (store) =>
+          store.commit({
+            commandId: null,
+            decide: () =>
+              Effect.succeed([
+                DomainEvent.cases.WorkspaceRemoved.make({ workspaceId: WorkspaceId.make("app") }),
+              ]),
+          })
+        ),
+        host.services
+      );
+
+      expect(yield* until(watch, (m) => m.polarisWorkspaceId !== "app")).toMatchObject({
+        polarisWorkspaceId: null,
+        polarisWorkspaceSetting: "chosen",
+      });
+    })
+  ));

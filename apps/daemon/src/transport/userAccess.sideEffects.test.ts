@@ -12,8 +12,10 @@ import {
   CommandId,
   EditPredictionRequest,
   PredictionRequest,
+  WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Layer, type Scope, Stream } from "effect";
+import { developerModeLayer, DeveloperModeRpcHandlers } from "../developerMode/index.ts";
 import { makeBenchDriver } from "../harness/bench/BenchDriver.ts";
 import type { HarnessDriver } from "../harness/HarnessDriver.ts";
 import { HarnessModelLists, HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
@@ -395,4 +397,57 @@ test("a socket-only process releases the lease it asked for and nobody else's", 
     if (previous === undefined) delete process.env.POLARIS_HOME;
     else process.env.POLARIS_HOME = previous;
   }
+});
+
+test("an agent can't turn the Polaris Workspace off, choose it, or go back to the remote (ENG-1402)", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const file = join(yield* temporary, "developer-mode.json");
+      const saved = () => (existsSync(file) ? readFileSync(file, "utf8") : null);
+
+      const handlers = DeveloperModeRpcHandlers.pipe(
+        Layer.provide(developerModeLayer({ file, fromSource: false })),
+        Layer.provide(EventStore.layerSqlite(":memory:"))
+      );
+
+      return yield* withCallers(handlers, ({ app, agent }) =>
+        Effect.gen(function* () {
+          const setting = Effect.map(
+            app["developerMode.get"]({}),
+            (mode) => mode.polarisWorkspaceSetting
+          );
+
+          const off = { workspaceId: null, off: true };
+          const chosen = { workspaceId: WorkspaceId.make("mine") };
+          const agentOff = yield* outcome(agent["developerMode.setWorkspace"](off));
+          const untouched = [yield* setting, saved()];
+
+          yield* app["developerMode.setWorkspace"](off);
+          const userOff = [yield* setting, saved()];
+
+          return {
+            agentOff,
+            untouched,
+            userOff: userOff[0],
+            agentChooses: yield* outcome(agent["developerMode.setWorkspace"](chosen)),
+            agentRestores: yield* outcome(
+              agent["developerMode.setWorkspace"]({ workspaceId: null })
+            ),
+            kept: (yield* setting) === userOff[0] && saved() === userOff[1],
+          };
+        })
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  const refused = "UserAccessRequired:developerMode.setWorkspace";
+
+  expect(result).toEqual({
+    agentOff: refused,
+    untouched: ["remote", null],
+    userOff: "off",
+    agentChooses: refused,
+    agentRestores: refused,
+    kept: true,
+  });
 });

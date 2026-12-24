@@ -1,5 +1,5 @@
 /** About on fixture Updates: every reachable phase and a fake-only interactive flow. */
-import { DeveloperMode, WorkspaceId } from "@polaris/protocol";
+import { DeveloperMode, type PolarisWorkspaceSetting, WorkspaceId } from "@polaris/protocol";
 import { Schema } from "effect";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
@@ -31,20 +31,27 @@ const Enabled = Schema.Struct({ enabled: Schema.Boolean });
 /** `#updates/developer` and `#updates/developer-dev`: About's Developer Mode on three Hosts. */
 const DEVELOPER_SCENES = new Set(["developer", "developer-dev"]);
 
-const developerMode = (stored: boolean, leases: number, workspace: string | null) =>
+const developerMode = (
+  stored: boolean,
+  leases: number,
+  workspace: string | null,
+  setting: PolarisWorkspaceSetting = "remote"
+) =>
   DeveloperMode.make({
     stored,
     leases,
     fromSource: false,
     effective: stored || leases > 0,
     polarisWorkspaceId: workspace === null ? null : WorkspaceId.make(workspace),
-    polarisWorkspaceSource: workspace === null ? null : "remote",
+    polarisWorkspaceSource:
+      workspace === null ? null : setting === "chosen" ? "override" : "remote",
+    polarisWorkspaceSetting: setting,
   });
 
 const developerModes = (dev: boolean) => ({
   local: developerMode(false, dev ? 1 : 0, "w-polaris"),
   "linux-vm": developerMode(false, dev ? 1 : 0, null),
-  pi: developerMode(false, dev ? 1 : 0, null),
+  pi: developerMode(false, dev ? 1 : 0, null, "off"),
 });
 
 const MB = 1_000_000;
