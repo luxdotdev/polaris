@@ -13,6 +13,7 @@ import {
 } from "./constants.ts";
 import { CrashSignature } from "./crashSignature.ts";
 import {
+  CrashOrigin,
   DiagnosticsBundleId,
   FeedbackContext,
   FeedbackId,
@@ -126,6 +127,8 @@ export const FeedbackRecord = Schema.Struct({
   sender: StoredFeedbackSender,
   context: FeedbackContext,
   crashSignature: Schema.NullOr(CrashSignature),
+  /** Missing on records from before V-455 and from apps that don't send it. */
+  crashOrigin: Schema.optionalKey(CrashOrigin),
   diagnostics: Schema.NullOr(StoredDiagnosticsRef),
   classification: Schema.NullOr(FeedbackClassification),
   issueDraft: Schema.NullOr(FeedbackIssueDraft),

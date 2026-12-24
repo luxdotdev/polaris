@@ -67,21 +67,35 @@ function quote(text: string) {
   return `${fence}\n${withoutMarker(text)}\n${fence}`;
 }
 
+/** The issue this Feedback closes into: a Host picks its signature, and text steers a guess. */
+function closesInto(record: FeedbackRecord, duplicate: Duplicate): Duplicate {
+  const exact = duplicate.duplicateMatch === "crash-signature";
+
+  return exact && record.crashOrigin === "this-computer" ? duplicate : distinct;
+}
+
+const WHY_POSSIBLE = {
+  semantic: "a model's guess",
+  "crash-signature": "the same Crash Signature, but not confirmed as this computer's crash",
+} as const;
+
 function describe(
   record: FeedbackRecord,
   draft: FeedbackIssueDraft,
   { classification }: Classified,
-  { duplicateOf, duplicateMatch }: Duplicate
+  duplicate: Duplicate
 ) {
+  const { duplicateOf, duplicateMatch } = duplicate;
+  const possible = duplicateMatch !== null && closesInto(record, duplicate) === distinct;
   const { sender, context, crashSignature } = record;
   const source = sender.kind === "account" ? `Account: ${sender.login}` : "Anonymous";
 
   return [
     `${classification.kind} · Severity: ${classification.severity}`,
     ...(crashSignature ? [`Reported signature (unverified): ${crashSignature}`] : []),
-    ...(duplicateMatch === "semantic"
+    ...(possible
       ? [
-          `Possible duplicate of ${duplicateOf} (a model's guess: compare them before closing either)`,
+          `Possible duplicate of ${duplicateOf} (${WHY_POSSIBLE[duplicateMatch]}: compare them before closing either)`,
         ]
       : []),
     "Summary (model-written)",
@@ -125,8 +139,7 @@ export async function file(
     description: describe(record, issueDraft, classified, duplicate),
   });
 
-  // Feedback text steers a semantic match, so only an exact Crash Signature closes an issue (V-451).
-  const exact = duplicate.duplicateMatch === "crash-signature" ? duplicate : distinct;
+  const exact = closesInto(record, duplicate);
 
   if (exact.duplicateOf) await markDuplicate(issue.identifier, exact.duplicateOf);
 
