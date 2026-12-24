@@ -1,8 +1,16 @@
 /** Links in a command's output (ENG-1173): what each opens, and where relative paths resolve. */
 import "../../../test/dom.testing.ts";
-import { SessionId, TurnItem, WorkspaceId } from "@polaris/protocol";
+import {
+  ConstellationId,
+  SessionId,
+  TaskId,
+  TurnItem,
+  WorkspaceId,
+  WorktreeSetupRun,
+} from "@polaris/protocol";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { editorRoute } from "../../../routes/editor.ts";
@@ -19,6 +27,7 @@ import { completedItemView } from "../model/items.ts";
 import { Command } from "./command.tsx";
 import { clearFolds } from "./commandFold.ts";
 import { subjectAt } from "./menuSubject.ts";
+import { SetupCard } from "./SetupCard.tsx";
 
 const HOST = "pi";
 
@@ -42,13 +51,8 @@ afterEach(() => {
   standInBridge(null);
 });
 
-/** A failed command, so its output starts open, in a session at `/code/repo`. */
+/** A failed command, so its output starts open. */
 const mount = (output: string, cwd = "/code/repo") => {
-  const store = createStore<AppState>(() => ({
-    ...initialState,
-    hostModels: { [HOST]: hostModel([{ id: "repo" }]) },
-  }));
-
   const item = TurnItem.cases.CommandExecution.make({
     id: "c",
     command: "bun check",
@@ -57,6 +61,16 @@ const mount = (output: string, cwd = "/code/repo") => {
     exitCode: 1,
     status: "failed",
   });
+
+  show(<Command item={asCommand(completedItemView(item))} hue="codex" />);
+};
+
+/** `children` in a session at `/code/repo`. */
+const show = (children: ReactNode) => {
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hostModels: { [HOST]: hostModel([{ id: "repo" }]) },
+  }));
 
   render(
     <AppProvider
@@ -77,7 +91,7 @@ const mount = (output: string, cwd = "/code/repo") => {
           root: "/code/repo",
         }}
       >
-        <Command item={asCommand(completedItemView(item))} hue="codex" />
+        {children}
       </EditorPlaceProvider>
     </AppProvider>
   );
@@ -124,4 +138,30 @@ test("a localhost URL opens in the session's Browser, on the session's Host", as
   await act(drained);
 
   expect(bridge.sent("browser.openTab")).toEqual([{ ...SESSION, url: "http://localhost:5173/" }]);
+});
+
+test("a worktree setup's output links too, from the worktree it ran in", () => {
+  show(
+    <SetupCard
+      setup={WorktreeSetupRun.make({
+        id: "setup",
+        constellationId: ConstellationId.make("c"),
+        taskId: TaskId.make("A1"),
+        command: "bun run setup",
+        cwd: "/code/worktrees/A1",
+        status: "failed",
+        output: "scripts/setup.ts:8:3 failed",
+        exitCode: 1,
+        startedAt: "2026-10-02T00:00:00.000Z",
+        endedAt: "2026-10-02T00:00:01.000Z",
+      })}
+    />
+  );
+  fireEvent.click(screen.getByRole("link", { name: "scripts/setup.ts:8:3" }));
+
+  expect(editorRoute.getState().request).toMatchObject({
+    path: "/code/worktrees/A1/scripts/setup.ts",
+    line: 8,
+    column: 3,
+  });
 });
