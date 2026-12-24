@@ -5,12 +5,15 @@ import {
   type AlwaysFacts,
   ApprovalDecision,
   type ApprovalRequest,
+  askedText,
   Command,
+  hiddenNote,
   PairingId,
   plainAlwaysAllowed,
   RequestId,
   type SessionId,
 } from "@polaris/protocol";
+import { hasUnseen, showsRequest, statesRequest } from "@polaris/protocol/relay";
 import { Match, Predicate } from "effect";
 
 /** How to answer an approval. */
@@ -54,3 +57,43 @@ export const approvalCommand = (
       })
     ),
   });
+
+/** What to show of an approval, and whether what it shows is enough to approve it. */
+export interface ApprovalDisplay {
+  /** What it asks to run or change: a command's exact text, else its detail, else its title. */
+  readonly text: string;
+  /** Its title, where that says more than `text`; for a command, the agent's own words. */
+  readonly title: string | null;
+  /** Why it can't be approved from `text` and `title`; null when it can. */
+  readonly note: string | null;
+}
+
+const noteOf = (request: ApprovalRequest, shown: string): string | null => {
+  const hidden = hiddenNote(request);
+
+  if (hidden !== null) return hidden;
+
+  if (!statesRequest(request)) return "Some of this request isn't shown.";
+
+  if (hasUnseen(`${request.title}${shown}`.replaceAll("\n", "")))
+    return "This request holds characters you can't see.";
+
+  return showsRequest(shown, request) ? null : "This request is too long to approve here.";
+};
+
+/**
+ * What an Extension shows before it offers Approve, by the rules Polaris's own notifications
+ * follow (V-564). Offer it only while `note` is null and `text` and `title` are wholly on screen;
+ * else show `note` and send the user to Polaris. Deny is always safe to offer.
+ */
+export const approvalDisplay = (request: ApprovalRequest): ApprovalDisplay => {
+  const text = askedText(request);
+  const title = request.title === text ? null : request.title;
+  const exact = request.kind === "command" && request.commandText !== undefined;
+
+  return {
+    text,
+    title,
+    note: noteOf(request, exact || title === null ? text : `${title}\n${text}`),
+  };
+};

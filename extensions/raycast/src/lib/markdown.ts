@@ -24,3 +24,23 @@ export const fence = (text: string): string => {
 
   return `${ticks}text\n${text}\n${ticks}`;
 };
+
+/** The code block's room beside a list; Raycast doesn't say that it wraps a longer line. */
+const CODE_COLUMNS = 48;
+
+const NBSP = "\u00A0";
+
+/** Exact text that shows whole: a code block, or a quote that wraps where a line is too long for one. */
+export const exact = (text: string): string => {
+  const lines = text.split("\n");
+
+  if (lines.every((line) => line.length <= CODE_COLUMNS)) return fence(text);
+
+  return lines
+    .map((line) => {
+      const spaced = line.replaceAll(/^ | (?= )/g, NBSP).replaceAll(SPECIAL, (char) => `\\${char}`);
+
+      return `> ${spaced.replaceAll("=", "\\=") || NBSP}`;
+    })
+    .join("\\\n");
+};

@@ -10,9 +10,13 @@ even-realities/evenhub-templates@8cb01354 (MIT; see `ATTRIBUTION.md`).
 | Screen | Shows | Tap | Hold | Double-tap |
 |---|---|---|---|---|
 | Sessions | every paired Host's sessions: Needs you, then Working, then Idle, then the rest | open the session | | exit (asks first) |
-| Session | title, state, Host; the oldest approval's title and detail, or the last reply | actions | speak a reply | back |
+| Session | title, state, Host; what the oldest approval asks (a command's exact text first), or the last reply | actions | speak a reply | back |
 | Actions | Approve / Deny (Allow once / Deny for a data source, an origin, or computer use: "Use ‹app›?", "Take mouse and keyboard?"; an Extension can't always-allow), a question's options, Interrupt, Continue (after an interrupted Turn), fixed replies, Speak a reply | run it | | back |
 | Voice | live text while you hold; then Send / Retry / Cancel | stop, or choose | release stops | cancel |
+
+Approve shows only when the whole request is on the glasses. One that hides something, is longer than
+the screen's ten rows (`src/model/fits.ts`, measured in the simulator) or holds characters the font
+leaves blank says so, and "Approve it in the Polaris app."; Deny stays.
 
 An approval that arrives while the app is open jumps to the front, unless you are speaking; then it
 jumps once the voice screen closes. Voice streams the glasses' microphone (16 kHz s16le mono PCM)

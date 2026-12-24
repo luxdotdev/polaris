@@ -11,7 +11,13 @@ export {
   type SubscribeSessionOptions,
 } from "./client.ts";
 
-export { alwaysAllowable, type ApprovalRef, type ApprovalResponse } from "./approvals.ts";
+export {
+  alwaysAllowable,
+  approvalDisplay,
+  type ApprovalDisplay,
+  type ApprovalRef,
+  type ApprovalResponse,
+} from "./approvals.ts";
 
 /** What a button that allows an approval once is called: "Approve", or "Allow once". */
 export { approveLabel } from "@polaris/protocol";

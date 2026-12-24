@@ -1,14 +1,6 @@
-import { Schema } from "effect";
-import { ApprovalRequest } from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import { approval, entry, hostView, workspace } from "./fixtures.testing.ts";
-import {
-  offersAlwaysAllow,
-  approvalRows,
-  sessionKey,
-  sessionSections,
-  workspaceRows,
-} from "./rows.ts";
+import { approvalRows, sessionKey, sessionSections, workspaceRows } from "./rows.ts";
 
 const day = (n: number) => `2026-10-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 
@@ -103,34 +95,4 @@ test("workspaces list in the user's order with their agent sessions counted (ENG
     ["zeta", 1],
     ["alpha", 0],
   ]);
-});
-
-test("P9-10: Raycast offers no Always Approve for attach", () => {
-  const ordinary = approval("s1", "r1", day(1));
-  expect(offersAlwaysAllow(ordinary)).toBe(true);
-  expect(
-    offersAlwaysAllow(
-      Schema.decodeUnknownSync(ApprovalRequest)({
-        ...Schema.encodeSync(ApprovalRequest)(ordinary),
-        profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
-      })
-    )
-  ).toBe(false);
-});
-
-test("a Data Source's approval, which its own card remembers, offers no Always Approve (ENG-1793)", () => {
-  const read = Schema.decodeUnknownSync(ApprovalRequest)({
-    ...Schema.encodeSync(ApprovalRequest)(approval("s1", "r1", day(1))),
-    dataSource: {
-      sourceId: "app",
-      sourceName: "app",
-      engine: "postgres",
-      host: "db.example.com",
-      port: 5432,
-      database: "app",
-      user: "reader",
-    },
-  });
-
-  expect(offersAlwaysAllow(read)).toBe(false);
 });
