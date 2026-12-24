@@ -34,8 +34,18 @@ interface RequestRow {
   readonly asked: string | null;
 }
 
-/** The Send a card shows. Another method or path that joined the card isn't the one allowed. */
-const askedOf = ({ method, path }: Pick<OriginApproval, "method" | "path">) => `${method} ${path}`;
+/** All a card shows of its Send. Another Send that joined the card isn't the one allowed. */
+const askedOf = (send: OriginApproval) =>
+  JSON.stringify([
+    send.origin,
+    send.method,
+    send.path,
+    send.write,
+    send.variable ?? null,
+    send.environment ?? null,
+    send.tokenSource?.file ?? null,
+    send.tokenSource?.name ?? null,
+  ]);
 
 export class OriginApprovalStore {
   constructor(readonly db: Database) {

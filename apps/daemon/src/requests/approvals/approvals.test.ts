@@ -16,10 +16,12 @@ import { DataDatabase } from "../../data/database.ts";
 import { decideSession } from "../../engine/session.ts";
 import { seedDataSession, started } from "../../data/approvals.testing.ts";
 import {
+  OriginApprovalRequired,
   OriginApprovals,
   READS_ONLY,
   originApprovalsLayer,
   originGate,
+  type AgentSend,
   type OwnerLookup,
 } from "./index.ts";
 
@@ -233,6 +235,34 @@ test("an Allow once goes to the Send its card showed, not to another that joined
       expect(yield* send("POST", undefined, id)).toBeUndefined();
     })
   ));
+
+for (const [shown, other] of [
+  [
+    { tokenSource: { file: ".env", name: "STAGING_TOKEN" } },
+    { tokenSource: { file: ".env", name: "LIVE_TOKEN" } },
+  ],
+  [
+    { variable: "api", environment: "staging" },
+    { variable: "api", environment: "live" },
+  ],
+] satisfies ReadonlyArray<readonly [Partial<AgentSend>, Partial<AgentSend>]>)
+  test(`an Allow once isn't spent by a Send whose card would name another ${Object.keys(shown).at(-1)}`, () =>
+    run(
+      Effect.gen(function* () {
+        const approvals = yield* OriginApprovals;
+        const base = { url: `${API}/v1/items`, method: "POST" } as const;
+        const first = yield* Effect.flip(approvals.require(sessionId, { ...base, ...shown }));
+
+        if (!Predicate.isTagged(first, "OriginApprovalRequired")) throw new Error(first.message);
+        const { approvalId } = first;
+        yield* respond(approvalId, ApprovalDecision.cases.Allow.make({ remember: false }));
+
+        expect(
+          yield* Effect.flip(approvals.require(sessionId, { ...base, ...other }, { approvalId }))
+        ).toBeInstanceOf(OriginApprovalRequired);
+        yield* approvals.require(sessionId, { ...base, ...shown }, { approvalId });
+      })
+    ));
 
 test("a remembered Allow with no scope covers reads only", () =>
   run(
