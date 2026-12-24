@@ -1,5 +1,6 @@
 import { isAPIError } from "better-auth/api";
 import { Schema } from "effect";
+import { GITHUB_REFUSED } from "../auth/github.ts";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
@@ -92,18 +93,26 @@ const tryAgain = (config: AccountsConfig, again: string | null) => {
   return retry === undefined ? undefined : `<p><a href="${escape(retry)}">Try again</a></p>`;
 };
 
+/** What the page says, and its status: 502 when GitHub was at fault, else 400. */
+const failureOf = (error: string | null) => {
+  switch (error) {
+    case GITHUB_UNAVAILABLE:
+      return { what: "GitHub didn't answer, so you aren't signed in.", status: 502 };
+    case GITHUB_REFUSED:
+      return { what: "GitHub refused the request, so you aren't signed in.", status: 502 };
+    default:
+      return { what: "GitHub didn't sign you in.", status: 400 };
+  }
+};
+
 /** `/sign-in/failed`: where Better Auth sends a browser whose GitHub sign-in didn't finish. */
 const failedPage = (config: AccountsConfig, query: URLSearchParams) => {
-  const unavailable = query.get("error") === GITHUB_UNAVAILABLE;
-
-  const what = unavailable
-    ? "GitHub didn't answer, so you aren't signed in."
-    : "GitHub didn't sign you in.";
+  const { what, status } = failureOf(query.get("error"));
 
   const next =
     tryAgain(config, query.get("again")) ?? "<p>Start again from where you were signing in.</p>";
 
-  return html("Can't sign in", `<p>${what}</p>${next}`, unavailable ? 502 : 400);
+  return html("Can't sign in", `<p>${what}</p>${next}`, status);
 };
 
 /** Better Auth's redirect to GitHub, or undefined when it refuses a changed or expired request. */
