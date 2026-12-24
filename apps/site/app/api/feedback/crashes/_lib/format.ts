@@ -53,15 +53,11 @@ export interface DailyWatermark {
 }
 
 /** Linear priority scale: 1 Urgent, 2 High, 3 Medium, 4 Low. */
-export type CrashPriority = 2 | 3 | 4;
+export type CrashPriority = 3 | 4;
 
-/** Linear priority from established Hosts; never Urgent, which stays a human call (V-463). */
+/** Linear priority from established Hosts; High and Urgent stay a human call (V-463, V-487). */
 export function priorityForHosts(establishedHosts: number): CrashPriority {
-  if (establishedHosts >= 5) return 2;
-
-  if (establishedHosts >= 2) return 3;
-
-  return 4;
+  return establishedHosts >= 2 ? 3 : 4;
 }
 
 /** True when `candidate` is more urgent than `current` (0 means unset in Linear). */

@@ -11,6 +11,7 @@ import {
   SHARED_MEMORY_LIMITS,
   type SharedMemoryBrief,
   Timestamp,
+  visibleText,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -40,10 +41,17 @@ const decodeSummaries = Schema.decodeUnknownSync(Schema.Array(SummaryRow));
 
 const decodeLessons = Schema.decodeUnknownSync(Schema.Array(FullRow));
 
+/** An older lesson's text may hide characters; one with nothing else still needs a title and a body. */
+const shown = (stored: string) => {
+  const text = visibleText(stored);
+
+  return /\S/u.test(text) ? text : "(only hidden characters)";
+};
+
 const toSummary = (row: typeof SummaryRow.Type): LessonSummary => ({
   id: row.id,
   revision: row.revision,
-  title: row.title,
+  title: shown(row.title),
   scope:
     row.workspace_id === null
       ? LessonScope.cases.Host.make({})
@@ -58,7 +66,10 @@ const toSummary = (row: typeof SummaryRow.Type): LessonSummary => ({
   protection: row.protected === 1 ? "user-protected" : "ordinary",
 });
 
-const toLesson = (row: typeof FullRow.Type): Lesson => ({ ...toSummary(row), body: row.body });
+const toLesson = (row: typeof FullRow.Type): Lesson => ({
+  ...toSummary(row),
+  body: shown(row.body),
+});
 
 export const scopeToken = (workspaceId: WorkspaceId | null) =>
   workspaceId === null ? "host" : digest(["workspace", workspaceId]);
