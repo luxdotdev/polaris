@@ -7,17 +7,17 @@ import { upstashTelemetry } from "../../../telemetry/v1/_lib/store";
 import { unavailable } from "../../v1/_lib/http";
 import { createAxiomCrashSource, previousUtcDay, type CrashSourceConfig } from "./axiom";
 import { linearCrashTracker } from "./linear";
-import { syncDailyCrashes, type CrashSyncResult, type DailyOpenBudget } from "./sync";
+import { syncDailyCrashes, type CrashSyncResult, type DailyIssueBudget } from "./sync";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 const sha256Digest = (value: string) => createHash("sha256").update(value).digest();
 
-const OPEN_BUDGET_KEY_PREFIX = "polaris:feedback:crashes:opened:";
+const BUDGET_KEY_PREFIX = "polaris:feedback:crashes:";
 
-const OPEN_BUDGET_TTL_SECONDS = 48 * 60 * 60;
+const BUDGET_TTL_SECONDS = 48 * 60 * 60;
 
-const CONSUME_OPEN_SLOT_LUA = [
+const CONSUME_SLOT_LUA = [
   'local current = tonumber(redis.call("GET", KEYS[1]) or "0")',
   "if current >= tonumber(ARGV[1]) then return 0 end",
   'redis.call("INCR", KEYS[1])',
@@ -29,31 +29,31 @@ const decodeFlag = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ result: Schema.Literals([0, 1]) }))
 );
 
-/** Atomic per-UTC-day cap on newly opened Crash Signature issues stored in Upstash Redis. */
-export function upstashOpenBudget(
+/** Atomic per-UTC-day caps on opened and on reopened Crash Signature issues, stored in Upstash Redis. */
+export function upstashIssueBudget(
   url: string,
   token: string,
   fetcher: Fetcher = fetch
-): DailyOpenBudget {
+): DailyIssueBudget {
   return {
-    consume: async (day, limit) => {
+    consume: async (write, day, limit) => {
       const response = await fetcher(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify([
           "EVAL",
-          CONSUME_OPEN_SLOT_LUA,
+          CONSUME_SLOT_LUA,
           1,
-          `${OPEN_BUDGET_KEY_PREFIX}${day}`,
+          `${BUDGET_KEY_PREFIX}${write}:${day}`,
           limit,
-          OPEN_BUDGET_TTL_SECONDS,
+          BUDGET_TTL_SECONDS,
         ]),
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(2_000),
       });
 
-      if (!response.ok) throw new Error("Crash open budget store refused a command");
+      if (!response.ok) throw new Error("Crash issue budget store refused a command");
 
       return decodeFlag(await response.text()).result === 1;
     },
@@ -134,9 +134,9 @@ function createRedisServices(env: Env, fetcher: Fetcher, now: () => number) {
     now,
   }).has;
 
-  const openBudget = upstashOpenBudget(redis.url, redis.token, fetcher);
+  const issueBudget = upstashIssueBudget(redis.url, redis.token, fetcher);
 
-  return { isReleased, openBudget };
+  return { isReleased, issueBudget };
 }
 
 /** Builds the daily Vercel cron handler for Diagnostics crashes without Feedback (ENG-1674). */
@@ -155,7 +155,7 @@ export function createCrashCron(env: Env, fetcher: Fetcher = fetch, now = Date.n
       day: previousUtcDay(now()),
       crashes: createAxiomCrashSource(axiom),
       isReleased: redis.isReleased,
-      openBudget: redis.openBudget,
+      issueBudget: redis.issueBudget,
       tracker: linearCrashTracker(),
     });
   });

@@ -4,6 +4,7 @@ import {
   CRASH_ROLLING_WINDOW_DAYS,
   rollingCrashWindow,
   type CrashBreakdown,
+  type CrashRegistration,
   type DailyCrashBucket,
   type RollingCrashSource,
   type RollingCrashSummary,
@@ -35,16 +36,25 @@ export const MIN_HOSTS_TO_OPEN = 3;
 /** Minimum established Hosts on strictly newer published Releases before reopening (V-448, V-463). */
 export const MIN_HOSTS_TO_REOPEN = 3;
 
-/** Maximum issues opened or reopened per UTC day, shared by both (V-448, V-463). */
-export const MAX_ISSUES_OPENED_PER_DAY = 10;
+/** Distinct registration days those Hosts must span, so one day's batch can't file (V-487). */
+export const MIN_REGISTRATION_DAYS = 3;
+
+/** Maximum issues opened per UTC day (V-448). */
+export const MAX_ISSUES_OPENED_PER_DAY = 7;
+
+/** Maximum issues reopened per UTC day; neither budget can spend the other's (V-487). */
+export const MAX_ISSUES_REOPENED_PER_DAY = 3;
 
 export type ReleaseCheck = (entry: {
   readonly channel: TelemetryChannel;
   readonly appVersion: string;
 }) => Promise<boolean>;
 
-export interface DailyOpenBudget {
-  readonly consume: (day: string, limit: number) => Promise<boolean>;
+export type IssueWrite = "opened" | "reopened";
+
+/** Counts opens and reopens separately. */
+export interface DailyIssueBudget {
+  readonly consume: (write: IssueWrite, day: string, limit: number) => Promise<boolean>;
 }
 
 export interface CrashSyncDeps {
@@ -52,8 +62,9 @@ export interface CrashSyncDeps {
   readonly windowDays?: number;
   readonly minHostsToOpen?: number;
   readonly minHostsToReopen?: number;
-  readonly maxIssuesPerDay?: number;
-  readonly openBudget?: DailyOpenBudget;
+  readonly maxOpenedPerDay?: number;
+  readonly maxReopenedPerDay?: number;
+  readonly issueBudget?: DailyIssueBudget;
   readonly crashes: RollingCrashSource;
   readonly isReleased: ReleaseCheck;
   readonly tracker: CrashIssueTracker;
@@ -76,8 +87,9 @@ interface SyncContext {
   readonly endDay: string;
   readonly minHostsToOpen: number;
   readonly minHostsToReopen: number;
-  readonly maxIssuesPerDay: number;
-  readonly openBudget: DailyOpenBudget;
+  readonly maxOpenedPerDay: number;
+  readonly maxReopenedPerDay: number;
+  readonly issueBudget: DailyIssueBudget;
   readonly meta: EngMetadata;
   readonly tracker: CrashIssueTracker;
 }
@@ -87,15 +99,16 @@ const PROCESS_LABELS: Readonly<Record<ProcessKind, string>> = {
   client: "Desktop",
 };
 
-function createMemoryOpenBudget(): DailyOpenBudget {
+function createMemoryIssueBudget(): DailyIssueBudget {
   const counts = new Map<string, number>();
 
   return {
-    consume: async (day, limit) => {
-      const current = counts.get(day) ?? 0;
+    consume: async (write, day, limit) => {
+      const key = `${write}:${day}`;
+      const current = counts.get(key) ?? 0;
 
       if (current >= limit) return false;
-      counts.set(day, current + 1);
+      counts.set(key, current + 1);
 
       return true;
     },
@@ -141,6 +154,9 @@ function maxOf<K extends "affectedHosts" | "establishedHosts">(
 
 const maxHosts = (rows: ReadonlyArray<{ readonly affectedHosts: number }>) =>
   maxOf(rows, "affectedHosts");
+
+const registrationDays = (rows: ReadonlyArray<CrashRegistration>): number =>
+  new Set(rows.map((row) => row.day)).size;
 
 function filterDayBucket(
   bucket: DailyCrashBucket,
@@ -224,7 +240,11 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
 
     if (versions.length === 0 || !firstDay) return null;
 
-    if (allowed.size === pairs.size) return summary;
+    const registrations = summary.registrations.filter((row) =>
+      isAllowed(row.channel, row.appVersion)
+    );
+
+    if (allowed.size === pairs.size) return { ...summary, registrations };
 
     const firstSeen = days.reduce(
       (min, d) => (d.firstSeen < min ? d.firstSeen : min),
@@ -241,6 +261,7 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
       crashes: days.reduce((sum, d) => sum + d.crashes, 0),
       affectedHosts: Math.min(summary.affectedHosts, maxHosts(versions)),
       establishedHosts: Math.min(summary.establishedHosts, maxOf(versions, "establishedHosts")),
+      registrations,
       firstSeen,
       lastSeen,
       versions,
@@ -252,7 +273,9 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
 async function openIssue(summary: RollingCrashSummary, ctx: SyncContext): Promise<Outcome> {
   if (summary.establishedHosts < ctx.minHostsToOpen) return "skipped";
 
-  if (!(await ctx.openBudget.consume(ctx.runDay, ctx.maxIssuesPerDay))) return "skipped";
+  if (registrationDays(summary.registrations) < MIN_REGISTRATION_DAYS) return "skipped";
+
+  if (!(await ctx.issueBudget.consume("opened", ctx.runDay, ctx.maxOpenedPerDay))) return "skipped";
 
   const created = await ctx.tracker.create({
     id: crashIssueUuid(summary.signature),
@@ -275,10 +298,10 @@ async function openIssue(summary: RollingCrashSummary, ctx: SyncContext): Promis
   return "opened";
 }
 
-function strictlyNewerVersions(
-  versions: ReadonlyArray<VersionCrashCount>,
+function strictlyNewerVersions<A extends Pick<VersionCrashCount, "appVersion">>(
+  versions: ReadonlyArray<A>,
   previous: Version
-): ReadonlyArray<VersionCrashCount> {
+): ReadonlyArray<A> {
   return versions.filter((row) => {
     const parsed = parseVersion(row.appVersion);
 
@@ -374,6 +397,10 @@ async function handleClosedIssue(
 
   if (newerHosts < ctx.minHostsToReopen) return "skipped";
 
+  const newerRegistrations = strictlyNewerVersions(summary.registrations, previous);
+
+  if (registrationDays(newerRegistrations) < MIN_REGISTRATION_DAYS) return "skipped";
+
   const newest = highestVersion(
     newer.map((row) => parseVersion(row.appVersion)).filter((v): v is Version => v !== null)
   );
@@ -388,7 +415,8 @@ async function handleClosedIssue(
     (label) => label.id === regressionId || label.name === "Regression"
   );
 
-  if (!(await ctx.openBudget.consume(ctx.runDay, ctx.maxIssuesPerDay))) return "skipped";
+  if (!(await ctx.issueBudget.consume("reopened", ctx.runDay, ctx.maxReopenedPerDay)))
+    return "skipped";
 
   const candidatePriority = priorityForHosts(newerHosts);
   const update: ReopenDraft = { id: issue.id, stateId: ctx.meta.stateId };
@@ -436,8 +464,9 @@ export async function syncDailyCrashes({
   windowDays = CRASH_ROLLING_WINDOW_DAYS,
   minHostsToOpen = MIN_HOSTS_TO_OPEN,
   minHostsToReopen = MIN_HOSTS_TO_REOPEN,
-  maxIssuesPerDay = MAX_ISSUES_OPENED_PER_DAY,
-  openBudget = createMemoryOpenBudget(),
+  maxOpenedPerDay = MAX_ISSUES_OPENED_PER_DAY,
+  maxReopenedPerDay = MAX_ISSUES_REOPENED_PER_DAY,
+  issueBudget = createMemoryIssueBudget(),
   crashes,
   isReleased,
   tracker,
@@ -467,8 +496,10 @@ export async function syncDailyCrashes({
     else counts.skipped += 1;
   }
 
+  // Registration days first: they take time to collect, a day's batch of installations doesn't.
   released.sort(
     (a, b) =>
+      registrationDays(b.registrations) - registrationDays(a.registrations) ||
       b.establishedHosts - a.establishedHosts ||
       b.affectedHosts - a.affectedHosts ||
       b.crashes - a.crashes
@@ -480,8 +511,9 @@ export async function syncDailyCrashes({
     endDay,
     minHostsToOpen,
     minHostsToReopen,
-    maxIssuesPerDay,
-    openBudget,
+    maxOpenedPerDay,
+    maxReopenedPerDay,
+    issueBudget,
     meta,
     tracker,
   };
