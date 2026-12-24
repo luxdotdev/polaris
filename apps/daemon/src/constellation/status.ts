@@ -256,7 +256,7 @@ const taskLines = (
 
   lines.push(
     ...(view.held?.agreement(task.id) === true
-      ? [`  Agreement: held from ${task.id}'s pairs until it settles.`]
+      ? [`  Agreement: held from every agent until ${task.id} settles.`]
       : agreementLines(task, host?.agreements))
   );
 

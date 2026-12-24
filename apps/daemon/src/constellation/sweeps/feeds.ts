@@ -3,11 +3,17 @@
  * caller is served them while paired Sweeps run (V-421): the same `pairingVisibility` rule as
  * the history tools. The user's own Clients are never filtered.
  */
-import { HostStreamItem, type SessionId } from "@polaris/protocol";
-import { Effect, Match } from "effect";
+import {
+  type DomainEvent,
+  HostStreamItem,
+  type SessionId,
+  SessionSummary,
+} from "@polaris/protocol";
+import { Effect, Match, Predicate, Struct } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { sessionOf } from "../../store/eventStreams.ts";
 import type { Actor } from "../../transport/actor.ts";
+import { type TranscriptHold, transcriptHold, withoutWords } from "./transcripts.ts";
 import {
   type PairingVisibility,
   pairingVisibility,
@@ -42,6 +48,26 @@ export const feedVisibility = (reader: FeedReader): ((model: FeedModel) => Pairi
   };
 };
 
+/** `feedVisibility` with whose Turns `reader` may not read (V-403); the user reads them all. */
+export const feedAccess = (reader: FeedReader) => {
+  const visibilityOf = feedVisibility(reader);
+
+  return (model: FeedModel) => {
+    const visibility = visibilityOf(model);
+
+    const holds: TranscriptHold =
+      reader.kind === "user"
+        ? () => null
+        : transcriptHold(
+            model,
+            visibility,
+            reader.kind === "agentSession" ? reader.sessionId : null
+          );
+
+    return { visibility, holds };
+  };
+};
+
 const WORKSPACE_EVENTS = new Set(["WorkspaceRegistered", "WorkspaceUpdated", "WorkspaceRemoved"]);
 
 const visibleEvent = (
@@ -60,6 +86,52 @@ const visibleEvent = (
   );
 };
 
+/** What a held session's events may say on the Host feed: its state, none of its words. */
+const STATE_EVENTS = new Set<DomainEvent["_tag"]>([
+  "SessionCreated",
+  "SessionStateChanged",
+  "SessionPinned",
+  "SessionSeenChanged",
+  "SessionResumeAtResetChanged",
+  "SessionPermissionModeChanged",
+  "SessionModelChanged",
+  "SessionSetupChanged",
+  "SessionBackgroundTasksChanged",
+  "InterruptRequested",
+  "InterruptUnconfirmed",
+]);
+
+/** A Host feed item for an agent that is no pair: a held session keeps its state only (V-403). */
+export const stateOnlyHostItem = (
+  item: HostStreamItem,
+  holds: TranscriptHold
+): HostStreamItem | null => {
+  if (Predicate.isTagged(item, "Snapshot"))
+    return item.sessions.every((row) => holds(row.session.id) === null)
+      ? item
+      : HostStreamItem.cases.Snapshot.make({
+          ...item,
+          sessions: item.sessions.map((row) =>
+            holds(row.session.id) === null
+              ? row
+              : new SessionSummary(
+                  Struct.assign(row, {
+                    session: withoutWords(row.session),
+                    pendingApprovals: [],
+                    lastTurnPreview: null,
+                    subagents: [],
+                  })
+                )
+          ),
+        });
+
+  if (!Predicate.isTagged(item, "Event")) return item;
+  const { event } = item.envelope;
+  const owner = sessionOf(event);
+
+  return owner === null || STATE_EVENTS.has(event._tag) || holds(owner) === null ? item : null;
+};
+
 /**
  * A Host feed item for a confined reader, or null to leave it out: its own sessions' rows and
  * events and the Workspaces only. Host-level records (Constellations, worktrees, leases, Review
@@ -67,9 +139,9 @@ const visibleEvent = (
  */
 export const confinedHostItem = (
   item: HostStreamItem,
-  visibility: PairingVisibility
+  { visibility, holds }: { readonly visibility: PairingVisibility; readonly holds: TranscriptHold }
 ): HostStreamItem | null => {
-  if (visibility.sides.length === 0) return item;
+  if (visibility.sides.length === 0) return stateOnlyHostItem(item, holds);
 
   return Match.valueTags(item, {
     Snapshot: (snapshot) =>

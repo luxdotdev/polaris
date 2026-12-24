@@ -12,7 +12,11 @@ import {
   type TurnItem,
 } from "@polaris/protocol";
 import { Data, Effect, Predicate } from "effect";
-import { pairingVisibility, type PairingVisibility } from "../../constellation/sweeps/index.ts";
+import {
+  pairingVisibility,
+  type TranscriptHold,
+  transcriptHold,
+} from "../../constellation/sweeps/index.ts";
 import type { Blamed, Origins } from "../../origins/index.ts";
 import type { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
@@ -189,17 +193,17 @@ const nextHint = (sessions: ReadonlyArray<OriginSession>) => {
 
 /** The sessions the caller may read, and a line for those a running paired review holds from it. */
 const readable = (
-  visibility: PairingVisibility,
+  holds: TranscriptHold,
   privacy: SessionReadAccess,
   sessions: ReadonlyArray<OriginSession>
 ) => {
   const visible = sessions.filter((origin) => !privacy.hides(origin.sessionId));
-  const shown = visible.filter((origin) => !visibility.hidesSession(origin.sessionId));
-  const held = visible.length - shown.length;
+  const shown = visible.filter((origin) => holds(origin.sessionId) === null);
+  const reviews = visible.flatMap((origin) => holds(origin.sessionId) ?? []);
+  const held = reviews.length;
 
   for (const origin of shown.slice(0, SESSIONS_SHOWN))
     if (origin.turns.length > 0) privacy.copies(origin.sessionId);
-  const reviews = visibility.sides.map((side) => side.review).join(", ");
 
   return {
     shown,
@@ -208,7 +212,7 @@ const readable = (
       held === 0
         ? []
         : [
-            `${held} other Agent Session${held === 1 ? "" : "s"} wrote them too; you work alone until ${reviews} settles, so their Turns are held from you.`,
+            `${held} other Agent Session${held === 1 ? "" : "s"} wrote them too; their Turns are held from every agent until ${[...new Set(reviews)].join(", ")} settles.`,
           ],
   };
 };
@@ -225,7 +229,7 @@ const forLines = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   origins: Origins["Service"],
   caller: AgentSession,
-  visibility: PairingVisibility,
+  holds: TranscriptHold,
   path: string,
   range: { readonly start: number; readonly end: number } | null
 ) {
@@ -259,7 +263,7 @@ const forLines = Effect.fnUntraced(function* (
 
   return yield* readWithSessionPrivacy(store, caller.id, (privacy) =>
     Effect.gen(function* () {
-      const { shown, held, none } = readable(visibility, privacy, matched.sessions);
+      const { shown, held, none } = readable(holds, privacy, matched.sessions);
 
       const body = none
         ? [NONE_HERE]
@@ -283,14 +287,14 @@ const forCommit = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   origins: Origins["Service"],
   caller: AgentSession,
-  visibility: PairingVisibility,
+  holds: TranscriptHold,
   sha: string
 ) {
   const sessions = yield* origins.forCommit(caller.workspaceId, sha);
 
   return yield* readWithSessionPrivacy(store, caller.id, (privacy) =>
     Effect.gen(function* () {
-      const { shown, held, none } = readable(visibility, privacy, sessions);
+      const { shown, held, none } = readable(holds, privacy, sessions);
 
       const body = none
         ? [NONE_HERE.replace("these lines", "the lines this commit added")]
@@ -317,12 +321,12 @@ export const sessionOriginTools = (
 
       if (caller === undefined) return OriginsOutcome.NoCaller();
 
-      // A pair's worker of running paired Sweeps is shown its own pair's sessions only (ENG-1102).
-      const visibility = pairingVisibility(model, callerId);
+      // No agent is shown a running pair's Turns, nor a pair any but its own (ENG-1102, V-403).
+      const holds = transcriptHold(model, pairingVisibility(model, callerId), callerId);
 
       return yield* "commit" in query
-        ? forCommit(store, origins, caller, visibility, query.commit)
-        : forLines(store, origins, caller, visibility, query.path, query.lines);
+        ? forCommit(store, origins, caller, holds, query.commit)
+        : forLines(store, origins, caller, holds, query.path, query.lines);
     }).pipe(
       Effect.catchTags({
         NotFound: (error) =>

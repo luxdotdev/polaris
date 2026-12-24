@@ -10,6 +10,7 @@ import {
   type ConstellationRejected,
   type CheckReceipt,
   type Sequence,
+  type TaskId,
   type TaskProjection,
 } from "@polaris/protocol";
 import { completedDismissals, completionDismissals } from "./loop/leadDismissals.ts";
@@ -51,6 +52,7 @@ import {
   constellationAgreements,
   loopReadingsHeld,
   pairingVisibility,
+  reviewRunning,
   SEES_EVERYTHING,
   seenLoopEvent,
   seenProjections,
@@ -235,20 +237,22 @@ const make = Effect.gen(function* () {
       ? undefined
       : completedDismissals(model, full.graph);
 
-    const view: StatusView =
-      withheld.size === 0 && visibility.sides.length === 0
-        ? { ...input, reader, leadDismissed, constellations: model.constellations }
-        : {
-            ...input,
-            reader,
-            leadDismissed,
-            constellations: model.constellations,
-            held: {
-              tasks: withheld,
-              agreement: (review) => visibility.hidesAgreement(id, review),
-              readings: (loop) => loopReadingsHeld(visibility, full.graph, loop),
-            },
-          };
+    // No agent reads what a review's pairs agree on while it runs, the Lead too (V-365).
+    const agreementHeld = (review: TaskId) =>
+      visibility.hidesAgreement(id, review) ||
+      (binding.kind === "session" && reviewRunning(full, review));
+
+    const view: StatusView = {
+      ...input,
+      reader,
+      leadDismissed,
+      constellations: model.constellations,
+      held: {
+        tasks: withheld,
+        agreement: agreementHeld,
+        readings: (loop) => loopReadingsHeld(visibility, full.graph, loop),
+      },
+    };
 
     if (task !== undefined && !record.graph.tasks.some((t) => t.id === task))
       return yield* refusal(record, [
@@ -278,7 +282,7 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => new Map())
       ),
       agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
-        (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
+        (agreement) => !agreementHeld(agreement.taskId)
       ),
       workerCap: Option.getOrUndefined(workerCap),
     };

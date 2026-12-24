@@ -3,7 +3,13 @@
  * as `read_history`, so a running pair never reads its sibling pair's Turns.
  */
 import { expect, test } from "bun:test";
-import { ConstellationResult, DomainEvent, type SessionId, TurnItem } from "@polaris/protocol";
+import {
+  ConstellationEvent,
+  ConstellationResult,
+  DomainEvent,
+  type SessionId,
+  TurnItem,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { finish, send } from "../../constellation/delivery/testing.ts";
 import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
@@ -59,6 +65,20 @@ const pairedWorld = Effect.gen(function* () {
   return store;
 });
 
+/** The user stops the Constellation, so no Round runs. */
+const settle = (store: EventStore["Service"]) =>
+  store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.map(store.model, (model) => [
+        ConstellationEvent.cases.ConstellationStateChanged.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          state: "archived",
+        }),
+      ]),
+  });
+
 test("sessionTools.transcript withholds a sibling pair's Turns as read_history does", () =>
   run(
     Effect.gen(function* () {
@@ -70,7 +90,9 @@ test("sessionTools.transcript withholds a sibling pair's Turns as read_history d
       expect(history).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
       expect(transcript).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
 
-      // The Lead, no pair, still reads every pair while they sweep.
+      // The Lead reads a pair's Turns once the Round settles, not before (V-403).
+      expect(yield* tools.transcript(LEAD, TWO, readOne)).toEqual(history);
+      yield* settle(store);
       const lead = yield* tools.transcript(LEAD, TWO, readOne);
 
       expect(HistoryOutcome.$is("Text")(lead) && lead.text).toContain(SECRET);
@@ -122,7 +144,11 @@ test("read_worker answers a Lead that is also a running pair E-SWEEP-INDEPENDENT
 
       const asLead = yield* readWorker(store, LEAD, TWO);
 
-      expect(asLead.isError).toBe(false);
-      expect(asLead.text).toContain(SECRET);
+      expect(asLead).toEqual(asPair);
+      yield* settle(store);
+      const settled = yield* readWorker(store, LEAD, TWO);
+
+      expect(settled.isError).toBe(false);
+      expect(settled.text).toContain(SECRET);
     })
   ));

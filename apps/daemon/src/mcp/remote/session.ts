@@ -291,6 +291,19 @@ const render = Effect.fnUntraced(function* (
     caller.agent
   );
 
+  const { SEES_EVERYTHING, transcriptHold } = yield* Effect.promise(
+    () => import("../../constellation/sweeps/index.ts")
+  );
+
+  const review = transcriptHold(model, SEES_EVERYTHING, null)(session.id);
+
+  if (review !== null)
+    return ok(
+      `${lines.first}\n\nIt sweeps for ${review}: no agent reads its transcript or changes until ${review} settles.`,
+      lines.next,
+      ref
+    );
+
   const changes = yield* sessionChanges(ports, session);
   const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;
 

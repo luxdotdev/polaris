@@ -11,7 +11,7 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Stream } from "effect";
-import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
+import { hostRecordsHeld, roundsHoldingTranscripts } from "../constellation/sweeps/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { DataSources, type DataQueries } from "./index.ts";
@@ -92,6 +92,19 @@ export const queries = Effect.gen(function* () {
     const held = hostRecordsHeld(yield* store.model, input.sessionId, "the Daemon's own databases");
 
     if (held !== null) return yield* new DataError({ code: "E-DATA-DENIED", ...held });
+    const reviews = roundsHoldingTranscripts((yield* store.model).constellations);
+
+    // V-403: it holds every session's Turns, a running pair's too.
+    if (
+      reviews !== null &&
+      source.foundIn.kind === "daemon" &&
+      source.foundIn.file === "state.sqlite"
+    )
+      return yield* new DataError({
+        code: "E-DATA-DENIED",
+        message: `The Daemon state database holds the Turns of ${reviews}'s paired Sweeps, which no agent reads while they run.`,
+        fix: `Query it when ${reviews} settles, or choose a different source.`,
+      });
   });
 
   const writes = yield* writeQueries(sources, approvals, log, pools, context, store);

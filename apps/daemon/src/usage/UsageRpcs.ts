@@ -49,14 +49,17 @@ const redactRemoval = (
   ];
 };
 
-/** Buckets of sessions `shown` keeps; a pair of running paired Sweeps sees only its own (V-421). */
+/**
+ * Buckets of sessions `shown` keeps; a pair of running paired Sweeps sees only its own (V-421).
+ * One no session is linked to may be its sibling's Subagent, so it is left out (V-426).
+ */
 const keptBuckets = (
   buckets: ReadonlyArray<UsageBucket>,
   shown: ((sessionId: SessionId) => boolean) | null
 ) =>
   shown === null
     ? buckets
-    : buckets.filter((bucket) => bucket.sessionId === null || shown(bucket.sessionId));
+    : buckets.filter((bucket) => bucket.sessionId !== null && shown(bucket.sessionId));
 
 export class UsageRpcs extends RpcGroup.make(QueryUsage, WatchUsage) {}
 
@@ -134,18 +137,19 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
             });
           }),
           Stream.flattenIterable,
-          Stream.mapEffect((item): Effect.Effect<UsageStreamItem> =>
+          Stream.mapEffect((item): Effect.Effect<ReadonlyArray<UsageStreamItem>> =>
             UsageStreamItem.guards.UsageChanged(item)
-              ? Effect.map(shownTo(client), (shown) =>
-                  shown === null
-                    ? item
-                    : UsageStreamItem.cases.UsageChanged.make({
-                        ...item,
-                        buckets: keptBuckets(item.buckets, shown),
-                      })
-                )
-              : Effect.succeed(item)
-          )
+              ? Effect.map(shownTo(client), (shown) => {
+                  const buckets = keptBuckets(item.buckets, shown);
+
+                  // Every bucket hidden: the change itself is a sibling's activity (V-426).
+                  if (buckets.length === 0 && item.buckets.length > 0) return [];
+
+                  return [UsageStreamItem.cases.UsageChanged.make({ ...item, buckets })];
+                })
+              : Effect.succeed([item])
+          ),
+          Stream.flattenIterable
         );
       },
     };
