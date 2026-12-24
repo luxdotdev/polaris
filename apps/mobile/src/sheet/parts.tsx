@@ -145,7 +145,7 @@ export interface StatusFooterProps {
   readonly status?: string;
   /** Or the status line laid out as given (`StatusItem`s). */
   readonly children?: ReactNode;
-  /** A quiet trailing note ("answers queue"). */
+  /** A quiet note on its own line, so it takes no room from the Hosts' states (ENG-845). */
   readonly note?: string;
   /** At most one action at the trailing edge. */
   readonly action?: ReactNode;
@@ -157,26 +157,28 @@ export const StatusFooter = ({ status, children, note, action }: StatusFooterPro
 
   return (
     <View style={[styles.footer, { borderTopColor: colours.hairline }]}>
-      <View style={styles.statusLine}>
-        {status === undefined ? null : (
+      <View style={styles.lines}>
+        <View style={styles.statusLine}>
+          {status === undefined ? null : (
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+              style={[styles.status, { color: colours.textSubtle }]}
+            >
+              {status}
+            </Text>
+          )}
+          {children}
+        </View>
+        {note === undefined ? null : (
           <Text
-            numberOfLines={1}
             maxFontSizeMultiplier={CHROME_TEXT_SCALE}
             style={[styles.status, { color: colours.textSubtle }]}
           >
-            {status}
+            {note}
           </Text>
         )}
-        {children}
       </View>
-      {note === undefined ? null : (
-        <Text
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={[styles.status, styles.note, { color: colours.textSubtle }]}
-        >
-          {note}
-        </Text>
-      )}
       {action}
     </View>
   );
@@ -250,10 +252,10 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 1,
   },
-  statusLine: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  lines: { flex: 1, gap: 4, minWidth: 0 },
+  statusLine: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   status: { ...mobileType.index, fontSize: 11, lineHeight: 14 },
   item: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 },
   label: { flexShrink: 1 },
-  note: { flexShrink: 0 },
   dot: { width: 6, height: 6, borderRadius: 3 },
 });
