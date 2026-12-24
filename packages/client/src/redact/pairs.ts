@@ -19,26 +19,51 @@ import {
   nextIndex,
   openLength,
   type Range,
+  separatorSource,
   spaces,
   stopFor,
   valueEnd,
 } from "./scan.ts";
 
-// A `\uXXXX` inside a key, except the escapes of `"`, `&`, `'`, `:` and `=`, which end it (V-253).
-const labelEscape = String.raw`\\u(?!00(?:2[267]|3[aAdD]))[0-9a-fA-F]{4}`;
+// The codes of `"`, `&`, `'`, `:` and `=`, which end a key instead (V-253).
+const endingHex = "(?:2[267]|3[aAdD])";
+
+// A character of a key written as `\uXXXX`.
+const unicodeEscape = String.raw`\\u(?!00${endingHex})[0-9a-fA-F]{4}`;
+
+const entity = String.raw`&#(?!0{0,4}(?:3[489]|58|61);|[xX]0{0,4}${endingHex};)[xX]?[0-9a-fA-F]{2,7};`;
+
+// The same, and `\xXX`, `&#NN;` or `&#xXX;` (V-500).
+const anyEscape = String.raw`(?:${unicodeEscape}|\\x(?!${endingHex})[0-9a-fA-F]{2}|${entity})`;
 
 // A key starts a word, or follows an escape that ends one: Go's `\u0026`, Gson's `\u003d` and `\u0027`.
-const labelStart = String.raw`(?:(?<![\w.-])(?<!\\(?=u[0-9a-fA-F]{4}))|(?<kpre>\\u00(?:2[267]|3[aAdD])))`;
+const labelStart = String.raw`(?:(?<![\w.-])(?<!\\(?=u[0-9a-fA-F]{4}))|(?<kpre>\\u00${endingHex}))`;
 
 // Plain runs are one character class, not a repeated group: that overflowed JSC's regex stack (ENG-1516).
 // The lookahead stops the engine from retrying every shorter prefix of a word that is not a key.
-const label = String.raw`(?<label>(?:[\w.-]+|${labelEscape}[\w.-]*)(?:${labelEscape}[\w.-]*)*)(?![\w.-])`;
+const labelWith = (escape: string, repeat: string): string =>
+  String.raw`(?<label>(?:[\w.-]+|${escape}[\w.-]*)(?:${escape}[\w.-]*)${repeat})(?![\w.-])`;
 
-const separator = String.raw`(?<sep>[:=]|%3[aAdD]|\\+u003[aAdD]|&#(?:61|58|x3[aAdD]);)`;
+const separator = `(?<sep>${separatorSource})`;
 
-export const key = new RegExp(
-  String.raw`${labelStart}${label}(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*${separator}`
-);
+const keyWith = (escape: string, repeat: string): RegExp =>
+  new RegExp(
+    String.raw`${labelStart}${labelWith(escape, repeat)}(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*${separator}`
+  );
+
+export const key = keyWith(unicodeEscape, "*");
+
+// A key can't start inside or after an escape it could hold, or a run of them is read once per escape.
+const inEscape = String.raw`(?<!${entity})(?<!\\(?=x(?!${endingHex})[0-9a-fA-F]{2}))`;
+
+/**
+ * `key` that also reads `\xXX` and character entities in a key, up to 1024 of them: more drop the
+ * pattern out of the regex JIT. It scans any text a fifth slower.
+ */
+export const escapedKey = new RegExp(`${inEscape}${keyWith(anyEscape, "{0,1024}").source}`);
+
+/** Whether a text holds an escape that only `escapedKey` reads. */
+export const hasRareEscape = (text: string): boolean => text.includes("&#") || text.includes("\\x");
 
 export type Pair = {
   readonly text: string;
@@ -145,10 +170,16 @@ const blockValue = (pair: Pair, start: number): Range | undefined => {
 const keyName = (text: string, label: string, before: number): string =>
   decodeLabel(text[before - 1] === "\\" && /^[ntr]/.test(label) ? label.slice(1) : label);
 
+const escapedCharacter = /\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]+);|&#(\d+);/gi;
+
 const decodeLabel = (label: string): string =>
-  label.includes("\\u")
-    ? label.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
-        String.fromCharCode(Number.parseInt(hex, 16))
+  /[\\&]/.test(label)
+    ? label.replace(escapedCharacter, (_, u?: string, x?: string, hex?: string, decimal?: string) =>
+        String.fromCharCode(
+          decimal === undefined
+            ? Number.parseInt(u ?? x ?? hex ?? "", 16)
+            : Number.parseInt(decimal, 10)
+        )
       )
     : label;
 
@@ -164,7 +195,7 @@ const sensitiveName = (text: string, name: string, before: number): boolean =>
   sensitive(name) ||
   sensitive(`${titleWords.exec(text.slice(Math.max(0, before - 64), before))?.[0] ?? ""}${name}`);
 
-const valueGap = /(?:[^\S\r\n]|%20)*/y;
+const valueGap = /(?:[^\S\r\n]|%(?:25){0,8}20)*/y;
 
 // `=>` is one separator.
 const valueStart = ({ text, offset, separator }: Pair): number =>
@@ -281,6 +312,8 @@ export const pairCredential = (found: Pair): Range | undefined => {
   return { start: keyRange.start, end: value.end };
 };
 
+const encodedEquals = /^(?:=|%(?:25)*3d|\\+u003d|&(?:#0*61|#x0*3d|equals);)$/i;
+
 /** Normalise a percent-encoded, unicode-escaped or HTML-entity separator to the one it encodes. */
 export const separatorOf = (sep: string | undefined): string =>
-  sep === undefined || /^(?:=|%3d|\\+u003d|&#(?:61|x3d);)$/i.test(sep) ? "=" : ":";
+  sep === undefined || encodedEquals.test(sep) ? "=" : ":";

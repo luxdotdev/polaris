@@ -5,6 +5,7 @@ import {
   endOf,
   isQuote,
   lineEnd,
+  nextIndex,
   quotedEnd,
   type Range,
   recent,
@@ -139,17 +140,39 @@ export const flagCredential = (
 
 export const configSet = /\bconfig(?:ure)?[^\S\r\n]+set(?=[^\S\r\n])/;
 
-const configName = /[^\S\r\n]+([^\s=]{1,256})(?:[^\S\r\n]+|=)/y;
+const configWord =
+  /[^\S\r\n]*(?:"[^"\r\n]{0,256}"|'[^'\r\n]{0,256}'|[^\s=]{1,256})(?=[^\S\r\n]|=)=?/y;
 
-/** `aws configure set aws_secret_access_key x`, `npm config set _authToken x`: the word after the name (V-251). */
+const commandEnd = /[\r\n;&|]/g;
+
+// With a flag between the name and the value, which word is the value is unknown: all of them go.
+const configValue = (text: string, start: number): Range | undefined =>
+  credential(
+    text,
+    start,
+    text[start] === "-" ? nextIndex(commandEnd, text, start) : valueEnd(text, start, "word")
+  );
+
+/**
+ * `aws configure set --profile p aws_secret_access_key x`, `npm config set -- _authToken x`: the word
+ * after the name, which may follow flags and their arguments (V-251, V-499).
+ */
 export const configSetCredential = (text: string, offset: number): Range | undefined => {
-  configName.lastIndex = offset;
-  const name = configName.exec(text)?.[1];
+  let afterFlag = false;
 
-  if (name === undefined || !sensitive(name)) return;
-  const start = configName.lastIndex;
+  for (let at = offset, words = 0; words < 16; words++) {
+    const end = endOf(configWord, text, at);
+    const word = text.slice(at, end).trim();
 
-  return credential(text, start, valueEnd(text, start, "word"));
+    if (word === "") return;
+
+    if (sensitive(word)) return configValue(text, endOf(spaces, text, end));
+    const isFlag = word.startsWith("-");
+
+    if (!isFlag && !afterFlag) return;
+    afterFlag = isFlag && word !== "--";
+    at = end;
+  }
 };
 
 const netUseWord = /[^\S\r\n]*([^\s]+)/y;
