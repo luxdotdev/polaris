@@ -675,14 +675,11 @@ const unescaped = (text: string, span: Span, strict: boolean, depth: number) => 
 const MAX_QUOTED = 6;
 
 /** `node -e '…'`: a program in another language, whose values end where the shell's do. */
-const isProgram = ({ text }: View, { start, words }: Command, quote: Quote): boolean =>
+const isProgram = ({ text }: View, { words }: Command, quote: Quote): boolean =>
   names.opensProgram(
-    text.slice(Math.max(start, quote.start - 16), quote.start),
-    text.slice(quote.from, quote.from + 10)
-  ) &&
-  words
-    .slice(0, 16)
-    .some((word) => word.end < quote.start && names.runtime.test(wordText(text, word)));
+    words.slice(0, 16).flatMap((word) => (word.end < quote.start ? [wordText(text, word)] : [])),
+    text.slice(words[lastBefore(words, quote.start)]?.start ?? quote.start, quote.from + 10)
+  );
 
 /** The script that a quoted argument holds, as in `sh -c "…"`; undefined when it holds none. */
 const quotedScript = (view: View, command: Command, quote: Quote): View | undefined => {

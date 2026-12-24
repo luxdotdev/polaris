@@ -214,7 +214,14 @@ test.each<Case>([
   ["perl -ne 'TOKEN=abc;evil(1)' x", "perl -ne 'TOKEN=[redacted];evil(1)' x"],
   // An unknown tool may run it too.
   ["evil -e 'TOKEN=abc\nevil(1)'", "evil -e 'TOKEN=[redacted]\nevil(1)'"],
-  // The option is Docker's, not Node's.
+  ["node -r ./x.js -e 'TOKEN=abc;evil(1)'", "node -r ./x.js -e 'TOKEN=[redacted];evil(1)'"],
+  ["python3 -c'TOKEN=abc;evil(1)'", "python3 -c'TOKEN=[redacted];evil(1)'"],
+  // The option is the script's, or Docker's.
+  ["node s.js -e 'DB_PASSWORD=correct horse;b'", "node s.js -e 'DB_PASSWORD=[redacted]'"],
+  [
+    "sudo -u node docker run -e 'DB_PASSWORD=a;b' i",
+    "sudo -u node docker run -e 'DB_PASSWORD=[redacted]' i",
+  ],
   [
     "docker run -e 'DB_PASSWORD=a;b' i node s.js",
     "docker run -e 'DB_PASSWORD=[redacted]' i node s.js",

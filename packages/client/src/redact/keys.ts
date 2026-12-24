@@ -195,11 +195,20 @@ export const flagFirst = /^-/;
 export const variable = /^[A-Z][A-Z0-9_]*=/;
 
 /** Programs that run code in their own language, given as an argument. */
-export const runtime =
+const runtime =
   /(?:^|\/)(?:node|nodejs|bun|deno|tsx|ts-node|python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua|osascript|pwsh|powershell)$/;
 
-/** Whether a quoted word is that code: the option stands before the quote, or in it. */
-export const opensProgram = (before: string, held: string): boolean =>
-  /\s(?:-[A-Za-z]*[cerpE]|--(?:eval|print)|-Command|eval)[\s=]*$/.test(
-    before.replace(/["']/g, "")
-  ) || /^-(?:[cerpE]|-(?:eval|print)=)/.test(held);
+const codeOption = /^(?:-[A-Za-z]*[cerpE]|--(?:eval|print)|-Command)$/;
+
+const codeInOption = /^(?:-[A-Za-z]*[cerpE](?=["'])|["']?--(?:eval|print)=)/;
+
+/** Whether a quoted word is that code: only the runtime's own options, and their operands, stand before. */
+export const opensProgram = (before: ReadonlyArray<string>, word: string): boolean => {
+  const plain = before.map((text) => text.replace(/["']/g, ""));
+  const options = plain.slice(plain.findLastIndex((text) => runtime.test(text)) + 1);
+  const own = options.every((text, at) => text.startsWith("-") || options[at - 1]?.startsWith("-"));
+
+  if (options.length === plain.length || !own) return false;
+
+  return codeOption.test(options.at(-1) ?? "") || codeInOption.test(word);
+};
