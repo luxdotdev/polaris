@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attributes, redactArgv } from "./redact.ts";
+import { attributes, joinArgv, redactArgv } from "./redact.ts";
 
 const strings = (...values: ReadonlyArray<string>) => ({
   arrayValue: { values: values.map((stringValue) => ({ stringValue })) },
@@ -24,6 +24,11 @@ test("a string array with no credential keeps its elements", () => {
 
 test("redactArgv quotes an argument with spaces so its whole value is hidden", () => {
   expect(redactArgv(["curl", "--password", "correct horse"])).toBe("curl --password [redacted]");
+});
+
+test("joinArgv drops the arguments past its limit whole, so none is cut inside its quotes", () => {
+  expect(joinArgv(["node", "a b", "x;y", "z"], 12)).toBe("node 'a b' …");
+  expect(joinArgv(["node", "a b"], 12)).toBe("node 'a b'");
 });
 
 // V-212, V-213, V-219: harmless keys keep their values and text keeps everything but the credential.

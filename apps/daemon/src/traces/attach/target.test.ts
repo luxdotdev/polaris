@@ -25,3 +25,32 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     );
   }
 );
+
+test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "a target's command reads back as its arguments, so a value with a blank or `;` stays one",
+  async () => {
+    const child = Bun.spawn(
+      [
+        Bun.which("node")!,
+        "-e",
+        "console.log('up');setInterval(()=>{},1e3)",
+        "--",
+        "--password",
+        "a;b c",
+      ],
+      { env: { ...process.env, POLARIS_PROFILE_TOKEN: "t1" }, stdout: "pipe", stderr: "ignore" }
+    );
+
+    try {
+      // Its first output comes from Node itself, so the process is no longer the one that forked.
+      await child.stdout.getReader().read();
+
+      expect(inspectTarget(child.pid, "t1").command).toEndWith(
+        ` -e "console.log('up');setInterval(()=>{},1e3)" -- --password 'a;b c'`
+      );
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }
+);

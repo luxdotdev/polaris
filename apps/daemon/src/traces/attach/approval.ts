@@ -3,7 +3,7 @@ import { Effect, Option, Predicate, Stream } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn } from "../../store/model.ts";
 import { decideSession } from "../../engine/session.ts";
-import { redactText } from "../redact.ts";
+import { redactCommand } from "../redact.ts";
 
 export const attachDenied = (message: string) =>
   new ProfileError({
@@ -60,7 +60,7 @@ export const approveAttach = Effect.fnUntraced(function* (
 
         if (!record || !turn) return Effect.succeed([]);
         approvedTurn = turn.id;
-        const command = redactText(target.command);
+        const command = redactCommand(target.command);
 
         const request = new ApprovalRequest({
           id,
