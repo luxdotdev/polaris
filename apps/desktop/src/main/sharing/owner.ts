@@ -1,6 +1,7 @@
 /**
  * The owner's side of sharing: an Invite on the Account Server, then the Share on the session's
- * Host, withdrawing the Invite if the Host refuses (ADR 0112); the session's Shares, renewing and revoking them, and who has it open.
+ * Host, withdrawing the Invite if the Host refuses (ADR 0112); the session's Shares, renewing
+ * and revoking them or changing their role, and who has it open.
  */
 import type { LiveSession } from "@polaris/client";
 import { type AccountsApi, AccountsError, workspaceAccountKey } from "@polaris/client/accounts";
@@ -13,6 +14,7 @@ import {
   type Share,
   type ShareId,
   ShareListing,
+  type ShareRole,
   ShareTarget,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Redacted, Schema, Stream } from "effect";
@@ -181,6 +183,10 @@ export const ownerSharing = (input: OwnerInput) => {
     renew: (hostKey: string, id: ShareId, expiresAt: string | null) =>
       Effect.flatMap(live(hostKey), (session) =>
         Effect.flatMap(session.client["shares.renew"]({ id, expiresAt }), refreshed(session))
+      ),
+    setRole: (hostKey: string, id: ShareId, role: ShareRole) =>
+      Effect.flatMap(live(hostKey), (session) =>
+        Effect.flatMap(session.client["shares.setRole"]({ id, role }), refreshed(session))
       ),
     revoke: (hostKey: string, id: ShareId) =>
       Effect.flatMap(live(hostKey), (session) =>

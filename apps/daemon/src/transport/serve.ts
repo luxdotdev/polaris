@@ -411,6 +411,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "shares",
   "shares.contributor",
   "shares.session-attention",
+  "shares.set-role",
   "presence",
   "client-settings",
   SHARED_MEMORY_CAPABILITY,

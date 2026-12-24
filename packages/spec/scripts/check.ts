@@ -471,9 +471,10 @@ run("Shares and Comments safety", [
   "witnessNotGranted",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
+  "witnessQueuedLostAccess",
 ]);
 
-for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"]) {
+for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert", "stale_role"]) {
   const main = `shares_${mutant}_mutant`;
   run(`Shares ${mutant} regression witness`, ["test", "shares.qnt", `--main=${main}`]);
   run(

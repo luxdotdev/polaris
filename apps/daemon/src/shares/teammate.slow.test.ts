@@ -8,6 +8,7 @@ import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   Actor,
+  Capability,
   Command,
   CommandId,
   GitDiffSpec,
@@ -19,6 +20,7 @@ import {
   ConstellationId,
   InviteId,
   PushRegistrationError,
+  ShareLogEntry,
   ShareTarget,
   SetConstellationStateAction,
   ReviewAction,
@@ -29,6 +31,7 @@ import { signPushTicket } from "@polaris/protocol/relay/party";
 import { pushSuite } from "../push/seal.ts";
 import { Effect, Fiber, Option, Redacted, Stream } from "effect";
 import { makeDevice } from "../linkedDevices/device.testing.ts";
+import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 import { type StatementOptions } from "./issuer.testing.ts";
 import {
   PERSON,
@@ -374,6 +377,83 @@ test("revoking a Share cuts its Teammate off at once and refuses the device from
       expect(yield* open(host, laptop, 1)).toBeNull();
       expect(server.revoked(InviteId.make(`inv_${invites - 1}`))).toBe(true);
       socket.close();
+    })
+  );
+}, 60_000);
+
+test("the owner's log names the device as its hello did, and older Clients still read a log with refusals", async () => {
+  await scoped((scope) =>
+    Effect.gen(function* () {
+      const host = yield* daemon(scope);
+      const laptop = yield* Effect.promise(makeDevice);
+      const stranger = yield* Effect.promise(makeDevice);
+      const share = yield* shareWith(host, laptop);
+      const { client, socket } = yield* opened(host, laptop);
+      yield* client.hello({ ...hello, deviceLabel: "Maya's\nMacBook" });
+
+      const listedAs = (personId: string, device: typeof laptop) => ({
+        personId,
+        relayAddress: device.address,
+        noiseKey: toBase64Url(device.noise.publicKey),
+      });
+
+      server.list(`inv_${invites - 1}`, [listedAs(PERSON, laptop), listedAs("p2", stranger)]);
+
+      const logSeenBy = (capabilities: ReadonlyArray<Capability>) =>
+        Effect.gen(function* () {
+          yield* host.desktop.hello({ ...hello, ...TEST_USER_KEY, capabilities });
+          const [listing] = yield* host.desktop["shares.list"]({ target: share.target });
+
+          return listing?.log ?? [];
+        });
+
+      let current = yield* logSeenBy(Capability.literals);
+      const arrived = stillWaiting(() => "the refused device in the log");
+
+      while (!current.some(ShareLogEntry.guards.DeviceRefused)) {
+        yield* Effect.sleep("20 millis");
+        current = yield* logSeenBy(Capability.literals);
+      }
+
+      arrived();
+      expect(current.map((entry) => entry._tag)).toEqual([
+        "Invited",
+        "Accepted",
+        "DeviceAdded",
+        "DeviceRefused",
+      ]);
+      expect(current.find(ShareLogEntry.guards.DeviceAdded)?.deviceName).toBe("Maya's MacBook");
+
+      const older = Capability.literals.filter((c) => c !== "shares.device-refused");
+      expect(yield* logSeenBy(older)).toEqual(current.slice(0, 3));
+      socket.close();
+    })
+  );
+}, 60_000);
+
+test("changing a Share's role cuts its Teammate off, who comes back at once as a Commenter", async () => {
+  await scoped((scope) =>
+    Effect.gen(function* () {
+      const host = yield* daemon(scope);
+      const laptop = yield* Effect.promise(makeDevice);
+      const share = yield* shareWith(host, laptop);
+      const { client, socket } = yield* opened(host, laptop);
+      yield* client.hello(hello);
+      expect(yield* outcome(client, sendTurn)).toMatchObject({ role: "contributor" });
+
+      yield* host.desktop["shares.setRole"]({ id: share.id, role: "commenter" });
+      yield* cutOff(client);
+      socket.close();
+
+      const again = yield* opened(host, laptop);
+      const greeted = yield* again.client.hello(hello);
+
+      expect(greeted.shares?.map(({ id, role }) => ({ id, role }))).toEqual([
+        { id: share.id, role: "commenter" },
+      ]);
+      expect(yield* outcome(again.client, sendTurn)).toBe("NotGranted");
+      expect(yield* outcome(again.client, resolve(S1))).toMatchObject({ role: "commenter" });
+      again.socket.close();
     })
   );
 }, 60_000);

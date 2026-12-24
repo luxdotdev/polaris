@@ -81,6 +81,7 @@ export interface DecideContext {
   readonly deviceLabel: string;
   /** Who sent it: stamped on the session starts, Turns and approvals it records. */
   readonly actor: Actor;
+  /** The Extension's Grant, or a Teammate's as the commit finds their Share (`teammateAtCommit`). */
   readonly extensionGrant?: Grant | null;
   readonly agentSessionId?: SessionId | undefined;
   readonly subagentAction?: SubagentDispatch | undefined;
@@ -92,8 +93,6 @@ export interface DecideContext {
   readonly shareRole?: ShareRole | null;
   /** For SendTurn: the session is shared, so a Turn sent with one in flight joins its queue. */
   readonly shared?: boolean;
-  /** For a Teammate's SendTurn: whether their live Share holds `approve` (`teammateApproves`). */
-  readonly teammateApproves?: boolean | null;
   /** For ResumeQueue: the queued Turns whose sender lost access since (`queueAccess.ts`). */
   readonly barred?: ReadonlyArray<BarredTurn>;
   /** Fresh ids, used only by the commands that create something. */
@@ -685,7 +684,7 @@ const agentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext)
 const sendsWithApprove = (ctx: DecideContext): boolean => {
   const granted = ctx.extensionGrant?.includes("approve");
 
-  if (Predicate.isTagged(ctx.actor, "Teammate")) return ctx.teammateApproves ?? granted ?? false;
+  if (Predicate.isTagged(ctx.actor, "Teammate")) return granted ?? false;
 
   return granted ?? true;
 };
