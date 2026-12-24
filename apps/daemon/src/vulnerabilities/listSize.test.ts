@@ -175,6 +175,7 @@ const budgetFixture = (sibling: "none" | "confirming" | "running") => {
     caller,
     at,
     projection,
+    sameChain: s.sameChain,
   };
 
   const events = Effect.runSync(decide(fixture, fixUpdate)).filter(isVulnerabilityEvent);

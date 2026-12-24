@@ -61,5 +61,8 @@ export const createDesktopSenderIdentity = (
     registered: (id) => loaded?.registered(id) ?? false,
     markRegistered: (id) => loaded?.markRegistered(id),
     forgetRegistration: () => loaded?.forgetRegistration(),
+    get registration() {
+      return loaded?.registration;
+    },
   };
 };

@@ -194,6 +194,61 @@ describe("authorship across redraws and V-174 bounds", () => {
     expect(h.generated).toEqual([]);
   });
 
+  /** An accept the shell hasn't applied when an authenticated new prompt begins (V-192). */
+  const abandonedAccept = async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("git checkout ma", "git checkout ma");
+    await h.settle();
+    expect(h.key("Tab").taken).toBe(true);
+    h.generated.length = 0;
+
+    return h;
+  };
+
+  const newPrompt = (h: ReturnType<typeof harness>) => {
+    h.completion.promptBoundary("promptStart", true);
+    h.completion.promptBoundary("inputStart", true);
+  };
+
+  test.each([
+    ["the typed line", "git checkout ma"],
+    ["the accepted line", "git checkout main "],
+  ])("%s painted on an empty new prompt isn't the user's (V-192)", async (_, painted) => {
+    const h = await abandonedAccept();
+
+    newPrompt(h);
+    h.show("");
+    h.show(painted);
+    h.type("x", `${painted}x`);
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("Ctrl+G voids a pending accept, even when the next prompt shows its text at once (V-192)", async () => {
+    const h = await abandonedAccept();
+
+    h.keys(["\x07"]);
+    newPrompt(h);
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("what the user types on that new prompt is theirs", async () => {
+    const h = await abandonedAccept();
+
+    newPrompt(h);
+    h.show("");
+    h.type("git checkout m", "git checkout m");
+    await h.settle();
+
+    expect(h.names()).toContain("main");
+  });
+
   /** An accept cancelled by Ctrl+C before its redraw, then the shell's next prompt. */
   const cancelledAccept = () => {
     const h = harness();

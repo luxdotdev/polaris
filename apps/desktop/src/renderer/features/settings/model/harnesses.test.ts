@@ -98,6 +98,20 @@ describe("harnessGroups", () => {
     ]);
   });
 
+  test("a Harness with no build for the Host says so, with no setup to do (ENG-1787)", () => {
+    const claude = group(
+      [reported("windows", [availability("claude", "unsupported", null)])],
+      "claude"
+    );
+
+    expect(claude.rows[0]).toMatchObject({
+      text: "Not supported on this host",
+      ready: false,
+      setupInstruction: null,
+      action: null,
+    });
+  });
+
   test("older than tested: ready, a quiet note, no action", () => {
     const [row] = group(
       [reported("pi", [availability("claude", "ready", "2.1.272", "2.1.283")])],

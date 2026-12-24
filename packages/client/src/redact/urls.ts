@@ -1,4 +1,4 @@
-import { querySecret, vendorToken } from "./keys.ts";
+import { querySecret, sensitive, vendorToken } from "./keys.ts";
 import { marker } from "./scan.ts";
 
 const urlPattern = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+/gi;
@@ -40,11 +40,13 @@ const decode = (value: string): string => {
   }
 };
 
-/** Each decoding of a percent-encoded text, up to three layers: `pass%2577ord` is `password` (V-250). */
+const MAX_LAYERS = 8;
+
+/** Each decoding of a percent-encoded text, until it stops changing: `pass%2577ord` is `password` (V-250). */
 const layers = (value: string): ReadonlyArray<string> => {
   const decoded = [decode(value)];
 
-  for (let depth = 1; depth < 3 && decoded[depth - 1]?.includes("%") === true; depth++) {
+  for (let depth = 1; depth < MAX_LAYERS && decoded[depth - 1]?.includes("%") === true; depth++) {
     const next = decode(decoded[depth - 1] ?? "");
 
     if (next === decoded[depth - 1]) break;
@@ -54,8 +56,15 @@ const layers = (value: string): ReadonlyArray<string> => {
   return decoded;
 };
 
+// A key of a JSON object: `{"password":`, `{\"password\":` or `,password:`.
+const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:/g;
+
 const nestedSecret = (decoded: string): boolean => {
   if (vendorToken.test(decoded)) return true;
+
+  if (decoded.includes("{")) {
+    for (const nested of decoded.matchAll(jsonKey)) if (sensitive(nested[1] ?? "")) return true;
+  }
 
   if (!decoded.includes("=")) return false;
 

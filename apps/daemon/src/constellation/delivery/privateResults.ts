@@ -4,7 +4,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { admitAttributedText } from "../../store/attributedText.ts";
 import type { PendingInput } from "./messages.ts";
 import type { ProtectTransfer } from "../../store/EventStore.ts";
-import { loopNotificationLine } from "../loop/format.ts";
+import { type LeadNames, loopNotificationLine } from "../loop/format.ts";
 import { loopNotificationSources } from "../taskSources.ts";
 import { constellationName } from "../statusPrivacy.ts";
 import { notificationLine } from "./format.ts";
@@ -87,7 +87,8 @@ const settledSources = (
 /** Attribute the prose format.ts selected, not the notification's addressee. */
 export const notificationSources = (
   record: ConstellationRecord,
-  notification: ConstellationNotification
+  notification: ConstellationNotification,
+  constellations?: LeadNames["constellations"]
 ): ReadonlyArray<SessionId> | undefined => {
   const attempt = (id: AttemptId) => record.graph.attempts.find((a) => a.id === id);
 
@@ -113,7 +114,7 @@ export const notificationSources = (
 
       return author === undefined ? undefined : settledSources(record, author, i.state);
     }),
-    Match.tag("Loop", (i) => loopNotificationSources(record, i)),
+    Match.tag("Loop", (i) => loopNotificationSources(record, i, constellations)),
     Match.tag("Approved", "Stopped", () => []),
     Match.exhaustive
   );
@@ -136,21 +137,22 @@ export const digestName = Effect.fnUntraced(function* (
 
 export const digestLines = Effect.fnUntraced(function* (
   record: ConstellationRecord,
-  protect: ProtectTransfer
+  protect: ProtectTransfer,
+  constellations?: LeadNames["constellations"]
 ) {
   let withheld = false;
 
   const lines = yield* Effect.forEach(record.graph.pendingNotifications, (notification) =>
     Effect.gen(function* () {
       const { item } = notification;
-      const line = notificationLine(record, notification);
+      const line = notificationLine(record, notification, constellations);
 
       const state = notificationState(record, item);
 
       if (
         line === state ||
         (yield* admitAttributedText(
-          notificationSources(record, notification),
+          notificationSources(record, notification, constellations),
           record.graph.leadSessionId,
           protect,
           true

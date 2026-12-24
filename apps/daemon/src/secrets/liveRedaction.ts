@@ -23,6 +23,7 @@ export const liveRedaction = (): TextRedaction | null => {
   return {
     text: (text) => live.reduce((out, redaction) => redaction.text(out), text),
     forms: live.flatMap((redaction) => redaction.forms),
+    literals: live.flatMap((redaction) => redaction.literals),
   };
 };
 
@@ -33,7 +34,7 @@ export const shownSoFar = (text: string): string => {
   if (live === null) return text;
   const redacted = live.text(text);
 
-  return redacted.slice(0, redacted.length - heldTail(redacted, live.forms));
+  return redacted.slice(0, redacted.length - heldTail(redacted, live));
 };
 
 /** Output cut at a cap, redacted, with a tail that may begin a live secret replaced by the marker. */
@@ -42,7 +43,7 @@ export const cutRedacted = (text: string): string => {
 
   if (live === null) return text;
   const redacted = live.text(text);
-  const tail = heldTail(redacted, live.forms);
+  const tail = heldTail(redacted, live);
 
   return tail === 0 ? redacted : `${redacted.slice(0, redacted.length - tail)}${REDACTED}`;
 };

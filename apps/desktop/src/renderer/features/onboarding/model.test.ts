@@ -103,6 +103,7 @@ const availability = new HostHarnesses({
     reported("claude", "ready", "2.1.4"),
     reported("codex", "needs-sign-in", "0.52.0"),
     reported("opencode", "not-installed", null),
+    reported("muse", "unsupported", null),
   ],
 });
 

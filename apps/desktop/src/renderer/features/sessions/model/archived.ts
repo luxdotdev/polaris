@@ -2,13 +2,14 @@
  * The sidebar's archived section (ENG-679): a Workspace's archived sessions, newest first,
  * workers left out as everywhere else. Pure, so it is tested.
  */
+import { type ConstellationState, isLeaderless } from "@polaris/protocol";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import { isWorker, workerSessionsOf } from "../../constellation/model/workers.ts";
 
 interface ViewLike {
   readonly constellation: {
     readonly name: string;
-    readonly state: string;
+    readonly state: ConstellationState;
     readonly leadSessionId: string;
     readonly attempts: ReadonlyArray<{ readonly sessionId: string }>;
   };
@@ -20,8 +21,6 @@ export interface ArchivedRow {
   readonly leaderless: { readonly name: string; readonly state: string } | null;
 }
 
-const ENDED: ReadonlySet<string> = new Set(["completed", "archived"]);
-
 export const archivedOf = (
   sessions: Iterable<SessionEntry>,
   workspaceId: string,
@@ -31,7 +30,9 @@ export const archivedOf = (
 
   const leading = new Map(
     views.flatMap(({ constellation: c }) =>
-      ENDED.has(c.state) ? [] : [[c.leadSessionId, { name: c.name, state: c.state }] as const]
+      isLeaderless(c, "archived")
+        ? [[c.leadSessionId, { name: c.name, state: c.state }] as const]
+        : []
     )
   );
 

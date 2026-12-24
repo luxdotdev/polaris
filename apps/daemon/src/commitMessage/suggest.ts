@@ -38,6 +38,9 @@ const unavailable = (harness: CommitMessageRequest["harness"], status: HarnessSt
     Match.when("not-installed", () =>
       fail("harness-missing", `${nameOf(harness)} isn't installed on this Host`)
     ),
+    Match.when("unsupported", () =>
+      fail("harness-missing", `${nameOf(harness)} isn't supported on this Host`)
+    ),
     Match.when("outdated", () =>
       fail("harness-missing", `${nameOf(harness)} on this Host is too old to draft messages`)
     ),

@@ -13,6 +13,7 @@ import { watchPending, watchPrompt, watchQuestion, watchSignalText } from "./wat
 import { watchMessageExcerpt } from "./watchContent.ts";
 import type { recoveryPrefix } from "./watchSteer.ts";
 import type { WorkerText } from "../statusPrivacy.ts";
+import { leadNamesOf, type StatusView } from "../statusView.ts";
 import { renderLocalText } from "./renderText.ts";
 
 /** JSON-encoded UTF-8, leaving headroom for the Turn envelope, receipts and Harness framing. */
@@ -78,6 +79,8 @@ interface PageInput {
   readonly steered: boolean;
   /** Completion Lead dismissals (ADR 0146): reserved in the budget and shown on the final page. */
   readonly leadDismissed?: ReadonlyArray<ListedDismissal> | undefined;
+  /** Names another Constellation whose Lead dismissed a record. */
+  readonly constellations?: StatusView["constellations"];
   /** The privacy check renderLocalText hands the page; absent reads every author. */
   readonly workerText?: WorkerText | undefined;
 }
@@ -182,7 +185,9 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
       ? ""
       : `Navigator delivery ${watchMessageExcerpt(`${record.graph.id}:${recovery.revision}`)}: redelivered after a Daemon restart; ignore if already seen.`;
 
-  const finalDismissals = released ? leadDismissalLines(input.leadDismissed ?? []) : [];
+  const finalDismissals = released
+    ? leadDismissalLines(input.leadDismissed ?? [], "", leadNamesOf(input))
+    : [];
 
   const scaffold = watchPrompt(record, {
     leadTurns: pending.turnEnds.length,

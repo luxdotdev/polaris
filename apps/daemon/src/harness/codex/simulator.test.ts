@@ -36,6 +36,7 @@ describe("the Simulator's MCP server in Codex", () => {
 
       expect(params).toMatchObject({
         config: {
+          thread_unload_delay_secs: 10,
           "mcp_servers.polaris_simulator": {
             url: "http://127.0.0.1:9/simulator-mcp/s1",
             tool_timeout_sec: 120,
@@ -53,8 +54,8 @@ describe("the Simulator's MCP server in Codex", () => {
       { readOnly: true }
     );
 
-    expect(JSON.stringify(server.requests("thread/start")[0]?.params)).not.toContain(
-      "polaris_simulator"
-    );
+    const params = JSON.stringify(server.requests("thread/start")[0]?.params);
+    expect(params).not.toContain("polaris_simulator");
+    expect(params).not.toContain("thread_unload_delay_secs");
   });
 });

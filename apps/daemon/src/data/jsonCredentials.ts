@@ -28,7 +28,24 @@ const masked = (value: Schema.Json, isKey: (key: string) => boolean): Schema.Jso
 };
 
 /** A key with a string or bare value, for text that isn't valid JSON. */
-const KEYED = /"((?:\\.|[^"\\])*)"\s*:/g;
+const KEYED = /("(?:\\.|[^"\\])*")\s*:/gs;
+
+const parseString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+const ESCAPE = /\\(?:u([0-9a-f]{4})|(.))/gis;
+
+/** A key as JSON reads it, `\u0070assword` included; one with a bad escape is decoded by hand. */
+const decodedKey = (quoted: string) =>
+  Option.getOrElse(parseString(quoted), () =>
+    quoted
+      .slice(1, -1)
+      .replace(ESCAPE, (_, code: string | undefined, char: string | undefined) =>
+        code === undefined ? (char ?? "") : String.fromCharCode(Number.parseInt(code, 16))
+      )
+  );
+
+const keyed = (text: string, isKey: (key: string) => boolean) =>
+  [...text.matchAll(KEYED)].some((match) => isKey(decodedKey(match[1]!)));
 
 /**
  * `text` with every value under a key `isKey` accepts replaced by `"[redacted]"`. Text with such a
@@ -37,13 +54,8 @@ const KEYED = /"((?:\\.|[^"\\])*)"\s*:/g;
  */
 export const maskJsonCredentials = (text: string, isKey: (key: string) => boolean): string =>
   Option.match(parseJson(text), {
-    onNone: () =>
-      [...text.matchAll(KEYED)].some((match) => isKey(match[1]!))
-        ? JSON.stringify("[redacted]")
-        : text,
+    onNone: () => (keyed(text, isKey) ? JSON.stringify("[redacted]") : text),
     // Duplicate keys collapse on parse, so the raw text is checked for a credential key too.
     onSome: (parsed) =>
-      holdsKey(parsed, isKey) || [...text.matchAll(KEYED)].some((match) => isKey(match[1]!))
-        ? JSON.stringify(masked(parsed, isKey))
-        : text,
+      holdsKey(parsed, isKey) || keyed(text, isKey) ? JSON.stringify(masked(parsed, isKey)) : text,
   });

@@ -72,7 +72,7 @@ const seeded = (root: string, cwd: string, head: string, afterMarker: string) =>
       worktreeId: null,
     }),
   }),
-  // Before the Worktree's .git marker was made: another checkout's legacy Sweep.
+  // Before the Worktree was made: another checkout's legacy Sweep.
   DomainEvent.cases.SweepStarted.make({
     sweep: legacySweep("S-1", cwd, "2000-01-01T00:00:00.000Z"),
   }),
@@ -90,7 +90,8 @@ test(
     try {
       await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
       const head = await gitText(cwd, ["rev-parse", "HEAD"]);
-      const markerMade = Math.floor(statSync(join(cwd, ".git")).birthtimeMs);
+      const adminDir = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
+      const markerMade = Math.floor(statSync(join(adminDir, "commondir")).mtimeMs);
       const afterMarker = new Date(markerMade + 1).toISOString();
 
       const seen = await Effect.runPromise(

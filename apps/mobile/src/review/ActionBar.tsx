@@ -9,7 +9,8 @@ import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } fro
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { ACCESSIBILITY_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
-import { AcceptChip, canAccept } from "./accept/index.ts";
+import { AcceptChip } from "./accept/AcceptChip.tsx";
+import { canAccept } from "./accept/confirmation.ts";
 import { acceptLabel, actionBarBanner } from "./copy.ts";
 import type { AcceptState } from "./model.ts";
 import { type ReplyAction, ReplyView } from "./reply.ts";
@@ -20,6 +21,8 @@ export interface ActionBarProps {
   /** Open Critical findings, for Accept's ◆ count. */
   readonly criticals: number;
   readonly bottomInset: number;
+  /** Only the reply, over a keyboard that leaves no room for the rest. */
+  readonly alone: boolean;
   readonly notice: string | null;
   readonly reply: ReplyView;
   readonly onAccept: () => void;
@@ -110,62 +113,79 @@ const Reply = ({
     Failed: ({ text }) => <ReplyField text={text} canSend={text.trim() !== ""} onReply={onReply} />,
   });
 
-export const ActionBar = (props: ActionBarProps) => {
+/** Send back and Accept. */
+const Pill = (props: ActionBarProps) => {
   const styles = useStyles();
-  const { colours } = useTheme();
   const enabled = canAccept(props.accept);
   const large = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
-  const banner = actionBarBanner(props.notice, props.accept, props.reply);
   const canOpen = ReplyView.$is("Closed")(props.reply) && props.reply.canOpen;
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(props.bottomInset, 12) }]}>
+    <View style={styles.pill}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !canOpen }}
+        disabled={!canOpen}
+        style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+        onPress={() => props.onReply({ type: "open" })}
+      >
+        <Text
+          maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+          style={[styles.secondaryText, !canOpen && styles.secondaryTextOff]}
+        >
+          Send back
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !enabled }}
+        disabled={!enabled}
+        style={({ pressed }) => [
+          styles.accept,
+          enabled ? styles.acceptOn : styles.acceptOff,
+          pressed && styles.pressed,
+        ]}
+        onPress={props.onAccept}
+      >
+        <Text
+          maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+          numberOfLines={1}
+          style={[styles.acceptText, enabled ? styles.acceptTextOn : styles.acceptTextOff]}
+        >
+          {acceptLabel(props.accept, props.turnNumber, !large)}
+        </Text>
+        {enabled ? <AcceptChip count={props.criticals} inverted /> : null}
+      </Pressable>
+    </View>
+  );
+};
+
+export const ActionBar = (props: ActionBarProps) => {
+  const styles = useStyles();
+  const { colours } = useTheme();
+  const said = actionBarBanner(props.notice, props.accept, props.reply);
+  // Alone, only a failure is worth its line: Accept is out of sight, and Send says Sending….
+  const banner = props.alone && said?.tone !== "error" ? null : said;
+
+  return (
+    <View
+      style={[
+        styles.bar,
+        props.alone ? styles.barAlone : { paddingBottom: Math.max(props.bottomInset, 12) },
+      ]}
+    >
       <Fade ground={colours.ground} />
       {banner === null ? null : (
         <Text
           maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+          numberOfLines={props.alone ? 1 : undefined}
           style={banner.tone === "error" ? styles.notice : styles.status}
         >
           {banner.text}
         </Text>
       )}
       <Reply reply={props.reply} onReply={props.onReply} />
-      <View style={styles.pill}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canOpen }}
-          disabled={!canOpen}
-          style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-          onPress={() => props.onReply({ type: "open" })}
-        >
-          <Text
-            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-            style={[styles.secondaryText, !canOpen && styles.secondaryTextOff]}
-          >
-            Send back
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !enabled }}
-          disabled={!enabled}
-          style={({ pressed }) => [
-            styles.accept,
-            enabled ? styles.acceptOn : styles.acceptOff,
-            pressed && styles.pressed,
-          ]}
-          onPress={props.onAccept}
-        >
-          <Text
-            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-            numberOfLines={1}
-            style={[styles.acceptText, enabled ? styles.acceptTextOn : styles.acceptTextOff]}
-          >
-            {acceptLabel(props.accept, props.turnNumber, !large)}
-          </Text>
-          {enabled ? <AcceptChip count={props.criticals} inverted /> : null}
-        </Pressable>
-      </View>
+      {props.alone ? null : <Pill {...props} />}
     </View>
   );
 };
@@ -179,6 +199,15 @@ const useStyles = themedStyles((colours) => ({
     gap: 10,
     paddingTop: 24,
     paddingHorizontal: 12,
+  },
+  /** Fills what's left of the pane, so no sliver of the review shows over the reply. */
+  barAlone: {
+    minHeight: "100%",
+    justifyContent: "flex-end",
+    gap: 4,
+    paddingTop: 2,
+    paddingBottom: 6,
+    backgroundColor: colours.ground,
   },
   notice: { ...mobileType.footnote, color: colours.failedText, paddingHorizontal: 8 },
   status: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 8 },

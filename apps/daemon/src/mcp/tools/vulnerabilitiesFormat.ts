@@ -119,6 +119,11 @@ export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
       () =>
         "this Sweep ran on the harness that made the fix, and their models can't be told apart (a default or an alias such as opus names no exact model); a Sweep on a different harness must confirm"
     ),
+    Match.when(
+      "same-chain",
+      () =>
+        "the session that recorded the fix started this one, was started by it, is a fork of it, or shares its subagent parent (or that can't be told on this Host); a Sweep by a session outside that chain must confirm"
+    ),
     Match.exhaustive
   );
 

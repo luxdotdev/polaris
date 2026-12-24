@@ -1,7 +1,7 @@
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
-import { SessionId, WorkspaceId } from "@polaris/protocol";
+import { AgentSession, SessionId, SessionSummary, TurnId, WorkspaceId } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -9,9 +9,13 @@ import { VIEW_IDS } from "../../shared/views.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
 import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
-import { approval } from "../store/fixtures.testing.ts";
-import type { HostModel } from "../store/hostModel.ts";
-import { type AppState, initialState } from "../store/store.ts";
+import { Commands } from "../commands.ts";
+import { standInBridge } from "../features/bridge.ts";
+import { approval, seq, turnWith } from "../store/fixtures.testing.ts";
+import { type HostModel, modelFromSnapshot } from "../store/hostModel.ts";
+import { emptySessionModel } from "../store/sessionModel.ts";
+import { type AppState, initialState, sessionKey } from "../store/store.ts";
+import { installFakeBridge } from "../test/bridge.testing.ts";
 import { shellCommands, shellContext } from "./commands.ts";
 
 afterEach(disposeNavigations);
@@ -75,6 +79,68 @@ const DOMAINS = {
   workspaceId: [WorkspaceId.make("w"), WorkspaceId.make("empty")],
   sessionId: [SessionId.make("mine"), null],
 } as const;
+
+describe("session.interrupt names the Turn on screen (ENG-1760)", () => {
+  const mine = SessionId.make("mine");
+
+  const interrupted = (state: Partial<AppState>) => {
+    const bridge = installFakeBridge();
+    const { commands, store } = mount();
+
+    store.setState(state);
+    const handler = commands["session.interrupt"];
+
+    if (handler === undefined || !("run" in handler)) throw new Error("no Interrupt command");
+    handler.run();
+    standInBridge(null);
+
+    return bridge.sent("dispatch").map(({ command }) => command);
+  };
+
+  const feed = {
+    ...emptySessionModel,
+    turns: [
+      {
+        turn: turnWith({ id: TurnId.make("t9"), status: "working" }),
+        items: [],
+        live: new Map(),
+        subagents: [],
+      },
+    ],
+  };
+
+  test("from the session's feed", () => {
+    expect(interrupted({ sessions: { [sessionKey("local", mine)]: feed } })).toEqual([
+      Commands.Interrupt({ sessionId: mine, turnId: TurnId.make("t9") }),
+    ]);
+  });
+
+  test("from the Host's Snapshot before that feed lands, and none from an older Daemon", () => {
+    const listed = (latest: { readonly latestTurnId?: TurnId }) =>
+      modelFromSnapshot({
+        sequence: seq(1),
+        workspaces: [...asking("mine").workspaces.values()],
+        worktrees: [],
+        sessions: [...asking("mine").sessions.values()].map(
+          ({ session }) =>
+            new SessionSummary({
+              session: new AgentSession(session),
+              pendingApprovals: [],
+              lastTurnPreview: null,
+              subagents: [],
+              ...latest,
+            })
+        ),
+      });
+
+    expect(
+      interrupted({ hostModels: { local: listed({ latestTurnId: TurnId.make("t8") }) } })
+    ).toEqual([Commands.Interrupt({ sessionId: mine, turnId: TurnId.make("t8") })]);
+    expect(interrupted({ hostModels: { local: listed({}) } })).toEqual([
+      Commands.Interrupt({ sessionId: mine }),
+    ]);
+  });
+});
 
 describe("shell commands reach only the session on stage (LA-H1)", () => {
   test("a session or approval command is enabled exactly when your own session is on stage", () => {

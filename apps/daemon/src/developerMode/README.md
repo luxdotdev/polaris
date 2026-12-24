@@ -3,9 +3,11 @@
 This Host's Developer Mode (CONTEXT.md; ADR 0095): whether Polaris traces itself here.
 
 - `effective = stored || leases > 0 || fromSource`, and `DeveloperModeState.changes` streams it live.
-- `stored` and the Polaris Workspace override live in `~/.polaris/developer-mode.json` (`storage.ts`).
+- `stored` and the user's Polaris Workspace setting live in `~/.polaris/developer-mode.json` (`storage.ts`).
 - A lease counts while a `developerMode.lease` stream is open. Closing the stream or the connection releases it.
-- The Polaris Workspace is the first git Workspace whose remote is github.com/luxdotdev/polaris (or lucasdoell/polaris), else one containing Polaris's root commit (`detect.ts`). `developerMode.setWorkspace` overrides it.
+- The Polaris Workspace is the first git Workspace whose remote is github.com/luxdotdev/polaris (or lucasdoell/polaris), else one containing Polaris's root commit (`detect.ts`). That is the default and only a signal: any repository can name the same remote (V-122).
+- `developerMode.setWorkspace` is the user's stronger one (Settings → About › Developer mode): choose the Workspace, or `off` for none. A chosen Workspace that is removed leaves none rather than going back to the remote. The call needs user access (ADR 0114), so an agent is refused.
+- `isPolarisWorkspace` (`service.ts`) is the one check behind agents' Self-Traces, Daemon self-profiling and Daemon Sources.
 
 ## Run from source
 

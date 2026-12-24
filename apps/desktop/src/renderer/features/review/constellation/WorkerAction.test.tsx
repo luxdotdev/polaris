@@ -35,6 +35,7 @@ const LANDED: Answer = {
     constellation: null,
     projections: [],
     proposals: [],
+    leaderless: false,
   },
 };
 

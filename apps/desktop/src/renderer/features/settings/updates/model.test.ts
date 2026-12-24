@@ -228,6 +228,39 @@ describe("Channel rows (Paper U2)", () => {
       );
   });
 
+  test("back on Stable, a Nightly already staged says it still installs, then waits for Stable", () => {
+    const staged = "0.12.1-nightly.20261120";
+
+    const row = (patch: Partial<AppUpdateView>) =>
+      appUpdateRow(view({ phase: "ready", readyVersion: staged, ...patch }));
+
+    for (const version of ["0.12.0", NIGHTLY])
+      expect(row({ version })).toMatchObject({
+        title: `Polaris ${staged} is ready`,
+        caption: "Installs when you restart or quit; then Polaris waits for Stable 0.12.1",
+        action: "restart",
+      });
+
+    // Still on Nightly, or a Stable Release staged: nothing to warn about.
+    for (const patch of [{ channel: "nightly" }, { readyVersion: "0.12.1" }] as const)
+      expect(row(patch).caption).toBe(
+        "Installs when you restart or quit; agent sessions keep working"
+      );
+  });
+
+  test("a Stable download over a staged Nightly says which one a quit installs", () => {
+    const staged = "0.12.1-nightly.20261120";
+    const download = { version: "0.12.1", receivedBytes: 9 * MB, totalBytes: 131 * MB };
+
+    const caption = (channel: AppUpdateView["channel"]) =>
+      appUpdateRow(
+        view({ phase: "downloading", download, replaces: staged, readyVersion: staged, channel })
+      ).caption;
+
+    expect(caption("stable")).toBe(`Replaces ${staged}, which installs if you quit first`);
+    expect(caption("nightly")).toBe(`0.12.1 came out, so it replaces ${staged}`);
+  });
+
   test("a download or a ready Update keeps its row on Stable with a Nightly installed", () => {
     expect(
       appUpdateRow(

@@ -122,7 +122,7 @@ describe("turnsOf", () => {
 
     if (entry === undefined) throw new Error("fixture has the Lead");
 
-    const withTurn = (turnId: string) => ({
+    const withTurn = (turnId: TurnId) => ({
       ...MODELS,
       local: { ...host, sessions: new Map([[lead, { ...entry, lastTurnId: turnId }]]) },
     });
@@ -135,14 +135,14 @@ describe("turnsOf", () => {
       ],
     };
 
-    const flag = (turnId: string) =>
+    const flag = (turnId: TurnId) =>
       turnsOf({ hosts: HOSTS, models: withTurn(turnId), views: { local: [view] } }).find(
         (t) => t.sessionId === lead
       )?.digestStarted;
 
-    expect(flag("t-digest")).toBe(true);
-    expect(flag("t-user")).toBe(false);
-    expect(flag("t-other")).toBe(false);
+    expect(flag(TurnId.make("t-digest"))).toBe(true);
+    expect(flag(TurnId.make("t-user"))).toBe(false);
+    expect(flag(TurnId.make("t-other"))).toBe(false);
   });
 });
 

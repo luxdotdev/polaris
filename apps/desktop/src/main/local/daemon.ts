@@ -23,7 +23,8 @@ export interface LocalDaemon {
   readonly benchHarness: boolean;
   /**
    * The home whose installed Daemon (`~/.polaris/bin/current`) this is, so the
-   * app upgrades it like a remote Host's; null for the app's own dev Daemon.
+   * app upgrades it like a remote Host's; null for a Daemon the app leaves alone:
+   * its own dev Daemon, and the system one under a development build (ADR 0007).
    */
   readonly installedHome: string | null;
   /** Stops the Daemon if this app started it; a no-op otherwise. */
@@ -32,12 +33,16 @@ export interface LocalDaemon {
 
 export interface LocalDaemonOptions {
   readonly dev: boolean;
+  /** The app isn't a packaged one, so it never installs, upgrades or restarts the system Daemon. */
+  readonly unpackaged?: boolean;
+  /** The home the system Daemon is installed in; the user's own unless a test gives one. */
+  readonly systemHome?: string;
   /** The repository root; the dev Daemon runs from `apps/daemon/src/main.ts` there. */
   readonly repoRoot: string;
   readonly env: NodeJS.ProcessEnv;
 }
 
-export const systemSocket = () => localEndpoint(join(homedir(), ".polaris"));
+export const systemSocket = (home: string = homedir()) => localEndpoint(join(home, ".polaris"));
 
 /** The dev Daemon's own `POLARIS_HOME`, kept apart from the real `~/.polaris`. */
 export const devHome = () => join(tmpdir(), "polaris-desktop-dev");
@@ -163,13 +168,16 @@ export const resolveLocalDaemon = async (options: LocalDaemonOptions): Promise<L
     return external(explicit, env.POLARIS_DESKTOP_BENCH_HARNESS === "1", installedHome);
   }
 
-  const system = systemSocket();
+  const systemHome = options.systemHome ?? homedir();
+  const system = systemSocket(systemHome);
+  // A development build connects to the system Daemon but never acts on it (ENG-1077).
+  const managedHome = options.dev || options.unpackaged === true ? null : systemHome;
 
   if (!options.dev || env.POLARIS_DESKTOP_DAEMON === "system")
-    return external(system, false, homedir());
+    return external(system, false, managedHome);
 
   if (env.POLARIS_DESKTOP_DAEMON !== "dev" && (await socketLive(system))) {
-    return external(system, false, homedir());
+    return external(system, false, managedHome);
   }
 
   return startDevDaemon(options);

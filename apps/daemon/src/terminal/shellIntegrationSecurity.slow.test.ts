@@ -5,7 +5,7 @@ import {
   SHELL_ACCEPT_INTRODUCER,
 } from "@polaris/protocol";
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
@@ -145,6 +145,10 @@ const waitForCommandPrompt = (pty: Pty, from: number) =>
     return yield* pty.waitFor(pty.mark("C"), from);
   });
 
+/** Waits in a child process: the pause is the behaviour under test, not a wait for something. */
+const pause = (seconds: number) =>
+  Effect.promise(() => Bun.spawn(["/bin/sleep", String(seconds)]).exited);
+
 const setupRc = (program: string, root: string, extra = "") => {
   const cap = `cap() { printf 'CAP=<%s>\\n' "$*"; }; ${extra}\n`;
 
@@ -231,13 +235,14 @@ for (const [name, program] of [
           if (valid === null) throw new Error("failed to encode accept request");
           const withNul = `${valid.slice(0, -1)}\x00_`;
           const start = pty.length();
-          yield* pty.send(`cap keep${withNul}`);
-          const seen = yield* pty.waitFor("_", start, true);
+          yield* pty.send(`cap keep${withNul}z`);
+          const seen = yield* pty.waitFor("z", start, true);
           expect(seen).not.toContain("pwned");
           expect(seen).not.toContain(pty.mark("C"));
           yield* pty.send("\r");
           const done = yield* waitForCommandPrompt(pty, start);
-          expect(done).toContain("CAP=<keep_>");
+          // Fish 3's binding ends at the stray byte; zsh and Bash swallow the whole request.
+          expect(done).toContain(program === fish ? "CAP=<keep_z>" : "CAP=<keepz>");
           expect(done).not.toContain("pwned");
         })
       )
@@ -287,4 +292,102 @@ test.skipIf(process.platform === "win32" || !fish || shellMajor(fish) >= 4)(
         expect(mmOut).not.toContain("pwn");
       })
     )
+);
+
+// V-170: a request the widget can't take whole must not leave its nonce typed on the line.
+for (const [name, program] of [
+  ["zsh", zsh],
+  ["bash", bash && shellMajor(bash) >= 4 ? bash : null],
+] as const) {
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} never types the rest of an accept request that is late or spoiled`,
+    () =>
+      withShell(program!, (terminals, root) =>
+        Effect.gen(function* () {
+          setupRc(program!, root);
+          const pty = yield* interact(terminals, realpathSync(root));
+          yield* pty.waitForPrompt();
+
+          const request = encodeShellAcceptRequest(
+            { expected: "keep", replacement: "kept", separator: false },
+            pty.nonce()
+          );
+
+          if (request === null) throw new Error("failed to encode accept request");
+          const [head, tail] = [request.slice(0, 40), request.slice(40)];
+
+          const late = pty.length();
+          yield* pty.send(`cap keep${head}`);
+          // Longer than the 0.25 s a byte once had: the time itself is what's under test.
+          yield* pause(0.6);
+          yield* pty.send(`${tail}z\r`);
+          expect(yield* waitForCommandPrompt(pty, late)).toContain("CAP=<keptz>");
+
+          const spoiled = pty.length();
+          yield* pty.send(`cap keep${head}\x00${tail}z`);
+          yield* pty.waitFor("z", spoiled, true);
+          yield* pty.send("\r");
+          expect(yield* waitForCommandPrompt(pty, spoiled)).toContain("CAP=<keepz>");
+        })
+      )
+  );
+}
+
+// V-171: Bash 4.0-4.3 learns that a command started only from a DEBUG trap.
+const legacyBashPrompts = async (program: string, rc: string) => {
+  const prompts: Array<{ readonly announced: boolean; readonly started: boolean }> = [];
+
+  await withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      setupRc(program, root, rc);
+      const [dir] = readdirSync(root).filter((entry) => entry.startsWith("shell-integration-"));
+      const script = join(root, dir!, "bash-rc");
+      const modern = "elif (( BASH_VERSINFO[0] > 4 ||";
+      const source = readFileSync(script, "utf8");
+
+      // This Host has no Bash 4.0-4.3, so a newer one is sent down their branch.
+      expect(source).toContain(modern);
+      writeFileSync(script, source.replace(modern, "elif (( BASH_VERSINFO[0] > 99 ||"));
+
+      const pty = yield* interact(terminals, realpathSync(root));
+      const announce = `accept;1;polaris-nonce=`;
+      const first = yield* pty.waitForPrompt();
+      const start = pty.length();
+      yield* pty.send("cap one\r");
+      yield* pty.waitFor("CAP=<one>", start);
+      const second = yield* pty.waitFor(pty.mark("B"), start);
+      const replaced = pty.length();
+      yield* pty.send("trap ':' DEBUG\r");
+      const third = yield* pty.waitFor(pty.mark("B"), replaced);
+
+      prompts.push(
+        ...[first, second, third].map((output) => ({
+          announced: output.includes(announce),
+          started: output.includes(pty.mark("C")),
+        }))
+      );
+    })
+  );
+
+  return prompts;
+};
+
+test.skipIf(process.platform === "win32" || !bash || shellMajor(bash) < 4)(
+  "legacy bash announces accept only while its own DEBUG trap reports commands",
+  async () => {
+    expect(await legacyBashPrompts(bash!, "")).toEqual([
+      { announced: true, started: false },
+      { announced: true, started: true },
+      { announced: false, started: true },
+    ]);
+  }
+);
+
+test.skipIf(process.platform === "win32" || !bash || shellMajor(bash) < 4)(
+  "legacy bash with the user's own DEBUG trap never announces accept",
+  async () => {
+    const users = await legacyBashPrompts(bash!, "trap ':' DEBUG;");
+
+    expect(users.map(({ announced }) => announced)).toEqual([false, false, false]);
+  }
 );

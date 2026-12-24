@@ -109,6 +109,15 @@ function Choice() {
         ]}
       />
       <HarnessChoice
+        aria-label="Harness on a host Muse Code has no build for"
+        value="claude"
+        onValueChange={() => undefined}
+        harnesses={[
+          { kind: "claude", caption: "Opus 5", status: "ready" },
+          { kind: "muse", caption: "Muse Spark", status: "unsupported" },
+        ]}
+      />
+      <HarnessChoice
         aria-label="Harness, wrapping past three"
         className="grid grid-cols-2"
         value="claude"

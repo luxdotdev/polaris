@@ -27,7 +27,7 @@ import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { HELD_PER_TASK, holdForNextAttempt, liveWorkers, waitingFor } from "./heldMessages.ts";
 import { fixRound } from "./loop/plan.ts";
-import { questionRef, taskRef, validateGraph, validateTaskId } from "./plan.ts";
+import { questionRef, refersToQuestion, taskRef, validateGraph, validateTaskId } from "./plan.ts";
 import { activeAttempt, latestAttempt } from "./projections.ts";
 
 /**
@@ -90,6 +90,10 @@ export const navigatorHandlesQuestion = (
 // A Navigator in one of these has no Turn to answer in: its questions fall back to the user.
 const AWAY = new Set<SessionState>(["dormant", "failed", "limited", "archived"]);
 
+/** Whether an attached Navigator in this state, or with no session known, can't take a question. */
+export const navigatorAway = (state: SessionState | undefined) =>
+  state === undefined || AWAY.has(state);
+
 /** The Navigator's Session State for `ConstellationContext`; undefined without one or its session. */
 export const navigatorStateOf = (
   sessions: ReadonlyMap<SessionId, { readonly session: { readonly state: SessionState } }>,
@@ -110,7 +114,7 @@ export const routeOf = (
 ): QuestionRoute | null => {
   if (question.to !== "user" || graph.navigatorSessionId == null) return null;
 
-  return navigatorState !== undefined && !AWAY.has(navigatorState) ? "navigator" : "user";
+  return navigatorAway(navigatorState) ? "user" : "navigator";
 };
 
 const MINTED = /^q(\d+)$/;
@@ -305,8 +309,20 @@ const mayAnswer = (d: GraphDecision, question: GraphQuestion) => {
   return false;
 };
 
+/** The Attempt's question by its id, else the only open one shown as `given` (ENG-1779). */
+const questionIdOf = (d: GraphDecision, attemptId: AttemptId, given: string) => {
+  if (d.record.questions.has(questionKey(attemptId, given))) return given;
+
+  const shown = d.record.graph.openQuestions.filter(
+    (q) => q.attemptId === attemptId && refersToQuestion(given, q.question.id)
+  );
+
+  return shown.length === 1 ? shown[0]!.question.id : given;
+};
+
 /** An open question, or the refusal that says why it is not. */
-const openQuestion = (d: GraphDecision, attemptId: AttemptId, questionId: string) => {
+const openQuestion = (d: GraphDecision, attemptId: AttemptId, given: string) => {
+  const questionId = questionIdOf(d, attemptId, given);
   const question = d.record.questions.get(questionKey(attemptId, questionId));
 
   if (question === undefined || question.answer !== null) {
@@ -360,7 +376,7 @@ export const escalate = (d: GraphDecision, command: GraphCommand<"Escalate">) =>
       ConstellationEvent.cases.QuestionEscalated.make({
         ...d.fields(),
         attemptId: command.attemptId,
-        questionId: command.questionId,
+        questionId: question.question.id,
       })
     );
 };
@@ -439,10 +455,11 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
     return;
   }
 
-  const { attemptId, questionId, text } = command.action;
-  const question = openQuestion(d, attemptId, questionId);
+  const { attemptId, text } = command.action;
+  const question = openQuestion(d, attemptId, command.action.questionId);
 
   if (question === undefined || !mayAnswer(d, question)) return;
+  const questionId = question.question.id;
 
   const fields = d.fields();
   const addressedToLead = attemptId === LEAD_QUESTION_ATTEMPT_ID;

@@ -253,3 +253,49 @@ test(
     ),
   60_000
 );
+
+test("an agent's read hides a credential behind a union, an alias or a view; the user's own doesn't (V-310)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      const db = new Database(file);
+      db.exec(`CREATE TABLE users (id INTEGER, email TEXT, password TEXT);
+        INSERT INTO users VALUES (1, 'a@example.test', 'hunter2-S3CRET');
+        CREATE VIEW leaky AS SELECT id, password AS p FROM users;`);
+      db.close();
+
+      const rows = (sql: string) => Effect.map(queries.query({ ...agent, sql }), (r) => r.rows);
+
+      for (const sql of [
+        "SELECT email FROM users WHERE 0 UNION ALL SELECT password FROM users",
+        "SELECT x.p FROM (SELECT password/**/p FROM users) x",
+        "SELECT CASE WHEN 1 THEN password END id FROM users",
+        "SELECT p FROM leaky",
+        "SELECT p || '' AS id FROM leaky",
+        "SELECT '' AS a, '' AS b, '' AS c WHERE 0 UNION ALL SELECT * FROM 'users'",
+      ])
+        expect(JSON.stringify(yield* rows(sql)), sql).not.toContain("hunter2");
+
+      expect(yield* rows("SELECT id, email FROM users WHERE password <> ''")).toEqual([
+        [1, "a@example.test"],
+      ]);
+
+      expect(yield* rows("SELECT count(*) AS n, max(email) AS e FROM users")).toEqual([
+        [1, "a@example.test"],
+      ]);
+      expect(
+        yield* rows("SELECT * FROM item_names WHERE name = 'item 1' UNION ALL SELECT 'x' AS name")
+      ).toEqual([["item 1"], ["x"]]);
+
+      const described = yield* queries.describe({
+        ...agent,
+        tool: "describe",
+        table: "leaky",
+        sample: 1,
+      });
+
+      expect(JSON.stringify(described)).not.toContain("hunter2");
+
+      const own = yield* queries.query({ sessionId, source: "app", sql: "SELECT p FROM leaky" });
+      expect(own.rows).toEqual([["hunter2-S3CRET"]]);
+    })
+  ));

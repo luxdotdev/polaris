@@ -24,7 +24,7 @@ import {
   toInstallationIdentityPublic,
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
-import { postRegistration, type SenderIdentity } from "@polaris/telemetry/send";
+import { registerInstallation, type SenderIdentity } from "@polaris/telemetry/send";
 import { Option, Schema } from "effect";
 import type { InternetFetch } from "../../net.ts";
 import { readBoundedResponseText, readPrivateFile, replacePrivateFile } from "./files.ts";
@@ -350,84 +350,75 @@ export const createDesktopProfileDiagnostics = (
   const canSend = (signal: AbortSignal) =>
     !signal.aborted && consent.tiers.cpuProfiles && consent.send;
 
-  const ensureRegistered = async (
-    keys: InstallationKeyPair,
-    signal: AbortSignal
-  ): Promise<boolean> => {
-    if (identity.registered(keys.installationId)) return true;
+  /** Signs one upload request; its expiry starts here, since registration can take minutes. */
+  const signedUpload = async (keys: InstallationKeyPair, compressed: Uint8Array) => {
+    const expiresAtUnixSeconds = computeExpiry(now(), options.ttlSeconds);
 
-    const result = await postRegistration(request, registrationUrl, keys, signal, now);
+    if (expiresAtUnixSeconds === null) return undefined;
+    const profileId = ProfileId.make(randomBytes(16).toString("hex"));
 
-    if (signal.aborted || result.outcome !== "accepted") return false;
-    identity.markRegistered(keys.installationId);
+    const unsigned = {
+      identity: toInstallationIdentityPublic(keys),
+      profileId,
+      byteLength: compressed.byteLength,
+      sha256Hex: createHash("sha256").update(compressed).digest("hex"),
+      expiresAtUnixSeconds,
+    };
 
-    return true;
+    const signatures = await sign(profileSigningBytes(unsigned), keys);
+
+    return { profileId, body: JSON.stringify(decodeUpload({ ...unsigned, signatures })) };
   };
 
-  const presignWithReauth = async (
+  /** Registers if needed and asks for an upload URL, once more when ingest forgot this install. */
+  const presignUpload = async (
     keys: InstallationKeyPair,
-    body: string,
-    signal: AbortSignal
-  ): Promise<PresignResult> => {
-    const first = await requestProfilePresign(request, profileUrl, body, signal);
+    compressed: Uint8Array,
+    signal: AbortSignal,
+    retry = true
+  ): Promise<(PresignResult & { readonly profileId: ProfileId }) | undefined> => {
+    const registration = await registerInstallation(identity, keys, {
+      request,
+      url: registrationUrl,
+      now,
+      signal,
+    });
 
-    if (first.kind !== "not-registered" || !canSend(signal)) return first;
-    identity.forgetRegistration();
+    if (registration.outcome !== "registered" || !canSend(signal)) return undefined;
+    const signed = await signedUpload(keys, compressed);
 
-    if (!(await ensureRegistered(keys, signal))) return { kind: "failed" };
+    if (signed === undefined || !canSend(signal)) return undefined;
+    const presign = await requestProfilePresign(request, profileUrl, signed.body, signal);
 
-    return requestProfilePresign(request, profileUrl, body, signal);
+    if (presign.kind === "not-registered" && retry && canSend(signal)) {
+      identity.forgetRegistration();
+
+      return presignUpload(keys, compressed, signal, false);
+    }
+
+    return { ...presign, profileId: signed.profileId };
   };
 
   const upload = async (
     compressed: Uint8Array,
     signal: AbortSignal
   ): Promise<DesktopProfileResult> => {
-    const expiresAtUnixSeconds = computeExpiry(now(), options.ttlSeconds);
-
-    if (expiresAtUnixSeconds === null) return { status: "skipped", reason: "upload-failed" };
-
     const keys = await identity.getOrCreate();
 
     if (!canSend(signal)) return { status: "skipped", reason: "aborted" };
-
-    if (!(await ensureRegistered(keys, signal))) {
-      return { status: "skipped", reason: canSend(signal) ? "upload-failed" : "aborted" };
-    }
-
-    const profileId = ProfileId.make(randomBytes(16).toString("hex"));
-    const sha256Hex = createHash("sha256").update(compressed).digest("hex");
-
-    const unsigned = {
-      identity: toInstallationIdentityPublic(keys),
-      profileId,
-      byteLength: compressed.byteLength,
-      sha256Hex,
-      expiresAtUnixSeconds,
-    };
-
-    const signatures = await sign(profileSigningBytes(unsigned), keys);
+    const presigned = await presignUpload(keys, compressed, signal);
 
     if (!canSend(signal)) return { status: "skipped", reason: "aborted" };
 
-    const body = JSON.stringify(decodeUpload({ ...unsigned, signatures }));
-    const presign = await presignWithReauth(keys, body, signal);
+    if (presigned?.kind === "daily-limit") return { status: "skipped", reason: "daily-cap" };
 
-    if (!canSend(signal)) return { status: "skipped", reason: "aborted" };
-
-    if (presign.kind === "daily-limit") return { status: "skipped", reason: "daily-cap" };
-
-    if (presign.kind !== "ok" || !allowedPutUrl(presign.presign.url, allowLoopbackHttp)) {
+    if (presigned?.kind !== "ok" || !allowedPutUrl(presigned.presign.url, allowLoopbackHttp)) {
       return { status: "skipped", reason: "upload-failed" };
     }
 
-    const ok = await putProfileBytes(
-      request,
-      presign.presign.url,
-      presign.presign.headers,
-      compressed,
-      signal
-    );
+    const { presign, profileId } = presigned;
+
+    const ok = await putProfileBytes(request, presign.url, presign.headers, compressed, signal);
 
     if (!canSend(signal)) return { status: "skipped", reason: "aborted" };
 

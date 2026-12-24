@@ -9,10 +9,10 @@ import { useEffect, useState } from "react";
 import {
   isReviewed,
   type SummarizedTurn,
+  type SummaryHost,
   summaryCommit,
   turnSummary,
 } from "../../duo/turnSummary.ts";
-import type { LiveHost } from "../../runtime/hostConnection.ts";
 import type { SummaryRead } from "./reviewShown.ts";
 
 /** What a read was for: a Turn's after-checkpoint in its Workspace. */
@@ -24,23 +24,18 @@ interface SummaryInput {
 
 type Held = Answered<SummaryInput, SummaryRead> | null;
 
-/** What the read needs of a connection. */
-export type SummaryHost = Pick<LiveHost, "capabilities" | "client">;
-
 /** None when the ask failed. */
 const readSummary = (
   live: SummaryHost,
   repo: string,
   turn: SummarizedTurn
 ): Effect.Effect<Option.Option<SummaryRead>> =>
-  live.capabilities.includes("review.latest-summary")
-    ? turnSummary((ref) => live.client["review.riskSummary"]({ ref }), repo, turn).pipe(
-        Effect.map((summary) =>
-          summary !== null && isReviewed(summary) ? { summaryId: summary.id } : ("none" as const)
-        ),
-        Effect.option
-      )
-    : Effect.succeedSome("none");
+  turnSummary(live, repo, turn).pipe(
+    Effect.map((summary) =>
+      summary !== null && isReviewed(summary) ? { summaryId: summary.id } : ("none" as const)
+    ),
+    Effect.option
+  );
 
 /** A first read that fails counts as none: the user can still start the review, which says what broke. */
 const heldAfter = (held: Held, input: SummaryInput, next: Option.Option<SummaryRead>): Held =>

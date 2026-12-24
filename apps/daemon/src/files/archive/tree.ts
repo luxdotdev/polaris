@@ -1,10 +1,11 @@
 import { type BigIntStats, constants } from "node:fs";
-import { type FileHandle, lstat, open, readlink, realpath } from "node:fs/promises";
+import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { FsFailure, toFsFailure } from "../fs.ts";
 import { type FileIdentity, sameFile } from "../sameFile.ts";
 import type { ReadDirectory } from "./directory.ts";
+import { hostPlatform, isOpenedAt, noFollowFlag } from "./opened.ts";
 import { directorySession } from "./reader.ts";
 import type { ZipEntry } from "./zip.ts";
 
@@ -138,13 +139,6 @@ export const scanFolder = async (path: string, signal: AbortSignal, reader?: Rea
   }
 };
 
-// Check the open descriptor, not just the pathname: an ancestor can be replaced after the walk.
-const descriptorPath = (fd: number, path: string) => {
-  if (process.platform === "linux") return readlink(`/proc/self/fd/${fd}`);
-
-  return realpath(path);
-};
-
 export const checkEntry = async (root: string, entry: Entry, handle: FileHandle) => {
   const stat = await handle.stat({ bigint: true });
 
@@ -158,25 +152,21 @@ export const checkEntry = async (root: string, entry: Entry, handle: FileHandle)
     throw changed(join(root, entry.name));
 };
 
-// Darwin's O_NOFOLLOW_ANY (sys/fcntl.h) checks every component atomically. /dev/fd can
-// name an arbitrary sibling of a hard link, so it cannot prove which path we opened.
-const noFollow = process.platform === "darwin" ? 0x2000_0000 : constants.O_NOFOLLOW;
-
-export const openEntry = async (root: string, entry: Entry) => {
+export const openEntry = async (root: string, entry: Entry, platform = hostPlatform) => {
   const path = join(root, entry.name);
 
-  const handle = await open(path, constants.O_RDONLY | noFollow | constants.O_NONBLOCK).catch(
-    function openFailed(cause: unknown) {
-      if (toFsFailure(path, cause).code === "ELOOP") throw changed(path);
-      throw cause;
-    }
-  );
+  const flags = constants.O_RDONLY | noFollowFlag(platform.os) | constants.O_NONBLOCK;
+
+  const handle = await open(path, flags).catch(function openFailed(cause: unknown) {
+    if (toFsFailure(path, cause).code === "ELOOP") throw changed(path);
+    throw cause;
+  });
 
   try {
     await checkEntry(root, entry, handle);
 
-    if (process.platform !== "darwin" && (await descriptorPath(handle.fd, path)) !== path)
-      throw changed(path);
+    // checkEntry matched the open file to the entry's dev and ino.
+    if (!(await isOpenedAt(platform, path, handle.fd, entry))) throw changed(path);
 
     return handle;
   } catch (cause) {

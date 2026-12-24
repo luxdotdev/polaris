@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { compactView, isDumpLine } from "./textViews.ts";
+import { compactView, isDumpLine, tailViews, withoutControls } from "./textViews.ts";
 
 /**
  * Replacing live secrets with a marker: in text, longest secret first in one pass, and in JSON
@@ -72,17 +72,72 @@ const isObject = (value: Json): value is JsonObject =>
 
 const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
 
-/** `value` with `text` applied to every string and object key, deeply. */
-export const redactDeep = (value: Json, text: (s: string) => string): Json => {
+const numbersIn = (value: Json): ReadonlyArray<string> => {
+  if (Predicate.isNumber(value)) return [String(value)];
+
+  if (isArray(value)) return value.flatMap(numbersIn);
+
+  return isObject(value) ? Object.values(value).flatMap(numbersIn) : [];
+};
+
+/** Whether the numbers directly in a list or object spell a secret together, as its bytes. */
+const spellSecret = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
+  const shown = children
+    .flatMap((child) => (Predicate.isNumber(child) ? [text(String(child))] : []))
+    .join("\n");
+
+  return text(shown) !== shown;
+};
+
+const redactNode = (value: Json, text: (s: string) => string, numbers: boolean): Json => {
   if (Predicate.isString(value)) return text(value);
 
-  if (isArray(value)) return value.map((child) => redactDeep(child, text));
+  if (Predicate.isNumber(value)) {
+    const shown = String(value);
+    const safe = numbers ? text(shown) : shown;
 
-  if (!isObject(value)) return value;
+    return safe === shown ? value : safe;
+  }
 
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [text(key), redactDeep(child, text)])
-  );
+  if (!isArray(value) && !isObject(value)) return value;
+
+  const bytes = numbers && spellSecret(Object.values(value), text);
+
+  const redacted = (child: Json) =>
+    bytes && Predicate.isNumber(child) ? REDACTED : redactNode(child, text, numbers);
+
+  return isArray(value)
+    ? value.map(redacted)
+    : Object.fromEntries(Object.entries(value).map(([key, child]) => [text(key), redacted(child)]));
+};
+
+const hideNumbers = (value: Json): Json => {
+  if (Predicate.isNumber(value)) return REDACTED;
+
+  if (isArray(value)) return value.map(hideNumbers);
+
+  return isObject(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, hideNumbers(child)]))
+    : value;
+};
+
+/**
+ * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
+ * secret becomes the redacted text, and so do numbers that are its bytes together; all are first
+ * checked at once, so long lists cost one pass.
+ */
+export const redactDeep = (value: Json, text: (s: string) => string): Json => {
+  const holdSecret = (node: Json) => {
+    const numbers = numbersIn(node).join("\n");
+
+    return numbers !== "" && text(numbers) !== numbers;
+  };
+
+  if (!holdSecret(value)) return redactNode(value, text, false);
+  const redacted = redactNode(value, text, true);
+
+  // Bytes spread over several lists (`[[115, 107], [95]]`): no one list accounts for them.
+  return holdSecret(redacted) ? hideNumbers(redacted) : redacted;
 };
 
 /** `root` with the node at `path` replaced by `change(node)`. */
@@ -160,9 +215,11 @@ export const redactValid = (
 
 /** Length of the longest suffix of `text` that could still grow into one of `forms`. */
 export const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
-  const longest = Math.max(0, ...forms.map((form) => form.length - 1));
+  const longest = forms.reduce((most, form) => Math.max(most, form.length - 1), 0);
+  const first = new Set(forms.map((form) => form[0]));
 
   for (let start = Math.max(0, text.length - longest); start < text.length; start++) {
+    if (!first.has(text[start])) continue;
     const suffix = text.slice(start);
 
     if (forms.some((form) => form.length > suffix.length && form.startsWith(suffix)))
@@ -186,6 +243,8 @@ const keyOf = (parts: ReadonlyArray<string>) => parts.map((part) => `${part}\u00
 export interface TextRedaction {
   readonly text: (text: string) => string;
   readonly forms: ReadonlyArray<string>;
+  /** The secrets' {@link textForms} alone, for looking in text whose other escapes were decoded. */
+  readonly literals: ReadonlyArray<string>;
 }
 
 /** A held run longer than this is released, so one endless run can't stall a stream. */
@@ -225,7 +284,7 @@ const openEscape = (text: string) => {
 const BASE64_LINE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
 
 /** A partial last line that may still become a dump or base64 line. */
-const OPEN_LINE = /^[A-Za-z0-9+/=_-]*$/;
+const OPEN_LINE = /^[\s>|+#*-]{0,8}[A-Za-z0-9+/=_-]*$/;
 
 /** Length of the trailing block of dump or wrapped base64 lines, which a view reads as one. */
 const lineBlock = (text: string) => {
@@ -237,11 +296,14 @@ const lineBlock = (text: string) => {
 
   while (lineEnd > 0) {
     const lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1;
-    const line = text.slice(lineStart, lineEnd).replace(/\r$/, "");
 
     if (text.length - lineStart > MAX_HELD_RUN) break;
+    const line = withoutControls(text.slice(lineStart, lineEnd));
 
-    if (!(isDumpLine(line) || (open ? OPEN_LINE : BASE64_LINE).test(line)) || line === "") break;
+    // An open line can hold only a colour code so far; an empty complete line ends the block.
+    const joins = isDumpLine(line) || (open ? OPEN_LINE.test(line) : BASE64_LINE.test(line));
+
+    if (!joins) break;
     start = lineStart;
     open = false;
     lineEnd = lineStart - 1;
@@ -261,36 +323,73 @@ const compactWindow = (text: string, wanted: number) => {
   return from;
 };
 
+const withoutSpaces = (forms: ReadonlyArray<string>) =>
+  forms.map((form) => form.replace(/\s+/g, ""));
+
+const compactForms = new WeakMap<ReadonlyArray<string>, ReadonlyArray<string>>();
+
+/** `forms` without whitespace, worked out once per redaction rather than for every delta. */
+const compactOf = (forms: ReadonlyArray<string>) => {
+  const known = compactForms.get(forms) ?? withoutSpaces(forms);
+  compactForms.set(forms, known);
+
+  return known;
+};
+
+/** Where to read from so the end of `text` can hold a secret in any escaped or spread-out form. */
+const windowStart = (text: string, forms: ReadonlyArray<string>) =>
+  compactWindow(text, 16 * forms.reduce((most, form) => Math.max(most, form.length), 0) + 256);
+
 /** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
 const compactTail = (text: string, forms: ReadonlyArray<string>) => {
-  const longest = Math.max(0, ...forms.map((form) => form.length));
-  const from = compactWindow(text, 16 * longest + 256);
+  const from = windowStart(text, forms);
   const view = compactView(text.slice(from));
-
-  const tail = pendingTail(
-    view.text,
-    forms.map((form) => form.replace(/\s+/g, ""))
-  );
+  const tail = pendingTail(view.text, compactOf(forms));
 
   return tail === 0 ? 0 : text.length - from - view.at[view.text.length - tail]!;
 };
 
+/** Length of a suffix that may begin a secret once its escapes, also one cut short, are decoded. */
+const escapedTail = (text: string, literals: ReadonlyArray<string>) => {
+  const from = windowStart(text, literals);
+  const wanted = compactOf(literals);
+
+  return tailViews(text.slice(from)).reduce((longest, view) => {
+    const tail = pendingTail(view.text, wanted);
+
+    return tail === 0
+      ? longest
+      : Math.max(longest, text.length - from - view.at[view.text.length - tail]!);
+  }, 0);
+};
+
 /**
  * Length of the end of `text` to hold while a secret is live: a suffix that may begin one of
- * `forms` (also with line breaks and colour codes inside it), an encoded run, an open escape, or
- * a block of dump or base64 lines that a later line may complete.
+ * its forms (also escaped, or with line breaks and colour codes inside it), an encoded run, an open
+ * escape sequence with what is held before it, or a block of dump or base64 lines.
  */
-export const heldTail = (text: string, forms: ReadonlyArray<string>) => {
-  const run = encodedRun(text);
+export const heldTail = (text: string, { forms, literals }: Omit<TextRedaction, "text">) => {
+  const open = openEscape(text);
+  const settled = text.slice(0, text.length - open);
+  const run = encodedRun(settled);
 
-  return Math.max(
-    pendingTail(text, forms),
-    run > MAX_HELD_RUN ? 0 : run,
-    compactTail(text, forms),
-    openEscape(text),
-    lineBlock(text)
-  );
+  const tail =
+    open +
+    Math.max(
+      pendingTail(settled, forms),
+      run > MAX_HELD_RUN ? 0 : run,
+      compactTail(settled, forms),
+      escapedTail(settled, literals),
+      lineBlock(settled)
+    );
+
+  // Never cuts an escape sequence in two: the half held back would no longer read as one.
+  return tail + openEscape(text.slice(0, text.length - tail));
 };
+
+/** Length of a dump block whose last line is unfinished: its columns still repeat the same bytes. */
+const openDump = (text: string) =>
+  isDumpLine(withoutControls(text.slice(text.lastIndexOf("\n") + 1))) ? lineBlock(text) : 0;
 
 /** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
 const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
@@ -301,6 +400,7 @@ const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedac
       : {
           text: (text) => next.text(held.text(text)),
           forms: [...new Set([...held.forms, ...next.forms])],
+          literals: [...new Set([...held.literals, ...next.literals])],
         };
 
 export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {
@@ -315,10 +415,12 @@ export const streamRedactor = (current: () => TextRedaction | null): StreamRedac
       held.delete(key);
 
       if (redaction === null) return combined;
-      const redacted = redaction.text(combined);
-      const tail = heldTail(redacted, redaction.forms);
+      const dump = combined.length - openDump(combined);
+      const redacted = redaction.text(combined.slice(0, dump));
+      const tail = heldTail(redacted, redaction);
+      const rest = redacted.slice(redacted.length - tail) + combined.slice(dump);
 
-      if (tail > 0) held.set(key, { text: redacted.slice(redacted.length - tail), redaction });
+      if (rest !== "") held.set(key, { text: rest, redaction });
 
       return redacted.slice(0, redacted.length - tail);
     },

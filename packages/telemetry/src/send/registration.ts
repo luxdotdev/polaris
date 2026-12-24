@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { Option, Schema } from "effect";
 import { RegistrationDifficulty } from "../identity/difficulty.ts";
+import type { ProofOfWorkResume } from "../identity/proofOfWork.ts";
 import {
   InstallationId,
   type InstallationIdentityPublic,
@@ -14,7 +15,16 @@ const budgetMs = 120_000;
 
 const cooldownMs = 24 * 60 * 60 * 1000;
 
-/** A solved stronger proof, or when to try one again after its time budget ran out. */
+/** How often a running solve saves its place, so a restart loses at most this much work. */
+const checkpointMs = 10_000;
+
+/** The first nonce not yet tried for one target; each target hashes its own preimage. */
+const SolveProgress = Schema.Struct({
+  difficultyBits: RegistrationDifficulty,
+  nextNonce: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
+/** A solved stronger proof, or when to try one again and from which nonce. */
 export const Registration = Schema.Struct({
   installationId: InstallationId,
   pow: Schema.optionalKey(
@@ -24,6 +34,7 @@ export const Registration = Schema.Struct({
     })
   ),
   retryAt: Schema.optionalKey(Schema.Int),
+  progress: Schema.optionalKey(Schema.Array(SolveProgress)),
 });
 
 export type Registration = typeof Registration.Type;
@@ -75,7 +86,8 @@ export interface QueuedRegistrationHooks {
   readonly solve?: (
     publicKeys: InstallationIdentityPublic["publicKeys"],
     difficultyBits: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    resume: ProofOfWorkResume
   ) => Promise<InstallationProofOfWork>;
   readonly schedule?: (fn: () => void, ms: number) => () => void;
   readonly monotonicNow?: () => number;
@@ -110,10 +122,30 @@ export const queuedRegistration = (
       const budget = new AbortController();
       const deadline = monotonicNow() + timeBudgetMs;
       const cancel = schedule(() => budget.abort(), timeBudgetMs);
+      const others = (saved?.progress ?? []).filter((entry) => entry.difficultyBits !== bits);
+      const from = saved?.progress?.find((entry) => entry.difficultyBits === bits)?.nextNonce ?? 0;
+      let nextNonce = from;
+      let checkpointAt = monotonicNow() + checkpointMs;
+
+      const save = (retry: Pick<Registration, "retryAt">) => {
+        const { pow } = saved ?? {};
+        const progress = [...others, { difficultyBits: bits, nextNonce }];
+        const kept = pow === undefined ? { installationId } : { installationId, pow };
+        store.saveRegistration({ ...kept, ...retry, progress }, now());
+      };
+
+      // Runs only while the solve is live: withdrawn consent clears this file, and stays cleared.
+      const onProgress = (next: number) => {
+        nextNonce = next;
+
+        if (monotonicNow() < checkpointAt) return;
+        checkpointAt = monotonicNow() + checkpointMs;
+        save({});
+      };
 
       try {
         const combined = AbortSignal.any([signal, budget.signal]);
-        const pow = await solve(publicKeys, bits, combined);
+        const pow = await solve(publicKeys, bits, combined, { from, onProgress });
 
         if (monotonicNow() >= deadline) budget.abort();
         combined.throwIfAborted();
@@ -124,8 +156,7 @@ export const queuedRegistration = (
         if (signal.aborted) return undefined;
 
         if (!budget.signal.aborted) throw error;
-        const time = now();
-        store.saveRegistration({ ...saved, installationId, retryAt: time + cooldownMs }, time);
+        save({ retryAt: now() + cooldownMs });
 
         return undefined;
       } finally {

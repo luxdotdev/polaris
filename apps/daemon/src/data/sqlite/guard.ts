@@ -30,11 +30,17 @@ function quotedEnd(sql: string, start: number): number {
   return refuse("Close every quoted string and identifier.");
 }
 
+/** SQLite's own rules: a no-break space, an accent or an emoji is part of a name. */
+const SPACE = /[ \t\n\v\f\r\ufeff]/;
+
+const NAME = /[\w$\u0080-\uffff]/;
+
+/** Only between tokens: inside a name, SQLite reads a byte order mark as part of it. */
 function skipTrivia(sql: string, start: number): number {
   let i = start;
 
   while (i < sql.length) {
-    if (/\s/.test(sql[i]!)) i++;
+    if (SPACE.test(sql[i]!)) i++;
     else if (sql.startsWith("--", i)) {
       const end = sql.indexOf("\n", i);
       i = end === -1 ? sql.length : end + 1;
@@ -62,10 +68,10 @@ export function sqliteTokens(sql: string): SqliteToken[] {
     let end: number;
 
     if (closers.has(char)) end = quotedEnd(sql, i);
-    else if (/[\w$]/.test(char)) {
+    else if (NAME.test(char)) {
       end = i + 1;
 
-      while (end < sql.length && /[\w$]/.test(sql[end]!)) end++;
+      while (end < sql.length && NAME.test(sql[end]!)) end++;
     } else end = i + 1;
     const text = sql.slice(i, end);
     tokens.push({ text, word: closers.has(char) ? text : text.toUpperCase(), start: i });

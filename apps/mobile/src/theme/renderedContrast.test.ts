@@ -86,6 +86,7 @@ const bar = () =>
     turnNumber: 3,
     criticals: 1,
     bottomInset: 0,
+    alone: false,
     notice: null,
     onAccept: () => undefined,
     reply: ReplyView.Closed({ canOpen: true }),

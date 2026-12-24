@@ -23,7 +23,7 @@ const OUTPUT_BYTES = 256 * 1024;
 
 const colors = { TERM: "xterm-256color", COLORTERM: "truecolor" };
 
-const commandEnvironment = (mode: TerminalEnvironment) => {
+export const commandEnvironment = (mode: TerminalEnvironment) => {
   if (mode === "user") return childEnv({ ...process.env, ...colors });
   const env = repositoryEnv(process.env, colors);
   const fallback = process.platform === "win32" ? system32("", env) : "/usr/bin:/bin";

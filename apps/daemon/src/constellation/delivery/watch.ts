@@ -15,7 +15,11 @@ import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
 import { frameText } from "./framing.ts";
-import { HARNESS_QUESTION_NOTE, watchMessageExcerpt } from "./watchContent.ts";
+import {
+  HARNESS_QUESTION_AWAY_NOTE,
+  HARNESS_QUESTION_NOTE,
+  watchMessageExcerpt,
+} from "./watchContent.ts";
 
 /**
  * Questions to the user asked while the Navigator is attached, still open and not yet in a
@@ -183,11 +187,13 @@ export const watchSignalText = (
 
   if (allowsWorkerText(allow, from, text !== "")) return frameText(watchMessageExcerpt(text));
 
+  const note = text.startsWith(HARNESS_QUESTION_AWAY_NOTE)
+    ? HARNESS_QUESTION_AWAY_NOTE
+    : HARNESS_QUESTION_NOTE;
+
   // The Lead still waits on the user, whoever may read what it asks.
   return frameText(
-    requestId === undefined
-      ? PRIVATE_WORKER_TEXT
-      : `${HARNESS_QUESTION_NOTE}\n\n${PRIVATE_WORKER_TEXT}`
+    requestId === undefined ? PRIVATE_WORKER_TEXT : `${note}\n\n${PRIVATE_WORKER_TEXT}`
   );
 };
 

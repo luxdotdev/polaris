@@ -58,6 +58,7 @@ export const SDK_CAPABILITIES: ReadonlyArray<Capability> = [
   "host.any-platform",
   "constellation",
   "constellation.navigator",
+  "harness.unsupported-status",
   "session.limited",
   "session.plan-mode",
   "session.user-turns",

@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
+import type { SessionState } from "../domain.ts";
 import { HarnessKind } from "../harnesses.ts";
 import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
@@ -699,6 +700,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   leadCheckout: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   state: ConstellationState,
+  /** Who paused it, while it is paused (ENG-1640); absent on a pause from before it was recorded. */
+  pausedBy: Schema.optional(Schema.Literals(["user", "lead"])),
   revision: Revision,
   settings: ConstellationSettings,
   tasks: Schema.Array(Task),
@@ -711,6 +714,14 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   createdAt: Timestamp,
   updatedAt: Timestamp,
 }) {}
+
+const ENDED: ReadonlySet<ConstellationState> = new Set(["completed", "archived"]);
+
+/** Whether a Constellation that hasn't ended lost its Lead: the Lead's Agent Session is archived. */
+export const isLeaderless = (
+  constellation: { readonly state: ConstellationState },
+  leadState: SessionState | undefined
+) => leadState === "archived" && !ENDED.has(constellation.state);
 
 /** Whether an Inspector still holds this Attempt's Claim from the Lead. */
 export const inspecting = (attempt: {

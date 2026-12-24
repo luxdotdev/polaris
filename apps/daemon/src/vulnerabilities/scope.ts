@@ -20,7 +20,7 @@ import { pairingVisibility, reviewRunning } from "../constellation/sweeps/visibi
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { SweepCheckout, VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { observeWorktreeIdentity } from "./checkoutIdentity.ts";
+import { isFormerIdentity, observeWorktreeIdentity } from "./checkoutIdentity.ts";
 
 const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
   if (sweep.pairing != null)
@@ -152,11 +152,8 @@ export const loopOriginOf = (
   const { attempt, graph } = worker;
   const membership = attempt.dispatchedInLoop;
 
-  if (
-    membership == null ||
-    checkout.worktreeId !== attemptCheckout(model, workspaceId, attempt) ||
-    !attemptUsesCheckout(model, workspaceId, checkout, attempt.startedAt)
-  )
+  // Whatever the generation: a worker resumed after its Worktree was removed still counts (V-106).
+  if (membership == null || checkout.worktreeId !== attemptCheckout(model, workspaceId, attempt))
     return null;
 
   return {
@@ -375,11 +372,11 @@ const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
 export const sameCheckout = (a: SweepCheckout, b: SweepCheckout) =>
   sameGeneration(a, b) && a.checkoutIdentity === b.checkoutIdentity;
 
-/** An older Sweep without an identity can remain if the current marker predates its start. */
+/** An older Sweep, with no identity or a former one, remains if this checkout predates its start. */
 export const sweepInCheckout = (sweep: Sweep, scope: CheckoutScope) =>
   sameGeneration(sweep, scope) &&
   (sweep.checkoutIdentity === scope.checkoutIdentity ||
-    (sweep.checkoutIdentity === undefined &&
+    ((sweep.checkoutIdentity === undefined || isFormerIdentity(sweep.checkoutIdentity)) &&
       scope.checkoutCreatedAtMs !== undefined &&
       scope.checkoutCreatedAtMs < Date.parse(sweep.startedAt)));
 

@@ -95,25 +95,27 @@
     ]
   },
   "when-the-lead-dismisses": {
-    "hash": "51afcaab17bf5781",
+    "hash": "567b99f2638a47ef",
     "questions": [
-      "the orchestrator dismissed a security issue without asking me",
-      "when is the lead allowed to dismiss vulnerabilities",
-      "why was the lead's dismissal refused",
-      "lead can't dismiss while constellation is paused",
-      "undo a dismissal the lead made",
-      "does a subagent of the lead get to dismiss",
-      "dismissed by the lead shows as mine on older app"
+      "can the coordinating agent close a security issue without asking me",
+      "why was my lead not allowed to mark a finding as false positive",
+      "who ignored this security bug, me or an agent",
+      "stop an agent from waving away the same finding again",
+      "lead on cursor or copilot cannot dismiss",
+      "does pausing the group of agents stop it closing findings",
+      "where do I see everything the lead threw out"
     ]
   },
   "when-a-re-check-counts": {
-    "hash": "1c950e057c9a4128",
+    "hash": "9dc5f6689d35ec36",
     "questions": [
-      "why didn’t another scan confirm my fix?",
-      "does auto count as a different verification model?",
-      "can Opus verify a fix made by a versioned Opus model?",
-      "does a dated Claude model count as a second opinion?",
-      "how should I verify a patch written by Claude Code?"
+      "bug still shows open after another agent checked the fix",
+      "does the same model get to verify its own patch",
+      "can a subagent confirm the fix its parent made",
+      "fixed it with opus, what should I check it with",
+      "why is auto or the default model not good enough to verify",
+      "can two workers from the same lead check each other's work",
+      "forked session verifying the original's fix"
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {

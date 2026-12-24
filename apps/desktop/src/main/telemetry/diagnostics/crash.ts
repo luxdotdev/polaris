@@ -20,7 +20,7 @@ import {
   type ResolvedConsent,
   type TelemetryChannel,
 } from "@polaris/telemetry/report";
-import { postRegistration, type SenderIdentity } from "@polaris/telemetry/send";
+import { registerInstallation, type SenderIdentity } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import type { CrashEntry, CrashSink } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
@@ -210,27 +210,16 @@ export const createDesktopCrashDiagnostics = (
     keys: Awaited<ReturnType<SenderIdentity["getOrCreate"]>>,
     signal: AbortSignal
   ): Promise<boolean> => {
-    if (identity.registered(keys.installationId)) return true;
-
-    const result = await postRegistration(
+    const result = await registerInstallation(identity, keys, {
       request,
-      options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      keys,
+      url: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
+      now,
       signal,
-      now
-    );
+    });
 
-    if (signal.aborted) return false;
+    if (result.outcome === "failed") backoff(result.retryAfterMs);
 
-    if (result.outcome === "accepted") {
-      identity.markRegistered(keys.installationId);
-
-      return true;
-    }
-
-    backoff(result.outcome === "retry" ? result.retryAfterMs : DAY_MS);
-
-    return false;
+    return result.outcome === "registered";
   };
 
   const sendOne = async (

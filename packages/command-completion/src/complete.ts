@@ -6,6 +6,7 @@ import {
 import { rankSuggestions } from "./rank.ts";
 import { defaultRegistry } from "./registry.ts";
 import { resolveSpecAsync, resolveSpecSync } from "./resolver.ts";
+import { isSafeInBackticks } from "./shellQuote.ts";
 import { tokenize } from "./tokenizer.ts";
 import type { CompletionContext, Suggestion, SyncCompletionContext } from "./types.ts";
 
@@ -79,5 +80,9 @@ export const complete = async (
 
   if (ctx.signal?.aborted) return [];
 
-  return rankSuggestions([...resolved.staticCandidates, ...dynamicCandidates], ctx.maxSuggestions);
+  const insertable = tokenized.inBackticks
+    ? dynamicCandidates.filter((candidate) => isSafeInBackticks(candidate.insertValue))
+    : dynamicCandidates;
+
+  return rankSuggestions([...resolved.staticCandidates, ...insertable], ctx.maxSuggestions);
 };

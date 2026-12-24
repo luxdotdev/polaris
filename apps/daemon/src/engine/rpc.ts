@@ -38,6 +38,7 @@ import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { opaqueAgentCommand, reservedReceiptNamespace } from "../store/receipts.ts";
+import { ClientCapabilities } from "../userAccess/connection.ts";
 import { Engine } from "./Engine.ts";
 import type { ReachStore } from "../git/attribution/reaching.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -52,6 +53,8 @@ import {
   triggerTurnPageFor,
 } from "./triggerCompat.ts";
 
+export { ClientCapabilities };
+
 /** Client-declared presentation name; used only for Starter metadata, never authority. */
 export class ClientName extends Context.Service<ClientName, string>()(
   "polaris/daemon/engine/ClientName"
@@ -61,12 +64,6 @@ export class ClientName extends Context.Service<ClientName, string>()(
 export class DeviceLabel extends Context.Service<DeviceLabel, string>()(
   "polaris/daemon/engine/DeviceLabel"
 ) {}
-
-/** Per-connection annotation set by the `hello` handler: what the Client understands. */
-export class ClientCapabilities extends Context.Service<
-  ClientCapabilities,
-  ReadonlyArray<Capability>
->()("polaris/daemon/engine/ClientCapabilities") {}
 
 export const UNKNOWN_DEVICE = "Unknown device";
 

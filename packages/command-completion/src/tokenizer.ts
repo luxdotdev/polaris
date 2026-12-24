@@ -271,6 +271,7 @@ interface ScanResult {
   readonly endedOnBoundary: boolean;
   readonly atRedirectOperand: boolean;
   readonly trailingEscape: boolean;
+  readonly inBackticks: boolean;
 }
 
 const scanActiveSegment = (slice: string): ScanResult => {
@@ -281,6 +282,7 @@ const scanActiveSegment = (slice: string): ScanResult => {
   let pendingRedirect = false;
   let lastTokenWasRedirect = false;
   let trailingEscape = false;
+  let inBackticks = false;
 
   while (i < slice.length) {
     if (isWhitespace(slice[i] ?? "")) {
@@ -305,6 +307,7 @@ const scanActiveSegment = (slice: string): ScanResult => {
     const sepLen = separatorLength(slice, i);
 
     if (sepLen > 0) {
+      inBackticks = inBackticks !== (slice[i] === "`");
       tokens.length = 0;
       i += sepLen;
       segmentStart = i;
@@ -336,6 +339,7 @@ const scanActiveSegment = (slice: string): ScanResult => {
     endedOnBoundary,
     atRedirectOperand: pendingRedirect || lastTokenWasRedirect,
     trailingEscape,
+    inBackticks,
   };
 };
 
@@ -393,6 +397,7 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
     endedOnBoundary,
     atRedirectOperand,
     trailingEscape,
+    inBackticks,
   } = scanActiveSegment(slice);
 
   const allTokens: Array<Token> = [...rawTokens];
@@ -450,7 +455,7 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
 
   const command = firstValue.length > 0 && !firstIsPartialEnv ? commandBasename(firstValue) : null;
 
-  const result = {
+  const result: TokenizedCommand = {
     command,
     tokens: commandTokens.map((tok) => tok.value),
     tokenDetails: commandTokens,
@@ -459,6 +464,7 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
     envAssignments,
     segmentStart,
     atCommandPosition: currentTokenIndex === 0,
+    inBackticks,
   };
 
   return atRedirectOperand ? { ...result, atRedirectOperand: true } : result;

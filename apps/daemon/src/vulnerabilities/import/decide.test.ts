@@ -332,6 +332,7 @@ describe("a Workspace's list stays within what a feed's frame carries", () => {
       caller: USER,
       at: "2026-12-04T10:00:00Z",
       paired: pairedSweeps(s.graphs, null),
+      sameChain: s.sameChain,
     };
 
     const refusal = Effect.runSync(

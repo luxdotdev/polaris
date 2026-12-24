@@ -87,8 +87,9 @@ export const commandReceipts = (sql: SqlClient.SqlClient) => {
  * The command id an Agent Session's cross-session command commits under (ENG-1326, V-83). The
  * caller picks its `commandId` freely, and every event the command commits carries it to the
  * target's readers; a digest of the caller and that id says nothing and still retries as one.
+ * `caller` is null for an agent whose session cannot be identified.
  */
-const agentCommandId = (caller: SessionId, id: CommandId) =>
+export const agentCommandId = (caller: SessionId | null, id: CommandId) =>
   CommandId.make(
     `agent:${new Bun.CryptoHasher("sha256").update(JSON.stringify([caller, id])).digest("hex")}`
   );

@@ -70,6 +70,15 @@ const VersionRow = Schema.Struct({
   establishedHosts: HostCount,
 });
 
+/** `key` is `signature|channel|appVersion`; `registered` is a UTC day number, never an ID. */
+const RegistrationRow = Schema.Struct({
+  key: Schema.String,
+  registered: Schema.Int,
+  hosts: PositiveCount,
+});
+
+const RegistrationKey = Schema.Tuple([CrashSignature, TelemetryChannel, AppVersion]);
+
 const DailyCountRow = Schema.Struct({
   signature: CrashSignature,
   day: IsoDay,
@@ -94,6 +103,13 @@ export type CrashBreakdown = Omit<typeof DailyBreakdownRow.Type, "signature" | "
 
 export type VersionCrashCount = Omit<typeof VersionRow.Type, "signature">;
 
+/** A UTC day on which an established installation that reported this version was registered. */
+export interface CrashRegistration {
+  readonly appVersion: string;
+  readonly channel: TelemetryChannel;
+  readonly day: number;
+}
+
 export interface DailyCrashBucket {
   readonly day: string;
   readonly crashes: number;
@@ -112,6 +128,8 @@ export interface RollingCrashSummary {
   readonly affectedHosts: number;
   /** Installations meeting the established floor; the only count that opens, reopens or prioritizes. */
   readonly establishedHosts: number;
+  /** Registration days behind `establishedHosts`; filing needs several distinct ones (V-487). */
+  readonly registrations: ReadonlyArray<CrashRegistration>;
   readonly firstSeen: string;
   readonly lastSeen: string;
   readonly versions: ReadonlyArray<VersionCrashCount>;
@@ -175,7 +193,11 @@ const signatureFilter = (signatures: ReadonlyArray<CrashSignature>) =>
   `| where signature in (${signatures.map((s) => quoteAplString(s)).join(", ")})`;
 
 /** Installations old and active enough to count as a Host when filing (V-459, V-463). */
-export function establishedHostsApl(reportsDataset: string, endDay: string): string {
+export function establishedHostsApl(
+  reportsDataset: string,
+  endDay: string,
+  project = "host"
+): string {
   const endMs = Date.parse(`${endDay}T00:00:00Z`);
   const latestRegistration = new Date(endMs - ESTABLISHED_MIN_AGE_DAYS * DAY_MS).toISOString();
 
@@ -185,9 +207,10 @@ export function establishedHostsApl(reportsDataset: string, endDay: string): str
     `| where ${aplColumn("origin")} == "live"`,
     `| extend registeredDay = todatetime(${aplColumn("registrationDay")}), receiptDay = tostring(${aplColumn("receivedDay")})`,
     `| where isnotnull(registeredDay) and registeredDay <= ${aplDay(latestRegistration)} and todatetime(receiptDay) >= registeredDay and todatetime(receiptDay) <= ${aplDay(`${endDay}T00:00:00Z`)}`,
-    `| summarize receiptDays = dcount(receiptDay) by host = tostring(${aplColumn("installationId")})`,
+    // Axiom's max produces a number, so registration days are aggregated as UTC day numbers.
+    `| summarize receiptDays = dcount(receiptDay), registered = max(datetime_diff("day", registeredDay, datetime(1970-01-01))) by host = tostring(${aplColumn("installationId")})`,
     `| where receiptDays >= ${ESTABLISHED_MIN_ACTIVE_DAYS}`,
-    "| project host;",
+    `| project ${project};`,
   ].join("\n");
 }
 
@@ -259,6 +282,39 @@ export function rollingCrashVersionsApl(
     `| extend established = host in (Established)`,
     `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established) by signature, appVersion, channel`,
     `| order by signature asc, establishedHosts desc, affectedHosts desc, crashes desc`,
+    `| limit ${limit}`,
+  ].join("\n");
+}
+
+/**
+ * Registration days of the established Hosts behind each signature and version. The Host IDs are
+ * matched by a union, since a join drops rows past Axiom's limit without failing.
+ */
+export function crashRegistrationsApl(
+  dataset: string,
+  reportsDataset: string,
+  window: CrashQueryWindow,
+  signatures: ReadonlyArray<CrashSignature>,
+  limit = BREAKDOWN_LIMIT
+): string {
+  return [
+    establishedHostsApl(reportsDataset, window.endDay, 'host, registered, key = ""'),
+    ...crashRows(
+      dataset,
+      window,
+      `, appVersion = tostring(${aplColumn("appVersion")}), channel = tostring(${aplColumn("channel")})`
+    ),
+    signatureFilter(signatures),
+    `| where isnotempty(crashReportId) and isnotempty(host) and isnotempty(appVersion)`,
+    `| project host, registered = -1, key = strcat(signature, "|", channel, "|", appVersion)`,
+    `| union (Established)`,
+    `| summarize registered = max(registered), keys = make_set(key) by host`,
+    `| where registered >= 0`,
+    `| mv-expand keys`,
+    `| extend key = tostring(keys)`,
+    `| where isnotempty(key)`,
+    `| summarize hosts = count() by key, registered`,
+    `| order by hosts desc, key asc, registered asc`,
     `| limit ${limit}`,
   ].join("\n");
 }
@@ -456,6 +512,22 @@ async function loadDetails(
     );
   };
 
+  const registrations = (batch: ReadonlyArray<CrashSignature>) =>
+    run(
+      crashRegistrationsApl(dataset, reportsDataset, window, batch),
+      span,
+      RegistrationRow,
+      BREAKDOWN_LIMIT
+    );
+
+  const topRegistrations = (signature: CrashSignature) =>
+    run(
+      crashRegistrationsApl(dataset, reportsDataset, window, [signature], TRUNCATED_LIMIT),
+      span,
+      RegistrationRow,
+      TRUNCATED_LIMIT + 1
+    );
+
   const daily = (batch: ReadonlyArray<CrashSignature>) =>
     run(
       rollingCrashDailyCountsApl(dataset, window, batch),
@@ -489,15 +561,24 @@ async function loadDetails(
     return days.flat();
   };
 
-  const [versionRows, breakdownRows, dailyRows] = await Promise.all([
+  const [versionRows, breakdownRows, registrationRows, dailyRows] = await Promise.all([
     queryInBatches(signatures, versions, topVersions),
     queryInBatches(signatures, breakdowns, topBreakdowns),
+    queryInBatches(signatures, registrations, topRegistrations),
     // One row per signature and day, so a batch stays far below the cap.
     daily(signatures),
   ]);
 
-  return { versionRows, breakdownRows, dailyRows, truncated };
+  return { versionRows, breakdownRows, registrationRows, dailyRows, truncated };
 }
+
+const decodeRegistrationKey = Schema.decodeUnknownSync(RegistrationKey);
+
+const registrationOf = ({ key, registered }: typeof RegistrationRow.Type) => {
+  const [signature, channel, appVersion] = decodeRegistrationKey(key.split("|"));
+
+  return { signature, channel, appVersion, day: registered };
+};
 
 /** Reads anonymous rolling-window Crash Signature aggregates from Axiom (never stack frames). */
 export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashSource {
@@ -506,14 +587,21 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
     window: CrashQueryWindow,
     span: QuerySpan
   ): Promise<ReadonlyArray<RollingCrashSummary>> => {
-    const { versionRows, breakdownRows, dailyRows, truncated } = await loadDetails(
-      config,
-      window,
-      span,
-      totals.map((row) => CrashSignature.make(row.signature))
-    );
+    const { versionRows, breakdownRows, registrationRows, dailyRows, truncated } =
+      await loadDetails(
+        config,
+        window,
+        span,
+        totals.map((row) => CrashSignature.make(row.signature))
+      );
 
     const versionsBySig = groupByKey(versionRows, (row) => CrashSignature.make(row.signature));
+
+    const registrationsBySig = groupByKey(
+      registrationRows.map(registrationOf),
+      (row) => row.signature
+    );
+
     const dailyBySig = groupByKey(dailyRows, (row) => CrashSignature.make(row.signature));
 
     const breakdownsBySigDay = groupByKey(
@@ -556,6 +644,9 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
         crashes: total.crashes,
         affectedHosts: total.affectedHosts,
         establishedHosts: total.establishedHosts,
+        registrations: (registrationsBySig.get(signature) ?? []).map(
+          ({ appVersion, channel, day }) => ({ appVersion, channel, day })
+        ),
         firstSeen: total.firstSeen,
         lastSeen: total.lastSeen,
         versions,

@@ -10,7 +10,8 @@ export const DeveloperModeRpcHandlers = DeveloperModeRpcs.toLayer(
     return {
       "developerMode.get": () => control.current,
       "developerMode.set": ({ enabled }) => control.setStored(enabled),
-      "developerMode.setWorkspace": ({ workspaceId }) => control.setWorkspace(workspaceId),
+      "developerMode.setWorkspace": ({ workspaceId, off }) =>
+        off === true ? control.turnWorkspaceOff : control.setWorkspace(workspaceId),
       "developerMode.lease": () => Stream.unwrap(Effect.as(control.lease, control.changes)),
       "developerMode.watch": () => control.changes,
     };

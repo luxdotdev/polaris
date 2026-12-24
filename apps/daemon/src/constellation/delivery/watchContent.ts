@@ -74,6 +74,10 @@ export const leadTurnContent = (
 export const HARNESS_QUESTION_NOTE =
   "The Lead is waiting on its Harness's own question. The user got no notification, and only the user can answer it, in the Lead's transcript. Use `message_user` (kind `decision`) to send the user there; a message to the Lead arrives only after its Turn.";
 
+/** The same, told late: the Navigator was away, so Polaris notified the user (ENG-1778). */
+export const HARNESS_QUESTION_AWAY_NOTE =
+  "The Lead is waiting on its Harness's own question. You were away, so Polaris notified the user. Only the user can answer it, in the Lead's transcript; a message to the Lead arrives only after its Turn.";
+
 /** Keep the end of a long reply, even if a reference or log occupies its first page. */
 export const watchMessageExcerpt = (text: string) =>
   text.length <= 4_000 ? text : `${text.slice(0, 1_997)}…\n\n${text.slice(-2_000)}`;

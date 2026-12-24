@@ -32,13 +32,16 @@ const show = (schedules: ReadonlyArray<Schedule>) => {
   return calls;
 };
 
-const deleteFromMenu = () => {
+const openMenu = () =>
   act(() => {
     fireEvent.pointerDown(screen.getByLabelText("Schedule actions"), {
       button: 0,
       pointerType: "mouse",
     });
   });
+
+const deleteFromMenu = () => {
+  openMenu();
   act(() => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   });
@@ -82,4 +85,30 @@ test("a paused row says why and offers Resume in reach", () => {
 
   fireEvent.click(screen.getByRole("button", { name: "Resume" }));
   expect(calls).toEqual([["resume", paused.id]]);
+});
+
+test.each(["requested", "failures", "target", "invalid"] as const)(
+  "the user can keep a Schedule paused for %s, so an agent can't resume it",
+  (pauseReason) => {
+    const paused = fixtureSchedule(1, { state: "paused", pauseReason, nextFiringAt: null });
+    const calls = show([paused]);
+
+    openMenu();
+    act(() => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Keep paused" }));
+    });
+
+    expect(calls).toEqual([["pause", paused.id]]);
+  }
+);
+
+test("one the user paused already offers only Resume", () => {
+  show([fixtureSchedule(1, { state: "paused", pauseReason: "user", nextFiringAt: null })]);
+  openMenu();
+
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Run now",
+    "Resume",
+    "Delete…",
+  ]);
 });

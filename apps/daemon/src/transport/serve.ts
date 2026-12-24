@@ -491,6 +491,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "review.reviewer-settings",
   "review.walkthrough",
   "review.latest-summary",
+  "review.turn-summary",
   "session.accept-latest",
   "attachments.stage",
   "attachments.read",

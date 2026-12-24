@@ -9,8 +9,10 @@ import type {
   TelemetryInstallationIds,
   TelemetryLastReport,
   TelemetryStatus,
+  TelemetryTiers,
 } from "@polaris/protocol";
 import {
+  intersectTiers,
   type ResolvedConsent,
   type TelemetryBuildContext,
   type TelemetryChannel,
@@ -91,6 +93,8 @@ const disabledStatus = (consent: ResolvedConsent): TelemetryStatus => ({
   queuedReports: 0,
 });
 
+const queueKept = (tiers: TelemetryTiers) => tiers.usageMetrics || tiers.cpuProfiles;
+
 type Delivery = ReturnType<typeof import("@polaris/telemetry/send").createDelivery>;
 
 export const createClientTelemetry = (options: ClientTelemetryOptions) => {
@@ -105,6 +109,8 @@ export const createClientTelemetry = (options: ClientTelemetryOptions) => {
   let rollup: ClientRollup | undefined;
   let rollupLoading: Promise<ClientRollup> | undefined;
   let delivery: Delivery | undefined;
+  /** What the queue file must be cut down to before a sender has loaded to do it. */
+  let purgeTo: TelemetryTiers | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let generation = 0;
@@ -124,15 +130,19 @@ export const createClientTelemetry = (options: ClientTelemetryOptions) => {
     if (delivery !== undefined) return delivery;
     const { createDelivery } = await import("@polaris/telemetry/send");
 
-    delivery ??= createDelivery(
+    if (delivery !== undefined) return delivery;
+    delivery = createDelivery(
       {
         ...options.delivery,
         queuePath,
         now,
         identity: options.identity,
       },
-      consent
+      { ...consent, tiers: purgeTo ?? consent.tiers }
     );
+    // The sender owns the purge from here, and retries it if this one fails.
+    purgeTo = undefined;
+    delivery.updateConsent(consent);
 
     return delivery;
   };
@@ -251,6 +261,20 @@ export const createClientTelemetry = (options: ClientTelemetryOptions) => {
     timer.unref();
   };
 
+  /** Applies a withdrawal no sender is loaded for: delete the file, or load one to rewrite it. */
+  const purgeUnloaded = () => {
+    if (purgeTo === undefined || !existsSync(queuePath)) return;
+
+    if (queueKept(purgeTo)) {
+      void load().catch(warn);
+
+      return;
+    }
+
+    rmSync(queuePath, { force: true });
+    purgeTo = undefined;
+  };
+
   const consentChanged = () => {
     const next = current();
     const reduced = telemetryTiersReduced(consent, next);
@@ -266,8 +290,10 @@ export const createClientTelemetry = (options: ClientTelemetryOptions) => {
 
     if (reduced || (consent.send && !next.send)) generation += 1;
 
-    if (delivery === undefined && reduced) rmSync(queuePath, { force: true });
+    if (delivery === undefined && reduced)
+      purgeTo = intersectTiers(purgeTo ?? consent.tiers, next.tiers);
     consent = next;
+    purgeUnloaded();
     delivery?.updateConsent(next);
 
     if (!next.tiers.usageMetrics) rollup?.clear();

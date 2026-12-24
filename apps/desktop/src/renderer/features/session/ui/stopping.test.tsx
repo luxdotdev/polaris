@@ -161,7 +161,7 @@ describe("Stopping… in the working strip (ENG-1132)", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     await settle();
 
-    expect(interrupts(bridge)).toHaveLength(1);
+    expect(interrupts(bridge)).toEqual([expect.objectContaining({ sessionId, turnId })]);
   });
 
   test("an InterruptRequested in the feed shows Stopping… without a press", async () => {
@@ -192,7 +192,9 @@ describe("Stopping… in the working strip (ENG-1132)", () => {
     expect(strip(screen).textContent).toContain("interrupts its other sessions");
     fireEvent.click(screen.getByTestId("force-stop"));
 
-    expect(interrupts(bridge)).toEqual([expect.objectContaining({ sessionId, force: true })]);
+    expect(interrupts(bridge)).toEqual([
+      expect.objectContaining({ sessionId, turnId, force: true }),
+    ]);
     expect(screen.queryByTestId("force-stop")).toBeNull();
     expect(strip(screen).textContent).toContain("Stopping…");
   });

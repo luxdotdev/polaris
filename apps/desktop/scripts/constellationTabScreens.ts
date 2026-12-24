@@ -37,6 +37,7 @@ const ALL = [
   "handed-menu",
   "handed-approved",
   "paused",
+  "leaderless",
   "empty",
   "large",
   "handover",
