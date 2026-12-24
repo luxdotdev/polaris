@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  Attempt,
   CheckReceipt,
   Claim,
+  Constellation,
   ConstellationResult,
   ReviewAction,
   SessionId,
@@ -30,8 +32,9 @@ import { type Json, ThreadItem } from "../harness/codex/protocol.ts";
 import { toolItem as opencodeToolItem } from "../harness/opencode/mapping.ts";
 import { acceptFindings } from "./attempts.ts";
 import { receiptLine } from "./claimDraft.ts";
+import { attemptData, graphData } from "./data.ts";
 import { statusOutline } from "./status.ts";
-import { projectStatus } from "./statusPrivacy.ts";
+import { PRIVATE_WORKER_TEXT, projectStatus } from "./statusPrivacy.ts";
 
 const ref = new ToolCallReference({
   hostId: HOST,
@@ -353,4 +356,33 @@ test("what a Lead added to an Accept is withheld from a reader who may not read 
 
   expect(receiptsFor(LEAD)).toEqual(attempt.receipts);
   expect(receiptsFor(attempt.sessionId)).toEqual(attempt.claim!.receipts);
+});
+
+test("a failed check a Lead added keeps its place but not its label (V-103)", () => {
+  const { record, command: accept, context } = accepting(LEAD, command("true"));
+  const byLead = { ...context, binding: { kind: "session", sessionId: LEAD } } as const;
+  const { graph, ...rest } = apply(record, accept, byLead);
+  const attempt = graph.attempts.at(-1)!;
+  const theirs = attempt.claim!.receipts.map(({ label }) => label);
+
+  const failing = new Constellation({
+    ...graphData(graph),
+    attempts: [new Attempt({ ...attemptData(attempt), failedChecks: [...theirs, "secret check"] })],
+  });
+
+  const shown = projectStatus(
+    new ConstellationResult({
+      summary: "",
+      next: "",
+      revision: graph.revision,
+      sequence: null,
+      projections: [],
+      proposals: [],
+      constellation: failing,
+    }),
+    { ...rest, graph: failing },
+    (source, hasText) => !hasText || source === attempt.sessionId
+  ).constellation!.attempts.at(-1)!;
+
+  expect(shown.failedChecks).toEqual([...theirs, PRIVATE_WORKER_TEXT]);
 });
