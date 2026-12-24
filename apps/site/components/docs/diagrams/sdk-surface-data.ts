@@ -156,15 +156,15 @@ for await (const view of feed) {
     grant: "approve",
     fails: "DispatchError",
     signature: {
-      promise: "respondToApproval(hostId, sessionId, requestId, response): Promise<void>",
+      promise: "respondToApproval(hostId, sessionId, approval, response): Promise<void>",
       effect:
-        "respondToApproval(hostId, sessionId, requestId, response): Effect<void, DispatchError>",
+        "respondToApproval(hostId, sessionId, approval, response): Effect<void, DispatchError>",
     },
     code: {
-      promise: `await polaris.respondToApproval(hostId, sessionId, approval.id, {
+      promise: `await polaris.respondToApproval(hostId, sessionId, approval, {
   kind: "allow",
 });`,
-      effect: `yield* polaris.respondToApproval(hostId, sessionId, approval.id, {
+      effect: `yield* polaris.respondToApproval(hostId, sessionId, approval, {
   kind: "allow",
 });`,
     },

@@ -33,15 +33,16 @@
     ]
   },
   "the-client": {
-    "hash": "c157274f2ad1a100",
+    "hash": "01c0fcead1303579",
     "questions": [
-      "send a prompt to an agent from my extension",
+      "list of all sdk methods and what they return",
+      "which permission does my extension need to send a message",
       "stop a running agent from code",
-      "list hosts my extension is paired with",
-      "resume a turn after the daemon restarted",
-      "do i need to call connect before subscribing",
-      "what happens if a command's connection drops",
-      "which methods does the client have"
+      "do i have to call connect before anything else",
+      "what happens if the connection drops while sending, will it run twice",
+      "get live updates from all my machines at once",
+      "start a new chat with an agent through the api",
+      "turn speech into text with the sdk"
     ]
   },
   "feeds": {
@@ -97,14 +98,15 @@
     ]
   },
   "respondtoapproval": {
-    "hash": "38c432d843920f5d",
+    "hash": "3c0c06b2c200f139",
     "questions": [
-      "what do i send back to allow or deny",
-      "ApprovalResponse type",
-      "how to reply with text when the agent asks something, sdk",
-      "remember true not allowed for some requests",
-      "deny with a message so the agent knows why",
-      "method to answer a permission request"
+      "typescript type for allow, deny or answer replies",
+      "approve a permission request with only its id",
+      "allowed the request but the agent's write still got denied",
+      "make the agent stop asking for the same action every time",
+      "why is always allow not available for some requests",
+      "does saying yes once let the agent do anything else",
+      "send a reason when refusing an agent's action"
     ]
   },
   "startsession": {
