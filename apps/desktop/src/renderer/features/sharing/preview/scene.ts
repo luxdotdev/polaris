@@ -93,6 +93,7 @@ const SHARES: ReadonlyArray<ShareView> = [
       { kind: "accepted", at: minutesAgo(8900), actor: "Maya Chen", detail: null },
       { kind: "renewed", at: minutesAgo(3000), actor: "You", detail: null },
       { kind: "device-added", at: minutesAgo(31), actor: null, detail: "MacBook Air" },
+      { kind: "device-refused", at: minutesAgo(8), actor: null, detail: "person" },
     ],
   },
   {

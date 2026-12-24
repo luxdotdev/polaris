@@ -8,7 +8,8 @@ The contract with the Account Server is `apps/accounts/README.md`; the wire cont
 
 | File | What |
 |---|---|
-| `store.ts` | `shares.sqlite`: each Share, its Invite, the share log, the devices admitted. |
+| `store.ts` | `shares.sqlite`: each Share, its Invite, the share log, the devices admitted and refused. |
+| `deviceName.ts` | A Teammate's device name as the share log may show it. |
 | `statement.ts` | Verifies a statement (an EdDSA JWT) against the pinned issuer's JWKS. |
 | `issuer.ts` | The devices long-poll and the capability's revocation. |
 | `body.ts` | An issuer's answer, read up to a byte limit and only from its own origin. |
@@ -49,7 +50,12 @@ leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the sam
    The first one fills in the person's login, name, avatar and commit email, logged `Accepted`.
 3. The devices it kept are the Relay route's guests: listed as relay `peers`, and a Noise
    handshake is answered only for a kept key from the address the issuer listed it at. Any
-   other handshake gets no reply. The first session of a device is logged `DeviceAdded`.
+   other handshake gets no reply. The first session of a device is logged `DeviceAdded`,
+   and its first accepted `hello` gives that entry the name the device calls itself. The name is
+   text from another person's machine: `deviceName.ts` cleans it to one short line, the first
+   one stands, and nothing but the key identifies the device. A device the issuer lists that is
+   not kept is logged `DeviceRefused` with why, once per device and reason and at most
+   `MAX_REFUSALS` a Share; not when the Host couldn't reach the issuer's keys to check it.
    One device may be signed in to several Accounts, so a key may be kept for several persons:
    the handshake's init payload (`TeammateInit`, encrypted to the Host) names the issuer and
    person it connects as, and is answered only if a live Share lists that key for that person.

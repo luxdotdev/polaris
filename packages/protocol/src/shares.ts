@@ -89,14 +89,37 @@ const logged = {
   actor: Schema.NullOr(Actor),
 };
 
+/**
+ * Why the Host refused a device its issuer listed on a Share. `person`: it, or its statement, is
+ * another person's. `device`: its statement names another device. The rest as `StatementRejected`.
+ */
+export const DeviceRefusal = Schema.Literals([
+  "person",
+  "device",
+  "signature",
+  "malformed",
+  "expired",
+]);
+
+export type DeviceRefusal = typeof DeviceRefusal.Type;
+
 /** One entry of a Share's log, oldest first: its whole history, kept after it ends. */
 export const ShareLogEntry = Schema.TaggedUnion({
   /** The owner created the Invite and the Share that waits on it. */
   Invited: { ...logged, role: ShareRole, expiresAt: Timestamp },
   /** The person accepted the Invite on their Account Server. */
   Accepted: logged,
-  /** A device of theirs was admitted for the first time. `deviceKey` is its relay key. */
+  /**
+   * A device of theirs was admitted for the first time. `deviceKey` is its relay key, and all
+   * that identifies it. `deviceName` is what it called itself in its first `hello`, cleaned to
+   * one short line by the Host; null until then, or when nothing of it can be shown.
+   */
   DeviceAdded: { ...logged, deviceKey: Schema.String, deviceName: Schema.NullOr(Schema.String) },
+  /**
+   * The issuer listed a device the Host refused; once per device and reason. Sent only to a
+   * Client that announced `shares.device-refused`, since older ones can't decode it.
+   */
+  DeviceRefused: { ...logged, deviceKey: Schema.String, reason: DeviceRefusal },
   Renewed: { ...logged, expiresAt: Timestamp },
   /** The owner changed what the Share allows. */
   Granted: { ...logged, role: ShareRole, grant: Grant },

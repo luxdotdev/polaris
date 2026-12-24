@@ -1063,7 +1063,7 @@ and the timer is set, only while a Share is live. The reference refines the spec
 - The Daemon ends a connection sooner than `admitted`: when any Share of the person is revoked or
   expires, or any Share that listed the device stops. The device may connect again at once
   through what is left, so `connectionsAreVouched` still holds.
-- The share log and a restart, which the spec leaves out, are added.
+- The share log (a refused device in it once per reason, ENG-952) and a restart, which the spec leaves out, are added.
 
 **Tested against real code by example.** Comments:
 `engine/Engine.comments.test.ts` runs the real Engine for `commentsKeepAuthor` (across a

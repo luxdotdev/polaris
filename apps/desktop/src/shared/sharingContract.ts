@@ -61,6 +61,7 @@ export type ShareLogKind =
   | "invited"
   | "accepted"
   | "device-added"
+  | "device-refused"
   | "renewed"
   | "granted"
   | "revoked"

@@ -45,6 +45,8 @@ interface ModelShare {
   expiryLogged: boolean;
   accepted: boolean;
   deviceLogged: boolean;
+  /** Why the person's device was refused so far: each reason is logged once. */
+  readonly refused: Set<Vouch>;
   /** When the statement the Host holds for the person's device lapses; null when not listed. */
   statement: number | null;
   readonly log: Array<ShareLogEntry["_tag"]>;
@@ -126,6 +128,11 @@ const poll = (m: Model, id: number) => {
   if (said.vouch !== "vouched") {
     share.statement = null;
 
+    if (said.vouch !== "unlisted" && !share.refused.has(said.vouch)) {
+      share.refused.add(said.vouch);
+      share.log.push("DeviceRefused");
+    }
+
     return;
   }
 
@@ -165,6 +172,7 @@ export const createShare = (
     expiryLogged: false,
     accepted: false,
     deviceLogged: false,
+    refused: new Set(),
     statement: null,
     log: ["Invited"],
   });

@@ -165,6 +165,9 @@ export const coreDefaults = (options: DefaultOptions) =>
                   : shares.present(teammate, accountStatement)
               ).pipe(Effect.tapError(() => Effect.sync(() => rejectConnection(client))));
 
+        if (teammate !== null)
+          yield* Effect.flatMap(Shares, (shares) => shares.nameDevice(teammate, deviceLabel));
+
         const label = pairing?.name ?? deviceOf(client)?.name ?? deviceLabel;
 
         client.annotate(ClientName, clientName);

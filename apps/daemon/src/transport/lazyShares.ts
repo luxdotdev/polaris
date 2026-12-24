@@ -86,6 +86,7 @@ export const lazyShares = (options: {
           sharesOf: (device) => real?.sharesOf(device) ?? [],
           standing: (device) => use((loaded) => loaded.standing(device)),
           present: (device, statement) => use((loaded) => loaded.present(device, statement)),
+          nameDevice: (device, announced) => use((loaded) => loaded.nameDevice(device, announced)),
           // No store, no Teammate: nobody is listed and no handshake is admitted.
           guests: {
             peers: () => real?.guests.peers() ?? [],

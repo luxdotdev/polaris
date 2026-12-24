@@ -122,6 +122,21 @@ export const shareRefusal = (
   return error.message === "" ? `Couldn't share with ${who}.` : error.message;
 };
 
+/** Why the Host refused a device (`DeviceRefusal`), after "Polaris refused a device for Maya". */
+const REFUSALS = new Map([
+  ["person", "it belongs to someone else"],
+  ["device", "its sign-in is for another device"],
+  ["signature", "its sign-in couldn't be verified"],
+  ["malformed", "its sign-in couldn't be read"],
+  ["expired", "its sign-in had expired"],
+]);
+
+const refusedLine = (person: string, detail: string | null) => {
+  const why = REFUSALS.get(detail ?? "");
+
+  return `Polaris refused a device for ${person}${why === undefined ? "" : `: ${why}`}`;
+};
+
 /** One share log line: who did what, to whom; the Host's own entries name no actor. */
 export const logLine = (entry: ShareLogView, person: string): string => {
   const who = entry.actor ?? "Polaris";
@@ -134,6 +149,8 @@ export const logLine = (entry: ShareLogView, person: string): string => {
       return `${person} joined`;
     case "device-added":
       return `New device for ${person}${detail === null ? "" : `: ${detail}`}`;
+    case "device-refused":
+      return refusedLine(person, detail);
     case "renewed":
       return `${who} renewed ${person}${detail === null ? "" : ` until ${detail}`}`;
     case "granted":

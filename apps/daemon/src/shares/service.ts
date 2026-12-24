@@ -122,6 +122,8 @@ export class Shares extends Context.Service<
       device: TeammateDevice,
       statement: Redacted.Redacted<string>
     ) => Effect.Effect<Standing, StatementRejected>;
+    /** What a device that was let in calls itself: a label for the share log, never who it is. */
+    readonly nameDevice: (device: TeammateDevice, announced: string) => Effect.Effect<void>;
     /** Teammates' devices as the Relay route's peers. */
     readonly guests: RelayGuests["Service"];
     /** The Engine says what sessions and Constellations exist; until then none do. */

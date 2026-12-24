@@ -23,6 +23,7 @@ import { Effect, Layer, Option, Predicate, Redacted } from "effect";
 import type { DeviceSession } from "../linkedDevices/session.ts";
 import { HostSecrets } from "../secrets/index.ts";
 import { TeammateConnections, type TeammateDevice } from "./connection.ts";
+import { cleanDeviceName } from "./deviceName.ts";
 import { deviceTable, POLL_TIMING } from "./devices.ts";
 import { DevicesAnswer, fetchDevices, revokeCapability } from "./issuer.ts";
 import { presenceFeed, sharePresence } from "./presence.ts";
@@ -210,6 +211,18 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
     timing: { ...POLL_TIMING, ...options.timing },
     capabilityOf,
     onStatement: accepted,
+    onRefused: (shareId, deviceKey, reason) =>
+      persist(
+        store.refuseDevice(
+          ShareLogEntry.cases.DeviceRefused.make({
+            shareId,
+            at: stamp(),
+            actor: null,
+            deviceKey,
+            reason,
+          })
+        )
+      ),
     onChange: () => settle(),
     log,
   });
@@ -607,6 +620,18 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
 
         return yield* standing(device);
       }),
+    nameDevice: (device, announced) =>
+      Effect.suspend(() => {
+        const name = cleanDeviceName(announced);
+
+        return name === null
+          ? Effect.void
+          : Effect.forEach(
+              table.sharesOf(device),
+              (id) => store.nameDevice(id, device.noiseKey, name),
+              { discard: true }
+            );
+      }).pipe(Effect.catch((error) => Effect.logError(`shares: ${error.message}`))),
     every: Effect.sync(() => [...shares.values()].map(({ share }) => share)),
     guests: {
       peers: table.peers,
