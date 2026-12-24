@@ -234,6 +234,9 @@ pub struct Auth {
     pub role: Role,
     pub key: String,
     pub sig: String,
+    /// The origin the party dialled, when the proof is bound to it.
+    #[serde(default)]
+    pub relay: Option<String>,
     #[serde(default, deserialize_with = "listed")]
     pub peers: Option<Vec<Address>>,
     #[serde(default)]
@@ -338,13 +341,42 @@ pub fn to_base64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
 
-/// The bytes a party signs to prove its key: a fixed context, the relay's nonce and the role.
+fn role_byte(role: Role) -> u8 {
+    if role == Role::Host { 1 } else { 2 }
+}
+
+/// The bytes a party that doesn't bind its proof signs: a fixed context, the relay's nonce
+/// and the role.
 pub fn auth_message(nonce: &[u8], role: Role) -> Vec<u8> {
     let mut message = b"polaris-relay/1 auth\0".to_vec();
     message.extend_from_slice(nonce);
-    message.push(if role == Role::Host { 1 } else { 2 });
+    message.push(role_byte(role));
 
     message
+}
+
+/// The bytes a party signs for the relay at `origin` only.
+pub fn bound_auth_message(nonce: &[u8], role: Role, origin: &str) -> Vec<u8> {
+    let mut message = b"polaris-relay/1 bound-auth\0".to_vec();
+    message.extend_from_slice(nonce);
+    message.push(role_byte(role));
+    message.extend_from_slice(origin.as_bytes());
+
+    message
+}
+
+/// How the nonce of a relay that takes bound proofs starts (docs/adr/0154).
+pub const BOUND_NONCE_PREFIX: [u8; 8] = *b"PLRBIND1";
+
+/// A fresh nonce; `bound` asks parties that know how to bind their proof to this relay.
+pub fn fresh_nonce(bound: bool) -> [u8; NONCE_BYTES] {
+    let mut nonce: [u8; NONCE_BYTES] = rand::random();
+
+    if bound {
+        nonce[..BOUND_NONCE_PREFIX.len()].copy_from_slice(&BOUND_NONCE_PREFIX);
+    }
+
+    nonce
 }
 
 /// The algorithm prefix on a gateway key, in the relay's list and in a proof. Only Ed25519
@@ -500,6 +532,15 @@ mod tests {
         assert!(!verify_ed25519(&public, &auth_message(&[4u8; 32], Role::Host), &proof));
         assert!(!verify_ed25519(&[0u8; 32], &auth_message(&nonce, Role::Host), &[0u8; 64]));
         assert!(!verify_ed25519(&[0u8; 5], &auth_message(&nonce, Role::Host), &proof));
+    }
+
+    #[test]
+    fn a_nonce_asks_for_a_bound_proof_only_when_told_to_and_is_fresh_either_way() {
+        for bound in [true, false] {
+            let (one, other) = (fresh_nonce(bound), fresh_nonce(bound));
+            assert_eq!(one.starts_with(&BOUND_NONCE_PREFIX), bound);
+            assert_ne!(one[BOUND_NONCE_PREFIX.len()..], other[BOUND_NONCE_PREFIX.len()..]);
+        }
     }
 
     #[test]
