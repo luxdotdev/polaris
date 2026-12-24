@@ -177,15 +177,32 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
   return tx`EXISTS (
     WITH RECURSIVE bodies AS MATERIALIZED (
       SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
-      WHERE CASE WHEN p.oid >= ${FIRST_USER_OID}::pg_catalog.int8
-        THEN l.lanname NOT IN ('internal', 'c') OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-          JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+      WHERE p.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND (l.lanname NOT IN ('internal', 'c')
+        OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
           WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
-            AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[]))
-        ELSE (p.provolatile <> 'i' OR p.proretset) AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[]) END
+            AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[])))
+    ), rules AS MATERIALIZED (
+      SELECT 'pg_catalog.pg_rewrite'::pg_catalog.regclass AS kind, w.oid, w.ev_action::pg_catalog.text AS tree
+      FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_class c ON c.oid = w.ev_class
+      WHERE c.relkind = 'v' AND c.oid >= ${FIRST_USER_OID}::pg_catalog.int8
+        AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
+      UNION ALL
+      SELECT 'pg_catalog.pg_policy'::pg_catalog.regclass, w.oid, w.polqual::pg_catalog.text
+      FROM pg_catalog.pg_policy w JOIN pg_catalog.pg_class c ON c.oid = w.polrelid
+      WHERE c.relrowsecurity AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
+    ), used(oid) AS MATERIALIZED (
+      SELECT calls.parts[1]::pg_catalog.oid FROM rules w CROSS JOIN LATERAL pg_catalog.regexp_matches(
+        w.tree, ':(?:funcid|aggfnoid|winfnoid) ([0-9]+)[[:space:]]', 'g') AS calls(parts)
+      UNION SELECT o.oprcode FROM pg_catalog.pg_operator o WHERE o.oid >= ${FIRST_USER_OID}::pg_catalog.int8
+      UNION SELECT c.castfunc FROM pg_catalog.pg_cast c WHERE c.oid >= ${FIRST_USER_OID}::pg_catalog.int8
     ), written AS MATERIALIZED (
       SELECT oid FROM bodies UNION ALL
-      SELECT a.aggfnoid FROM pg_catalog.pg_aggregate a WHERE EXISTS (SELECT 1 FROM bodies b
+      SELECT p.oid FROM used JOIN pg_catalog.pg_proc p ON p.oid = used.oid
+      WHERE p.oid < ${FIRST_USER_OID}::pg_catalog.int8 AND (p.provolatile <> 'i' OR p.proretset)
+        AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[])
+      UNION ALL
+      SELECT a.aggfnoid FROM pg_catalog.pg_aggregate a
+      WHERE a.aggfnoid::pg_catalog.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND EXISTS (SELECT 1 FROM bodies b
         WHERE b.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn, a.aggdeserialfn,
           a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn))
     ), casts AS MATERIALIZED (
@@ -235,15 +252,6 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
     ), known AS MATERIALIZED (
       SELECT o.oprname, o.oprleft, o.oprright FROM pg_catalog.pg_operator o
       WHERE o.oid < ${FIRST_USER_OID}::pg_catalog.int8 AND o.oprname = ANY(${symbols}::pg_catalog.text[])
-    ), rules AS MATERIALIZED (
-      SELECT 'pg_catalog.pg_rewrite'::pg_catalog.regclass AS kind, w.oid, w.ev_action::pg_catalog.text AS tree
-      FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_class c ON c.oid = w.ev_class
-      WHERE c.relkind = 'v' AND c.oid >= ${FIRST_USER_OID}::pg_catalog.int8
-        AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
-      UNION ALL
-      SELECT 'pg_catalog.pg_policy'::pg_catalog.regclass, w.oid, w.polqual::pg_catalog.text
-      FROM pg_catalog.pg_policy w JOIN pg_catalog.pg_class c ON c.oid = w.polrelid
-      WHERE c.relrowsecurity AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
     )
     SELECT 1 FROM rules w WHERE EXISTS (
         SELECT 1 FROM pg_catalog.regexp_matches(w.tree, ':relid ([0-9]+)[[:space:]]', 'g') AS reads(parts)
