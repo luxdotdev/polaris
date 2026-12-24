@@ -195,7 +195,8 @@ credential to it. Statements over tables without credential columns are unaffect
   the catalog, and SQLite takes a string after `IN` for a table.
 - Polaris's own catalog reads before an agent's PostgreSQL statement run in a savepoint that is rolled
   back, which releases their locks (V-567). Every catalog lock held after the statement is then its
-  own, and the round trips are unchanged. The locks are read through `pg_lock_status()`, which doesn't
+  own. This adds no round trip, except that a read only of catalogs Polaris also inspects, such as
+  `pg_class`, now runs the check it used to skip (about 2 ms on a local server). The locks are read through `pg_lock_status()`, which doesn't
   lock the `pg_locks` view as reading it does; the login must still be able to read the view. A catalog
   lock is allowed only for a catalog projected in the statement and what a projected view reads. A
   listed catalog reached any other way is refused, because a routine gets it unprojected, and columns
