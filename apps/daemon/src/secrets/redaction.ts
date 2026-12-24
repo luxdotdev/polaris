@@ -72,17 +72,41 @@ const isObject = (value: Json): value is JsonObject =>
 
 const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
 
-/** `value` with `text` applied to every string and object key, deeply. */
-export const redactDeep = (value: Json, text: (s: string) => string): Json => {
+const numbersIn = (value: Json): ReadonlyArray<string> => {
+  if (Predicate.isNumber(value)) return [String(value)];
+
+  if (isArray(value)) return value.flatMap(numbersIn);
+
+  return isObject(value) ? Object.values(value).flatMap(numbersIn) : [];
+};
+
+const redactNode = (value: Json, text: (s: string) => string, numbers: boolean): Json => {
   if (Predicate.isString(value)) return text(value);
 
-  if (isArray(value)) return value.map((child) => redactDeep(child, text));
+  if (Predicate.isNumber(value)) {
+    const shown = String(value);
+    const safe = numbers ? text(shown) : shown;
+
+    return safe === shown ? value : safe;
+  }
+
+  if (isArray(value)) return value.map((child) => redactNode(child, text, numbers));
 
   if (!isObject(value)) return value;
 
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [text(key), redactDeep(child, text)])
+    Object.entries(value).map(([key, child]) => [text(key), redactNode(child, text, numbers)])
   );
+};
+
+/**
+ * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
+ * secret becomes the redacted text; they are first checked together, so long lists cost one pass.
+ */
+export const redactDeep = (value: Json, text: (s: string) => string): Json => {
+  const numbers = numbersIn(value).join("\n");
+
+  return redactNode(value, text, numbers !== "" && text(numbers) !== numbers);
 };
 
 /** `root` with the node at `path` replaced by `change(node)`. */

@@ -498,3 +498,28 @@ test("on start, a file dated in the future lives no longer than a new secret (V-
 
   expect(readdirSync(session)).toEqual([]);
 });
+
+test("a numeric secret passed or returned as a JSON number is redacted (V-281)", async () => {
+  const item = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(root());
+      yield* files.write(S, files.reserve(S), Redacted.make("48219377"));
+
+      return files.redact(
+        TurnItem.cases.ToolCall.make({
+          id: "t1",
+          startedAt: null,
+          name: "pay",
+          input: { code: 48219377, retries: 3, on: true },
+          output: { ok: true, echoed: [48219377, 7], amount: 48219377.5, less: -48219377 },
+          status: "completed",
+        })
+      );
+    })
+  );
+
+  expect(item).toMatchObject({
+    input: { code: "[secret]", retries: 3, on: true },
+    output: { ok: true, echoed: ["[secret]", 7], amount: "[secret].5", less: "-[secret]" },
+  });
+});
