@@ -7,6 +7,7 @@ export const withSession = (summary: SessionSummary, session: AgentSession): Ses
     pendingApprovals: summary.pendingApprovals,
     lastTurnPreview: summary.lastTurnPreview,
     subagents: summary.subagents,
+    ...(summary.latestTurnId === undefined ? undefined : { latestTurnId: summary.latestTurnId }),
   };
 
   if (summary.unseenSince === undefined) return new SessionSummary(fields);

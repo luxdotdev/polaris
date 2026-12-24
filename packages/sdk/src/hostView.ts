@@ -31,7 +31,7 @@ export interface SessionEntry {
   readonly quietLead?: boolean;
   /** The latest user-sent Turn's prompt, cut short; null before the first. */
   readonly lastTurnPreview: string | null;
-  /** The latest Turn started on this feed, if any. */
+  /** The latest Turn, for `interrupt`; absent before the first, and at first from an older Daemon. */
   readonly latestTurnId?: string;
 }
 
@@ -197,6 +197,9 @@ export const applyHostItem = (state: HostState, item: HostStreamItem): HostState
               session: summary.session,
               pendingApprovals: summary.pendingApprovals,
               lastTurnPreview: summary.lastTurnPreview,
+              ...(summary.latestTurnId === undefined
+                ? undefined
+                : { latestTurnId: summary.latestTurnId }),
             },
           ])
         ),

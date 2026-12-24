@@ -13,11 +13,11 @@ import {
   StopIcon,
 } from "@polaris/ui";
 import { useMemo } from "react";
-import { Commands } from "../../../commands.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { elapsed } from "../../editor/model/agent.ts";
 import { send } from "../../session/dispatch.ts";
+import { interruptTurn } from "../../session/model/intent.ts";
 import { useQueryLog } from "../data/hooks.tsx";
 import { useWorkingLookup } from "../data/sessions.ts";
 import type { DataSessionKey } from "../model/store.ts";
@@ -63,7 +63,7 @@ const Strip = ({ hostKey, reader }: { hostKey: string; reader: TableReader }) =>
         variant="secondary"
         size="sm"
         className="rounded-full"
-        onClick={() => void send(hostKey, Commands.Interrupt({ sessionId }), "Couldn't stop")}
+        onClick={() => void send(hostKey, interruptTurn(sessionId, reader.turnId), "Couldn't stop")}
         data-testid="data-working-stop"
       >
         <StopIcon size={10} />

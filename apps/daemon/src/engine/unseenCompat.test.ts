@@ -10,6 +10,7 @@ import {
   SessionPlacement,
   SessionSummary,
   Starter,
+  TurnId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import { session } from "../push/push.testing.ts";
@@ -65,7 +66,7 @@ test.each([
     rewrite: planHostItemsFor(["session.unseen"]),
     of: patchSession(session, { permissionMode: "plan" }),
   },
-])("the $mapper rewrite keeps a session's unseenSince", ({ rewrite, of }) => {
+])("the $mapper rewrite keeps a session's unseenSince and latest Turn", ({ rewrite, of }) => {
   if (rewrite === null) throw new Error("expected a rewrite for this Client");
 
   const summary = new SessionSummary({
@@ -74,6 +75,7 @@ test.each([
     lastTurnPreview: "Done",
     subagents: [],
     unseenSince: SINCE,
+    latestTurnId: TurnId.make("t7"),
   });
 
   const rewritten = summaryOf(rewrite(snapshotOf(summary)));
@@ -81,6 +83,7 @@ test.each([
   // The rewrite did run: it replaced the session it is there to translate.
   expect(rewritten.session).not.toBe(of);
   expect(rewritten.unseenSince).toBe(SINCE);
+  expect(rewritten.latestTurnId).toBe(TurnId.make("t7"));
   expect(rewritten.lastTurnPreview).toBe("Done");
 });
 
