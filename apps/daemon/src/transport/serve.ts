@@ -100,6 +100,7 @@ import { HostStats, HostStatsRpcsLive } from "../hostStats/index.ts";
 import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
 import { daemonLogger, outputRotation } from "../service/outputLog.ts";
+import { redactedLogger } from "../secrets/liveRedaction.ts";
 import { startServer } from "./server.ts";
 import { DaemonListening } from "./listening.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
@@ -603,7 +604,7 @@ export const serveProgram = Effect.scoped(
       (): ReadonlySet<Logger.Logger<unknown, unknown>> =>
         new Set([
           daemonLogger(outputRotation({ dir: paths().logs })),
-          selfTraceLogger(selfTracer.logs),
+          redactedLogger(selfTraceLogger(selfTracer.logs)),
         ])
     )
   ),

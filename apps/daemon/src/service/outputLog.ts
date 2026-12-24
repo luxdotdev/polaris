@@ -5,6 +5,7 @@
 import { copyFileSync, fstatSync, ftruncateSync, type Stats, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { Cause, Logger, References } from "effect";
+import { liveRedaction, shownLogParts } from "../secrets/liveRedaction.ts";
 
 export const OUTPUT_LOG = "daemon.out.log";
 
@@ -100,7 +101,7 @@ export const outputRotation = ({
   return { wrote };
 };
 
-/** Effect's default console logger with a dated stamp, telling `rotation` after each line. */
+/** Effect's default console logger with a dated stamp and live secrets redacted, telling `rotation` after each line. */
 export const daemonLogger = (rotation: OutputRotation): Logger.Logger<unknown, void> =>
   Logger.make(({ cause, date, fiber, logLevel, message }) => {
     const parts: Array<unknown> = Array.isArray(message) ? Array.from<unknown>(message) : [message];
@@ -118,8 +119,11 @@ export const daemonLogger = (rotation: OutputRotation): Logger.Logger<unknown, v
 
     const head = `[${logStamp(date)}] ${logLevel.toUpperCase()} (#${fiber.id})${spans}:`;
 
-    if (fiber.getRef(References.LogToStderr)) console.error(head, ...parts);
-    else console.log(head, ...parts);
+    // A live secret in any part, an error's own fields included, never reaches the file (ADR 0089).
+    const shown = liveRedaction() === null ? parts : [shownLogParts(parts)];
+
+    if (fiber.getRef(References.LogToStderr)) console.error(head, ...shown);
+    else console.log(head, ...shown);
 
     rotation.wrote();
   });

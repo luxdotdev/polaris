@@ -39,6 +39,7 @@ import {
 } from "../services.ts";
 import { wakingBudgetRefusal } from "./sessionGrantPolicy.ts";
 import { type CommitResult, EventStore } from "../store/EventStore.ts";
+import { withoutLiveSecrets } from "../secrets/liveRedaction.ts";
 import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
@@ -471,9 +472,11 @@ const make = Effect.gen(function* () {
       yield* FiberMap.run(idleTimers, sessionId, backgroundStop(sessionId, activity));
     });
 
-  const failSession = (sessionId: SessionId, message: string) =>
+  /** The message may quote a Harness or a command, so live secrets are redacted (ADR 0089). */
+  const failSession = (sessionId: SessionId, reason: string) =>
     Effect.gen(function* () {
       const at = yield* now;
+      const message = withoutLiveSecrets(reason);
       yield* Effect.logWarning(`session ${sessionId} failed: ${message}`);
       yield* signal(sessionId, { type: "session.fail", message, at });
     });

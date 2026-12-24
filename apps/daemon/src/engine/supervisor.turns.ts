@@ -7,7 +7,7 @@ import type { ReadModel, SessionRecord } from "../store/model.ts";
 import type { SessionEffect } from "./session.inputs.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
-import { logRedactedError } from "../secrets/liveRedaction.ts";
+import { logRedactedError, withoutLiveSecrets } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime, LiveHarness, SignalResult } from "./runtime.ts";
 import { subagentTurnRefusal } from "./sessionGrantPolicy.ts";
 import type { TurnToRun } from "./supervisor.ts";
@@ -206,7 +206,7 @@ const restartUserTurn = (rt: EngineRuntime["Service"], input: TurnToRun, refusal
   });
 
 export const refuseUserTurn = (rt: EngineRuntime["Service"], input: TurnToRun, reason: string) =>
-  restartUserTurn(rt, input, reason).pipe(Effect.asVoid);
+  restartUserTurn(rt, input, withoutLiveSecrets(reason)).pipe(Effect.asVoid);
 
 /** Taking the last item and retiring its lane must not yield between the two operations. */
 export const takeDeferredTurn = (

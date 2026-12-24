@@ -2,8 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Logger } from "effect";
+import { Cause, Effect, Logger, Predicate } from "effect";
 import { posixTest } from "../platform/testing.ts";
+import { redactedLogger, registerLiveRedaction } from "../secrets/liveRedaction.ts";
+import { sessionRedaction } from "../secrets/sessionRedaction.ts";
 import {
   daemonLogger,
   logStamp,
@@ -28,6 +30,29 @@ const serviceLog = (flags: "a" | "w") => {
   opened.push({ fd, dir });
 
   return { dir, fd, read: (name: string) => readFileSync(join(dir, name), "utf8") };
+};
+
+/** What `program` prints through the Daemon's logger, a line each. */
+const printed = (program: Effect.Effect<void>) => {
+  const lines: Array<string> = [];
+  const log = console.log;
+
+  console.log = (...args: Array<unknown>) =>
+    void lines.push(
+      args.map((arg) => (Predicate.isString(arg) ? arg : Bun.inspect(arg))).join(" ")
+    );
+
+  try {
+    Effect.runSync(
+      program.pipe(
+        Effect.provideService(Logger.CurrentLoggers, new Set([daemonLogger({ wrote: () => {} })]))
+      )
+    );
+  } finally {
+    console.log = log;
+  }
+
+  return lines;
 };
 
 const at = new Date(2026, 11, 5, 9, 4, 3, 7);
@@ -103,22 +128,61 @@ rollsOver("without append mode it rolls over once and then stops", () => {
 test("each line is stamped with its date", () => {
   expect(logStamp(at)).toBe("2026-12-05 09:04:03.007");
 
-  const lines: Array<string> = [];
-  const log = console.log;
-  console.log = (...args: Array<unknown>) => void lines.push(args.join(" "));
-
-  try {
-    Effect.runSync(
-      Effect.logInfo("listening").pipe(
-        Effect.provideService(Logger.CurrentLoggers, new Set([daemonLogger({ wrote: () => {} })]))
-      )
-    );
-  } finally {
-    console.log = log;
-  }
+  const lines = printed(Effect.logInfo("listening"));
 
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatch(
     /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] INFO \(#\d+\): listening$/
   );
+});
+
+const VALUE = "tskey-auth-k3y-never-logged";
+
+/** Every way a line can quote a secret: its text, a cause, an object's field and an annotation. */
+const quoting = Effect.gen(function* () {
+  yield* Effect.logWarning(`could not run "echo ${VALUE}"`);
+  yield* Effect.logError("reaction failed", Cause.fail(new Error(`bad key ${VALUE}`)));
+  yield* Effect.logError("refused", { harness: "claude", detail: { said: VALUE } });
+  yield* Effect.logInfo("annotated").pipe(Effect.annotateLogs({ command: VALUE }));
+});
+
+test("no line shows a live secret, wherever the line quotes it (ENG-1775)", () => {
+  const live = printed(
+    Effect.scoped(
+      Effect.andThen(
+        registerLiveRedaction(() => sessionRedaction([VALUE])),
+        quoting
+      )
+    )
+  );
+
+  expect(live).toHaveLength(4);
+
+  for (const line of live) {
+    expect(line).toContain("[secret]");
+    expect(line).not.toContain(VALUE);
+  }
+
+  // Once the secret expires, lines print as they always did.
+  expect(printed(quoting).filter((line) => line.includes(VALUE))).toHaveLength(4);
+});
+
+test("a wrapped logger is handed no live secret, in a message or a cause (ENG-1775)", () => {
+  const lines: Array<string> = [];
+
+  const recorder = Logger.make<unknown, void>(
+    (entry) => void lines.push(Bun.inspect(entry.message), Cause.pretty(entry.cause))
+  );
+
+  Effect.runSync(
+    Effect.scoped(
+      Effect.andThen(
+        registerLiveRedaction(() => sessionRedaction([VALUE])),
+        quoting
+      )
+    ).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([redactedLogger(recorder)])))
+  );
+
+  expect(lines.join("\n")).toContain("bad key [secret]");
+  expect(lines.join("\n")).not.toContain(VALUE);
 });
