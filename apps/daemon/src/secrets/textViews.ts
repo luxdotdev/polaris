@@ -151,16 +151,21 @@ const backslashRun = (text: string, start: number) => {
 };
 
 /**
- * One left-to-right pass, linear in the text: shell quote splices (`'\''`, `'"'"'`, `''`) become
- * `'`, and with `escapes` backslash escapes (`printf %q`, repr, JSON `\uXXXX`) and HTML entities too.
+ * One left-to-right pass, linear in the text: with `splices` shell quote splices (`'\''`, `'"'"'`,
+ * `''`) become `'`, and with `escapes` backslash escapes (`printf %q`, repr, JSON `\uXXXX`) and
+ * HTML entities are decoded.
  */
-const decodeView = (source: View, escapes: boolean): View => {
+const decodeView = (
+  source: View,
+  { splices, escapes }: { readonly splices: boolean; readonly escapes: boolean }
+): View => {
   const { text } = source;
   const out = viewBuilder(source);
 
   /** Decodes what starts at `i` into `out`; returns where the next piece starts. */
   const step = (i: number) => {
-    const splice = text[i] === "'" ? SPLICES.find((form) => text.startsWith(form, i)) : undefined;
+    const splice =
+      splices && text[i] === "'" ? SPLICES.find((form) => text.startsWith(form, i)) : undefined;
 
     if (splice !== undefined) {
       out.emit("'", i, i + splice.length);
@@ -197,16 +202,32 @@ const decodeView = (source: View, escapes: boolean): View => {
   return out.view();
 };
 
+const SPLICED = { splices: true, escapes: false };
+
+const ESCAPED = { splices: false, escapes: true };
+
+const BOTH = { splices: true, escapes: true };
+
+/** Shell-quoted text inside a JSON string, one or two deep: every escape first, then the splices. */
+const splicedInsideEscapes = (source: View): ReadonlyArray<View> => {
+  // Without both a quote and an escape these equal the views below, so nothing is decoded twice.
+  if (!source.text.includes("'") || !/[\\&]/.test(source.text)) return [];
+  const once = decodeView(source, ESCAPED);
+
+  return [decodeView(once, SPLICED), decodeView(decodeView(once, ESCAPED), SPLICED)];
+};
+
 /**
  * The views quoting and escaping need: quote splices only (single-quoted shell keeps its
- * backslashes), escapes decoded once, and twice (a value escaped for JSON inside JSON).
+ * backslashes), escapes decoded once, and twice (a value escaped for JSON inside JSON), and splices
+ * found only after unescaping (`jq -Rs @sh`).
  */
 const unescapedViews = (source: View): ReadonlyArray<View> => {
-  const quotes = decodeView(source, false);
-  const once = decodeView(source, true);
-  const twice = decodeView(once, true);
+  const quotes = decodeView(source, SPLICED);
+  const once = decodeView(source, BOTH);
+  const twice = decodeView(once, BOTH);
 
-  return [quotes, once, twice].filter(
+  return [quotes, once, twice, ...splicedInsideEscapes(source)].filter(
     (view, index, all) =>
       view.text !== source.text && all.findIndex((other) => other.text === view.text) === index
   );

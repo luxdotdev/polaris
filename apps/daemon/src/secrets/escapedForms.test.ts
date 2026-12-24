@@ -58,3 +58,28 @@ test("escapes without a secret in them are left as they are", () => {
 
   for (const redact of both(SHELLY)) expect(redact(text)).toBe(text);
 });
+
+test("a shell-quoted secret inside a JSON string, one or two deep, is redacted (V-316)", () => {
+  // What `printf %s "$S" | jq -Rs @sh` prints for SHELLY.
+  const jq = String.raw`"'P@$$w0rd'\\''x\"y z!'"`;
+
+  for (const redact of both(SHELLY))
+    for (const output of [jq, JSON.stringify(jq), JSON.stringify(QUOTED["shlex.quote"])]) {
+      expect(redact(`ran ${output}\ndone`), output).not.toContain("w0rd");
+      expect(redact(`ran ${output}\ndone`), output).toEndWith("done");
+    }
+});
+
+test("a secret under up to ten layers of percent-encoding is redacted (V-232)", () => {
+  for (const redact of both("top secret")) {
+    let encoded = "top secret";
+
+    for (let layer = 1; layer <= 10; layer++) {
+      encoded = encodeURIComponent(encoded);
+      expect(redact(`q ${encoded} end`), `${layer} layers`).not.toContain("secret end");
+      expect(redact(`q ${encoded} end`), `${layer} layers`).toEndWith(" end");
+    }
+
+    expect(redact("q top%2525252520story end")).toBe("q top%2525252520story end");
+  }
+});
