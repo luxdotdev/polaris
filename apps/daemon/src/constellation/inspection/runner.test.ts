@@ -10,6 +10,7 @@ import {
   isWorkerSession,
   PlanOperation,
   ReviewAction,
+  SetConstellationStateAction,
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate, Schema, Stream } from "effect";
@@ -23,7 +24,7 @@ import { tempDir } from "../../engine/testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
-import { finish, send, setup, world, WORKER } from "../delivery/testing.ts";
+import { awaitDelivery, finish, send, setup, wait, world, WORKER } from "../delivery/testing.ts";
 import { committedEvent, turnRuns } from "../events.testing.ts";
 import { Constellations } from "../service.ts";
 
@@ -60,7 +61,8 @@ const archivedSession = (sessionId: SessionId) =>
 /** A dispatched Task marked for Inspection, its worker mid-Turn, and its Claim. */
 const claimMarked = Effect.fnUntraced(function* (
   accept?: boolean,
-  settings: ConstellationSettings = ConstellationSettings.make({})
+  settings: ConstellationSettings = ConstellationSettings.make({}),
+  pauseBeforeClaim = false
 ) {
   const graphs = yield* Constellations;
   yield* setup(settings);
@@ -85,6 +87,8 @@ const claimMarked = Effect.fnUntraced(function* (
   // What the worker said in its own Turn is in its transcript and nowhere else.
   yield* send(WORKER, SECRET);
   yield* finish(WORKER);
+
+  if (pauseBeforeClaim) yield* setState(SetConstellationStateAction.cases.Pause.make({}));
   yield* graphs.command(
     { kind: "session", sessionId: WORKER },
     commandId(),
@@ -181,6 +185,100 @@ test("an approval reaches the Lead as the Claim with the verdict, and the Inspec
     })
   );
 });
+
+test("a worker can Claim during Pause without starting its Inspector until Resume", async () => {
+  const runs = turnRuns();
+  const w = world(":memory:", { inspections: true, onRun: runs.onRun });
+  await w.run(
+    Effect.gen(function* () {
+      yield* claimMarked(undefined, ConstellationSettings.make({}), true);
+      yield* (yield* ConstellationDelivery).flush();
+      const held = yield* inspection;
+
+      expect(held.state).toBe("pending");
+      expect(w.turns).toEqual([]);
+      expect((yield* graph).attempts.map((a) => a.state)).toEqual(["review"]);
+      yield* setState(SetConstellationStateAction.cases.Resume.make({}));
+      expect((yield* runs.next).sessionId).toBe(held.sessionId);
+    })
+  );
+});
+
+const pauseRuntime = Layer.succeed(ConstellationRuntime)({
+  prepare: (_binding, command) =>
+    Effect.succeed({
+      attempts: [Predicate.isTagged(command, "Review") ? draft(A, "a2", WORKER) : draft()],
+      newLeadSessionId: null,
+      claimProbe: { dirtyPaths: [], branch: "polaris/A", head: "head" },
+      recordedChecks: [],
+    }),
+  resumeWorking: () => Effect.void,
+  afterCommit: () => Effect.void,
+});
+
+const setState = (action: SetConstellationStateAction) =>
+  Effect.flatMap(Constellations, (graphs) =>
+    graphs.command({ kind: "user" }, commandId(), C.SetState.make({ constellationId: CID, action }))
+  );
+
+const resumeVerdict = Effect.gen(function* () {
+  yield* setState(SetConstellationStateAction.cases.Resume.make({}));
+  yield* wait(() => Effect.map(graph, (g) => g.attempts.length === 2));
+  yield* (yield* ConstellationDelivery).flush();
+  expect((yield* graph).attempts.map((a) => `${a.id} ${a.state}`)).toEqual([
+    "a1 rejected",
+    "a2 working",
+  ]);
+  const again = yield* Effect.flip(setState(SetConstellationStateAction.cases.Resume.make({})));
+  expect(again.findings.map((f) => f.code)).toEqual(["E-STATE"]);
+  expect((yield* graph).attempts).toHaveLength(2);
+});
+
+test.each([false, true])(
+  "a live Inspector's SendBack waits for Resume (SQLite replay: %s)",
+  async (restart) => {
+    const root = tempDir();
+    const path = join(root, "events.sqlite");
+    const runs = turnRuns();
+    const first = world(path, { inspections: true, runtime: pauseRuntime, onRun: runs.onRun });
+
+    try {
+      await first.run(
+        Effect.gen(function* () {
+          yield* claimMarked();
+          const held = yield* inspection;
+          expect((yield* runs.next).sessionId).toBe(held.sessionId);
+          yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+          const written = yield* verdict(held.sessionId, held.id, "send_back");
+          yield* awaitDelivery(written.sequence!);
+          expect((yield* graph).attempts.map((a) => a.state)).toEqual(["review"]);
+          expect(yield* inspection).toMatchObject({
+            state: "sent_back",
+            reason: "Covers the criteria.",
+          });
+          expect(first.turns.map((t) => t.sessionId)).toEqual([held.sessionId]);
+
+          if (!restart) yield* resumeVerdict;
+        })
+      );
+
+      if (restart) {
+        const replay = world(path, { inspections: true, runtime: pauseRuntime });
+        await replay.run(
+          Effect.gen(function* () {
+            yield* (yield* ConstellationDelivery).start();
+            yield* awaitDelivery();
+            expect((yield* graph).attempts.map((a) => a.state)).toEqual(["review"]);
+            expect(replay.turns).toEqual([]);
+            yield* resumeVerdict;
+          })
+        );
+      }
+    } finally {
+      removeTempDir(root);
+    }
+  }
+);
 
 test("an Inspector whose Turn ends without a verdict releases the Claim to the Lead", async () => {
   const runs = turnRuns();

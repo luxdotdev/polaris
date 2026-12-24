@@ -133,3 +133,8 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
 
   return inputs.filter((i) => !record.inputDeliveries.has(inputDeliveryKey(i.id, i.sessionId)));
 };
+
+/** Keep durable intents visible while paused; only the user's inputs to Workers can run. */
+export const pauseHoldsInput = (record: ConstellationRecord, input: PendingInput): boolean =>
+  record.graph.state === "paused" &&
+  (input.sessionId === record.graph.leadSessionId || record.messages.get(input.id)?.by !== "user");

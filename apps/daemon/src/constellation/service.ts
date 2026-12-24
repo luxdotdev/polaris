@@ -70,6 +70,7 @@ import {
   type VerdictPreparation,
 } from "./inspection/verdict.ts";
 import { fenced, reviewStep } from "./inspection/fence.ts";
+import { replayPreparedCommand } from "./userPause.ts";
 import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
 import { captureCleanup, CleanupReports, cleanupText } from "./cleanup/reports.ts";
@@ -447,11 +448,35 @@ const make = Effect.gen(function* () {
     recordedChecks: [],
   };
 
-  /** A Dispatch whose id already committed is a duplicate: preparing it again could only refuse. */
-  const dispatchedBefore = (input: ConstellationCommand, commandId: CommandId) =>
-    Predicate.isTagged(input, "Dispatch")
-      ? store.hasCommandReceipt(commandId).pipe(Effect.orElseSucceed(() => false))
-      : Effect.succeed(false);
+  const prepareCommand = Effect.fnUntraced(function* (
+    binding: ConstellationBinding,
+    input: ConstellationCommand,
+    before: ReadModel,
+    commandId: CommandId,
+    storeRefused: (error: { readonly message: string }) => ConstellationRejected
+  ): Effect.fn.Return<VerdictPreparation, ConstellationRejected> {
+    const replayed = yield* replayPreparedCommand(
+      before.constellations.get(input.constellationId),
+      binding,
+      input,
+      store.hasCommandReceipt(commandId)
+    );
+
+    return replayed
+      ? nothingPrepared
+      : Predicate.isTagged(input, "Inspect")
+        ? yield* prepareVerdict(
+            runtime,
+            (attempt) =>
+              Effect.zipWith(
+                Effect.mapError(checksOf(before, attempt.claim?.receipts ?? []), storeRefused),
+                runtime.relayedChecks?.(attempt) ?? Effect.succeed([]),
+                (local, relayed) => [...local, ...relayed]
+              ),
+            { binding, input, model: before, commandId }
+          )
+        : yield* runtime.prepare(binding, input, before, commandId);
+  });
 
   /** Prepare against the model as it stands, then commit; a review step runs this fenced. */
   const committed = Effect.fnUntraced(function* (
@@ -538,20 +563,7 @@ const make = Effect.gen(function* () {
       if (preflight.rejection !== null) return yield* preflight.rejection;
     }
 
-    const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
-      ? yield* prepareVerdict(
-          runtime,
-          (attempt) =>
-            Effect.zipWith(
-              Effect.mapError(checksOf(before, attempt.claim?.receipts ?? []), storeRefused),
-              runtime.relayedChecks?.(attempt) ?? Effect.succeed([]),
-              (local, relayed) => [...local, ...relayed]
-            ),
-          { binding, input, model: before, commandId }
-        )
-      : (yield* dispatchedBefore(input, commandId))
-        ? nothingPrepared
-        : yield* runtime.prepare(binding, input, before, commandId);
+    const prepared = yield* prepareCommand(binding, input, before, commandId, storeRefused);
 
     const navigatorStart = navigatorStarts(input, navigatorOn) ? input : null;
     let admitStart: ReturnType<typeof admitNavigatorStart>;

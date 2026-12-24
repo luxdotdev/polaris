@@ -7,6 +7,8 @@ import {
 import { Effect, Predicate } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 
+export const REMOTE_INPUT_PAUSED = "Worker input is held by a paused Constellation";
+
 /** Validate the worker Host's durable mirror before applying a delivery. */
 export const validateRemoteDelivery = (
   packet: RemoteDeliveryPacket,
@@ -21,6 +23,11 @@ export const validateRemoteDelivery = (
   );
 
   const attempt = assignment?.graph.attempts.find((a) => a.id === packet.attemptId);
+
+  if (assignment?.graph.state === "paused" && packet.byUser !== true)
+    return Effect.fail(
+      new CommandRejected({ commandId: CommandId.make(packet.id), reason: REMOTE_INPUT_PAUSED })
+    );
 
   const unblock =
     Predicate.isTagged(packet.input, "Turn") &&

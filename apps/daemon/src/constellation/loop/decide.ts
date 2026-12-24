@@ -18,6 +18,7 @@ import { Predicate } from "effect";
 import type { GraphCommand } from "../../engine/constellation.inputs.ts";
 import { type LoopInput, loopTransition } from "../../engine/loop.ts";
 import type { GraphDecision } from "../decision.ts";
+import { userPauseRefusal } from "../userPause.ts";
 import { conditionText } from "./format.ts";
 import {
   basisCurrent,
@@ -87,7 +88,7 @@ const checked = (
   } else if (loop.round >= loop.cap) {
     d.emit(ConstellationEvent.cases.LoopStopped.make({ ...fields(d, loop), cause: "cap" }));
     tell(d, loop, loop.round, "capped");
-  } else nextRound(d, loop);
+  } else if (d.record.graph.state !== "paused") nextRound(d, loop);
 };
 
 /**
@@ -95,15 +96,19 @@ const checked = (
  * A command or a count is the Daemon's to run; its reading arrives through the journal.
  */
 export const advanceLoops = (d: GraphDecision) => {
-  for (const { taskId } of d.record.graph.loops) {
-    const loop = loopOf(d.record.graph, taskId);
+  if (d.record.graph.state === "paused") return;
 
-    if (
-      loop === undefined ||
-      !Predicate.isTagged(loop.until, "Checks") ||
-      !checkDue(d.record.graph, loop)
-    )
+  for (const loop of d.record.graph.loops) {
+    if (loop.status !== "running") continue;
+    const round = currentRound(loop);
+
+    // A check that finished during Pause already recorded its reading. Don't run it again.
+    if (round?.met === false && round.reading !== null && !notRun(round.reading)) {
+      nextRound(d, loop);
       continue;
+    }
+
+    if (!Predicate.isTagged(loop.until, "Checks") || !checkDue(d.record.graph, loop)) continue;
     checked(
       d,
       loop,
@@ -202,7 +207,9 @@ export const loopCheckStarted = (
 
   if (loop === undefined) return;
 
-  if (!Predicate.isTagged(loop.until, "Command"))
+  if (d.record.graph.state === "paused")
+    stale(d, input.taskId, input.round, "the Constellation is paused");
+  else if (!Predicate.isTagged(loop.until, "Command"))
     stale(d, input.taskId, input.round, "its exit condition is not a command");
   else if ((currentRound(loop)?.run?.id ?? null) !== input.replaces)
     stale(d, input.taskId, input.round, "another run of this check is recorded and not settled");
@@ -299,6 +306,22 @@ const by = (d: GraphDecision) => ({
 const raiseCap = (d: GraphDecision, loop: Loop, cap: number) => {
   if (loopTransition(loop.status, { type: "RaiseCap" }) === null)
     return refuse(d, loop, { type: "RaiseCap" });
+
+  if (
+    loop.status === "capped" &&
+    d.record.graph.state === "paused" &&
+    d.ctx.binding.kind !== "user"
+  ) {
+    const refused = userPauseRefusal(d.record.graph, d.ctx.binding);
+
+    return refused === null
+      ? d.reject(
+          "E-STATE",
+          "Cannot start a Round in a paused Constellation",
+          "Resume the Constellation before raising the cap."
+        )
+      : d.reject(refused.code, refused.message, refused.fix);
+  }
 
   if (cap <= loop.cap)
     return d.reject(

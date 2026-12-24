@@ -249,6 +249,15 @@ module constellations_test {
     .then(accept(1, 2, 42)).expect(view.promotions == [2] and gatePromotedOnlyAfterAccepted and safety)
     .then(accept(1, 2, 42)).expect(view.promotions == [2] and safety)
 
+  run userPauseHoldsGatePromotionAcrossRestartTest = claimed.then(accept(0, 2, 42))
+    .then(start(1, 2, -1)).then(claim(1, 1, 43, false, true))
+    .then(setState("paused")).then(accept(1, 2, 43)).expect(view.promotions == [] and safety)
+    .then(restart).then(setState("running")).expect(view.promotions == [2] and safety)
+
+  run userPauseRefusesLeadButNotUserSendBackTest = claimed.then(setState("paused"))
+    .then(reject(0, 2)).expect(view.attempts[0].status == "review" and safety)
+    .then(rejectAs(0, 2, "user reviewed", true)).expect(view.attempts[0].status == "rejected" and safety)
+
   run handoverIsAtomicAndDoesNotTouchWorkersTest = working
     .then(ask(0, 0)).then(handover(3))
     .expect(view.lead == 3 and view.attempts[0].session == 1 and view.attempts[0].status == "working" and pending.contains(0) and oneLead and safety)
@@ -469,6 +478,12 @@ module constellations_test {
       kinds(logbook(log, 0)) == ["brief", "claim", "review"], safety,
     })
     .then(inspect(0, "approve", "", true)).expect(view.inspections[0].state == "superseded" and pending == Set() and safety)
+  run userPauseHoldsInspectorSendBackAcrossRestartTest = inspected.then(setState("paused"))
+    .then(inspect(0, "send_back", "fix", false)).then(resumeInspection(0))
+    .expect(view.attempts[0].status == "review" and view.attempts.length() == 1 and safety)
+    .then(restart).then(setState("running")).then(resumeInspection(0)).then(resumeInspection(0))
+    .expect(view.attempts[0].status == "rejected" and view.attempts.length() == 2 and safety)
+
   run secondVerdictIsRefusedTest = inspected.then(inspect(0, "approve", "", true)).then(inspect(0, "send_back", "fix", false))
     .expect(view.attempts[0].status == "review" and view.attempts.length() == 1 and safety)
   run lostInspectorReleasesTheClaimOnceTest = inspected.then(inspectionLost(0))

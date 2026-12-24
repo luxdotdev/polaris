@@ -30,6 +30,7 @@ import { relayHarnessQuestions } from "../navigator/harnessQuestion.ts";
 import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
 import { reaskNavigator } from "../navigator/reask.ts";
 import { ConstellationOwner } from "../runtime.ts";
+import { Constellations } from "../service.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { performHandover } from "../handover/index.ts";
 import { InspectionRunner } from "../inspection/runner.ts";
@@ -49,7 +50,7 @@ import { settleExpiredLease, settleFailedWorker, watchArchivedWorkers } from "./
 import { deliveryLanes } from "./lanes.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
-import { pendingInputs, type PendingInput } from "./messages.ts";
+import { pauseHoldsInput, pendingInputs, type PendingInput } from "./messages.ts";
 import { expiredWaits } from "./waits.ts";
 import { nextWaitExpiry } from "../stall.ts";
 import {
@@ -115,6 +116,7 @@ const make = Effect.gen(function* () {
   const remote = yield* ConstellationRemoteDelivery;
   const liveness = yield* ConstellationLiveness;
   const inspections = yield* InspectionRunner;
+  const commands = yield* Effect.serviceOption(Constellations);
   const loops = yield* LoopRunner;
   const branches = yield* ConstellationBranchStatus;
   const usage = yield* Effect.serviceOption(UsageIndex);
@@ -195,6 +197,7 @@ const make = Effect.gen(function* () {
     record.graph.attempts.findLast((a) => a.sessionId === input.sessionId);
 
   const heldInput = (record: ConstellationRecord, input: PendingInput) => {
+    if (pauseHoldsInput(record, input)) return true;
     const attempt = attemptOf(record, input);
 
     return (
@@ -266,19 +269,19 @@ const make = Effect.gen(function* () {
         observedInput?.({ phase: "registered", inputId: input.id, sessionId: input.sessionId }) ??
           Effect.void
       );
+
+      const packet = {
+        id: key,
+        ownerHostId: owner,
+        workerHostId: attempt.hostId,
+        constellationId: id,
+        attemptId: attempt.id,
+        sessionId: input.sessionId,
+        input: DeliveryInput.Turn({ text: input.text, cause: inputCause(attempt, input) }),
+      };
+
       yield* remote
-        .send({
-          id: key,
-          ownerHostId: owner,
-          workerHostId: attempt.hostId,
-          constellationId: id,
-          attemptId: attempt.id,
-          sessionId: input.sessionId,
-          input: DeliveryInput.Turn({
-            text: input.text,
-            cause: inputCause(attempt, input),
-          }),
-        })
+        .send(record.messages.get(input.id)?.by === "user" ? { ...packet, byUser: true } : packet)
         .pipe(
           Effect.flatMap((result) =>
             result === "expired" ? Effect.void : acknowledge(input.id, input.sessionId)
@@ -397,13 +400,29 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<void, ServiceFailure, never> {
     yield* listening;
 
-    for (const { sessionId, turnId } of recoveries.get(id) ?? [])
-      yield* lanes.submit(
-        sessionId,
-        `recovery:${turnId}`,
-        resumeQueuedWatch(sessionId, turnId).pipe(Effect.provide(dependencies))
-      );
-    recoveries.delete(id);
+    const queuedWatches = recoveries.get(id);
+
+    if (
+      queuedWatches !== undefined &&
+      (yield* store.model).constellations.get(id)?.graph.state !== "paused"
+    )
+      for (const { sessionId, turnId } of queuedWatches)
+        yield* lanes.submit(
+          sessionId,
+          `recovery:${turnId}`,
+          resumeQueuedWatch(sessionId, turnId).pipe(
+            Effect.provide(dependencies),
+            Effect.flatMap((held) =>
+              Effect.sync(() => {
+                if (held) return;
+                const remaining = recoveries.get(id)?.filter((watch) => watch.turnId !== turnId);
+
+                if (remaining === undefined || remaining.length === 0) recoveries.delete(id);
+                else recoveries.set(id, remaining);
+              })
+            )
+          )
+        );
 
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
@@ -419,7 +438,7 @@ const make = Effect.gen(function* () {
       yield* liveness.queued(sessionId, count);
     }
 
-    yield* inspections.refresh(id);
+    yield* inspections.refresh(id, Option.getOrUndefined(commands)?.command);
     yield* loops.refresh(id);
     yield* refreshHandover(id).pipe(Effect.provide(dependencies));
     yield* sendInputs(id).pipe(Effect.provide(dependencies));

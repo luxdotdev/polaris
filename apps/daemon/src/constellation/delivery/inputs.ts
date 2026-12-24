@@ -16,6 +16,7 @@ export interface DeliveryPacket {
   readonly constellationId: ConstellationId;
   readonly attemptId: AttemptId;
   readonly sessionId: SessionId;
+  readonly byUser?: true;
   readonly input:
     | { readonly _tag: "Turn"; readonly text: string; readonly cause: string }
     | { readonly _tag: "Steer"; readonly text: string };

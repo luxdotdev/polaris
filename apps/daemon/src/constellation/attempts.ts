@@ -26,7 +26,7 @@ import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { validateQuestionId } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
-import { userPauseRefusal } from "./userPause.ts";
+import { sendBackPauseRefusal, userPauseRefusal } from "./userPause.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
 import {
   dispatchable,
@@ -580,6 +580,9 @@ const accept = (d: GraphDecision, attempt: Attempt, action: AcceptAction) => {
 };
 
 export const review = (d: GraphDecision, command: GraphCommand<"Review">) => {
+  const paused = sendBackPauseRefusal(d.record.graph, d.ctx.binding, command);
+
+  if (paused !== null) return d.reject(paused.code, paused.message, paused.fix);
   const reviewed = reviewedAttempt(d, command);
 
   if (reviewed === undefined) return;

@@ -528,6 +528,15 @@ command refusals, role/revision checks, Harness execution and relay idempotency
 remain the engine/harness/resource model-based and integration tests. A passing
 abstract simulation alone does not verify those runtime paths.
 
+**Pause (V-535, V-536).** `rejectAs` refuses the Lead's SendBack without superseding the
+Inspection or changing the Attempt; `constellation/userPause.ts` also checks before placement.
+`inspectEvents` records a finished verdict without its replacement while paused; `resumeInspection`
+abstracts the Daemon's replay of the same verdict against the still-current Claim, without modeling
+its text. `promote`, `advance`, `checkEvents` and `stateEvents` model Gate promotions and Loop Rounds
+held across Pause and replay. The owner-side input filter and the worker Host's mirror check are
+covered by `constellation/delivery/userPause.test.ts` and `composition/remoteDelivery.test.ts`;
+the model does not represent the sender's authority in worker input receipts.
+
 C1-E's real decider maps to `apps/daemon/src/engine/constellation.ts`; graph/store
 reference tests and complete committed-log fixtures are under
 `apps/daemon/src/verification/constellation*.test.ts`. The additive

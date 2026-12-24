@@ -235,6 +235,7 @@ export class RemoteDeliveryPacket extends Schema.Class<RemoteDeliveryPacket>(
   workerHostId: HostId,
   sessionId: SessionId,
   input: RemoteDeliveryInput,
+  byUser: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 export class RemoteDeliveryReceipt extends Schema.Class<RemoteDeliveryReceipt>(

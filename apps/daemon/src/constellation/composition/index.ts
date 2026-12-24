@@ -5,7 +5,7 @@ import {
   RemoteDeliveryPacket,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Stream } from "effect";
 import { frameLine } from "../delivery/framing.ts";
 import { registerStartupGraphs } from "../../engine/sessionBoundary.ts";
 import { Engine } from "../../engine/Engine.ts";
@@ -65,7 +65,7 @@ import { ConstellationStatsService } from "../stats/index.ts";
 import { McpTokens } from "../../mcp/tokens.ts";
 import { loadHostInfo } from "../../transport/hostInfo.ts";
 import { constellationTransferPath } from "./startup.ts";
-import { validateRemoteDelivery } from "./remoteDelivery.ts";
+import { REMOTE_INPUT_PAUSED, validateRemoteDelivery } from "./remoteDelivery.ts";
 
 export { StartupAbandoned } from "./startupAbandoned.ts";
 
@@ -255,7 +255,9 @@ const workerDelivery = Layer.effect(
               new ConstellationTransferError({
                 code: "E-DELIVERY",
                 message: error.message,
-                retryable: false,
+                retryable:
+                  Predicate.isTagged(error, "CommandRejected") &&
+                  error.reason === REMOTE_INPUT_PAUSED,
               })
           )
         ),

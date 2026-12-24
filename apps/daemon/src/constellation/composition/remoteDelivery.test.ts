@@ -6,6 +6,7 @@ import {
   RemoteWorkerAssignment,
   ReviewAction,
   SessionId,
+  SetConstellationStateAction,
   WorkerPlacement,
   type RemoteDeliveryPacket,
 } from "@polaris/protocol";
@@ -29,7 +30,7 @@ import { decideConstellationJournal } from "../journal.ts";
 import { pendingInputs } from "../delivery/messages.ts";
 import { applyWorkerDelivery, DeliveryInput } from "../delivery/index.ts";
 import { setup, WORKER, world, fakeWorkerAdmission } from "../delivery/testing.ts";
-import { validateRemoteDelivery } from "./remoteDelivery.ts";
+import { REMOTE_INPUT_PAUSED, validateRemoteDelivery } from "./remoteDelivery.ts";
 
 const owner = HostId.make("owner");
 
@@ -158,3 +159,54 @@ for (const cause of ["Accepted", "Lead"] as const) {
     );
   });
 }
+
+test.each([false, true])(
+  "an input already routed to a paused remote mirror (user: %s)",
+  async (byUser) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        const store = yield* EventStore;
+        yield* fakeWorkerAdmission(store, WORKER);
+        const context = ctx({ hostId: owner });
+
+        const states = SetConstellationStateAction.cases;
+
+        const transition = (action: SetConstellationStateAction) =>
+          C.SetState.make({ constellationId: CID, action });
+
+        const paused = apply(blockedOwner("Lead"), transition(states.Pause.make({})), context);
+        let graph = paused.graph;
+
+        const packet = {
+          id: "routed-input",
+          constellationId: CID,
+          attemptId: draft().id,
+          sessionId: WORKER,
+          ownerHostId: owner,
+          workerHostId: HOST,
+          input: DeliveryInput.Turn({ cause: "unblock", text: "Continue after pause" }),
+        };
+
+        const validate = (input: RemoteDeliveryPacket, model: ReadModel) =>
+          validateRemoteDelivery(input, model, [
+            new RemoteWorkerAssignment({ graph, attemptId: draft().id, repoPath: "/tmp/remote" }),
+          ]);
+
+        if (!byUser) {
+          const held = yield* Effect.flip(applyWorkerDelivery(packet, validate));
+          expect(held).toHaveProperty("reason", REMOTE_INPUT_PAUSED);
+          expect(w.turns).toHaveLength(0);
+          graph = apply(paused, transition(states.Resume.make({})), context).graph;
+        }
+
+        const input: RemoteDeliveryPacket = byUser ? { ...packet, byUser: true } : packet;
+
+        yield* applyWorkerDelivery(input, validate);
+        yield* applyWorkerDelivery(input, validate);
+        expect(w.turns.map((turn) => turn.prompt)).toEqual(["Continue after pause"]);
+      })
+    );
+  }
+);

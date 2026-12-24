@@ -13,6 +13,7 @@ import {
   SetConstellationStateAction,
   TaskDefinition,
   TaskId,
+  WorkerPlacement,
 } from "@polaris/protocol";
 import { Effect, Layer, Option } from "effect";
 import { Headers } from "effect/http";
@@ -24,6 +25,7 @@ import {
   apply,
   CID as GRAPH,
   claimed,
+  draft,
   ctx,
   dispatched,
   foldDecision,
@@ -102,6 +104,61 @@ test.each([
     expect(foldDecision(paused, decision.events).graph.state).toBe(ok ? ended : "paused");
   }
 });
+
+test.each(["review", "blocked"] as const)(
+  "the Lead cannot send back a %s Attempt during the user's pause",
+  (state) => {
+    const started = dispatched();
+    const attempt = started.graph.attempts.at(-1)!;
+
+    const ready =
+      state === "review"
+        ? claimed(started)
+        : apply(
+            started,
+            C.WorkerBlock.make({
+              constellationId: GRAPH,
+              attemptId: attempt.id,
+              on: [],
+              reason: "Waiting for the Lead",
+            }),
+            ctx({ binding: { kind: "session", sessionId: attempt.sessionId } })
+          );
+
+    const paused = apply(ready, set(A.Pause.make({})));
+    const current = paused.graph.attempts.at(-1)!;
+
+    const command = C.Review.make({
+      constellationId: GRAPH,
+      attemptId: current.id,
+      revision: current.revision,
+      action: ReviewAction.cases.SendBack.make({
+        reason: "Revise the change",
+        mergeConflictBase: null,
+        worker: WorkerPlacement.cases.Existing.make({ sessionId: current.sessionId }),
+      }),
+    });
+
+    const preparation = { attempts: [draft(current.taskId, "a2")] };
+    const decision = decideConstellation(paused, command, ctx({ ...preparation, binding: lead }));
+
+    expect(decision.rejection?.findings[0]?.code).toBe("E-AUTHORITY");
+    expect(decision.rejection?.findings[0]?.fix).toContain("ask the user to resume");
+    expect(decision.events).toEqual([]);
+    expect(foldDecision(paused, decision.events).graph.attempts.map((a) => a.state)).toEqual([
+      state,
+    ]);
+    const leadPaused = apply(ready, set(A.Pause.make({})), ctx({ binding: lead }));
+    const own = decideConstellation(leadPaused, command, ctx({ ...preparation, binding: lead }));
+
+    expect(own.rejection?.findings[0]?.code).toBe("E-STATE");
+    expect(own.events).toEqual([]);
+    expect(apply(paused, command, ctx(preparation)).graph.attempts.map((a) => a.state)).toEqual([
+      "rejected",
+      "working",
+    ]);
+  }
+);
 
 describe("accepting the final Task, which completes the Constellation (V-520)", () => {
   const inReview = (inspect: TaskDefinition["inspect"] = null) =>

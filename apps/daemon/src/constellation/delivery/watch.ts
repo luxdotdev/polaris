@@ -65,7 +65,7 @@ export const NAVIGATOR_DIGEST_CEILING_MS = 30 * 60_000;
 
 /** An absolute deadline from committed facts. Routine Turns cannot restart the wake debounce. */
 export const watchWindow = (record: ConstellationRecord): number | null => {
-  if (record.watch === null) return null;
+  if (record.watch === null || record.graph.state === "paused") return null;
   const { pending, signals, final } = record.watch;
 
   if (final !== null) return Date.parse(final.at);
