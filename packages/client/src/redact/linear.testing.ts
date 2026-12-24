@@ -37,6 +37,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("tuple heads", repeated('["password",')),
   linearCase("-p after -u", (n) => `mysql -u root ${repeated("-p ")(n)}`),
   linearCase("URLs glued by escaped newlines", repeated("https://h/\\n")),
+  linearCase("lists of URLs", repeated(",a://u:p")),
+  linearCase("quotes in a URL password", (n) => `"a://b:${repeated("c'")(n)}`),
+  linearCase("URLs with quoted passwords", repeated("a://b:c'@d'")),
   linearCase("URL path segments", (n) => `https://h/${repeated("eyJ.a/")(n)}`),
   linearCase("capitalised key words", repeated("Secret Access ")),
   // Each input below restarted a scan to the end of the line per match before ENG-1443.

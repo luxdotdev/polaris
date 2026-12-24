@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { redactText, redactWith, tokensWith } from "./index.ts";
+import { redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
 import { expectLinear, REDACT_LINEAR_CASES } from "./linear.testing.ts";
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
@@ -89,6 +89,18 @@ test(
   "redactText stays linear on every word of every rule, repeated in each way it is written (V-557)",
   () => {
     for (const input of ruleInputs()) expectRuleLinear(input, redactText);
+  },
+  HANG_GUARD_MS
+);
+
+test(
+  "redactUrls stays linear on a URL that holds the same words",
+  () => {
+    const urls = ruleInputs([...ruleWords(), ["\\"]]);
+
+    for (const { head, unit } of urls) {
+      expectRuleLinear({ head: `https://x.test/${head.trim()}`, unit: unit.trim() }, redactUrls);
+    }
   },
   HANG_GUARD_MS
 );

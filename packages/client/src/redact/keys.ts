@@ -26,6 +26,8 @@ const harmlessToken =
 
 const valueSuffix = /^(?:value|header|string|b64|base64|raw|hash|data|pem)$/;
 
+const mixedCase = /[a-z0-9][A-Z]/;
+
 const keyParts = (key: string): string[] =>
   key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -48,6 +50,36 @@ const qualifiedWord = (word: string, qualifier: string | undefined): boolean => 
   return word === "code" && codeQualifier.test(qualifier ?? "");
 };
 
+// A credential word that a capital letter inside it does not split: `PassWord`, `passWd`, `SecRet`.
+const wholeWord =
+  /password|passwd|passphrase|passcode|pswd|credential|cookie|mnemonic|secrets?$|authorization$|^pwd$/;
+
+const lastWord = new RegExp(`(?:${weakWord.source}|key$)`);
+
+// `sessionId` and `sId` name a record, however they are qualified.
+const recordId = /[sS]ess(?:ion)?I[dD]$|(?<![a-z])sId$/;
+
+/** The same words in a mixed-case spelling that breaks them: `PassWord`, `ToKen`, `ApiKEy` (V-559). */
+const brokenWord = (key: string, tail: string): boolean => {
+  const parts = withoutVersion(
+    key
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((part) => part !== "")
+  );
+
+  if (parts.some((part) => wholeWord.test(part))) return true;
+  const last = parts.at(-1) ?? "";
+  const word = lastWord.exec(last)?.[0] ?? "";
+
+  if (word.length <= tail.length || recordId.test(key)) return false;
+  const qualifier = last.slice(0, -word.length) || parts.at(-2);
+
+  if (word === "key") return qualifiedWord(word, qualifier);
+
+  return word !== "token" || !harmlessToken.test(qualifier ?? "");
+};
+
 /** Match credential words on key-part boundaries: `authToken` and `API_KEY`, not `author` or `input_tokens`. */
 export const sensitive = (key: string): boolean => {
   const parts = withoutVersion(keyParts(key));
@@ -63,7 +95,11 @@ export const sensitive = (key: string): boolean => {
   if (word === "token" && /[a-z]/.test(key) && harmlessToken.test(parts[head - 1] ?? ""))
     return false;
 
-  return weakWord.test(word) || qualifiedWord(word, parts[head - 1]);
+  return (
+    weakWord.test(word) ||
+    qualifiedWord(word, parts[head - 1]) ||
+    (mixedCase.test(key) && brokenWord(key, parts[last] ?? ""))
+  );
 };
 
 export const querySecret = (key: string) =>
