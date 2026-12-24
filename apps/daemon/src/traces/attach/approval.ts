@@ -15,7 +15,9 @@ export const attachDenied = (message: string) =>
 /** Every invocation opens a fresh card. Only an explicit, unremembered user Allow can release it. */
 export const approveAttach = Effect.fnUntraced(function* (
   sessionId: SessionId,
-  target: NonNullable<ApprovalRequest["profileAttach"]>
+  target: NonNullable<ApprovalRequest["profileAttach"]>,
+  /** False when `target.command` leaves arguments out. */
+  whole: boolean
 ) {
   const store = yield* EventStore;
   const id = RequestId.make(`profile-attach-${crypto.randomUUID()}`);
@@ -70,6 +72,12 @@ export const approveAttach = Effect.fnUntraced(function* (
           profileAttach: { ...target, command },
           title: `Profile Node process ${target.pid} for ${target.seconds} s`,
           detail: `${command}\npid ${target.pid} · Node · profile for ${target.seconds} s\nCollects CPU samples without opening a network port.`,
+          // Absent: arguments were left out, so the text isn't all of it (V-547).
+          ...(command !== target.command
+            ? { textExact: false }
+            : whole
+              ? { textExact: true }
+              : undefined),
           options: [],
           questions: [],
           openedAt: new Date().toISOString(),

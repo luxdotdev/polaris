@@ -71,11 +71,11 @@ const hidesValues = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =
 export const hiddenNote = (
   request: Pick<
     ApprovalRequest,
-    "kind" | "commandText" | "textExact" | "dataWrite" | "dataSource" | "origin" | "profileAttach"
+    "kind" | "commandText" | "textExact" | "dataWrite" | "dataSource" | "origin"
   >
 ): string | null => {
   const { kind, commandText, textExact, dataWrite } = request;
-  const { dataSource, origin, profileAttach } = request;
+  const { dataSource, origin } = request;
 
   if (dataWrite !== undefined) {
     if (mayHide(dataWrite))
@@ -92,7 +92,7 @@ export const hiddenNote = (
       : "Part of this request is hidden because it holds a secret.";
 
   // Polaris words these itself; any other tool or grant says when its text is all of it.
-  const byPolaris = (dataSource ?? origin ?? profileAttach) !== undefined;
+  const byPolaris = (dataSource ?? origin) !== undefined;
 
   if (kind === "grant" || (kind === "tool" && !byPolaris))
     return textExact === true ? null : "Some of this request isn't shown.";

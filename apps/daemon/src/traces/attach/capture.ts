@@ -39,12 +39,11 @@ export const captureAttached = Effect.fnUntraced(function* (
   const turnId =
     initiator === "user"
       ? null
-      : yield* approveAttach(sessionId, {
-          pid,
-          command: target.command,
-          runtime: "node",
-          seconds,
-        });
+      : yield* approveAttach(
+          sessionId,
+          { pid, command: target.command, runtime: "node", seconds },
+          target.whole
+        );
 
   const events = yield* EventStore;
 
@@ -65,6 +64,7 @@ export const captureAttached = Effect.fnUntraced(function* (
         const recording = yield* record(sessionId, {
           pid,
           command: target.command,
+          argv: target.argv,
           runtime: "node",
         });
 
