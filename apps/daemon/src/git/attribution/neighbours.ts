@@ -4,7 +4,7 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
 import { dotGitsAbove } from "../git.ts";
@@ -114,13 +114,16 @@ export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
   // A checkout's root is a real path, and the home folder may be a symlink to one.
   const homes = [...new Set([homedir(), resolvedPath(homedir())])];
 
-  return [...new Set([root, cwd])].flatMap((path) => {
+  const names = [...new Set([root, cwd])].flatMap((path) => {
     const home = homes.find((folder) => path !== folder && isWithin(folder, path));
 
     return home === undefined
       ? [path]
-      : [path, ...["~", "$HOME", "${HOME}"].map((name) => `${name}/${relative(home, path)}`)];
+      : [path, ...["~", "$HOME", "${HOME}"].map((name) => join(name, relative(home, path)))];
   });
+
+  // A Windows command may write either slash.
+  return sep === "/" ? names : names.flatMap((name) => [name, name.replaceAll(sep, "/")]);
 };
 
 /** Whether `record` is another session of the user's or an agent's with a Turn during `window`. */
