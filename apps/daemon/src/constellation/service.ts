@@ -1,5 +1,6 @@
 import { taskRef } from "./plan.ts";
 import {
+  type AgentSession,
   type Attempt,
   type Capability,
   type CommandId,
@@ -58,6 +59,7 @@ import {
   seenProjections,
   seenRecord,
   seenRejection,
+  shownTitle,
   withheldEvent,
   withheldTasks,
 } from "./sweeps/index.ts";
@@ -395,15 +397,21 @@ const make = Effect.gen(function* () {
         )
         .map((a) => a.id);
 
-    if (kind === "session")
+    if (kind === "session") {
+      const titleOf =
+        binding.kind === "session"
+          ? shownTitle(model, visibilityOf(model, binding), binding.sessionId)
+          : (session: AgentSession) => session.title;
+
       matches = [
         ...new Set([
           ...[...model.sessions.values()].flatMap((r) =>
-            r.session.id === name || r.session.title === name ? [r.session.id] : []
+            r.session.id === name || titleOf(r.session) === name ? [r.session.id] : []
           ),
           ...record.graph.attempts.filter((a) => a.sessionId === name).map((a) => a.sessionId),
         ]),
       ];
+    }
 
     if (kind === "host" && (name === hostId || name === "local")) matches = [hostId];
 

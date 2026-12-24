@@ -34,7 +34,7 @@ import {
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
 import { writeBudget } from "../listSize.ts";
-import { overShare } from "../sessionShare.ts";
+import { evidenceBy, overShare } from "../sessionShare.ts";
 import { pairStartRefusal } from "../pairStart.ts";
 import { storedGate } from "../storedGate.ts";
 import type { ImportedRecord, ImportedReport } from "./report.ts";
@@ -83,6 +83,7 @@ const newRecord = (
     ),
     workspaceId: d.workspaceId,
     ...record.draft,
+    evidence: evidenceBy(record.draft.evidence, sweep.sessionId),
     ...originField(observationVerified || undefined),
     status: "open",
     dismissal: null,
@@ -222,7 +223,7 @@ const recordOne = Effect.fnUntraced(function* (
     observationVerified,
     severity: own ? record.draft.severity : target.severity,
     locations: record.draft.locations,
-    evidence: own ? record.draft.evidence : null,
+    evidence: own ? evidenceBy(record.draft.evidence, sweep.sessionId) : null,
     fingerprints: own ? record.fingerprints : [],
   });
 

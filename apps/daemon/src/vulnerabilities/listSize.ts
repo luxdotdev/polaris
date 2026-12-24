@@ -4,14 +4,18 @@
  * counting stops once past the budget. A frame carries 16 MiB; the list stays under half that.
  */
 import {
+  DismissalProposal,
   DomainEvent,
+  EvidenceAttachment,
   Sweep,
   type SweepCoverage,
   VULNERABILITY_ITEM_BUDGET_BYTES,
   VULNERABILITY_LIMITS,
   Vulnerability,
   VulnerabilityBooks,
+  VulnerabilityFix,
   type VulnerabilityId,
+  VulnerabilityLink,
   VulnerabilityPlacement,
   VulnerabilityRefused,
 } from "@polaris/protocol";
@@ -174,6 +178,31 @@ export const measureItemBytes = (
   item: Vulnerability | Sweep,
   cap: number = LIST_BUDGET_BYTES
 ): number => itemBytes(item, cap);
+
+const VulnerabilityPart = Schema.Union([
+  VulnerabilityFix,
+  DismissalProposal,
+  EvidenceAttachment,
+  VulnerabilityLink,
+]);
+
+/** A part of a record one session adds to it: a fix, a proposal, an attachment or a link. */
+export type VulnerabilityPart = typeof VulnerabilityPart.Type;
+
+const encodePart = Schema.encodeSync(VulnerabilityPart);
+
+const partSizes = new WeakMap<VulnerabilityPart, number>();
+
+/** Encoded UTF-8 JSON bytes of one part of a record, cached by object identity. */
+export const measurePartBytes = (part: VulnerabilityPart): number => {
+  const known = partSizes.get(part);
+
+  if (known !== undefined) return known;
+  const bytes = jsonBytes(encodePart(part), LIST_BUDGET_BYTES);
+  partSizes.set(part, bytes);
+
+  return bytes;
+};
 
 /** Encoded UTF-8 JSON bytes of one VulnerabilityPlacement, cached by object identity. */
 export const measurePlacementBytes = (

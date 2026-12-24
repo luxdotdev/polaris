@@ -5,6 +5,7 @@ import {
   EvidenceAttachment,
   RiskFindingId,
   RiskSummaryId,
+  SessionId,
   SweepId,
   VulnerabilityEvidence,
   VulnerabilityLink,
@@ -369,7 +370,11 @@ describe("recording", () => {
     s.record(SONNET, INJECTION);
 
     expect(s.at(1).evidence).toEqual(
-      VulnerabilityEvidence.cases.Proved.make({ attachments: [repro] })
+      VulnerabilityEvidence.cases.Proved.make({
+        attachments: [
+          EvidenceAttachment.cases.Repro.make({ ...repro, by: SessionId.make("codex-session") }),
+        ],
+      })
     );
   });
 

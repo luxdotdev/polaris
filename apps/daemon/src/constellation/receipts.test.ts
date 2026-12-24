@@ -295,7 +295,9 @@ test.each([
 test("another session's command is refused before anything is merged (V-103)", () => {
   const { record, command: accept } = accepting(SessionId.make("stranger"), command("true"));
 
-  expect(acceptFindings(record, accept).map((f) => f.code)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(acceptFindings(record, accept, { kind: "user" }).map((f) => f.code)).toEqual([
+    "E-RECEIPT-UNKNOWN",
+  ]);
 });
 
 test("a Lead's own command verifies an Accept, and status says the Lead ran it (V-103)", () => {

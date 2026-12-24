@@ -12,7 +12,13 @@ import {
   SessionId,
 } from "@polaris/protocol";
 import type { GraphCommand, RecordedCheck } from "../../engine/constellation.inputs.ts";
-import { acceptedEvidence, currentAttempt, startAttempt, weighReceipts } from "../attempts.ts";
+import {
+  acceptedEvidence,
+  currentAttempt,
+  finalAcceptRefusal,
+  startAttempt,
+  weighReceipts,
+} from "../attempts.ts";
 import type { GraphDecision } from "../decision.ts";
 import { acceptanceLoop } from "../loop/model.ts";
 
@@ -201,6 +207,9 @@ const grantedAccept = (d: GraphDecision, attempt: Attempt) => {
     return { refusal: "Polaris did not merge it" } as const;
 
   if (merge.refusal !== null) return { refusal: merge.refusal } as const;
+  const paused = finalAcceptRefusal(d.record.graph, attempt.taskId, d.ctx.binding);
+
+  if (paused !== null) return { refusal: paused.message } as const;
 
   return weigh(d.record.graph, attempt, d.ctx.recordedChecks);
 };

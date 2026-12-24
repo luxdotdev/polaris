@@ -47,7 +47,7 @@ import {
   scopeCapError,
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
-import { overShare } from "./sessionShare.ts";
+import { evidenceBy, linksBy, overShare } from "./sessionShare.ts";
 import type { PairBook } from "./pairBook.ts";
 import { pairStartRefusal } from "./pairStart.ts";
 import {
@@ -362,7 +362,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
           observationVerified,
           severity: draft.severity,
           locations: draft.locations,
-          evidence: draft.evidence,
+          evidence: evidenceBy(draft.evidence, agent.sessionId),
           fingerprints,
         }),
       ];
@@ -378,7 +378,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       description: draft.description,
       attackScenario: draft.attackScenario,
       suggestedFix: draft.suggestedFix,
-      evidence: draft.evidence,
+      evidence: evidenceBy(draft.evidence, agent.sessionId),
       cwe: draft.cwe,
       status: "open",
       dismissal: null,
@@ -443,9 +443,9 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
           ...on,
           sessionId: agent.sessionId,
           pairing: d.paired.pairing,
-          evidence: command.evidence,
+          evidence: evidenceBy(command.evidence, agent.sessionId),
           suggestedFix: command.suggestedFix,
-          links: command.links,
+          links: linksBy(command.links, agent.sessionId),
           // A fix never changes the status: only a later, independent Sweep makes it Fixed.
           fix:
             command.fix === null
