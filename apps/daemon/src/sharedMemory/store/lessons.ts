@@ -153,12 +153,13 @@ const briefHeading = "# MEMORY.md";
 const briefSection = (lesson: Lesson) =>
   `\n\n## ${lesson.title.trim().replace(/\s+/gu, " ")}\n\n${lesson.body}`;
 
+/** The user's own lessons come first, so agents' newer ones never push them out (V-56). */
 export const renderBrief = (db: Database, workspaceId: WorkspaceId | null): SharedMemoryBrief => {
   const recent = decodeLessons(
     db
       .query(`
     SELECT ${selectSummary}, l.body FROM lessons AS l WHERE ${visible}
-    ORDER BY l.updated_at DESC, l.seq DESC LIMIT ?
+    ORDER BY l.protected DESC, l.updated_at DESC, l.seq DESC LIMIT ?
   `)
       .all(workspaceId, SHARED_MEMORY_LIMITS.results)
   ).map(toLesson);

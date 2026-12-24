@@ -1,6 +1,6 @@
 import { SHARED_MEMORY_ENABLED_KEY, SharedMemoryError, type SessionId } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
-import { hostSettings, hostSettingsPath, subscribeSettings } from "../settings/index.ts";
+import { hostSettings, hostSettingsPath } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn, type ReadModel } from "../store/model.ts";
 import { hasTrustedStarter } from "./trustedStarter.ts";
@@ -84,19 +84,9 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
       const privacy = yield* MemorySessionPrivacy;
 
       const path = settingsPath();
-      let enabledValue: boolean | undefined;
 
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          subscribeSettings(path, (keys) => {
-            if (keys.includes(SHARED_MEMORY_ENABLED_KEY)) enabledValue = undefined;
-          })
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe)
-      );
-
-      const isEnabled = () =>
-        (enabledValue ??= hostSettings(path).get(SHARED_MEMORY_ENABLED_KEY).value === true);
+      // Read from the file each time, as the owner's RPCs do: it can change outside this Daemon.
+      const isEnabled = () => hostSettings(path).get(SHARED_MEMORY_ENABLED_KEY).value === true;
 
       const enabled = Effect.try({ try: isEnabled, catch: disabled });
 

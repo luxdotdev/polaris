@@ -1,4 +1,5 @@
 import { expect, test as bunTest } from "bun:test";
+import { writeFileSync } from "node:fs";
 import {
   AttemptId,
   DomainEvent,
@@ -6,6 +7,8 @@ import {
   Constellation,
   ConstellationSettings,
   LessonId,
+  LessonRevision,
+  SHARED_MEMORY_ENABLED_KEY,
   SHARED_MEMORY_OUTCOME_META,
   Starter,
 } from "@polaris/protocol";
@@ -520,6 +523,81 @@ test("SQLite recalls and applies write, update and forget, but a durable retry i
       expect(retry.content).toEqual(forgotten.content);
       expect(retry._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
       expect((yield* call("recall", { id: "L-1" })).isError).toBe(true);
+    })
+  );
+});
+
+test("V-55: a refusal that reveals a saved lesson fences the session first, and says nothing if it can't", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const refused = (name: string, args: Schema.JsonObject) =>
+        Effect.promise(() => client.callTool({ name, arguments: args })).pipe(
+          Effect.map((result) => ({
+            code: /E-[A-Z-]+/.exec(JSON.stringify(result))?.[0],
+            exposures: f.controls.exposures,
+          }))
+        );
+
+      const mine = { title: "Release convention", body: "One" };
+      yield* Effect.promise(() => client.callTool({ name: "remember", arguments: mine }));
+
+      // An id nobody saved tells no more than an empty recall, which doesn't fence either.
+      expect(yield* refused("forget", { id: "L-9", expectedRevision: 1 })).toEqual({
+        code: "E-MEMORY-NOT-FOUND",
+        exposures: 0,
+      });
+      expect(yield* refused("forget", { id: "L-1", expectedRevision: 7 })).toEqual({
+        code: "E-MEMORY-STALE",
+        exposures: 1,
+      });
+
+      // The owner forgets it: only its fingerprint is left, and it still answers a guessed title.
+      yield* server.memory.forget(
+        { kind: "user" },
+        { id: LessonId.make("L-1"), expectedRevision: LessonRevision.make(1) },
+        (write) => write(() => {})
+      );
+      expect(yield* refused("remember", { title: mine.title, body: "Guess" })).toEqual({
+        code: "E-MEMORY-PROTECTED",
+        exposures: 2,
+      });
+
+      f.controls.fence = false;
+      expect(yield* refused("remember", { title: mine.title, body: "Again" })).toEqual({
+        code: "E-MEMORY-INELIGIBLE",
+        exposures: 2,
+      });
+    })
+  );
+});
+
+test("V-58: turning the pilot off in the settings file itself stops agents at once", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const save = (title: string) =>
+        Effect.promise(() =>
+          client.callTool({ name: "remember", arguments: { title, body: title } })
+        );
+
+      expect((yield* save("Before")).isError).not.toBe(true);
+      writeFileSync(
+        f.settingsPath,
+        JSON.stringify({ values: { [SHARED_MEMORY_ENABLED_KEY]: false }, legacy: {} })
+      );
+      expect((yield* save("After")).isError).toBe(true);
+      expect(yield* Effect.promise(() => catalog(client))).toEqual([]);
     })
   );
 });

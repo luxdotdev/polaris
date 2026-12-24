@@ -382,6 +382,7 @@ export const memoryFixture = (
     start,
     ask,
     enable: (enabled: boolean) => settings.set(SHARED_MEMORY_ENABLED_KEY, enabled),
+    settingsPath,
   };
 };
 
