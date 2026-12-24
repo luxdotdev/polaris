@@ -1,4 +1,9 @@
-import { RequestId, SharedMemoryError, type ForgetLessonInput } from "@polaris/protocol";
+import {
+  RequestId,
+  SharedMemoryError,
+  type ForgetLessonInput,
+  type SessionId,
+} from "@polaris/protocol";
 import { Effect, Option, Predicate, Result } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { SharedMemoryEligibility } from "../../sharedMemory/eligibility.ts";
@@ -148,6 +153,22 @@ const authorityError = () =>
     fix: "Check the live turn and user access before trying again.",
   });
 
+/** Reasons that tell the caller something about a lesson it wasn't shown (V-55). */
+const REVEALING: ReadonlySet<SharedMemoryError["reason"]> = new Set([
+  "conflict",
+  "protected",
+  "capacity",
+]);
+
+/** A refused change. One that reveals a saved lesson fences the session first, as a recall does. */
+const refusedChange =
+  ({ eligibility }: Ports, sessionId: SessionId) =>
+  (error: SharedMemoryError) =>
+    (REVEALING.has(error.reason) ? eligibility.recordExposure(sessionId) : Effect.void).pipe(
+      Effect.mapError(memoryRefusal),
+      Effect.andThen(Effect.fail(memoryRefusal(error)))
+    );
+
 const approvedMutation = Effect.fnUntraced(function* (
   ports: Ports,
   check: ReturnType<typeof access>,
@@ -191,7 +212,7 @@ const approvedMutation = Effect.fnUntraced(function* (
 
   return yield* ports.store
     .applyApproved(actor, change, requestId, guardFor(decision.memoryOwner))
-    .pipe(Effect.mapError(memoryRefusal));
+    .pipe(Effect.catch(refusedChange(ports, actor.context.sessionId)));
 });
 
 const remember = (
@@ -258,7 +279,7 @@ const memoryTools = (
 
     const change: Effect.Effect<McpToolResult> = Effect.gen(function* () {
       const mutation = yield* run(actor, input, key, guardFor()).pipe(
-        Effect.mapError(memoryRefusal)
+        Effect.catch(refusedChange(ports, sessionId))
       );
 
       const receipt =

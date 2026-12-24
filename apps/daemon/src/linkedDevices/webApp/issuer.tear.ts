@@ -46,7 +46,8 @@ const fixture = () => {
           applied.push(`feed:${id}`);
           delivered.resolve();
         },
-        () => applied.push(`gone:${id}`)
+        () => applied.push(`gone:${id}`),
+        () => applied.push(`lapsed:${id}`)
       );
     };
 

@@ -460,7 +460,9 @@ const make = Effect.gen(function* () {
         );
       }
 
-      yield* entry.session.respond(requestId, decision);
+      const exact = entry.exactAnswers.get(requestId);
+      yield* entry.session.respond(requestId, exact?.(decision) ?? decision);
+      entry.exactAnswers.delete(requestId);
     });
 
   const archive = (command: CommandOf<"ArchiveSession">) =>

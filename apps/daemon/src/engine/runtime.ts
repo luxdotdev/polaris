@@ -5,6 +5,7 @@
  * The other engine modules are built on one `EngineRuntime`.
  */
 import type {
+  ApprovalRequest,
   AttemptId,
   DomainEvent,
   PermissionMode,
@@ -37,6 +38,7 @@ import {
   type ServiceError,
   WorktreeTracker,
 } from "../services.ts";
+import type { ExactAnswer } from "./session.approvals.ts";
 import { wakingBudgetRefusal } from "./sessionGrantPolicy.ts";
 import { type CommitResult, EventStore } from "../store/EventStore.ts";
 import { withoutLiveSecrets } from "../secrets/liveRedaction.ts";
@@ -124,6 +126,8 @@ export interface LiveHarness extends EventSource {
   readonly session: HarnessSession;
   /** Last committed mode applied to a Polaris Subagent's live Harness. */
   subagentMode?: PermissionMode;
+  /** Open requests whose labels were redacted; only here is the offered wording kept (ADR 0089). */
+  readonly exactAnswers: Map<ApprovalRequest["id"], ExactAnswer>;
   consumer: Fiber.Fiber<void> | null;
 }
 
