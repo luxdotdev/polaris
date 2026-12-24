@@ -49,7 +49,7 @@ import { githubHandlers } from "../github/ipc.ts";
 import { sharingHandlers } from "../sharing/ipc.ts";
 import { accountsHandlers } from "../accounts/ipc.ts";
 import { gitHandlers } from "./git.ts";
-import { closeTerminal } from "./terminalClose.ts";
+import { closeTerminal, openTerminal } from "./terminalClose.ts";
 import { constellationHandlers, resourceHandlers } from "./constellation.ts";
 import { remoteAccessHandlers } from "./remoteAccess.ts";
 import { supportHandlers } from "./support.ts";
@@ -640,8 +640,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (s) =>
       s.client["settings.set"]({ key: "usage.codexbar", scope: "host", value: enabled })
     ).pipe(done),
-  "terminal.open": ({ hostKey, ...payload }) =>
-    onLive(hostKey, (s) => s.client["terminal.open"](payload)),
+  "terminal.open": ({ hostKey, ...payload }) => onLive(hostKey, (s) => openTerminal(s, payload)),
   "terminal.input": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.input"](payload)).pipe(done),
   "terminal.resize": ({ hostKey, ...payload }) =>

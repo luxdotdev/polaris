@@ -75,6 +75,11 @@ Output read by the old image after the hand-off file is written (a few ms before
 - Each attacher's queue is unbounded, so a stalled Client buffers output in the Daemon until it detaches (for `attachBinary` too: the blob pulls from that queue).
 - `terminal.input` is still base64 in JSON: keystrokes are tiny and pastes are one message, so it isn't worth a binary path yet.
 - Exited terminals stay until `close`. There is no TTL yet.
+- A `close` the Desktop App couldn't deliver, because the Host was away, waits in the app's main process
+  (`apps/desktop/src/main/ipc/terminalClose.ts`) for that Host to return, also when its connection
+  settings change meanwhile. It isn't saved: quitting the app first drops it, and the terminal then
+  stays until another `close` or the Daemon restarts (V-343, V-346). If the app hasn't yet learned the
+  Host's ID, as after a relaunch while the Host is away, changing the settings drops it too.
 - Terminals are not tied to a Workspace id. `open` takes only a `cwd`, as the protocol does.
 - Terminals don't survive a crash or a service restart (see above). A shell that ignores SIGHUP is left running, orphaned; nothing kills it.
 - Terminals ended by a restart stay listed until `close`.
