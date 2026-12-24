@@ -2,8 +2,8 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { scrubCatalogText } from "../schemaScrub.ts";
 import { guardSqliteRead, sqliteSchemaName, sqliteSourceNames, sqliteTokens } from "./guard.ts";
+import { SCHEMA_COLUMNS, schemaRead } from "./schemaDisplay.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -48,7 +48,7 @@ export interface ReadOutput {
   readonly rows: ReadonlyArray<ReadonlyArray<SqliteValue>>;
   readonly width?: number;
   readonly queryPlan?: boolean;
-  readonly schemaDisplay?: boolean;
+  readonly schemaDisplay?: ReadonlyArray<boolean>;
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
@@ -135,58 +135,15 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
     return withRelations(db, job, output);
   }
 
-  const { rows, clipped, over } = budgetedRows(db, checked.sql, params, job.limit);
-
+  const schema = job.relations === true ? schemaRead(db, checked.sql) : undefined;
+  const { rows, clipped, over } = budgetedRows(db, schema?.sql ?? checked.sql, params, job.limit);
   const result = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
   const output = withRelations(db, job, result);
+  const display = schema?.columns.length === output.width ? schema : undefined;
 
-  const display = job.relations === true ? schemaDisplay(checked.sql, output) : output;
+  const bounded = over ? { ...output, truncated: true } : output;
 
-  return over ? { ...display, truncated: true } : display;
-}
-
-const SCHEMA_COLUMNS = ["type", "name", "tbl_name", "rootpage", "sql"];
-
-/** Plain catalog reads get display-safe definitions; expressions and nested reads stay masked. */
-const DIRECT_SCHEMA =
-  /^\s*select\s+(\*|(?:type|name|tbl_name|rootpage|sql)(?:\s*,\s*(?:type|name|tbl_name|rootpage|sql))*)\s+from\s+(?:main\s*\.\s*)?(?:sqlite_schema|sqlite_master|sqlite_temp_schema|sqlite_temp_master)(?:\s+where\s+name\s*=\s*(?:\?|(?:'(?:''|[^'])*')))?\s*$/i;
-
-function schemaDisplay(sql: string, output: ReadOutput): ReadOutput {
-  const select = sql.match(DIRECT_SCHEMA)?.[1];
-
-  if (select === undefined) return output;
-  const names = select === "*" ? SCHEMA_COLUMNS : select.toLowerCase().split(/\s*,\s*/);
-
-  if (
-    output.width !== names.length ||
-    names.some((name, i) => name !== output.columns[i]?.name.toLowerCase())
-  )
-    return output;
-  const clipped = new Set(output.clipped.map(([key]) => key));
-
-  const rows = output.rows.map((row, i) =>
-    row.map((value, j) =>
-      names[j] === "sql" ? schemaDefinition(value, clipped.has(`${i}:${j}`)) : value
-    )
-  );
-
-  return { ...output, rows, schemaDisplay: true };
-}
-
-function schemaDefinition(value: SqliteValue, clipped: boolean): SqliteValue {
-  if (value === null) return null;
-
-  if (!Predicate.isString(value) || clipped || !/^CREATE TABLE\b/i.test(value)) return "[redacted]";
-
-  // Defaults can be strings, numbers, blobs or expressions, so don't show any part of them.
-  try {
-    if (sqliteTokens(value).some((token) => token.word === "DEFAULT") || /\/\*|--/.test(value))
-      return "[redacted]";
-
-    return scrubCatalogText(value);
-  } catch {
-    return "[redacted]";
-  }
+  return display === undefined ? bounded : { ...bounded, schemaDisplay: display.columns };
 }
 
 function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutput {

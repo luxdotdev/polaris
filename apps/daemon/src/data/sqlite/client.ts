@@ -253,13 +253,13 @@ function sqliteVisibility(
   sql: string,
   { columns, relations, width, queryPlan, schemaDisplay }: ReadOutput
 ) {
-  if (queryPlan === true || schemaDisplay === true) return { hidden: columns.map(() => false) };
+  if (queryPlan === true) return { hidden: columns.map(() => false) };
 
   if (relations === undefined) return undefined;
 
   if (relations === null) return { hidden: columns.map(() => true), hiddenNote: untracedNote };
 
-  const { columns: hidden, untraced } = resultVisibility(
+  const { columns: masked, untraced } = resultVisibility(
     sql,
     columns,
     { engine: "sqlite" },
@@ -267,7 +267,11 @@ function sqliteVisibility(
     width
   );
 
-  return untraced ? { hidden, hiddenNote: untracedNote } : { hidden };
+  const hidden = masked.map((value, i) => value && schemaDisplay?.[i] !== true);
+
+  return untraced && (schemaDisplay === undefined || hidden.some(Boolean))
+    ? { hidden, hiddenNote: untracedNote }
+    : { hidden };
 }
 
 export const sqliteRead = (

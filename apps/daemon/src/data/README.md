@@ -126,11 +126,15 @@ credential columns hides the entire result with the untraced note. `count(*)` an
 wildcard don't read the expanded values. Both checks apply to view definitions. Unknown syntax,
 unsafe inputs and width mismatches fail closed.
 
-SQLite query plans and modeled table-info metadata don't read row values. A direct read of
-`sqlite_schema` or `sqlite_master` can show an ordinary table definition, but not definitions with
-column defaults. Computed or nested reads of the catalog's `sql` column stay masked. Reads that
-cannot reach a credential are unchanged. If tables can't be listed, MySQL and SQLite hide data
-columns, and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
+SQLite query plans and modeled table-info metadata don't read row values. A flat read of a single
+SQLite schema catalog can show `sql` as a plain column, under an alias or from `*`. The child process
+checks each uncut, bounded definition and scrubs literals. Ordinary tables, indexes, views and triggers
+stay visible. Definitions naming a credential stay visible only when a table has no comments and only
+harmless defaults, or when another kind of definition has no comments or literals. `WHERE` and
+`ORDER BY` in a direct catalog read see the scrubbed text, not the original. Expressions, joins and
+nested reads of catalog SQL still go through origin masking. Outside the catalog, reads that cannot
+reach a credential are unchanged. If tables can't be listed, MySQL and SQLite hide data columns,
+and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
 
 A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a

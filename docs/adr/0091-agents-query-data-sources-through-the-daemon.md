@@ -173,9 +173,14 @@ credential to it. Statements over tables without credential columns are unaffect
   `EXISTS` wildcard don't expand values for a caller. Views get the same checks. The two checks are
   required because a database's name binding can differ from the resolver even when the resolver's
   inferred result name and position agree with the driver.
-- SQLite's catalog `sql` column can contain a credential default (V-541). Direct catalog reads show
-  ordinary table definitions with literals scrubbed, but omit definitions with defaults. Expressions
-  and nested reads of catalog SQL are masked before results leave the data layer.
+- SQLite's catalog `sql` column can contain a credential default (V-541). The direct, single-catalog
+  read substitutes a display-safe `sql` value per row before predicates, ordering and result clipping.
+  This preserves schema browsing without making hidden defaults observable through filters. The child
+  checks the uncut definition (oversized definitions fail closed) and scrubs literals in ordinary
+  table, view, index and trigger definitions. If a definition names a credential, comments veto it;
+  only allowlisted defaults in a table, or a non-table definition without literals, can be shown.
+  Only plain projection items (including aliases and expanded stars) can show the result of this
+  substitution. Expressions, joins, and nested catalog reads still use origin masking.
 - MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
   is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).

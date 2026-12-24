@@ -52,9 +52,11 @@ test("V-540: SQLite treats distinctrow as a public column rather than a SELECT m
   });
 });
 
-test("V-541: SQLite's schema display omits defaults but retains ordinary definitions", () => {
+test("V-541: SQLite omits unsafe defaults in credential-named definitions but retains ordinary definitions", () => {
   using db = new Database(":memory:");
-  db.exec("CREATE TABLE notes (title TEXT); CREATE TABLE positions (ordinal INTEGER DEFAULT 0)");
+  db.exec(
+    "CREATE TABLE notes (title TEXT); CREATE TABLE positions (password TEXT, ordinal INTEGER DEFAULT 23)"
+  );
 
   const result = runRead(db, {
     kind: "read",

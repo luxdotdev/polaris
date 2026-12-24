@@ -391,29 +391,65 @@ test("SQLite agent reads show proved expressions and metadata in a mixed-sensiti
     })
   ));
 
-test("SQLite preserves ordinary catalog reads and hides defaults in schema definitions (V-541)", () =>
+test("SQLite agents can browse schema rows without reading hidden definition text (V-541)", () =>
   withApp((queries, file) =>
     Effect.gen(function* () {
       {
         using db = new Database(file);
-        db.exec(`CREATE TABLE ordinary_notes (title TEXT);
+        db.exec(`CREATE TABLE posts (created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+          CREATE TABLE users (password TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
           CREATE TABLE protected_settings (api_key TEXT DEFAULT 'fixture-default');`);
       }
 
       const read = (sql: string) =>
         Effect.map(queries.query({ ...agent, sql }), (result) => result.rows);
 
-      expect(yield* read("SELECT sql FROM sqlite_schema WHERE name = 'ordinary_notes'")).toEqual([
-        ["CREATE TABLE ordinary_notes (title TEXT)"],
-      ]);
-      expect(
-        yield* read("SELECT name, sql FROM sqlite_master WHERE name = 'protected_settings'")
-      ).toEqual([["protected_settings", "[redacted]"]]);
+      const posts = "CREATE TABLE posts (created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+      const users = "CREATE TABLE users (password TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+
+      const definitions = [
+        ["posts", posts],
+        ["protected_settings", "[redacted]"],
+        ["users", users],
+      ];
+
+      const tables = yield* read("SELECT name, sql FROM sqlite_master WHERE type='table'");
+      const chosen = definitions.map(([expected]) => tables.find(([name]) => name === expected));
+
+      expect(chosen).toEqual(definitions);
       expect(
         yield* read(
-          "SELECT name, sql AS definition FROM sqlite_schema WHERE name = 'protected_settings'"
+          "SELECT name, sql FROM sqlite_schema WHERE type='table' ORDER BY name DESC LIMIT 2"
         )
+      ).toEqual([
+        ["users", users],
+        ["protected_settings", "[redacted]"],
+      ]);
+      expect(yield* read("SELECT sql FROM sqlite_master WHERE name='posts'")).toEqual([[posts]]);
+      expect(
+        yield* read(`SELECT m.*, m.sql AS definition FROM main.sqlite_schema AS m
+        WHERE m.name='posts'`)
+      ).toEqual([["table", "posts", "posts", expect.any(Number), posts, posts]]);
+      expect(
+        yield* read(`SELECT main.sqlite_schema.sql AS definition FROM main.sqlite_schema
+        WHERE name='posts'`)
+      ).toEqual([[posts]]);
+      expect(
+        yield* read(`SELECT name, sql AS definition FROM sqlite_schema
+        WHERE definition = '[redacted]' ORDER BY definition`)
       ).toEqual([["protected_settings", "[redacted]"]]);
+      expect(
+        yield* read(`SELECT name FROM sqlite_schema WHERE name IN ('posts', 'protected_settings', 'users')
+          AND sql LIKE '%DEFAULT%' ORDER BY name`)
+      ).toEqual([["posts"], ["users"]]);
+      expect(
+        yield* read(`SELECT name, length(sql) AS definition_length FROM sqlite_schema
+        WHERE name='posts'`)
+      ).toEqual([["posts", "[redacted]"]]);
+      expect(
+        yield* read(`WITH catalog AS (SELECT name, sql FROM sqlite_schema) SELECT name, sql
+        FROM catalog WHERE name='posts'`)
+      ).toEqual([["[redacted]", "[redacted]"]]);
     })
   ));
 

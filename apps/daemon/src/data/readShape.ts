@@ -342,6 +342,13 @@ function selectLists(tokens: Tokens, mode: ReadMode) {
   return { lists, ends, flat: !complex && !variables && lists.length === 1, tables, variables };
 }
 
+/** The outer projection of a single flat SELECT, for direct SQLite catalog reads. */
+export function flatSelectList(tokens: Tokens, mode: ReadMode) {
+  const statement = selectLists(tokens, mode);
+
+  return statement?.flat === true && statement.lists[0]?.at === 0 ? statement.lists[0] : undefined;
+}
+
 const projectionStar = (item: Tokens) =>
   symbol(item.at(-1), "*") &&
   item.every((token, i) => {

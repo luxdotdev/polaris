@@ -102,7 +102,7 @@ const words = (token: ReadToken) =>
   token.kind === "literal" ? token.lower.split(/[^\p{L}\p{N}_-]+/u) : [token.lower];
 
 /** The statement names a credential: a column, a table, or a key in a literal (`->>'password'`). */
-const namesCredential = (tokens: Tokens) =>
+export const namesCredential = (tokens: Tokens) =>
   tokens.some(
     (token) =>
       token.kind !== "symbol" &&
