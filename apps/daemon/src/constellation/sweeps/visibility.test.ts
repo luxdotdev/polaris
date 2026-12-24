@@ -315,7 +315,7 @@ describe("the graph a pair's worker reads", () => {
 
     expect(text).toContain('SR-1 · "Security review · codex gpt-6-sol · Daybreak" · task · review');
     expect(text).toContain("Another pair of SR: its work is held from you until SR settles.");
-    expect(text).toContain("Agreement: held from SR's pairs until it settles.");
+    expect(text).toContain("Agreement: held from every agent until SR settles.");
     expect(text).not.toContain("tenant id");
     expect(text).not.toContain("Question");
   });

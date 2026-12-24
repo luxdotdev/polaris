@@ -762,20 +762,11 @@ test.each([
           code: "E-UNKNOWN",
         });
 
-        // Blind fingerprint match also fails to hit V-2 (creates a new record instead).
-        expect((yield* tool("sweep_start", { scope: "probe" })).error).toBe(false);
+        // It runs no Sweep either (V-401), so it can't probe V-2 with a blind fingerprint match.
+        const probe = yield* tool("sweep_start", { scope: "probe" });
 
-        const blind = yield* tool("vulnerability_record", {
-          title: "Running Round secret",
-          severity: "high",
-          locations: [{ path: "src/secret.ts", startLine: 10 }],
-          description: "Probe.",
-          attackScenario: "Probe.",
-        });
-
-        expect(blind.error).toBe(false);
-        expect(blind.text).not.toContain("V-2");
-        expect(blind.text).not.toContain("Text held until");
+        expect(probe.text).toStartWith("E-SWEEP-INDEPENDENT");
+        expect(probe.text).not.toContain("SR");
       })
     )
 );

@@ -470,7 +470,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
               'SR-1 · "Security review · codex gpt-6-sol · Daybreak" · task · working'
             );
             expect(status).toContain("its work is held from you until SR settles");
-            expect(status).toContain("Agreement: held from SR's pairs until it settles.");
+            expect(status).toContain("Agreement: held from every agent until SR settles.");
             expect(status).not.toContain(QUESTION);
             expect(status).not.toContain("Found by");
           }
@@ -489,7 +489,14 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           ).toContain("1 matches");
           expect(yield* tool(claude, "sessions", { scope: "host" })).not.toContain(sibling);
 
-          // The Lead sees all of it.
+          // The Lead waits for the agreement until the Round settles (V-365).
+          const leading = { kind: "session", sessionId: LEAD } as const;
+          const waiting = yield* graphs.status(leading, CID, false);
+
+          expect(waiting.summary).toContain("Agreement: held from every agent until SR settles.");
+          expect(waiting.summary).not.toContain("Found by");
+
+          // The user sees all of it.
           const midway = yield* graphs.status({ kind: "user" }, CID, false);
 
           expect(midway.summary).toContain(QUESTION);
@@ -531,6 +538,9 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             severityDisagreements: 1,
           });
 
+          // Both Sweeps are done, but the Round runs until both pairs' work is accepted.
+          expect((yield* graphs.status(leading, CID, false)).summary).not.toContain("Found by");
+
           const settled = yield* graphs.status({ kind: "user" }, CID, false);
 
           expect(settled.summary).toContain("Agreement · 2 of 2 pairs finished\n");
@@ -538,6 +548,22 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(settled.summary).toContain("Found by one (1): V-3");
           expect(settled.summary).toContain(
             'Severity disagreements (1): V-2 (codex "gpt-6-sol" · Daybreak: high, claude "claude-mythos-5-2": critical)'
+          );
+
+          yield* store.commit({
+            commandId: null,
+            decide: () =>
+              Effect.succeed([
+                DomainEvent.cases.ConstellationStateChanged.make({
+                  constellationId: CID,
+                  revision: settled.revision + 1,
+                  state: "archived",
+                }),
+              ]),
+          });
+
+          expect((yield* graphs.status(leading, CID, false)).summary).toContain(
+            "Found by both (1): V-2"
           );
         })
       ).pipe(Effect.provide(layerAt(root, [codex, claude])))

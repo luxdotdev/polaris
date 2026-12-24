@@ -37,6 +37,7 @@ import {
   layerAt,
   seed,
   start,
+  VERIFIER,
 } from "./service.testing.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 
@@ -143,6 +144,7 @@ test("all checkouts over 8 MiB pages via list cursor and parts watch snapshots, 
   const wtPath = "/code/ws-home.worktrees/scale-book";
   const wtId = worktreeIdFor(wtPath);
   const wtSession = SessionId.make("s-scale");
+  const wtOther = SessionId.make("s-scale-more");
 
   const result = await Effect.runPromise(
     Effect.scoped(
@@ -165,24 +167,29 @@ test("all checkouts over 8 MiB pages via list cursor and parts watch snapshots, 
                   isMain: false,
                 }),
               }),
-              DomainEvent.cases.SessionCreated.make({
-                session: fixtureSession(wtSession, HOME, "claude", "claude-opus-5-5", {
-                  cwd: wtPath,
-                  worktreeId: wtId,
-                }),
-              }),
+              ...[wtSession, wtOther].map((id) =>
+                DomainEvent.cases.SessionCreated.make({
+                  session: fixtureSession(id, HOME, "claude", "claude-opus-5-5", {
+                    cwd: wtPath,
+                    worktreeId: wtId,
+                  }),
+                })
+              ),
             ]),
         });
 
-        yield* start(FINDER, "root-scale");
+        // Two sessions a book: one may fill only half of it (V-402).
+        for (const [id, name] of [
+          [FINDER, "root"],
+          [VERIFIER, "root-more"],
+          [wtSession, "wt"],
+          [wtOther, "wt-more"],
+        ] as const) {
+          yield* start(id, `${name}-scale`);
 
-        for (let i = 0; i < PER_BOOK; i += 1) yield* recordHeavy(FINDER, "root", i);
-        yield* finish(FINDER);
-
-        yield* start(wtSession, "wt-scale");
-
-        for (let i = 0; i < PER_BOOK; i += 1) yield* recordHeavy(wtSession, "wt", i);
-        yield* finish(wtSession);
+          for (let i = 0; i < PER_BOOK / 2; i += 1) yield* recordHeavy(id, name, i);
+          yield* finish(id);
+        }
 
         const rpc = yield* RpcTest.makeClient(VulnerabilityRpcs);
         const allSelector = VulnerabilityCheckout.cases.All.make({});
@@ -238,7 +245,7 @@ test("all checkouts over 8 MiB pages via list cursor and parts watch snapshots, 
 
   expect(pagedVulns).toHaveLength(PER_BOOK * 2);
   expect(new Set(pagedVulns.map((x) => x.id)).size).toBe(PER_BOOK * 2);
-  expect(pagedSweeps.map((s) => String(s.id))).toEqual(["S-1", "S-2"]);
+  expect(pagedSweeps.map((s) => String(s.id))).toEqual(["S-1", "S-2", "S-3", "S-4"]);
   expect(pagedPlacements).toHaveLength(PER_BOOK * 2);
 
   for (const page of result.pages) {
@@ -273,7 +280,7 @@ test("all checkouts over 8 MiB pages via list cursor and parts watch snapshots, 
 
   expect(watchVulns).toHaveLength(PER_BOOK * 2);
   expect(new Set(watchVulns.map((x) => x.id)).size).toBe(PER_BOOK * 2);
-  expect(watchSweeps).toEqual(["S-1", "S-2"]);
+  expect(watchSweeps).toEqual(["S-1", "S-2", "S-3", "S-4"]);
   expect(watchPlacements).toHaveLength(PER_BOOK * 2);
 
   expect(Result.isFailure(result.badCursor) ? result.badCursor.failure : null).toMatchObject({

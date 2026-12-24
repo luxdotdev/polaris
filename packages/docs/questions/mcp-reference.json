@@ -467,7 +467,7 @@
     ]
   },
   "track-vulnerabilities": {
-    "hash": "422c045cb1f58191",
+    "hash": "42d8051340749c4d",
     "questions": [
       "error codes for the vulnerability tools",
       "what does E-NO-SWEEP mean",
@@ -661,12 +661,13 @@
     ]
   },
   "read_worker": {
-    "hash": "2e66166878d4cc20",
+    "hash": "cd32039b8bce7988",
     "questions": [
       "lead reads what a worker did",
       "see a worker's recent turns",
       "E-NOT-HERE worker on another host",
-      "page back through a worker's history"
+      "page back through a worker's history",
+      "lead can't open a scanning worker's transcript yet"
     ]
   },
   "status": {
@@ -762,7 +763,7 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "7f3b8a26cfbb9d21",
+    "hash": "feb1c2c70ab97bb7",
     "questions": [
       "have two different models scan the same code independently",
       "set up a security review with claude and codex side by side",
@@ -770,7 +771,7 @@
       "why can't my scanning worker see the other worker's results",
       "E-SWEEP-WORKTREE on dispatch",
       "how many models can sweep one scope at once",
-      "worker gets E-DATA-DENIED during a paired review",
+      "E-DATA-DENIED while a paired review is running",
       "can a pair worker message the other sessions"
     ]
   },
@@ -812,13 +813,14 @@
     ]
   },
   "desktop_view": {
-    "hash": "766f28348b0218b2",
+    "hash": "32a64ac6ac4275c2",
     "questions": [
       "let the agent see what's on my screen in polaris",
       "read the desktop app window as text",
       "agent says open the desktop app first",
       "which window is read with two apps open",
-      "does it see what i typed in the input box"
+      "does it see what i typed in the input box",
+      "agent refused to read my screen during a security review"
     ]
   },
   "other-tool-servers": {

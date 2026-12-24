@@ -228,7 +228,7 @@ export const measureList = (
 };
 
 /** The book after `events`, as the commit would fold them. */
-const after = (
+export const bookAfter = (
   book: VulnerabilityBook,
   events: ReadonlyArray<DomainEvent>,
   at: string,
@@ -289,9 +289,9 @@ export const overBudget = (
   fix?: string
 ) =>
   writeBudget(
-    () => after(book, events, at),
+    () => bookAfter(book, events, at),
     code,
-    visible === undefined ? undefined : () => after(visible, events, at, true),
+    visible === undefined ? undefined : () => bookAfter(visible, events, at, true),
     fix
   );
 

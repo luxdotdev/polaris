@@ -19,7 +19,7 @@ export interface StatusView {
   readonly since?: number;
   readonly task?: TaskId;
   readonly openOnly?: boolean;
-  /** Set by the service for a pair's worker of running paired Sweeps, never by the caller. */
+  /** Set by the service, never by the caller. */
   readonly held?: StatusHeld;
   /** The reading session, set by the service: a worker's Next line names its own steps. */
   readonly reader?: SessionId | undefined;
@@ -43,7 +43,7 @@ export const leadNamesOf = (view: StatusView): LeadNames | undefined =>
 export interface StatusHeld {
   /** Its sibling pairs' worker Tasks: listed with their state, nothing of their work. */
   readonly tasks: ReadonlySet<TaskId>;
-  /** A review Task it is a pair of: what the pairs agree on is not its to read. */
+  /** A running review Task: no agent reads what its pairs agree on (V-365). */
   readonly agreement: (review: TaskId) => boolean;
   /** Its readings are held too (ENG-1089); absent when the read holds no Loop's. */
   readonly readings?: (loop: Pick<Loop, "until">) => boolean;

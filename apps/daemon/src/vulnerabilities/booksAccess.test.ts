@@ -34,6 +34,7 @@ import { v } from "./decider.testing.ts";
 import { VulnerabilityRpcsLive } from "./rpc.ts";
 import { Vulnerabilities } from "./service.ts";
 import {
+  ballast,
   AT,
   FINDER,
   finish,
@@ -437,6 +438,8 @@ test("a write that would push an alsoIn book past 8 MiB is refused E-TOO-LARGE",
             fingerprints: [],
           })
         );
+
+        yield* ballast(HOME, `/code/${HOME}`);
 
         const service = yield* Vulnerabilities;
         const { caller } = yield* service.agent(FINDER);

@@ -86,9 +86,13 @@ const continues = (session: AgentSession): SessionId | undefined =>
   session.subagent?.parentSessionId ??
   (session.forkedFromTurnId === null ? undefined : (session.parentSessionId ?? undefined));
 
+/** `sessionId`'s chain by the work it holds: Subagent parents, Fork sources, then Starters. */
+export const workChain = (sessions: SessionRecords, sessionId: SessionId) =>
+  chainBy(sessions, sessionId, (session) => continues(session) ?? upLink(session));
+
 /** `sessionId`'s chain from the session it acts for: the first that is no Subagent and no Fork. */
 const principalChain = (sessions: SessionRecords, sessionId: SessionId) => {
-  const chain = chainBy(sessions, sessionId, (session) => continues(session) ?? upLink(session));
+  const chain = workChain(sessions, sessionId);
 
   const principal = chain?.findIndex((id) => {
     const session = sessions.get(id)?.session;
@@ -355,7 +359,7 @@ export const unidentifiedVisibility = (source: VisibilitySource): PairingVisibil
   return buildVisibility(records, null, allRunningSides(records), true);
 };
 
-const isPublishedRound = (written: number | null | undefined, current: number | null) =>
+export const isPublishedRound = (written: number | null | undefined, current: number | null) =>
   written != null && current !== null && written < current;
 
 const legacyPairHeld = (
@@ -437,7 +441,7 @@ const roundAtTime = (record: ConstellationRecord | undefined, review: TaskId, at
 };
 
 /** The Round `review` runs now; null outside a Loop. */
-const currentRound = (record: ConstellationRecord, review: TaskId) => {
+export const currentRound = (record: ConstellationRecord, review: TaskId) => {
   const lineage = ancestors(record.graph.tasks, review);
 
   return record.graph.loops.find((loop) => lineage.has(loop.taskId))?.round ?? null;
@@ -540,6 +544,8 @@ export interface PairedSweeps {
   readonly pairing: SweepPairing | null;
   /** A superseded session's updates are still held but it cannot run a Sweep for the pair. */
   readonly superseded: boolean;
+  /** The caller works under the pair and is not its session, so it runs no Sweep for it (V-401). */
+  readonly under: boolean;
   readonly visibility: PairingVisibility;
   /** A Sweep that is one side of a review Task still running. */
   readonly running: (sweep: Sweep) => boolean;
@@ -549,6 +555,7 @@ export interface PairedSweeps {
 export const NO_PAIRED_SWEEPS: PairedSweeps = {
   pairing: null,
   superseded: false,
+  under: false,
   visibility: SEES_EVERYTHING,
   running: () => false,
 };
@@ -583,6 +590,7 @@ export const pairedSweeps = (source: VisibilitySource, caller: SessionId | null)
 
   return {
     ...writingPair(records, visibility.sides, caller),
+    under: false,
     visibility,
     running: (sweep) =>
       sweep.pairing != null &&

@@ -153,7 +153,7 @@
     ]
   },
   "paired-sweeps-in-a-constellation": {
-    "hash": "3a3a95060e72bc3e",
+    "hash": "73b43732ef3a7614",
     "questions": [
       "get a second model to scan for security bugs independently",
       "compare what claude and codex found in a security review",
@@ -161,7 +161,8 @@
       "same flaw found by both scanners, is it two records",
       "why can't my scanning worker start a new session",
       "sessions missing from the feed during a paired review",
-      "only one of the models found this bug, is that bad"
+      "only one of the models found this bug, is that bad",
+      "helper agent can't start a scan for the worker that launched it"
     ]
   },
   "agents-across-checkouts": {
@@ -176,13 +177,13 @@
     ]
   },
   "limits": {
-    "hash": "5afafe02014fcf0a",
+    "hash": "ec29ef88cc73da72",
     "questions": [
       "can i add a vulnerability by hand",
       "no import button in the desktop app",
       "changed model mid sweep but the sweep kept the old one",
       "max length of a sweep scope",
-      "sweep finish refused because the book is too big",
+      "scan refused because one agent recorded too much",
       "vulnerabilities from my other machine don't show up",
       "can a scanning worker still read the other worker's files on disk",
       "risk of the lead dismissing a real flaw"
