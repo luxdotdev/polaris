@@ -37,6 +37,7 @@ import {
   shellIntegrationEnabled,
   shellLaunch,
 } from "./shellIntegration.ts";
+import { retireStaleIntegration } from "./staleIntegration.ts";
 
 /** Scrollback kept per terminal for replay to late attachers. */
 export const SCROLLBACK_BYTES = 256 * 1024;
@@ -364,6 +365,18 @@ const endedLive = (record: TerminalRecord): Live => ({
   pending: pendingOutput(),
 });
 
+const readRecorded = (file: string | null) =>
+  (file === null ? null : readJson(file, decodeRecords)) ?? [];
+
+const clearStaleIntegration = (current: string | null, recorded: ReadonlyArray<TerminalRecord>) =>
+  Effect.suspend(() => {
+    const moved = retireStaleIntegration(current, recorded);
+
+    return moved.length === 0
+      ? Effect.void
+      : Effect.logWarning("moved zsh history out of old Shell Integration folders", moved);
+  });
+
 // ── The service ────────────────────────────────────────────────────────────
 
 export const makeTerminalsWith = (options: TerminalsOptions) =>
@@ -536,17 +549,16 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       watchAdopted(live);
     };
 
+    const recorded = readRecorded(recordsFile);
+    yield* clearStaleIntegration(integration, [...recorded, ...(handed ?? [])]);
+
     if (handed !== null && handoff !== null) {
       for (const record of handed) {
         const live = liveFromHanded(record);
         terminals.set(record.id, live);
         adopt(live, handoff.fds[handoffName(record.id)]);
       }
-    } else if (recordsFile !== null) {
-      for (const record of readJson(recordsFile, decodeRecords) ?? []) {
-        terminals.set(record.id, endedLive(record));
-      }
-    }
+    } else for (const record of recorded) terminals.set(record.id, endedLive(record));
 
     persist();
 

@@ -25,15 +25,19 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/complet
 
 The Daemon writes static shims at startup to a private, content-addressed directory under `POLARIS_HOME` (0700 directory, 0600 files). It falls back to the original shell if shims cannot be installed safely. Nothing is added to the user's startup files or the Daemon's idle loop. Running shells retain their hooks across an execve upgrade, and the previous shims remain available to shells still starting.
 
+At startup the Daemon also clears the folders earlier versions left, unless a shell it recorded still runs. The first versions could make zsh save its history there (V-157). Such `.zsh_history` files and `.zsh_sessions` folders are never deleted or merged: they move to `recovered-shell-history` under `POLARIS_HOME`, and the Daemon's log names each one. To use one, read it into a zsh with `fc -R <file>`. The old folder goes at the next start that finds no history in it, and only if it holds nothing but the Daemon's own unchanged files.
+
 ## Command Completion
 
 `terminal.completionGenerate` (capability `terminal.completion`, ADR 0144) has the same access as
 `terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
 both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
 string through the Host user's shell. It uses the allowlisted environment if the Terminal opened
-with that policy, or if the resolved cwd, the program, or any argument or shell word taken as a path
-(through its links) is inside a Review Checkout. A path the shell only builds as it runs, such as
-after a `cd` or from a variable, isn't seen. It does not read exports from the live shell.
+with that policy, or if the resolved cwd, or any argument or shell word taken as a path (through its
+links) or as a program on `PATH`, is inside a Review Checkout. While the Host has a Review Checkout,
+shell text whose words are only known as it runs (escapes, variables, substitutions, globs, `cd`,
+`eval`) gets the allowlisted environment too; that still has `PATH` and `HOME`. A path that another
+program builds in its own code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell.
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
 including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and
