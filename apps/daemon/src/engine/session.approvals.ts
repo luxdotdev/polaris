@@ -452,7 +452,7 @@ export const resolvedApproval = (
 
 /**
  * A Harness's request as recorded, without live secrets. `textExact` says whether that left its
- * text as asked, and is absent for a tool whose text isn't all of its input.
+ * text as asked, and is absent for a tool or a command whose text isn't all of what was asked.
  */
 export const redactAsked = (
   asked: Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText" | "options"> & {
@@ -473,7 +473,7 @@ export const redactAsked = (
   const unchanged =
     title === asked.title && detail === asked.detail && commandText === asked.commandText;
 
-  const partial = asked.kind === "tool" && asked.textWhole !== true;
+  const partial = (asked.kind === "tool" || asked.kind === "command") && asked.textWhole !== true;
 
   return {
     title,

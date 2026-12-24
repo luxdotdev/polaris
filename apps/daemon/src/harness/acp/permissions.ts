@@ -3,9 +3,24 @@
  * the session's permission mode, how a request reads as an approval, and which
  * of the agent's options a decision picks.
  */
-import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
-import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import {
+  ApprovalDecision,
+  type ApprovalKind,
+  CommandNote,
+  type PermissionMode,
+} from "@polaris/protocol";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
+import {
+  type CommandFields,
+  commandNotes,
+  directory,
+  flag,
+  harmless,
+  notedDetail,
+  only,
+  sessionDirectories,
+} from "../commandNotes.ts";
 import {
   type AgyGatewayCall,
   agyGatewayCalls,
@@ -131,6 +146,68 @@ export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   return { title, ...inputDetail(toolCall.rawInput) };
 };
 
+/**
+ * The fields shell tools use across ACP agents: fx's (`action`, `profile`, `runner`…), agy 1.6.3's
+ * (`CommandLine`, `Cwd`…) and the common spellings. Cursor sends only `command`.
+ */
+const commandFields = (directories: ReadonlyArray<string>): CommandFields =>
+  new Map([
+    ...["dangerouslyDisableSandbox", "BypassSandbox"].map(
+      (key) => [key, flag(CommandNote.sandboxOff)] as const
+    ),
+    ...["run_in_background", "is_background", "background"].map(
+      (key) => [key, flag(CommandNote.background)] as const
+    ),
+    ...["cwd", "Cwd", "workdir"].map((key) => [key, directory(directories)] as const),
+    ["action", only("run")],
+    ["profile", only("user")],
+    ["runner", only("local")],
+    ...[
+      "command",
+      "CommandLine",
+      "description",
+      "toolSummary",
+      "timeout",
+      "timeout_ms",
+      "yield_time_ms",
+      "WaitMsBeforeAsync",
+    ].map((key) => [key, harmless] as const),
+  ]);
+
+/** A preview whose detail says when it isn't the whole input. */
+const noted = ({ title, detail, textWhole }: ApprovalText): ApprovalText => ({
+  title,
+  ...notedDetail(textWhole === true ? [] : [CommandNote.notShown], detail),
+});
+
+/** A command's preview with what its text leaves out, from the call's announcement if need be. */
+const describeCommand = (
+  toolCall: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  directories: ReadonlyArray<string>
+): ApprovalText => {
+  const input = toolCall.rawInput ?? announced?.rawInput ?? null;
+  const preview = describe(toolCall);
+
+  if (input === null) return noted({ ...preview, textWhole: true });
+  const notes = commandNotes(input, commandFields(directories));
+  const { title, detail } = preview;
+
+  // With no `command`, the detail is the input itself, unless it was cut or names only paths.
+  if (P.shellCommand({ ...toolCall, rawInput: input }) === null) {
+    const access = notes.filter((note) => note !== CommandNote.notShown);
+    const left = preview.textWhole === true ? access : [...access, CommandNote.notShown];
+
+    return { title, ...notedDetail(left, detail) };
+  }
+
+  const commandText = P.shellCommand(toolCall, true);
+
+  const text = { title, ...notedDetail(notes, detail) };
+
+  return commandText === null ? text : { ...text, commandText };
+};
+
 const selected = (option: P.PermissionOption | undefined): P.PermissionResponse =>
   option === undefined
     ? { outcome: { outcome: "cancelled" } }
@@ -254,14 +331,27 @@ const gatewayRequest = (
   };
 };
 
+export interface AskingSession {
+  /** The MCP servers Polaris handed the session. */
+  readonly injected: ReadonlySet<string>;
+  readonly approvals: BrowserApprovals;
+  /** Its own directory, in each spelling the agent may report. */
+  readonly directories: ReadonlyArray<string>;
+}
+
+/** What a session in `cwd` starts with: nothing remembered. */
+export const approvalsIn = (cwd: string): Omit<AskingSession, "injected"> => ({
+  approvals: new BrowserApprovals(),
+  directories: sessionDirectories(cwd),
+});
+
 /** Resolve once, from the original request and the same call's announcement, before asking. */
 export const permissionPolicy = (
   harness: AcpHarness,
   mode: PermissionMode,
   params: P.RequestPermissionParams,
   announced: P.ToolCallFields | undefined,
-  injected: ReadonlySet<string>,
-  approvals: BrowserApprovals
+  { injected, approvals, directories }: AskingSession
 ) => {
   const { toolCall, options } = params;
   const request = gatewayRequest(harness, toolCall, announced, injected);
@@ -295,11 +385,17 @@ export const permissionPolicy = (
   return {
     once: automatic ? allowOnce(options) : null,
     describe: (): ApprovalText & { readonly kind: ApprovalKind } => {
-      const preview = { kind: approvalKind(kind), ...(shown ?? describe(toolCall)) };
-      // An inner tool's input can also have a `command`; the gateway is not a shell call.
-      const commandText = kind === "execute" && !gateway ? P.shellCommand(toolCall, true) : null;
+      const asked = approvalKind(kind);
 
-      return commandText === null ? preview : { ...preview, commandText };
+      if (asked !== "command") return { kind: asked, ...(shown ?? describe(toolCall)) };
+
+      // An inner tool's input can also have a `command`; the gateway is not a shell call.
+      return {
+        kind: asked,
+        ...(gateway
+          ? noted(shown ?? describe(toolCall))
+          : describeCommand(toolCall, announced, directories)),
+      };
     },
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(options, gateway ? once(decision) : decision, gateway),

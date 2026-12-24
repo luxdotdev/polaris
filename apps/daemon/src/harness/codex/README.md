@@ -85,7 +85,7 @@ Items, deltas and progress on a Subagent's thread are its own (`subagentId` = it
 
 | server request | ApprovalKind | `respond` sends |
 |---|---|---|
-| `item/commandExecution/requestApproval` | `command` | Allow → `accept` (`acceptForSession` if `remember`), Deny/Answer → `decline` |
+| `item/commandExecution/requestApproval` | `command` (detail: the reason, after notes for another `cwd`, network access, more permissions and any unknown field) | Allow → `accept` (`acceptForSession` if `remember`), Deny/Answer → `decline` |
 | `item/fileChange/requestApproval` | `file-change` | same |
 | `item/permissions/requestApproval` | `tool` | Allow → grants exactly the requested profile, scope `session` if `remember` else `turn`; Deny → `{}` |
 | `item/tool/requestUserInput` | `question` (every question in `questions`) | Answer → each question's own answer, else the text; Allow → each question's first option; Deny → no answers |

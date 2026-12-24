@@ -6,6 +6,7 @@ import {
   ApprovalDecision,
   type ApprovalKind,
   ApprovalQuestion,
+  CommandNote,
   type Attachment,
   Model,
   type ModelId,
@@ -17,6 +18,14 @@ import {
 import { Match } from "effect";
 import { basename, resolve, sep } from "node:path";
 import { browserIdentity } from "../../cli/mcpGateway/browserIdentity.ts";
+import {
+  type CommandFields,
+  commandNotes,
+  directory,
+  flag,
+  harmless,
+  notedDetail,
+} from "../commandNotes.ts";
 import * as P from "./protocol.ts";
 
 type Rule = P.PermissionRuleset[number];
@@ -251,26 +260,49 @@ export interface ApprovalPrompt {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
-  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  /** For a tool or a command: its text is all of the request, so it may be answered from that alone. */
   readonly textWhole?: boolean | undefined;
 }
 
+/** The `shell` tool's fields in opencode 2.4.3. */
+const shellFields = (directories: ReadonlyArray<string>): CommandFields =>
+  new Map([
+    ["background", flag(CommandNote.background)],
+    ["workdir", directory(directories)],
+    ["command", harmless],
+    ["description", harmless],
+    ["timeout", harmless],
+  ]);
+
+/** The tool call a request comes from: its input, null when Polaris doesn't have it. */
+export interface AskingCall {
+  readonly input: P.Metadata | null;
+  readonly directories: ReadonlyArray<string>;
+}
+
+/** The request names each command it parsed; only the call holds the whole one, and its options. */
+const shellPrompt = (request: P.PermissionRequest, { input, directories }: AskingCall) => {
+  const [named, ...rest] = request.resources;
+  const single = named && named !== "*" && rest.length === 0 ? named : undefined;
+  const commandText = input === null ? single : (decodeShellInput(input)?.command ?? single);
+
+  return {
+    kind: "command" as const,
+    title: request.resources.join(", "),
+    commandText,
+    ...notedDetail(commandNotes(input, shellFields(directories)), null),
+  };
+};
+
 /** How a `permission.asked` request is shown. */
-export const permissionPrompt = (request: P.PermissionRequest): ApprovalPrompt => {
+export const permissionPrompt = (
+  request: P.PermissionRequest,
+  call: AskingCall = { input: null, directories: [] }
+): ApprovalPrompt => {
   const resources = request.resources.join(", ");
 
   return Match.value(request.action).pipe(
-    Match.when("shell", () => {
-      const [commandText, ...rest] = request.resources;
-
-      return {
-        kind: "command" as const,
-        title: resources,
-        detail: null,
-        commandText:
-          commandText && commandText !== "*" && rest.length === 0 ? commandText : undefined,
-      };
-    }),
+    Match.when("shell", () => shellPrompt(request, call)),
     Match.when("edit", () => {
       const patches = (decodeFiles(request.metadata)?.files ?? []).flatMap((file) =>
         file.patch === undefined ? [] : [file.patch]

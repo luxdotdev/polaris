@@ -51,6 +51,7 @@ import {
   decodeError,
   decodeName,
 } from "./decoders.ts";
+import { sessionDirectories } from "../commandNotes.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
 import { codexError, Incoming } from "./RpcConnection.ts";
 import { ReasoningTimes } from "./reasoning.ts";
@@ -328,6 +329,7 @@ export const openSession = (
 
     // --- Approvals --------------------------------------------------------
     const pending = new Map<RequestId, PendingRequest>();
+    const directories = sessionDirectories(options.cwd);
     const byRpcId = new Map<string, RequestId>();
 
     /**
@@ -371,7 +373,7 @@ export const openSession = (
       // and Polaris never handles credentials.
       if (toPrompt === undefined)
         return conn.respondError(id, -32601, `Polaris does not handle ${method}`);
-      const request = toPrompt(params);
+      const request = toPrompt(params, directories);
 
       if (request === null)
         return conn.respondError(id, -32602, `Polaris could not read ${method}`);

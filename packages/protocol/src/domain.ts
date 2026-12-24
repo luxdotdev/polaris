@@ -722,7 +722,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   commandText: Schema.optional(Schema.String),
   /**
    * True: the title, detail and command are all that was asked, as asked. False: redaction changed
-   * them. Absent: they leave something out, or the Daemon doesn't say.
+   * them. Absent: they leave something out, the command alone does (`commandDetail` reads what from
+   * the detail), or the Daemon doesn't say.
    */
   textExact: Schema.optional(Schema.Boolean),
   /** For questions: the first question's choices, if any. */

@@ -149,8 +149,7 @@ const supervised = (
     "supervised",
     { sessionId: "s", options, toolCall: { toolCallId: "id", name, kind } },
     undefined,
-    INJECTED,
-    new BrowserApprovals()
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
 
 const browser = "mcp_polaris_browser_call";
@@ -206,8 +205,7 @@ test.each([FX, MUSE])(
         "auto",
         { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
         announcement,
-        injected,
-        approvals
+        { injected: injected, approvals: approvals, directories: ["/repo"] }
       );
     };
 
@@ -241,8 +239,7 @@ test("Copilot never reuses an unverified Browser identity or sends always", () =
       "supervised",
       { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
       undefined,
-      INJECTED,
-      approvals
+      { injected: INJECTED, approvals: approvals, directories: ["/repo"] }
     );
 
   expect(picked(policy().resolve(ApprovalDecision.cases.Allow.make({ remember: true })))).toBe(
@@ -274,8 +271,7 @@ test.each([
     "auto",
     { sessionId: "s", options: [ONCE, ALWAYS], toolCall: { toolCallId: "c", ...fields } },
     undefined,
-    INJECTED,
-    new BrowserApprovals()
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
 
   expect(picked(policy.resolve(remember))).toBe("once");
@@ -296,8 +292,7 @@ test.each([
       toolCall: { toolCallId: "c", name: "tool", kind, ...fields },
     },
     undefined,
-    INJECTED,
-    new BrowserApprovals()
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
 
   expect(picked(policy.resolve(remember))).toBe("always");
@@ -321,8 +316,7 @@ test("a colliding fx name leaves the approval title and input intact", () => {
     "supervised",
     { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
     announced,
-    INJECTED,
-    new BrowserApprovals()
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
 
   expect(policy.describe()).toEqual({
@@ -348,13 +342,13 @@ test("ACP's argv display is not an exact shell command (V-542)", () => {
       },
     },
     undefined,
-    INJECTED,
-    new BrowserApprovals()
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
 
   expect(policy.describe()).toEqual({
     kind: "command",
     title: "Print one argument",
     detail: "echo one argument",
+    textWhole: true,
   });
 });

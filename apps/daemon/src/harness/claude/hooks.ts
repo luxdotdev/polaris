@@ -238,13 +238,17 @@ export class HookTranslator {
     const requestId = this.options.newRequestId?.() ?? RequestId.make(crypto.randomUUID());
     this.pendingPrompt = requestId;
     const tool = this.lastTool;
+    const kind = tool ? approvalKind(tool.name) : "tool";
+    const described = tool ? describeToolCall(tool.name, tool.input) : null;
     events.push(
       HarnessEvent.ApprovalRequested({
         turnId,
         requestId,
-        kind: tool ? approvalKind(tool.name) : "tool",
+        kind,
         title: body.message ?? "Claude needs your permission",
-        detail: tool ? describeToolCall(tool.name, tool.input).detail : null,
+        detail: described?.detail ?? null,
+        // The title is Claude Code's message, so a tool's text may not name it.
+        textWhole: kind === "command" ? described?.textWhole : undefined,
         options: [],
       })
     );

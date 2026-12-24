@@ -4,6 +4,7 @@ import {
   allowOnce,
   approveLabel,
   askedText,
+  commandDetail,
   hiddenNote,
   plainAlwaysAllowed,
 } from "./approvalPolicy.ts";
@@ -136,8 +137,28 @@ describe("what an approval shows and what it leaves out (V-542, V-547, V-556)", 
     expect(askedText(of("command", { title: "Push" }))).toBe("Push");
   });
 
+  const noted = "Runs with the sandbox off.\n\nRuns in the background.";
+
+  test("a command's notes are its detail's first lines, never the agent's own reason (V-561)", () => {
+    expect(commandDetail(of("command", { detail: noted }))).toEqual({
+      notes: ["Runs with the sandbox off."],
+      rest: "Runs in the background.",
+    });
+    expect(commandDetail(of("command", { detail: noted, textExact: true }))).toEqual({
+      notes: [],
+      rest: noted,
+    });
+    expect(commandDetail(of("command", { detail: "Runs in CI.\nPublish it" })).notes).toEqual([]);
+    expect(askedText(of("command", { title: "Push", detail: "Runs in /tmp." }))).toBe("Push");
+  });
+
   test.each([
     ["a whole command", of("command", { commandText: "ls", textExact: true }), null],
+    [
+      "a redacted command with the sandbox off",
+      of("command", { commandText: "echo [secret]", detail: noted, textExact: false }),
+      "Runs with the sandbox off. Part of this command is hidden because it holds a secret.",
+    ],
     ["a command from an older Daemon", of("command", { detail: "ls" }), null],
     ["a whole tool", of("tool", { textExact: true }), null],
     ["a whole write", write({ statement }), null],

@@ -6,9 +6,19 @@ import {
   type ApprovalDecision,
   type ApprovalKind,
   ApprovalQuestion,
+  CommandNote,
   QuestionOption,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import {
+  type CommandFields,
+  commandNotes,
+  directory,
+  harmless,
+  notedDetail,
+  only,
+  quoted,
+} from "../commandNotes.ts";
 import {
   approvalDecision,
   elicitationDecision,
@@ -23,7 +33,7 @@ export interface ApprovalPrompt {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
-  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  /** For a tool or a command: its text is all of the request, so it may be answered from that alone. */
   readonly textWhole?: boolean | undefined;
   readonly options: ReadonlyArray<string>;
   readonly questions?: ReadonlyArray<ApprovalQuestion>;
@@ -46,10 +56,61 @@ const decodeUserInput = decode(P.UserInputParams);
 
 const decodeElicitation = decode(P.ElicitationParams);
 
+const decodeNetwork = Schema.decodeUnknownOption(
+  Schema.Struct({ host: Schema.String, protocol: Schema.String })
+);
+
+const networkNote = (context: P.RpcPayload) =>
+  Option.match(decodeNetwork(context), {
+    onNone: () => CommandNote.notShown,
+    onSome: ({ host, protocol }) => quoted(`${host} over ${protocol}`, CommandNote.reaches),
+  });
+
+/** More would push the command's own card out of view. */
+const MAX_ACCESS_CHARACTERS = 500;
+
+const accessNote = (permissions: P.RpcPayload) => {
+  const shown = JSON.stringify(permissions);
+
+  return shown.length > MAX_ACCESS_CHARACTERS
+    ? CommandNote.notShown
+    : quoted(shown, CommandNote.moreAccess);
+};
+
+/**
+ * Every field of codex-cli 0.177.1's request, with `additionalPermissions` from its experimental
+ * API. Allow never applies a proposed amendment, so those say nothing about what runs.
+ */
+const commandFields = (directories: ReadonlyArray<string>): CommandFields =>
+  new Map([
+    ["cwd", directory(directories)],
+    ["networkApprovalContext", networkNote],
+    ["additionalPermissions", accessNote],
+    ["kind", only("command")],
+    ["environmentId", only("local")],
+    ...[
+      "threadId",
+      "turnId",
+      "itemId",
+      "startedAtMs",
+      "approvalId",
+      "reason",
+      "command",
+      "commandActions",
+      "proposedExecpolicyAmendment",
+      "proposedNetworkPolicyAmendments",
+      "availableDecisions",
+    ].map((key) => [key, harmless] as const),
+  ]);
+
 /** The approval shown for each server request Polaris answers; null when its params don't parse. */
 export const approvalPrompts = new Map<
   string,
-  (params: P.RpcPayload) => {
+  (
+    params: P.RpcPayload,
+    /** The session's own directory, in each spelling Codex may report. */
+    directories: ReadonlyArray<string>
+  ) => {
     readonly threadId: string;
     readonly turnId: string | null;
     readonly prompt: ApprovalPrompt;
@@ -57,23 +118,24 @@ export const approvalPrompts = new Map<
 >([
   [
     "item/commandExecution/requestApproval",
-    (params) => {
+    (params, directories) => {
       const p = decodeCommandApproval(params);
 
-      return p === null
-        ? null
-        : {
-            threadId: p.threadId,
-            turnId: p.turnId,
-            prompt: {
-              kind: "command",
-              title: p.command ?? "Run a command",
-              detail: p.reason ?? p.cwd ?? null,
-              commandText: p.command ?? undefined,
-              options: [],
-              respond: approvalDecision,
-            },
-          };
+      if (p === null) return null;
+      const notes = commandNotes(params, commandFields(directories));
+
+      return {
+        threadId: p.threadId,
+        turnId: p.turnId,
+        prompt: {
+          kind: "command",
+          title: p.command ?? "Run a command",
+          ...notedDetail(notes, p.reason ?? (notes.length === 0 ? (p.cwd ?? null) : null)),
+          commandText: p.command ?? undefined,
+          options: [],
+          respond: approvalDecision,
+        },
+      };
     },
   ],
   [

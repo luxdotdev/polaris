@@ -116,7 +116,8 @@ socket; only Schedule trouble waits for it while it is down.
   a command needs its Harness's exact `commandText`; a command, a tool or a grant needs `textExact`
   (the Engine's word that the text is all of the request and redaction changed nothing); and a file
   change or a data write never offers approval, as only the app shows its content (V-547, V-554).
-  A Daemon that sends no `textExact` opens the app.
+  A Daemon that sends no `textExact` opens the app. So does a command that asks for more than its
+  text: the sandbox off, the background, another directory, or a field Polaris doesn't know (V-561).
   An expanded notification offers approval only with the whole body, in at most 300 characters and
   six lines, with no control, format or replaced (U+FFFD) characters except newlines.
   Everything else opens the app without approval buttons.

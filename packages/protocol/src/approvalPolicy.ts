@@ -52,10 +52,43 @@ export const allowOnce = (request: Pick<ApprovalRequest, "origin">): ApprovalDec
 export const approveLabel = (request: Pick<ApprovalRequest, "dataSource" | "origin">) =>
   request.dataSource === undefined && request.origin === undefined ? "Approve" : "Allow once";
 
+/** What a command asks for beyond its command, as the Daemon writes it in the detail (V-561). */
+export const CommandNote = {
+  sandboxOff: "Runs with the sandbox off.",
+  background: "Runs in the background.",
+  runsIn: (directory: string) => `Runs in ${directory}.`,
+  reaches: (host: string) => `Reaches ${host}.`,
+  moreAccess: (access: string) => `Asks for more access: ${access}.`,
+  notShown: "Some of this request isn't shown.",
+} as const;
+
+const COMMAND_NOTE =
+  /^(?:Runs in .+|Runs with the sandbox off|Reaches .+|Asks for more access: .+|Some of this request isn't shown)\.$/;
+
+/**
+ * A command's detail as its notes and the rest: the agent's reason, or the command again. Notes
+ * come first, one a line, then a blank line. A whole request has none, whatever its reason says.
+ */
+export const commandDetail = ({
+  kind,
+  detail,
+  textExact,
+}: Pick<ApprovalRequest, "kind" | "detail" | "textExact">) => {
+  const none = { notes: [], rest: detail };
+
+  if (kind !== "command" || detail === null || textExact === true) return none;
+  const end = detail.indexOf("\n\n");
+  const notes = (end === -1 ? detail : detail.slice(0, end)).split("\n");
+
+  return notes.every((line) => COMMAND_NOTE.test(line))
+    ? { notes, rest: end === -1 ? null : detail.slice(end + 2) }
+    : none;
+};
+
 /** What an approval asks to run or change, as its card shows it: a command's exact text first. */
 export const askedText = (
-  request: Pick<ApprovalRequest, "title" | "detail" | "commandText">
-): string => request.commandText ?? request.detail ?? request.title;
+  request: Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText" | "textExact">
+): string => request.commandText ?? commandDetail(request).rest ?? request.title;
 
 /** Whether an older Daemon scrubbed this write's SQL without saying what it hid (V-556). */
 const mayHide = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =>
@@ -64,17 +97,32 @@ const mayHide = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =>
 const hidesValues = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =>
   statement !== undefined && statement.hidden.length + statement.hiddenParams.length > 0;
 
+/** What a command's own text leaves out: its notes, then a hidden secret or a missing command. */
+const commandHiddenNote = (
+  request: Pick<ApprovalRequest, "kind" | "detail" | "commandText" | "textExact">
+): string | null => {
+  const { commandText, textExact } = request;
+  const notes: Array<string> = [...commandDetail(request).notes];
+
+  if (textExact === false) notes.push("Part of this command is hidden because it holds a secret.");
+  // An older Daemon says neither, so a missing command there isn't known to be missing.
+  else if (commandText === undefined && (textExact === true || notes.length > 0))
+    notes.push("The agent didn't say exactly what it runs.");
+
+  return notes.length === 0 ? null : notes.join(" ");
+};
+
 /**
- * What an approval's card doesn't show of what runs, in words; null when it shows all of it. Where
+ * What an approval's command or text doesn't say of what runs, in words; null when it shows all of it. Where
  * this isn't null, only the request's own card offers Approve (V-547).
  */
 export const hiddenNote = (
   request: Pick<
     ApprovalRequest,
-    "kind" | "commandText" | "textExact" | "dataWrite" | "dataSource" | "origin"
+    "kind" | "detail" | "commandText" | "textExact" | "dataWrite" | "dataSource" | "origin"
   >
 ): string | null => {
-  const { kind, commandText, textExact, dataWrite } = request;
+  const { kind, textExact, dataWrite } = request;
   const { dataSource, origin } = request;
 
   if (dataWrite !== undefined) {
@@ -86,10 +134,9 @@ export const hiddenNote = (
       : null;
   }
 
-  if (textExact === false)
-    return kind === "command"
-      ? "Part of this command is hidden because it holds a secret."
-      : "Part of this request is hidden because it holds a secret.";
+  if (kind === "command") return commandHiddenNote(request);
+
+  if (textExact === false) return "Part of this request is hidden because it holds a secret.";
 
   // Polaris words these itself; any other tool or grant says when its text is all of it.
   const byPolaris = (dataSource ?? origin) !== undefined;
@@ -97,8 +144,5 @@ export const hiddenNote = (
   if (kind === "grant" || (kind === "tool" && !byPolaris))
     return textExact === true ? null : "Some of this request isn't shown.";
 
-  // An older Daemon says neither, so a missing command there isn't known to be missing.
-  return kind === "command" && commandText === undefined && textExact !== undefined
-    ? "The agent didn't say exactly what it runs."
-    : null;
+  return null;
 };

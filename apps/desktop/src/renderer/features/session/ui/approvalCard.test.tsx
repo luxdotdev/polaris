@@ -105,6 +105,12 @@ test.each<[string, Partial<Draft>, string, string | null]>([
     "Part of this command is hidden because it holds a secret.",
   ],
   [
+    "that the sandbox is off",
+    { detail: "Runs with the sandbox off.\n\nmake deploy", commandText: "make deploy" },
+    "make deploy",
+    "Runs with the sandbox off.",
+  ],
+  [
     "that its Harness didn't give the command",
     { detail: "Type into the running command", textExact: true },
     "Type into the running command",
@@ -122,6 +128,21 @@ test.each<[string, Partial<Draft>, string, string | null]>([
     expect(responded).toEqual([Decisions.Allow({ remember: false })]);
   }
 );
+
+test("a command's note isn't repeated as its card's title (V-561)", () => {
+  shown(
+    {
+      ...commandRequest(),
+      title: "make deploy",
+      detail: "Runs in /tmp/other.\n\nPublish the site",
+      commandText: "make deploy",
+    },
+    "codex"
+  );
+
+  expect(screen.getByText("Publish the site")).toBeDefined();
+  expect(screen.getAllByText(/Runs in/)).toHaveLength(1);
+});
 
 const KINDS = [
   "command",

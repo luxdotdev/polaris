@@ -353,6 +353,7 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
               title: `Run ${script.approvalCommand.split(" ")[0] ?? "a command"}`,
               detail: script.approvalCommand,
               commandText: script.approvalCommand,
+              textWhole: true,
               options: [],
             })
           : HarnessEvent.ApprovalRequested({

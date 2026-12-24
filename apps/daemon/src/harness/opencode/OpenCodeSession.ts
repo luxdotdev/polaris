@@ -216,7 +216,7 @@ const catchUp = (
       if (request.sessionID !== sessionId) continue;
 
       const input =
-        request.action === browser.action
+        request.action === browser.action || request.action === "shell"
           ? yield* recoverInput(client, sessionPath, request)
           : undefined;
 

@@ -6,6 +6,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   askedText,
+  commandDetail,
   hiddenNote,
 } from "@polaris/protocol";
 import {
@@ -99,7 +100,8 @@ export const CommandApproval = ({
 
   const props: CardProps = {
     // A Harness that titles the request with its command says why in the detail.
-    title: request.title === command ? (request.detail ?? request.title) : request.title,
+    title:
+      request.title === command ? (commandDetail(request).rest ?? request.title) : request.title,
     summary: `${who} ${wants}`,
     command,
     note: hiddenNote(request),

@@ -11,10 +11,12 @@ import {
   ApprovalDecision,
   type ApprovalKind,
   ApprovalQuestion,
+  CommandNote,
   type PermissionMode,
   QuestionOption,
 } from "@polaris/protocol";
 import { Option, Predicate } from "effect";
+import { type CommandFields, commandNotes, flag, harmless, notedDetail } from "../commandNotes.ts";
 import { decodeQuestions, present, type ToolPayload, toolFields } from "./payloads.ts";
 
 /** A tool call's input as `canUseTool` receives it. */
@@ -80,12 +82,21 @@ export interface ToolDescription {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
-  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  /** For a tool or a command: its text is all of the request, so it may be answered from that alone. */
   readonly textWhole?: boolean | undefined;
 }
 
 const holdsOnly = (input: ToolPayload, fields: ReadonlyArray<string>) =>
   Predicate.isObject(input) && Object.keys(input).every((key) => fields.includes(key));
+
+/** Bash's own fields: the description is in the title, and a timeout only ends the command. */
+const BASH_FIELDS: CommandFields = new Map([
+  ["dangerouslyDisableSandbox", flag(CommandNote.sandboxOff)],
+  ["run_in_background", flag(CommandNote.background)],
+  ["command", harmless],
+  ["description", harmless],
+  ["timeout", harmless],
+]);
 
 export const describeToolCall = (toolName: string, input: ToolPayload): ToolDescription => {
   const i = toolFields(input);
@@ -94,7 +105,7 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     case "Bash":
       return {
         title: i.description ?? "Run a command",
-        detail: i.command,
+        ...notedDetail(commandNotes(input, BASH_FIELDS), i.command),
         commandText: i.command ?? undefined,
       };
     case "Edit":
@@ -151,7 +162,9 @@ export const askedToolCall = (
   const described = describeToolCall(toolName, input);
   const title = isQuestionTool(toolName) ? described.title : (words.title ?? described.title);
   const detail = described.detail ?? words.description ?? null;
-  const reworded = described.textWhole === true && title !== described.title;
+
+  const reworded =
+    approvalKind(toolName) === "tool" && described.textWhole === true && title !== described.title;
 
   return { ...described, title, detail: reworded ? `${described.title}\n${detail}` : detail };
 };

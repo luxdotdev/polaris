@@ -178,11 +178,14 @@ describe("tool calls", () => {
 
 describe("approvals", () => {
   test("how permission requests are shown", () => {
-    expect(permissionPrompt(request("shell", ["git push"]))).toEqual({
+    const call = { input: { command: "git push" }, directories: ["/repo"] };
+
+    expect(permissionPrompt(request("shell", ["git push"]), call)).toEqual({
       kind: "command",
       title: "git push",
       detail: null,
       commandText: "git push",
+      textWhole: true,
     });
     expect(
       permissionPrompt(

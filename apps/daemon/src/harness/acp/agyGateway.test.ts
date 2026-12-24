@@ -32,7 +32,11 @@ const session = (mode: PermissionMode = "supervised") => {
   const approvals = new BrowserApprovals();
 
   return (request: P.RequestPermissionParams, injected: ReadonlySet<string> = INJECTED) =>
-    permissionPolicy(ANTIGRAVITY, mode, request, undefined, injected, approvals);
+    permissionPolicy(ANTIGRAVITY, mode, request, undefined, {
+      injected: injected,
+      approvals: approvals,
+      directories: ["/repo"],
+    });
 };
 
 /** The recorded call with other inner tools, and an always-allow agy could offer beside its own. */
