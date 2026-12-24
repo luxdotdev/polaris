@@ -264,6 +264,17 @@ the current implementation requires the complete table snapshot to fit the ident
 Identity reads are bounded at 10,000 rows and the existing server byte/column limits; any omitted
 or clipped identity fails closed. This limit applies independently of the 20-row display cap.
 
+The approved run must also change what the card showed (`writeProof.ts`, V-558). The WHERE picks and
+locks the rows; the statement then runs with those rows' own places added to its WHERE (`tableoid`
+and `ctid` on PostgreSQL, the primary key on MySQL), so it can't reach another row, and must reach
+every one of them. A digest of each row's key and written columns, before and after, goes with the
+approval as `changes`; a run whose digest differs rolls back. A write whose rows or values differ by
+statement or by run can't be shown honestly, so it is **not previewed** (`writeVarying.ts`): a
+volatile function (from `pg_proc`; a fixed list on MySQL), a MySQL `@` variable, the clock inside a
+computed value, and any statement whose dry run reaches other rows than its WHERE picked. A column
+set to just the time or a fresh id keeps its preview, and is listed in `databaseFilledColumns` as
+set by the run. MySQL without a primary key previews only a WHERE over the row's own columns.
+
 An explicit requestId binds a retry to its Agent Session and durable argument hash. Without one,
 the fingerprint binds the Session, Turn, source, target, SQL, parameters and reason. Changed
 arguments cannot reuse a key. Completed receipts are returned without reopening the source,
@@ -312,13 +323,22 @@ Clients negotiate `data.writes`; the Desktop App owns the Remote bulk confirmati
 ### Write verification
 
 Write cards carry optional `redactedCells` (`row`, `column`, `changed` indexes into the
-capped grids), `databaseFilledColumns` (INSERT column names), and `previewFacts`
+capped grids), `databaseFilledColumns` (columns whose value the database sets when the write runs), and `previewFacts`
 (`capped`, `truncated`, `readByKey`, `sequences`). Redacted change flags compare raw
 cells before credential scrubbing; a clipped credential comparison refuses the preview.
 The grids and redaction metadata share the 16,000-byte display budget. Previewed cards
 have an empty `note`; not-previewed cards retain their reason. Sequence facts describe
 only INSERTs using an omitted serial, identity or auto-increment column. INSERT values
 in database-filled columns are provisional; Clients label them as assigned on run.
+
+The card's SQL is `statement`: the text that runs, with whole literals hidden and nothing else
+(`writeApprovalText.ts`, V-556). `hidden` gives each hidden literal's place in the text and
+`hiddenParams` the hidden parameters, so Clients mark them from the facts, not by searching the text.
+A literal is hidden when it holds a known credential, is given to a credential column or is compared
+with one. SQL that can't be shown as it runs is refused before a card opens, with what to change:
+text the engine's lexer can't read, a known secret outside a literal, credentials in a comment, a
+quoted name or a routine's body, invisible or text-direction characters, a bare carriage return, and
+anything over 32,000 characters. `sql` stays for older Clients.
 
 Credential assignments scrub their parameter bindings before `ApprovalRequested` is
 committed. INSERT SELECT and implicit column order scrub all bindings conservatively.

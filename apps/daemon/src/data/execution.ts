@@ -273,7 +273,9 @@ export async function mysqlRead(
   active: Active,
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
-  limit: number
+  limit: number,
+  /** A bound on the rows' total size, when not a read's own. */
+  bytes?: number
 ) {
   const metadata =
     tx<RawResult>`${tx.unsafe(`SELECT * FROM (\n${sql}\n) AS polaris_capped LIMIT 0`, params)}`.raw();
@@ -288,11 +290,11 @@ export async function mysqlRead(
   });
 
   if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
-  const projection = budgetProjection(sql, described.columns, "mysql", limit);
+  const projection = budgetProjection(sql, described.columns, "mysql", limit, bytes);
   const query = tx<RawResult>`${tx.unsafe(projection.sql, params)}`.raw();
   active.query = query;
 
-  return Object.assign(unpackBudget(await query, projection.columns, projection.tooWide), {
+  return Object.assign(unpackBudget(await query, projection.columns, projection.tooWide, bytes), {
     width: described.columns.length,
   });
 }
@@ -302,7 +304,9 @@ export async function cursorRead(
   active: Active,
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
-  limit: number
+  limit: number,
+  /** A bound on the rows' total size, when not a read's own. */
+  bytes?: number
 ) {
   const declare = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${sql}`, params)}`;
   active.query = declare;
@@ -317,7 +321,7 @@ export async function cursorRead(
   active.query = describe;
   const metadata = await describe;
   await tx`CLOSE polaris_data`;
-  const projection = budgetProjection(sql, metadata.columns, "postgres", limit);
+  const projection = budgetProjection(sql, metadata.columns, "postgres", limit, bytes);
   active.query = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${projection.sql}`, params)}`;
   await active.query;
   const result: RawResult = Object.assign([], { columns: metadata.columns });
@@ -337,7 +341,7 @@ export async function cursorRead(
 
   await tx`CLOSE polaris_data`;
 
-  return unpackBudget(result, projection.columns, projection.tooWide);
+  return unpackBudget(result, projection.columns, projection.tooWide, bytes);
 }
 
 export async function executeTransaction<A>(

@@ -78,29 +78,29 @@ test("RRV F3: redacted credentials retain changed and unchanged facts without ei
 test("RRV F8: preview facts distinguish row caps, clipping and key reads without prose or sequence claims", () => {
   const preview = writePreview(
     input,
-    25,
-    false,
-    "identity",
     table,
     {
-      columns: [
-        { name: "id", type: 23 },
-        { name: "v", type: 25 },
-      ],
-      rows: [
-        [1, "a"],
-        [2, "b"],
-      ],
-      raw: undefined,
+      affected: 25,
+      identity: "identity",
+      before: {
+        columns: [
+          { name: "id", type: 23 },
+          { name: "v", type: 25 },
+        ],
+        rows: [
+          [1, "a"],
+          [2, "b"],
+        ],
+        raw: undefined,
+      },
+      after: {
+        rows: [
+          [1, "x".repeat(17000)],
+          [2, "c"],
+        ],
+        truncated: true,
+      },
     },
-    {
-      rows: [
-        [1, "x".repeat(17000)],
-        [2, "c"],
-      ],
-      truncated: true,
-    },
-    undefined,
     []
   );
 
@@ -133,13 +133,14 @@ test("RRV F9: INSERT after rows carry database-filled columns and sequence facts
 
   const preview = writePreview(
     { ...input, sql: "INSERT INTO items(v) VALUES(7)" },
-    1,
-    false,
-    "identity",
     table,
-    { columns: [], rows: [], raw: undefined },
-    { rows: [], truncated: false },
-    { raw, identity: "identity", databaseFilledColumns: ["id"], sequences: true },
+    {
+      affected: 1,
+      identity: "identity",
+      before: { columns: [], rows: [] },
+      after: { rows: [], truncated: false },
+      insert: { raw, identity: "identity", databaseFilledColumns: ["id"], sequences: true },
+    },
     []
   );
 
@@ -173,20 +174,19 @@ test("a Json cell's credential keys are hidden in the preview, duplicates includ
 test("every before and after cell of a table named like a credential is hidden (V-269 rule)", () => {
   const preview = writePreview(
     input,
-    1,
-    false,
-    "identity",
     { ...table, table: "api_tokens" },
     {
-      columns: [
-        { name: "id", type: 23 },
-        { name: "value", type: 25 },
-      ],
-      rows: [[1, "tok-old"]],
-      raw: undefined,
+      affected: 1,
+      identity: "identity",
+      before: {
+        columns: [
+          { name: "id", type: 23 },
+          { name: "value", type: 25 },
+        ],
+        rows: [[1, "tok-old"]],
+      },
+      after: { rows: [[1, "tok-new"]], truncated: false },
     },
-    { rows: [[1, "tok-new"]], truncated: false },
-    undefined,
     []
   );
 

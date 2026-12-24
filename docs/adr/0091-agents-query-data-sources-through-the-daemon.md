@@ -147,6 +147,8 @@ Implementation and limits: [Data README, Writes](../../apps/daemon/src/data/READ
 - F12: complete Bytes keys bind as bytes; unsupported or display-only keys fail with a reason.
 - F13: write semaphores are per target and retain no idle entries.
 - F14: recovery marks running writes unknown; default denial names the write.
+- V-556: an approval shows the SQL that runs, with whole literals hidden and marked as hidden; SQL that can't be shown that way is refused. Scrubbing it as log text hid operators too, so a card could read as a narrower write than it was.
+- V-558: a preview and its approved run are two statements, so matching counts and keys didn't prove they did the same thing. The run is now fenced to the rows it locked, and its values before and after must match the preview's. Statements whose rows or values vary by run aren't previewed.
 
 ## Read redaction (ENG-1643)
 

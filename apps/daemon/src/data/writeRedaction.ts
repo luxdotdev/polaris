@@ -115,7 +115,7 @@ const scrubCredentialText = (value: DataValue, known: Known): DataValue => {
 export const scrubWriteValue = (value: DataValue, known: Known): DataValue =>
   scrubCredentialText(liveDataValue(scrubDataValue(value, known)), known);
 
-type Tokens = ReturnType<typeof sqlTokens>;
+export type Tokens = ReturnType<typeof sqlTokens>;
 
 type Range = { start: number; end: number };
 
@@ -124,7 +124,7 @@ const opens = (token: Tokens[number]) => token.word === "(" || token.word === "[
 const closes = (token: Tokens[number]) => token.word === ")" || token.word === "]";
 
 /** Index of the bracket closing the one at `open`, or -1 when it never closes. */
-function closing(tokens: Tokens, open: number) {
+export function closing(tokens: Tokens, open: number) {
   let depth = 0;
 
   for (let i = open; i < tokens.length; i++) {
@@ -136,7 +136,7 @@ function closing(tokens: Tokens, open: number) {
 }
 
 /** Splits at commas outside any parentheses or brackets. */
-function commaList(tokens: Tokens) {
+export function commaList(tokens: Tokens) {
   const items: Array<Tokens> = [[]];
   let depth = 0;
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { DataSource } from "@polaris/protocol";
 import { bindValues } from "./execution.ts";
 import { refuseCommaJoins, writePlan } from "./writeSql.ts";
-import { whereParams, checkPreviewKeys } from "./writeExecution.ts";
+import { whereParams, checkPreviewKeys } from "./writeProof.ts";
 
 const source = (engine: "postgres" | "mysql", locality: "local" | "remote" = "local") =>
   new DataSource({

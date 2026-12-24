@@ -61,6 +61,8 @@ const sqlForOlderClients = (text: string, known: ReturnType<typeof knownCredenti
 };
 
 const previewFacts = (preview: WritePreview) => ({
+  ...(preview.identity === undefined ? undefined : { identity: preview.identity }),
+  ...(preview.changes === undefined ? undefined : { changes: preview.changes }),
   ...(preview.redactedCells === undefined ? undefined : { redactedCells: preview.redactedCells }),
   ...(preview.databaseFilledColumns === undefined
     ? undefined
@@ -268,7 +270,6 @@ export const writeQueries = Effect.fnUntraced(function* (
             reason: scrubLogText(input.reason, known).slice(0, 4000),
             params: preview.params ?? [],
             previewed: preview.previewed !== false,
-            ...(preview.identity === undefined ? undefined : { identity: preview.identity }),
             affected: preview.affected,
             columns: preview.columns,
             before: preview.before,
@@ -332,6 +333,7 @@ export const writeQueries = Effect.fnUntraced(function* (
             ? undefined
             : { expected: previous.request.dataWrite!.affected }),
           expectedIdentity: previous.request.dataWrite!.identity,
+          expectedChanges: previous.request.dataWrite!.changes,
         }).pipe(Effect.tapError((error) => approvals.writes.fail(approvalId, error)));
 
         const answer = new DataWriteResult({
