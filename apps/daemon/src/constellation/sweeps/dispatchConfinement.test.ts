@@ -7,6 +7,7 @@ import {
   CommentAnchor,
   CommentId,
   DomainEvent,
+  FeedbackBatch,
   SessionId,
   SessionPlacement,
   Starter,
@@ -283,6 +284,39 @@ describe("a pair of running paired Sweeps dispatching", () => {
 
     expect(unnamed(sibling, TWO)).toBe(unnamed(missing, MISSING));
     expect(sibling).toStartWith("NotGranted:No session");
+  });
+
+  test("a Comment id of the sibling's answers as an unused one, added or sent from its own session", async () => {
+    const taken = comment(TWO);
+
+    // From the pair's helper, confined with it: a worker's own input waits for its admission.
+    const send = (commentId: CommentId) =>
+      Command.cases.SendFeedback.make({
+        sessionId: HELPER,
+        feedback: new FeedbackBatch({ message: null, comments: [] }),
+        attachments: [],
+        commentIds: [commentId],
+      });
+
+    const { sent, unknown, added } = await run(
+      Effect.gen(function* () {
+        expect(yield* dispatchAs(clientOf(null), taken, true)).toBe("ok");
+
+        return {
+          sent: yield* dispatchAs(agent(HELPER), send(taken.commentId), true),
+          unknown: yield* dispatchAs(agent(HELPER), send(CommentId.make("unused")), true),
+          added: yield* dispatchAs(
+            agent(ONE),
+            Command.cases.AddComment.make({ ...comment(ONE), commentId: taken.commentId }),
+            true
+          ),
+        };
+      })
+    );
+
+    expect(unknown).toBe("CommandRejected:there is no Comment unused");
+    expect(sent).toBe(unknown.replace("unused", taken.commentId));
+    expect(added).toBe("ok");
   });
 
   test("its own session still takes a Comment", async () => {

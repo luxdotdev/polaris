@@ -28,7 +28,7 @@ type CommandOf<Tag extends Command["_tag"]> = Extract<Command, { _tag: Tag }>;
 const sendFeedback = (d: Deciding, command: CommandOf<"SendFeedback">): Decision =>
   d.withSession(command.sessionId, (record) => {
     const ids = command.commentIds ?? [];
-    const carried = carriedComments(d, record, ids);
+    const carried = carriedComments(record, ids);
 
     if (Result.isFailure(carried)) return d.reject(carried.failure);
 
