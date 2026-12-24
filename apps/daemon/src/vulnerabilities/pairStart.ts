@@ -17,7 +17,10 @@ export const pairStartRefusal = (paired: PairedSweeps): VulnerabilityRefused | n
   if (paired.under)
     return new VulnerabilityRefused({
       code: "E-SWEEP-INDEPENDENT",
-      message: `This session works under a pair of ${paired.pairing?.taskId ?? "paired Sweeps"}; only the pair's own session runs its Sweep`,
+      message:
+        paired.pairing === null
+          ? "Paired Sweeps are running and this session can't be shown to work outside them"
+          : `This session works under a pair of ${paired.pairing.taskId}; only the pair's own session runs its Sweep`,
       fix: "Report what you found to the session that started you; it records it in its own Sweep.",
     });
 

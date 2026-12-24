@@ -123,6 +123,21 @@ describe("V-401: a Subagent under a pair is not the pair", () => {
       })
     ));
 
+  test("a session whose chain can't be followed starts and imports none while a Round runs", () =>
+    run(
+      Effect.gen(function* () {
+        yield* seeded(1, true).setup;
+        yield* commit([subagentOf(SessionId.make("missing-parent"))]);
+
+        for (const attempt of [start(SUB), imported(SUB, "orphan")])
+          expect(refusal(yield* Effect.result(attempt))).toMatchObject({
+            code: "E-SWEEP-INDEPENDENT",
+          });
+
+        expect((yield* storedBook).sweeps.size).toBe(0);
+      })
+    ));
+
   test("the Lead's Subagent still runs its own Sweep while the pairs run", () =>
     run(
       Effect.gen(function* () {
