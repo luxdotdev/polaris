@@ -34,7 +34,12 @@ const AMBIENT = {
 
 const cleanup: Array<string> = [];
 
+let userPath: string | undefined;
+
 afterEach(() => {
+  if (userPath !== undefined) process.env.PATH = userPath;
+  userPath = undefined;
+
   for (const key of Object.keys(AMBIENT)) delete process.env[key];
 
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
@@ -193,17 +198,31 @@ posixTest("the tool is a shell script")(
     for (const tool of [join(checkout, "tool"), join(root, "own-tool")])
       writeFileSync(tool, print, { mode: 0o755 });
     symlinkSync(join(checkout, "tool"), join(root, "link"));
+    mkdirSync(join(checkout, "bin"));
+    symlinkSync(join(checkout, "bin"), join(root, "bin"));
+    writeFileSync(join(checkout, "bin", "on-path"), print, { mode: 0o755 });
+    userPath = process.env.PATH;
+    process.env.PATH = `${userPath}:${join(checkout, "bin")}`;
 
-    const scripts = [
+    const review = [
       ["./review/tool", "--help"],
       [join(checkout, "tool")],
       ["./link"],
       ["/bin/sh", "review/tool"],
       ["/bin/sh", "-c", "true; ./review/tool"],
       "./review/tool --help",
-      ["./own-tool"],
-      "./own-tool --help",
+      "./'rev'iew/tool",
+      "./rev\\iew/tool",
+      "./rev*/tool",
+      "D=review; ./$D/tool",
+      "cd review; ./tool",
+      ["/bin/sh", "-c", "./bin/../tool"],
+      "on-path",
+      ["/usr/bin/env", "on-path"],
     ];
+
+    const own = [["./own-tool"], "./own-tool --help", "true | ./own-tool 'a b' \"c\""];
+    const scripts = [...review, ...own];
 
     const outputs = await Effect.runPromise(
       Effect.scoped(
@@ -221,9 +240,8 @@ posixTest("the tool is a shell script")(
     );
 
     expect(outputs.map((output) => output.stdout.trim())).toEqual([
-      ...Array.from({ length: 6 }, () => "marker="),
-      "marker=set",
-      "marker=set",
+      ...review.map(() => "marker="),
+      ...own.map(() => "marker=set"),
     ]);
   }
 );

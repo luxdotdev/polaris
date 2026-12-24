@@ -6,14 +6,15 @@ import type { ReadModel } from "../../store/model.ts";
 import { terminalEnvironmentForCommand } from "../environment.ts";
 import type { TerminalEnvironment, Terminals } from "../Terminals.ts";
 import {
+  commandEnvironment,
   type Output,
   type Request,
   type Result as GeneratorResult,
-  namedPaths,
   runGenerator,
 } from "./command.ts";
 import { DirectoryLookups, invalidDirectory, resolveGeneratorDirectory } from "./directories.ts";
 import { abortError, failed, timedOut } from "./errors.ts";
+import { namedPaths } from "./namedPaths.ts";
 import { GeneratorRequests } from "./requests.ts";
 
 type Response = typeof TerminalCompletionGenerate.successSchema.Type;
@@ -83,14 +84,13 @@ export const terminalCompletion = (
     if (cwd instanceof TerminalCompletionError) return cwd;
     signal.throwIfAborted();
 
-    const environment = terminal.reviewModel
-      ? await terminalEnvironmentForCommand(
-          terminal.reviewModel,
-          cwd,
-          namedPaths(script, cwd),
-          signal
-        )
-      : terminal.environment;
+    if (terminal.reviewModel === undefined) return { cwd, environment: terminal.environment };
+    const named = namedPaths(script, cwd, commandEnvironment("user"));
+
+    const environment =
+      named === null
+        ? "repository"
+        : await terminalEnvironmentForCommand(terminal.reviewModel, cwd, named, signal);
 
     return { cwd, environment };
   };

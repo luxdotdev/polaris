@@ -52,7 +52,12 @@ const environmentForPaths = async (
 export const terminalEnvironmentForCwd = (model: ReadModel, cwd: string, signal: AbortSignal) =>
   environmentForPaths(model, [cwd], signal);
 
-/** As `terminalEnvironmentForCwd`, and also for the paths a command names, through their links. */
+const CLIMBS = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+
+/**
+ * As `terminalEnvironmentForCwd`, and also for the paths a command names, through their links. A
+ * path with `..` in it that doesn't resolve may be anywhere, so it counts as a Review Checkout's.
+ */
 export const terminalEnvironmentForCommand = async (
   model: ReadModel,
   cwd: string,
@@ -66,10 +71,12 @@ export const terminalEnvironmentForCommand = async (
 
   for (const path of named) {
     signal.throwIfAborted();
-    const unresolved = () => path;
+    const unresolved = () => null;
     const target = await realpath(path).catch(unresolved);
 
-    if (target !== path) targets.push(target);
+    if (target === null && CLIMBS.test(path)) return "repository";
+
+    if (target !== null && target !== path) targets.push(target);
   }
 
   return targets.length === 0 ? lexical : environmentForPaths(model, targets, signal);
