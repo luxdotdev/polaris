@@ -9,10 +9,12 @@ import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
 import { codexBarSettings } from "./settings.ts";
 import {
+  agyUsedIn,
   EMAIL,
-  RESET,
   fakeSource,
   manualPollClock,
+  RESET,
+  SIGNED_OUT,
   sourceSessions,
   withSourcePath,
 } from "./testing.ts";
@@ -41,7 +43,8 @@ const fixture = (root: string) => {
   const settings = hostSettings(settingsPath);
 
   const withCli = lazyUsage(options, {
-    searchPath: root,
+    env: agyUsedIn(root),
+    fallbackDirs: [],
     ...codexBarSettings(() => settingsPath),
   }).pipe(Layer.provide(sourceSessions));
 
@@ -152,6 +155,40 @@ test.skipIf(process.platform === "win32").each(["agy", "codexbar"] as const)(
         );
       })
     )
+);
+
+test.skipIf(process.platform === "win32")(
+  "signing out of Antigravity CLI drops its windows and history, and no other source's (V-29)",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const { dbPath, withCli } = fixture(root);
+        const { clock, advance } = yield* manualPollClock;
+        reply(root, "agy", agy("Gemini", 0.75));
+
+        yield* Effect.gen(function* () {
+          const index = yield* UsageIndex;
+          const watch = index.changes(() => true);
+          yield* (yield* PlanLimitSink).report(native);
+          yield* watch.pipe(
+            Stream.takeUntil((item) => changed(item, 25)),
+            Stream.runDrain
+          );
+          fakeSource(root, "agy", `console.error(${JSON.stringify(SIGNED_OUT)}); process.exit(1);`);
+          advance(60_000);
+          yield* watch.pipe(
+            Stream.takeUntil(UsageStreamItem.guards.PlanLimitRemoved),
+            Stream.runDrain
+          );
+          expect(yield* index.planLimits).toEqual([native]);
+        }).pipe(Effect.provide(withCli), Effect.provideService(Clock.Clock, clock));
+
+        const keys = [{ key: planLimitKey(native) }];
+        expect(storedKeys(dbPath)).toEqual({ limits: keys, history: keys, absences: [] });
+      })
+    ),
+  15_000
 );
 
 test.skipIf(process.platform === "win32")(

@@ -67,14 +67,19 @@ export const session = (id: SessionId, patch: Partial<AgentSession>) =>
 const usage = (percent: number) =>
   new ContextUsage({ usedTokens: percent * 2000, windowTokens: 200_000 });
 
-export const leadSession = session(LEAD, {
+const LEAD_FIELDS: Partial<AgentSession> = {
   harness: "claude",
   model: "opus",
   title: "Constellations v1 lead",
   turnCount: 14,
   contextUsage: usage(58),
   createdAt: ago(120),
-});
+};
+
+export const leadSession = session(LEAD, LEAD_FIELDS);
+
+/** The Lead archived while its Constellation runs: leaderless. */
+export const archivedLead = session(LEAD, { ...LEAD_FIELDS, state: "archived" });
 
 const WORKERS: ReadonlyArray<readonly [string, string, AgentSession["state"], number]> = [
   ["A1", "Constellation events and stream", "idle", 30],
@@ -307,4 +312,10 @@ export const b1Model = (): SessionModel => ({
       command("i-trace", "trace validation · handover.ndjson", 1),
     ]),
   ],
+});
+
+/** The leaderless scene's Lead: archived, its last Turn over. */
+export const leadModelArchived = (): SessionModel => ({
+  ...leadModel("t-lead-digest", "completed"),
+  session: archivedLead,
 });

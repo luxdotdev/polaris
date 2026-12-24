@@ -68,6 +68,28 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("one long URL query value", (n) => `https://x/?a=${"b".repeat(n)}`),
   linearCase("encoded quotes under a key", repeated("password=&quot;a&quot; ")),
   linearCase("elements with attributes", repeated('<a b="c">')),
+  // ENG-1769: the attribute scanner reads a tag to its real end.
+  linearCase("tags that never close", repeated("<a b=c ")),
+  linearCase("quoted values that never close", repeated('<a b="')),
+  linearCase("tags inside quoted values", repeated(`<a b="<a c='`)),
+  linearCase("tags reopened in both quotes", repeated(`<a x='<a y="' z='" w' `)),
+  linearCase("closing tags inside quoted values", repeated(`<a b=">" c='</a' `)),
+  linearCase(
+    "tags before one far quote",
+    (n) => `${repeated("<a b='")(n / 2)}"${"x".repeat(n / 2)}`
+  ),
+  linearCase("one long quoted value", (n) => `<a b="${"c ".repeat(n / 2)}" password="x">`),
+  linearCase("one long run of attributes", (n) => `<a ${repeated('password="x" ')(n)}>`),
+  linearCase("values that name a secret", repeated('<a type="password" value="x">')),
+  linearCase("escaped quotes in attributes", repeated('<a b=\\"c\\" password=\\"d')),
+  linearCase("config set with flags only", repeated("config set --a ")),
+  linearCase("character entities", repeated("&#119;")),
+  linearCase("hex escapes", repeated("\\x70")),
+  linearCase("words between character entities", repeated("a&#119;")),
+  linearCase("quote entities", repeated("&#34;a&#x22;")),
+  linearCase("percent layers", repeated("%25")),
+  linearCase("percent layers in a query", (n) => `https://x/?a=${repeated("%25")(n)}`),
+  linearCase("open braces in a query", (n) => `https://x/?a=${repeated("{,")(n)}`),
 ];
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */

@@ -17,7 +17,7 @@ export type HostDefaults = Plain<ConstellationSettings>;
 export type DefaultChange = Plain<RequestInput<"constellation.defaults.change">["change"]>;
 
 /** The settings that hold a Harness, Model and effort. */
-export type SelectionKey = "backend" | "ui" | "defaults" | "inspector";
+export type SelectionKey = "backend" | "ui" | "defaults" | "inspector" | "navigatorLead";
 
 /** What the chips show: null (Automatic) while the Host's selection names no Harness. */
 export const choiceOf = (selection: Selection | null | undefined): Choice | null =>

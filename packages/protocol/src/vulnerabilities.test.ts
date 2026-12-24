@@ -199,6 +199,22 @@ for (const { name, fixes, by, expected } of FIX_CASES)
     expect(checkFix(vulnerability(1, { fixes }), by)).toBe(expected);
   });
 
+test("checkFix: a Sweep of the fixer's chain confirms nothing, and its Model is named first", () => {
+  const fixed = vulnerability(1, { fixes: [fix("claude", "claude-opus-5-5", 1)] });
+
+  const chained = (harness: "claude" | "codex", model: string, ids: ReadonlyArray<string>) =>
+    Schema.decodeUnknownSync(Sweep)({
+      ...Schema.encodeSync(Sweep)(sweep(2, harness, model)),
+      sameChain: ids,
+    });
+
+  expect(checkFix(fixed, chained("codex", "gpt-6.1", ["V-1"]))).toBe("same-chain");
+  expect(checkFix(fixed, chained("codex", "gpt-6.1", ["V-2"]))).toBe("verified");
+  expect(checkFix(fixed, chained("claude", "claude-opus-5-5", ["V-1"]))).toBe(
+    "same-harness-and-model"
+  );
+});
+
 test("a fix recorded before a Sweep found it again no longer stands", () => {
   const found = vulnerability(1, {
     credits: [credit(1, "high"), credit(3, "high")],

@@ -22,6 +22,7 @@ import { useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { menuShortcut } from "../../../shell/menu/index.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { openSessionReview } from "../../../routes/review.ts";
+import { approveLabel } from "../../data/approval/decide.ts";
 import { useNeedsYou } from "../hooks.ts";
 import { badgeOf } from "../model/view.ts";
 import { cardOf, ConstellationCard } from "../model/constellationCard.ts";
@@ -82,16 +83,17 @@ const Row = ({ copy, children, hint }: RowProps) => (
 );
 
 interface Answers {
+  readonly label: string;
   readonly onApprove: () => void;
   readonly onDeny: () => void;
   /** An answer from this row is in flight. */
   readonly busy?: boolean;
 }
 
-const ApproveDeny = ({ onApprove, onDeny, busy = false }: Answers) => (
+const ApproveDeny = ({ label, onApprove, onDeny, busy = false }: Answers) => (
   <>
     <Button size="sm" variant="primary" className={PILL} disabled={busy} onClick={onApprove}>
-      Approve
+      {label}
     </Button>
     <Button size="sm" className={PILL} disabled={busy} onClick={onDeny}>
       Deny
@@ -137,6 +139,7 @@ const WaitingRow = ({ item, now, close }: ItemProps & { readonly item: WaitingSe
   return (
     <Row copy={copy} hint={here ? menuShortcut("approval.approve") : undefined}>
       <ApproveDeny
+        label={approveLabel(request)}
         onApprove={() => void approve(target, false, open)}
         onDeny={() => void deny(target, open)}
       />
@@ -190,6 +193,7 @@ const ConstellationRow = ({ group, item, now, close }: ConstellationRowProps) =>
       <Row copy={constellationCopy(group, item, now)}>
         <ApproveDeny
           busy={busy}
+          label={approveLabel(card.request)}
           onApprove={() => void runCardAction(item.key, () => approve(target, false, show))}
           onDeny={() => void runCardAction(item.key, () => deny(target, show))}
         />

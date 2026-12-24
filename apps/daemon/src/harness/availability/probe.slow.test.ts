@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { HARNESS_CATALOGUE, HarnessAvailability, type KnownHarnessKind } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import {
@@ -123,8 +123,8 @@ describe("probeHarness", () => {
     const report = await probe("muse", host.env, "win32");
 
     expect(report).toMatchObject({
-      status: "not-installed",
-      detail: "Muse Code isn't supported on Windows Hosts.",
+      status: "unsupported",
+      detail: "Muse Code isn't supported on Windows hosts.",
       signInArgv: null,
     });
     expect(host.calls()).toEqual([]);
@@ -491,7 +491,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
   test("OpenCode is ready once installed; --version writes nothing under the user's home", async () => {
     const host = fakeHost();
     fakeBinary(host, "opencode", {
-      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "data=$XDG_DATA_HOME" >> "../calls.log"; echo "opencode v2.4.3"; exit 0`,
+      version: `mkdir -p "$XDG_DATA_HOME/opencode"; echo "opencode v2.4.3"; exit 0`,
       status: "exit 0",
     });
 
@@ -501,12 +501,31 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
       minVersion: entry("opencode").minVersion,
       signInArgv: [host.exe("opencode"), "auth", "login"],
     });
-    expect(host.calls()).toEqual([
-      "--version",
-      `data=${join(tmpdir(), "polaris-opencode-probe", "data")}`,
-    ]);
     expect(readdirSync(host.home)).toEqual([]);
   });
+
+  test.skipIf(process.platform === "win32")(
+    "OpenCode's --version gets a new private scratch directory each run, removed after (V-27)",
+    async () => {
+      const host = fakeHost();
+      fakeBinary(host, "opencode", {
+        version: `/bin/ls -ld "\${XDG_DATA_HOME%/data}" >> "../calls.log"; /bin/mkdir -p "$XDG_DATA_HOME"; echo "$XDG_DATA_HOME" >> "../calls.log"; echo "opencode v2.4.3"; exit 0`,
+        status: "exit 0",
+      });
+
+      await probe("opencode", host.env);
+      await probe("opencode", host.env);
+
+      const [, mode, first = "", , , second = ""] = host.calls();
+      expect(mode).toStartWith("drwx------");
+      expect(first).not.toBe(second);
+
+      for (const data of [first, second]) {
+        expect(dirname(dirname(data))).toBe(tmpdir());
+        expect(existsSync(dirname(data))).toBe(false);
+      }
+    }
+  );
 
   test("an OpenCode 1 is outdated: the driver speaks OpenCode 2's API only", async () => {
     const host = fakeHost();

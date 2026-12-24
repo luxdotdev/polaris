@@ -159,7 +159,7 @@ test("unlinking a device unlinks it on every host it's on", async () => {
   );
 });
 
-test("Retry shares a device with the host it missed", async () => {
+test("Retry says which host listed the device and where it would be let in, and shares it only once confirmed (V-342)", async () => {
   const device = await phone({ noiseKey: noiseKey() });
   fake.answerOk("relayRoute.status", await route("on"));
   fake.answer("devices.list", ({ hostKey }) => ({
@@ -172,6 +172,12 @@ test("Retry shares a device with the host it missed", async () => {
   expect(row.getByText(/not shared with Raspberry Pi 4/)).toBeTruthy();
   fireEvent.click(row.getByRole("button", { name: "Retry" }));
 
+  expect(
+    row.getByText(/^Vega Studio lists this device\. Sharing links it on Raspberry Pi 4 too/)
+  ).toBeTruthy();
+  expect(fake.sent("devices.share")).toEqual([]);
+  fireEvent.click(row.getByRole("button", { name: `Share ${device.name}` }));
+
   await waitFor(() =>
     expect(fake.sent("devices.share")).toEqual([
       {
@@ -182,6 +188,30 @@ test("Retry shares a device with the host it missed", async () => {
       },
     ])
   );
+});
+
+test("a Retry's confirmation closes when the hosts it names change (V-342)", async () => {
+  const device = await phone({ noiseKey: noiseKey() });
+  fake.answerOk("relayRoute.status", await route("on"));
+  fake.answer("devices.list", ({ hostKey }) => ({
+    ok: true,
+    value: hostKey === "studio" ? [device] : [],
+  }));
+  const rendered = render(<Devices hosts={hosts} onOpenHosts={() => undefined} />);
+  const view = within(rendered.container);
+  const share = `Share ${device.name}`;
+
+  fireEvent.click(await view.findByRole("button", { name: "Retry" }));
+  expect(view.getByRole("button", { name: share })).toBeTruthy();
+
+  // A third host joins: a Share pressed now would let the device in there too.
+  rendered.rerender(
+    <Devices hosts={[...hosts, host("vm", "Linux VM")]} onOpenHosts={() => undefined} />
+  );
+
+  await view.findByText(/not shared with Raspberry Pi 4 and Linux VM/);
+  expect(view.queryByRole("button", { name: share })).toBeNull();
+  expect(fake.sent("devices.share")).toEqual([]);
 });
 
 test("with the relay off everywhere, linking points to Hosts instead", async () => {

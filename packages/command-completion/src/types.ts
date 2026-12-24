@@ -44,6 +44,8 @@ export interface TokenizedCommand {
   readonly atCommandPosition: boolean;
   /** True when the cursor is awaiting or editing a redirection target (e.g. `>out`). */
   readonly atRedirectOperand?: boolean;
+  /** True when the cursor is inside an open `` `...` `` command substitution. */
+  readonly inBackticks: boolean;
 }
 
 /** Request passed to `runGenerator`, mirroring `terminal.completionGenerate` in `@polaris/protocol`. */

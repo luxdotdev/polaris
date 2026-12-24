@@ -365,7 +365,18 @@ describe("Risk Summaries and Verdicts", () => {
     resolution: null,
   });
 
-  const started = (workspace: Workspace, id = summaryId, since: string | null = null) =>
+  const wholeSession = ReviewSubject.cases.SessionTurns.make({
+    sessionId,
+    firstTurnId: null,
+    lastTurnId: null,
+  });
+
+  const started = (
+    workspace: Workspace,
+    id = summaryId,
+    since: string | null = null,
+    subject: ReviewSubject = wholeSession
+  ) =>
     new RiskSummary({
       id,
       key: new RiskSummaryKey({
@@ -375,11 +386,7 @@ describe("Risk Summaries and Verdicts", () => {
         since,
       }),
       workspaceId: workspace.id,
-      subject: ReviewSubject.cases.SessionTurns.make({
-        sessionId,
-        firstTurnId: null,
-        lastTurnId: null,
-      }),
+      subject,
       checkoutId: null,
       status: "running",
       layers: new RiskSummaryLayers({
@@ -505,6 +512,62 @@ describe("Risk Summaries and Verdicts", () => {
         );
 
         expect(unknown._tag).toBe("NotFound");
+      })
+    );
+  });
+
+  test("a Turn's own summary is found behind newer ones at its commit (ENG-1790)", async () => {
+    const { layer } = setup();
+    await run(
+      layer,
+      Effect.gen(function* () {
+        const workspace = yield* registerWorkspace;
+        const store = yield* EventStore;
+        const [before, turnId] = [TurnId.make("t-0"), TurnId.make("t-1")];
+        const key = { repo: "github.com/acme/app", head: "h" };
+
+        const start = (id: string, subject: ReviewSubject) =>
+          record(
+            DomainEvent.cases.RiskSummaryStarted.make({
+              summary: started(workspace, RiskSummaryId.make(id), null, subject),
+            })
+          );
+
+        const turns = (first: TurnId | null, last: TurnId, session = sessionId) =>
+          ReviewSubject.cases.SessionTurns.make({
+            sessionId: session,
+            firstTurnId: first,
+            lastTurnId: last,
+          });
+
+        const find = (ref: { readonly head: string; readonly turnId: TurnId }) =>
+          Effect.map(
+            store.review.riskSummary(
+              RiskSummaryRef.cases.OfTurn.make({ ...key, sessionId, ...ref })
+            ),
+            (summary) => summary?.id ?? null
+          );
+
+        yield* start("own-old", turns(turnId, turnId));
+        yield* start("own", turns(turnId, turnId));
+        yield* start("range", turns(before, turnId));
+        yield* start("up-to", turns(null, turnId));
+        yield* start("other", turns(turnId, turnId, SessionId.make("s-other")));
+        yield* start(
+          "pull",
+          ReviewSubject.cases.PullRequest.make({
+            pullRequest: new PullRequestRef({
+              repo: new RepoRef({ host: "github.com", owner: "acme", name: "app" }),
+              number: 12,
+            }),
+            baseRef: "main",
+          })
+        );
+
+        expect(yield* find({ head: "h", turnId })).toBe(RiskSummaryId.make("own"));
+        // A Turn only inside a range has none, nor does a commit the Turn no longer ends on.
+        expect(yield* find({ head: "h", turnId: before })).toBeNull();
+        expect(yield* find({ head: "moved", turnId })).toBeNull();
       })
     );
   });

@@ -9,7 +9,8 @@ Self-Trace crash spans, and the scrubbed Product Telemetry crash queue). Only se
 installs Node's `uncaughtExceptionMonitor`. It writes synchronously without changing Node's fatal
 behavior. Product Telemetry doesn't use Electron minidumps (`crashReporter`).
 
-Usage Metrics and Diagnostics share one Installation ID kept in `SecureStorage`. Reset cancels
+Usage Metrics and Diagnostics share one Installation ID kept in `SecureStorage`, and its raised
+registration proof (`registration-work.json`), so either can register it. Reset cancels
 pending diagnostics work and removes `crashes.json`, `profile-day`, and the obsolete plaintext
 identity file. The Desktop App also removes the obsolete file at startup.
 

@@ -25,6 +25,23 @@ const decodeAction = Schema.decodeUnknownOption(
   ])
 );
 
+const decodeCommand = Schema.decodeUnknownOption(Schema.Struct({ command: Schema.NonEmptyString }));
+
+/** The command a result names, even one whose other fields don't decode. */
+export const fxResultCommand = (fields: ToolCallFields): string | null =>
+  Option.match(decodeCommand(fields.command_result), {
+    onNone: () => null,
+    onSome: ({ command }) => command,
+  });
+
+/**
+ * Whether a shell call that ended leaves its process unfinished: a background launch or a wait
+ * completes with no `command_result`. A failed call, or a result Polaris can't read, is finished
+ * without evidence, so it shadows an earlier pass (ADR 0011).
+ */
+export const fxStillRuns = (fields: ToolCallFields) =>
+  fields.status !== "failed" && fields.command_result === undefined;
+
 export type FxCommandResult = typeof Result.Type;
 
 export type FxCommandOutput = (result: FxCommandResult) => string | null;

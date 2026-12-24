@@ -1,6 +1,7 @@
-import type { ListedDismissal } from "./loop/format.ts";
+import type { LeadNames, ListedDismissal } from "./loop/format.ts";
 import {
   Constellation,
+  type ConstellationId,
   ConstellationResult,
   type ConstellationEvent,
   type Loop,
@@ -28,7 +29,15 @@ export interface StatusView {
   readonly workerText?: WorkerText | undefined;
   /** Set by the service once the Constellation completed: its Lead's dismissals (ADR 0146). */
   readonly leadDismissed?: ReadonlyArray<ListedDismissal> | undefined;
+  /** Set by the service: the Host's Constellations, to name another whose Lead dismissed a record. */
+  readonly constellations?: ReadonlyMap<ConstellationId, ConstellationRecord> | undefined;
 }
+
+/** Whose names this view's reader may have (`leadConstellation`). */
+export const leadNamesOf = (view: StatusView): LeadNames | undefined =>
+  view.constellations === undefined
+    ? undefined
+    : { constellations: view.constellations, allow: view.workerText };
 
 /** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */
 export interface StatusHeld {
@@ -119,6 +128,7 @@ export const scopedResult = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: new Constellation({
       ...graphData(graph),
       tasks: graph.tasks.filter((t) => scope.shown(t.id)),
@@ -129,3 +139,16 @@ export const scopedResult = (
     proposals: result.proposals.filter((p) => inScope(p.by)),
   });
 };
+
+/** The result with its summary (and, given one, its next step) restated as the call's outcome. */
+export const restated = (result: ConstellationResult, summary: string, next = result.next) =>
+  new ConstellationResult({
+    summary,
+    next,
+    revision: result.revision,
+    sequence: result.sequence,
+    leaderless: result.leaderless,
+    constellation: result.constellation,
+    projections: result.projections,
+    proposals: result.proposals,
+  });

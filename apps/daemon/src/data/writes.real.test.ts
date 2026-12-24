@@ -154,7 +154,9 @@ for (const engine of ["postgres", "mysql"] as const) {
                 });
 
               yield* answer(ApprovalDecision.cases.Allow.make({ remember: false }));
-              expect(yield* approvals.awaitApproval(required.approvalId, 100)).toEqual({
+              expect(
+                yield* approvals.awaitApproval(required.approvalId, 100, started.session.id)
+              ).toEqual({
                 status: "approved",
               });
               steps.push(yield* observeWrite(input, { affected: 1, value: yield* value() }));

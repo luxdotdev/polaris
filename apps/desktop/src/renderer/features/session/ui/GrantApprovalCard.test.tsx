@@ -5,7 +5,11 @@ import { GrantApprovalCard } from "./GrantApprovalCard.tsx";
 
 afterEach(cleanup);
 
-const request = (rememberable: boolean, kind: "start" | "schedule" = "start") =>
+const request = (
+  rememberable: boolean,
+  kind: "start" | "schedule" = "start",
+  action = "dispatch:StartSession"
+) =>
   new ApprovalRequest({
     id: RequestId.make("grant"),
     sessionId: SessionId.make("session"),
@@ -15,7 +19,7 @@ const request = (rememberable: boolean, kind: "start" | "schedule" = "start") =>
     detail: "Start a session on this host",
     options: [],
     openedAt: "2026-11-20T00:00:00Z",
-    grant: { kind, action: "dispatch:StartSession", targetSessionId: null, rememberable },
+    grant: { kind, action, targetSessionId: null, rememberable },
   });
 
 test("the user chooses once, this session, or this workspace with distinct authority", () => {
@@ -66,4 +70,17 @@ test("a schedule Grant says its Schedules keep this authority while you're away"
   cleanup();
   render(<GrantApprovalCard request={request(true)} theirs={false} onRespond={() => {}} />);
   expect(screen.queryByTestId("schedule-grant-note")).toBeNull();
+});
+
+test("a Grant to cancel a Schedule describes a cancel, not a Schedule that runs later (ENG-1793)", () => {
+  render(
+    <GrantApprovalCard
+      request={request(false, "schedule", "schedules.cancel")}
+      theirs={false}
+      onRespond={() => {}}
+    />
+  );
+  const note = screen.getByTestId("schedule-grant-note").textContent;
+  expect(note).toContain("it won't run again");
+  expect(note).not.toContain("runs later");
 });

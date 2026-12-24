@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { CommandId, Sequence, HostId } from "../ids.ts";
 import { optionalArray, optionalNullable } from "../models.ts";
@@ -33,6 +33,11 @@ export class ConstellationResult extends Schema.Class<ConstellationResult>("Cons
   constellation: optionalNullable(Constellation),
   projections: optionalArray(TaskProjection),
   proposals: optionalArray(ConstellationProposal),
+  /** The Lead's session is archived and the Constellation hasn't ended (ENG-1262). */
+  leaderless: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false))
+  ),
 }) {}
 
 export class ConstellationRejected extends Schema.TaggedError<ConstellationRejected>()(

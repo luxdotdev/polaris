@@ -97,7 +97,7 @@ The uploaded assets are exactly `Polaris-<version>-arm64.dmg` and `Polaris-<vers
 
 Follow-ups: Linux AppImage/deb (today `--linux` makes an unpacked `Polaris-linux-x64/`), a macOS 26 `.icon` (Icon Composer) beside the `.icns` for the tinted and clear modes. A release app carries only its own Daemon since ADR 0043: measured on 0.1.0-alpha.2, the unsigned Mac app went from 980 MB to 423 MB and the DMG from about 390 MB to 174 MB.
 
-`dev` connects the local Host to `~/.polaris/daemon.sock` when a Daemon answers there; otherwise it starts a dev Daemon from source with its own home and the scripted bench Harness, and keeps it across restarts (ADR 0007). Builds: Vite for the renderer, `Bun.build` for main and preload (ADR 0008).
+`dev` connects the local Host to `~/.polaris/daemon.sock` when a Daemon answers there; otherwise it starts a dev Daemon from source with its own home and the scripted bench Harness, and keeps it across restarts (ADR 0007). A development build never installs, upgrades or restarts the system Daemon. Builds: Vite for the renderer, `Bun.build` for main and preload (ADR 0008).
 
 ## Layout
 

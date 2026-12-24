@@ -81,16 +81,17 @@ export const originScopes = (target: OriginApproval) =>
     { scope: "reads", label: "Reads only", note: "GET, HEAD, OPTIONS" },
   ] as const;
 
-/** "For this origin only. Reads only denies this send. Agents never see the token." */
-export const originNote = (target: OriginApproval) =>
+/** "For this origin only. Reads only denies this send. Agents never see the token."; no scope to pick, `once`. */
+export const originNote = (target: OriginApproval, once: boolean) =>
   [
-    "For this origin only.",
-    ...(target.write ? ["Reads only denies this send."] : []),
+    once ? "For this send only." : "For this origin only.",
+    ...(target.write && !once ? ["Reads only denies this send."] : []),
     ...(target.tokenSource === undefined ? [] : ["Agents never see the token."]),
   ].join(" ");
 
 export const ORIGIN_SETTLED = {
   approved: "Approved. Agents can send to it now.",
+  once: "Allowed once. The next send asks again.",
   denied: "Denied. The agent's send didn't go.",
 } as const;
 

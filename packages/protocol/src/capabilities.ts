@@ -130,6 +130,10 @@ export const Capability = Schema.Literals([
   "shares.contributor",
   /** A shared session stream carries just its Lead notification eligibility. */
   "shares.session-attention",
+  /** `shares.setRole` (ENG-960): the user changes a live Share's role in place. */
+  "shares.set-role",
+  /** A Client announces it when it decodes the share log's `DeviceRefused` (ENG-952); others don't get it. */
+  "shares.device-refused",
   /**
    * Remote Agents (ADR 0124): `remoteAgents.*`, and the `RemoteAgentRpcs` group a Polaris
    * Gateway calls over the relay. Advertised only when the Daemon serves them.
@@ -166,6 +170,11 @@ export const Capability = Schema.Literals([
   "harness.commands",
   /** `harness.availability` and `harness.watchAvailability`: each Harness's status on this Host. */
   "harness.availability",
+  /**
+   * The Client knows the Harness status `unsupported`. A Daemon answers a Client without it with
+   * `not-installed` instead (ENG-1787).
+   */
+  "harness.unsupported-status",
   /** `harness.spinnerVerbs`: Claude Code's `spinnerVerbs` setting on this Host. */
   "harness.spinner-verbs",
   "workspace.setup",
@@ -398,6 +407,8 @@ export const Capability = Schema.Literals([
   "review.walkthrough",
   /** `review.riskSummary` by `LatestAt`: a repository's newest summary at a head, incremental ones too. */
   "review.latest-summary",
+  /** `review.riskSummary` by `OfTurn`: one Turn's own summary, though others ended on its commit. */
+  "review.turn-summary",
   /** `session.acceptPlan` with a null `throughTurnId`: through the latest Turn. */
   "session.accept-latest",
 ]);

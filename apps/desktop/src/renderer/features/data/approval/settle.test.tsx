@@ -15,14 +15,16 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { approve } from "../../needs-you/respond.ts";
+import { type ApprovalTarget, approve as quickApprove, decide } from "../../needs-you/respond.ts";
 import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_DATA_TARGET, FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../preview/scene.ts";
+import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import { approvalAnswers } from "./answer.ts";
 import { clearDecisions, coveredPending, decisionStore, reconcileGrants } from "./decide.ts";
+import { answers, answerWrite } from "../write/answer.ts";
 import { denyStore, setDenyDraft } from "../write/deny.ts";
-import { dataSourceTarget } from "./model.ts";
+import { approveDecision, dataSourceTarget } from "./model.ts";
 import { REVOKE_WITHDRAWS } from "./revokeWins.ts";
 import { useSettleCoveredApprovals } from "./settle.ts";
 
@@ -228,7 +230,20 @@ const answered = () =>
 const ALLOW = Decisions.Allow({ remember: true, dataScope: "target" });
 
 /** What the settler sends for the user: this request only, never a rule on the Host. */
-const ONCE = Decisions.Allow({ remember: false, dataScope: "target" });
+const ONCE = Decisions.Allow({ remember: false });
+
+/** The card's own Approve, with the scope it shows: only it leaves a rule. */
+const approve = (at: ApprovalTarget) => decide(at, approveDecision("target"));
+
+test("an Approve that shows no scope answers its own request only (V-382)", async () => {
+  const { ids, first } = twoAsking();
+
+  await quickApprove({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+  await act(drained);
+
+  expect(answered()).toEqual([[ids[0], ONCE]]);
+  expect(decisionStore.getState().grants).toEqual([]);
+});
 
 test("approving one session's request answers another's for the same target, once (F3)", async () => {
   const { ids, first } = twoAsking();
@@ -358,6 +373,25 @@ test("an unsent Deny reason goes when its request leaves pending, card shown or 
   raise(store, ids[0], null);
 
   await waitFor(() => expect(Object.keys(denyStore.getState())).toEqual([kept]));
+});
+
+test("a sent Deny's reason goes once its request leaves pending, with no card shown (V-393)", async () => {
+  const { ids, first, store } = twoAsking();
+  const write = fixtureWriteApproval(undefined, { sessionId: ids[0] });
+  const key = hostApprovalKey(DATA_AT.hostKey, write);
+  const reason = "sentinel: pasted by mistake";
+
+  raise(store, ids[0], write);
+  await act(() =>
+    answerWrite(key, { hostKey: DATA_AT.hostKey, request: write }, Decisions.Deny({ reason }), {
+      kind: "denied",
+      reason,
+    })
+  );
+  expect(answers.get(key).value).toBe("done");
+
+  raise(store, ids[0], first);
+  await waitFor(() => expect(answers.get(key).value).toBe("idle"));
 });
 
 /** RespondToApproval held until the test answers it, as a slow Host's ack. */

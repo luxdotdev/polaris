@@ -107,6 +107,14 @@ request, consumed once for its session and active Turn; it never authorizes a wr
 Remote execute still requires remembered read approval, writes enabled and a separate approval
 for each statement.
 
+Access rules are folded from the event log only: a revoke is a Daemon-only `DataAccessRevoked` event,
+committed with the withdrawals it causes (ENG-1628, V-395). The writes policy stays a Host setting in
+`data.sqlite`. A Teammate's answer decides for the session shared with them, never for the Host or
+for another session on the same card (V-396).
+
+Allow once is the only answer from a place that doesn't show the scope: a notification, the Inbox, a
+hover card, the shortcut, or a Host shared with you (ENG-1628, V-382).
+
 
 ## RW write fixes (ENG-645)
 
@@ -126,3 +134,15 @@ Implementation and limits: [Data README, Writes](../../apps/daemon/src/data/READ
 - F12: complete Bytes keys bind as bytes; unsupported or display-only keys fail with a reason.
 - F13: write semaphores are per target and retain no idle entries.
 - F14: recovery marks running writes unknown; default denial names the write.
+
+## Read redaction (ENG-1643)
+
+A result column's name is whatever the statement gave it, so an agent's read is judged by where the
+value came from. The Daemon decides inside the read's own transaction, before rows leave the data
+layer, and fails closed: a column with no known origin is hidden once the statement can carry a
+credential to it. Statements over tables without credential columns are unaffected.
+
+- PostgreSQL uses the origins in RowDescription, and `pg_locks` for the tables behind views and functions.
+- Bun's MySQL driver gives a table alias but no original column name, and SQLite's gives neither, so
+  both use the server's own token rules with the catalog's column lists.
+- Only agents' reads are redacted this way; the user's own Data reads show what the database returns.

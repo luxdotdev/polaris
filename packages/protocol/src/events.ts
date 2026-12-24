@@ -9,6 +9,7 @@ import { queuedTurnEventFields } from "./queuedTurns.ts";
 import { constellationEventFields, resourceEventFields } from "./constellation/events.ts";
 import { ConstellationId } from "./constellation/domain.ts";
 import {
+  DataSourceApproval,
   AgentSession,
   BackgroundTask,
   ApprovalDecision,
@@ -98,6 +99,11 @@ export const DomainEvent = Schema.TaggedUnion({
   },
   SessionStartLimitChanged: { sessionId: SessionId, limit: Schema.NullOr(SessionStartLimit) },
   HostSessionStartLimitChanged: { limit: SessionStartLimit },
+  /**
+   * The user revoked agents' access to a data source and its server (ADR 0091): what was allowed or
+   * denied before it no longer counts. Left out of every stream; only the Daemon reads it.
+   */
+  DataAccessRevoked: { target: DataSourceApproval },
   SessionStateChanged: {
     sessionId: SessionId,
     state: SessionState,

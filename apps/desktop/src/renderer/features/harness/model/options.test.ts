@@ -122,6 +122,20 @@ describe("Harness options", () => {
     });
   });
 
+  test("not supported: the Host's own words, with no setup line, docs or start (ENG-1787)", () => {
+    const [claude] = harnessOptions(report(probe("claude", "unsupported", null)), []);
+
+    expect(claude).toMatchObject({
+      startable: false,
+      listed: false,
+      setupLine: null,
+      docsUrl: null,
+      signInArgv: null,
+      detail: "said the Harness",
+    });
+    expect(reasonLine(claude!)).toBe("Claude Code · not supported on this host");
+  });
+
   test("Muse setup copy doesn't send users to a nonexistent guide", () => {
     const [missing] = harnessOptions(report(probe("muse", "not-installed")), []);
     const [outdated] = harnessOptions(report(probe("muse", "outdated", "1.4.27")), []);

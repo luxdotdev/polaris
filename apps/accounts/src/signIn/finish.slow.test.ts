@@ -154,6 +154,26 @@ test("when GitHub stays down the page says so, and Try again finishes the same s
   expect(exchanged.status).toBe(200);
 });
 
+test.each([
+  { path: "/api/v3/user", status: 403 },
+  { path: "/api/v3/user/emails", status: 429 },
+])(
+  "a $status from $path says GitHub refused, and Try again finishes the sign-in",
+  async (refusal) => {
+    const jar = new CookieJar();
+    accounts.github.failNext(refusal.path, [refusal.status]);
+    const { response, url } = await accounts.browse(signInUrl(), jar);
+    const page = await response.text();
+    expect(new URL(url).pathname).toBe("/sign-in/failed");
+    expect(response.status).toBe(502);
+    expect(page).toContain("GitHub refused the request");
+
+    const again = tryAgainLink(page);
+    expect(again).toBe(signInUrl());
+    expect((await accounts.browse(again ?? "", jar)).url).toStartWith(`${CALLBACK}?code=`);
+  }
+);
+
 /** Where the failure page's Try again leads for `again`, or undefined without one. */
 const retryFrom = async (again: string) => {
   const url = new URL(`${accounts.origin}/sign-in/failed`);

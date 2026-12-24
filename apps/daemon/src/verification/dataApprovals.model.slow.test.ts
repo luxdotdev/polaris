@@ -7,18 +7,21 @@ import {
   Turn,
   TurnId,
   ApprovalDecision,
+  Actor,
   ApprovalRequest,
   DataSource,
   DomainEvent,
   EventEnvelope,
+  PersonId,
   RequestId,
   Sequence,
+  ShareId,
 } from "@polaris/protocol";
 import { Schema } from "effect";
 import fc from "fast-check";
 import { decideSession } from "../engine/session.ts";
 import { started } from "../data/approvals.testing.ts";
-import { ApprovalStore, targetOf } from "../data/approvalStore.ts";
+import { ApprovalStore, TEAMMATE_ANSWERED, targetOf } from "../data/approvalStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
@@ -58,6 +61,8 @@ test(
               "server",
               "once",
               "deny",
+              "teammate",
+              "teammate-deny",
               "revoke",
               "restart",
               "local",
@@ -125,7 +130,8 @@ test(
                 exact,
                 servers,
                 local,
-                writes
+                writes,
+                apply
               );
 
               if (step.action === "restart") repository = new ApprovalStore(db);
@@ -153,6 +159,14 @@ test(
   },
   pbtTimeout(RUNS, 100)
 );
+
+const JOINED = "joined";
+
+const teammate = Actor.cases.Teammate.make({
+  shareId: ShareId.make("share"),
+  personId: PersonId.make("person"),
+  name: "Rowan",
+});
 
 function decideApproval(
   record: typeof started,
@@ -194,6 +208,8 @@ function decideApproval(
   expect(record.session.state).toBe("needs-you");
 
   repository.join(id, record.session.id, turn.id);
+  // Another Agent Session waits on the same card.
+  repository.join(id, JOINED, JOINED);
 
   if (action === "end") {
     const ended = decideSession(record, {
@@ -206,7 +222,7 @@ function decideApproval(
     });
 
     apply(ended.events);
-    expect(repository.outcome(id)?.status).toBe("denied");
+    expect(repository.outcome(id, record.session.id)?.status).toBe("denied");
     expect(ended.next.context.record!.pending.size).toBe(0);
 
     const next = new Turn({
@@ -223,10 +239,10 @@ function decideApproval(
   }
 
   const decision =
-    action === "deny"
+    action === "deny" || action === "teammate-deny"
       ? ApprovalDecision.cases.Deny.make({ reason: "No" })
       : ApprovalDecision.cases.Allow.make({
-          remember: action !== "once",
+          remember: action !== "once" && action !== "teammate",
           dataScope: action === "server" ? "server" : "target",
         });
 
@@ -237,15 +253,36 @@ function decideApproval(
     resolvedBy: "test",
   });
 
-  apply(closed.events);
+  const byTeammate = action === "teammate" || action === "teammate-deny";
+  apply(
+    byTeammate
+      ? closed.events.map((event) =>
+          DomainEvent.matchOrElse(
+            event,
+            {
+              ApprovalResolved: (resolved) =>
+                DomainEvent.cases.ApprovalResolved.make({ ...resolved, actor: teammate }),
+            },
+            () => event
+          )
+        )
+      : closed.events
+  );
   record = closed.next.context.record!;
   expect(record.session.state).toBe("working");
   expect(record.pending.size).toBe(0);
 
-  if (action === "once") {
+  if (action === "once" || action === "teammate") {
     expect(repository.consume(id, record.session.id, turn.id, target)).toBe(true);
     expect(repository.consume(id, record.session.id, turn.id, target)).toBe(false);
+    expect(repository.consume(id, JOINED, JOINED, target)).toBe(action === "once");
   }
+
+  if (byTeammate)
+    expect(repository.outcome(id, JOINED)).toEqual({
+      status: "expired",
+      reason: TEAMMATE_ANSWERED,
+    });
 
   return record;
 }
@@ -300,11 +337,12 @@ function applyPolicy(
   exact: Map<number, "approved" | "denied">,
   servers: Set<string>,
   local: Set<number>,
-  writes: Map<number, { local: boolean; policy: "ask" | "off" }>
+  writes: Map<number, { local: boolean; policy: "ask" | "off" }>,
+  apply: (events: ReadonlyArray<DomainEvent>) => void
 ) {
   switch (action) {
     case "revoke":
-      repository.change(target, undefined, true);
+      apply([DomainEvent.cases.DataAccessRevoked.make({ target: targetOf(target) })]);
       exact.delete(index);
       servers.delete(key);
       writes.delete(index);
@@ -320,7 +358,7 @@ function applyPolicy(
       return true;
     case "writes":
     case "writes-ask":
-      repository.change(target, action === "writes" ? "off" : "ask");
+      repository.setWrites(target, action === "writes" ? "off" : "ask");
       writes.set(index, { local: local.has(index), policy: action === "writes" ? "off" : "ask" });
 
       return true;

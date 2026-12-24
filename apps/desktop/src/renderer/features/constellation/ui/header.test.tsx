@@ -54,6 +54,7 @@ const mount = (name: string) => {
           progress={false}
           onStatsOpen={() => undefined}
           ledBy="led by this session"
+          onUnarchiveLead={null}
           picker={{ led: [], harness: "claude-code", onPick: () => undefined }}
         />
       </div>

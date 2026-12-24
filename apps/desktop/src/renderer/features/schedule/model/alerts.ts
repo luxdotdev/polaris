@@ -90,7 +90,7 @@ const lastTrouble = (schedule: ScheduleData, now: Date): string | null => {
 
 const PAUSE_LANE: Readonly<Record<NonNullable<ScheduleData["pauseReason"]>, string>> = {
   requested: "paused",
-  user: "paused",
+  user: "paused by you",
   failures: `paused · ${SCHEDULE_FAILURE_LIMIT} firings failed`,
   target: "paused · its session was archived",
   invalid: "paused · its time can't be worked out",

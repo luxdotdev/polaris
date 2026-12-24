@@ -33,6 +33,12 @@ const acceptMaxBody = 40 + SHELL_ACCEPT_MAX_TEXT_BYTES * 2;
 
 const acceptDrainCap = 8192;
 
+/** Seconds a request's next byte may take: it was sent whole, so only the link is slow. */
+const acceptWait = "2";
+
+/** Seconds of silence that end the rest of a spoiled request. */
+const acceptQuiet = "0.25";
+
 const fishAbortHex = Array.from({ length: 127 }, (_, index) => index + 1)
   .filter((code) => !(code >= 0x30 && code <= 0x3f) && code !== 0x5f)
   .map((code) => code.toString(16).padStart(2, "0"))
@@ -102,27 +108,34 @@ _polaris_accept() {
   emulate -L zsh
   local MATCH MBEGIN MEND
   local -a match mbegin mend
-  local body='' ch='' done=0 over=0 drained=0
-  while IFS= builtin read -r -k 1 -t 0.25 ch; do
-    if [[ $ch == _ ]]; then
-      done=1
-      break
-    fi
+  local body='' ch='' done=0 bad=0 drained=0 wait=${acceptWait}
+  while IFS= builtin read -r -k 1 -t $wait ch; do
     case $ch in
+      _)
+        done=1
+        break
+        ;;
       0|1|2|3|4|5|6|7|8|9|:|';'|'<'|'='|'>'|'?')
-        if (( ${expand}#body} < ${acceptMaxBody} )); then
+        if (( !bad && ${expand}#body} < ${acceptMaxBody} )); then
           body+=$ch
-        else
-          over=1
-          (( ++drained > ${acceptDrainCap} )) && break
+          continue
         fi
+        bad=1
+        ;;
+      $'\r'|$'\n'|$'\003'|$'\033')
+        return 0
+        ;;
+      ''|[[:cntrl:]])
+        # A stray byte: swallow the rest too, or its nonce would be typed on the line (V-170).
+        bad=1 wait=${acceptQuiet}
         ;;
       *)
         return 0
         ;;
     esac
+    (( ++drained > ${acceptDrainCap} )) && break
   done
-  (( done && !over )) || return 0
+  (( done && !bad )) || return 0
   [[ $CONTEXT == start ]] || return 0
   local len=${expand}#body}
   (( len >= 44 && len <= ${acceptMaxBody} && len % 2 == 0 )) || return 0
@@ -298,27 +311,34 @@ _polaris_accept_apply() {
   READLINE_POINT=${expand}#before}
 }
 _polaris_accept_run() {
-  local body='' ch='' done=0 over=0 drained=0
-  while IFS= builtin read -r -s -d '' -n 1 -t 0.25 ch; do
-    if [[ $ch == _ ]]; then
-      done=1
-      break
-    fi
+  local body='' ch='' done=0 bad=0 drained=0 wait=${acceptWait}
+  while IFS= builtin read -r -s -d '' -n 1 -t $wait ch; do
     case $ch in
+      _)
+        done=1
+        break
+        ;;
       0|1|2|3|4|5|6|7|8|9|:|';'|'<'|'='|'>'|'?')
-        if (( ${expand}#body} < ${acceptMaxBody} )); then
+        if (( !bad && ${expand}#body} < ${acceptMaxBody} )); then
           body+=$ch
-        else
-          over=1
-          (( ++drained > ${acceptDrainCap} )) && break
+          continue
         fi
+        bad=1
+        ;;
+      $'\r'|$'\n'|$'\003'|$'\033')
+        return 0
+        ;;
+      ''|[[:cntrl:]])
+        # A stray byte: swallow the rest too, or its nonce would be typed on the line (V-170).
+        bad=1 wait=${acceptQuiet}
         ;;
       *)
         return 0
         ;;
     esac
+    (( ++drained > ${acceptDrainCap} )) && break
   done
-  (( done && !over )) || return 0
+  (( done && !bad )) || return 0
   local len=${expand}#body}
   (( len >= 44 && len <= ${acceptMaxBody} && len % 2 == 0 )) || return 0
   local hex=${expand}body//:/a}
@@ -398,6 +418,7 @@ _polaris_preexec() {
   builtin printf '${c}${nonceField}\007' "$_polaris_nonce"
 }
 _polaris_debug() {
+  _polaris_trap=fired
   if [[ -z ${expand}_polaris_bootstrapping-} && ${expand}_polaris_armed-} == 1 && $BASH_COMMAND != _polaris_before_prompt\ * ]]; then
     _polaris_armed=0
     _polaris_preexec
@@ -406,6 +427,7 @@ _polaris_debug() {
 }
 _polaris_before_prompt() {
   _polaris_armed=0
+  if [[ -z ${expand}_polaris_bootstrapping-} ]]; then _polaris_trap=idle; fi
   return "$1"
 }
 _polaris_prompt() {
@@ -422,7 +444,7 @@ _polaris_prompt() {
   PS1=${expand}PS1%"$right"}$right
   export -n PS0 PS1
   _polaris_cwd "${expand}HOSTNAME-}"
-  if [[ ${expand}_polaris_accept_ok-} == 1 ]]; then
+  if [[ ${expand}_polaris_accept_ok-} == 1 && ${expand}_polaris_trap-} != idle ]]; then
     builtin printf '${acceptAnnounce}' "$_polaris_nonce"
   fi
   _polaris_armed=1
@@ -455,8 +477,12 @@ elif (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)
     PROMPT_COMMAND="${expand}PROMPT_COMMAND-}"$'\n''_polaris_prompt'
   fi
 else
+  # Only this trap reports 133;C here, and an accept needs it, so a prompt announces one only
+  # once the trap has fired for it; the user's own DEBUG trap leaves accepting off (V-171).
+  _polaris_trap=idle
   if [[ -z $(trap -p DEBUG) ]]; then
     trap '_polaris_debug' DEBUG
+    _polaris_trap=fired
     PROMPT_COMMAND='_polaris_before_prompt "$?"'$'\n'"${expand}PROMPT_COMMAND-}"
   fi
   PROMPT_COMMAND="${expand}PROMPT_COMMAND-}"$'\n''_polaris_prompt'

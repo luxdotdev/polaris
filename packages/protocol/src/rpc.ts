@@ -194,6 +194,8 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
    * Older Daemons leave it out.
    */
   unseenSince: Schema.optionalKey(Schema.NullOr(Timestamp)),
+  /** The latest Turn, whoever started it: what a Stop names. Absent before one, and from older Daemons. */
+  latestTurnId: Schema.optionalKey(TurnId),
 }) {}
 
 const SessionAttentionFields = {

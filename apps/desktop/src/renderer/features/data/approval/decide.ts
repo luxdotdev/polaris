@@ -3,24 +3,20 @@
  * decision Approve sends from any path, and what this device already decided, so each view agrees.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  DataSource,
-  OriginScope,
-  SessionId,
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type DataSource,
+  type OriginScope,
+  plainAlwaysAllowed,
+  type SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
-import { approveOrigin, neededScope, originTarget } from "../../requests/approval/model.ts";
-import {
-  approveDecision,
-  type DataScope,
-  type DataSourceTarget,
-  dataSourceTarget,
-} from "./model.ts";
+import { neededScope, originTarget } from "../../requests/approval/model.ts";
+import { type DataScope, type DataSourceTarget, dataSourceTarget } from "./model.ts";
 import { type Answer, approvalAnswers } from "./answer.ts";
 
 /**
@@ -40,7 +36,7 @@ interface State {
   /** The scope each Origin Approval's card shows; what its Send needs until the user picks. */
   readonly originScopes: Readonly<Record<string, OriginScope>>;
   /** Requests this device answered, until the Daemon resolves them. */
-  readonly decided: Readonly<Record<string, "approved" | "denied">>;
+  readonly decided: Readonly<Record<string, Answer>>;
   /** Targets approved here, for the other requests pending when the Host took the Approve. */
   readonly grants: ReadonlyArray<Grant>;
 }
@@ -64,15 +60,7 @@ export const setApprovalScope = (key: string, scope: DataScope) =>
 export const useDecidedHere = (key: string) =>
   useStore(decisionStore, (s) => s.decided[key] ?? null);
 
-/** An Origin Approval's scope: the user's pick, else what the waiting Send needs. */
-export const originApprovalScope = (key: string, request: ApprovalRequest): OriginScope => {
-  const target = originTarget(request);
-
-  return (
-    decisionStore.getState().originScopes[key] ?? (target === null ? "reads" : neededScope(target))
-  );
-};
-
+/** An Origin Approval's scope as its card shows it: the user's pick, else what its Send needs. */
 export const useOriginApprovalScope = (key: string, needed: OriginScope): OriginScope =>
   useStore(decisionStore, (s) => s.originScopes[key] ?? needed);
 
@@ -97,24 +85,28 @@ export const notePending = (pending: ReadonlyMap<string, ReadonlySet<string>>) =
 const hasCard = (request: ApprovalRequest) =>
   dataSourceTarget(request) !== null || originTarget(request) !== null;
 
-/**
- * Approve from any path: a Data Source Approval's is the card's, remembered; writes and profiles run once;
- * others as asked.
- */
-export const allowFor = (
-  key: string,
-  request: ApprovalRequest,
-  remember: boolean
-): ApprovalDecision => {
-  if (request.dataWrite !== undefined || request.profileAttach !== undefined)
-    return Decisions.Allow({ remember: false });
+/** Allows this request only. An origin's names what its Send needs: older Daemons deny a write without it. */
+export const allowOnce = (request: ApprovalRequest): ApprovalDecision => {
+  const origin = originTarget(request);
 
-  if (originTarget(request) !== null) return approveOrigin(originApprovalScope(key, request));
-
-  return dataSourceTarget(request) === null
-    ? Decisions.Allow({ remember })
-    : approveDecision(approvalScope(key));
+  return origin === null
+    ? Decisions.Allow({ remember: false })
+    : Decisions.Allow({ remember: false, originScope: neededScope(origin) });
 };
+
+/**
+ * Approve from a place that doesn't show the request's scope (a notification, the inbox, a hover
+ * card, the shortcut): once, whatever scope its card holds, unless "always" was asked and has no
+ * scope to show (V-382). Only the card remembers a Data Source or an origin.
+ */
+export const allowFor = (request: ApprovalRequest, remember: boolean): ApprovalDecision =>
+  remember && plainAlwaysAllowed(request)
+    ? Decisions.Allow({ remember: true })
+    : allowOnce(request);
+
+/** What such a place calls it: "Allow once" where the request's own card would remember more. */
+export const approveLabel = (request: ApprovalRequest) =>
+  hasCard(request) ? "Allow once" : "Approve";
 
 /**
  * Whether an Allow may outlive its request. Never on a Host shared with you: a Teammate allows
@@ -124,14 +116,12 @@ export const offersRemember = (request: ApprovalRequest, theirs: boolean) =>
   !theirs && request.profileAttach === undefined;
 
 /**
- * No path offers "Always allow" for a Data Source or Origin Approval (its card chooses), write
- * or profile, nor for headed input, which the Daemon never always-allows; nor to a Teammate.
+ * "Always allow" is offered only where the Daemon takes it with no scope: never for a Data Source
+ * or Origin Approval (its card chooses), a write, a profile, headed input or a Grant asked each
+ * time; nor to a Teammate.
  */
 export const offersAlwaysAllow = (request: ApprovalRequest, theirs: boolean) =>
-  offersRemember(request, theirs) &&
-  !hasCard(request) &&
-  request.dataWrite === undefined &&
-  request.kind !== "headed-input";
+  offersRemember(request, theirs) && plainAlwaysAllowed(request);
 
 /** The same server, database, user and provider branch, as the Daemon keys an approval (V-390). */
 export const sameTarget = (
@@ -165,6 +155,13 @@ export const sourceForTarget = (
 const answeredOnce = (request: ApprovalRequest) =>
   dataSourceTarget(request) !== null || request.dataWrite !== undefined;
 
+/** An answer sent for the user follows an approval already there, so it isn't `once`. */
+const answerOf = (request: ApprovalRequest, decision: ApprovalDecision, auto: boolean): Answer => {
+  if (!Predicate.isTagged(decision, "Allow")) return "denied";
+
+  return decision.remember || auto || !hasCard(request) ? "approved" : "once";
+};
+
 /**
  * Records a decision being sent, so every view of the request shows it at once. False for a Data
  * Source Approval or write whose answer is in flight, taken, or refused when sent for the user.
@@ -175,7 +172,7 @@ export const noteDecision = (
   decision: ApprovalDecision,
   auto = false
 ) => {
-  const answer: Answer = Predicate.isTagged(decision, "Allow") ? "approved" : "denied";
+  const answer = answerOf(request, decision, auto);
 
   if (answeredOnce(request) && !approvalAnswers.send(key, { type: "send", answer, auto }))
     return false;

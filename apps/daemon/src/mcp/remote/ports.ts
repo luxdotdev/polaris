@@ -26,7 +26,8 @@ export interface RemotePorts {
   readonly dispatch: Engine["Service"]["dispatch"];
   /**
    * Every Harness this Host knows, in the order the Host lists them. Finding out what is ready
-   * runs their programs, unless `cached`: then only what is known already.
+   * runs their programs, unless `cached`: then only what is known already. Neither runs a usage
+   * check: a Harness only its usage tells about is `unknown` until the user's own probe (ENG-1290).
    */
   readonly harnesses: (
     cached?: "cached"

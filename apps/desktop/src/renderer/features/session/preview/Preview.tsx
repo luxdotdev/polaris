@@ -7,8 +7,6 @@ import { profileAttach } from "./profileAttachScene.ts";
 import {
   Capability,
   ContextUsage,
-  HARNESS_CATALOGUE,
-  type HarnessStatus,
   HostId,
   Sequence,
   UsageStreamItem,
@@ -54,6 +52,7 @@ import {
   workspaceId,
   worktree,
 } from "./fixtures.ts";
+import { availability } from "./availability.ts";
 import { fanOut } from "./fanOutScene.ts";
 import { didntStop, stopping } from "./stoppingScene.ts";
 import { suggestedReply } from "./suggestedReplyScene.ts";
@@ -344,70 +343,6 @@ const previewModels = (scene: Scene, harness: "claude" | "codex") => {
 
 const harnessOf = (input: RequestInput<RequestMethod>) =>
   "harness" in input && input.harness === "codex" ? "codex" : "claude";
-
-type Probe = readonly [status: HarnessStatus, version: string | null];
-
-/**
- * What each scene's Host has: mostly ready; on "setup" a sign-in and not-installed ones;
- * on "none-ready" nothing ready (an outdated Claude Code, below the floor).
- */
-const HOSTS: Readonly<Record<"default" | "setup" | "none-ready", Readonly<Record<string, Probe>>>> =
-  {
-    default: {
-      claude: ["ready", "2.1.283"],
-      codex: ["ready", "0.157.1"],
-      opencode: ["ready", "1.18.33"],
-      antigravity: ["outdated", "1.5.0"],
-      copilot: ["not-installed", null],
-    },
-    setup: {
-      claude: ["ready", "2.1.283"],
-      codex: ["needs-sign-in", "0.157.1"],
-      opencode: ["not-installed", null],
-      antigravity: ["outdated", "1.5.0"],
-      copilot: ["not-installed", null],
-    },
-    "none-ready": {
-      claude: ["outdated", "2.0.9"],
-      codex: ["not-installed", null],
-      opencode: ["needs-sign-in", "1.18.33"],
-      antigravity: ["not-installed", null],
-      copilot: ["not-installed", null],
-    },
-  };
-
-const hostFor = (scene: Scene) =>
-  HOSTS[scene === "setup" || scene === "none-ready" ? scene : "default"];
-
-const ALL_MODES = ["plan", "supervised", "auto-edits", "auto", "full-access"] as const;
-
-/** As the Daemon reports them: Cursor CLI refuses supervised (ENG-1052), fx plan and auto-edits (ENG-1252). */
-const REFUSING_MODES = new Map<string, ReadonlyArray<(typeof ALL_MODES)[number]>>([
-  ["cursor", ["plan", "auto-edits", "auto", "full-access"]],
-  ["fx", ["supervised", "auto", "full-access"]],
-]);
-
-const availability = (scene: Scene) => {
-  const probes = hostFor(scene);
-
-  return {
-    harnesses: HARNESS_CATALOGUE.map((entry) => {
-      const [status, version] = probes[entry.kind] ?? ["ready", entry.minVersion];
-
-      return {
-        harness: entry.kind,
-        status,
-        version,
-        minVersion: entry.minVersion,
-        signInKind: status === "ready" && entry.kind === "claude" ? "Claude Max" : null,
-        detail: null,
-        signInArgv: status === "not-installed" ? null : [...entry.setup.signInCommand],
-        permissionModes: REFUSING_MODES.get(entry.kind) ?? ALL_MODES,
-      };
-    }),
-    checkedAt: "2026-09-30T00:00:00.000Z",
-  };
-};
 
 /** The feeds the session view opens: availability and Plan Limits, sent once. */
 const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {

@@ -44,16 +44,21 @@ import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
 import { detachedOwners } from "./detachedOwners.ts";
+import type { BarredAtCommit } from "./queueAccess.ts";
+import type { BarredTurn } from "./session.inputs.ts";
 import type { ShellJob } from "./shellCommands.ts";
 
 type AtCommit<A> = (
   record: SessionRecord | undefined,
   model: ReadModel,
-  assigned: AttemptId | null | undefined
+  assigned: AttemptId | null | undefined,
+  barred: ReadonlyArray<BarredTurn>
 ) => A;
 
 interface SignalOptions {
-  readonly readTurnAssignment: true;
+  readonly readTurnAssignment?: true;
+  /** The queued Turns to drop, read inside the commit (`queueAccess.ts`); none when left out. */
+  readonly barred?: BarredAtCommit;
 }
 
 export type SignalResult = CommitResult & { readonly effects: ReadonlyArray<SessionEffect> };
@@ -180,7 +185,9 @@ const make = Effect.gen(function* () {
       decide: (model, _protect, _staged, assigned) => {
         const record = model.sessions.get(sessionId);
 
-        return Effect.succeed(f(record, model, assigned));
+        return Effect.map(options?.barred?.(model) ?? Effect.succeed([]), (barred) =>
+          f(record, model, assigned, barred)
+        );
       },
     });
 
@@ -241,8 +248,8 @@ const make = Effect.gen(function* () {
 
       const result = yield* recordDecision(
         sessionId,
-        (record, model, assigned) => {
-          let decision = decideSession(record, input(record, model, assigned));
+        (record, model, assigned, barred) => {
+          let decision = decideSession(record, input(record, model, assigned, barred));
           const refusal = wakingBudgetRefusal(model, record, decision.events);
 
           if (refusal !== null)

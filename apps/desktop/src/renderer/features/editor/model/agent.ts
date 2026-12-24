@@ -3,14 +3,14 @@
  * your file"; Paper E3). The explorer feeds what the session feed knows; the
  * lines it wrote come from the disk changes the editor reloads.
  */
-import type { HarnessKind, SessionId } from "@polaris/protocol";
+import type { HarnessKind, SessionId, TurnId } from "@polaris/protocol";
 
 export interface AgentEdit {
   readonly sessionId: SessionId;
   /** The session's title ("Polaris planning"). */
   readonly title: string;
   readonly harness: HarnessKind;
-  readonly turnId: string;
+  readonly turnId: TurnId;
   /** 1-based, as "turn 24". */
   readonly turnNumber: number;
   /** ISO; "elapsed" counts from it. */

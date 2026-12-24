@@ -240,7 +240,7 @@ export const createAuthorship = () => {
   let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
   let seen: Caret | null = null;
   let pending: Array<PendingEdit> = [];
-  let acceptRedraw: "idle" | "waiting" | "inPrompt" = "idle";
+  let acceptRedraw: "idle" | "waiting" | "inPrompt" | "redrawn" = "idle";
   // Whether this prompt began at an authenticated inputStart; origin alone can't tell.
   let promptSigned = false;
   // onKey fires just before the onData a key produces; a paste or IME arrives without it.
@@ -296,8 +296,14 @@ export const createAuthorship = () => {
         return;
       }
 
-      if (authenticated && kind === "inputStart" && acceptRedraw !== "idle") {
-        acceptRedraw = "idle";
+      if (
+        authenticated &&
+        kind === "inputStart" &&
+        (acceptRedraw === "waiting" || acceptRedraw === "inPrompt")
+      ) {
+        // Only the accept, and keys after it, may explain what this prompt shows first.
+        acceptRedraw = "redrawn";
+        pending = pending.slice(pending.findLastIndex((edit) => edit.kind === "accept"));
         seen = EMPTY;
 
         return;
@@ -306,6 +312,9 @@ export const createAuthorship = () => {
       reset(authenticated && kind === "inputStart");
     },
     observe(caret: Caret) {
+      // An empty line after the redraw's 133;B: this is a new prompt, not the accept's (V-192).
+      if (acceptRedraw === "redrawn" && sameCaret(caret, EMPTY)) return reset(true);
+
       if (sameCaret(seen, caret)) return;
 
       // A shell clearing the line before re-emitting 133;A/B isn't the accepted text yet.
@@ -370,7 +379,7 @@ export const createAuthorship = () => {
 
       push(edits);
     },
-    /** Ctrl+C, Ctrl+D, Ctrl+O or Enter: whatever was pending, an accept included, is void. */
+    /** A key that may end the line (Enter, Ctrl+C, Ctrl+G): all pending, accepts too, is void. */
     interrupt() {
       acceptRedraw = "idle";
 

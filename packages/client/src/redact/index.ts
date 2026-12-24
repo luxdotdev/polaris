@@ -11,9 +11,9 @@ import {
   bearer,
   bearerCredential,
   bearerKey,
-  namesSecret,
   call,
   callCredential,
+  elementCredentials,
   netrcCredential,
   sql,
   sqlCredential,
@@ -22,11 +22,10 @@ import {
   userinfo,
   userinfoCredential,
   xml,
-  xmlCredential,
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
-import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, lineEnd, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
+import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./pairs.ts";
+import { credential, forgetText, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -67,7 +66,6 @@ export const tokensWith = (keySource: string) => {
     configset: at("configset"),
     flag: at("flag"),
     xml: at("xml"),
-    xattrs: at("xattrs"),
     tlabel: at("tlabel"),
     kpre: at("kpre"),
     label: at("label"),
@@ -82,56 +80,6 @@ export const tokensWith = (keySource: string) => {
 
 /** The scanner's pattern and the number of each of its groups. */
 export type Tokens = ReturnType<typeof tokensWith>;
-
-let attributeTokens: Tokens | undefined;
-
-// A value ends at its quote, or with the tag when a `>` inside the value cut the attributes short.
-const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(["'])[^]*?(?:\3|(?=>?$))/g;
-
-// A quoted attribute may break lines around `=` or in its value, which the key rule does not read.
-const hideNamedAttributes = (attributes: string): string => {
-  const valueToo = namesSecret(attributes);
-
-  return attributes.replace(quotedAttribute, (whole: string, name: string, equals: string) =>
-    sensitive(name) || (valueToo && /^value$/i.test(name)) ? `${name}${equals}${marker}` : whole
-  );
-};
-
-const closedValue = /(["'])[^]*?\1/g;
-
-// A `>` inside a quoted value cut the attributes short: where that value really ends.
-const cutValueEnd = (text: string, attributes: string, end: number): number => {
-  const quote = /["']/.exec(attributes.replace(closedValue, ""))?.[0];
-
-  if (quote === undefined) return end;
-  const close = text.indexOf(quote, end);
-
-  return close === -1 ? lineEnd(text, end) : close + 1;
-};
-
-// The outer scan is mid-match on its own pattern, so attributes are read with a second one.
-const redactAttributes = (attributes: string): string => {
-  const hidden = hideNamedAttributes(attributes);
-  const redacted = redactWith(hidden, attributeTokens ?? tokensWith(key.source));
-
-  attributeTokens = redacted.tokens;
-
-  return redacted.text;
-};
-
-// Any element: the key rule reads an attribute on one line, so only line-broken ones need this.
-const brokenAttributes = (
-  text: string,
-  attributes: string | undefined,
-  offset: number
-): Range | undefined => {
-  if (attributes === undefined || !/[\r\n]/.test(attributes)) return;
-
-  if (hideNamedAttributes(attributes) === attributes) return;
-  const end = cutValueEnd(text, attributes, offset + attributes.length);
-
-  return { start: offset, end, replacement: redactAttributes(attributes) };
-};
 
 // Either the word or what follows `=` may be the secret, so the word goes with the key rule's value.
 const keyedBearer = (text: string, offset: number): Range | undefined => {
@@ -153,33 +101,9 @@ const keyedBearer = (text: string, offset: number): Range | undefined => {
   return { start: word.start, end: Math.max(plain, value?.end ?? word.end) };
 };
 
-// An element's content is hidden and its attributes are scanned, not skipped (V-249).
-const elementRange = (
-  text: string,
-  name: string,
-  attributes: string | undefined,
-  offset: number
-): Range | undefined => {
-  const range = xmlCredential(text, name, attributes, offset);
-
-  if (range === undefined) return brokenAttributes(text, attributes, offset);
-
-  if (range.start <= offset + 1) return range;
-  const opening = text.slice(offset, range.start);
-  const safe = redactAttributes(opening);
-
-  if (safe === opening) return range;
-  const content = range.keep === true ? text.slice(range.start, range.end) : marker;
-
-  return { start: offset, end: range.end, replacement: `${safe}${content}` };
-};
-
 type Found = { readonly text: string; readonly match: RegExpExecArray; readonly offset: number };
 
 const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
-  const element = match[tokens.xml];
-
-  if (element !== undefined) return elementRange(text, element, match[tokens.xattrs], offset);
   const head = match[tokens.tlabel];
 
   if (head !== undefined) return tupleCredential(text, head, match.index, offset);
@@ -235,7 +159,13 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Rang
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
 };
 
-type Scan = { tokens: Tokens; chunks: string[] | undefined; copied: number };
+type Scan = {
+  tokens: Tokens;
+  chunks: string[] | undefined;
+  copied: number;
+  /** An element's credentials ahead of the scan, by start: the text between is scanned as usual. */
+  readonly ahead: Range[];
+};
 
 const push = (scan: Scan, kept: string, replaced: string) => {
   scan.chunks ??= [];
@@ -260,10 +190,60 @@ const redactUrl = (text: string, match: RegExpExecArray, url: string, scan: Scan
   scan.copied = scan.tokens.pattern.lastIndex;
 };
 
-const replacementOf = (text: string, range: Range): string => {
-  if (range.replacement !== undefined) return range.replacement;
+// A range grown over the ones ahead that it runs into, or cut where an element's content follows.
+const absorb = (text: string, range: Range, { ahead }: Scan): Range => {
+  const next = ahead[0];
 
-  return range.keep === true ? text.slice(range.start, range.end) : marker;
+  if (next?.whole === true && next.start === range.start) return ahead.shift() ?? range;
+  let end = range.end;
+
+  while (ahead[0] !== undefined && ahead[0].start < end) {
+    const { after } = ahead[0];
+
+    if (after !== undefined && after > range.start) {
+      end = after;
+      break;
+    }
+
+    end = Math.max(end, ahead.shift()?.end ?? end);
+  }
+
+  return end === range.end ? range : (credential(text, range.start, end) ?? range);
+};
+
+const redactRange = (text: string, found: Range, scan: Scan) => {
+  const range = absorb(text, found, scan);
+  const kept = text.slice(scan.copied, range.start);
+
+  push(scan, kept, range.keep === true ? text.slice(range.start, range.end) : marker);
+  scan.copied = range.end;
+};
+
+// Redact the element credentials that start by `index`; true when that passed `index`.
+const catchUp = (text: string, index: number, scan: Scan): boolean => {
+  const { ahead } = scan;
+
+  while (ahead[0] !== undefined && ahead[0].start <= index) {
+    const range = ahead.shift();
+
+    if (range === undefined || range.end <= scan.copied) continue;
+    redactRange(text, { ...range, start: Math.max(range.start, scan.copied) }, scan);
+  }
+
+  return scan.copied > index;
+};
+
+const redactElement = (text: string, match: RegExpExecArray, name: string, scan: Scan) => {
+  const { pattern } = scan.tokens;
+  const { ranges, whole } = elementCredentials(text, name, pattern.lastIndex);
+
+  if (ranges.length > 0) {
+    scan.ahead.push(...ranges);
+    scan.ahead.sort((a, b) => a.start - b.start);
+  }
+
+  // Not a tag after all: the name may be a key.
+  if (!whole) pattern.lastIndex = match.index + 1;
 };
 
 const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
@@ -271,12 +251,14 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   const url = match[tokens.url];
 
   if (url !== undefined) return redactUrl(text, match, url, scan);
+  const element = match[tokens.xml];
+
+  if (element !== undefined) return redactElement(text, match, element, scan);
   const range = secretRange(text, match, tokens);
 
   if (range === undefined || range.start < scan.copied) return;
 
-  push(scan, text.slice(scan.copied, range.start), replacementOf(text, range));
-  scan.copied = range.end;
+  redactRange(text, range, scan);
   tokens.pattern.lastIndex = Math.max(tokens.pattern.lastIndex, scan.copied);
 };
 
@@ -287,8 +269,10 @@ const redactTokens = (text: string, scan: Scan): string => {
     const from = scan.tokens.pattern.lastIndex;
     const match = scan.tokens.pattern.exec(text);
     const ended = match?.[scan.tokens.end] !== undefined;
+    const passed = catchUp(text, match?.index ?? from, scan);
 
     if (match === null) failClosed(text, scan, from);
+    else if (passed) scan.tokens.pattern.lastIndex = scan.copied;
     else if (!ended) redactMatch(text, match, scan);
 
     if (ended || scan.copied >= text.length) break;
@@ -302,19 +286,30 @@ const redactTokens = (text: string, scan: Scan): string => {
  * Returns the pattern to use next, which is a fresh one after a give-up.
  */
 export const redactWith = (text: string, tokens: Tokens) => {
-  const scan: Scan = { tokens, chunks: undefined, copied: 0 };
+  const scan: Scan = { tokens, chunks: undefined, copied: 0, ahead: [] };
 
   try {
     return { text: redactTokens(text, scan), tokens: scan.tokens };
   } finally {
-    forgetLine();
+    forgetText();
   }
 };
 
 let shipped = tokensWith(key.source);
 
+// Made by the first text that needs it.
+let shippedRare: Tokens | undefined;
+
 /** Replace every credential in free text with the marker, keeping the text around it. */
 export const redactText = (text: string): string => {
+  if (hasRareEscape(text)) {
+    const redacted = redactWith(text, shippedRare ?? tokensWith(escapedKey.source));
+
+    shippedRare = redacted.tokens;
+
+    return redacted.text;
+  }
+
   const redacted = redactWith(text, shipped);
 
   shipped = redacted.tokens;

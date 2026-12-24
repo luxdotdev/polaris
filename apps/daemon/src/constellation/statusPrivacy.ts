@@ -21,6 +21,7 @@ import {
   type SessionId,
   TaskDefinition,
   TaskProjection,
+  TaskSweep,
   WorkerActivity,
   WorkerLiveness,
   WorkerWaiting,
@@ -124,6 +125,19 @@ export const projectLoop = (
   });
 };
 
+const projectSweep = (sweep: TaskSweep, text: (value: string) => string): TaskSweep =>
+  TaskSweep.match(sweep, {
+    Paired: (paired): TaskSweep =>
+      TaskSweep.cases.Paired.make({
+        ...paired,
+        scope: text(paired.scope),
+        pairs: paired.pairs.map((pair) =>
+          pair.scope === undefined ? pair : { ...pair, scope: text(pair.scope) }
+        ),
+      }),
+    Pair: (pair): TaskSweep => TaskSweep.cases.Pair.make({ ...pair, scope: text(pair.scope) }),
+  });
+
 const projectTaskText = (
   allow: WorkerText,
   record: ConstellationRecord | undefined,
@@ -141,6 +155,7 @@ const projectTaskText = (
     criteria: task.criteria.map(text),
     area: task.area.map(text),
     group: task.group === null ? null : text(task.group),
+    sweep: task.sweep === null ? null : projectSweep(task.sweep, text),
     loop:
       task.loop === null
         ? null
@@ -391,6 +406,7 @@ export const projectStatus = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     projections: result.projections.map((projection) => projectLiveness(projection, allow, source)),
     constellation: new Constellation({
       ...graphData(graph),

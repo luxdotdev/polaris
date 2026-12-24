@@ -9,6 +9,12 @@ import { codexBrowserConfig } from "./browser.ts";
 import { codexDesktopConfig } from "./desktop.ts";
 import { codexSimulatorConfig } from "./simulator.ts";
 
+/**
+ * Seconds from the last unsubscribe until Codex unloads the thread, which ends its MCP servers;
+ * by default 1800. A running Turn or another subscriber (the TUI) still holds it (ENG-859, ENG-1756).
+ */
+const THREAD_UNLOAD_DELAY_SECONDS = 10;
+
 export const codexToolServers = Effect.fnUntraced(function* (
   servers: ToolServers,
   options: OpenOptions
@@ -17,5 +23,9 @@ export const codexToolServers = Effect.fnUntraced(function* (
   const simulator = yield* codexSimulatorConfig(servers.simulator, options);
   const desktop = yield* codexDesktopConfig(servers.desktop, options);
 
-  return { ...browser, ...simulator, ...desktop };
+  const added = { ...browser, ...simulator, ...desktop };
+
+  return Object.keys(added).some((key) => key.startsWith("mcp_servers."))
+    ? { ...added, thread_unload_delay_secs: THREAD_UNLOAD_DELAY_SECONDS }
+    : added;
 });

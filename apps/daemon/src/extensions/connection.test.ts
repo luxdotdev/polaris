@@ -326,6 +326,7 @@ const extension = async (id: number) => {
 test.each([
   "shares.create",
   "shares.renew",
+  "shares.setRole",
   "shares.revoke",
   "shares.list",
   "shares.watchPresence",
@@ -339,7 +340,7 @@ test.each([
   expect(await gated(tag, { device: phone })).toBe("ran");
 });
 
-test.each(["shares.create", "shares.renew"])(
+test.each(["shares.create", "shares.renew", "shares.setRole"])(
   "an Extension with every Grant cannot call %s",
   async (tag) => {
     expect(await gated(tag, { client: await extension(30) })).toBe("NotGranted");

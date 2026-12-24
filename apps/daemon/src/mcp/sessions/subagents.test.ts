@@ -700,6 +700,23 @@ test("an Antigravity title suggestion does not replace a Polaris Subagent's name
   );
 });
 
+test("a Harness with no build for this Host is refused, with another to choose (ENG-1787)", () => {
+  const { composition, start } = setup({ antigravity: "unsupported" });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+        const result = yield* call(client, { start: [task] });
+        expect(result.isError).toBe(true);
+        expect(text(result)).toContain("antigravity isn't supported on this Host.");
+        expect(text(result)).toContain("Fix: Choose a different model and Harness.");
+        expect(antigravity.sessions).toEqual([]);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
 test("an unavailable preferred Harness is refused with a fix; an explicit override is used instead", () => {
   const { composition, start } = setup({ antigravity: "needs-sign-in" });
 

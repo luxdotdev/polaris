@@ -1,11 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HARNESS_CATALOGUE, HostHarnesses } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber, Option, Schema, type Scope, Stream } from "effect";
+import {
+  type Capability,
+  HARNESS_CATALOGUE,
+  HarnessAvailability,
+  HostHarnesses,
+} from "@polaris/protocol";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcMessage, RpcTest } from "effect/rpc";
-import { ConnectionUserAccess } from "../../userAccess/connection.ts";
+import { ClientCapabilities, ConnectionUserAccess } from "../../userAccess/connection.ts";
 import { TestClock } from "effect/testing";
 import {
   Availability,
@@ -225,6 +240,71 @@ describe("harness.availability", () => {
     60_000
   );
 
+  const unsupportedReaders: ReadonlyArray<
+    readonly [name: string, announced: ReadonlyArray<Capability>, status: string]
+  > = [
+    ["an older Client", [], "not-installed"],
+    ["one that announces it", ["harness.unsupported-status"], "unsupported"],
+  ];
+
+  test.each(unsupportedReaders)(
+    "a Harness with no build for the Host, to %s, in reads and watches (ENG-1787)",
+    async (_name, capabilities, status) => {
+      const detail = "Muse Code isn't supported on Windows hosts.";
+
+      const windows = new HostHarnesses({
+        checkedAt: "2026-09-30T00:00:00.000Z",
+        harnesses: [
+          new HarnessAvailability({
+            harness: "muse",
+            status: "unsupported",
+            version: null,
+            minVersion: "1.4.28",
+            olderThanTested: null,
+            signInKind: null,
+            detail,
+            signInArgv: null,
+          }),
+        ],
+      });
+
+      const connection = request(true, 1);
+
+      const asClient = {
+        ...connection,
+        client: connection.client.annotate(ClientCapabilities, capabilities),
+      };
+
+      const [read, watched] = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const ask = yield* AvailabilityRpcs.accessHandler("harness.availability");
+            const watch = yield* AvailabilityRpcs.accessHandler("harness.watchAvailability");
+            const reports = watch({}, asClient);
+
+            if (!Stream.isStream(reports)) throw new Error("Expected availability stream");
+
+            return [
+              yield* ask({ refresh: false }, asClient),
+              Option.getOrThrow(yield* Stream.runHead(reports)),
+            ].map((report) => Schema.decodeUnknownSync(HostHarnesses)(report));
+          })
+        ).pipe(
+          Effect.provide(AvailabilityRpcsLive),
+          Effect.provide(
+            Layer.succeed(Availability)({
+              get: () => Effect.succeed(windows),
+              changes: Stream.make(windows),
+            })
+          )
+        )
+      );
+
+      for (const report of [read, watched])
+        expect(report?.harnesses).toMatchObject([{ harness: "muse", status, detail }]);
+    }
+  );
+
   test("only user access receives the sign-in command in reads and watches", async () => {
     const host = fakeHost();
     shellFake(
@@ -422,6 +502,50 @@ echo '{"connected_providers":[]}'`
     },
     60_000
   );
+
+  test("a Remote Agent's read runs no usage check, and the user's next ask still does (ENG-1290)", async () => {
+    const host = fakeHost();
+    host.signIn();
+    mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
+    const checked = join(host.env.HOME, "usage-checked");
+    shellFake(
+      host.env.PATH,
+      "agy",
+      `if [ "$1" = "--version" ]; then echo 1.5.25; exit 0; fi
+echo x >> "${shPath(checked)}"; echo '{"status":"SUCCESS"}'`
+    );
+
+    await run(
+      host.env,
+      Effect.gen(function* () {
+        const availability = yield* Availability;
+
+        const cold = yield* availability.get("without-usage");
+        expect(statuses(cold)).toMatchObject({ codex: "ready", antigravity: "unknown" });
+
+        // The user's refresh a moment later isn't held back by the Remote Agent's probe.
+        const refreshed = yield* force();
+        expect(statuses(refreshed)).toMatchObject({ codex: "ready", antigravity: "ready" });
+        expect(readFileSync(checked, "utf8")).toBe("x\n");
+
+        yield* TestClock.adjust(STALE_AFTER);
+        const probes = yield* Effect.promise(() => host.probes());
+        yield* availability.get("without-usage");
+
+        const next = yield* availability.changes.pipe(
+          Stream.filter((report) => report.checkedAt !== refreshed.checkedAt),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow)
+        );
+
+        // What the user's probe learned stays, and no usage check ran for this one.
+        expect(statuses(next)).toMatchObject({ codex: "ready", antigravity: "ready" });
+        expect(yield* Effect.promise(() => host.probes())).toBe(probes + 1);
+        yield* force(false);
+        expect(readFileSync(checked, "utf8")).toBe("x\n");
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+  }, 60_000);
 
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
     const host = fakeHost();

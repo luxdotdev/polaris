@@ -39,6 +39,16 @@ const discovery = (harness: AcpKind, call: P.ToolCallFields) => {
   }
 };
 
+/** Kinds of a built-in file tool, which names the files it touches. */
+const FILE_KINDS: ReadonlySet<P.ToolKind> = new Set(["read", "edit", "delete", "move", "search"]);
+
+/** A shell command, or a file tool that names its files; the kind must agree with the input. */
+const nativeCall = (call: P.ToolCallFields) =>
+  (call.kind === "execute" && P.shellCommand(call) !== null) ||
+  (call.kind != null &&
+    FILE_KINDS.has(call.kind) &&
+    ((call.locations ?? []).length > 0 || (call.content ?? []).some((c) => c.type === "diff")));
+
 /** A possible wrapper needs a one-shot response, even when its identity isn't good enough to display. */
 const possibleGateway = (
   harness: AcpKind,
@@ -58,7 +68,8 @@ const possibleGateway = (
 
   if (mentionsBrowser(call) || (announced && mentionsBrowser(announced))) return true;
 
-  if (harness === "copilot" && call.kind === "other") return true;
+  // Copilot's gateway request was never measured, so only a recognized built-in tool isn't one.
+  if (harness === "copilot") return !nativeCall(call);
 
   if (known || cursor || P.shellCommand(call) !== null) return false;
 

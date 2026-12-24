@@ -61,6 +61,30 @@ const graphWithBrief = (chars: number) => {
   );
 };
 
+test.each([false, true])(
+  "status JSON names a leaderless Constellation (ENG-1262, graph: %p)",
+  async (graph) => {
+    const { graph: constellation } = mixedRecord();
+
+    const commands: ConstellationCommands = {
+      ...fakeCommands().commands,
+      status: () =>
+        Effect.succeed(
+          new ConstellationResult({
+            summary: "",
+            next: "",
+            revision: 4,
+            sequence: null,
+            constellation,
+            leaderless: true,
+          })
+        ),
+    };
+
+    expect(await call(commands, "status", { json: true, graph })).toContain('{"leaderless":true,');
+  }
+);
+
 const GRAPH_KEYS = ["tasks", "constellation", "projections", "proposals"];
 
 test.each([

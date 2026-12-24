@@ -71,6 +71,10 @@ const upgradeCopy = (machine: MachineView) =>
     ? "The upgrade restarts the daemon: agent sessions recover, but its terminals end."
     : "The upgrade hands off in place; working agent sessions keep going.";
 
+/** This Client's daemon, which a development build only connects to (ADR 0007). */
+export const isLeftAlone = (machine: MachineView) =>
+  machine.kind === "local" && machine.daemon?.managed === false;
+
 const orNull = (text: string | undefined) => (text === undefined || text === "" ? null : text);
 
 /** The card for a Connection State failure the user must see; null for none. */
@@ -112,6 +116,15 @@ const connectionCard = (machine: MachineView): CardModel | null => {
         { label: "Open in terminal", action: "open-ssh" }
       );
     case "daemon-not-running":
+      if (isLeftAlone(machine))
+        return card(
+          failure.reason,
+          `The daemon on ${label} isn't running`,
+          "This development build doesn't start it. Start it from the installed Polaris app, then retry.",
+          detail,
+          RETRY
+        );
+
       return {
         ...card(
           failure.reason,
@@ -141,10 +154,24 @@ const connectionCard = (machine: MachineView): CardModel | null => {
             detail,
             RETRY
           )
-        : card(failure.reason, mismatchWords(label, failure.older), upgradeCopy(machine), detail, {
-            label: "Upgrade",
-            action: "check",
-          });
+        : isLeftAlone(machine)
+          ? card(
+              failure.reason,
+              mismatchWords(label, failure.older),
+              "This development build doesn't upgrade it. Upgrade it from the installed Polaris app, then retry.",
+              detail,
+              RETRY
+            )
+          : card(
+              failure.reason,
+              mismatchWords(label, failure.older),
+              upgradeCopy(machine),
+              detail,
+              {
+                label: "Upgrade",
+                action: "check",
+              }
+            );
     case "polaris-not-installed":
       return card(
         failure.reason,

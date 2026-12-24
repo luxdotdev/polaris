@@ -86,12 +86,14 @@ const makePorts = Effect.gen(function* () {
     harnesses: (cached) =>
       availability === null
         ? Effect.succeed([])
-        : Effect.map(availability.get(cached === undefined ? false : "cache-only"), (host) =>
-            host.harnesses.map((entry) => ({
-              kind: entry.harness,
-              ready: entry.status === "ready",
-              status: entry.status,
-            }))
+        : Effect.map(
+            availability.get(cached === undefined ? "without-usage" : "cache-only"),
+            (host) =>
+              host.harnesses.map((entry) => ({
+                kind: entry.harness,
+                ready: entry.status === "ready",
+                status: entry.status,
+              }))
           ),
     // The summary waits less: the gateway gives a Host 5 seconds in all.
     models: (harness, how) =>

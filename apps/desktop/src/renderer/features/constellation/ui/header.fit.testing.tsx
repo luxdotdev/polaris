@@ -38,6 +38,7 @@ createRoot(document.getElementById("root")!).render(
         progress
         onStatsOpen={() => undefined}
         ledBy="led by the lead of a long Constellation"
+        onUnarchiveLead={null}
         picker={{
           led:
             query.get("picker") === "0"

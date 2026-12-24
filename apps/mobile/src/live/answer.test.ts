@@ -144,3 +144,24 @@ test("a takeover's answer never decides a secret, even when its line matches", (
     expect(confirmedBy(withSecret, answer)).toBe(false);
   }
 });
+
+test("the takeover sends no Always for what is asked each time, from an older Daemon's slice (ENG-1793)", () => {
+  const input = commandApproval("s1", "r1", "Use the keyboard", minutesAgo(1), "headed-input");
+
+  const feed = applyHostItem(
+    emptyHostFeed,
+    snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [input])] })
+  );
+
+  const confirmed = (decision: "approve" | "always" | "deny") =>
+    confirmedBy(
+      feed,
+      Option.getOrThrow(decodeLiveAnswer({ ...target, line: input.title, decision }))
+    );
+
+  expect([confirmed("approve"), confirmed("always"), confirmed("deny")]).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});

@@ -23,7 +23,13 @@ more is Postman's job. Four choices shape it and are expensive to change later.
   Remote, reusing Data's listener-owner check, because tunnels put production on `localhost`.
   Requiring a checkout-owned listener (Data's strictest rule) was rejected: it would prompt for
   every Docker-published port. User Sends are never gated. Secrets resolved from variables never
-  reach the agent.
+  reach the agent. An approval keeps the origin in the event log, so an agent's Send whose host
+  holds a live Secret Request value, or a credential from the Request's private variables, is
+  refused instead of asking.
+- **An allow once is for the Send its card showed** (2026-12-23, ENG-1628). Approving where the
+  scope isn't shown, or on another person's Host, allows once and is never remembered. It fits only
+  a Send with the same origin, method, path, write flag, variable, environment and token source.
+  The body isn't on the card, so it isn't compared; only the same `send_request` call can use it.
 - **Polaris records each Send's root client Span** and injects `traceparent` unless the Request
   sets its own. The Trace then exists even when the app is uninstrumented, and Spans arriving on
   other tokens in the same checkout join it by trace id.

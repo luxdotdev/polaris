@@ -218,7 +218,7 @@ run("Data write safety", [
   "--max-steps=60",
 ]);
 
-for (const mutant of ["default", "once", "cards"]) {
+for (const mutant of ["default", "once", "cards", "teammate", "revoke"]) {
   const main = `data_approvals_${mutant}_mutant`;
   run(`Data approval ${mutant} regression witness`, ["test", "polaris.qnt", `--main=${main}`]);
   run(
@@ -472,9 +472,10 @@ run("Shares and Comments safety", [
   "witnessNotGranted",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
+  "witnessQueuedLostAccess",
 ]);
 
-for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"]) {
+for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert", "stale_role"]) {
   const main = `shares_${mutant}_mutant`;
   run(`Shares ${mutant} regression witness`, ["test", "shares.qnt", `--main=${main}`]);
   run(
@@ -569,6 +570,7 @@ const VULNERABILITY_MUTANTS = [
   "lead_former_sweep",
   "lead_other_loop",
   "loop_own_only",
+  "lead_resumes",
 ];
 
 for (const mutant of VULNERABILITY_MUTANTS) {
@@ -592,8 +594,8 @@ for (const mutant of VULNERABILITY_MUTANTS) {
   );
 }
 
-// Rare violations: the scripted earlierSweepReopensTest and sweepInBetweenReopensTest assert them.
-for (const mutant of ["any_find", "merge_sweep"]) {
+// Rare violations: each mutant's scripted test asserts it.
+for (const mutant of ["any_find", "merge_sweep", "same_chain"]) {
   run(`Vulnerabilities ${mutant} regression witness`, [
     "test",
     "vulnerabilities.qnt",

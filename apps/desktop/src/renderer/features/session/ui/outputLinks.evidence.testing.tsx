@@ -1,10 +1,17 @@
 /**
- * Evidence for links in command output (ENG-1173) and a `send_request` row's foot (ENG-840),
- * through the real `Item`. `?theme=light` switches the look.
+ * Evidence for links in command output (ENG-1173, ENG-1785), a worktree setup's among them, and
+ * a `send_request` row's foot (ENG-840), through the real `Item` and `SetupCard`. `?theme=light` switches the look.
  */
 import "../../../styles.css";
 import "../../../app/slots.tsx";
-import { SessionId, TurnItem, WorkspaceId } from "@polaris/protocol";
+import {
+  ConstellationId,
+  SessionId,
+  TaskId,
+  TurnItem,
+  WorkspaceId,
+  WorktreeSetupRun,
+} from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
@@ -17,6 +24,7 @@ import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { chooseCollapse } from "../model/collapse.ts";
 import { completedItemView } from "../model/items.ts";
 import { Item } from "./items.tsx";
+import { SetupCard } from "./SetupCard.tsx";
 import { SessionTargetContext } from "./polarisTool/index.tsx";
 
 installFakeBridge();
@@ -53,6 +61,16 @@ const ITEMS = [
       "@@ -40,3 +40,3 @@",
     ].join("\n")
   ),
+  command(
+    "status",
+    "git status && bun check",
+    [
+      "\tmodified:   README.md",
+      "\tnew file:   docs/release notes.md",
+      "    at total (/code/My Ledger/src/total.ts:18:3)",
+      "Edit index.ts, then README.md: a bare name in prose stays text",
+    ].join("\n")
+  ),
   TurnItem.cases.ToolCall.make({
     id: "send",
     name: "mcp__polaris__send_request",
@@ -64,6 +82,19 @@ const ITEMS = [
 ];
 
 chooseCollapse("polaris:send", true);
+
+const SETUP = WorktreeSetupRun.make({
+  id: "setup",
+  constellationId: ConstellationId.make("c"),
+  taskId: TaskId.make("A1"),
+  command: "bun run setup",
+  cwd: "/code/ledger.worktrees/A1",
+  status: "failed",
+  output: "scripts/setup.ts:8:3 failed: the database at http://localhost:5432 didn't answer",
+  exitCode: 1,
+  startedAt: "2026-10-02T00:00:00.000Z",
+  endedAt: "2026-10-02T00:00:01.000Z",
+});
 
 const light = new URLSearchParams(location.search).get("theme") === "light";
 
@@ -96,6 +127,7 @@ createRoot(root).render(
       >
         <SessionTargetContext.Provider value={target}>
           <div className="bg-bg text-text-default flex w-[680px] flex-col gap-3 p-5">
+            <SetupCard setup={SETUP} />
             {ITEMS.map((item) => (
               <Item
                 key={item.id}

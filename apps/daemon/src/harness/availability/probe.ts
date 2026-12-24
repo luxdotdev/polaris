@@ -20,6 +20,7 @@ import { Effect, Option, Schema } from "effect";
 import {
   ANTIGRAVITY,
   type AcpHarness,
+  agySignedOut,
   COPILOT,
   CURSOR,
   FX,
@@ -61,8 +62,8 @@ interface Prober {
   readonly binary: string;
   /** This Harness's config and no-update variables, on top of the allowlist. */
   readonly probeEnv: (env: ProbeEnv) => ProbeEnv;
-  /** A variable `--version` gets pointed at an empty scratch directory (see `../acp/harnesses.ts`). */
-  readonly scratchHomeEnv?: string | null;
+  /** What points `--version` at the fresh, private scratch directory it is given; null for none. */
+  readonly scratchEnv?: ((scratch: string) => ProbeEnv) | null;
   readonly signIn: (path: string, env: ProbeEnv) => Effect.Effect<SignInState>;
 }
 
@@ -407,8 +408,6 @@ const codex: Prober = {
     }),
 };
 
-const opencodeScratch = join(tmpdir(), "polaris-opencode-probe");
-
 /**
  * OpenCode: `--version` only, with XDG directories in a scratch dir (it creates
  * them on any run). It needs no sign-in: its free models work without a provider.
@@ -416,14 +415,19 @@ const opencodeScratch = join(tmpdir(), "polaris-opencode-probe");
 const opencode: Prober = {
   binaryEnv: "POLARIS_OPENCODE",
   binary: "opencode",
-  probeEnv: () => ({
-    XDG_DATA_HOME: join(opencodeScratch, "data"),
-    XDG_CONFIG_HOME: join(opencodeScratch, "config"),
-    XDG_STATE_HOME: join(opencodeScratch, "state"),
-    XDG_CACHE_HOME: join(opencodeScratch, "cache"),
+  probeEnv: () => ({}),
+  scratchEnv: (scratch) => ({
+    XDG_DATA_HOME: join(scratch, "data"),
+    XDG_CONFIG_HOME: join(scratch, "config"),
+    XDG_STATE_HOME: join(scratch, "state"),
+    XDG_CACHE_HOME: join(scratch, "cache"),
   }),
   signIn: () => Effect.succeed({ status: "ready", detail: null }),
 };
+
+/** Points an ACP Harness's own home at the scratch directory (see `../acp/harnesses.ts`). */
+const scratchHome = (name: string | null) =>
+  name === null ? null : (scratch: string) => ({ [name]: scratch });
 
 /**
  * Fallback for an ACP Harness without a status command: a Host where it has
@@ -433,7 +437,7 @@ const acpProber = (harness: AcpHarness, name: string): Prober => ({
   binaryEnv: harness.binaryEnv,
   binary: harness.binary,
   probeEnv: () => ({}),
-  scratchHomeEnv: harness.scratchHomeEnv,
+  scratchEnv: scratchHome(harness.scratchHomeEnv),
   signIn: (_path, env) =>
     Effect.succeed(
       existsSync(harness.configDir(env, home(env)))
@@ -512,12 +516,6 @@ const decodeAgySuccess = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ status: Schema.Literal("SUCCESS") }))
 );
 
-const isAgySignInError = Schema.is(
-  Schema.Literal(
-    "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
-  )
-);
-
 const antigravityHasRun = (env: ProbeEnv) => existsSync(ANTIGRAVITY.configDir(env, home(env)));
 
 const antigravity: Prober = {
@@ -534,12 +532,7 @@ const antigravity: Prober = {
 
       if (result.exitCode === 0 && Option.isSome(decodeAgySuccess(result.stdout))) return ready;
 
-      if (
-        result.exitCode === 1 &&
-        result.stdout.trim() === "" &&
-        isAgySignInError(result.stderr.trim())
-      )
-        return signedOut;
+      if (agySignedOut(result)) return signedOut;
 
       return { status: "unknown", detail: "`agy usage --json` gave no sign-in answer" };
     }),
@@ -599,13 +592,13 @@ export const harnessBinary = (kind: KnownHarnessKind, env: ProbeEnv): string | n
   return findExecutable(override || prober.binary, { PATH: path, PATHEXT: pathExt });
 };
 
-/** `<binary> --version`, with `scratchHomeEnv` on a fresh empty directory removed afterwards. */
-const versionRun = (path: string, env: ProbeEnv, scratchHomeEnv: string | null) =>
-  scratchHomeEnv === null
+/** `<binary> --version`, with `scratchEnv` on a fresh empty directory (0700) removed afterwards. */
+const versionRun = (path: string, env: ProbeEnv, scratchEnv: Prober["scratchEnv"]) =>
+  scratchEnv == null
     ? runCommand([path, "--version"], env)
     : Effect.acquireUseRelease(
         Effect.sync(() => mkdtempSync(join(tmpdir(), "polaris-probe-"))),
-        (scratch) => runCommand([path, "--version"], { ...env, [scratchHomeEnv]: scratch }),
+        (scratch) => runCommand([path, "--version"], { ...env, ...scratchEnv(scratch) }),
         (scratch) => Effect.sync(() => rmSync(scratch, { recursive: true, force: true }))
       );
 
@@ -649,9 +642,9 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
   if (entry.kind === "muse" && platform === "win32")
     return {
       report: availability(entry, {
-        status: "not-installed",
+        status: "unsupported",
         version: null,
-        detail: "Muse Code isn't supported on Windows Hosts.",
+        detail: "Muse Code isn't supported on Windows hosts.",
         signInArgv: null,
       }),
     };
@@ -669,7 +662,7 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
     };
   const probeEnv = { ...baseProbeEnv(env), ...prober.probeEnv(env) };
   const signInArgv = [path, ...entry.setup.signInCommand.slice(1)];
-  const run = yield* versionRun(path, probeEnv, prober.scratchHomeEnv ?? null);
+  const run = yield* versionRun(path, probeEnv, prober.scratchEnv);
 
   const detected = readVersion(run, entry);
 

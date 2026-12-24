@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { type AttemptId, type HostId, HostResourcesSnapshot } from "@polaris/protocol";
+import {
+  type AttemptId,
+  type HostId,
+  HostResourcesSnapshot,
+  type PlanLimit,
+} from "@polaris/protocol";
 import { Deferred, Effect, Layer } from "effect";
 import { Engine, EngineConfig } from "../../engine/Engine.ts";
 import { HOST } from "../../engine/constellation.testing.ts";
@@ -12,6 +17,7 @@ import {
 import { McpTokens } from "../../mcp/tokens.ts";
 import { HostResources } from "../../resources/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { UsageIndex } from "../../usage/service.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { constellationGitLayer } from "../transfers/index.ts";
@@ -41,12 +47,15 @@ export const compositionOn = (
     resources = compositionResources(),
     seed = Effect.void,
     host = HOST,
+    limits = [],
   }: {
     readonly driver: FakeDriver;
     readonly resources?: Layer.Layer<HostResources>;
     readonly seed?: Effect.Effect<void, never, EventStore>;
     /** Which Host this Daemon is, for a test with two (default: the owner). */
     readonly host?: HostId;
+    /** The Plan Limits this Host knows. */
+    readonly limits?: ReadonlyArray<PlanLimit>;
   }
 ) => {
   const base = Layer.mergeAll(
@@ -55,6 +64,10 @@ export const compositionOn = (
     ConstellationLiveness.layer,
     resources,
     Layer.succeed(ConstellationOwner)(host),
+    Layer.mock(UsageIndex, {
+      planLimits: Effect.succeed(limits),
+      cachedPlanLimits: Effect.succeed([]),
+    }),
     fakeServices(fakeEngineParts().fakes, [driver]),
     pendingReviewCheckoutGit,
     Layer.succeed(EngineConfig)({ idleTimeout: "1 hour", checkpointSweepInterval: null })

@@ -1,10 +1,12 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
 import { DataValueTags, scrubCredentials, scrubDataValue, type DataValue } from "@polaris/protocol";
-import { Match, Predicate, type Redacted } from "effect";
+import { Match, Option, Predicate, Schema, type Redacted } from "effect";
 import { credentialName, credentialStoreName } from "../secrets/credentialNames.ts";
 import { liveRedaction } from "../secrets/liveRedaction.ts";
+import { scrubCellText } from "./cellText.ts";
 import type { LexicalMode } from "./guard.ts";
 import { maskJsonCredentials } from "./jsonCredentials.ts";
+import { readTokens, type ReadMode } from "./readTokens.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
 const credentialWord =
@@ -65,17 +67,53 @@ const liveDataValue = (value: DataValue): DataValue => {
   );
 };
 
-/**
- * A value scrubbed of known credentials and live Secret Request values, and a Json value of
- * everything under credential keys.
- */
-export const scrubWriteValue = (value: DataValue, known: Known): DataValue => {
-  const scrubbed = liveDataValue(scrubDataValue(value, known));
+const JSON_STRING = /"(?:\\.|[^"\\])*"/gs;
 
-  return Predicate.isTagged(scrubbed, "Json")
-    ? DataValueTags.cases.Json.make({ text: maskJsonCredentials(scrubbed.text, credentialColumn) })
-    : scrubbed;
+const jsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+const anyJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** Each string of a JSON text scrubbed on its own, so numbers and the document's shape stay. */
+const scrubJsonStrings = (text: string, known: Known) => {
+  if (Option.isNone(anyJson(text))) return scrubCellText(text, known);
+
+  return text.replace(JSON_STRING, (quoted) =>
+    Option.match(jsonString(quoted), {
+      onNone: () => scrubCellText(quoted, known),
+      onSome: (value) => {
+        const safe = scrubCellText(value, known);
+
+        return safe === value ? quoted : JSON.stringify(safe);
+      },
+    })
+  );
 };
+
+/** `value` with the credential shapes Data output hides in a cell's text hidden too (V-299). */
+const scrubCredentialText = (value: DataValue, known: Known): DataValue => {
+  if (Predicate.isString(value)) return scrubCellText(value, known);
+
+  if (value === null || !Predicate.isObject(value)) return value;
+
+  return Match.value(value).pipe(
+    Match.tag("Json", (v) =>
+      DataValueTags.cases.Json.make({
+        text: scrubJsonStrings(maskJsonCredentials(v.text, credentialColumn), known),
+      })
+    ),
+    Match.tag("Truncated", (v) =>
+      DataValueTags.cases.Truncated.make({ ...v, preview: scrubCellText(v.preview, known) })
+    ),
+    Match.orElse((v) => v)
+  );
+};
+
+/**
+ * A value scrubbed of known credentials, live Secret Request values and the shapes Data output
+ * hides, and a Json value of everything under credential keys.
+ */
+export const scrubWriteValue = (value: DataValue, known: Known): DataValue =>
+  scrubCredentialText(liveDataValue(scrubDataValue(value, known)), known);
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
@@ -315,13 +353,34 @@ export function writeParams(
   );
 }
 
-/** A read's params for the Query Log: all hidden when any word of the SQL names a credential. */
+const READ_MODES: ReadonlyArray<ReadMode> = [
+  { engine: "postgres" },
+  { engine: "mysql", sqlMode: "" },
+  { engine: "sqlite" },
+];
+
+/** A credential's name anywhere in the SQL: a word, `api-key`, or a quoted `"recovery code"`. */
+const sqlNamesCredential = (sql: string) => {
+  if (sql.split(/[^\p{L}\p{N}_-]+/u).some((part) => part !== "" && credentialColumn(part)))
+    return true;
+
+  const readings = READ_MODES.flatMap((mode) => readTokens(sql, mode) ?? []);
+
+  // No engine can split it, as with `U&"\0070assword"`: its names are unknown.
+  return (
+    (readings.length === 0 && sql.trim() !== "") ||
+    /\bu&\s*"/iu.test(sql) ||
+    readings.some((token) => token.kind === "name" && credentialColumn(token.lower))
+  );
+};
+
+/** A read's params for the Query Log: all hidden when the SQL names a credential. */
 export function readParams(
   sql: string,
   params: ReadonlyArray<DataValue>,
   known: ReadonlyArray<Redacted.Redacted<string>>
 ) {
-  const named = sql.split(/[^\p{L}\p{N}_]+/u).some((word) => word !== "" && credentialColumn(word));
+  const named = sqlNamesCredential(sql);
 
   return params.map((value) => (named ? "[redacted]" : scrubWriteValue(value, known)));
 }

@@ -210,6 +210,7 @@ const diffHost = (summary: RiskSummary | null = null) => {
       client: client as Client,
       // SAFETY: as above.
       blobs: blobs as LiveHost["blobs"],
+      capabilities: ["review.turn-summary"],
     }),
     asked,
     /** Answers the latest diff asked for `turnId`; null fails it. */

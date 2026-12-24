@@ -2,6 +2,8 @@ import { Effect, Redacted, Schema } from "effect";
 import type { BetterAuthPlugin } from "better-auth";
 import type { OAuth2Tokens, OAuthProvider } from "@better-auth/core/oauth2";
 import { authorizationCodeRequest, getOAuth2Tokens } from "@better-auth/core/oauth2";
+import { appendQueryParams } from "@better-auth/core/utils/url";
+import { APIError, getOAuthState } from "better-auth/api";
 import type { GithubOptions } from "@better-auth/core/social-providers";
 import { and, ne, sql } from "drizzle-orm";
 import type { GitHubConfig } from "../config.ts";
@@ -25,7 +27,22 @@ export const githubProvider = (github: GitHubConfig): GithubOptions => ({
   overrideUserInfoOnSignIn: true,
 });
 
-/** The token's profile and addresses, or null (Better Auth's "no user") when GitHub is unavailable. */
+/** The failure page's `error` when GitHub refused to say who signed in; ours, not Better Auth's. */
+export const GITHUB_REFUSED = "github_refused";
+
+/** Better Auth only knows "no user", so a refusal leaves its callback as a redirect of our own. */
+const throwRefused = async () => {
+  const errorURL = (await getOAuthState())?.errorURL;
+
+  // Outside a browser's sign-in there is no page to show.
+  if (errorURL === undefined) return null;
+
+  throw new APIError("FOUND", undefined, {
+    location: appendQueryParams(errorURL, new URLSearchParams({ error: GITHUB_REFUSED })),
+  });
+};
+
+/** The token's profile and addresses, null when GitHub is unavailable, or "refused" on its 4xx. */
 const askGitHub = (github: GitHubConfig, accessToken: string) =>
   Effect.runPromise(
     Effect.all([readUser(github, accessToken), readEmails(github, accessToken)], {
@@ -33,6 +50,11 @@ const askGitHub = (github: GitHubConfig, accessToken: string) =>
     }).pipe(
       Effect.catchIf(gitHubUnavailable, (error) =>
         Effect.logWarning("GitHub didn't answer during a sign-in", error).pipe(Effect.as(null))
+      ),
+      Effect.catchTag("GitHubRequestFailed", (error) =>
+        Effect.logWarning("GitHub refused a read during a sign-in", error).pipe(
+          Effect.as("refused" as const)
+        )
       )
     )
   );
@@ -47,6 +69,8 @@ const userInfo = async (github: GitHubConfig, db: Database, token: OAuth2Tokens)
   const answered = await askGitHub(github, token.accessToken);
 
   if (answered === null) return null;
+
+  if (answered === "refused") return throwRefused();
   const [user, emails] = answered;
   const githubId = String(user.id);
   const person = { githubId, login: user.login };

@@ -46,6 +46,7 @@ export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
   ready: "Ready",
   unknown: "Status unknown",
   "not-installed": "Not installed",
+  unsupported: "Not supported",
   "needs-sign-in": "Needs sign-in",
   outdated: "Needs a newer version",
 };

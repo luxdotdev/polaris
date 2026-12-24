@@ -16,7 +16,7 @@ import {
   useApprovalAnswer,
 } from "./answer.ts";
 import type { SourcesView } from "../data/hooks.tsx";
-import { setApprovalScope, useApprovalScope } from "./decide.ts";
+import { allowOnce, approveLabel, setApprovalScope, useApprovalScope } from "./decide.ts";
 import { useListedApproval } from "./listed.ts";
 import {
   approvalBody,
@@ -29,6 +29,7 @@ import {
   SCOPES,
   scopeNote,
   targetRows,
+  TEAMMATE_REMEMBERED,
 } from "./model.ts";
 
 export interface DataSourceApprovalCardProps {
@@ -38,6 +39,8 @@ export interface DataSourceApprovalCardProps {
   /** The asking Agent Session's title, "Backfill currency", in every view. */
   readonly who: string;
   readonly hostLabel: string;
+  /** The Host is shared with you: only its owner allows more than this request. */
+  readonly theirs: boolean;
   /**
    * The checkout's Data Sources: an approval it shows arriving for the target (another device,
    * Data) settles the request; one it held before the request, or kept through a failure, can't.
@@ -53,6 +56,7 @@ export const DataSourceApprovalCard = ({
   target,
   who,
   hostLabel,
+  theirs,
   sources,
   revokeWins,
 }: DataSourceApprovalCardProps) => {
@@ -91,24 +95,27 @@ export const DataSourceApprovalCard = ({
       testId="data-approval"
       title={approvalTitle(target)}
       body={approvalBody(who, target)}
-      remembered={rememberedOn(hostLabel)}
+      remembered={theirs ? TEAMMATE_REMEMBERED : rememberedOn(hostLabel)}
       settled={settled}
       problem={problem}
       onDeny={() => decide(denyDecision())}
-      onApprove={() => decide(approveDecision(scope))}
+      onApprove={() => decide(theirs ? allowOnce(request) : approveDecision(scope))}
+      {...(theirs ? { approveLabel: approveLabel(request) } : {})}
     >
       <ApprovalWell rows={targetRows(target)} testId="data-approval-target" />
-      <ApprovalScope
-        options={SCOPES.map(({ scope: s, label }) => ({
-          scope: s,
-          label,
-          note: scopeNote(target, s),
-        }))}
-        value={scope}
-        disabled={!ApprovalCardView.$is("Asking")(view)}
-        onChange={(s) => setApprovalScope(key, s)}
-      />
-      <ApprovalNote>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>
+      {theirs ? null : (
+        <ApprovalScope
+          options={SCOPES.map(({ scope: s, label }) => ({
+            scope: s,
+            label,
+            note: scopeNote(target, s),
+          }))}
+          value={scope}
+          disabled={!ApprovalCardView.$is("Asking")(view)}
+          onChange={(s) => setApprovalScope(key, s)}
+        />
+      )}
+      <ApprovalNote underWell={theirs}>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>
     </ApprovalFrame>
   );
 };

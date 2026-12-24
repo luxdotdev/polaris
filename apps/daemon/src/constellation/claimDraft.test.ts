@@ -510,6 +510,41 @@ test.each([
   }
 );
 
+test.each([
+  ["failed with no result", "failed", null],
+  ["failed with an unreadable result", "failed", { signal: 9 }],
+  ["completed with an unreadable result", "completed", { signal: 9 }],
+] as const)("the newest fx run that %s shadows an older pass (V-91)", async (_, status, end) => {
+  const decode = Schema.decodeUnknownSync(SessionUpdate);
+  const decodeRecord = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+
+  const newest = foreground.updates.map((raw) => {
+    const update = decode(raw);
+
+    if (update.sessionUpdate === "tool_call") return { ...update, toolCallId: "newest" };
+
+    if (update.sessionUpdate !== "tool_call_update") return raw;
+    const { command_result, ...rest } = update;
+
+    return {
+      ...rest,
+      toolCallId: "newest",
+      status,
+      ...(end !== null && { command_result: { ...decodeRecord(command_result), ...end } }),
+    };
+  });
+
+  const lookup = await inStore(
+    (store) => Effect.result(lookupReceipt(store, { command: foreground.command })),
+    replay([...foreground.updates, ...newest]),
+    "fx"
+  );
+
+  expect(Result.match(lookup, { onFailure: codes, onSuccess: (ref) => [ref.itemId] })).toEqual([
+    "E-RECEIPT-UNKNOWN",
+  ]);
+});
+
 test("an ambiguous terminal fx item stored before completion markers still shadows a pass", async () => {
   const lookup = await inStore(
     (store) => Effect.result(lookupReceipt(store, { command: "bun test" })),

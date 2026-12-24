@@ -20,6 +20,7 @@ import {
   PROTOCOL_VERSION,
   type SessionId,
   type SessionStreamItem,
+  type Share,
 } from "@polaris/protocol";
 import {
   Clock,
@@ -176,6 +177,8 @@ export interface LiveSession {
   readonly host: HostInfo;
   readonly capabilities: ReadonlyArray<Capability>;
   readonly languageIdentity?: LanguageConnectionIdentity | null;
+  /** A Teammate's live Shares on this Host, as its `hello` answered them; absent for the user. */
+  readonly shares?: ReadonlyArray<Share> | undefined;
   /** Aborts with this exact scoped connection, including explicit replacement. */
   readonly signal?: AbortSignal;
 }
@@ -481,6 +484,7 @@ export const makeHostConnection = Effect.fnUntraced(function* (
           host: hello.host,
           capabilities,
           languageIdentity,
+          shares: hello.shares,
           signal: lifetime.signal,
         };
 

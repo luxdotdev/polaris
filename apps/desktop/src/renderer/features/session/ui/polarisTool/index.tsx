@@ -80,10 +80,13 @@ const OpenSession = ({
 const Foot = ({
   view,
   raw,
+  divided,
   onRaw,
 }: {
   readonly view: PolarisToolView;
   readonly raw: boolean;
+  /** Something stands above it to divide it from. */
+  readonly divided: boolean;
   readonly onRaw: () => void;
 }) => {
   const { openTask } = useSessionChrome();
@@ -96,7 +99,13 @@ const Foot = ({
   const sessions = openSession === null ? [] : view.sessions;
 
   return (
-    <div className="border-hairline flex min-w-0 items-center gap-1 border-t pt-1.5">
+    <div
+      className={cn(
+        "flex min-w-0 items-center gap-1",
+        divided && "border-hairline border-t pt-1.5"
+      )}
+      data-testid="polaris-tool-foot"
+    >
       <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{view.reply}</span>
       {links.map((link) => (
         <Button key={link.taskId} variant="ghost" size="sm" onClick={() => openTask?.(link.taskId)}>
@@ -221,7 +230,12 @@ export const PolarisTool = ({
           {view.refusal === null ? null : <RefusalBody refusal={view.refusal} />}
           {view.well === null || raw ? null : <WellBody well={view.well} from={from} />}
           {raw ? <RawBody raw={view.raw} /> : null}
-          <Foot view={view} raw={raw} onRaw={() => setRaw(!raw)} />
+          <Foot
+            view={view}
+            raw={raw}
+            divided={raw || view.refusal !== null || view.well !== null}
+            onRaw={() => setRaw(!raw)}
+          />
         </div>
       ) : null}
     </div>

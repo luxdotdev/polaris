@@ -128,10 +128,7 @@ export const useTurnFiles = (
     let current = true;
     const asked = input;
 
-    const summary = Effect.orElseSucceed(
-      turnSummary((ref) => live.client["review.riskSummary"]({ ref }), repo, turn),
-      () => null
-    );
+    const summary = Effect.orElseSucceed(turnSummary(live, repo, turn), () => null);
 
     // A failed diff keeps the summary: its findings still show, under the failure.
     const load = Effect.all([Effect.result(loadFiles(live, asked.cwd, turn)), summary]).pipe(

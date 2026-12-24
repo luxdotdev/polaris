@@ -50,7 +50,9 @@ test("while its feed catches up on a connected Host, Stop waits and sends nothin
   m.feed(modelOf(reading(), m.own));
   fireEvent.click(pane(screen).getByTestId("subagent-stop"));
   await settle();
-  expect(commands(bridge)).toEqual([Commands.Interrupt({ sessionId: child })]);
+  expect(commands(bridge)).toEqual([
+    Commands.Interrupt({ sessionId: child, turnId: TurnId.make("c0") }),
+  ]);
 });
 
 test("before its first Snapshot lands, Stop waits too and the moon stands still", async () => {
@@ -72,7 +74,9 @@ test("before its first Snapshot lands, Stop waits too and the moon stands still"
   expect(moon() === null).toBe(false);
   fireEvent.click(pane(screen).getByTestId("subagent-stop"));
   await settle();
-  expect(commands(bridge)).toEqual([Commands.Interrupt({ sessionId: child })]);
+  expect(commands(bridge)).toEqual([
+    Commands.Interrupt({ sessionId: child, turnId: TurnId.make("c0") }),
+  ]);
 });
 
 test("a paused queue stays readable while its feed catches up, and Resume and Cancel wait", async () => {

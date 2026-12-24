@@ -726,7 +726,7 @@ describe("this Mac's own Daemon", () => {
     expect([row?.install, row?.daemon?.progress ?? null]).toEqual([null, null]);
     const refused = await call((m) => Effect.flip(m.check("local")));
 
-    expect(refused.message).toContain("not one Polaris installed");
+    expect(refused.message).toContain("doesn't install, upgrade or restart");
     await runtime.dispose();
   });
 
@@ -820,7 +820,7 @@ describe("this Mac's own Daemon", () => {
     const { runtime, call } = setup(false, null);
     const error = await call((m) => Effect.flip(m.startDaemon("local")));
 
-    expect(error.message).toContain("not one Polaris installed");
+    expect(error.message).toContain("doesn't install, upgrade or restart");
     expect(error.message).not.toContain("no remote host");
     await runtime.dispose();
   });

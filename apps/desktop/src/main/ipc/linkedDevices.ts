@@ -52,7 +52,11 @@ const LINK_TTL_MS = 5 * 60_000;
 const linkKey = (hostKey: string, linkId: string) => `${hostKey}\u0000${linkId}`;
 
 const startLink = (
-  opened: (hostKey: string, linkId: string, expiresAt: string) => Effect.Effect<void>
+  opened: (
+    hostKey: string,
+    linkId: string,
+    expiresAt: string
+  ) => Effect.Effect<void, never, HostDirectory>
 ) =>
   Effect.gen(function* () {
     const hosts = yield* relayHosts;
@@ -117,6 +121,7 @@ const linkCancels = (retryMs: number) => {
   const retrying = new Set<string>();
   // Each link a cancel was asked for, until it expires or its wait answers: its device isn't shared.
   const asked = new Map<string, number>();
+  let pages = 0;
 
   const once = (hostKey: string, linkId: string) =>
     onHost(hostKey, (s) => s.client["devices.cancelLink"]({ linkId })).pipe(
@@ -172,18 +177,51 @@ const linkCancels = (retryMs: number) => {
 
   const cancelled = (hostKey: string, linkId: string) => asked.has(linkKey(hostKey, linkId));
 
-  return { cancel, opened, linked, cancelled };
+  /** The page that showed the links is gone: each ends as if it had pressed Cancel. */
+  const pageGone = Effect.suspend(() => {
+    pages += 1;
+
+    return Effect.forEach(
+      [...open.keys()].filter((key) => !asked.has(key)),
+      (key) => {
+        const [hostKey = "", linkId = ""] = key.split("\u0000");
+
+        return Effect.ignore(cancel({ hostKey, linkId }));
+      },
+      { concurrency: "unbounded", discard: true }
+    );
+  });
+
+  /** `startLink`'s `opened` for the page asking now: a link that opens after it went is cancelled. */
+  const openedFor = () => {
+    const page = pages;
+
+    return (hostKey: string, linkId: string, expiresAt: string) =>
+      Effect.andThen(
+        opened(hostKey, linkId, expiresAt),
+        Effect.suspend(() =>
+          page === pages ? Effect.void : Effect.ignore(cancel({ hostKey, linkId }))
+        )
+      );
+  };
+
+  return { cancel, openedFor, linked, cancelled, pageGone };
 };
 
+/** The window's `webContents`, as far as a page's life goes. */
+interface Page {
+  readonly once: (event: "destroyed", listener: () => void) => void;
+  readonly on: (
+    event: "did-start-navigation",
+    listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void
+  ) => void;
+}
+
 /** The handlers, with how often a refused link cancel is tried again. */
-export const linkedDevicesHandlersWith = ({
-  cancelRetryMs,
-}: {
-  readonly cancelRetryMs: number;
-}) => {
+export const linkedDevicesWith = ({ cancelRetryMs }: { readonly cancelRetryMs: number }) => {
   const cancels = linkCancels(cancelRetryMs);
 
-  return {
+  const handlers = {
     "relayRoute.status": ({ hostKey }: RequestInput<"relayRoute.status">) =>
       onHost(hostKey, (s) => s.client["relayRoute.status"]()),
     "relayRoute.enable": ({ hostKey, url }: RequestInput<"relayRoute.enable">) =>
@@ -194,7 +232,7 @@ export const linkedDevicesHandlersWith = ({
       onHost(hostKey, (s) => s.client["relayRoute.disable"]()),
     "devices.list": ({ hostKey }: RequestInput<"devices.list">) =>
       onHost(hostKey, (s) => s.client["devices.list"]()),
-    "devices.startLink": () => startLink(cancels.opened),
+    "devices.startLink": () => Effect.suspend(() => startLink(cancels.openedFor())),
     "devices.finishLink": (input: RequestInput<"devices.finishLink">) =>
       finishLink(input, cancels.cancelled).pipe(
         Effect.tap(() => Effect.sync(() => cancels.linked(input.hostKey, input.linkId)))
@@ -205,6 +243,21 @@ export const linkedDevicesHandlersWith = ({
     "devices.unlink": ({ hostKey, id }: RequestInput<"devices.unlink">) =>
       onHost(hostKey, (s) => s.client["devices.unlink"]({ id })),
   };
+
+  /** Reloading or closing the window never unmounts the page, so its open links end here (ENG-1629). */
+  const followPage = (
+    page: Page,
+    run: (effect: Effect.Effect<void, never, HostDirectory>) => void
+  ) => {
+    page.once("destroyed", () => run(cancels.pageGone));
+    page.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) run(cancels.pageGone);
+    });
+  };
+
+  return { handlers, followPage };
 };
 
-export const linkedDevicesHandlers = linkedDevicesHandlersWith({ cancelRetryMs: 3_000 });
+export const { handlers: linkedDevicesHandlers, followPage: endLinksWithPage } = linkedDevicesWith({
+  cancelRetryMs: 3_000,
+});

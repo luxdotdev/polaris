@@ -2,6 +2,7 @@
  * A token-less connection's user access, read live (ADR 0114): the transport sets it on every
  * connection, so a handler's own check refuses a caller the user gate would not admit now.
  */
+import type { Capability } from "@polaris/protocol";
 import { Context } from "effect";
 
 export class ConnectionUserAccess extends Context.Service<
@@ -23,3 +24,9 @@ export const holdsUserAccess = (annotations: Context.Context<never>): boolean =>
  */
 export const lacksUserAccess = (annotations: Context.Context<never>): boolean =>
   Context.getOrUndefined(annotations, ConnectionUserAccess)?.refused() ?? true;
+
+/** Per-connection annotation set by the `hello` handler: what the Client understands. */
+export class ClientCapabilities extends Context.Service<
+  ClientCapabilities,
+  ReadonlyArray<Capability>
+>()("polaris/daemon/engine/ClientCapabilities") {}

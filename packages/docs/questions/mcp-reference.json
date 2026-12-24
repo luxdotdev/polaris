@@ -506,14 +506,14 @@
     ]
   },
   "sweep_finish": {
-    "hash": "5afcc25897d65736",
+    "hash": "8f7e3ab52e9a685a",
     "questions": [
-      "how does an agent end a security scan",
-      "report what the agent checked and what it skipped",
-      "mark old issues as no longer found at the end of a scan",
-      "why did noLongerFinds not mark the bug fixed",
-      "limit on clean and notChecked entries",
-      "sweep finish fails with E-UNKNOWN for a record in another checkout"
+      "tool to end a security scan and say what was covered",
+      "how does an agent report what it did not get to check",
+      "agent tells polaris a bug is gone now",
+      "noLongerFinds left the vulnerability open",
+      "limit on how many clean paths can be listed",
+      "E-UNKNOWN when saying a finding is gone"
     ]
   },
   "vulnerabilities": {
@@ -627,12 +627,14 @@
     ]
   },
   "set_state": {
-    "hash": "4e1e1062f35d8123",
+    "hash": "a26d774a32d85b5d",
     "questions": [
-      "pause a constellation",
-      "mark a constellation complete",
-      "hand over to a new lead",
-      "archive or resume the plan from a tool"
+      "tool call to pause all the workers",
+      "agent cannot unpause what I paused",
+      "E-AUTHORITY on Resume",
+      "finish or archive a group of tasks from the lead",
+      "pass leadership to a new session",
+      "can the lead restart after it paused itself"
     ]
   },
   "loop": {

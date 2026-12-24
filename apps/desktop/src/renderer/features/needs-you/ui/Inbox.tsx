@@ -41,7 +41,7 @@ import {
   type Place,
   type WaitingSession,
 } from "../model/inbox.ts";
-import { offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { DENY_PROMPT, dryRunKicker, writeName, writeWants } from "../../data/write/model.ts";
 import {
@@ -139,6 +139,7 @@ const writeAnswers = (target: ApprovalTarget, open: () => void): ReadonlyArray<C
 /** The card's answers; Always allow only where the request offers it. */
 interface Answering {
   readonly command: string;
+  readonly approveLabel: string;
   readonly onApprove: () => void;
   readonly onDeny: () => void;
   onAlwaysAllow?: () => void;
@@ -166,6 +167,7 @@ const Waiting = ({
 
   const answering: Answering = {
     command: request.detail ?? request.title,
+    approveLabel: approveLabel(request),
     onApprove: () => void approve(target),
     onDeny: () => void deny(target),
   };
@@ -182,7 +184,11 @@ const Waiting = ({
   const answers: ReadonlyArray<CardAction> = inCard
     ? writeAnswers(target, open)
     : [
-        { label: "Approve", run: () => void approve(target), command: "approval.approve" },
+        {
+          label: approveLabel(request),
+          run: () => void approve(target),
+          command: "approval.approve",
+        },
         ...(always ? [{ label: "Always allow", run: () => void approve(target, true) }] : []),
         { label: "Deny", run: () => void deny(target), command: "approval.deny" },
       ];

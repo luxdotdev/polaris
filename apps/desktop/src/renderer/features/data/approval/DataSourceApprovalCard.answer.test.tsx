@@ -48,6 +48,7 @@ const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => 
       target={target}
       who="Backfill currency"
       hostLabel="Vega Studio"
+      theirs={false}
       sources={sources}
       revokeWins
     />

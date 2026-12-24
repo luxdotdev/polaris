@@ -12,6 +12,8 @@ import {
   DomainEvent,
   LeadDismissal,
   reopensFixed,
+  type SessionId,
+  standingFixes,
   Sweep,
   SweepCredit,
   SweepId,
@@ -30,6 +32,7 @@ import {
   originField,
   checkoutFields,
   resolveVulnerability,
+  sameChainField,
   type SweepCheckout,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
@@ -65,6 +68,8 @@ export interface Deciding extends SweepCheckout {
   readonly at: string;
   /** The caller's place in paired Sweeps, from the graphs the same lock holds (ENG-1102). */
   readonly paired: PairedSweeps;
+  /** Whether two sessions act for one another, so neither confirms the other's fix (`sameChain`). */
+  readonly sameChain: (fixer: SessionId, sweeper: SessionId) => boolean;
 }
 
 type Decision = Effect.Effect<ReadonlyArray<DomainEvent>, VulnerabilityRefused>;
@@ -259,12 +264,19 @@ const noLongerFound = (d: Deciding, sweep: Sweep, ids: ReadonlyArray<Vulnerabili
 const confirms = (v: Vulnerability | undefined, sweep: Sweep) =>
   v?.status === "open" && checkFix(v, sweep) === "verified";
 
-const confirmsStored = (book: VulnerabilityBook, id: VulnerabilityId, sweep: Sweep) => {
-  const record = resolveVulnerability(book, id);
-  const storedSweep = book.sweeps.get(sweep.id) ?? sweep;
+/** Whether a standing fix of `v` came from the Sweep session's own chain (ENG-1639). */
+const fixedInChain = (d: Deciding, v: Vulnerability, sweeper: SessionId) =>
+  standingFixes(v).some((fix) => d.sameChain(fix.sessionId, sweeper));
+
+const confirmsStored = (d: Deciding, id: VulnerabilityId, sweep: Sweep, sweeper: SessionId) => {
+  const record = resolveVulnerability(d.book, id);
+  const storedSweep = d.book.sweeps.get(sweep.id) ?? sweep;
 
   return (
-    record !== undefined && !storedSweep.found.includes(record.id) && confirms(record, storedSweep)
+    record !== undefined &&
+    !storedSweep.found.includes(record.id) &&
+    confirms(record, storedSweep) &&
+    !fixedInChain(d, record, sweeper)
   );
 };
 
@@ -288,12 +300,16 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
       missing.map((seen) => ({ seen, requireSameId: true }))
     );
     const on = { workspaceId: d.workspaceId, sweepId: sweep.id };
-    const viewConfirmations = missing.filter((v) => confirms(v, sweep)).map((v) => v.id);
+    const independent = missing.filter((v) => confirms(v, sweep));
+    const sameChain = independent.filter((v) => fixedInChain(d, v, agent.sessionId));
+
+    const viewConfirmations = independent.filter((v) => !sameChain.includes(v)).map((v) => v.id);
 
     const observation = {
       ...on,
       coverage: command.coverage,
       noLongerFound: missing.map((v) => v.id),
+      ...sameChainField(sameChain.length === 0 ? undefined : sameChain.map((v) => v.id)),
     };
 
     return [
@@ -303,7 +319,7 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
           : { ...observation, viewConfirmations }
       ),
       ...viewConfirmations
-        .filter((id) => confirmsStored(d.book, id, sweep))
+        .filter((id) => confirmsStored(d, id, sweep, agent.sessionId))
         .map((vulnerabilityId) => events.VulnerabilityFixed.make({ ...on, vulnerabilityId })),
     ];
   });

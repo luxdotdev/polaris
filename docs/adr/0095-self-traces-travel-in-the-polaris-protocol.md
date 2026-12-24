@@ -34,6 +34,10 @@ W3C trace context, so one Turn is one Trace from the composer to the Harness.**
   checkout's.
 - **Switching.** The Host stores Developer Mode; every process checks it live, with no restart.
   When it is off, no Span is exported and frames carry no trace context.
+- **Which Workspace.** By default the Polaris Workspace is found by its git remote, which any
+  repository can name. The user can choose it, or turn it off, per Host in Settings → About; only
+  user access may change that (ENG-1402). A chosen Workspace that is removed leaves none. Agents'
+  Self-Traces, Daemon self-profiling and Daemon Sources all read this one answer.
 - **Development builds.** Polaris Dev and a Daemon run from source are always on. Polaris Dev
   holds a lease on each Host it connects to rather than writing the stored setting, so a Daemon
   traces while the setting is on or any Client holds a lease. The release app and the Mobile App
