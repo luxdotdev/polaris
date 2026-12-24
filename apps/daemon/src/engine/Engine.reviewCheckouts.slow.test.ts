@@ -4,8 +4,8 @@
  * `refs/pull/<n>/head`, a user clone). The Harness is fake.
  */
 import { afterEach, beforeEach, describe, expect, test as bunTest } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, symlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
   Command,
   PullRequestRef,
@@ -37,6 +37,7 @@ import { listWorktrees } from "../git/WorktreeTracker.ts";
 import type { ReviewCheckoutGit } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
+import { Terminals, TerminalsLive } from "../terminal/Terminals.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -343,6 +344,47 @@ describe("Review Checkouts on the Host", () => {
       Effect.gen(function* () {
         expect(yield* inState("ready")).toMatchObject({ head: s.v1 });
       })
+    );
+  }, 60_000);
+
+  test("an open terminal blocks removal when the Workspace is reached through a symlink", async () => {
+    const s = await scenario();
+    const link = join(tempDir(), "code");
+    symlinkSync(dirname(s.user), link);
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const workspace = yield* registerWorkspace(join(link, basename(s.user)));
+        yield* openPr(workspace, s.v1, "");
+        const path = (yield* inState("ready"))?.path ?? "";
+        const terminals = yield* Terminals;
+
+        const id = yield* terminals.open({
+          cwd: path,
+          argv: ["/bin/cat"],
+          cols: 80,
+          rows: 24,
+        });
+
+        yield* dispatch(Command.cases.RemoveReviewCheckout.make({ checkoutId, reason: "user" }));
+        const settled = yield* until((c) => c === undefined || c.state === "blocked");
+        expect(blockOf(settled)).toEqual(
+          new ReviewCheckoutBlock({
+            during: "remove",
+            blocker: ReviewCheckoutBlocker.cases.InUse.make({ sessionIds: [], terminals: 1 }),
+          })
+        );
+        expect(existsSync(path)).toBe(true);
+
+        yield* terminals.close(id);
+        yield* dispatch(Command.cases.RemoveReviewCheckout.make({ checkoutId, reason: "user" }));
+        yield* until((c) => c === undefined);
+        expect(existsSync(path)).toBe(false);
+      }).pipe(
+        Effect.provide(
+          layerOver(join(tempDir(), "state.sqlite")).pipe(Layer.provideMerge(TerminalsLive))
+        )
+      )
     );
   }, 60_000);
 
