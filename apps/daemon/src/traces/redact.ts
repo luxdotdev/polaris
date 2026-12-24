@@ -16,7 +16,7 @@ const quoteArg = (arg: string): string => {
 
 /**
  * An argv as a command line that a shell reads back as the same arguments, so a value ends with its own.
- * Past `limit` characters the arguments left are an `…`: one cut inside its quotes would not read back.
+ * Past `limit` characters the arguments left are only counted: one cut inside its quotes would not read back.
  */
 export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_INFINITY): string => {
   const words: string[] = [];
@@ -25,7 +25,8 @@ export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_IN
   for (const word of argv.map(quoteArg)) {
     length += word.length + 1;
 
-    if (length > limit) return [...words, "…"].join(" ");
+    if (length > limit)
+      return [...words, `… (${argv.length - words.length} more arguments)`].join(" ");
     words.push(word);
   }
 

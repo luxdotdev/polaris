@@ -27,7 +27,7 @@ test("redactArgv quotes an argument with spaces so its whole value is hidden", (
 });
 
 test("joinArgv drops the arguments past its limit whole, so none is cut inside its quotes", () => {
-  expect(joinArgv(["node", "a b", "x;y", "z"], 12)).toBe("node 'a b' …");
+  expect(joinArgv(["node", "a b", "x;y", "z"], 12)).toBe("node 'a b' … (2 more arguments)");
   expect(joinArgv(["node", "a b"], 12)).toBe("node 'a b'");
 });
 
