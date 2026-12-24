@@ -5,10 +5,13 @@
 import { credentialHead } from "../secrets/credentialNames.ts";
 import {
   combines,
+  containmentInput,
   fromNames,
   gives,
   isIdentifier,
+  looseName,
   plainItem,
+  readContainment,
   renamesColumns,
   takesAll,
   wholeRow,
@@ -17,6 +20,7 @@ import type { Closed } from "./closedViews.ts";
 import { ReadOrigins, untracedResult, visibilityFromOrigins } from "./readOrigins.ts";
 import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import { credentialColumn, credentialTable } from "./writeRedaction.ts";
+import { sqliteSchemaName } from "./sqlite/guard.ts";
 
 /** A table or view a read touches, as its database lists it. */
 export interface ReadRelation {
@@ -98,7 +102,7 @@ const words = (token: ReadToken) =>
   token.kind === "literal" ? token.lower.split(/[^\p{L}\p{N}_-]+/u) : [token.lower];
 
 /** The statement names a credential: a column, a table, or a key in a literal (`->>'password'`). */
-const namesCredential = (tokens: Tokens) =>
+export const namesCredential = (tokens: Tokens) =>
   tokens.some(
     (token) =>
       token.kind !== "symbol" &&
@@ -115,6 +119,12 @@ const identifiers = (tokens: Tokens) =>
       .map((token) => token.lower)
   );
 
+function indexRelation(index: Map<string, ReadRelation[]>, name: string, relation: ReadRelation) {
+  const named = index.get(name) ?? [];
+  named.push(relation);
+  index.set(name, named);
+}
+
 /** The columns of each relation that hold a credential, a view's read from its definition. */
 export class Credentials {
   readonly #catalog: ReadCatalog | undefined;
@@ -122,6 +132,7 @@ export class Credentials {
   readonly #origins: ReadOrigins | undefined;
   readonly #hidden = new Map<ReadRelation, ReadonlySet<string>>();
   readonly #byName = new Map<string, ReadRelation[]>();
+  readonly #byLooseName = new Map<string, ReadRelation[]>();
 
   constructor(catalog: ReadCatalog | undefined, mode: ReadMode) {
     this.#catalog = catalog;
@@ -130,13 +141,18 @@ export class Credentials {
     this.#origins =
       mode.engine === "postgres"
         ? undefined
-        : new ReadOrigins(mode.engine, catalog?.schema, relations);
+        : new ReadOrigins(
+            mode.engine,
+            catalog?.schema,
+            relations,
+            mode.engine === "mysql" && mode.foldTableNames === true
+          );
 
     for (const relation of relations) {
-      const name = relation.name.toLowerCase();
-      const named = this.#byName.get(name) ?? [];
-      named.push(relation);
-      this.#byName.set(name, named);
+      indexRelation(this.#byName, relation.name.toLowerCase(), relation);
+
+      if (this.#origins !== undefined)
+        indexRelation(this.#byLooseName, looseName(relation.name), relation);
     }
   }
 
@@ -155,7 +171,11 @@ export class Credentials {
       return this.#hidden.get(relation)!;
     }
 
-    const named = names.filter((name) => heads(name) || storedCredential(relation, name));
+    const schema = this.#mode.engine === "sqlite" && sqliteSchemaName(relation.name);
+
+    const named = names.filter(
+      (name) => (schema && name === "sql") || heads(name) || storedCredential(relation, name)
+    );
 
     if (relation.definition === undefined) {
       const hidden = new Set(named);
@@ -202,28 +222,87 @@ export class Credentials {
 
     if (tokens === undefined || this.#catalog?.unlisted === true)
       return untracedResult(names.length);
+    const input = containmentInput(tokens, sql, this.#mode, view !== undefined);
+
+    if (input === undefined) return untracedResult(names.length);
     const catalog = this.#catalog;
+    const { sources, hidden } = this.containmentNames(input.spellings, view, depth);
+
+    const sensitive = (name: string) => {
+      const folded = looseName(name);
+
+      return hidden.has(folded) || mentions(folded) || heads(folded);
+    };
 
     const risk =
       catalog?.hiddenReads === true ||
       catalog?.closedReads === true ||
       namesCredential(tokens) ||
-      this.named(tokens).some(
-        (relation) => relation !== view && this.of(relation, depth + 1).size > 0
-      );
+      input.spellings.some(sensitive) ||
+      hidden.size > 0;
 
     if (!risk && catalog !== undefined) return { columns: names.map(() => false), untraced: false };
 
-    const traced = this.#origins?.trace(
-      tokens,
-      sql,
-      (relation) => this.of(relation, depth + 1),
-      view
+    if (width !== names.length) return untracedResult(names.length);
+    const veto = readContainment(input, this.#mode, names, sensitive, sources);
+
+    if (veto === undefined) return untracedResult(names.length);
+
+    const traced = visibilityFromOrigins(
+      names,
+      this.#origins?.trace(tokens, sql, (relation) => this.of(relation, depth + 1), view)
     );
 
-    return width === names.length
-      ? visibilityFromOrigins(names, traced)
-      : untracedResult(names.length);
+    return {
+      columns: traced.columns.map((hidden, i) => hidden || veto[i] === true),
+      untraced: traced.untraced || veto.some((hidden, i) => hidden && !traced.columns[i]),
+    };
+  }
+
+  private containmentNames(
+    spellings: ReadonlyArray<string>,
+    view: ReadRelation | undefined,
+    depth: number
+  ) {
+    const sources = new Set<string>();
+    const hidden = new Set<string>();
+
+    for (const relation of this.containmentRelations(spellings, view)) {
+      const unsafe = this.of(relation, depth + 1);
+
+      if (unsafe.size > 0) sources.add(looseName(relation.name));
+
+      for (const column of unsafe) hidden.add(looseName(column));
+
+      if (relation.rowidKey !== undefined && unsafe.has(relation.rowidKey.toLowerCase()))
+        for (const alias of ["rowid", "oid", "_rowid_"]) hidden.add(alias);
+    }
+
+    return { sources, hidden };
+  }
+
+  private *containmentRelations(spellings: ReadonlyArray<string>, view: ReadRelation | undefined) {
+    const used = new Set(spellings.map(looseName));
+    const seen = new Set(view === undefined ? [] : [view]);
+
+    for (const name of used) {
+      for (const relation of this.#byLooseName.get(name) ?? []) {
+        if (seen.has(relation)) continue;
+        seen.add(relation);
+        yield relation;
+
+        for (const name of this.containmentDependencies(relation)) used.add(name);
+      }
+    }
+  }
+
+  private containmentDependencies(relation: ReadRelation) {
+    if (relation.definition === undefined) return [];
+    const tokens = readTokens(relation.definition, this.#mode) ?? [];
+
+    return tokens.flatMap((token) =>
+      token.kind === "symbol" ? [] : [looseName(token.text ?? token.lower)]
+    );
   }
 
   /** A credential may reach a column that the statement gives another name or no name. */

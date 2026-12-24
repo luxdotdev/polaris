@@ -163,6 +163,24 @@ credential to it. Statements over tables without credential columns are unaffect
   to be safe at the position. Both result name and width are checked. Unsupported SQL has no proof
   and is hidden. A small allowlist of built-ins still shows when the inputs are traced, as does `count(*)`.
   The PostgreSQL origin path and its fallback are unchanged.
+- A second veto for MySQL and SQLite does not resolve aliases, CTEs, or scopes (V-537 to V-540).
+  It checks words, quoted names and strings against the reached relations' hidden column names and
+  the credential-name rules. It folds compatibility characters, case and accents, and treats
+  non-ASCII identifiers and unreadable lexing conservatively. A flat SELECT checks each item's own
+  tokens; an outer wildcard checks each expanded result name. A SELECT with a CTE, subquery or set
+  operation that also names a credential hides all results with the untraced note, even if the name
+  is only a filter. Inner wildcards over hidden columns also veto the read; `count(*)` and a plain
+  `EXISTS` wildcard don't expand values for a caller. Views get the same checks. The two checks are
+  required because a database's name binding can differ from the resolver even when the resolver's
+  inferred result name and position agree with the driver.
+- SQLite's catalog `sql` column can contain a credential default (V-541). The direct, single-catalog
+  read substitutes a display-safe `sql` value per row before predicates, ordering and result clipping.
+  This preserves schema browsing without making hidden defaults observable through filters. The child
+  checks the uncut definition (oversized definitions fail closed) and scrubs literals in ordinary
+  table, view, index and trigger definitions. If a definition names a credential, comments veto it;
+  only allowlisted defaults in a table, or a non-table definition without literals, can be shown.
+  Only plain projection items (including aliases and expanded stars) can show the result of this
+  substitution. Expressions, joins, and nested catalog reads still use origin masking.
 - MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
   is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).

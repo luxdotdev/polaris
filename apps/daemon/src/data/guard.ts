@@ -4,6 +4,7 @@ import { DataError } from "@polaris/protocol";
 export interface LexicalMode {
   readonly engine: "postgres" | "mysql";
   readonly sqlMode?: string | null;
+  readonly foldTableNames?: boolean;
   readonly standardConformingStrings?: boolean;
 }
 

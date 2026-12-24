@@ -2,7 +2,8 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { guardSqliteRead, sqliteSourceNames, sqliteTokens } from "./guard.ts";
+import { guardSqliteRead, sqliteSchemaName, sqliteSourceNames, sqliteTokens } from "./guard.ts";
+import { SCHEMA_COLUMNS, schemaRead } from "./schemaDisplay.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -23,6 +24,7 @@ export interface ReadJob {
 /** One table or view a read names, with a view's own SQL. */
 export interface NamedRelation {
   readonly name: string;
+  readonly schema?: string;
   readonly columns: ReadonlyArray<{ readonly name: string; readonly explicitOnly?: boolean }>;
   readonly definition?: string;
   readonly rowid?: boolean;
@@ -46,6 +48,7 @@ export interface ReadOutput {
   readonly rows: ReadonlyArray<ReadonlyArray<SqliteValue>>;
   readonly width?: number;
   readonly queryPlan?: boolean;
+  readonly schemaDisplay?: ReadonlyArray<boolean>;
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
@@ -132,15 +135,15 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
     return withRelations(db, job, output);
   }
 
-  const { rows, clipped, over } = budgetedRows(db, checked.sql, params, job.limit);
+  const schema = job.relations === true ? schemaRead(db, checked.sql) : undefined;
+  const { rows, clipped, over } = budgetedRows(db, schema?.sql ?? checked.sql, params, job.limit);
+  const result = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
+  const output = withRelations(db, job, result);
+  const display = schema?.columns.length === output.width ? schema : undefined;
 
-  const output = withRelations(
-    db,
-    job,
-    finish(names, declared, rows, clipped, job.limit, statement.columnNames.length)
-  );
+  const bounded = over ? { ...output, truncated: true } : output;
 
-  return over ? { ...output, truncated: true } : output;
+  return display === undefined ? bounded : { ...bounded, schemaDisplay: display.columns };
 }
 
 function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutput {
@@ -151,6 +154,17 @@ function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutp
   } catch {
     return { ...output, relations: null };
   }
+}
+
+function schemaRelation(candidate: string): NamedRelation | undefined {
+  if (!sqliteSchemaName(candidate)) return undefined;
+  const name = candidate.toLowerCase();
+
+  return {
+    name,
+    schema: name.startsWith("sqlite_temp_") ? "temp" : "main",
+    columns: SCHEMA_COLUMNS.map((name) => ({ name })),
+  };
 }
 
 /** Possible source tables and views, including those the view definitions read. */
@@ -165,6 +179,13 @@ function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation>
   const candidates = [...sqliteSourceNames(sql)];
 
   for (const candidate of candidates) {
+    const schema = schemaRelation(candidate);
+
+    if (schema !== undefined) {
+      found.set(schema.name, schema);
+      continue;
+    }
+
     const [row] = find.values(candidate);
     const name = text(row?.[0]);
 

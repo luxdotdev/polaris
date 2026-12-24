@@ -238,6 +238,21 @@ const PG_VISIBLE: typeof VISIBLE = [
 ];
 
 const MYSQL_VISIBLE: typeof VISIBLE = [
+  [
+    "SELECT email FROM rr_users WHERE password IS NULL UNION ALL SELECT email FROM rr_users",
+    [["[redacted]"]],
+  ],
+  ["SELECT id, email FROM rr_users JOIN rr_orders USING (id)", [[1, "a@example.test"]]],
+  ["SELECT id, email FROM rr_users NATURAL JOIN rr_orders", [[1, "a@example.test"]]],
+  [
+    "SELECT email, CAST(EXISTS (SELECT * FROM rr_users) AS CHAR) AS present FROM rr_users",
+    [["a@example.test", "1"]],
+  ],
+  [
+    "SELECT email, CAST((SELECT n.* FROM (SELECT 1 AS id) n) AS CHAR) AS local_id FROM rr_users",
+    [["a@example.test", "1"]],
+  ],
+  ["SELECT email AS `Émail` FROM rr_users", [["[redacted]"]]],
   ["SELECT concat(rr_paid(), '') AS n", [["84"]]],
   ["SELECT id, email FROM rr_users USE INDEX (PRIMARY)", [[1, "a@example.test"]]],
   ["SELECT u.email FROM (SELECT email FROM rr_users) AS u", [["a@example.test"]]],
@@ -309,12 +324,17 @@ const MYSQL_COMPAT: ReadonlyArray<{
     sql: `SELECT CAST((SELECT count(*) FROM rr_orders o WHERE o.id = c.id) AS CHAR) AS matches,
         CAST(EXISTS (SELECT 1 FROM rr_orders o WHERE o.id = c.id) AS CHAR) AS has_order,
         CAST((SELECT count(*) FROM rr_orders o JOIN rr_catalog j ON j.id = o.id
-          AND j.email IS NOT NULL WHERE o.id = c.id) AS CHAR) AS listed_matches,
-        CAST((SELECT count(*) FROM rr_orders o JOIN rr_catalog j ON j.id = o.id
+          AND j.email IS NOT NULL WHERE o.id = c.id) AS CHAR) AS listed_matches
+      FROM rr_catalog c`,
+    hidden: [false, false, false],
+    row: ["1", "1", "1"],
+  },
+  {
+    sql: `SELECT c.email, CAST((SELECT count(*) FROM rr_orders o JOIN rr_catalog j ON j.id = o.id
           AND j.recovery_code IS NOT NULL WHERE o.id = c.id) AS CHAR) AS internal_matches
       FROM rr_catalog c`,
-    hidden: [false, false, false, true],
-    row: ["1", "1", "1", "[redacted]"],
+    hidden: [true, true],
+    row: ["[redacted]", "[redacted]"],
   },
 ];
 
@@ -391,9 +411,23 @@ for (const engine of ["postgres", "mysql"] as const) {
         ])
           expect(await read(sql), sql).toEqual(rows);
 
-        if (engine === "mysql")
+        if (engine === "mysql") {
           for (const { sql, hidden, row } of MYSQL_COMPAT)
             expect(await read(sql, hidden), sql).toEqual([row]);
+
+          const [setting] = await admin<Array<{ casing: string }>>`SELECT
+            IF(@@global.lower_case_table_names = 0, 'exact', 'folded') AS casing`;
+
+          const email =
+            "WITH RR_USERS AS (SELECT status AS label FROM rr_orders) SELECT email FROM rr_users";
+
+          const status =
+            "WITH RR_USERS AS (SELECT status AS email FROM rr_orders WHERE id = 1) SELECT email FROM rr_users";
+
+          if (setting?.casing === "exact")
+            expect(await read(email, [false])).toEqual([["a@example.test"]]);
+          else expect(await read(status, [false])).toEqual([["paid"]]);
+        }
       } finally {
         for (const statement of [...ENGINE_DROP[engine], ...DROP]) await admin.unsafe(statement);
         await pools.close();

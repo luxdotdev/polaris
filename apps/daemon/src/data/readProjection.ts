@@ -223,7 +223,12 @@ class Projection {
     if (!word(this.tokens[lo], "select")) return undefined;
     let from = hi;
     let tail = hi;
-    const start = lo + (word(this.tokens[lo + 1], "distinct", "all", "distinctrow") ? 2 : 1);
+    const modifier = this.tokens[lo + 1];
+
+    const distinct =
+      word(modifier, "distinct", "all") || (this.mode === "mysql" && word(modifier, "distinctrow"));
+
+    const start = lo + (distinct ? 2 : 1);
 
     for (const i of this.level(start, hi)) {
       if (this.keyword(i, ["from"]) && from === hi) from = i;
@@ -349,9 +354,14 @@ class Projection {
   }
 
   private alias(at: number) {
-    if (word(this.tokens[at], "as"))
-      return { name: identifierText(this.tokens[at + 1]), at: at + 2 };
-    const name = aliases(this.tokens[at]);
+    if (word(this.tokens[at], "as")) {
+      const name = this.tableName(at + 1);
+
+      return name === undefined ? undefined : { name, at: at + 2 };
+    }
+
+    const token = this.tokens[at];
+    const name = this.mode === "sqlite" && token?.kind === "literal" ? token.text : aliases(token);
 
     return { name, at: at + (name === undefined ? 0 : 1) };
   }
@@ -364,6 +374,8 @@ class Projection {
     if (close >= hi) return undefined;
     const query = this.query(at + 1, close, depth + 1);
     const alias = this.alias(close + 1);
+
+    if (alias === undefined) return undefined;
 
     if (query !== undefined) {
       const name = alias.name ?? (this.mode === "sqlite" ? "" : undefined);
@@ -395,6 +407,8 @@ class Projection {
 
     if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, end);
     const alias = this.alias(end);
+
+    if (alias === undefined) return undefined;
     const after = this.indexHints(alias.at);
 
     return {
@@ -416,11 +430,13 @@ class Projection {
     if (close !== open + 2 || this.tokens[open + 1]?.kind !== "literal") return undefined;
     const alias = this.alias(close + 1);
 
-    return {
-      at: alias.at,
-      sources: [{ alias: alias.name ?? table, metadata: true }],
-      predicates: [],
-    };
+    return alias === undefined
+      ? undefined
+      : {
+          at: alias.at,
+          sources: [{ alias: alias.name ?? table, metadata: true }],
+          predicates: [],
+        };
   }
 
   private tableName(at: number) {

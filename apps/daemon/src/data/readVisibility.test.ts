@@ -165,7 +165,7 @@ test("SQLite's own identifier rules decide what a name is (V-310)", () => {
       { engine: "sqlite" },
       catalog
     )
-  ).toEqual([false, false, true, false, false, true]);
+  ).toEqual([true, true, true, true, true, true]);
   expect(shown("SELECT email FROM users WHERE password <> '' ORDER BY email", "email")).toEqual([
     false,
   ]);

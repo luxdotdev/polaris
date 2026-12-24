@@ -17,7 +17,7 @@ export const both = (a: Proof, b: Proof): Proof =>
 interface Names {
   readonly engine: Engine;
   readonly column: (path: ReadonlyArray<string>) => Proof;
-  readonly subquery: (tokens: Tokens) => Proof;
+  readonly subquery: (tokens: Tokens, exists?: boolean) => Proof;
 }
 
 const PURE = {
@@ -219,7 +219,7 @@ class Expression {
     return symbol(this.tokens[this.at], "(") && word(this.tokens[this.at + 1], "select", "with");
   }
 
-  private subquery() {
+  private subquery(exists = false) {
     if (!this.queryAhead()) return undefined;
     const first = this.at;
     const last = this.closes.get(first);
@@ -227,7 +227,7 @@ class Expression {
     if (last === undefined) return undefined;
     this.at = last + 1;
 
-    return this.names.subquery(this.tokens.slice(first + 1, last));
+    return this.names.subquery(this.tokens.slice(first + 1, last), exists);
   }
 
   private prefix(depth: number): Proof | undefined {
@@ -236,7 +236,9 @@ class Expression {
     if (this.keyword("not") || this.take("+") || this.take("-") || this.take("~") || this.take("!"))
       return this.term(depth, 7);
 
-    if (this.keyword("exists") || this.queryAhead()) return this.subquery();
+    if (this.keyword("exists")) return this.subquery(true);
+
+    if (this.queryAhead()) return this.subquery();
 
     if (this.take("(")) {
       const proof = this.term(depth, 0);

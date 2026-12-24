@@ -8,7 +8,7 @@ import {
   type Source,
   type Tokens,
 } from "./readProjection.ts";
-import { symbol, word } from "./readShape.ts";
+import { nonAscii, symbol, word } from "./readShape.ts";
 import { both, proveExpression, reference, type Engine, type Proof } from "./readExpression.ts";
 import type { ReadRelation } from "./readVisibility.ts";
 
@@ -105,26 +105,29 @@ const proofOf = (origin: Origin | null | undefined): Proof =>
 class Scope {
   constructor(
     private readonly engine: Engine,
-    private readonly outer: Scope | undefined
+    private readonly outer: Scope | undefined,
+    private readonly nameKey: (name: string) => string
   ) {}
 
   readonly bindings = new Map<string, Binding | null>();
   readonly ordered: Binding[] = [];
   readonly all = new Map<string, Origin | null>();
   private unnamed = false;
-  private nonAscii = false;
+  private nonAsciiColumns = false;
+  private nonAsciiAliases = false;
   merged = false;
   joinProof: Proof = "safe";
 
   add(alias: string, source: Binding, merge: JoinColumns | undefined) {
-    if (alias !== "") unique(this.bindings, fold(alias), source);
+    if (alias !== "") unique(this.bindings, this.nameKey(alias), source);
+    this.nonAsciiAliases ||= nonAscii(alias);
     this.ordered.push(source);
     this.unnamed ||= source.unnamed;
     this.merged ||= merge !== undefined;
     const using = merge === "natural" || merge === undefined ? undefined : new Set(merge.map(fold));
 
     for (const [name, col] of source.byName) {
-      this.nonAscii ||= Array.from(name).some((char) => char.charCodeAt(0) > 127);
+      this.nonAsciiColumns ||= nonAscii(name);
 
       if (
         using?.delete(name) ||
@@ -152,14 +155,17 @@ class Scope {
   }
 
   qualified(path: ReadonlyArray<string>): Binding | null | undefined {
-    const alias = fold(path.at(-1)!);
+    if (this.engine === "mysql" && (this.nonAsciiAliases || path.some(nonAscii))) return null;
+    const alias = this.nameKey(path.at(-1)!);
     const source = this.bindings.get(alias);
 
     if (source === undefined) return this.outer?.qualified(path);
 
-    if (path.length === 1 || source?.schema === path[0]) return source;
+    if (path.length === 1) return source;
 
-    return this.engine === "sqlite" && source?.schema === fold(path[0]!) ? source : undefined;
+    return source?.schema !== undefined && this.nameKey(source.schema) === this.nameKey(path[0]!)
+      ? source
+      : undefined;
   }
 
   column(path: ReadonlyArray<string>): Proof {
@@ -173,9 +179,10 @@ class Scope {
   private lookup(path: ReadonlyArray<string>): Origin | null | undefined {
     const name = fold(path.at(-1)!);
 
+    if (this.engine === "mysql" && (this.nonAsciiColumns || path.some(nonAscii))) return undefined;
+
     if (path.length === 1) {
-      if (this.unnamed || (this.engine === "mysql" && this.merged && this.nonAscii))
-        return undefined;
+      if (this.unnamed) return undefined;
 
       if (!this.all.has(name)) return this.outer?.lookup(path);
 
@@ -318,12 +325,15 @@ export class ReadOrigins {
   constructor(
     private readonly engine: Engine,
     private readonly schema: string | undefined,
-    relations: ReadonlyArray<ReadRelation>
+    relations: ReadonlyArray<ReadRelation>,
+    foldTableNames = false
   ) {
+    this.nameKey = engine === "sqlite" || foldTableNames ? fold : (name) => name;
+
     for (const relation of relations) {
-      const name = this.tableKey(relation.name);
+      const name = this.nameKey(relation.name);
       unique(this.unqualified, name, relation);
-      unique(this.qualified, key(relation.schema ?? "main", name), relation);
+      unique(this.qualified, key(this.nameKey(relation.schema ?? "main"), name), relation);
     }
   }
 
@@ -341,9 +351,7 @@ export class ReadOrigins {
         });
   }
 
-  private tableKey(name: string) {
-    return this.engine === "sqlite" ? fold(name) : name;
-  }
+  private readonly nameKey: (name: string) => string;
 
   private query(query: Query, frame: Frame, inherited?: Ctes, outer?: Scope): Origins | undefined {
     if (frame.depth >= 16) return undefined;
@@ -367,7 +375,7 @@ export class ReadOrigins {
     const ctes = { named, parent: inherited };
 
     // An unresolved CTE never falls back to a real table of the same name.
-    for (const cte of query.ctes) named.set(fold(cte.name), undefined);
+    for (const cte of query.ctes) named.set(this.nameKey(cte.name), undefined);
 
     for (const cte of query.ctes) {
       const output = this.query(cte.query, frame, ctes);
@@ -380,7 +388,7 @@ export class ReadOrigins {
             ? output.map((col, i) => ({ ...col, name: columns[i], displayOnly: false }))
             : undefined;
 
-      named.set(fold(cte.name), origins);
+      named.set(this.nameKey(cte.name), origins);
     }
 
     return ctes;
@@ -398,22 +406,29 @@ export class ReadOrigins {
     if ("metadata" in source)
       return binding(this.unqualified.has("pragma_table_info") ? undefined : METADATA_COLUMNS);
 
-    const cte = source.schema === undefined ? cteBinding(ctes, fold(source.table)) : undefined;
+    const cte =
+      source.schema === undefined ? cteBinding(ctes, this.nameKey(source.table)) : undefined;
 
     if (cte !== undefined) return cte;
     const within = source.schema ?? frame.schema;
-    const table = this.tableKey(source.table);
+    const table = this.nameKey(source.table);
 
     const relation =
       within === undefined
         ? this.unqualified.get(table)
-        : this.qualified.get(key(this.engine === "sqlite" ? fold(within) : within, table));
+        : this.qualified.get(key(this.nameKey(within), table));
 
     return relation ? relationBinding(relation, frame.hidden(relation)) : binding(undefined);
   }
 
-  private select(arm: Select, frame: Frame, ctes: Ctes | undefined, outer: Scope | undefined) {
-    const scope = new Scope(this.engine, outer);
+  private select(
+    arm: Select,
+    frame: Frame,
+    ctes: Ctes | undefined,
+    outer: Scope | undefined,
+    exists = false
+  ) {
+    const scope = new Scope(this.engine, outer, this.nameKey);
 
     for (const source of arm.sources)
       scope.add(source.alias, this.source(source, ctes, frame), source.merge);
@@ -424,21 +439,35 @@ export class ReadOrigins {
         {
           engine: this.engine,
           column: (path) => scope.column(path),
-          subquery: (query) => this.subquery(query, frame, ctes, scope),
+          subquery: (query, exists) => this.subquery(query, frame, ctes, scope, exists),
         },
         order
       );
 
     if (frame.strict && !safePredicates(arm, scope, prove)) return undefined;
 
+    if (exists && arm.items.length === 1 && starSources(arm.items[0]!, scope) !== undefined)
+      return [origin("safe", undefined, false)];
+
     return project(arm.items, scope, prove, this.engine, frame.sql);
   }
 
-  private subquery(tokens: Tokens, frame: Frame, ctes: Ctes | undefined, scope: Scope): Proof {
+  private subquery(
+    tokens: Tokens,
+    frame: Frame,
+    ctes: Ctes | undefined,
+    scope: Scope,
+    exists = false
+  ): Proof {
     const query = readProjection(tokens, this.engine, false);
 
+    if (query === undefined || frame.depth >= 16) return "unknown";
+    const strict = { ...frame, strict: true };
+
     const result =
-      query === undefined ? undefined : this.query(query, { ...frame, strict: true }, ctes, scope);
+      exists && query.ctes.length === 0 && query.arms.length === 1
+        ? this.select(query.arms[0]!, { ...strict, depth: frame.depth + 1 }, ctes, scope, true)
+        : this.query(query, strict, ctes, scope);
 
     if (result === undefined || result.length === 0) return "unknown";
 

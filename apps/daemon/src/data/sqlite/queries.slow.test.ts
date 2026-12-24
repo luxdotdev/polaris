@@ -341,11 +341,16 @@ const CATALOG_READS = [
   },
   {
     sql: `SELECT (SELECT count(*) FROM read_labels l WHERE l.id = c.id) AS matches,
-        EXISTS (SELECT 1 FROM read_labels l WHERE l.id = c.id) AS has_label,
+        EXISTS (SELECT * FROM read_labels l WHERE l.id = c.id) AS has_label
+      FROM read_catalog c`,
+    row: [1, 1],
+  },
+  {
+    sql: `SELECT c.email,
         (SELECT count(*) FROM read_labels l WHERE l.id = c.id AND c.recovery_code IS NOT NULL) AS internal_matches,
         EXISTS (SELECT 1 FROM read_labels l WHERE l.id = c.id AND c.recovery_code IS NOT NULL) AS internal_label
       FROM read_catalog c`,
-    row: [1, 1, "[redacted]", "[redacted]"],
+    row: ["[redacted]", "[redacted]", "[redacted]"],
   },
   {
     sql: `SELECT rowid AS row_key, email, recovery_code AS internal_value FROM read_catalog`,
@@ -386,12 +391,74 @@ test("SQLite agent reads show proved expressions and metadata in a mixed-sensiti
     })
   ));
 
+test("SQLite agents can browse schema rows without reading hidden definition text (V-541)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        db.exec(`CREATE TABLE posts (created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+          CREATE TABLE users (password TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+          CREATE TABLE protected_settings (api_key TEXT DEFAULT 'fixture-default');`);
+      }
+
+      const read = (sql: string) =>
+        Effect.map(queries.query({ ...agent, sql }), (result) => result.rows);
+
+      const posts = "CREATE TABLE posts (created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+      const users = "CREATE TABLE users (password TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+
+      const definitions = [
+        ["posts", posts],
+        ["protected_settings", "[redacted]"],
+        ["users", users],
+      ];
+
+      const tables = yield* read("SELECT name, sql FROM sqlite_master WHERE type='table'");
+      const chosen = definitions.map(([expected]) => tables.find(([name]) => name === expected));
+
+      expect(chosen).toEqual(definitions);
+      expect(
+        yield* read(
+          "SELECT name, sql FROM sqlite_schema WHERE type='table' ORDER BY name DESC LIMIT 2"
+        )
+      ).toEqual([
+        ["users", users],
+        ["protected_settings", "[redacted]"],
+      ]);
+      expect(yield* read("SELECT sql FROM sqlite_master WHERE name='posts'")).toEqual([[posts]]);
+      expect(
+        yield* read(`SELECT m.*, m.sql AS definition FROM main.sqlite_schema AS m
+        WHERE m.name='posts'`)
+      ).toEqual([["table", "posts", "posts", expect.any(Number), posts, posts]]);
+      expect(
+        yield* read(`SELECT main.sqlite_schema.sql AS definition FROM main.sqlite_schema
+        WHERE name='posts'`)
+      ).toEqual([[posts]]);
+      expect(
+        yield* read(`SELECT name, sql AS definition FROM sqlite_schema
+        WHERE definition = '[redacted]' ORDER BY definition`)
+      ).toEqual([["protected_settings", "[redacted]"]]);
+      expect(
+        yield* read(`SELECT name FROM sqlite_schema WHERE name IN ('posts', 'protected_settings', 'users')
+          AND sql LIKE '%DEFAULT%' ORDER BY name`)
+      ).toEqual([["posts"], ["users"]]);
+      expect(
+        yield* read(`SELECT name, length(sql) AS definition_length FROM sqlite_schema
+        WHERE name='posts'`)
+      ).toEqual([["posts", "[redacted]"]]);
+      expect(
+        yield* read(`WITH catalog AS (SELECT name, sql FROM sqlite_schema) SELECT name, sql
+        FROM catalog WHERE name='posts'`)
+      ).toEqual([["[redacted]", "[redacted]"]]);
+    })
+  ));
+
 test("an agent's read hides a credential behind a union, an alias or a view; the user's own doesn't (V-310)", () =>
   withApp((queries, file) =>
     Effect.gen(function* () {
       const db = new Database(file);
-      db.exec(`CREATE TABLE users (id INTEGER, email TEXT, password TEXT);
-        INSERT INTO users VALUES (1, 'a@example.test', 'hunter2-S3CRET');
+      db.exec(`CREATE TABLE users (id INTEGER, email TEXT, password TEXT, distinctrow INTEGER);
+        INSERT INTO users VALUES (1, 'a@example.test', 'hunter2-S3CRET', 7);
         CREATE VIEW leaky AS SELECT id, password AS p FROM users;`);
       db.close();
 
@@ -407,7 +474,7 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
         "SELECT p FROM items i, [leaky] AS l WHERE i.id = 1",
         "SELECT p FROM items i JOIN `leaky` ON i.id = 1",
         "SELECT p || '' AS id FROM leaky",
-        "SELECT '' AS a, '' AS b, '' AS c WHERE 0 UNION ALL SELECT * FROM 'users'",
+        "SELECT '' AS a, '' AS b, '' AS c, 0 AS d WHERE 0 UNION ALL SELECT * FROM 'users'",
       ])
         expect(JSON.stringify(yield* rows(sql)), sql).not.toContain("hunter2");
 
@@ -415,6 +482,14 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
         [1, "a@example.test"],
       ]);
 
+      expect(yield* rows("SELECT u.email FROM users AS 'u'")).toEqual([["a@example.test"]]);
+      expect(yield* rows("SELECT distinctrow AS number FROM users")).toEqual([[7]]);
+      expect(
+        yield* rows("SELECT email, EXISTS (SELECT * FROM users) AS present FROM users")
+      ).toEqual([["a@example.test", 1]]);
+      expect(
+        yield* rows("SELECT email, (SELECT n.* FROM (SELECT 1 AS id) n) AS local_id FROM users")
+      ).toEqual([["a@example.test", 1]]);
       expect(yield* rows("SELECT count(*) AS n, max(email) AS e FROM users")).toEqual([
         [1, "a@example.test"],
       ]);
