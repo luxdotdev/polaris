@@ -35,5 +35,10 @@ shell and a binary from inside the app bundle.
 
 ## Consequences
 
+A packaged app manages this Mac's Daemon whatever its version, a locally
+packaged `-dev` one included: otherwise a Mac with only that build could never
+get a Daemon. `bun run dev` and any unpackaged app connect to it and never
+install, upgrade or restart it (ADR 0007, ENG-1077).
+
 Remote Hosts still ask before a first install. A Mac with nothing installed
 and a dev build of the app still uses the app's own dev Daemon (ADR 0007).
