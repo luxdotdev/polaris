@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
-  type ApprovalRequest,
+  ApprovalRequest,
   Command,
   CommandId,
   LinkedDeviceId,
@@ -9,8 +9,15 @@ import {
   SessionId,
 } from "@polaris/protocol";
 import type { DaemonClient } from "@polaris/client/rpc";
-import { Effect, Stream } from "effect";
-import { commandApproval, originApproval } from "../home/fixtures.testing.ts";
+import { needsYouBody } from "@polaris/protocol/relay";
+import { Effect, Schema, Stream } from "effect";
+import {
+  AT,
+  commandApproval,
+  originApproval,
+  question,
+  secretRequest,
+} from "../home/fixtures.testing.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { snapshot } from "../thread/daemon.testing.ts";
 import { type Answer, type AskedAnswer, routeOf, DEFAULT_ACTION } from "./answer.ts";
@@ -156,11 +163,12 @@ describe("unlinking the announced browser", () => {
 });
 
 describe("allowing a request from its notification", () => {
-  const asked = (reply: AskedAnswer["reply"]): AskedAnswer => ({
+  const asked = (reply: AskedAnswer["reply"], shown: string): AskedAnswer => ({
     hostId: "h1",
     sessionId: SessionId.make("s1"),
     requestId: RequestId.make("r1"),
     reply,
+    shown,
   });
 
   /** A live Host whose session has `open` waiting, and what it was sent; null never answers. */
@@ -200,7 +208,7 @@ describe("allowing a request from its notification", () => {
   test("a write's Approve names its scope, which an older Daemon needs (ENG-1628)", async () => {
     const { host, decisions } = daemon([originApproval("s1", "r1", "POST")]);
 
-    expect(await sendAnswer([host], asked("approve"))).toBe("sent");
+    expect(await sendAnswer([host], asked("approve", "POST /v1/items"))).toBe("sent");
     expect(decisions).toEqual([
       ApprovalDecision.cases.Allow.make({ remember: false, originScope: "reads-and-writes" }),
     ]);
@@ -213,7 +221,7 @@ describe("allowing a request from its notification", () => {
   ] as const)("nothing is sent when %s", async (_, open, reply, outcome) => {
     const { host, decisions } = daemon(open);
 
-    expect(await sendAnswer([host], asked(reply), 50)).toBe(outcome);
+    expect(await sendAnswer([host], asked(reply, "GET /v1/items"), 50)).toBe(outcome);
     expect(decisions).toEqual([]);
     expect(unsentNotice(outcome, "Vega Studio")?.body).toContain("Open Polaris");
   });
@@ -221,15 +229,36 @@ describe("allowing a request from its notification", () => {
   test("Always here still answers a command", async () => {
     const { host, decisions } = daemon([commandApproval("s1", "r1", "git push")]);
 
-    expect(await sendAnswer([host], asked("always"))).toBe("sent");
+    expect(await sendAnswer([host], asked("always", "git push"))).toBe("sent");
     expect(decisions).toEqual([ApprovalDecision.cases.Allow.make({ remember: true })]);
   });
 
-  test("Deny is sent without reading the request", async () => {
-    const { host, decisions } = daemon(null);
+  test.each(["approve", "always", "deny"] as const)(
+    "%s of a request the notification didn't show sends nothing (V-531)",
+    async (reply) => {
+      const { host, decisions } = daemon([commandApproval("s1", "r1", "npm publish --tag latest")]);
 
-    expect(await sendAnswer([host], asked("deny"), 50)).toBe("sent");
-    expect(decisions).toEqual([ApprovalDecision.cases.Deny.make({ reason: null })]);
+      for (const shown of ["Run ls", "npm publish", "npm publish --t…", "…", ""])
+        expect(await sendAnswer([host], asked(reply, shown))).toBe("settled");
+      expect(decisions).toEqual([]);
+    }
+  );
+
+  const attach = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", "Profile node", AT, "tool")),
+    profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+  });
+
+  test.each([
+    ["a secret", secretRequest("s1", "r1", "Tailscale key", "To join")],
+    ["a question", question("s1", "r1", "Which base?", ["main"])],
+    ["an attach", attach],
+  ])("a forged button on %s answers nothing, even with its words (V-531)", async (_, open) => {
+    const { host, decisions } = daemon([open]);
+
+    for (const reply of ["approve", "deny"] as const)
+      expect(await sendAnswer([host], asked(reply, needsYouBody(open)))).toBe("in-app");
+    expect(decisions).toEqual([]);
   });
 
   test("tapping the notice of an unsent answer opens the request's session", () => {
@@ -237,7 +266,8 @@ describe("allowing a request from its notification", () => {
       routeOf({
         actionIdentifier: DEFAULT_ACTION,
         category: null,
-        userInfo: [requestData(asked("approve"))],
+        body: null,
+        userInfo: [requestData(asked("approve", "git push"))],
       })
     ).toEqual({ screen: "thread", hostId: "h1", sessionId: "s1" });
   });

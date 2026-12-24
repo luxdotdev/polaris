@@ -109,3 +109,7 @@ socket; only Schedule trouble waits for it while it is down.
   still send its own (unreadable) slice to it, as with wakes, but not join the device's.
 - A push names the Host, session and request ids in its sealed body; the app answers over its
   own end-to-end session, never through the push path.
+- Every linked Host holds the device's push key, so one can seal a push naming another's request.
+  The app therefore reads the request from the Host the push names and answers only when the body
+  it showed is that request's own (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
+  V-531). A secret, a question and a profile attach carry no buttons: only the app answers them.

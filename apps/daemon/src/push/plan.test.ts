@@ -14,8 +14,9 @@ import {
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
-import type { PushMessage } from "@polaris/protocol/relay";
+import { type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { hold, settleItem } from "./hold.ts";
+import { fitPush } from "./seal.ts";
 import {
   emptyPlan,
   FAILED_NO_REPLY,
@@ -452,14 +453,14 @@ describe("push plan", () => {
   });
 });
 
-test("P9-10: attach push uses a category without Always here", () => {
+test("V-531: an attach push has no buttons, as only the app answers it", () => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
     ...Schema.encodeSync(ApprovalRequest)(approval("attach")),
     profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
   });
 
   const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
-  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
+  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("question");
 });
 
 test("a push for a Grant asked each time has no Always here (ENG-1793)", () => {
@@ -476,4 +477,48 @@ test("a push for a Grant asked each time has no Always here (ENG-1793)", () => {
 
   const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
   expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
+});
+
+/** The body a phone shows for `fields`' request, planned and fitted to a wake as the notifier does. */
+const shownFor = (fields: Partial<ApprovalRequest>) => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("shown")),
+    ...fields,
+  });
+
+  const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
+  const [message] = run([...start, [10, item]], 10_000);
+
+  if (message === undefined) throw new Error("a request pushes");
+
+  return { request, body: fitPush(message).body };
+};
+
+const LONG = "x".repeat(700);
+
+test.each<[string, Partial<ApprovalRequest>]>([
+  ...(["command", "file-change", "tool", "grant", "app", "headed-input"] as const).map(
+    (kind): [string, Partial<ApprovalRequest>] => [
+      `a ${kind}`,
+      { kind, title: "Asks this", detail: "With this\nand that" },
+    ]
+  ),
+  ["a request with no detail", { title: "Edit a.ts", detail: null }],
+  ["a command that is its own detail", { title: "git push", detail: "git push" }],
+  ["a command of several lines", { title: "cat <<X\na\nX", detail: null }],
+  ["a detail past the body", { title: "Run it", detail: LONG }],
+  ["a title past the body", { title: LONG, detail: null }],
+  ["a detail cut again to fit the wake", { title: "执行", detail: "字".repeat(700) }],
+  ["a secret, its reason kept on the Host", { kind: "secret", title: "Key", detail: "db-1" }],
+])("the phone finds the request a push shows: %s (V-531)", (_, fields) => {
+  const { request, body } = shownFor(fields);
+
+  expect(showsRequest(body, request)).toBe(true);
+});
+
+test("a cut inside the title is no match, unless it is the body's own (V-531)", () => {
+  const { request, body } = shownFor({ title: LONG, detail: null });
+
+  expect(showsRequest(`${body.slice(0, 300)}…`, request)).toBe(false);
+  expect(showsRequest("…", request)).toBe(false);
 });

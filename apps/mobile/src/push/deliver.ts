@@ -3,20 +3,26 @@
  * Host's connection is usually still opening: wait for it, briefly, then dispatch.
  */
 import { type ApprovalRequest, SessionStreamItem } from "@polaris/protocol";
-import { Effect, Match, Stream } from "effect";
+import { Effect, Match, Result, Stream } from "effect";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { tracedDispatch } from "../selfTraces/index.ts";
 import { unlinkBrowser } from "../devices/unlink.ts";
-import { type Answer, answerTo, type AskedAnswer, type BrowserUnlink, denial } from "./answer.ts";
+import {
+  type Answer,
+  answerTo,
+  type AskedAnswer,
+  type BrowserUnlink,
+  type Refusal,
+} from "./answer.ts";
 
 /** Within iOS's ~30 s of background time for a notification action. */
 export const ANSWER_WAIT_MS = 20_000;
 
 /**
- * `settled`: the Host no longer has the request open. `in-app`: a plain Always can't answer it.
- * Nothing was sent for either.
+ * `settled`: the Host doesn't have the request open as the notification showed it. `in-app`: a
+ * notification can't answer it. Nothing was sent for either.
  */
-export type AnswerOutcome = "sent" | "no-host" | "offline" | "failed" | "settled" | "in-app";
+export type AnswerOutcome = "sent" | "no-host" | "offline" | "failed" | Refusal;
 
 type Sendable = Answer | AskedAnswer | BrowserUnlink;
 
@@ -76,25 +82,16 @@ export const whenLive = (host: AnswerHost, timeoutMs: number): Promise<boolean> 
     });
   });
 
-/** Reads the request to allow it: a Daemon from before ENG-1628 denies a write allowed without its scope. */
+/** Reads the request first: only the one the notification showed is answered (V-531). */
 const sendAsked = async (
   host: AnswerHost,
   asked: AskedAnswer,
   timeoutMs: number
 ): Promise<AnswerOutcome> => {
-  if (asked.reply === "deny") {
-    await host.dispatch(denial(asked).dispatch);
+  const answer = answerTo(asked, await host.request(asked, timeoutMs));
 
-    return "sent";
-  }
-
-  const request = await host.request(asked, timeoutMs);
-
-  if (request === null) return "settled";
-  const answer = answerTo(asked, request);
-
-  if (answer === null) return "in-app";
-  await host.dispatch(answer.dispatch);
+  if (Result.isFailure(answer)) return answer.failure;
+  await host.dispatch(answer.success.dispatch);
 
   return "sent";
 };
@@ -161,7 +158,7 @@ export const unsentNotice = (outcome: AnswerOutcome, hostName: string | null) =>
     })),
     Match.when("in-app", () => ({
       title: "Your answer wasn't sent",
-      body: "Always here can't answer this request. Open Polaris to answer it.",
+      body: "A notification can't give that answer. Open Polaris to answer.",
     })),
     Match.orElse(() => ({
       title: "Your answer wasn't sent",
@@ -170,7 +167,11 @@ export const unsentNotice = (outcome: AnswerOutcome, hostName: string | null) =>
   );
 
 /** The notice's data, as a push carries its own: tapping it opens the request's session. */
-export const requestData = ({ hostId, sessionId, requestId }: AskedAnswer) => ({
+export const requestData = ({
+  hostId,
+  sessionId,
+  requestId,
+}: Pick<AskedAnswer, "hostId" | "sessionId" | "requestId">) => ({
   polaris: { kind: "needs-you", hostId, sessionId, requestId },
 });
 

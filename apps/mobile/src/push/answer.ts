@@ -12,7 +12,8 @@ import {
   RequestId,
   SessionId,
 } from "@polaris/protocol";
-import { Option, Schema } from "effect";
+import { showsRequest } from "@polaris/protocol/relay";
+import { Option, Result, Schema } from "effect";
 import { decisionOf } from "../home/model/respond.ts";
 import type { Route } from "../navigation/route.ts";
 
@@ -115,6 +116,8 @@ export interface PushResponse {
   readonly actionIdentifier: string;
   /** The category the extension set, checked again for each action. */
   readonly category: string | null;
+  /** The body the notification showed. */
+  readonly body: string | null;
   /** The notification's userInfo, as expo-notifications reports it (data, or the push payload). */
   readonly userInfo: ReadonlyArray<unknown>;
 }
@@ -124,12 +127,17 @@ export interface Answer {
   readonly dispatch: { readonly commandId: CommandId; readonly command: Command };
 }
 
-/** What an approval push's button asks for. The push doesn't say what the request needs allowed. */
+/**
+ * What an approval push's button asks for. Any linked Host can seal a push naming another's
+ * request, so `shown` is checked against the Host's own request before anything is sent (V-531).
+ */
 export interface AskedAnswer {
   readonly hostId: string;
   readonly sessionId: SessionId;
   readonly requestId: RequestId;
   readonly reply: PushReply;
+  /** The notification's body, as the user saw it. */
+  readonly shown: string;
 }
 
 /** The key of one request's answer, however it is answered. */
@@ -154,21 +162,38 @@ export const approvalAnswer = (
   },
 });
 
-/** A Deny allows nothing, so it needs nothing of the request. */
-export const denial = ({ hostId, sessionId, requestId }: AskedAnswer): Answer =>
-  approvalAnswer(hostId, sessionId, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
+/** Why a reply isn't sent: the request isn't the one shown, or only the app answers it. */
+export type Refusal = "settled" | "in-app";
 
 /**
- * `asked` as an answer to `request`, read from its Host: Approve names what that request asks and
- * no more. Null for an Always that a plain button can't give; that one is answered in the app.
+ * The Host's own `request`, when it is the one the user was shown and `reply` can answer it
+ * outside the app; the one check for notifications and the Live Activity.
  */
+export const confirmRequest = (
+  request: ApprovalRequest | null,
+  reply: PushReply,
+  shows: (request: ApprovalRequest) => boolean
+): Result.Result<ApprovalRequest, Refusal> => {
+  if (request === null || !shows(request)) return Result.fail("settled");
+
+  return request.kind === "secret" ||
+    request.kind === "question" ||
+    request.profileAttach !== undefined ||
+    // A Daemon from before ENG-1793 offers these "Always here".
+    (reply === "always" && !plainAlwaysAllowed(request))
+    ? Result.fail("in-app")
+    : Result.succeed(request);
+};
+
+/** `asked` as an answer to `open`, its Host's request: Approve names what that asks and no more. */
 export const answerTo = (
-  { hostId, sessionId, requestId, reply }: AskedAnswer,
-  request: ApprovalRequest
-): Answer | null =>
-  reply === "always" && !plainAlwaysAllowed(request)
-    ? null
-    : approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }));
+  { hostId, sessionId, requestId, reply, shown }: AskedAnswer,
+  open: ApprovalRequest | null
+): Result.Result<Answer, Refusal> =>
+  Result.map(
+    confirmRequest(open, reply, (request) => showsRequest(shown, request)),
+    (request) => approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }))
+  );
 
 const targetOf = (response: PushResponse) =>
   Option.firstSomeOf(response.userInfo.map((info) => decodeTarget(info)));
@@ -248,5 +273,5 @@ export const askedOf = (response: PushResponse): AskedAnswer | null => {
   if (Option.isNone(target) || target.value.polaris.requestId === null) return null;
   const { hostId, sessionId, requestId } = target.value.polaris;
 
-  return { hostId, sessionId, requestId, reply };
+  return { hostId, sessionId, requestId, reply, shown: response.body ?? "" };
 };

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ApprovalDecision, HostStreamItem } from "@polaris/protocol";
 import { decodeHostSlice } from "@polaris/protocol/relay";
 import { answerTo, askedOf, PushAction, type PushResponse } from "../push/answer.ts";
-import { Option } from "effect";
+import { Option, Result } from "effect";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
   commandApproval,
@@ -20,10 +20,10 @@ import { liveContent } from "./content.ts";
 
 const push = commandApproval("s1", "r1", "git push");
 
-const notified = (response: PushResponse) => {
-  const asked = askedOf(response);
+const notified = (response: Omit<PushResponse, "body">) => {
+  const asked = askedOf({ ...response, body: push.title });
 
-  return asked === null ? null : answerTo(asked, push);
+  return asked && Result.getOrThrow(answerTo(asked, push));
 };
 
 const target = { hostId: "studio", sessionId: "s1", requestId: "r1", line: "git push" };
