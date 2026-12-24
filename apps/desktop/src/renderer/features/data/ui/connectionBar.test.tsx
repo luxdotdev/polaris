@@ -2,6 +2,7 @@ import { DataSource } from "@polaris/protocol";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { Schema } from "effect";
+import { wellAround } from "../../../test/wells.testing.ts";
 import { drained } from "../../session/drain.testing.ts";
 import type { DataApi } from "../data/api.ts";
 import { openSqlTab, openTable } from "../model/store.ts";
@@ -246,8 +247,18 @@ describe("a source the user added", () => {
     const removed = mountManual();
 
     await openCard();
+    // ENG-1316, Q3-A: the card has the outline, so its wells are tone alone.
+    expect(wellAround(page().getByTestId("data-connection-details"))).toEqual({
+      outlined: false,
+      raised: true,
+    });
     click(page().getByTestId("data-source-remove"));
     const card = page().getByTestId("data-connection-card");
+
+    expect(wellAround(within(card).getByText(/can't query/))).toEqual({
+      outlined: false,
+      raised: true,
+    });
 
     expect(within(card).getByText(/can't query/).textContent).toBe(
       "Agents in this checkout can't query warehouse after this, and its saved password is deleted. You can add it again."

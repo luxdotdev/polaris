@@ -6,6 +6,8 @@ import { type ComponentType, Suspense } from "react";
 import { useSelection } from "../../../shell/hooks.ts";
 import { ModeShell, SidebarFrame, WorkbenchPanel } from "../../../shell/ModeFrame.tsx";
 import { type ModeChunk, modeChunk, useModeChunk } from "../../../shell/modeChunk.ts";
+import { useTracesUnavailable } from "../model/availability.ts";
+import { TracesUnsupported } from "./Unsupported.tsx";
 
 /** What the wrapper takes from the chunk. */
 export interface TracesModeChunk {
@@ -21,11 +23,14 @@ const View = ({ chunk }: { chunk: ModeChunk<TracesModeChunk> }) => {
 };
 
 const TracesShell = () => {
-  const { sessionId } = useSelection();
+  const { hostKey, sessionId } = useSelection();
+  const unavailable = useTracesUnavailable(hostKey);
 
   return (
     <ModeShell mode="traces">
-      {sessionId === null ? null : (
+      {sessionId === null ? null : unavailable !== null ? (
+        <TracesUnsupported title={unavailable} />
+      ) : (
         <SidebarFrame label="Traces">
           <WorkbenchPanel label="Traces panel" status="h-7" />
         </SidebarFrame>

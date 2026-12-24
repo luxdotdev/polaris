@@ -25,7 +25,7 @@ describe("refusedWarning", () => {
       "com.apple.systempreferences",
       "dev.lux.polaris",
     ]
-      .map((id) => refusedWarning({ id: AppId.make(id), name: id }, "Mac Studio"))
+      .map((id) => refusedWarning({ id: AppId.make(id), name: id }, "Vega Studio"))
       .map((warning) => warning?.title.endsWith("is blocked by default"));
 
     expect(warned).toEqual([true, true, true, true]);
@@ -34,7 +34,7 @@ describe("refusedWarning", () => {
   test("says nothing for an ordinary app, whose button has no 'anyway'", () => {
     const safari = { id: AppId.make("com.apple.Safari"), name: "Safari" };
 
-    expect(refusedWarning(safari, "Mac Studio")).toBeNull();
+    expect(refusedWarning(safari, "Vega Studio")).toBeNull();
     expect(confirmLabel(safari, false)).toBe("Always allow Safari");
   });
 

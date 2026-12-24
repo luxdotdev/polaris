@@ -34,6 +34,7 @@ test("plain, Lead and worker receive common context and only their attached capa
     expect(text).toContain("Workspaces:");
     expect(text).toContain("Hosts:");
     expect(text).toContain("mcp__polaris__search_history");
+    expect(text).toContain("call mcp__polaris__origins to find the sessions");
   }
 
   for (const current of [plain, lead]) {

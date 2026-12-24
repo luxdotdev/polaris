@@ -19,6 +19,7 @@ import {
 import type { ClaimIdentity, Delivery } from "../outbox.ts";
 import { harnessName } from "../../home/model/format.ts";
 import { type GraphIndex, graphIndex } from "./graphIndex.ts";
+import { type LoopChip, loopChip } from "./loop.ts";
 
 /** Whose Output it is: the Lead's (or its Navigator's), or a worker's on one Task. */
 export interface Viewer {
@@ -59,6 +60,8 @@ export interface LoopRow {
   readonly title: string;
   /** "round 2 of 3". */
   readonly round: string;
+  /** Its exit condition: "until every check on the round's claims passes". */
+  readonly chip: LoopChip;
 }
 
 /** A Task's facts when its row is open (MR-3c). */
@@ -176,6 +179,7 @@ const loopRows = (
             id: task.id,
             title: task.title,
             round: `round ${loop.round} of ${loop.cap}`,
+            chip: loopChip(loop),
             order,
           },
         ];

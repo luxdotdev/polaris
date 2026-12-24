@@ -70,9 +70,16 @@ test("another signature, or the same one on another Host, still prompts", () => 
   const clock = { at: Date.UTC(2026, 11, 1) };
   const { prompts, shown } = launch(freshDir(), clock, true);
 
-  prompts.offer(notice());
-  expect(prompts.offer(notice({ signature: SIG_B }))).toBe(true);
-  expect(prompts.offer(notice({ hostKey: "host-laptop", hostLabel: "Laptop" }))).toBe(true);
+  const daemonCrash = (overrides: Partial<CrashNotice> = {}) =>
+    notice({
+      process: "daemon",
+      telemetry: { state: "sending", tiers: { crashReports: true } },
+      ...overrides,
+    });
+
+  prompts.offer(daemonCrash());
+  expect(prompts.offer(daemonCrash({ signature: SIG_B }))).toBe(true);
+  expect(prompts.offer(daemonCrash({ hostKey: "host-laptop", hostLabel: "Laptop" }))).toBe(true);
   expect(shown.map((p) => [p.hostLabel, p.signature, p.crashReports])).toEqual([
     ["Linux VM", SIG_A, true],
     ["Linux VM", SIG_B, true],
@@ -105,27 +112,40 @@ test("an unreadable state file starts over rather than failing", () => {
   expect(prompts.offer(notice())).toBe(true);
 });
 
-test("a full Host suppresses new pairs until expiry without displacing live entries on any Host", () => {
+const signature = (i: number) => CrashSignature.make(i.toString(16).padStart(32, "0"));
+
+const daemon = (hostKey: string, i: number) =>
+  notice({ hostKey, process: "daemon", signature: signature(i) });
+
+test("a Host's Daemon prompts three times a week, whatever signatures it reports", () => {
   const dir = freshDir();
-  const clock = { at: Date.now() };
-
-  const shown = Object.fromEntries(
-    Array.from({ length: 256 }, (_, i) => [
-      `host-vm ${i.toString(16).padStart(32, "0")}`,
-      clock.at - 100,
-    ])
-  );
-
-  writeFileSync(join(dir, CRASH_PROMPTS_FILE), JSON.stringify({ optedOut: false, shown }));
+  const clock = { at: Date.UTC(2026, 11, 1) };
   const { prompts } = launch(dir, clock);
-  expect(prompts.offer(notice())).toBe(false);
-  expect(prompts.offer(notice({ hostKey: "other" }))).toBe(true);
+
+  expect([1, 2, 3, 4].map((i) => prompts.offer(daemon("host-vm", i)))).toEqual([
+    true,
+    true,
+    true,
+    false,
+  ]);
+  expect(prompts.offer(daemon("other", 4))).toBe(true);
   const restart = launch(dir, clock);
-  expect(restart.prompts.offer(notice({ signature: CrashSignature.make("0".repeat(32)) }))).toBe(
-    false
-  );
+  expect(restart.prompts.offer(daemon("host-vm", 5))).toBe(false);
+  expect(restart.prompts.offer(notice({ signature: signature(5) }))).toBe(true);
   clock.at += 7 * DAY;
-  expect(restart.prompts.offer(notice())).toBe(true);
+  expect(restart.prompts.offer(daemon("host-vm", 5))).toBe(true);
+});
+
+test("Hosts that fill their share of the file never silence the app's own crashes", () => {
+  const clock = { at: Date.UTC(2026, 11, 1) };
+  const { prompts } = launch(freshDir(), clock);
+  const admitted: Array<boolean> = [];
+
+  for (let host = 0; host < 400; host++)
+    for (let i = 0; i < 3; i++) admitted.push(prompts.offer(daemon(`host-${host}`, i)));
+
+  expect(admitted).toContain(false);
+  expect(prompts.offer(notice())).toBe(true);
 });
 
 test("Daemon prompts use the affected Host's sending state, not the opposite Client preference", () => {

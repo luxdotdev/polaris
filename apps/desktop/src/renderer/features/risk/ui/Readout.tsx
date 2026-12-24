@@ -10,7 +10,7 @@ const CRITICAL_TINT =
 
 export const Readout = ({ tally }: { readonly tally: Readonly<Record<Severity, number>> }) => (
   <div className="flex shrink-0 px-3" data-testid="risk-tally">
-    <div className="bg-well border-hairline flex flex-1 gap-1 rounded-[12px] border p-1">
+    <div className="bg-well flex flex-1 gap-1 rounded-[12px] p-1">
       {SEVERITIES.map((severity) => {
         const n = tally[severity];
         const lit = n > 0;

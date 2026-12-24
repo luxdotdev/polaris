@@ -5,7 +5,6 @@
  */
 import type { AgentSession, DiffFile } from "@polaris/protocol";
 import { Effect } from "effect";
-import { computeDiff, DiffSpec } from "../../git/diff.ts";
 import type { RemotePorts } from "./ports.ts";
 
 export interface ChangedFile {
@@ -15,7 +14,11 @@ export interface ChangedFile {
 }
 
 export type SessionChanges =
-  | { readonly files: ReadonlyArray<ChangedFile> }
+  | {
+      readonly files: ReadonlyArray<ChangedFile>;
+      /** Files that changed meanwhile in a shared checkout and aren't the session's (ADR 0153). */
+      readonly others: number;
+    }
   | { readonly unavailable: string };
 
 /** Files the summary lists by name before it counts the rest. */
@@ -35,14 +38,13 @@ export const sessionChanges = Effect.fnUntraced(function* (
   if (first === undefined || last === undefined)
     return { unavailable: "none yet: it has no Turns." } satisfies SessionChanges;
 
-  const spec = DiffSpec.cases.Turns.make({
-    sessionId: session.id,
-    firstTurnId: first,
-    lastTurnId: last,
-  });
+  const run = { sessionId: session.id, firstTurnId: first, lastTurnId: last };
 
-  return yield* Effect.tryPromise(() => computeDiff(session.cwd, spec)).pipe(
-    Effect.map((diff): SessionChanges => ({
+  const { attributedDiff } = yield* Effect.promise(() => import("../../git/attribution/index.ts"));
+
+  return yield* attributedDiff(ports.store, session.cwd, run).pipe(
+    Effect.map(({ diff, own }): SessionChanges => ({
+      others: own?.others.length ?? 0,
       files: diff.index.map((file) => ({
         file,
         patch: decoder.decode(diff.bytes.subarray(file.offset, file.offset + file.length)),
@@ -71,9 +73,16 @@ const fileLine = ({ file }: ChangedFile) => {
 /** The per-file list: path and +/- lines, then what the diff below holds. */
 export const changesSummary = (changes: SessionChanges) => {
   if ("unavailable" in changes) return `Changes: ${changes.unavailable}`;
-  const { files } = changes;
+  const { files, others } = changes;
 
-  if (files.length === 0) return "Changes: none since the session started.";
+  const apart =
+    others === 0
+      ? []
+      : [
+          `Not this session's: ${others} other file${others === 1 ? "" : "s"} changed in the same checkout meanwhile.`,
+        ];
+
+  if (files.length === 0) return ["Changes: none since the session started.", ...apart].join("\n");
   const added = files.reduce((sum, { file }) => sum + file.additions, 0);
   const deleted = files.reduce((sum, { file }) => sum + file.deletions, 0);
   const more = files.length - SUMMARY_FILES;
@@ -82,6 +91,7 @@ export const changesSummary = (changes: SessionChanges) => {
     `Changes since the session started: ${files.length} file${files.length === 1 ? "" : "s"}, +${added} -${deleted}.`,
     ...files.slice(0, SUMMARY_FILES).map(fileLine),
     ...(more > 0 ? [`- … and ${more} more files`] : []),
+    ...apart,
   ].join("\n");
 };
 

@@ -593,6 +593,7 @@ export const foldConstellation = (
 
               return n === undefined ? [] : [n];
             }),
+            audit: e.audit,
           }),
         ],
       };

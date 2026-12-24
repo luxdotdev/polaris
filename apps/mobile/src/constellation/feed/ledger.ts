@@ -45,7 +45,7 @@ export const foldLedger = (
       ...ledger,
       proposals: new Map(ledger.proposals).set(proposalId, task.title),
     })),
-    Match.tag("LeadNotified", ({ items, turnId, leadSessionId, revision, steered }) => ({
+    Match.tag("LeadNotified", ({ items, turnId, leadSessionId, revision, steered, audit }) => ({
       ...ledger,
       digests: [
         ...ledger.digests,
@@ -55,6 +55,7 @@ export const foldLedger = (
           revision,
           at,
           steered,
+          audit,
           items: items.flatMap((id) => {
             const n = ledger.notifications.get(id);
 

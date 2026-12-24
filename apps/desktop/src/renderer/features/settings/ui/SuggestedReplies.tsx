@@ -3,13 +3,16 @@
  * fallback Harness and Model for Harnesses without their own, and what it costs. One setting for
  * every host: the Desktop App writes it to each (suggestedRepliesSync).
  */
-import { AUTO_SUGGESTED_REPLY_FALLBACKS } from "@polaris/protocol";
+import { AUTO_SUGGESTED_REPLY_FALLBACKS, normalizedPick } from "@polaris/protocol";
 import { cn, SettingsCard, SettingsSwitch, SettingsWell } from "@polaris/ui";
 import type { SuggestedRepliesPref } from "../../../../shared/contract.ts";
 import { commitMessageModel } from "../../../../shared/sessionPrefs.ts";
-import type { Choice } from "../model/reviewer.ts";
+import { useApp } from "../../../shell/hooks.ts";
+import { asksDaybreak, leftOutLine, takesDaybreakChoices } from "../model/daybreakHosts.ts";
+import { type Choice, setDaybreak } from "../model/reviewer.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
-import { useResolvedFallbacks } from "../suggestedRepliesSync.ts";
+import { SUGGESTED_REPLIES_CAPABILITY, useResolvedFallbacks } from "../suggestedRepliesSync.ts";
+import { LeftOutNote } from "./LeftOutNote.tsx";
 import { ReviewerChoice, useModelName } from "./ReviewerChoice.tsx";
 import { useModelHost } from "./ReviewerPage.tsx";
 
@@ -22,11 +25,9 @@ const fallbackFor = (next: Choice, previous: Choice | null): Choice => {
       ? next.model
       : (auto?.model ?? commitMessageModel(next.harness));
 
-  return {
-    harness: next.harness,
-    model,
-    effort: auto !== undefined && auto.model === model ? auto.effort : null,
-  };
+  const effort = auto !== undefined && auto.model === model ? auto.effort : null;
+
+  return setDaybreak({ harness: next.harness, model, effort }, next.daybreak === true);
 };
 
 /** The fallback the user picked, else the one the first answering Host resolves to. */
@@ -36,6 +37,25 @@ const useResolved = (fallback: SuggestedRepliesPref["fallback"]): Choice | null 
   return fallback ?? Object.values(resolved).find((choice) => choice != null) ?? null;
 };
 
+/** Names the connected Hosts that write replies but can't take the picked Daybreak; null for none. */
+const useLeftOut = ({ enabled, fallback }: SuggestedRepliesPref): string | null => {
+  const hosts = useApp((s) => s.hosts);
+
+  if (!enabled || !asksDaybreak(fallback)) return null;
+
+  const left = hosts.filter(
+    ({ status }) =>
+      status.state === "connected" &&
+      status.capabilities.includes(SUGGESTED_REPLIES_CAPABILITY) &&
+      !takesDaybreakChoices(status.capabilities)
+  );
+
+  return leftOutLine(
+    "replies",
+    left.map((h) => h.label)
+  );
+};
+
 /** The cost, stated once: one small request on the resolved model after each Turn. */
 export const fallbackCost = (model: string | null) =>
   model === null
@@ -43,12 +63,15 @@ export const fallbackCost = (model: string | null) =>
     : `Polaris writes each one with a small request on ${model} after each turn.`;
 
 export const SuggestedRepliesCard = () => {
-  const { enabled, fallback } = useSettings((s) => s.sessions.suggestedReplies);
+  const { enabled, fallback: saved } = useSettings((s) => s.sessions.suggestedReplies);
+  // A saved retired Daybreak id reads as the Model it is now (ADR 0147).
+  const fallback = saved === null ? null : normalizedPick(saved);
   const modelHost = useModelHost();
   const resolved = useResolved(fallback);
   const resolvedHost = resolved === null ? null : modelHost(resolved.harness);
   const modelName = useModelName(resolvedHost, resolved?.harness ?? "");
   const model = resolved?.model == null ? null : modelName(resolved.model);
+  const leftOut = useLeftOut({ enabled, fallback });
 
   const save = (next: Partial<SuggestedRepliesPref>) =>
     setSessionPrefs({ suggestedReplies: { enabled, fallback, ...next } });
@@ -83,12 +106,14 @@ export const SuggestedRepliesCard = () => {
               value={fallback}
               allowAuto
               modelOnly
+              daybreak
               modelHost={modelHost}
               onChange={(next) =>
                 save({ fallback: next === null ? null : fallbackFor(next, fallback) })
               }
             />
           </div>
+          <LeftOutNote line={leftOut} />
         </div>
       </SettingsWell>
     </SettingsCard>

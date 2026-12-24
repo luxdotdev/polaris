@@ -16,7 +16,8 @@ import {
   secretRequest,
   session,
 } from "../home/fixtures.testing.ts";
-import { DEVICE_COMMANDS } from "@polaris/protocol";
+import { forkOffer } from "../runtime/deviceMay.ts";
+import { forkTurnCommand } from "./fork.ts";
 import {
   commandOf,
   constellationMenu,
@@ -35,7 +36,7 @@ const row = (
   kind: "session",
   key: `mac/${input.id}`,
   hostId: "mac",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   workspaceName: "polaris",
   session: session(input),
   approval,
@@ -52,7 +53,7 @@ const constellationRow = (
   kind: "constellation",
   key: "mac/c1",
   hostId: "mac",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   constellation: constellation("c1", "lead", "w1", state),
   lead,
   navigator: null,
@@ -126,9 +127,9 @@ describe("an agent session's menu", () => {
   });
 
   test.each([
-    ["reconnecting", "Mac Studio reconnecting"],
-    ["needs-attention", "Mac Studio needs attention"],
-    ["offline", "Mac Studio offline"],
+    ["reconnecting", "Vega Studio reconnecting"],
+    ["needs-attention", "Vega Studio needs attention"],
+    ["offline", "Vega Studio offline"],
   ] as const)("a %s host's answers are shown disabled, naming its state", (away, words) => {
     const menu = sessionMenu(row({ id: "s1", state: "needs-you" }, wantsBuild, true, away));
     const answers = menu[1] ?? [];
@@ -186,9 +187,9 @@ describe("a stopped turn's menu (ENG-494)", () => {
   });
 
   test.each([
-    ["reconnecting", "Mac Studio reconnecting"],
-    ["needs-attention", "Mac Studio needs attention"],
-    ["offline", "Mac Studio offline"],
+    ["reconnecting", "Vega Studio reconnecting"],
+    ["needs-attention", "Vega Studio needs attention"],
+    ["offline", "Vega Studio offline"],
   ] as const)("a %s host's retry is shown disabled, naming its state", (away, words) => {
     expect(sent(sessionMenu(row({ id: "s1", state: "failed" }, null, true, away)))).toEqual([
       ["Retry", true, words, Command.cases.Retry.make({ sessionId })],
@@ -227,12 +228,12 @@ describe("a constellation's menu", () => {
 describe("a host's menu", () => {
   // ENG-494: the sheet opens with this Host preselected.
   test("starts a new agent session on a connected host, and retries one that isn't", () => {
-    const connected = hostMenu({ hostId: "mac", name: "Mac Studio", state: "connected" });
+    const connected = hostMenu({ hostId: "mac", name: "Vega Studio", state: "connected" });
 
     expect(connected.flat().map(({ title, action }) => [title, action])).toEqual([
-      ["New agent session on Mac Studio…", { kind: "new-session", hostId: "mac" }],
+      ["New agent session on Vega Studio…", { kind: "new-session", hostId: "mac" }],
     ]);
-    expect(titles(hostMenu({ hostId: "mac", name: "Mac Studio", state: "offline" }))).toEqual([
+    expect(titles(hostMenu({ hostId: "mac", name: "Vega Studio", state: "offline" }))).toEqual([
       ["Retry now"],
     ]);
   });
@@ -244,8 +245,8 @@ describe("every menu", () => {
     constellationMenu(constellationRow(session({ id: "lead", turnCount: 2 }))),
     sessionMenu(row({ id: "s2", state: "failed" })),
     sessionMenu(row({ id: "s3", state: "needs-you" })),
-    hostMenu({ hostId: "mac", name: "Mac Studio", state: "reconnecting" }),
-    hostMenu({ hostId: "mac", name: "Mac Studio", state: "connected" }),
+    hostMenu({ hostId: "mac", name: "Vega Studio", state: "reconnecting" }),
+    hostMenu({ hostId: "mac", name: "Vega Studio", state: "connected" }),
   ];
 
   test("names each item once, so the native menu's choice runs the right one", () => {
@@ -271,15 +272,33 @@ describe("every menu", () => {
 });
 
 describe("a turn's menu (MX-J)", () => {
-  const where = { hostId: "mac", sessionId: "s1" };
+  const where = { hostId: "mac", sessionId: "s1", harness: "codex", forks: "here" } as const;
 
-  test("copies the turn's output; fork waits until a linked device may send ForkSession", () => {
+  test("copies the turn's output, and forks from it with a command a linked device may send", () => {
     const [items = []] = turnMenu(where, { turnId: "t-3", output: "Split the page." });
 
-    expect(DEVICE_COMMANDS.ForkSession).toBe("local");
+    const from = { hostId: "mac", sessionId: "s1", harness: "codex", turnId: "t-3" } as const;
+    const command = forkTurnCommand(from, SessionId.make("fork"));
+
+    expect(decideDeviceAccess("dispatch", command._tag, command)).toBeNull();
     expect(items.map(({ title, disabled, action }) => [title, disabled, action])).toEqual([
       ["Copy", false, { kind: "copy", text: "Split the page." }],
-      ["Fork from here", true, { kind: "fork", hostId: "mac", sessionId: "s1", turnId: "t-3" }],
+      ["Fork from here", false, { kind: "fork", ...from }],
+    ]);
+  });
+
+  test("a Host that can't fork offers only Copy", () => {
+    const old = { ...where, forks: "none" } as const;
+
+    expect(titles(turnMenu(old, { turnId: "t-3", output: "Split." }))).toEqual([["Copy"]]);
+  });
+
+  test("a Host that forks but refuses a linked device's shows Fork disabled, with why", () => {
+    const released = { ...where, forks: forkOffer(["session.fork"]) };
+    const [items = []] = turnMenu(released, { turnId: "t-3", output: "" });
+
+    expect(items.map(({ title, subtitle, disabled }) => [title, subtitle, disabled])).toEqual([
+      ["Fork from here", "From the desktop app for now", true],
     ]);
   });
 

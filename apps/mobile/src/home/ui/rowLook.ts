@@ -70,7 +70,7 @@ export const metaLine = (row: SessionRow, withHost: boolean): MetaLine => {
   return { away, ...liveMetaLine(row, withHost && away === null) };
 };
 
-/** The needs you card's second line: "Codex · mac-studio · polaris", or the away state first, the Host once. */
+/** The needs you card's second line: "Codex · vega-studio · polaris", or the away state first, the Host once. */
 export const cardWhere = (row: SessionRow): string => {
   const away = awayLabel(row.connection, row.hostName);
 

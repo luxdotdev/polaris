@@ -2,7 +2,14 @@
  * The Constellation tab on fixtures, for screenshots against Paper C1–C9: `#constellation/<scene>`
  * renders the real shell on a stand-in store and a fake Daemon. Its own chunk.
  */
-import { Capability, constellationSummaryOf, HostId, Sequence, TurnId } from "@polaris/protocol";
+import {
+  Capability,
+  constellationSummaryOf,
+  HostId,
+  Sequence,
+  TaskId,
+  TurnId,
+} from "@polaris/protocol";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
 import type { HostView, PolarisApi } from "../../../../shared/api.ts";
@@ -230,6 +237,12 @@ const recordFor = (scene: Scene): ConstellationRecord => {
               turnId: TurnId.make(LATER_DIGEST_TURN),
               revision: first.revision + 2,
               items: first.items.slice(1, 2),
+              audit: {
+                key: "preview",
+                working: [TaskId.make("B2")],
+                gates: [TaskId.make("G2")],
+                lead: true,
+              },
             },
           ],
         };
@@ -368,7 +381,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
   return {
     ...initialState,
     hosts: [
-      host(LOCAL, "Mac Studio", STUDIO, "connected"),
+      host(LOCAL, "Vega Studio", STUDIO, "connected"),
       host("devbox", "devbox", DEVBOX, "reconnecting"),
     ],
     hostModels: {

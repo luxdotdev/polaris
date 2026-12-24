@@ -3,12 +3,12 @@
  * fixtures. `EXPO_PUBLIC_POLARIS_GALLERY=rows` or `cards`, with `:moonlit` for Moonlit, in a
  * development build; tap the theme's name to switch.
  */
-import { mobileFont } from "@polaris/ui/tokens";
 import { Predicate } from "effect";
 import { type ReactNode, useEffect } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../../theme/index.ts";
+import { DataLabel } from "../../typography/DataLabel.tsx";
 import { NOW } from "../fixtures.testing.ts";
 import { NeedsYouBadge } from "./NeedsYouBadge.tsx";
 import { NeedsYouCard } from "./NeedsYouCard.tsx";
@@ -25,21 +25,9 @@ const [PART, THEME] = GALLERY.split(":");
 export const galleryOn = (): boolean => PART === "rows" || PART === "cards";
 
 const Kicker = ({ children }: { readonly children: string }) => (
-  <Text
-    style={{
-      fontFamily: mobileFont.mono,
-      fontSize: 11,
-      lineHeight: 14,
-      fontWeight: "500",
-      letterSpacing: 0.9,
-      color: useTheme().colours.textSubtle,
-      paddingHorizontal: 6,
-      paddingTop: 10,
-      paddingBottom: 4,
-    }}
-  >
-    {children.toUpperCase()}
-  </Text>
+  <DataLabel style={{ paddingHorizontal: 6, paddingTop: 10, paddingBottom: 4 }}>
+    {children}
+  </DataLabel>
 );
 
 const Frame = ({ inbox, children }: { readonly inbox: boolean; readonly children: ReactNode }) => {

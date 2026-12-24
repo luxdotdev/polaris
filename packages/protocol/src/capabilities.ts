@@ -102,6 +102,13 @@ export const Capability = Schema.Literals([
   "user-access.enrolment",
   /** `relayRoute.setUrl`: store the relay, or go back to Polaris Cloud's, without turning it on (ENG-948). */
   "linked-devices.relay-url",
+  /**
+   * A Linked Device may send `ForkSession` (ENG-546). Released Daemons with `session.fork` but not
+   * this refuse it, so a phone offers a fork only with both.
+   */
+  "linked-devices.fork",
+  /** A Linked Device may send `StopSubagent` (ENG-1427); as above, beside `session.stop-subagent`. */
+  "linked-devices.stop-subagent",
   /** A Client announces it when it decodes the `LinkedDevice` Actor; others read it as `Client`. */
   "actor.linked-device",
   /**
@@ -178,6 +185,11 @@ export const Capability = Schema.Literals([
    * `ForkSession`, and `Model.daybreak`. A Client offers Daybreak only to a Daemon with it.
    */
   "session.daybreak",
+  /**
+   * `daybreak` on saved picks (ADR 0147): a Schedule's start options, Reviewer and walkthrough
+   * choices, and the Suggested Reply fallback. A Daemon without it drops the field.
+   */
+  "session.daybreak-choices",
   "session.terminal-handoff",
   /** `session.terminalCommand`: the argv, cwd and env of the Harness TUI for "Open in terminal". */
   "session.terminal-command",
@@ -359,6 +371,8 @@ export const Capability = Schema.Literals([
   "usage.plan-limit-removals",
   /** `PlanLimitRemoved` can name any kind and one exact scope. */
   "usage.plan-limit-window-removals",
+  /** `usage.watch` sends `PlanEvidenceChanged`, the newest named plan per account (ENG-1342). */
+  "usage.plan-evidence",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.

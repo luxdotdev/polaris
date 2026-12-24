@@ -51,7 +51,7 @@ export interface HarnessChipProps {
   readonly serviceTier?: "default" | "priority" | null;
   /** The session's Daybreak (ADR 0147); off when unset. */
   readonly daybreak?: boolean | undefined;
-  /** What this pick starts can't carry Daybreak yet (Schedules, inline edits): no row, none sent. */
+  /** What this pick starts can't carry Daybreak (inline edits): no row, no badge, none sent. */
   readonly withoutDaybreak?: boolean | undefined;
   readonly fastAvailable?: boolean | undefined;
   readonly working?: boolean;
@@ -290,6 +290,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
               harness={harness}
               shown={selected?.id ?? shownModel}
               access={models.access}
+              withoutDaybreak={props.withoutDaybreak}
               filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
               view={modelsViewOf({ blocked: props.modelBlocked, entry: models.entry })}

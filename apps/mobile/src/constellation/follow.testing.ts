@@ -38,6 +38,12 @@ export interface FakeHost {
   readonly reject: (message: string) => void;
   /** `follow`'s timers: each waits for `fire`. */
   readonly later: Schedule;
+  /** `follow`'s time limits on status reads: each waits for `expire`. */
+  readonly deadline: Schedule;
+  /** Each status read's time limit, in the order asked. */
+  readonly limits: Array<number>;
+  /** Runs out the time of every status read in flight. */
+  readonly expire: () => void;
   /** Runs every timer now waiting: a burst's re-read, or a retry. */
   readonly fire: () => void;
 }
@@ -68,6 +74,8 @@ export const fakeHost = (): FakeHost => {
   let push: ((item: ConstellationStreamItem | typeof REJECT) => void) | null = null;
   let message = "";
   const waiting = new Set<() => void>();
+  const expiring = new Set<() => void>();
+  const limits: FakeHost["limits"] = [];
   const statusReads: FakeHost["statusReads"] = [];
   const leadReads: FakeHost["leadReads"] = [];
 
@@ -155,6 +163,20 @@ export const fakeHost = (): FakeHost => {
       waiting.add(run);
 
       return () => void waiting.delete(run);
+    },
+    limits,
+    deadline: (run, ms) => {
+      limits.push(ms);
+      expiring.add(run);
+
+      return () => void expiring.delete(run);
+    },
+    expire: () => {
+      const due = [...expiring];
+
+      expiring.clear();
+
+      for (const run of due) run();
     },
     fire: () => {
       const due = [...waiting];

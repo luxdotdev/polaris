@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type GitResult, gitResults } from "./index.ts";
+import { type GitResult, gitResults, shellScript } from "./index.ts";
 
 // Real git 2.x and gh output captured from each Harness's shell tool (Polaris's own history and a
 // scratch repository), with repository, branch and PR names replaced by synthetic ones.
@@ -420,4 +420,19 @@ describe("gitResults", () => {
     test.each(cases.map((c) => [c.name, c] as const))(`${harness}: %s`, (_, c) => {
       expect(gitResults(c.command, c.output)).toEqual(c.results);
     });
+});
+
+describe("shellScript", () => {
+  test.each([
+    ["Codex's quoting of a single quote", `/bin/zsh -lc 'echo '"'"'hi'"'"''`, "echo 'hi'"],
+    ["a one-word script", "bash -c ls", "ls"],
+    ["a script an expansion changes", `bash -c "echo $HOME"`, null],
+    ["a script with arguments", `bash -c 'echo $1' _ hi`, null],
+    ["a command after the shell's", `bash -c 'bun test' && rm -rf out`, null],
+    ["output sent to a file", `bash -c 'bun test' > log`, null],
+    ["another program", `rg -c 'bun test'`, null],
+    ["a script file", "bash -l check.sh", null],
+  ])("%s", (_, command, script) => {
+    expect(shellScript(command)).toBe(script);
+  });
 });

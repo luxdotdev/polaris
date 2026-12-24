@@ -5,6 +5,7 @@ import { themedStyles } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { DiffFileInput } from "../diffRows.ts";
 import type { DiffPalette } from "../palette.ts";
+import { alsoChangedText } from "../otherChanges.ts";
 import { grouped } from "../../home/model/format.ts";
 
 export interface FilesProps {
@@ -28,14 +29,25 @@ export const Files = ({ files, palette, onOpen }: FilesProps) => {
           onPress={() => onOpen(i)}
           style={({ pressed }) => [styles.row, i > 0 && styles.rule, pressed && styles.pressed]}
         >
-          <Text
-            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-            numberOfLines={1}
-            ellipsizeMode="head"
-            style={styles.path}
-          >
-            {file.diff.name}
-          </Text>
+          <View style={styles.names}>
+            <Text
+              maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+              numberOfLines={1}
+              ellipsizeMode="head"
+              style={styles.path}
+            >
+              {file.diff.name}
+            </Text>
+            {file.alsoChangedBy === undefined ? null : (
+              <Text
+                maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+                numberOfLines={1}
+                style={styles.also}
+              >
+                {alsoChangedText(file.alsoChangedBy)}
+              </Text>
+            )}
+          </View>
           <Text
             maxFontSizeMultiplier={CHROME_TEXT_SCALE}
             style={[styles.count, { color: palette.addedText }]}
@@ -66,6 +78,8 @@ const useStyles = themedStyles((colours) => ({
   row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
   rule: { borderTopWidth: 1, borderTopColor: colours.hairline },
   pressed: { transform: [{ scale: 0.97 }] },
-  path: { ...mobileType.index, fontSize: 13, lineHeight: 18, flex: 1, color: colours.textDefault },
+  path: { ...mobileType.index, fontSize: 13, lineHeight: 18, color: colours.textDefault },
+  names: { flex: 1, paddingVertical: 6 },
+  also: { ...mobileType.footnote, color: colours.textSubtle },
   count: { ...mobileType.index, flexShrink: 0 },
 }));

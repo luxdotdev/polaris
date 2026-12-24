@@ -102,7 +102,8 @@ Input: `{}` (`HostsInput`).
 
 The gateway asks every Host the person registered for its summary (`remoteAgent.summary`) at
 once, waits at most 5 seconds for each, and shows the rest as Offline. Needs `read`, which the
-route always holds.
+route always holds. Reading starts no Harness: without the `start` Grant the summary holds only
+the Harnesses and Models the Host already knows, which is none just after its Daemon started.
 
 ```
 2 hosts allow remote agents.

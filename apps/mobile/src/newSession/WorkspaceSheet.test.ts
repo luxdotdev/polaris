@@ -1,6 +1,8 @@
 import { expect, mock, test } from "bun:test";
+import { Predicate } from "effect";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { MobileColours } from "../theme/appearance.ts";
+import { Workspace, WorkspaceId } from "@polaris/protocol";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { SheetHost } from "./model.ts";
 
@@ -8,21 +10,25 @@ interface HeaderProps {
   readonly children?: ReactNode;
   readonly numberOfLines?: number;
   readonly ellipsizeMode?: string;
+  readonly disabled?: boolean;
 }
 
 const Stub = (): null => null;
+
+const Pressable = (): null => null;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
   Settings: { get: () => undefined },
   ActivityIndicator: Stub,
   Linking: { openURL: async () => undefined },
   ScrollView: Stub,
   Keyboard: { dismiss: () => undefined },
-  Pressable: Stub,
+  Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
   Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
   Switch: Stub,
@@ -44,7 +50,7 @@ void mock.module("../theme/index.ts", () => ({
   useTheme: () => ({ colours }),
 }));
 
-const { HostGroup } = await import("./WorkspaceSheet.tsx");
+const { HostGroup, RecentGroup } = await import("./WorkspaceSheet.tsx");
 
 const { SectionHeader } = await import("../typography/SectionHeader.tsx");
 
@@ -72,6 +78,7 @@ const host: SheetHost = {
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
 };
 
@@ -82,4 +89,56 @@ test("a long host name truncates in the middle so its distinguishing tail surviv
   expect(header?.props.numberOfLines).toBe(1);
   expect(header?.props.ellipsizeMode).toBe("middle");
   expect(header?.props.children).toBe("build-runner-shared-eu-west-2");
+});
+
+const workspace = (id: string, missing: boolean) =>
+  new Workspace({
+    id: WorkspaceId.make(id),
+    path: `/code/${id}`,
+    name: id,
+    isGitRepo: true,
+    worktreeRoot: `/code/${id}.worktrees`,
+    hidden: false,
+    missing,
+    registeredAt: "2026-10-01T00:00:00.000Z",
+  });
+
+const words = (node: ReactNode): string => {
+  if (isValidElement<HeaderProps>(node))
+    return Children.toArray(node.props.children).map(words).join("");
+
+  return Predicate.isString(node) ? node : "";
+};
+
+/** Each row's words after its name, and whether it can be picked. */
+const rows = (node: ReactNode): ReadonlyArray<readonly [string, boolean]> => {
+  if (!isValidElement<HeaderProps>(node)) return [];
+
+  if (node.type === Pressable) return [[words(node), node.props.disabled !== true]];
+
+  return Children.toArray(node.props.children).flatMap(rows);
+};
+
+test("a workspace whose folder is gone says so and can't be picked, in Recent and on its Host", () => {
+  const on = { ...host, workspaces: [workspace("gone", true), workspace("here", false)] };
+
+  const recents = on.workspaces.map((w) => ({
+    target: { hostId: "h1", workspaceId: w.id },
+    name: w.name,
+    hostName: null,
+  }));
+
+  const onPick = () => undefined;
+
+  for (const group of [
+    HostGroup({ host: on, target: null, onPick }),
+    RecentGroup({ recents, hosts: [on], onPick }),
+  ]) {
+    const [gone, here] = rows(group);
+
+    expect(gone?.[0]).toContain("Folder not found · background work paused");
+    expect(gone?.[1]).toBe(false);
+    expect(here?.[0]).not.toContain("Folder not found");
+    expect(here?.[1]).toBe(true);
+  }
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
+import { ForkView } from "./forkSource.ts";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import type { SheetHost } from "./model.ts";
 import { startViewOf } from "./startView.ts";
@@ -8,7 +9,7 @@ import type { HarnessLoad } from "./selection/index.ts";
 
 const host = (state: ConnectionState = "connected"): SheetHost => ({
   hostId: "studio",
-  hostName: "mac-studio",
+  hostName: "vega-studio",
   connected: state === "connected",
   state,
   latencyMs: 4,
@@ -16,6 +17,7 @@ const host = (state: ConnectionState = "connected"): SheetHost => ({
   homeDir: null,
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
 });
 
@@ -30,7 +32,7 @@ const option = (kind: string, name: string, status: HarnessOption["status"]): Ha
 const signIn: NotReadyHarness = {
   kind: "codex",
   reason: "Codex · needs sign-in",
-  remedy: "Run codex login on mac-studio.",
+  remedy: "Run codex login on vega-studio.",
   docsUrl: null,
 };
 
@@ -40,15 +42,24 @@ const loaded = (options: ReadonlyArray<HarnessOption>): HarnessLoad => ({
   notReady: [signIn],
 });
 
-const blocker = (on: SheetHost, load: HarnessLoad, harness: string | null, staging = false) => {
+const blocker = (
+  on: SheetHost,
+  load: HarnessLoad,
+  harness: string | null,
+  staging = false,
+  workspace: { readonly missing: boolean } | null = null,
+  fork: ForkView = ForkView.Off()
+) => {
   const choice = { load, harness, awaitingModel: false };
 
   const view = startViewOf({ host: on, load, loadedFor: on.hostId, harness, busy: false });
 
   return blockerOf({
     host: on,
+    workspace,
     choice,
-    why: sendBlocker(on, "Fix the relay", choice, staging, view),
+    why: sendBlocker(on, workspace, "Fix the relay", choice, staging, view, fork),
+    fork,
   });
 };
 
@@ -62,18 +73,46 @@ describe("a blocked Send says why beside the composer", () => {
     expect(blocker(host(), loaded(options), "codex")).toEqual({
       kind: "setup",
       line: "Codex can't start yet.",
-      detail: "Run codex login on mac-studio.",
+      detail: "Run codex login on vega-studio.",
     });
   });
 
   test.each([
-    ["reconnecting", "Can't reach mac-studio. Reconnecting…"],
-    ["offline", "mac-studio is offline"],
-    ["needs-attention", "mac-studio needs attention"],
+    ["reconnecting", "Can't reach vega-studio. Reconnecting…"],
+    ["offline", "vega-studio is offline"],
+    ["needs-attention", "vega-studio needs attention"],
   ] as const)("a picked Host gone %s names its state, ready cards or not", (state, line) => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
 
     expect(blocker(host(state), ready, "claude")).toEqual({ kind: "host", line });
+  });
+
+  test("nothing starts in a workspace whose folder is gone, unless its Host is away too", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+    const gone = { missing: true };
+
+    expect([
+      blocker(host(), ready, "claude", false, gone),
+      blocker(host("offline"), ready, "claude", false, gone),
+    ]).toEqual([
+      { kind: "workspace", line: "Folder not found · background work paused" },
+      { kind: "host", line: "vega-studio is offline" },
+    ]);
+  });
+
+  test("a fork in a workspace whose folder is gone names the folder before its own reason", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+    const fork = ForkView.ChooseSession();
+
+    expect([
+      blocker(host(), ready, "claude", false, { missing: true }, fork),
+      blocker(host("offline"), ready, "claude", false, { missing: true }, fork),
+      blocker(host(), ready, "claude", false, { missing: false }, fork),
+    ]).toEqual([
+      { kind: "workspace", line: "Folder not found · background work paused" },
+      { kind: "host", line: "vega-studio is offline" },
+      { kind: "fork", line: "Choose a turn to fork" },
+    ]);
   });
 
   test("every other reason Send is off is shown as a line; a failed check offers Check again", () => {
@@ -87,7 +126,7 @@ describe("a blocked Send says why beside the composer", () => {
     ]).toEqual([
       { kind: "line", line: "Checking harnesses…" },
       { kind: "failed", line: "Couldn't check harnesses: timed out" },
-      { kind: "none-ready", line: "No harness is ready on mac-studio" },
+      { kind: "none-ready", line: "No harness is ready on vega-studio" },
       { kind: "line", line: "Attaching files…" },
     ]);
   });
@@ -96,9 +135,9 @@ describe("a blocked Send says why beside the composer", () => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
     const choice = { load: ready, harness: "claude", awaitingModel: false };
     const view = startViewOf({ host: host(), ...choice, loadedFor: host().hostId, busy: false });
-    const why = sendBlocker(host(), "  ", choice, false, view);
+    const why = sendBlocker(host(), null, "  ", choice, false, view);
 
     expect(why).toBe("");
-    expect(blockerOf({ host: host(), choice, why })).toBeNull();
+    expect(blockerOf({ host: host(), workspace: null, choice, why })).toBeNull();
   });
 });

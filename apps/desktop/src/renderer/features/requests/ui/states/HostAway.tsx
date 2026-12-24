@@ -23,7 +23,7 @@ const COPY: Readonly<Record<Away, (host: string) => { title: string; fact: strin
   }),
 };
 
-/** "Mac Studio is offline": the panel's title, and the sidebar's line for what isn't read yet. */
+/** "Vega Studio is offline": the panel's title, and the sidebar's line for what isn't read yet. */
 export const awayTitle = (state: Away, host: string) => COPY[state](host).title;
 
 /** The Host's Connection State (undefined before it is known) and its name. */

@@ -1,5 +1,5 @@
 /** What a Polaris tool row shows (DESIGN.md, Polaris tools in the conversation). */
-import type { Severity, TurnItem, VulnerabilityId } from "@polaris/protocol";
+import type { SendLookup, Severity, TurnItem, VulnerabilityId } from "@polaris/protocol";
 
 export type ToolCallItem = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
@@ -134,6 +134,8 @@ export interface Built {
   readonly reply?: string | null;
   /** The foot opens the Vulnerabilities view, at this record when the call named one. */
   readonly vulnerabilities?: VulnerabilitiesLink;
+  /** The Send the call logged, which the foot opens in Requests; null when it logged none. */
+  readonly send?: SendLookup | null;
 }
 
 export interface VulnerabilitiesLink {
@@ -163,6 +165,7 @@ export interface PolarisToolView {
   /** Sessions the foot opens, on the row's own Host. */
   readonly sessions: ReadonlyArray<SessionRef>;
   readonly vulnerabilities: VulnerabilitiesLink | null;
+  readonly send: SendLookup | null;
   /** A `notify` call's title and body, which find its banner in the Desktop App's record. */
   readonly notice: { readonly title: string; readonly body: string } | null;
   /** Behind Show raw: the real name, input and result. */

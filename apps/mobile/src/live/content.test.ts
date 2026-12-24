@@ -223,14 +223,14 @@ describe("a Host's slice", () => {
       host(
         "a",
         [snapshot({ sessions: [summary(working("s1", 1))] }), command("s1", "x".repeat(2000))],
-        "Mac Studio"
+        "Vega Studio"
       ),
     ]).slices;
 
     expect(new TextEncoder().encode(slice).byteLength).toBeLessThanOrEqual(
       MAX_LIVE_PLAINTEXT_BYTES
     );
-    expect(opened(slice ?? "").host).toBe("Mac Studio");
+    expect(opened(slice ?? "").host).toBe("Vega Studio");
   });
 });
 

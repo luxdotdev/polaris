@@ -1,6 +1,6 @@
 /**
  * The Vulnerability tools as rows (ADR 0123): `sweep_start`, `vulnerability_record`,
- * `vulnerability_update`, `sweep_finish` and `vulnerabilities`. Each reads its input and the
+ * `vulnerability_update`, `vulnerability_dismiss`, `sweep_finish` and `vulnerabilities`. Each reads its input and the
  * view Polaris put in `_meta`; without a view the row says what was asked, and Show raw the rest.
  */
 import {
@@ -68,6 +68,8 @@ const UpdateInput = Schema.Struct({
   commits: opt(Schema.Array(Str)),
   duplicateOf: opt(Str),
 });
+
+const DismissInput = Schema.Struct({ id: opt(Str), reason: opt(DismissalReason), note: opt(Str) });
 
 const FinishInput = Schema.Struct({
   clean: opt(Schema.Array(Str)),
@@ -326,6 +328,36 @@ export const update = (item: ToolCallItem): Built => {
   };
 };
 
+/** "Dismissed V-9 · False positive": the Lead's own dismissal, opening to its note (ADR 0146). */
+export const dismiss = (item: ToolCallItem): Built => {
+  const input = decodeInput(DismissInput, item);
+  const view = tagged(item, "LeadDismissed");
+  const v = view?.vulnerability;
+  const id = v?.id ?? input.id;
+
+  const reason =
+    view?.reason ?? (input.reason === undefined ? "" : DISMISSAL_REASON_LABELS[input.reason]);
+
+  return {
+    head: head(
+      ["Dismissing", "Dismissed", "dismiss"],
+      id === undefined ? null : mono(id),
+      [
+        ...(v === undefined ? [] : [badge(v.severity), ...preExistingLabel(v)]),
+        ...(reason === "" ? [] : [{ text: `· ${reason}` }]),
+      ],
+      // A retried call answers with the record as it is now.
+      v?.status === "open" ? "reopened by you since" : null
+    ),
+    well: well({
+      prose: prose("Note", view?.note ?? input.note),
+      lines: v === undefined ? [] : [rowLine(v)],
+    }),
+    links: [],
+    vulnerabilities: { id: v?.id ?? null },
+  };
+};
+
 const OUTCOME = {
   fixed: "fixed, confirmed by this sweep",
   "stays-open": "stays open",
@@ -486,6 +518,7 @@ type ViewTag = VulnerabilityToolView["_tag"];
 const ANSWER = new Map<string, ViewTag>([
   ["sweep_start", "SweepStarted"],
   ["vulnerability_record", "Recorded"],
+  ["vulnerability_dismiss", "LeadDismissed"],
   ["sweep_finish", "SweepFinished"],
 ]);
 

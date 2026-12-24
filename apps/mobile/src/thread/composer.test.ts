@@ -133,7 +133,9 @@ describe("suggested chips appear only in the states DESIGN.md allows", () => {
     ["a failed Turn didn't finish: nothing", "failed", "failed", [], []],
     ["interrupted: nothing", "idle", "interrupted", [], []],
   ])("%s", (_, state, lastTurn, findings, kinds) => {
-    expect(suggestions({ state, lastTurn, findings }).map((chip) => chip.kind)).toEqual(kinds);
+    expect(
+      suggestions({ state, lastTurn, findings, reply: null }).map((chip) => chip.kind)
+    ).toEqual(kinds);
   });
 });
 

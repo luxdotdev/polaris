@@ -91,6 +91,9 @@ const newSessionRefusal = (
   if (start.model !== creator.model)
     return `This session runs ${creator.model ?? "the Harness default model"}; its Schedules start sessions on the same model.`;
 
+  if (start.daybreak === true && !creator.daybreak)
+    return "This session runs without Daybreak; only the user can schedule a session with it.";
+
   if (modeRank(start.permissionMode) > modeRank(creator.permissionMode))
     return `This session runs in ${creator.permissionMode}; only the user can schedule a session in ${start.permissionMode}.`;
 
@@ -218,12 +221,16 @@ export const scheduleVisible = (model: ReadModel, schedule: Schedule, by: Actor)
   );
 };
 
+const startsWithDaybreak = (target: ScheduleTarget) =>
+  Predicate.isTagged(target, "NewSession") && target.start.daybreak === true;
+
 /** A Schedule an agent sends may not fire with more than that agent holds now; pausing only narrows it. */
 const exceedsRefusal = (
   model: ReadModel,
   schedule: Schedule,
   caller: AgentSession,
-  action: ScheduleAction
+  action: ScheduleAction,
+  target: ScheduleTarget
 ) => {
   const { authority } = schedule;
 
@@ -234,6 +241,9 @@ const exceedsRefusal = (
 
   if (modeRank(authority.permissionMode) > modeRank(caller.permissionMode))
     return `This Schedule fires in ${authority.permissionMode}, above this session's ${caller.permissionMode}.`;
+
+  if (startsWithDaybreak(target) && !caller.daybreak)
+    return "This Schedule starts sessions with Daybreak, which this session runs without.";
   const held = heldGrant(model, caller.id);
   const missing = authority.grant.find((kind) => kind !== "schedule" && !held.has(kind));
 
@@ -250,7 +260,7 @@ const targetText = (model: ReadModel, target: ScheduleTarget, caller?: SessionId
     ? caller === undefined || target.sessionId === caller
       ? "Sends a Turn to this session"
       : `Sends a Turn to ${model.sessions.get(target.sessionId)?.session.title || target.sessionId}`
-    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}`;
+    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}${startsWithDaybreak(target) ? " · Daybreak" : ""}`;
 
 /**
  * What the Grant Approval shows: when, in which Workspace, what it starts, and the whole
@@ -339,7 +349,7 @@ const actionRefusal = (
   change: ScheduleChange | undefined
 ) =>
   ownerOnlyRefusal(model, schedule, caller, action) ??
-  exceedsRefusal(model, schedule, caller, action) ??
+  exceedsRefusal(model, schedule, caller, action, change?.target ?? schedule.target) ??
   (change?.target === undefined ? null : retargetRefusal(model, schedule, caller, change.target));
 
 /** The Schedules `by` may see, for `schedules.list`. */
@@ -415,6 +425,9 @@ const targetBeyondRefusal = (
 
   if (modeRank(target.start.permissionMode) > modeRank(authority.permissionMode))
     return `This Schedule would start a session in ${target.start.permissionMode}, above the ${authority.permissionMode} it was made with.`;
+
+  if (startsWithDaybreak(target) && !creator.daybreak)
+    return "The session that made this Schedule now runs without Daybreak, so it can't start one with it.";
 
   return makerNowRefusal(creator, target.start.permissionMode);
 };

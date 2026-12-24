@@ -40,7 +40,7 @@ const show = (kind: "app" | "headed-input") => {
     <AppApprovalCard
       request={request(kind)}
       who="Claude Code"
-      host="Mac Studio"
+      host="Vega Studio"
       onAllow={() => answers.push("once")}
       onAlwaysAllow={() => answers.push("always")}
       onDeny={() => answers.push("deny")}
@@ -57,7 +57,7 @@ describe("a computer use approval in the transcript (CU4)", () => {
     expect(page.getByText("Claude Code wants to use Simulator")).toBeTruthy();
     expect(page.getByText("To check the booking flow in Trips")).toBeTruthy();
 
-    for (const label of ["Allow once", "Always allow on Mac Studio", "Deny"])
+    for (const label of ["Allow once", "Always allow on Vega Studio", "Deny"])
       act(() => void fireEvent.click(page.getByText(label)));
     expect(answers).toEqual(["once", "always", "deny"]);
   });
@@ -77,7 +77,7 @@ test("without an app on the request, the card says 'an app' and shows the title"
     <AppApprovalCard
       request={new ApprovalRequest({ ...base("app"), detail: null })}
       who="Codex"
-      host="lucas-rpi"
+      host="attic-rpi"
       onAllow={() => undefined}
       onAlwaysAllow={() => undefined}
       onDeny={() => undefined}

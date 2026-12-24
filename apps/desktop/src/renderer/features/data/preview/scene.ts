@@ -1,5 +1,5 @@
 /**
- * The Host around the Data fixtures (Paper D1): Mac Studio, the ledger Workspace, the
+ * The Host around the Data fixtures (Paper D1): Vega Studio, the ledger Workspace, the
  * overdue-totals Worktree and its two agents, Fix overdue totals (Working) and Backfill currency
  * (Needs You on its write). For previews, screenshots and tests.
  */
@@ -25,10 +25,10 @@ export const DATA_HOST_KEY = "local";
 
 export const DATA_WORKSPACE_ID = WorkspaceId.make("w-ledger");
 
-/** Mac Studio, connected unless a state is given (Reconnecting and Offline dim the sidebar). */
+/** Vega Studio, connected unless a state is given (Reconnecting and Offline dim the sidebar). */
 export const dataHost = (state: ConnectionState = "connected"): HostView => ({
   key: DATA_HOST_KEY,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",
@@ -41,7 +41,7 @@ export const dataHost = (state: ConnectionState = "connected"): HostView => ({
     nextAttemptAt: null,
     host: {
       hostId: HostId.make("h-local"),
-      hostname: "mac-studio",
+      hostname: "vega-studio",
       platform: "darwin-arm64",
       daemonVersion: "0.0.0",
       homeDir: "/Users/lucas",
@@ -133,5 +133,5 @@ export const dataHostModel = (): HostModel => {
   };
 };
 
-/** Where Data shows: the overdue-totals session on Mac Studio. */
+/** Where Data shows: the overdue-totals session on Vega Studio. */
 export const DATA_AT = { hostKey: DATA_HOST_KEY, sessionId: FIXTURE_SESSIONS.overdue.id };

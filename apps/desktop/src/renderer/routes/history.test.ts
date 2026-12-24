@@ -107,6 +107,32 @@ describe("page history", () => {
     expect(shown()).toBe(SessionId.make("a"));
   });
 
+  test("a session read while archived is a page: Back returns to it", () => {
+    const { app, nav, open, shown } = setup();
+
+    app.setState({ hostModels: { local: sessions(["b"]) } });
+    open("a");
+    open("b");
+    open("c");
+    nav.actions.back();
+    expect(shown()).toBe(SessionId.make("b"));
+    nav.actions.back();
+    expect(shown()).toBe(SessionId.make("a"));
+  });
+
+  test("a page read archived, unarchived in place, then archived again is skipped", () => {
+    const { app, nav, open, shown } = setup();
+
+    app.setState({ hostModels: { local: sessions(["b"]) } });
+    open("a");
+    open("b");
+    app.setState({ hostModels: { local: sessions() } });
+    open("c");
+    app.setState({ hostModels: { local: sessions(["b"]) } });
+    nav.actions.back();
+    expect(shown()).toBe(SessionId.make("a"));
+  });
+
   test("a Review subject is a page between sessions", () => {
     const { nav, open, shown } = setup();
     const pull = { repo: { owner: "acme", name: "app" }, number: 7, pullId: null };

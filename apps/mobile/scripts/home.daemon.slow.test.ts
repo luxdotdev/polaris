@@ -15,6 +15,7 @@ import { Effect, Predicate, Stream } from "effect";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { followHost, type FollowedHost } from "../src/home/feed/follow.ts";
 import { buildHome, type SessionRow } from "../src/home/model/home.ts";
+import { stay } from "../src/home/feed/visits.ts";
 import { newCommandId, type Reply, respond } from "../src/home/model/respond.ts";
 import { devBridgeTransport } from "../src/runtime/devBridge.ts";
 import { type HostConnection, openHostConnection } from "../src/runtime/hostConnection.ts";
@@ -210,3 +211,23 @@ test.each([
   },
   60_000
 );
+
+test("a visit to a finished session clears Unseen on the Host", async () => {
+  const sessionId = await start({ approvalCommand: "true" });
+
+  await answer(await asked(sessionId), { kind: "approve" });
+  const unseen = () => latest?.state.sessions.get(sessionId)?.unseenSince;
+  const since = await until(() => unseen() ?? undefined, "the finished Turn to leave it Unseen");
+
+  stay(
+    { sessionId, since },
+    (command) =>
+      void connection.run((client) => client.dispatch({ commandId: newCommandId(), command })),
+    (run) => {
+      run();
+
+      return () => undefined;
+    }
+  );
+  await until(() => (unseen() === null ? true : undefined), "the Host to say it was seen");
+}, 60_000);

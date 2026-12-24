@@ -19,4 +19,9 @@ export {
 
 export { EditorRequests } from "./EditorRequests.tsx";
 
-export { type FoundLocation, findLocations, wholeLocation } from "./model/locations.ts";
+export {
+  type FoundLocation,
+  findLocations,
+  isCodeExtension,
+  wholeLocation,
+} from "./model/locations.ts";

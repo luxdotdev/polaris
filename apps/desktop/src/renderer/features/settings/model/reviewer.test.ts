@@ -5,6 +5,8 @@ import type { ProbedHost } from "./harnesses.ts";
 import {
   AUTO_CHAIN,
   chainLabel,
+  type Choice,
+  choiceLabel,
   DEFAULT_POLICY,
   type HostReviewer,
   overridesOf,
@@ -15,6 +17,8 @@ import {
   sharedDefault,
   sharedPolicy,
   sharedWalkthrough,
+  sameChoice,
+  type Settings,
   SOL,
   thresholdLabel,
   withDefault,
@@ -72,11 +76,11 @@ describe("the Reviewer every host runs", () => {
   });
 
   test("each host says whether its reviewer can run; one that can't runs rules only", () => {
-    const hosts = [host("local", "Mac Studio", "ready"), host("vm", "Linux VM", "needs-sign-in")];
+    const hosts = [host("local", "Vega Studio", "ready"), host("vm", "Linux VM", "needs-sign-in")];
     const rows = reviewerHostRows(hosts, { local: loaded(), vm: loaded() }, { local: 3 });
 
     expect(rows.map((r) => [r.hostLabel, r.text, r.caption, r.aside])).toEqual([
-      ["Mac Studio", "Ready · ChatGPT Pro", null, "3 review checkouts"],
+      ["Vega Studio", "Ready · ChatGPT Pro", null, "3 review checkouts"],
       [
         "Linux VM",
         "Needs sign-in",
@@ -188,4 +192,19 @@ describe("the walkthrough's settings", () => {
       harness: "codex",
     });
   });
+});
+
+test("Daybreak tells two reviewers apart, is named, and stays with the walkthrough's own choice", () => {
+  const sol: Choice = { harness: "codex", model: "gpt-6-sol", effort: "high" };
+  const on: Choice = { ...sol, daybreak: true };
+  const settings: Settings = { default: null, workspaces: {}, ...DEFAULT_POLICY };
+
+  expect(sameChoice(sol, on)).toBe(false);
+  expect(sameChoice(sol, { ...sol, daybreak: false })).toBe(true);
+  expect(choiceLabel(on)).toBe("Codex · GPT-6-Sol with Daybreak · High");
+
+  const own = withWalkthrough(settings, { choice: on });
+
+  // Turning the walkthrough off and on again rewrites its settings.
+  expect(withWalkthrough(own, { enabled: false }).walkthrough).toMatchObject({ daybreak: true });
 });

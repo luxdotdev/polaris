@@ -47,12 +47,10 @@ const answer = (walkthrough: boolean): Answer => ({
   resolved: { choice: null, source: "auto", note: "Rules only" },
 });
 
-const mount = async (walkthrough = true) => {
-  fake.answerOk("review.reviewerSettings", answer(walkthrough));
-
+const renderPage = async (hosts: ReadonlyArray<HostView>) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [host("mac", "Mac Studio", "connected"), host("pi", "Raspberry Pi 4", "offline")],
+    hosts,
     hostModels: { mac: hostModel([{ id: "dotfiles" }]) },
   }));
 
@@ -80,6 +78,15 @@ const mount = async (walkthrough = true) => {
   await act(async () => undefined);
 
   return within(screen.getByTestId("reviewer-card"));
+};
+
+const mount = async (walkthrough = true) => {
+  fake.answerOk("review.reviewerSettings", answer(walkthrough));
+
+  return renderPage([
+    host("mac", "Vega Studio", "connected"),
+    host("pi", "Raspberry Pi 4", "offline"),
+  ]);
 };
 
 test("automatic is drawn as its chain, ending in rules only", async () => {
@@ -136,4 +143,92 @@ test("Edit overrides opens the workspace reviewers, and × clears one on its hos
 
   expect(sent?.hostKey).toBe("mac");
   expect(sent?.settings.workspaces).toEqual({});
+});
+
+const DAYBREAK = { harness: "codex", model: "gpt-6-sol", effort: "high", daybreak: true } as const;
+
+/** Each fake Daemon's settings, by Host key. */
+interface Stored {
+  [hostKey: string]: Answer["settings"];
+}
+
+/** Vega Studio takes Daybreak in saved picks; attic-rpi, listed first, runs an older Daemon. */
+const mountMixed = async () => {
+  const older = host("attic", "attic-rpi", "connected");
+  const base = host("studio", "Vega Studio", "connected");
+
+  const stored: Stored = {
+    attic: { default: SOL, workspaces: { api: SOL }, ...DEFAULT_POLICY },
+    studio: { default: DAYBREAK, workspaces: {}, ...DEFAULT_POLICY },
+  };
+
+  fake.answer("review.reviewerSettings", ({ hostKey }) => ({
+    ok: true,
+    value: {
+      settings: stored[hostKey] ?? answer(true).settings,
+      resolved: { choice: null, source: "auto", note: "Rules only" },
+    },
+  }));
+  fake.answer("review.setReviewerSettings", ({ hostKey, settings }) => {
+    stored[hostKey] = settings;
+
+    return { ok: true, value: null };
+  });
+
+  const card = await renderPage([
+    older,
+    {
+      ...base,
+      status: {
+        ...base.status,
+        capabilities: [...base.status.capabilities, "session.daybreak-choices"],
+      },
+    },
+  ]);
+
+  return { card, stored };
+};
+
+const choose = async (combobox: HTMLElement, option: string) => {
+  act(() => void fireEvent.keyDown(combobox, { key: "ArrowDown" }));
+  const item = screen.getByRole("option", { name: option });
+
+  await act(async () => fireEvent.click(item));
+};
+
+test("a Daybreak pick stays off an older Host, which keeps its reviewer and is named", async () => {
+  const { card } = await mountMixed();
+
+  expect(card.getByTestId("reviewer-title").textContent).toContain("GPT-6-Sol");
+  expect(card.getByTestId("left-out").textContent).toBe(
+    "The daemon on attic-rpi can't review with Daybreak yet, so it keeps the reviewer it has."
+  );
+  expect(card.queryByText(/Your hosts have different reviewers/)).toBeNull();
+
+  // The effort changes, Daybreak stays: only the Host that takes it is written.
+  await choose(card.getAllByRole("combobox", { name: "Effort" })[0]!, "Default");
+  expect(fake.sent("review.setReviewerSettings").map((w) => w.hostKey)).toEqual(["studio"]);
+
+  // Without Daybreak the pick goes to both.
+  await choose(card.getAllByRole("combobox", { name: "Daybreak" })[0]!, "Off");
+  expect(
+    fake
+      .sent("review.setReviewerSettings")
+      .slice(1)
+      .map((w) => w.hostKey)
+      .toSorted()
+  ).toEqual(["attic", "studio"]);
+  expect(card.queryByTestId("left-out")).toBeNull();
+});
+
+test("the walkthrough's switch still reaches an older Host, without the Daybreak pick", async () => {
+  const { stored } = await mountMixed();
+
+  await choose(
+    screen.getByRole("combobox", { name: "Walkthrough model" }),
+    "Its own harness and model"
+  );
+  expect(stored["studio"]?.walkthrough).toMatchObject({ model: "gpt-6-sol", daybreak: true });
+  expect(stored["attic"]?.walkthrough?.harness ?? null).toBeNull();
+  expect(stored["attic"]?.default).toEqual(SOL);
 });

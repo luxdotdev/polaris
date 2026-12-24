@@ -68,6 +68,10 @@ const BARE_EXTENSIONS = new Set([
   "txt",
 ]);
 
+/** Whether a file with this extension is code, config or docs, in any case. */
+export const isCodeExtension = (extension: string): boolean =>
+  BARE_EXTENSIONS.has(extension.toLowerCase());
+
 export const findLocations = (text: string): Array<FoundLocation> => {
   const found: Array<FoundLocation> = [];
 
@@ -75,7 +79,7 @@ export const findLocations = (text: string): Array<FoundLocation> => {
     const [whole, path = "", extension = "", line = "", column] = match;
     const inFolder = path.includes("/");
 
-    if (!inFolder && !BARE_EXTENSIONS.has(extension.toLowerCase())) continue;
+    if (!inFolder && !isCodeExtension(extension)) continue;
     const start = match.index;
 
     found.push({

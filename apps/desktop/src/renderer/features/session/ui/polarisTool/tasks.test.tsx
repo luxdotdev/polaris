@@ -51,7 +51,7 @@ test("a started Task's long id gets a lane it fits, the same for every Task (ENG
     </AppProvider>
   );
 
-  fireEvent.click(screen.getByRole("button", { name: /Started 2 Tasks/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Started 2 tasks/ }));
 
   const lanes = ["AGENTAPP", "B1"].map((id) =>
     screen.getByTitle(id).closest<HTMLElement>("[style]")?.style.getPropertyValue("--id-lane")

@@ -10,12 +10,8 @@ import type { LiveHost } from "../runtime/hostConnection.ts";
 import { session, turn as turnFixture } from "../thread/daemon.testing.ts";
 import { parsePatch } from "./patch.ts";
 import { summary } from "./review.testing.ts";
-import {
-  createReviewFeeds,
-  type Files,
-  type ReviewFeeds,
-  type ReviewFeedsSnapshot,
-} from "./reviewFeeds.ts";
+import { createReviewFeeds, type ReviewFeeds, type ReviewFeedsSnapshot } from "./reviewFeeds.ts";
+import type { TurnDiff } from "./turnDiff.ts";
 
 type Failure = { readonly message: string };
 
@@ -25,7 +21,7 @@ type Reviewed = "t-0" | "t-1" | "working";
 interface DiffCall {
   readonly turn: string;
   settled: boolean;
-  readonly answer: PromiseWithResolvers<Effect.Effect<Files, Failure>>;
+  readonly answer: PromiseWithResolvers<Effect.Effect<TurnDiff, Failure>>;
 }
 
 interface Watch {
@@ -105,14 +101,16 @@ const liveOf = (epoch: number): LiveHost => ({
 });
 
 /** The diff request `index` answered: one file named after it. */
-const filesOf = (index: number): Files =>
-  parsePatch(`diff --git a/d${index}.ts b/d${index}.ts
+const filesOf = (index: number): TurnDiff => ({
+  others: null,
+  files: parsePatch(`diff --git a/d${index}.ts b/d${index}.ts
 --- a/d${index}.ts
 +++ b/d${index}.ts
 @@ -1 +1,2 @@
  x
 +y
-`).map((diff) => ({ diff, added: 1, removed: 0 }));
+`).map((diff) => ({ diff, added: 1, removed: 0 })),
+});
 
 const turnOf = (reviewed: Reviewed) =>
   reviewed === "working"
@@ -149,7 +147,7 @@ const open = (): App => {
   const app: App = {
     feeds: createReviewFeeds({
       diff: (_live, _session, reviewed) => {
-        const answer = Promise.withResolvers<Effect.Effect<Files, Failure>>();
+        const answer = Promise.withResolvers<Effect.Effect<TurnDiff, Failure>>();
         app.diffs.push({ turn: reviewed.id, settled: false, answer });
 
         return Effect.flatten(Effect.promise(() => answer.promise));
@@ -293,7 +291,7 @@ const remember = (app: App, shown: { readonly diff: Shown; readonly risk: Shown 
 
 const observe = (app: App): Snap => {
   const snapshot = app.feeds.get();
-  const diff = shownOf<Files>(snapshot.diff, (files) => files[0]?.diff.name);
+  const diff = shownOf<TurnDiff>(snapshot.diff, ({ files }) => files[0]?.diff.name);
   const risk = shownOf<RiskSummary>(snapshot.risk, (value) => value.note ?? undefined);
   const latestDiff = newest(app.diffs, app.diffSince);
   const latestWatch = newest(app.watches, app.watchSince);

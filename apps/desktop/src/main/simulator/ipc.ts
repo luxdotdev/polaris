@@ -19,7 +19,7 @@ const sockets = new Map<string, HubSocket["send"]>();
 
 const remoteMjpeg: IpcError = {
   code: "Unsupported",
-  message: "MJPEG is only for a local Host; a remote one streams AVCC.",
+  message: "MJPEG is only for a local host; a remote one streams AVCC.",
 };
 
 /** A Daemon error as the renderer gets it; `HubFailed` carries its account in `detail`. */

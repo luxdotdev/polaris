@@ -7,6 +7,7 @@ import * as celestialCells from "@polaris/ui/celestial";
 import {
   type Command,
   type CommandId,
+  CommandRejected,
   HarnessAvailability,
   type HarnessKind,
   HarnessModels,
@@ -15,26 +16,30 @@ import {
   Model,
   ModelId,
   type ReasoningEffort,
+  SessionId,
   Timestamp,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { MobileColours } from "../theme/appearance.ts";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { NewSessionApi } from "./api.ts";
-import { fakeReact, mount } from "./hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
+import type { ForkableSession, ForkTurn } from "./forkSource.ts";
+import type { Loaded } from "../review/followSession.ts";
 import type { SessionUse, SheetHost } from "./model.ts";
+import type { Unsent } from "./sendFork.ts";
 
 const Stub = (): null => null;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
-void mock.module("react", () => fakeReact);
-
 void mock.module("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
   Settings: { get: () => undefined },
   ActivityIndicator: Stub,
   Linking: { openURL: async () => undefined },
@@ -67,7 +72,13 @@ void mock.module("expo-secure-store", () => ({
 }));
 
 void mock.module("../composer/useAttachments.ts", () => ({
-  useAttachments: () => ({ staging: false, ids: [], input: null, clear: () => undefined }),
+  useAttachments: () => ({
+    staging: false,
+    ids: [],
+    input: null,
+    submission: () => ({ ids: [], attachments: [], done: () => undefined }),
+    clear: () => undefined,
+  }),
 }));
 
 void mock.module("../composer/useVoiceInput.ts", () => ({ useVoiceInput: () => null }));
@@ -227,6 +238,7 @@ export const host = (hostId: string, hostName = hostId): SheetHost => ({
     }),
   ],
   sessions: [ran(hostId, "claude", "sonnet", "2026-12-14T09:00:00Z")],
+  forkable: null,
   capabilities: ["session.plan-mode"],
 });
 
@@ -239,6 +251,17 @@ export const listed = (harness: HarnessKind, models: ReadonlyArray<Model>) =>
     runsShellCommands: false,
     fetchedAt: Timestamp.make("2026-12-15T09:00:00Z"),
   });
+
+/** A session of `hostId`'s one workspace with Turns to fork. */
+export const forkable = (hostId: string, id: string, harness: string): ForkableSession => ({
+  id: SessionId.make(id),
+  workspaceId: `${hostId}-w`,
+  title: id,
+  harness,
+  state: "idle",
+  turnCount: 2,
+  updatedAt: "2026-12-14T09:00:00Z",
+});
 
 /** Claude Code lists Opus (its default) and Sonnet; every other Harness lists nothing. */
 export const claudeOnly = (harness: HarnessKind) =>
@@ -263,6 +286,12 @@ export interface FakeScript {
   readonly models?: (hostId: string, harness: HarnessKind) => Promise<HarnessModels>;
   /** The Host refuses each StartSession after it is kept, so the screen stays to send again. */
   readonly refuseStart?: boolean;
+  /** The Host refuses each command of these kinds, after it is kept. */
+  readonly refuse?: ReadonlyArray<Command["_tag"]>;
+  /** The Host applies each command of these kinds, and its answer is lost with the connection. */
+  readonly drop?: ReadonlyArray<Command["_tag"]>;
+  /** Saving a draft on the Host fails. */
+  readonly refuseDraft?: boolean;
 }
 
 /**
@@ -273,6 +302,10 @@ export const fakeApi = (script: FakeScript) => {
   const asked: Array<string> = [];
   const checks: Array<string> = [];
   const started: Array<Command> = [];
+  const ids: Array<CommandId> = [];
+  const drafts: Array<string> = [];
+  /** Each session whose Turns are followed now, told by `tellTurns`. */
+  const following = new Map<string, (turns: Loaded<ReadonlyArray<ForkTurn>>) => void>();
 
   const api: NewSessionApi = {
     availability: (hostId, refresh = false) => {
@@ -285,14 +318,30 @@ export const fakeApi = (script: FakeScript) => {
 
       return script.models?.(hostId, harness) ?? Promise.resolve(claudeOnly(harness));
     },
-    dispatch: async (_hostId: string, _id: CommandId, command: Command) => {
+    dispatch: async (_hostId: string, id: CommandId, command: Command) => {
       started.push(command);
+      ids.push(id);
 
-      if (script.refuseStart === true) throw new Error("refused");
+      if (script.refuseStart === true || script.refuse?.includes(command._tag) === true)
+        throw new CommandRejected({ commandId: id, reason: "refused" });
+
+      if (script.drop?.includes(command._tag) === true)
+        throw new RpcClientError({
+          reason: new RpcClientDefect({ message: "connection lost", cause: null }),
+        });
+    },
+    followTurns: (hostId, sessionId, set) => {
+      following.set(`${hostId}/${sessionId}`, set);
+
+      return () => void following.delete(`${hostId}/${sessionId}`);
+    },
+    saveDraft: async (_hostId, sessionId, text) => {
+      if (script.refuseDraft === true) throw new Error("not connected");
+      drafts.push(`${sessionId}: ${text}`);
     },
   };
 
-  return { asked, checks, started, api };
+  return { asked, checks, started, ids, drafts, following, api };
 };
 
 const memoryStore = {
@@ -303,6 +352,10 @@ const memoryStore = {
 export interface Screen {
   readonly hosts: () => ReadonlyArray<SheetHost>;
   readonly api: () => NewSessionApi;
+  /** Hears what the screen reports: a start, a fork whose prompt was refused, a draft kept here. */
+  readonly heard?: Array<string>;
+  /** Each prompt a fork was left without. */
+  readonly unsent?: Array<Unsent>;
 }
 
 /** The mounted screen: the session, the chip's sheet as rendered, and the permission chip. */
@@ -312,7 +365,11 @@ export const open = (input: Screen) =>
       hosts: input.hosts(),
       api: input.api(),
       connectionFor: () => null,
-      onStarted: () => undefined,
+      onStarted: (hostId, sessionId) => void input.heard?.push(`started ${hostId}/${sessionId}`),
+      onUnsent: (_hostId, _sessionId, unsent) => {
+        input.heard?.push(`unsent ${unsent._tag}`);
+        input.unsent?.push(unsent);
+      },
       draftStore: memoryStore,
       permissionModeStore: memoryStore,
     });
@@ -338,11 +395,13 @@ type Session = ReturnType<Mounted["current"]>["session"];
 
 /** The Harness cards as `HarnessChoice` lays them out (keyboard down). */
 export const cardsOf = (session: Session) => {
-  const cards = HarnessChoice({ session, columns: 1 });
+  const cards = visible(HarnessChoice({ session, columns: 1 })).find(
+    (e) => e.type === HarnessCards
+  );
 
   if (!isValidElement<Parameters<typeof HarnessCards>[0]>(cards)) return [];
 
-  return visible(HarnessCards(cards.props)).filter((e) => e.props.option !== undefined);
+  return visible(HarnessCards(cards.props)).filter((e) => e.props.caption !== undefined);
 };
 
 /** Each card's caption by Harness. */

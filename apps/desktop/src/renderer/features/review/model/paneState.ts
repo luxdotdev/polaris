@@ -14,9 +14,17 @@ export interface PaneInput {
   readonly items: number;
   readonly complete: boolean;
   readonly scale: ReviewScale;
+  /** Others changed files meanwhile, in a checkout the session shares. */
+  readonly othersChanged: boolean;
 }
 
-export const paneState = ({ files, items, complete, scale }: PaneInput): PaneState => {
+export const paneState = ({
+  files,
+  items,
+  complete,
+  scale,
+  othersChanged,
+}: PaneInput): PaneState => {
   if (items > 0) return { kind: "diff" };
 
   if (!complete) return { kind: "message", title: "Reading the diff…", fact: "" };
@@ -25,7 +33,9 @@ export const paneState = ({ files, items, complete, scale }: PaneInput): PaneSta
     return {
       kind: "message",
       title: "No changes",
-      fact: "Nothing differs between these revisions",
+      fact: othersChanged
+        ? "This agent session changed no files"
+        : "Nothing differs between these revisions",
     };
   }
 

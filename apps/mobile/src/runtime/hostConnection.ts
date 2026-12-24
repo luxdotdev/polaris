@@ -239,7 +239,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
           Effect.raceFirst(lost),
           Effect.timeoutOrElse({
             duration: policy.helloTimeoutMs,
-            orElse: () => Effect.fail(transient("timeout", "the Daemon did not answer hello")),
+            orElse: () => Effect.fail(transient("timeout", "the daemon did not answer hello")),
           })
         );
 
@@ -247,7 +247,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
         return yield* new ConnectFailure({
           kind: "needs-attention",
           reason: "protocol-mismatch",
-          detail: `the Daemon speaks protocol ${hello.protocolVersion}, this app ${PROTOCOL_VERSION}`,
+          detail: `the daemon speaks protocol ${hello.protocolVersion}, this app ${PROTOCOL_VERSION}`,
           older: olderSide(hello.protocolVersion, PROTOCOL_VERSION),
         });
 
@@ -292,7 +292,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
         alive = connection.roundTrip.pipe(
           Effect.timeoutOrElse({
             duration: options.aliveTimeoutMs ?? ALIVE_TIMEOUT_MS,
-            orElse: () => connection.drop("the Host stopped answering"),
+            orElse: () => connection.drop("the host stopped answering"),
           }),
           Effect.asVoid
         );

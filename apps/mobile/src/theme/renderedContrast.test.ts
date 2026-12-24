@@ -2,18 +2,17 @@ import { expect, mock, test } from "bun:test";
 import { Predicate } from "effect";
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { session } from "../home/fixtures.testing.ts";
-import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { mount } from "../hookHarness.testing.ts";
 import { ReplyView } from "../review/reply.ts";
 import { finding, summary } from "../review/review.testing.ts";
 import { queueItem } from "../review/ReviewTab/queue.ts";
+import * as hosts from "../runtime/hosts.tsx";
 import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
 import { themes } from "./appearance.ts";
 import { GUARDED_FILES, placedComponents } from "./colourUse.testing.ts";
 import { composite, contrast, LARGE_CONTRAST, TEXT_CONTRAST } from "./contrast.ts";
 
 let colours = themes.light;
-
-void mock.module("react", () => fakeReact);
 
 mockNative(
   () => colours,
@@ -27,14 +26,14 @@ void mock.module("react-native-safe-area-context", () => ({
 void mock.module("../motion/index.ts", () => ({ haptics: {} }));
 
 // Bun keeps one export set per mocked module across a single-process run, so mock every export.
+// The hooks that read a connection stay real: the files after this one mount them.
 void mock.module("../runtime/hosts.tsx", () => ({
+  ...hosts,
   HostsProvider: ({ children }: { readonly children: unknown }) => children,
   GalleryHosts: ({ children }: { readonly children: unknown }) => children,
   useHostRegistry: () => ({ hosts: [] }),
   useHosts: () => [],
   useHost: () => null,
-  useHostStatus: () => null,
-  useLiveHost: () => null,
 }));
 
 void mock.module("../review/useSubmissions.ts", () => ({

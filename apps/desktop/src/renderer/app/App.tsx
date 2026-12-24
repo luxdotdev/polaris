@@ -17,6 +17,7 @@ import { NeedsYouPublisher } from "../features/needs-you/index.ts";
 import { ScheduleAlertToasts } from "../features/schedule/index.ts";
 import { BackgroundFailureToasts } from "../features/session/index.ts";
 import {
+  CodexBarHosts,
   IdleCompactionPublisher,
   VisualsPublisher,
   ScheduleTimeReaderPublisher,
@@ -53,6 +54,7 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
               <NeedsYouPublisher />
               <ScheduleAlertToasts />
               <BackgroundFailureToasts />
+              <CodexBarHosts />
               <IdleCompactionPublisher />
               <VisualsPublisher />
               <SuggestedRepliesPublisher />

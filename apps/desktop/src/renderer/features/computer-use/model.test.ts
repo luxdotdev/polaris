@@ -2,7 +2,7 @@ import { ComputerUseSetup, ComputerUseState } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { type CardView, cardView, checkedAgo, type HostFacts, switchOf } from "./model.ts";
 
-const studio: HostFacts = { name: "Mac Studio", platform: "macos", local: true };
+const studio: HostFacts = { name: "Vega Studio", platform: "macos", local: true };
 
 const macbook: HostFacts = { name: "MacBook Pro", platform: "macos", local: false };
 
@@ -59,11 +59,11 @@ describe("the macOS setup step", () => {
 
     expect(view.kind === "mac-setup" && view.well).toEqual({
       title: "1 of 2 permissions",
-      line: "Agents can't use apps on Mac Studio until Screen Recording is on.",
+      line: "Agents can't use apps on Vega Studio until Screen Recording is on.",
     });
     expect(cardView(studio, mac(false, false))).toMatchObject({
       well: {
-        line: "Agents can't use apps on Mac Studio until Accessibility and Screen Recording are on.",
+        line: "Agents can't use apps on Vega Studio until Accessibility and Screen Recording are on.",
       },
     });
   });

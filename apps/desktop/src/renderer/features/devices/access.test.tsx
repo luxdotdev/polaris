@@ -69,7 +69,7 @@ const ready = (key: string, label: string, devices: ReadonlyArray<LinkedDeviceVi
   ({ key, label, kind: "ready", route: ON, devices }) satisfies HostRelay;
 
 const RELAYS = [
-  ready("studio", "Mac Studio", [await safari()]),
+  ready("studio", "Vega Studio", [await safari()]),
   ready("pi", "Raspberry Pi 4", [await safari()]),
 ];
 
@@ -83,12 +83,12 @@ describe("a browser's Unlink and user access", () => {
   test.each<[HostAccess, HostAccess, Array<string>, string | null]>([
     ["held", "open", ["studio", "pi"], null],
     ["held", "missing", ["studio"], null],
-    ["unknown", "held", ["pi"], "Checking Mac Studio…"],
+    ["unknown", "held", ["pi"], "Checking Vega Studio…"],
     [
       "missing",
       "missing",
       [],
-      "This Desktop App needs user access on Mac Studio and Raspberry Pi 4 to unlink it or mark it seen. You can also unlink it from the Mobile App.",
+      "This Desktop App needs user access on Vega Studio and Raspberry Pi 4 to unlink it or mark it seen. You can also unlink it from the Mobile App.",
     ],
   ])("studio %s, pi %s: it goes to %j, held by %j", (studio, pi, targets, held) => {
     const reach = unlinkReachOf(RELAYS, browser, (key) => (key === "studio" ? studio : pi));
@@ -108,7 +108,7 @@ describe("a browser's Unlink and user access", () => {
 
 describe("Settings → Devices gates a browser's Unlink per Host", () => {
   const HOSTS = [
-    host("studio", "Mac Studio", "connected", ENROLS),
+    host("studio", "Vega Studio", "connected", ENROLS),
     host("pi", "Raspberry Pi 4", "connected", ENROLS),
   ];
 
@@ -139,7 +139,7 @@ describe("Settings → Devices gates a browser's Unlink per Host", () => {
     act(() => setUserAccess("pi", standing("held")));
     const r = await row();
 
-    await r.findByText(/Checking Mac Studio…/);
+    await r.findByText(/Checking Vega Studio…/);
     expect(r.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(true);
 
     act(() => setUserAccess("studio", standing("held")));
@@ -164,7 +164,7 @@ describe("Settings → Devices gates a browser's Unlink per Host", () => {
 
     expect(
       r.getByText(
-        "Unlinking cuts this browser off from Mac Studio now. It stays open on Raspberry Pi 4: this Desktop App needs user access there to unlink it. You can also unlink it from the Mobile App. To keep it from signing in again, revoke it in Account Settings."
+        "Unlinking cuts this browser off from Vega Studio now. It stays open on Raspberry Pi 4: this Desktop App needs user access there to unlink it. You can also unlink it from the Mobile App. To keep it from signing in again, revoke it in Account Settings."
       )
     ).toBeTruthy();
 
@@ -214,7 +214,7 @@ describe("a browser's bound Account", () => {
 
   test("a transport failure offers Retry instead of a live switch", async () => {
     fake.answer("webAppAccess.status", () => Promise.reject(new Error("disconnected")));
-    const ui = render(<WebAppAccess hostKey="studio" hostLabel="Mac Studio" online />);
+    const ui = render(<WebAppAccess hostKey="studio" hostLabel="Vega Studio" online />);
     await ui.findByRole("button", { name: "Retry" });
     expect(ui.getByRole("switch").hasAttribute("disabled")).toBe(true);
     expect(ui.container.textContent).toContain("disconnected");
@@ -225,7 +225,7 @@ describe("a browser's bound Account", () => {
     fake.answerOk("relayRoute.status", ON);
     fake.answerOk("devices.list", [await safari()]);
     fake.answer("webAppAccess.status", () => status("rvale"));
-    const page = <WebAppAccess hostKey="studio" hostLabel="Mac Studio" online />;
+    const page = <WebAppAccess hostKey="studio" hostLabel="Vega Studio" online />;
     const ui = render(page);
     const toggle = () => ui.getByRole("switch", { name: "Web App access" });
     await ui.findByText("On · bound to @rvale");
@@ -233,7 +233,7 @@ describe("a browser's bound Account", () => {
 
     ui.rerender(
       <Devices
-        hosts={[host("studio", "Mac Studio", "connected", ENROLS)]}
+        hosts={[host("studio", "Vega Studio", "connected", ENROLS)]}
         onOpenHosts={() => undefined}
       />
     );
@@ -270,7 +270,7 @@ describe("a browser's bound Account", () => {
   });
 
   const rowOf = (refresh: string, link = safariLink) => {
-    const device = devicesOf([ready("studio", "Mac Studio", [link])])[0];
+    const device = devicesOf([ready("studio", "Vega Studio", [link])])[0];
 
     if (device === undefined) throw new Error("no device");
     const reach = unlinkReachOf([], device);
@@ -278,7 +278,7 @@ describe("a browser's bound Account", () => {
     return (
       <DeviceRow
         device={device}
-        hostLabels={["Mac Studio"]}
+        hostLabels={["Vega Studio"]}
         now={Date.parse("2026-12-16T09:45:00Z")}
         busy={null}
         reach={reach}

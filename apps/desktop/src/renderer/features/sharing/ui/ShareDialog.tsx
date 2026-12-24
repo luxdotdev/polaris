@@ -64,6 +64,7 @@ export const ShareDialog = ({ open, onClose, ...target }: ShareDialogProps) => {
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <DialogContent
         showClose
+        data-surface="raised"
         className={narrow ? "w-[400px]" : "max-h-[calc(100%-64px)] w-[520px]"}
         data-testid="share-sheet"
       >

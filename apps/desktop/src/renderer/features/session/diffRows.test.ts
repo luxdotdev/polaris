@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { SessionId } from "@polaris/protocol";
 import { parseUnifiedDiff } from "./model/diff.ts";
-import { fileColumns, lineColumns } from "./diffRows.ts";
+import { withAlsoChanged } from "./model/otherChanges.ts";
+import { diffRows, fileColumns, lineColumns } from "./diffRows.ts";
 
 describe("lineColumns", () => {
   test.each([
@@ -32,5 +34,32 @@ diff --git a/b.ts b/b.ts
 describe("fileColumns", () => {
   test("each file is as wide as its own widest line, not another file's", () => {
     expect(parseUnifiedDiff(PATCH).map(fileColumns)).toEqual([300, 120]);
+  });
+});
+
+describe("a file another Agent Session changed too", () => {
+  const files = withAlsoChanged(parseUnifiedDiff(PATCH), [
+    { path: "a.ts" },
+    {
+      path: "b.ts",
+      alsoChangedBy: [
+        { sessionId: SessionId.make("s2"), title: "Water the plums" },
+        { sessionId: SessionId.make("s3"), title: "" },
+        { sessionId: null, title: "" },
+      ],
+    },
+  ]);
+
+  const notes = (folded: ReadonlySet<string>) =>
+    diffRows(files, folded).flatMap((row) => (row.kind === "note" ? [[row.key, row.text]] : []));
+
+  test("says who above its lines, and only in that file", () => {
+    expect(notes(new Set())).toEqual([
+      [
+        "b.ts:shared",
+        "Also changed by Water the plums, an untitled agent session, another agent session",
+      ],
+    ]);
+    expect(notes(new Set(["b.ts"]))).toEqual([]);
   });
 });

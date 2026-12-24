@@ -56,7 +56,7 @@ const onEpoch = (view: HostView, epoch: number): HostView => ({
 
 const MAC: TelemetryHost = {
   key: "mac",
-  name: "Mac Studio",
+  name: "Vega Studio",
   colour: "#8FB0E8",
   telemetry: { kind: "loading" },
 };
@@ -65,10 +65,10 @@ const kind = () => screen.getByTestId("kind").textContent;
 
 describe("Product telemetry, each Host's row (13-2)", () => {
   test("a Host that drops while its reads are out stays Reconnecting when they answer late", async () => {
-    const { store } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+    const { store } = await mountWith([host("mac", "Vega Studio")], <Kind />);
 
     expect(kind()).toBe("loading");
-    await act(async () => store.setState({ hosts: [host("mac", "Mac Studio", "reconnecting")] }));
+    await act(async () => store.setState({ hosts: [host("mac", "Vega Studio", "reconnecting")] }));
     expect(kind()).toBe("reconnecting");
 
     await act(async () => held.shift()?.({ ok: true, value: status() }));
@@ -77,7 +77,7 @@ describe("Product telemetry, each Host's row (13-2)", () => {
   });
 
   test("of two loads for one Host, the older answering last doesn't win", async () => {
-    await mountWith([host("mac", "Mac Studio")], <Kind />);
+    await mountWith([host("mac", "Vega Studio")], <Kind />);
     const second = loadHostTelemetry("mac");
 
     await act(async () => held[1]?.({ ok: true, value: status({ state: "sending" }) }));
@@ -90,9 +90,9 @@ describe("Product telemetry, each Host's row (13-2)", () => {
   });
 
   test("a reload that starts after the Host dropped leaves the row Reconnecting", async () => {
-    const { store } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+    const { store } = await mountWith([host("mac", "Vega Studio")], <Kind />);
 
-    await act(async () => store.setState({ hosts: [host("mac", "Mac Studio", "reconnecting")] }));
+    await act(async () => store.setState({ hosts: [host("mac", "Vega Studio", "reconnecting")] }));
     const late = loadHostTelemetry("mac");
 
     for (const answer of held.splice(0))
@@ -107,14 +107,14 @@ describe("Product telemetry, a reset racing a reconnect (13-2)", () => {
   test("a reset that lands after the Host reconnected leaves the new connection's read to answer", async () => {
     let answerReset: (r: Result<{ ids: [] }>) => void = () => undefined;
     fake.answer("telemetry.resetInstallationIds", () => new Promise((r) => (answerReset = r)));
-    const { store } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+    const { store } = await mountWith([host("mac", "Vega Studio")], <Kind />);
 
     await act(async () => held.shift()?.({ ok: true, value: status() }));
     expect(kind()).toBe("ready");
     const reset = resetInstallationIds([MAC]);
 
-    await act(async () => store.setState({ hosts: [host("mac", "Mac Studio", "reconnecting")] }));
-    await act(async () => store.setState({ hosts: [onEpoch(host("mac", "Mac Studio"), 2)] }));
+    await act(async () => store.setState({ hosts: [host("mac", "Vega Studio", "reconnecting")] }));
+    await act(async () => store.setState({ hosts: [onEpoch(host("mac", "Vega Studio"), 2)] }));
     expect(kind()).toBe("loading");
 
     await act(async () => answerReset({ ok: true, value: { ids: [] } }));
@@ -128,22 +128,22 @@ describe("Product telemetry, a reset racing a reconnect (13-2)", () => {
 
   test("a reset whose request fails outright names the Host instead of throwing", async () => {
     fake.answer("telemetry.resetInstallationIds", () => Promise.reject(new Error("bridge gone")));
-    await mountWith([host("mac", "Mac Studio")], <Kind />);
+    await mountWith([host("mac", "Vega Studio")], <Kind />);
 
-    expect(await resetInstallationIds([MAC])).toEqual(["Mac Studio: bridge gone"]);
+    expect(await resetInstallationIds([MAC])).toEqual(["Vega Studio: bridge gone"]);
   });
 });
 
 describe("Product telemetry, reads that fail or outlive the page (13-2)", () => {
   test("a read whose request fails outright says so instead of loading forever", async () => {
     fake.answer("telemetry.status", () => Promise.reject(new Error("bridge gone")));
-    await mountWith([host("mac", "Mac Studio")], <Kind />);
+    await mountWith([host("mac", "Vega Studio")], <Kind />);
 
     expect(kind()).toBe("failed");
   });
 
   test("a read that answers after the page closed writes nothing", async () => {
-    const { unmount } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+    const { unmount } = await mountWith([host("mac", "Vega Studio")], <Kind />);
 
     unmount();
     await act(async () => held.shift()?.({ ok: true, value: status() }));
@@ -152,7 +152,7 @@ describe("Product telemetry, reads that fail or outlive the page (13-2)", () => 
   });
 
   test("with the page closed, a reload asks no Host", async () => {
-    const { unmount } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+    const { unmount } = await mountWith([host("mac", "Vega Studio")], <Kind />);
 
     unmount();
     const before = fake.sent("telemetry.status").length;
@@ -162,7 +162,7 @@ describe("Product telemetry, reads that fail or outlive the page (13-2)", () => 
   });
 
   test("a Host that is away when the page opens never shows as loading", async () => {
-    await mountWith([host("mac", "Mac Studio", "reconnecting")], <Kind />);
+    await mountWith([host("mac", "Vega Studio", "reconnecting")], <Kind />);
 
     expect(frames).not.toContain("loading");
     expect(kind()).toBe("reconnecting");

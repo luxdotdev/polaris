@@ -1,10 +1,11 @@
 /**
  * The waterfall's toolbar (DESIGN.md, Traces → Waterfall; Paper T1/T5/T6): the
  * `Waterfall | Table | Service map` switch, Find spans, the Services chip, "Collapse all"
- * (Waterfall only) and "Errors only".
+ * (Waterfall only) and "Errors only". Too narrow for them all, it scrolls sideways under a fade.
  */
 import { cn, SearchIcon, SegmentedControl } from "@polaris/ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
+import { EDGE_FADE, useEdgeFade } from "../../../../shell/edgeFade.ts";
 import type { MainView } from "../../model/mainView.ts";
 import { ServicesChip } from "./ServicesChip.tsx";
 import type { TraceView } from "./useTraceView.ts";
@@ -44,15 +45,23 @@ export const Toolbar = ({
   readonly trace: TraceView;
 }) => {
   const { focus, setFocus } = trace;
+  const strip = useRef<HTMLDivElement>(null);
+
+  useEdgeFade(strip);
 
   return (
     <div
-      className="flex h-11 shrink-0 items-center gap-2.5 pr-3 pl-4"
+      ref={strip}
+      className={cn(
+        "flex h-11 shrink-0 items-center gap-2.5 overflow-x-auto pr-3 pl-4 [scrollbar-width:none]",
+        EDGE_FADE
+      )}
       data-testid="waterfall-toolbar"
     >
       <SegmentedControl<MainView>
         aria-label="Waterfall, table or service map"
         variant="well"
+        className="shrink-0 whitespace-nowrap"
         value={view}
         onValueChange={onView}
         options={[

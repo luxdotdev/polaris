@@ -30,8 +30,8 @@ A Host that has never had a Share pays for none of this (`../transport/lazyShare
 peer, nobody has muted anything, and who is viewing a session is still recorded. The first
 `shares.create`, mute or other write loads `live.ts`, `store.ts`, the issuer and statement code
 and `notificationsLive.ts`, and creates the store. A start that finds the store loads them at
-once, so polls and expiries resume without a request. `rpc.ts`, a Teammate's feed filter
-(`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the same way.
+once, so polls and expiries resume without a request. `rpc.ts`, what a Teammate's feed and history
+leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the same way.
 
 ## Lifecycle
 
@@ -89,6 +89,13 @@ reads and writes, every Host-wide call.
   session's, and a run in order, or the request is `NotShared`. A Turn without its `after`
   checkpoint is read up to the working tree only while the last Turn is still working
   (`../git/diffScope.ts`); otherwise the diff is not found.
+- **Another session's work in the same checkout stays out**
+  ([ADR 0153](../../../../docs/adr/0153-a-turns-changes-are-its-own-sessions-in-a-shared-checkout.md)).
+  Under `RequestShare` a `git.diff` is always attributed, whatever its spec says, and refused when it
+  can't be. A file another session also changed is left out and only counted (`otherChanges.more`):
+  no path, title, line or tree of theirs. `feeds.ts` drops the files a shell command saw change from
+  the session feed and `session.turns` when another session's Turn overlapped the command's. Lines
+  that were in the tree before the Turn still show as context.
 - A request that passes also carries the Share's role, which decides who may resolve a Comment.
 - A request that passes carries the Share it acts through (`RequestShare`): `dispatch` records
   `Actor.Teammate` and decides Turns on that Share's Grant.
@@ -168,7 +175,9 @@ is driven by the feeds' own lifetimes.
 ## Tests
 
 `issuer.testing.ts` is a fake Account Server: in process as a `fetch`, or over HTTP.
-`statement.test.ts`, `issuer.test.ts`, `service.test.ts`, `gate.test.ts` and
+`commandFiles.test.ts` reads a Teammate's feed and history of a shared checkout; their diffs are in
+`../git/attribution/attribution.slow.test.ts`. `statement.test.ts`, `issuer.test.ts`,
+`service.test.ts`, `gate.test.ts` and
 `coAuthors.test.ts` (a Teammate's Turn through a real Share gets its trailer) are fast;
 `teammate.slow.test.ts` runs a Teammate's device through a real relay process.
 `../verification/shares.model.slow.test.ts` checks the service against `packages/spec/shares.qnt`.

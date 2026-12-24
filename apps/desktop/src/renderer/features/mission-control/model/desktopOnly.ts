@@ -36,7 +36,7 @@ export const DESKTOP_ONLY_TITLE: Readonly<Record<DesktopOnlyFeature, string>> = 
 };
 
 export const DESKTOP_ONLY_BODY =
-  "The Web App has agent sessions, approvals, Review and constellations. Terminals, the Editor and the Browser are in the Desktop App.";
+  "The Web App has agent sessions, approvals, Review and constellations. Terminals, the Editor and the browser are in the Desktop App.";
 
 /** Matching rows for `text`, only for features this Client lacks; none in the Desktop App. */
 export const desktopOnlyItems = (

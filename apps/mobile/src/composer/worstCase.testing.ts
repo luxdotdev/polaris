@@ -225,7 +225,7 @@ export const MANY_CHIPS: ReadonlyArray<Chip> = NAMES.map((name, n) => ({
 
 /** A dropped send as the controller reports it: nothing resends it, so it is a failure until Send. */
 export const LONG_ERROR =
-  "Couldn't send: the daemon on lucas-rpi closed the connection while the turn was on its way. Send again once the host is back.";
+  "Couldn't send: the daemon on attic-rpi closed the connection while the turn was on its way. Send again once the host is back.";
 
 /** Models with long names and descriptions, and one with many efforts. */
 export const LONG_MODELS = [
@@ -252,7 +252,7 @@ export const LONG_MODELS = [
       new Model({
         id: ModelId.make(`local-${n}`),
         name: `qwen3-coder-480b-a35b-instruct-q4_k_m-${n}`,
-        description: "Local · Ollama on lucas-rpi",
+        description: "Local · Ollama on attic-rpi",
         efforts: [],
         defaultEffort: null,
         isDefault: false,

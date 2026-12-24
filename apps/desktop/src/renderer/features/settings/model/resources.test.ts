@@ -79,6 +79,9 @@ describe("resourceRows", () => {
 
     expect(capLine(held)).toBe("2 of 3 working · 1 waiting for a slot");
     expect(heldBackLine(held)).toBe("Load 87 on 12 cores holds the cap of 12 at 3");
+    expect(heldBackLine({ ...held, load: { ...held.load, restoreBelow: 10.2 } })).toBe(
+      "Load 87 on 12 cores holds the cap of 12 at 3 · back to 12 below load 10.2"
+    );
     expect(capLine({ cap: 2, default: 4, working: 2, waiting: 1 })).toBe(
       "2 of 2 working · 1 waiting for a slot"
     );

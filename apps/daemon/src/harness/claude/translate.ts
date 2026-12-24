@@ -33,6 +33,7 @@ export interface FileReads {
 }
 
 import { ReplyTimer } from "./replyStats.ts";
+import { sentCommandFields, SentCommands } from "./sentCommands.ts";
 import { toolIdentity } from "./toolIdentity.ts";
 import { computerUseCallOf, DESKTOP_MCP_NAME } from "../desktop/metadata.ts";
 import { type ContextBreakdown, HarnessEvent } from "../HarnessDriver.ts";
@@ -163,6 +164,8 @@ export interface ToolCall {
   readonly structured: ToolPayload;
   /** A Write's file as it was before the call, when the Daemon read it. */
   readonly previous?: Previous;
+  /** A Bash call's command as Claude sent it, when Claude Code reported it shortened. */
+  readonly sentCommand?: string | undefined;
   /** What a Bash call changed in the working tree, when the Daemon snapshotted around it. */
   readonly changes?: CommandChanges;
 }
@@ -194,6 +197,7 @@ const commandItem = (call: ToolCall): TurnItem => {
     exitCode: commandExitCode(call, result),
     status: call.status,
     backgroundTaskId: result.backgroundTaskId,
+    ...sentCommandFields(call.sentCommand),
     ...commandChangeFields(call.changes),
   });
 };
@@ -257,6 +261,7 @@ export class ClaudeTranslator {
   private contextUsed: number | null = null;
   private readonly replies = new ReplyTimer<Reply>();
   private readonly fileStreams = new FileToolStreams();
+  private readonly sentCommands = new SentCommands();
   private readonly commandChanges = new CommandChangeJoin<{ scope: Scope; call: ToolCall }>();
   private commandTurn = new AbortController();
 
@@ -333,6 +338,7 @@ export class ClaudeTranslator {
     if (this.subagents.size === 0) {
       this.delivered.clear();
       this.finished.clear();
+      this.sentCommands.clear();
     }
   }
 
@@ -541,10 +547,9 @@ export class ClaudeTranslator {
 
     if (messageId === undefined) return [];
 
-    const writing = this.fileStreams.onEvent(
-      `${messageId}:${"index" in event ? event.index : ""}`,
-      event
-    );
+    const block = `${messageId}:${"index" in event ? event.index : ""}`;
+    this.sentCommands.onEvent(block, event);
+    const writing = this.fileStreams.onEvent(block, event);
 
     if (writing !== null) return [ItemUpdated({ ...scoped(scope), item: writing })];
 
@@ -803,6 +808,7 @@ export class ClaudeTranslator {
       resultText: toolResultText(block.content),
       structured,
       previous: tool.previous,
+      sentCommand: this.sentCommands.take(id, toolFields(tool.input).command),
     };
 
     const changes =

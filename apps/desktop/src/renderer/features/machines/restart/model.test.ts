@@ -91,7 +91,7 @@ describe("Failed", () => {
   const failed: Failed = {
     outcome: "failed",
     stage: "start",
-    message: "the daemon on Mac Studio didn't come back",
+    message: "the daemon on Vega Studio didn't come back",
     manager: "launchd",
     command: "launchctl kickstart -k gui/501/dev.lux.polaris",
     output: 'Could not find service "dev.lux.polaris" in domain for user gui: 501\n',
@@ -100,8 +100,8 @@ describe("Failed", () => {
   };
 
   test("says the service manager stopped it but couldn't start it, and that sessions are kept", () => {
-    expect(failedBody(failed, "Mac Studio")).toBe(
-      "launchd stopped it but couldn't start it again. Nothing runs on Mac Studio until it does; its agent sessions are kept and wait for you."
+    expect(failedBody(failed, "Vega Studio")).toBe(
+      "launchd stopped it but couldn't start it again. Nothing runs on Vega Studio until it does; its agent sessions are kept and wait for you."
     );
   });
 

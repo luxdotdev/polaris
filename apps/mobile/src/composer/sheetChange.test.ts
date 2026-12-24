@@ -19,7 +19,9 @@ import {
 } from "./sheetChange.ts";
 
 const CAPABILITIES: ReadonlyArray<ReadonlyArray<Capability>> = [
-  ["session.set-model", "session.fork"],
+  ["session.set-model", "session.fork", "linked-devices.fork"],
+  ["session.fork", "linked-devices.fork"],
+  // v0.15.0: the Host forks, but refuses a Linked Device's ForkSession.
   ["session.fork"],
   ["session.set-model"],
   [],
@@ -39,7 +41,7 @@ describe("how a Model pick takes effect", () => {
         const tag = sheetChangeOf(input)._tag;
         const listed = input.listing === "listed";
         const switches = input.switchesModel && input.capabilities.includes("session.set-model");
-        const forks = input.capabilities.includes("session.fork") && input.hasFinishedTurn;
+        const forks = input.capabilities.includes("linked-devices.fork") && input.hasFinishedTurn;
 
         expect(tag === "Unchecked").toBe(!listed);
         expect(tag === "Set").toBe(listed && switches && !input.turnInFlight);

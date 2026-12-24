@@ -44,13 +44,14 @@ const host = (patch: Partial<SheetHost> & Pick<SheetHost, "hostId">): SheetHost 
   homeDir: "/Users/lucas",
   workspaces: [],
   sessions: [],
+  forkable: null,
   capabilities: [],
   ...patch,
 });
 
 const studio = host({
   hostId: "studio",
-  hostName: "Mac Studio",
+  hostName: "Vega Studio",
   workspaces: [workspace("polaris", "/Users/lucas/code/polaris"), workspace("dcai", "/srv/dcai")],
   sessions: [
     { workspaceId: "dcai", harness: "codex", updatedAt: "2026-10-26T10:00:00Z" },

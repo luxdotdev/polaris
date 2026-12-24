@@ -32,20 +32,20 @@ describe("new session", () => {
 
   test("the where line names the Host, path and Worktree", () => {
     expect(
-      whereLine("Mac Studio", "~/code/polaris", {
+      whereLine("Vega Studio", "~/code/polaris", {
         kind: "new-worktree",
         branch: "x",
         base: "main",
       })
-    ).toBe("Runs on Mac Studio in ~/code/polaris, on a new worktree from main.");
+    ).toBe("Runs on Vega Studio in ~/code/polaris, on a new worktree from main.");
     expect(
       whereLine(
-        "Mac Studio",
+        "Vega Studio",
         "~/code/polaris",
         { kind: "new-worktree", branch: "", base: null },
         "main"
       )
-    ).toBe("Runs on Mac Studio in ~/code/polaris, on a new worktree from main.");
+    ).toBe("Runs on Vega Studio in ~/code/polaris, on a new worktree from main.");
     expect(whereLine("this Mac", "~/p", { kind: "in-place" })).toBe(
       "Runs on this Mac in ~/p, in place."
     );
@@ -157,14 +157,14 @@ describe("new session", () => {
   test("the where line says when other sessions share the directory", () => {
     const here: PlacementChoice = { kind: "in-place" };
 
-    expect(whereLine("Mac Studio", "~/code/polaris", here)).toBe(
-      "Runs on Mac Studio in ~/code/polaris, in place."
+    expect(whereLine("Vega Studio", "~/code/polaris", here)).toBe(
+      "Runs on Vega Studio in ~/code/polaris, in place."
     );
-    expect(whereLine("Mac Studio", "~/code/polaris", here, null, 1)).toBe(
-      "Runs on Mac Studio in ~/code/polaris, in place alongside 1 other session."
+    expect(whereLine("Vega Studio", "~/code/polaris", here, null, 1)).toBe(
+      "Runs on Vega Studio in ~/code/polaris, in place alongside 1 other session."
     );
-    expect(whereLine("Mac Studio", "~/code/polaris", here, null, 2)).toBe(
-      "Runs on Mac Studio in ~/code/polaris, in place alongside 2 other sessions."
+    expect(whereLine("Vega Studio", "~/code/polaris", here, null, 2)).toBe(
+      "Runs on Vega Studio in ~/code/polaris, in place alongside 2 other sessions."
     );
     expect(placementDir(here, "/w")).toBe("/w");
     expect(placementDir({ kind: "existing", path: "/w/t", branch: null }, "/w")).toBe("/w/t");

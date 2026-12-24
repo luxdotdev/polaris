@@ -233,14 +233,14 @@ describe("Restart daemon", () => {
   });
 
   test("a remote host that isn't connected can't restart, and says when it can", () => {
-    mount(machine({ key: "studio", kind: "ssh", alias: "studio", label: "Mac Studio" }), {
+    mount(machine({ key: "studio", kind: "ssh", alias: "studio", label: "Vega Studio" }), {
       preview: nothing,
       result: back,
     });
 
     expect(restartButton().hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("daemon-card").textContent).toContain(
-      "Restarts once Mac Studio is connected"
+      "Restarts once Vega Studio is connected"
     );
   });
 

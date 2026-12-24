@@ -2,6 +2,7 @@ import { DataSource, TableDetail } from "@polaris/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
+import { wellAround } from "../../../../../test/wells.testing.ts";
 import { NO_KEY } from "../../../grid/editors.ts";
 import { cellOf, displayOf } from "../../../grid/value.ts";
 import { openTable } from "../../../model/store.ts";
@@ -166,6 +167,11 @@ test("a bulk commit to a remote source confirms on a card in its label's colour;
     `update invoices set number = 'INV-9998'where id = '${id.slice(0, 4)}…${id.slice(-3)}';-- 1 row`
   );
   expect(screen.getByTestId("data-confirm-bar").dataset["colour"]).toBe("tan");
+  // ENG-1316, Q3-A: flat inside the bordered dialog.
+  expect(wellAround(screen.getAllByTestId("data-confirm-line")[0] ?? card)).toEqual({
+    outlined: false,
+    raised: true,
+  });
   // Its label is too long for the button, so the button names the source.
   expect(screen.getByTestId("data-confirm-commit-button").textContent).toBe("Commit to ledger");
 

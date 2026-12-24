@@ -8,13 +8,13 @@ const host = (
 ) => {
   const view = hostView("studio", state);
 
-  return { ...view, label: "Mac Studio", status: { ...view.status, capabilities } };
+  return { ...view, label: "Vega Studio", status: { ...view.status, capabilities } };
 };
 
 describe("tracesUnavailable", () => {
   test("a connected Daemon without traces names the Host", () => {
     expect(tracesUnavailable(host("connected", []))).toBe(
-      "Traces need a newer daemon on Mac Studio"
+      "Traces need a newer daemon on Vega Studio"
     );
   });
 
@@ -30,7 +30,7 @@ describe("tracesUnavailable", () => {
 describe("profilesUnavailable", () => {
   test("a Daemon with traces but not traces.profiles can't list Profiles", () => {
     expect(profilesUnavailable(host("connected", ["traces"]))).toBe(
-      "Profiles need a newer daemon on Mac Studio"
+      "Profiles need a newer daemon on Vega Studio"
     );
     expect(profilesUnavailable(host("connected", ["traces", "traces.profiles"]))).toBeNull();
     expect(profilesUnavailable(host("reconnecting", []))).toBeNull();

@@ -75,8 +75,9 @@ const error = (code: "E-REQUEST-NOT-FOUND" | "E-REQUEST-CONFLICT", message: stri
   Result.fail(new RequestsError({ code, message, fix }));
 
 /**
- * Writes `request` over the Request named `previousName` (or `request.name`), leaving every other
- * byte of the file as it was; a new name is appended. `previousName` must exist.
+ * Writes `request` over the Request named `previousName`, leaving every other byte of the file as
+ * it was. Without one it is new and appended, unless its name is taken; an older Client's edit
+ * names no `previousName` but carries the saved Request's `line`, so it still replaces its own.
  */
 export const editRequest = (
   text: string,
@@ -99,7 +100,9 @@ export const editRequest = (
       "Reload the requests and save again"
     );
 
-  if (clash && block)
+  const created = previousName === undefined && request.line === undefined;
+
+  if (block && (clash || created))
     return error(
       "E-REQUEST-CONFLICT",
       `${path} already has a request named "${request.name}"`,

@@ -103,6 +103,11 @@ describe("outputView", () => {
       id: "S1",
       title: "Relay pairing",
       round: "round 2 of 3",
+      chip: {
+        parts: [{ text: "until every check on the round's claims passes", code: false }],
+        met: false,
+        notMet: false,
+      },
     });
   });
 });
@@ -168,7 +173,7 @@ describe("Needs you", () => {
       attemptId: "A3-a1",
       questionId: "q1",
       sessionId: "A3-worker",
-      hostId: "mac-studio",
+      hostId: "vega-studio",
     });
     expect(askOf(asked, "C3")).toBeNull();
   });
@@ -179,7 +184,7 @@ describe("Needs you", () => {
       workerHosts: { A3: "linux-box" },
     });
 
-    expect(String(asked.constellation.hostId)).toBe("mac-studio");
+    expect(String(asked.constellation.hostId)).toBe("vega-studio");
 
     const ask = askOf(asked, "A3");
 

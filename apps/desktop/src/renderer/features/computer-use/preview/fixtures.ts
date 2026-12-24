@@ -38,7 +38,7 @@ export const HOSTS: ReadonlyArray<FixtureHost> = [
   {
     key: "studio",
     kicker: "This Mac · Accessibility on, Screen Recording next",
-    facts: { name: "Mac Studio", platform: "macos", local: true },
+    facts: { name: "Vega Studio", platform: "macos", local: true },
     state: mac(true, false),
     allowed: [
       app("com.apple.iphonesimulator", "Simulator", "2026-11-03T10:00:00Z"),
@@ -63,7 +63,7 @@ export const HOSTS: ReadonlyArray<FixtureHost> = [
   {
     key: "pi-desktop",
     kicker: "Linux · a package to install",
-    facts: { name: "lucas-rpi", platform: "linux", local: false },
+    facts: { name: "attic-rpi", platform: "linux", local: false },
     state: ComputerUseState.cases.NeedsSetup.make({
       setup: ComputerUseSetup.cases.LinuxPackages.make({
         packages: ["at-spi2-core"],
@@ -92,7 +92,7 @@ export const HOSTS: ReadonlyArray<FixtureHost> = [
 export const BLANK: FixtureHost = {
   key: "local",
   kicker: "This Mac · blank",
-  facts: { name: "Mac Studio", platform: "macos", local: true },
+  facts: { name: "Vega Studio", platform: "macos", local: true },
   state: ComputerUseState.cases.Off.make({}),
   allowed: [],
 };

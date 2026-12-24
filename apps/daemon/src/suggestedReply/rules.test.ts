@@ -73,6 +73,7 @@ describe("fallbackCandidates", () => {
       harness: "claude",
       model: "m",
       effort: null,
+      daybreak: false,
     });
     expect(harnesses(settings(haiku), "claude", "codex")).toEqual(["claude", "codex", "claude"]);
   });
@@ -85,6 +86,31 @@ describe("fallbackCandidates", () => {
     expect(harnesses(settings(null), "claude", "codex")).toEqual(["codex", "claude"]);
     expect(harnesses(settings(null), "claude")).toEqual(["claude"]);
     expect(harnesses(settings(null), "opencode")).toEqual([]);
+  });
+
+  test.each([
+    ["Daybreak on", { harness: "codex", model: "gpt-6-sol", daybreak: true }, "gpt-6-sol", true],
+    ["a retired Blue id", { harness: "codex", model: "daybreak-blue" }, "gpt-6-sol", true],
+    [
+      "Daybreak Red is never asked",
+      { harness: "codex", model: "daybreak-red" },
+      "gpt-6-luna",
+      false,
+    ],
+    [
+      "nor Daybreak on Claude Code",
+      { harness: "claude", model: "m", daybreak: true },
+      "gpt-6-luna",
+      false,
+    ],
+  ])("the Settings choice's Daybreak: %s", (_, pick, model, daybreak) => {
+    const fallback = SuggestedReplyFallback.make({ ...pick, effort: null });
+
+    expect(fallbackCandidates(settings(fallback), report("claude", "codex"))[0]).toMatchObject({
+      harness: "codex",
+      model,
+      daybreak,
+    });
   });
 
   test("a Harness without an inline runner is never chosen", () => {

@@ -8,6 +8,8 @@ export interface AsideJob {
   readonly prompt: string;
   readonly model: string | null;
   readonly effort: string | null;
+  /** Codex's Daybreak Blue, from a Suggested Reply fallback that has it on (ADR 0147). */
+  readonly daybreak?: boolean;
 }
 
 /**

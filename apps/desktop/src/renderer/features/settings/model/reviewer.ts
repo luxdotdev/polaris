@@ -7,6 +7,8 @@
 import { AUTO_REVIEWERS, HARNESS_CATALOGUE } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 import type { ReviewerChoice, ReviewerSettings, ResolvedReviewer } from "@polaris/protocol";
+import { daybreakFor, withDaybreak } from "../../harness/model/daybreak.ts";
+import { choose, type ModelData } from "../../harness/model/models.ts";
 import type { HostRow, ProbedHost } from "./harnesses.ts";
 import { harnessGroups } from "./harnesses.ts";
 
@@ -29,7 +31,22 @@ export type HostReviewer =
 export const sameChoice = (a: Choice | null, b: Choice | null) =>
   a === null || b === null
     ? a === b
-    : a.harness === b.harness && a.model === b.model && a.effort === b.effort;
+    : a.harness === b.harness &&
+      a.model === b.model &&
+      a.effort === b.effort &&
+      (a.daybreak === true) === (b.daybreak === true);
+
+/** `choice` on another Model: its effort fitted, and Daybreak dropped where it isn't taken. */
+export const withModel = (choice: Choice, next: ModelData | undefined): Choice =>
+  next === undefined
+    ? { harness: choice.harness, model: null, effort: null }
+    : withDaybreak(
+        { harness: choice.harness, ...choose(next, choice.effort) },
+        daybreakFor(next, choice.daybreak === true)
+      );
+
+export const setDaybreak = ({ harness, model, effort }: Choice, on: boolean): Choice =>
+  withDaybreak({ harness, model, effort }, on);
 
 export interface SharedDefault {
   readonly choice: Choice | null;
@@ -68,11 +85,14 @@ export const prettyModel = (id: string) =>
 /** "high" → "High", as Paper names efforts. */
 export const effortLabel = (effort: string) => effort.charAt(0).toUpperCase() + effort.slice(1);
 
-/** "Claude Code · Opus 5 · High". */
+const labelledModel = (choice: Choice, model: string, modelName: (id: string) => string) =>
+  choice.daybreak === true ? `${modelName(model)} with Daybreak` : modelName(model);
+
+/** "Claude Code · Opus 5 · High", "Codex · GPT-6-Sol with Daybreak · High". */
 export const choiceLabel = (choice: Choice, modelName: (id: string) => string = prettyModel) =>
   [
     harnessName(choice.harness),
-    choice.model === null ? null : modelName(choice.model),
+    choice.model === null ? null : labelledModel(choice, choice.model, modelName),
     choice.effort === null ? null : effortLabel(choice.effort),
   ]
     .filter((part) => part !== null)
@@ -267,7 +287,8 @@ export interface WalkthroughPrefs {
   readonly choice: Choice | null;
 }
 
-const prefsOf = (settings: Settings): WalkthroughPrefs => {
+/** A Host's walkthrough settings, with what an absent field means. */
+export const walkthroughOf = (settings: Settings): WalkthroughPrefs => {
   const w = settings.walkthrough;
 
   return {
@@ -275,7 +296,10 @@ const prefsOf = (settings: Settings): WalkthroughPrefs => {
     choice:
       w === undefined || w.harness === null
         ? null
-        : { harness: w.harness, model: w.model, effort: w.effort },
+        : setDaybreak(
+            { harness: w.harness, model: w.model, effort: w.effort },
+            w.daybreak === true
+          ),
   };
 };
 
@@ -283,19 +307,22 @@ const prefsOf = (settings: Settings): WalkthroughPrefs => {
 export const sharedWalkthrough = (hosts: ReadonlyArray<HostReviewer>): WalkthroughPrefs => {
   const first = hosts.find((h) => h.kind === "loaded");
 
-  return first?.kind === "loaded" ? prefsOf(first.settings) : { enabled: true, choice: null };
+  return first?.kind === "loaded" ? walkthroughOf(first.settings) : { enabled: true, choice: null };
 };
 
 export const withWalkthrough = (settings: Settings, patch: Partial<WalkthroughPrefs>): Settings => {
-  const next = { ...prefsOf(settings), ...patch };
+  const next = { ...walkthroughOf(settings), ...patch };
 
   return {
     ...settings,
-    walkthrough: {
-      enabled: next.enabled,
-      harness: next.choice?.harness ?? null,
-      model: next.choice?.model ?? null,
-      effort: next.choice?.effort ?? null,
-    },
+    walkthrough: withDaybreak(
+      {
+        enabled: next.enabled,
+        harness: next.choice?.harness ?? null,
+        model: next.choice?.model ?? null,
+        effort: next.choice?.effort ?? null,
+      },
+      next.choice?.daybreak
+    ),
   };
 };

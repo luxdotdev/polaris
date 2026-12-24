@@ -71,7 +71,7 @@ const hostView = (key: string, label: string): HostView => ({
 });
 
 export const HOSTS: ReadonlyArray<HostView> = [
-  hostView("local", "Mac Studio"),
+  hostView("local", "Vega Studio"),
   hostView("devbox", "devbox"),
 ];
 

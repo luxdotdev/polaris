@@ -80,7 +80,7 @@ test("an Asks row answers on the graph's Host with the constellation answer, and
 
 test("a failed answer says why, so the field stays to try again", async () => {
   const failing = {
-    run: () => Promise.reject(new Error("mac-studio is not connected")),
+    run: () => Promise.reject(new Error("vega-studio is not connected")),
   };
 
   const ask = {
@@ -91,5 +91,5 @@ test("a failed answer says why, so the field stays to try again", async () => {
     hostId: "linux-box",
   };
 
-  expect(await answerOn(failing, "paper")(ask, "main")).toBe("mac-studio is not connected");
+  expect(await answerOn(failing, "paper")(ask, "main")).toBe("vega-studio is not connected");
 });

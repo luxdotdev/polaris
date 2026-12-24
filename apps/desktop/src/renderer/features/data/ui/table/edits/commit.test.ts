@@ -277,7 +277,7 @@ test("03-4: a commit whose call to the Host rejects fails with every edit still 
     error: {
       code: "E-IPC",
       message: "IPC channel closed",
-      fix: "Commit again once the Host is connected.",
+      fix: "Commit again once the host is connected.",
     },
   });
   expect(editsOf(at, "t").staged.cells.size).toBe(1);

@@ -156,11 +156,11 @@ const Viewer = ({
             Full: ({ url }) => shown(url),
             Unreadable: ({ preview }) =>
               preview === null ? (
-                note("Couldn't read this image from its Host")
+                note("Couldn't read this image from its host")
               ) : (
                 <div className="grid justify-items-center gap-2">
                   {shown(preview)}
-                  {note("Showing the preview: couldn't read this image from its Host")}
+                  {note("Showing the preview: couldn't read this image from its host")}
                 </div>
               ),
           })}

@@ -98,7 +98,15 @@ const machine = (
   daemon: update,
 });
 
-export type Scene = "all" | "current" | "failures" | "live" | "wsl" | "task" | "states";
+export type Scene =
+  | "all"
+  | "current"
+  | "failures"
+  | "live"
+  | "wsl"
+  | "task"
+  | "approval"
+  | "states";
 
 export const SCENES: ReadonlyArray<Scene> = [
   "all",
@@ -107,6 +115,7 @@ export const SCENES: ReadonlyArray<Scene> = [
   "live",
   "wsl",
   "task",
+  "approval",
   "states",
 ];
 
@@ -124,7 +133,7 @@ const all = (now: number): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.4.1", 38),
     daemon({
       progress: { stage: "uploading", bytes: 7_340_000, total: 18_600_000 },
@@ -145,7 +154,7 @@ const all = (now: number): ReadonlyArray<MachineView> => [
   ),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.4.1", 4),
     daemon({ keepUpToDateOverride: false, keepUpToDate: false })
@@ -201,7 +210,7 @@ const failures = (now: number): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.4.1", 38),
     failed(
       {
@@ -280,7 +289,7 @@ const current = (): ReadonlyArray<MachineView> => [
   ),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.5.0", 4),
     daemon({
@@ -293,7 +302,7 @@ const current = (): ReadonlyArray<MachineView> => [
   machine(
     "pi",
     "Raspberry Pi",
-    "lucas-rpi",
+    "attic-rpi",
     connected("linux-arm64", "0.5.0", 38),
     daemon({
       installedVersion: "0.5.0",
@@ -309,12 +318,12 @@ const live = (): ReadonlyArray<MachineView> => [
   thisMac(daemon({ installedVersion: "0.5.0", updateAvailable: false })),
   machine(
     "studio",
-    "Mac Studio",
+    "Vega Studio",
     "studio",
     connected("darwin-arm64", "0.4.1", 4),
     daemon({ keepUpToDateOverride: false, keepUpToDate: false })
   ),
-  machine("pi", "Raspberry Pi", "lucas-rpi", connected("linux-arm64", "0.4.1", 38), daemon()),
+  machine("pi", "Raspberry Pi", "attic-rpi", connected("linux-arm64", "0.4.1", 38), daemon()),
 ];
 
 /** A Windows PC (Paper W1–W2): WSL Hosts connected, with wsl.exe gone, and with the distro gone. */
@@ -324,7 +333,7 @@ const wsl = (): ReadonlyArray<MachineView> => [
     "local",
     clientCopy().localHost,
     null,
-    connected("windows-x64", "0.5.0", null, "LUCAS-DESKTOP"),
+    connected("windows-x64", "0.5.0", null, "ADA-DESKTOP"),
     daemon({ installedVersion: "0.5.0", updateAvailable: false })
   ),
   machine(
@@ -387,7 +396,7 @@ const task = (): ReadonlyArray<MachineView> => [
       machine(
         "pc",
         "Gaming PC",
-        "lucas-desktop",
+        "ada-desktop",
         connected("windows-x64", "0.4.1", 6),
         daemon({
           lastUpdate: {
@@ -409,6 +418,36 @@ const task = (): ReadonlyArray<MachineView> => [
     windowsShell: "powershell",
   },
 ];
+
+/** A first install awaiting approval, by how its build would get there (ENG-1113). */
+const asking = (
+  key: string,
+  label: string,
+  offer: NonNullable<NonNullable<MachineView["install"]>["offer"]>
+): MachineView => ({
+  ...machine(
+    key,
+    label,
+    key,
+    attention("polaris-not-installed", "polaris: not found"),
+    daemon({ installedVersion: null, updateAvailable: false })
+  ),
+  install: { step: "approval", activity: null, offer, outcome: null, problem: null },
+});
+
+const approval = (): ReadonlyArray<MachineView> => {
+  const offer = {
+    version: "0.5.0",
+    sha256: "9f2c41d70be3a6f158c2e9d47a10b3e5c6d82f47e19a0c3b5d7f2e86b4a1e41a",
+    sizeBytes: 38_200_000,
+  };
+
+  return [
+    asking("studio", "Vega Studio", { ...offer, platform: "darwin-arm64", delivery: "Upload" }),
+    asking("pi", "Raspberry Pi", { ...offer, platform: "linux-arm64", delivery: "HostFetch" }),
+    asking("vm", "Build VM", { ...offer, platform: "linux-x64", delivery: "ClientFetch" }),
+  ];
+};
 
 /** What "Add a host" is offered on the `wsl` scene; the other scenes are Macs (no WSL). */
 export const WSL_DISTROS: WslDistrosView = {
@@ -457,15 +496,15 @@ const states = (now: number): ReadonlyArray<MachineView> => {
     coloured(
       machine(
         "studio",
-        "Mac Studio",
-        "lucas-mac-studio",
+        "Vega Studio",
+        "ada-vega-studio",
         connected("darwin-arm64", "0.5.0", 47),
         current
       ),
       "#8FB0E8"
     ),
     coloured(
-      machine("pi", "Raspberry Pi 4", "lucas-rpi", connected("linux-arm64", "0.5.0", 118), current),
+      machine("pi", "Raspberry Pi 4", "attic-rpi", connected("linux-arm64", "0.5.0", 118), current),
       "#7FCF9A"
     ),
     coloured(machine("vm", "Linux VM", "devbox", reconnecting(now), current), "#A797D9"),
@@ -481,6 +520,8 @@ export const machinesFor = (scene: Scene, now: number): ReadonlyArray<MachineVie
       return wsl();
     case "task":
       return task();
+    case "approval":
+      return approval();
     case "current":
       return current();
     case "failures":

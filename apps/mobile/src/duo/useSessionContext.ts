@@ -3,19 +3,11 @@
  * and cached findings (the thread the first half leases), and, for the
  * focused Turn, its diff and the Risk Summary already on the Host. It never starts a review.
  */
-import {
-  GitDiffSpec,
-  RiskSummaryRef,
-  type RiskFinding,
-  SessionId,
-  type Turn,
-  TurnId,
-} from "@polaris/protocol";
+import { type RiskFinding, SessionId, type Turn, TurnId } from "@polaris/protocol";
 import { type Answered, answered, answerFor } from "@polaris/view-state";
 import { Effect, Option, Result } from "effect";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { DiffFileInput } from "../review/diffRows.ts";
-import { parsePatch } from "../review/patch.ts";
+import { loadTurnDiff } from "../review/turnDiff.ts";
 import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import { openThread, type ThreadController } from "../thread/controller.ts";
@@ -24,6 +16,7 @@ import { hostThreadSource } from "../thread/hostSource.ts";
 import { threadKey, threads } from "../thread/threads.ts";
 import type { TurnFiles } from "./contextRows.ts";
 import { type FilesInput, turnFilesOf } from "./turnFiles.ts";
+import { summaryCommit, turnSummary } from "./turnSummary.ts";
 
 /** The session's thread from the app's registry: the same one the first half's thread leases. */
 const useController = (connection: HostConnection | null, sessionId: string) => {
@@ -63,6 +56,8 @@ export interface SessionContextData {
   readonly fold: SessionFold | null;
   readonly findings: ReadonlyArray<RiskFinding>;
   readonly workspacePath: string | null;
+  /** The Host answered which folder the Workspace is, null path included. */
+  readonly workspaceRead: boolean;
 }
 
 export const useSessionContext = (
@@ -93,37 +88,22 @@ export const useSessionContext = (
     };
   }, [controller, workspaceId]);
 
-  const workspacePath =
-    workspaceId === null ? null : Option.getOrNull(answerFor(workspace, String(workspaceId)));
+  const path = workspaceId === null ? Option.none() : answerFor(workspace, String(workspaceId));
 
-  return { live, fold, findings: state?.findings ?? [], workspacePath };
+  return {
+    live,
+    fold,
+    findings: state?.findings ?? [],
+    workspacePath: Option.getOrNull(path),
+    workspaceRead: Option.isSome(path),
+  };
 };
 
-const decoder = new TextDecoder();
-
 const loadFiles = (live: LiveHost, cwd: string, turn: Turn) =>
-  Effect.gen(function* () {
-    const diff = yield* live.client["git.diff"]({
-      cwd,
-      spec: GitDiffSpec.cases.Turn.make({
-        sessionId: turn.sessionId,
-        turnId: TurnId.make(turn.id),
-      }),
-    });
-
-    const bytes = yield* live.blobs.take(diff.blobId);
-    const index = new Map((diff.fileIndex ?? []).map((f) => [f.path, f]));
-
-    return parsePatch(decoder.decode(bytes)).map((file): DiffFileInput => ({
-      diff: file,
-      added: index.get(file.name)?.additions ?? file.hunks.reduce((n, h) => n + h.additionLines, 0),
-      removed:
-        index.get(file.name)?.deletions ?? file.hunks.reduce((n, h) => n + h.deletionLines, 0),
-    }));
-  });
-
-const cachedSummary = (live: LiveHost, repo: string, head: string) =>
-  live.client["review.riskSummary"]({ ref: RiskSummaryRef.cases.LatestAt.make({ repo, head }) });
+  Effect.map(
+    loadTurnDiff(live, { cwd, sessionId: turn.sessionId, turnId: TurnId.make(turn.id) }),
+    ({ files }) => files
+  );
 
 /** The focused Turn's diff and cached summary, read again when its after-checkpoint moves. */
 export const useTurnFiles = (
@@ -139,7 +119,7 @@ export const useTurnFiles = (
   const input: FilesInput | null =
     turn === null || cwd === null
       ? null
-      : { turnId: turn.id, head: turn.checkpointAfter ?? null, cwd, repo };
+      : { turnId: turn.id, head: summaryCommit(turn) ?? turn.checkpointAfter, cwd, repo };
 
   const key = input === null ? null : JSON.stringify(input);
 
@@ -147,12 +127,11 @@ export const useTurnFiles = (
     if (live === null || input === null || turn === null || !ended) return;
     let current = true;
     const asked = input;
-    const head = turn.checkpointAfter;
 
-    const summary =
-      repo === null || head === null
-        ? Effect.succeed(null)
-        : Effect.orElseSucceed(cachedSummary(live, repo, head), () => null);
+    const summary = Effect.orElseSucceed(
+      turnSummary((ref) => live.client["review.riskSummary"]({ ref }), repo, turn),
+      () => null
+    );
 
     // A failed diff keeps the summary: its findings still show, under the failure.
     const load = Effect.all([Effect.result(loadFiles(live, asked.cwd, turn)), summary]).pipe(

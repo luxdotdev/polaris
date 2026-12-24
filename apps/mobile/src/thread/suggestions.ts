@@ -1,13 +1,16 @@
 /**
- * Suggested chips above the composer: only actions the session's state
- * already implies (DESIGN.md, Mobile App, Suggested actions), never generated
- * prompts. "Fix the critical finding" while a Critical finding is open;
+ * Suggested chips above the composer (DESIGN.md, Mobile App, Composer): the
+ * latest Turn's Suggested Reply, then actions the session's state already
+ * implies. "Fix the critical finding" while a Critical finding is open;
  * "Open review" once the latest Turn finished.
  */
 import type { RiskFinding, SessionState, TurnStatus } from "@polaris/protocol";
+import { Match } from "effect";
 import type { Route } from "../navigation/route.ts";
+import type { OfferedReply } from "./suggestedReply.ts";
 
 export type Suggestion =
+  | { readonly kind: "reply"; readonly label: string }
   | { readonly kind: "fix"; readonly label: string; readonly finding: RiskFinding }
   | { readonly kind: "review"; readonly label: string };
 
@@ -15,6 +18,7 @@ export interface SuggestionContext {
   readonly state: SessionState;
   readonly lastTurn: TurnStatus | null;
   readonly findings: ReadonlyArray<RiskFinding>;
+  readonly reply: OfferedReply | null;
 }
 
 /** The first open Critical finding, the one the thread shows inline. */
@@ -26,6 +30,7 @@ export const suggestions = (ctx: SuggestionContext): ReadonlyArray<Suggestion> =
   const finished = ctx.lastTurn === "completed" && ctx.state !== "working";
 
   return [
+    ...(ctx.reply === null ? [] : [{ kind: "reply", label: ctx.reply.text } as const]),
     ...(critical === null
       ? []
       : [{ kind: "fix", label: "Fix the critical finding", finding: critical } as const]),
@@ -48,6 +53,13 @@ export type ChipAction =
 
 /** "Open review" opens the session's Review at its latest ended Turn. */
 export const chipAction = (chip: Suggestion, hostId: string, sessionId: string): ChipAction =>
-  chip.kind === "review"
-    ? { kind: "open", route: { screen: "review", hostId, sessionId, turnId: null } }
-    : { kind: "fill", text: fixPrompt(chip.finding) };
+  Match.value(chip).pipe(
+    Match.discriminatorsExhaustive("kind")({
+      review: (): ChipAction => ({
+        kind: "open",
+        route: { screen: "review", hostId, sessionId, turnId: null },
+      }),
+      fix: ({ finding }): ChipAction => ({ kind: "fill", text: fixPrompt(finding) }),
+      reply: ({ label }): ChipAction => ({ kind: "fill", text: label }),
+    })
+  );

@@ -227,11 +227,15 @@ export interface ChangeContext {
   readonly turnInFlight: boolean;
   /** A finished Turn exists to fork from. */
   readonly hasFinishedTurn: boolean;
+  /** The session is Archived: the Daemon refuses `SetModel`. */
+  readonly archived: boolean;
 }
 
 /** How picking another Model in a session takes effect. */
 export const modelChange = (ctx: ChangeContext): ModelChange => {
   if (ctx.switchesModel && ctx.canSetModel) {
+    if (ctx.archived) return { kind: "blocked", reason: "Unarchive this session to switch model" };
+
     return ctx.turnInFlight
       ? { kind: "blocked", reason: "Switch model once this turn ends" }
       : { kind: "set" };

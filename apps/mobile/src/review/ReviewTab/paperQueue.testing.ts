@@ -45,7 +45,7 @@ const host = (
 });
 
 export const paperQueueHosts: ReadonlyArray<HomeHost> = [
-  host("studio", "mac-studio", [
+  host("studio", "vega-studio", [
     { id: "artifact", title: "Artifact upload for prototypes", turnCount: 24, minutes: 6 },
     {
       id: "relay",
@@ -63,7 +63,7 @@ export const paperQueueHosts: ReadonlyArray<HomeHost> = [
       minutes: 60,
     },
   ]),
-  host("rpi", "lucas-rpi", [
+  host("rpi", "attic-rpi", [
     {
       id: "eligibility",
       title: "Fix eligibility form validation",
@@ -104,7 +104,7 @@ const turn = (
 });
 
 /** Read turns by `turnKey`. */
-/** The same queue with mac-studio offline, so its rows show stale (ENG-1667). */
+/** The same queue with vega-studio offline, so its rows show stale (ENG-1667). */
 export const paperQueueOfflineHosts: ReadonlyArray<HomeHost> = paperQueueHosts.map((h) =>
   h.hostId === "studio" ? { ...h, connection: "offline" } : h
 );

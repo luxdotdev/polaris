@@ -426,24 +426,42 @@ describe("selection tint and hunk labels", () => {
 
 describe("paneState", () => {
   test("a diff with drawable files shows it", () => {
-    expect(paneState({ files: 1, items: 1, complete: false, scale: "full" })).toEqual({
+    expect(
+      paneState({ files: 1, items: 1, complete: false, scale: "full", othersChanged: false })
+    ).toEqual({
       kind: "diff",
     });
   });
 
   test("never an empty pane: reading, no changes, pick a file, or couldn't show", () => {
-    expect(paneState({ files: 1, items: 0, complete: false, scale: "full" })).toMatchObject({
+    expect(
+      paneState({ files: 1, items: 0, complete: false, scale: "full", othersChanged: false })
+    ).toMatchObject({
       title: "Reading the diff…",
     });
-    expect(paneState({ files: 0, items: 0, complete: true, scale: "full" })).toMatchObject({
+    expect(
+      paneState({ files: 0, items: 0, complete: true, scale: "full", othersChanged: false })
+    ).toMatchObject({
       title: "No changes",
     });
+    // The line above it lists what others changed: "nothing differs" would deny it.
     expect(
-      paneState({ files: 12_000, items: 0, complete: true, scale: "list-only" })
+      paneState({ files: 0, items: 0, complete: true, scale: "full", othersChanged: true })
+    ).toMatchObject({ title: "No changes", fact: "This agent session changed no files" });
+    expect(
+      paneState({
+        files: 12_000,
+        items: 0,
+        complete: true,
+        scale: "list-only",
+        othersChanged: false,
+      })
     ).toMatchObject({
       title: "Pick a file",
     });
-    expect(paneState({ files: 1, items: 0, complete: true, scale: "full" })).toMatchObject({
+    expect(
+      paneState({ files: 1, items: 0, complete: true, scale: "full", othersChanged: false })
+    ).toMatchObject({
       title: "Couldn’t show this diff",
       fact: "1 file changed, but none could be read",
     });

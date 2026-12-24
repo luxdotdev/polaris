@@ -50,6 +50,7 @@ import type {
   AttachmentUsage,
   StagedAmount,
   Capability,
+  OtherChanges,
   PairExtension,
   Pairing,
   ConnectionState,
@@ -482,6 +483,10 @@ export interface RequestOutputs
     readonly files: number;
     /** Each file's byte range in `bytes` (empty from Daemons without `git.diff-files`). */
     readonly fileIndex: ReadonlyArray<Plain<DiffFile>>;
+    /** What an attributed diff left out (ADR 0153); absent when the session was alone. */
+    readonly otherChanges?: Plain<OtherChanges> | undefined;
+    /** What an attributed diff compares, for `git.show`; absent when it's the checkpoints. */
+    readonly trees?: { readonly base: string; readonly head: string } | undefined;
   };
   "git.show": {
     readonly size: number;

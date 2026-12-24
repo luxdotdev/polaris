@@ -132,7 +132,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
-import { addedArray, addedNullable, optionalArray, optionalNullable } from "./models.ts";
+import { addedArray, addedNullable, optionalArray } from "./models.ts";
 import {
   ReviewCheckout,
   ReviewCheckoutStatus,
@@ -148,7 +148,7 @@ import { HarnessCommands } from "./slashCommands.ts";
 import { UsageReport, UsageStreamItem } from "./usage.ts";
 import { DiagnosticsRpcs } from "./diagnostics.ts";
 import { SessionTurnRpcs, TurnDetail } from "./turns.ts";
-import { GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
+import { GitDiff, GitError, GitLogRpcs, GitTracking, GitWatchRpcs, GitWriteRpcs } from "./git.ts";
 import { OriginRpcs } from "./origins.ts";
 
 export { NotFound, Unsupported } from "./errors.ts";
@@ -470,63 +470,6 @@ export const GitStatus = Rpc.make("git.status", {
     tracking: Schema.optional(GitTracking),
   }),
   error: GitError,
-});
-
-/** What `git.diff` compares. */
-export const GitDiffSpec = Schema.TaggedUnion({
-  WorkingTree: { base: Schema.NullOr(Schema.String) },
-  Turn: { sessionId: SessionId, turnId: TurnId },
-  Range: { base: Schema.String, head: Schema.String },
-  /**
-   * A contiguous run of an Agent Session's Turns (capability `git.diff-turns`):
-   * the first one's before-checkpoint to the last one's after-checkpoint.
-   */
-  Turns: { sessionId: SessionId, firstTurnId: TurnId, lastTurnId: TurnId },
-});
-
-export type GitDiffSpec = typeof GitDiffSpec.Type;
-
-export const DiffFileStatus = Schema.Literals([
-  "added",
-  "modified",
-  "deleted",
-  "renamed",
-  "copied",
-  "mode-changed",
-]);
-
-export type DiffFileStatus = typeof DiffFileStatus.Type;
-
-/** One file of a `git.diff` patch: where its bytes are, so a Client can parse files in batches. */
-export class DiffFile extends Schema.Class<DiffFile>("DiffFile")({
-  /** The new path (the old one for a deletion). */
-  path: Schema.String,
-  /** Set for renames and copies. */
-  oldPath: Schema.NullOr(Schema.String),
-  status: DiffFileStatus,
-  /** Byte offset of its `diff --git` line in the patch, and its length in bytes. */
-  offset: Schema.Int,
-  length: Schema.Int,
-  additions: Schema.Int,
-  deletions: Schema.Int,
-  binary: Schema.Boolean,
-  generated: optionalNullable(Schema.Boolean), // Generated or lockfile; null: older Daemon.
-}) {}
-
-/** A unified diff; delivered as a blob because diffs can be very large. */
-export const GitDiff = Rpc.make("git.diff", {
-  payload: {
-    cwd: Schema.String,
-    spec: GitDiffSpec,
-  },
-  success: Schema.Struct({
-    blobId: BlobId,
-    size: Schema.Int,
-    files: Schema.Int,
-    /** Each file in patch order (capability `git.diff-files`; empty from older Daemons). */
-    fileIndex: optionalArray(DiffFile),
-  }),
-  error: Schema.Union([GitError, NotFound]),
 });
 
 /**

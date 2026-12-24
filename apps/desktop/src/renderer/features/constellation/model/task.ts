@@ -147,7 +147,8 @@ const activityText = (a: Activity) =>
     Match.discriminatorsExhaustive("kind")({
       command: ({ text }) => text,
       tool: ({ text }) => text,
-      slot: ({ host }) => `waiting for a slot${host === null ? "" : ` on ${host}`}`,
+      slot: ({ host, underLoad }) =>
+        `${underLoad === true ? "waiting on load" : "waiting for a slot"}${host === null ? "" : ` on ${host}`}`,
       lease: ({ resource, holder }) =>
         `waiting on ${resource}${holder === null ? "" : ` (held by ${holder})`}`,
     })

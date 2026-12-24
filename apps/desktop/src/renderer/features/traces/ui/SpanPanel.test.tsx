@@ -186,7 +186,7 @@ const manyLogs = (base: TracesApi, total: number, failOlder = false): TracesApi 
     if (!read.ok) return read;
 
     if (failOlder && before !== undefined)
-      return { ok: false, error: { code: "E-HOST-AWAY", message: "lucas-rpi is offline" } };
+      return { ok: false, error: { code: "E-HOST-AWAY", message: "attic-rpi is offline" } };
     const template = FIXTURE_LOGS[0]!;
     const start = BigInt(read.value.span.startTimeUnixNano);
 
@@ -233,7 +233,7 @@ test("Show older that fails says why and keeps the logs already shown", async ()
   fireEvent.click(await screen.findByRole("tab", { name: /Logs/ }));
   fireEvent.click(screen.getByRole("button", { name: "Show older" }));
 
-  await screen.findByText("Couldn't read older logs: lucas-rpi is offline");
+  await screen.findByText("Couldn't read older logs: attic-rpi is offline");
   expect(screen.getAllByTestId("span-log")).toHaveLength(20);
   expect(screen.getByRole("button", { name: "Show older" })).toBeTruthy();
 });

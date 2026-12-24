@@ -29,15 +29,21 @@ const fileNamed = (name: string): DiffFileInput => {
 };
 
 const DIFFS = {
-  working: diffOf({ working: true, diff: { kind: "ready", value: [fileNamed("a.ts")] } }),
+  working: diffOf({
+    working: true,
+    diff: { kind: "ready", value: { files: [fileNamed("a.ts")], others: null } },
+  }),
   loading: diffOf({ working: false, diff: { kind: "loading" } }),
   failed: diffOf({ working: false, diff: { kind: "failed", message: "git broke" } }),
-  empty: diffOf({ working: false, diff: { kind: "ready", value: [] } }),
+  empty: diffOf({ working: false, diff: { kind: "ready", value: { files: [], others: null } } }),
   both: diffOf({
     working: false,
-    diff: { kind: "ready", value: [fileNamed("a.ts"), fileNamed("b.ts")] },
+    diff: { kind: "ready", value: { files: [fileNamed("a.ts"), fileNamed("b.ts")], others: null } },
   }),
-  onlyB: diffOf({ working: false, diff: { kind: "ready", value: [fileNamed("b.ts")] } }),
+  onlyB: diffOf({
+    working: false,
+    diff: { kind: "ready", value: { files: [fileNamed("b.ts")], others: null } },
+  }),
 };
 
 type DiffName = keyof typeof DIFFS;

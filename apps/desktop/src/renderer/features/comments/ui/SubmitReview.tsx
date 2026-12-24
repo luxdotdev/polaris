@@ -307,7 +307,7 @@ export const SubmitReviewAction = ({
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[400px] overflow-clip p-0">
+      <PopoverContent align="end" data-surface="raised" className="w-[400px] overflow-clip p-0">
         {content}
       </PopoverContent>
     </Popover>

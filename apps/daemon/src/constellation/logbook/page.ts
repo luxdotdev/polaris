@@ -2,11 +2,12 @@
 import {
   type ConstellationId,
   LogbookAttempt,
-  type LogbookEntry,
+  LogbookEntry,
   LogbookPage,
   Sequence,
   type TaskId,
 } from "@polaris/protocol";
+import { Predicate } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
@@ -95,6 +96,22 @@ export const inScope = (entries: ReadonlyArray<LogbookEntry>, scope: LogbookScop
       (scope.since === undefined || entry.sequence > scope.since)
   );
 
+/** An Inspection's Harness and Model, read from its Inspector's session as an Attempt's are. */
+const withInspector =
+  (fold: LogbookFold, sessions: ReadModel["sessions"] | undefined) =>
+  (entry: LogbookEntry): LogbookEntry => {
+    const id = fold.inspectors.get(entry.id);
+    const session = id === undefined ? undefined : sessions?.get(id)?.session;
+
+    return session === undefined || !Predicate.isTagged(entry, "Inspection")
+      ? entry
+      : LogbookEntry.cases.Inspection.make({
+          ...entry,
+          harness: session.harness,
+          model: session.model,
+        });
+  };
+
 export const logbookPage = (
   fold: LogbookFold,
   entries: ReadonlyArray<LogbookEntry>,
@@ -106,6 +123,6 @@ export const logbookPage = (
     constellationId: scope.constellationId,
     taskId: scope.taskId ?? null,
     attempts: logbookAttempts(fold, scope, sessions),
-    entries: inScope(entries, scope),
+    entries: inScope(entries, scope).map(withInspector(fold, sessions)),
     cursor: Sequence.make(cursor),
   });

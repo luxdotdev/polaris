@@ -3,16 +3,17 @@
  * approvals, and the text still streaming into items in progress, folded from
  * `subscribeSession`. A Snapshot resets it.
  */
-import type {
-  ApprovalRequest,
+import {
+  type ApprovalRequest,
   DomainEvent,
-  Sequence,
-  SessionStreamItem,
+  type Sequence,
+  type SessionStreamItem,
   Turn,
-  TurnItem,
+  type TurnItem,
+  watchTriggered,
 } from "@polaris/protocol";
 import { Match } from "effect";
-import { type Session, stateFields } from "./hostView.ts";
+import { eventSessionId, foldSessionFields, type Session } from "./sessionFields.ts";
 
 export interface TurnEntry {
   readonly turn: Turn;
@@ -52,16 +53,21 @@ type Fold = (state: SessionState) => SessionState;
 
 const unchanged: Fold = (state) => state;
 
-const patch =
-  (fields: Partial<Session>): Fold =>
-  (state) => ({ ...state, session: { ...state.session, ...fields } });
-
 const withTurn =
   (turnId: string, change: (entry: TurnEntry) => TurnEntry): Fold =>
   (state) => ({
     ...state,
     turns: state.turns.map((entry) => (entry.turn.id === turnId ? change(entry) : entry)),
   });
+
+const patchTurn = (turn: Turn, changes: Partial<typeof Turn.Type>): Turn =>
+  new Turn(Object.assign({}, turn, changes));
+
+const onTurnEntry = (turnId: string, change: (turn: Turn) => Partial<typeof Turn.Type>): Fold =>
+  withTurn(turnId, (entry) => ({
+    ...entry,
+    turn: patchTurn(entry.turn, change(entry.turn)),
+  }));
 
 const withoutRequest =
   (requestId: string): Fold =>
@@ -71,11 +77,40 @@ const withoutRequest =
   });
 
 const startTurn =
-  (turn: Turn): Fold =>
-  (state) => ({
-    ...state,
-    session: { ...state.session, turnCount: Math.max(state.session.turnCount, turn.index + 1) },
-    turns: [...state.turns.filter((entry) => entry.turn.id !== turn.id), { turn, items: [] }],
+  (turn: Turn, actor: Turn["actor"]): Fold =>
+  (state) => {
+    const opened = foldSessionFields(
+      state.session,
+      DomainEvent.cases.TurnStarted.make({ turn }),
+      turn.startedAt
+    ).currentUserTurn;
+
+    const kept = patchTurn(turn, {
+      userTurnNumber: opened?.number ?? turn.userTurnNumber,
+      actor: actor ?? turn.actor,
+    });
+
+    return {
+      ...state,
+      turns: [
+        ...state.turns.filter((entry) => entry.turn.id !== turn.id),
+        { turn: kept, items: [] },
+      ],
+    };
+  };
+
+/**
+ * The end's Turn, keeping what only the feed's earlier events said. Its reply preview is the
+ * Daemon's final one; the known one may be a Snapshot's, from an earlier reply of the Turn.
+ */
+const endedTurn = (turn: Turn, known: Turn): Turn =>
+  patchTurn(turn, {
+    userTurnNumber: known.userTurnNumber ?? turn.userTurnNumber,
+    replyPreview: watchTriggered(turn.trigger) ? null : (turn.replyPreview ?? known.replyPreview),
+    checkpointAfterCommit:
+      turn.checkpointAfterCommit ??
+      (known.checkpointAfter === turn.checkpointAfter ? known.checkpointAfterCommit : null),
+    actor: known.actor ?? turn.actor,
   });
 
 const completeItem =
@@ -88,27 +123,39 @@ const completeItem =
     streaming: state.streaming.filter((live) => live.itemId !== item.id),
   });
 
-const fold = (event: DomainEvent, sessionId: string): Fold =>
+const recordCheckpoint = (turnId: string, ref: string, commit: string): Fold => {
+  if (ref.endsWith("/before")) return onTurnEntry(turnId, () => ({ checkpointBefore: ref }));
+
+  return ref.endsWith("/after")
+    ? onTurnEntry(turnId, () => ({ checkpointAfter: ref, checkpointAfterCommit: commit }))
+    : unchanged;
+};
+
+/** What an event changes beyond the session's own fields (`sessionFields.ts`). */
+const foldTurns = (event: DomainEvent): Fold =>
   Match.value(event).pipe(
     Match.tags({
-      SessionStateChanged:
-        (event): Fold =>
-        (state) =>
-          patch(stateFields(state.session, event))(state),
-      SessionResumeAtResetChanged: ({ resumeAtReset }) => patch({ resumeAtReset }),
-      SessionRenamed: ({ title }) => patch({ title }),
-      SessionPermissionModeChanged: ({ permissionMode }) => patch({ permissionMode }),
-      SessionModelChanged: ({ model, effort }) => patch({ model, effort }),
-      TurnStarted: ({ turn }) => startTurn(turn),
+      TurnStarted: ({ turn, actor }) => startTurn(turn, actor),
       // A Subagent's own items stay out of the Turn's.
       TurnItemCompleted: ({ turnId, item, subagentId }) =>
         subagentId === null ? completeItem(turnId, item) : unchanged,
       TurnEnded:
         ({ turn }): Fold =>
         (state) => ({
-          ...withTurn(turn.id, (entry) => ({ ...entry, turn }))(state),
+          ...withTurn(turn.id, (entry) => ({ ...entry, turn: endedTurn(turn, entry.turn) }))(state),
           streaming: state.streaming.filter((live) => live.turnId !== turn.id),
         }),
+      InterruptRequested: ({ turnId, requestedAt }) =>
+        onTurnEntry(turnId, (turn) =>
+          turn.status === "working" && turn.interruptRequestedAt == null
+            ? { interruptRequestedAt: requestedAt }
+            : {}
+        ),
+      InterruptUnconfirmed: ({ turnId, at }) =>
+        onTurnEntry(turnId, (turn) =>
+          turn.status === "working" ? { interruptUnconfirmedAt: at } : {}
+        ),
+      CheckpointRecorded: ({ turnId, ref, commit }) => recordCheckpoint(turnId, ref, commit),
       ApprovalRequested:
         ({ request }): Fold =>
         (state) => ({
@@ -118,12 +165,21 @@ const fold = (event: DomainEvent, sessionId: string): Fold =>
       ApprovalResolved: ({ requestId }) => withoutRequest(requestId),
       ApprovalWithdrawn: ({ requestId }) => withoutRequest(requestId),
     }),
-    Match.orElse(() => unchanged),
-    // Session feeds carry only their session's events; this guards a stray one.
-    (apply): Fold =>
-      (state) =>
-        state.session.id === sessionId ? apply(state) : state
+    Match.orElse(() => unchanged)
   );
+
+const fold = (state: SessionState, event: DomainEvent, at: string): SessionState => {
+  // Session feeds carry only their session's events; this guards a stray one.
+  if (eventSessionId(event) !== state.session.id) return state;
+
+  const session = foldSessionFields(state.session, event, at, {
+    latestTurnId: state.turns.at(-1)?.turn.id,
+    acceptedUserTurn: (turnId) =>
+      state.turns.find((entry) => entry.turn.id === turnId)?.turn.userTurnNumber,
+  });
+
+  return { ...foldTurns(event)(state), session };
+};
 
 const appendDelta =
   (delta: Omit<StreamingText, "text"> & { readonly text: string }): Fold =>
@@ -160,13 +216,9 @@ export const applySessionItem = (
       }),
       Event: ({ envelope }) => {
         if (state === null || envelope.sequence <= state.sequence) return state;
-        const next = fold(envelope.event, state.session.id)(state);
+        const next = fold(state, envelope.event, envelope.occurredAt);
 
-        return {
-          ...next,
-          session: { ...next.session, updatedAt: envelope.occurredAt },
-          sequence: envelope.sequence,
-        };
+        return { ...next, sequence: envelope.sequence };
       },
       Delta: ({ turnId, itemId, field, text, subagentId }) =>
         state === null || subagentId !== null

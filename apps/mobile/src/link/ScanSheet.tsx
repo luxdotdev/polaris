@@ -505,8 +505,6 @@ const useStyles = themedStyles((colours) => ({
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colours.hairline,
     backgroundColor: colours.well,
   },
   failureHead: { flexDirection: "row", alignItems: "center", gap: 8 },

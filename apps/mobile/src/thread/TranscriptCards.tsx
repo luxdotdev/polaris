@@ -168,7 +168,7 @@ export const BriefCard = ({ card }: { readonly card: BriefCardModel }) => {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: false }}
-        accessibilityLabel={`${title}, Task ${card.taskId}`}
+        accessibilityLabel={`${title}, task ${card.taskId}`}
         onPress={() => setFolded(false)}
         style={({ pressed }) => [styles.card, styles.foldedCard, pressed && styles.pressed]}
         testID="brief-card"
@@ -182,7 +182,7 @@ export const BriefCard = ({ card }: { readonly card: BriefCardModel }) => {
           numberOfLines={1}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         >
-          · Task {card.taskId}
+          · task {card.taskId}
           {card.area === "" ? "" : ` · ${card.area}`}
         </Text>
         <Text style={styles.chevron}>›</Text>
@@ -194,7 +194,7 @@ export const BriefCard = ({ card }: { readonly card: BriefCardModel }) => {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: true }}
-        accessibilityLabel={`${title}, Task ${card.taskId}`}
+        accessibilityLabel={`${title}, task ${card.taskId}`}
         onPress={() => setFolded(true)}
         style={styles.head}
       >

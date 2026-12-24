@@ -3,6 +3,7 @@
  * `src/app`, hrefs are resolved by its resolver, and the root stack is reduced by its StackRouter.
  * The tabs' and Settings' own navigators are not run: `entered` is what the resolver asked of them.
  * Expo Router queues every action and reduces the queue in an effect; `hold` and `drain` stand for that.
+ * The native stack's events are sent as react-native-screens 4.30.1 does on iOS (`RNSScreen.mm`).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ import {
 import { Predicate, Schema } from "effect";
 import { isSheetParams } from "../sheet/registry.ts";
 import { type RootStack, type RouteParams, routeOfFocus } from "./href.ts";
-import type { RouterPort, ScreenPort } from "./moves.ts";
+import type { ListenToScreen, RouterPort, ScreenPort, ScreenTransition } from "./moves.ts";
 import type { Route } from "./route.ts";
 
 const APP = join(import.meta.dir, "../app");
@@ -65,6 +66,18 @@ export interface SheetScreenRoute {
   readonly generation: number;
 }
 
+/** A swipe back the finger still holds: the router has heard nothing of it yet. */
+export interface Swipe {
+  /** Let go short of the edge: the screen settles back. */
+  readonly cancel: () => void;
+  /** The screen is gone, and the native stack pops it by its key. */
+  readonly finish: () => void;
+}
+
+type ScreenEvent = Parameters<ListenToScreen>[0] | "focus" | "gestureCancel";
+
+type Send = (type: ScreenEvent, closing?: boolean) => void;
+
 const SheetParams = Schema.Struct({ id: Schema.String, generation: Schema.String });
 
 export interface TestRouter extends RouterPort {
@@ -79,6 +92,8 @@ export interface TestRouter extends RouterPort {
   readonly isFocused: (key: string) => boolean;
   /** The navigation object of the screen instance `key`, as `useNavigation` hands it out. */
   readonly screen: (key: string) => ScreenPort;
+  /** Starts a swipe back on the screen in front. */
+  readonly swipeBack: () => Swipe;
   /** From here on actions wait in the queue, as they do until Expo Router's drain effect runs. */
   readonly hold: () => void;
   /** The drain effect: reduces the queued actions in order, each against the state before it. */
@@ -128,12 +143,14 @@ export const testRouter = (): TestRouter => {
   const unhandled: Array<string> = [];
   const commits: Array<ReadonlyArray<string>> = [];
   const listeners = new Set<() => void>();
+  const heard = new Map<string, Set<Send>>();
 
   const queue: Array<() => void> = [];
   let held = false;
 
+  // An action a screen sends as it hears of a change is reduced too, by the next effect.
   const drain = () => {
-    for (const run of queue.splice(0)) run();
+    for (let run = queue.shift(); run !== undefined; run = queue.shift()) run();
   };
 
   const enqueue = (run: () => void) => {
@@ -142,13 +159,35 @@ export const testRouter = (): TestRouter => {
     if (!held) drain();
   };
 
-  const reduce = (action: Parameters<typeof root.getStateForAction>[1]) => {
+  const send = (key: string | undefined, ...event: Parameters<Send>) => {
+    for (const listener of [...(heard.get(key ?? "") ?? [])]) listener(...event);
+  };
+
+  /** What the screens hear when the one in front changes: focus, then the native transition. */
+  const moved = (from: typeof state, swiped: boolean) => {
+    const was = from.routes[from.index];
+    const now = state.routes[state.index];
+
+    if (was?.key === now?.key) return;
+    send(now?.key, "focus");
+
+    // A form sheet leaves the card under it on screen, so that card hears no transition.
+    if (swiped || isSheetParams(was?.params) || isSheetParams(now?.params)) return;
+    send(was?.key, "transitionStart", true);
+    send(now?.key, "transitionStart", false);
+    send(was?.key, "transitionEnd", true);
+    send(now?.key, "transitionEnd", false);
+  };
+
+  const reduce = (action: Parameters<typeof root.getStateForAction>[1], swiped = false) => {
+    const from = state;
     const result = root.getStateForAction(state, action, options);
 
     if (!Predicate.isString(result) && result !== null) {
       state = result.state;
       commits.push(namesOf());
       listeners.forEach((listener) => listener());
+      moved(from, swiped);
     }
     // An action addressed to this stack that it refuses is a no-op, as in reduceNavigationTree.
     else if (!("target" in action) || action.target !== state.key) unhandled.push(action.type);
@@ -249,7 +288,37 @@ export const testRouter = (): TestRouter => {
       isFocused: () => top().key === key,
       getState: () => state,
       dispatch: (action) => enqueue(() => reduce({ ...action, source: key })),
+      addListener: (type: ScreenEvent, listener: (event: ScreenTransition) => void) => {
+        const all = heard.get(key) ?? new Set<Send>();
+
+        const hear: Send = (sent, closing = false) => {
+          if (sent === type) listener({ data: { closing } });
+        };
+
+        heard.set(key, all.add(hear));
+
+        return () => all.delete(hear);
+      },
     }),
+    swipeBack: () => {
+      const { key } = top();
+      const under = state.routes[state.index - 1]?.key;
+
+      if (under === undefined) throw new Error("nothing is under the screen to swipe back to");
+      send(key, "transitionStart", true);
+      send(under, "transitionStart", false);
+
+      return {
+        cancel: () => send(key, "gestureCancel"),
+        finish: () => {
+          send(under, "transitionEnd", false);
+          enqueue(() =>
+            reduce({ type: "POP", payload: { count: 1 }, source: key, target: state.key }, true)
+          );
+          send(key, "transitionEnd", true);
+        },
+      };
+    },
     hold: () => {
       held = true;
     },

@@ -4,7 +4,7 @@ import type { TrustStatus } from "../trust/model.ts";
 import type { ContextRuntime, Discovered, FileLanguage, HostTools, Runtime } from "./store.ts";
 import type { StatusInput } from "./model.ts";
 
-export const HOST = "mac-studio";
+export const HOST = "vega-studio";
 
 export const hostId = P.HostId.make("host-1");
 
@@ -186,8 +186,8 @@ export const input = (patch: Partial<StatusInput> = {}): StatusInput => ({
   runtimes: [running(runtimes.ready)],
   trust: null,
   tools: installedTools,
-  host: "Mac Studio",
-  hostInSentence: "Mac Studio",
+  host: "Vega Studio",
+  hostInSentence: "Vega Studio",
   workspace: "polaris",
   now: 14 * 60_000,
   ...patch,

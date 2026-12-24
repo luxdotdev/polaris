@@ -20,6 +20,18 @@
       "begin a task from the mobile app"
     ]
   },
+  "fork-a-turn": {
+    "hash": "e08d307d5c5af803",
+    "questions": [
+      "start a new chat from an old one on my phone",
+      "continue from an earlier point in another conversation",
+      "branch a session on iphone",
+      "why don't I see the fork option when starting a new session",
+      "do I have to type a message when I fork",
+      "which agent and permissions does a forked chat use",
+      "try a different approach from where another agent left off"
+    ]
+  },
   "what-the-new-agent-session-uses-by-default": {
     "hash": "2efff1d07ea44f2e",
     "questions": [

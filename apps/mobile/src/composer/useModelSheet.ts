@@ -17,6 +17,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "../navigation/navigation.ts";
 import { type HarnessOption, harnessOptions } from "../newSession/harness.ts";
 import { newSessionId, type PermissionOption } from "../newSession/model.ts";
+import { forkOffer } from "../runtime/deviceMay.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import type { Session } from "../thread/fold.ts";
 import { newCommandId } from "../thread/source.ts";
@@ -33,7 +34,12 @@ import {
   setModelCommand,
   setPermissionCommand,
 } from "./modelSheet.ts";
-import { modelsFor, rememberModels, rememberSteersAttachments } from "./modelNames.ts";
+import {
+  modelsFor,
+  rememberModels,
+  rememberSteersAttachments,
+  rememberStopsSubagents,
+} from "./modelNames.ts";
 import {
   changeKey,
   listingOf,
@@ -116,6 +122,7 @@ const useModels = (connection: HostConnection | null, ask: ModelsAsk) => {
       .then((reply) => {
         rememberModels(hostId, harness, reply.models);
         rememberSteersAttachments(hostId, harness, reply.steersAttachments);
+        rememberStopsSubagents(hostId, harness, reply.stopsSubagents === true);
 
         if (live)
           setAnswer({
@@ -255,7 +262,7 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
     effort: session.effort,
     change,
     note: changeNote(change),
-    forkTo: ctx.lastFinished !== null && ctx.capabilities.includes("session.fork") ? forkable : [],
+    forkTo: ctx.lastFinished !== null && forkOffer(ctx.capabilities) === "here" ? forkable : [],
     harnessPick: "fork",
     permission: session.permissionMode,
     permissions: permissionModesFor(ctx.capabilities, kept),

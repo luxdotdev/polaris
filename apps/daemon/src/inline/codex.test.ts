@@ -229,3 +229,75 @@ test("without a schema Codex answers in plain text on the same tool-less ephemer
   });
   expect(server.requests("turn/start")[0]?.params).not.toHaveProperty("outputSchema");
 });
+
+const DAYBREAK_ROW = {
+  id: "gpt-6-sol",
+  model: "gpt-6-sol",
+  displayName: "GPT-6-Sol",
+  description: "",
+  hidden: false,
+  isDefault: true,
+  supportedReasoningEfforts: [],
+  defaultReasoningEffort: "medium",
+};
+
+/** One text request on gpt-6-sol whose `model/list` row reports `programs`. */
+const askSol = async (
+  programs: { readonly cyber: ReadonlyArray<string>; readonly daybreakAvailability: string },
+  daybreak: boolean
+) => {
+  const { path, server } = fake((req, conn) => {
+    if (req.method === "model/list") {
+      conn.reply({
+        data: [{ ...DAYBREAK_ROW, availableAccessPrograms: programs }],
+        nextCursor: null,
+      });
+
+      return;
+    }
+
+    conn.reply({ turn: { id: "turn" } });
+    conn.notify("item/completed", {
+      threadId: "thread",
+      item: { type: "agentMessage", text: "ok" },
+    });
+    conn.notify("turn/completed", {
+      threadId: "thread",
+      turn: { id: "turn", status: "completed" },
+    });
+  });
+
+  const job = { instructions: "", prompt: "hi", model: "gpt-6-sol", effort: null, daybreak };
+
+  const result = await Effect.runPromise(
+    Effect.scoped(codexStructured(connectAppServer(path), job, "/scratch", () => Effect.void)).pipe(
+      Effect.result
+    )
+  );
+
+  return { result, server };
+};
+
+const TAKES_IT = { cyber: ["standard", "daybreakBlue"], daybreakAvailability: "available" };
+
+test.each([true, false])("a one-shot request with Daybreak %p asks Codex for it", async (on) => {
+  const { result, server } = await askSol(TAKES_IT, on);
+
+  expect(Result.getOrThrow(result)).toBe("ok");
+  expect(server.requests("initialize")[0]?.params).toMatchObject({
+    capabilities: { experimentalApi: on },
+  });
+  expect(
+    JSON.stringify(server.requests("turn/start")).includes('"cyberAccessProgram":"daybreakBlue"')
+  ).toBe(on);
+});
+
+test("a one-shot request with Daybreak on a Model that doesn't take it starts no Turn", async () => {
+  const { result, server } = await askSol(
+    { cyber: ["standard"], daybreakAvailability: "unavailableForModel" },
+    true
+  );
+
+  expect(Result.isFailure(result) && result.failure.message).toContain("Daybreak isn't available");
+  expect(server.requests("turn/start")).toEqual([]);
+});

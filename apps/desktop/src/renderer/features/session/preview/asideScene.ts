@@ -181,7 +181,7 @@ const showAsideScene = (
   if (scene === "aside-refused")
     patchAsideUi(key, {
       draft: "Why does the reconnect test retry three times?",
-      refusal: refusalText({ code: "AsideRefused", message: "no-transcript" }, "Mac Studio"),
+      refusal: refusalText({ code: "AsideRefused", message: "no-transcript" }, "Vega Studio"),
     });
 
   if (scene === "aside-away")

@@ -43,7 +43,7 @@ const card = (patch: Partial<RenamePreviewProps> = {}) => {
       root="/checkout"
       first="/checkout/src/delay.ts"
       provider="TypeScript 7.0.2"
-      host="Mac Studio"
+      host="Vega Studio"
       busy={false}
       failure={null}
       onAccept={() => calls.push("accept")}
@@ -60,7 +60,7 @@ describe("the rename preview card (Paper L7)", () => {
     card();
 
     expect(dom().getByRole("heading").textContent).toBe("RenameBASE_DELAY_MStoRETRY_DELAY_MS");
-    expect(dom().getByText("6 changes in 3 files · TypeScript 7.0.2 · Mac Studio")).toBeTruthy();
+    expect(dom().getByText("6 changes in 3 files · TypeScript 7.0.2 · Vega Studio")).toBeTruthy();
 
     const rows = dom().getAllByTestId("rename-file");
 

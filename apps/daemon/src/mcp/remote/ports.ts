@@ -24,13 +24,21 @@ export interface RemoteHarness {
 export interface RemotePorts {
   readonly store: EventStore["Service"];
   readonly dispatch: Engine["Service"]["dispatch"];
-  /** Every Harness this Host knows, in the order the Host lists them. */
-  readonly harnesses: () => import("effect").Effect.Effect<ReadonlyArray<RemoteHarness>>;
-  /** A Harness's Model ids as cached here; empty when none were listed yet. */
-  /** `ask`: list them from the Harness when none are cached, which may start its program. */
+  /**
+   * Every Harness this Host knows, in the order the Host lists them. Finding out what is ready
+   * runs their programs, unless `cached`: then only what is known already.
+   */
+  readonly harnesses: (
+    cached?: "cached"
+  ) => import("effect").Effect.Effect<ReadonlyArray<RemoteHarness>>;
+  /**
+   * A Harness's Model ids from the Host's shared listing; empty when it gives none in time.
+   * `wanted` and `listed` may start its program when none are cached, `wanted` worth the longer
+   * wait. `cached` starts nothing.
+   */
   readonly models: (
     harness: HarnessKind,
-    ask: boolean
+    how: "wanted" | "listed" | "cached"
   ) => import("effect").Effect.Effect<ReadonlyArray<string>>;
   readonly defaults: SessionDefaultsFor;
   readonly idempotency: Idempotency;
@@ -43,6 +51,9 @@ export interface RemoteCaller {
   readonly agent: RemoteAgentIdentity;
   readonly config: RemoteAgentRouteConfig;
 }
+
+/** Whether it may start Agent Sessions here; one that may only read never starts a Harness. */
+export const mayStart = ({ config }: RemoteCaller) => config.grant.includes("start");
 
 /** The key a Remote Agent's command ids hash under: issuer, person and client. */
 export const callerKey = ({ agent, config }: RemoteCaller) =>

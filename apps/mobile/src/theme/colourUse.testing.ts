@@ -3,12 +3,9 @@
  * or a stroke, as a background (with any hex alpha appended, `token@14`), and any other use.
  */
 import { Glob } from "bun";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { SEVERITY_FILL, SEVERITY_MARK, SEVERITY_TEXT } from "../review/ReviewTab/colourPairs.ts";
+import { SEVERITY_MARK } from "../review/ReviewTab/colourPairs.ts";
 import { themes } from "./appearance.ts";
-
-export const SRC = join(import.meta.dir, "..");
+import { importsOf, sourceOf, SRC } from "./modules.testing.ts";
 
 /** Every component in the Mobile App. */
 export const GUARDED_FILES: ReadonlyArray<string> = [...new Glob("**/*.tsx").scanSync(SRC)].sort();
@@ -17,19 +14,61 @@ const KEYS = new Set(Object.keys(themes.light));
 
 const PAINT = /(?:\bc|colours)\.(\w+)(?:\}([\da-f]{2}))?/g;
 
-/** The severity helpers in review/severity.tsx and what each gives. */
-const HELPERS: ReadonlyArray<readonly [RegExp, ReadonlyArray<string>]> = [
-  [/\bseverityText\(/, SEVERITY_TEXT],
-  [/\bseverityColour\(/, SEVERITY_MARK],
-  [/\bseverityFill\(/, SEVERITY_FILL],
-];
+/** A call by its local name, and every token it can give. */
+type Helper = readonly [call: RegExp, paints: ReadonlyArray<string>];
 
-const directPaints = (line: string): ReadonlyArray<string> => [
-  ...[...line.matchAll(PAINT)].flatMap(([, key = "", alpha]) =>
+/** The tokens written in `text`: `colours.x`, with any hex alpha appended. */
+const written = (text: string): ReadonlyArray<string> =>
+  [...text.matchAll(PAINT)].flatMap(([, key = "", alpha]) =>
     KEYS.has(key) ? [alpha === undefined ? key : `${key}@${alpha}`] : []
-  ),
-  ...HELPERS.flatMap(([call, paints]) => (call.test(line) ? paints : [])),
-];
+  );
+
+/** The top-level `name` in `source`, up to the next one. */
+const declaration = (source: string, name: string): string =>
+  new RegExp(
+    `^(?:export )?(?:const|function) ${name}\\b[\\s\\S]*?(?=\\n\\n(?:/\\*\\*|export|const|function|interface|type|import)|(?![\\s\\S]))`,
+    "m"
+  ).exec(source)?.[0] ?? "";
+
+/** A function of the theme's colours that answers with one. */
+const PICKS_COLOUR = /colours: MobileColours[\s\S]*?\): string\b/;
+
+/** What the helper `name` in `file` can give: its own tokens, a lookup's, and other helpers'. */
+const helperPaints = (file: string, name: string, depth = 0): ReadonlyArray<string> => {
+  const source = sourceOf(file);
+  const body = declaration(source, name);
+
+  if (depth > 4 || !PICKS_COLOUR.test(body)) return [];
+
+  const looked = [...body.matchAll(/\b(?:c|colours)\[(\w+)\[/g)].flatMap(([, table = ""]) =>
+    [...declaration(source, table).matchAll(/"(\w+)"/g)].flatMap(([, key = ""]) =>
+      KEYS.has(key) ? [key] : []
+    )
+  );
+
+  const nested = [
+    ...importsOf(file),
+    ...[...source.matchAll(/^(?:export )?const ([a-z]\w*) = \(/gm)].map(([, local = ""]) => ({
+      local,
+      name: local,
+      file,
+    })),
+  ].flatMap((helper) =>
+    helper.name !== name && new RegExp(`\\b${helper.local}\\(`).test(body)
+      ? helperPaints(helper.file, helper.name, depth + 1)
+      : []
+  );
+
+  return [...new Set([...written(body), ...looked, ...nested])];
+};
+
+/** The colour helpers `file` imports, whichever file defines them. */
+const helpersOf = (file: string): ReadonlyArray<Helper> =>
+  importsOf(file).flatMap(({ local, name, file: defined }) => {
+    const paints = /^[a-z]/.test(name) ? helperPaints(defined, name) : [];
+
+    return paints.length === 0 ? [] : [[new RegExp(`\\b${local}\\(`), paints] as const];
+  });
 
 /** A style's `color`, or a `color` prop on anything but a drawn mark, sets text. */
 const TEXT = /\bcolor\s*:|\bplaceholderTextColor\s*[:=]|\bcolor=\{/;
@@ -79,7 +118,7 @@ const parts = (line: string): ReadonlyArray<readonly [string, Kind]> => {
 };
 
 /** Lowercase `const name = …` bindings whose value names a colour, mapped to what they can give. */
-const bindings = (lines: ReadonlyArray<string>) => {
+const bindings = (lines: ReadonlyArray<string>, paintsOf: PaintsOf) => {
   const found = new Map<string, Set<string>>();
   const inside = new Set<number>();
   let current: Set<string> | null = null;
@@ -96,7 +135,7 @@ const bindings = (lines: ReadonlyArray<string>) => {
     inside.add(index);
 
     for (const [part, kind] of parts(line))
-      if (kind !== "edge") for (const paint of directPaints(part)) current.add(paint);
+      if (kind !== "edge") for (const paint of paintsOf(part)) current.add(paint);
 
     if (/;\s*$|^\s*$/.test(line)) current = null;
   });
@@ -133,9 +172,10 @@ const addPart = (
   kind: keyof ColoursUsed,
   found: Bindings,
   used: Used,
-  spent: Set<string>
+  spent: Set<string>,
+  paintsOf: PaintsOf
 ) => {
-  for (const paint of directPaints(part)) used[kind].add(paint);
+  for (const paint of paintsOf(part)) used[kind].add(paint);
 
   if (kind === "others") return;
 
@@ -148,8 +188,19 @@ const addPart = (
   }
 };
 
-export const coloursUsed = (source: string): ColoursUsed => {
-  const { found, inside } = bindings(source.split("\n"));
+/** The tokens a part of a line gives, its own and its helpers'. */
+type PaintsOf = (part: string) => ReadonlyArray<string>;
+
+export const coloursUsed = (file: string): ColoursUsed => {
+  const source = sourceOf(file);
+  const helpers = helpersOf(file);
+
+  const paintsOf: PaintsOf = (part) => [
+    ...written(part),
+    ...helpers.flatMap(([call, paints]) => (call.test(part) ? paints : [])),
+  ];
+
+  const { found, inside } = bindings(source.split("\n"), paintsOf);
 
   const used: Used = {
     texts: new Set(),
@@ -173,7 +224,7 @@ export const coloursUsed = (source: string): ColoursUsed => {
 
     for (const [part, kind] of parts(line))
       if (kind !== "edge" && !(kind === "others" && inside.has(index)))
-        addPart(part, kind, found, used, spent);
+        addPart(part, kind, found, used, spent, paintsOf);
   });
 
   for (const [name, paints] of found)
@@ -182,73 +233,14 @@ export const coloursUsed = (source: string): ColoursUsed => {
   return used;
 };
 
-const IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+"(\.[^"]+)"/g;
-
-const sources = new Map<string, string>();
-
-const sourceOf = (file: string): string => {
-  const known = sources.get(file);
-
-  if (known !== undefined) return known;
-
-  const source = readFileSync(join(SRC, file), "utf8");
-
-  sources.set(file, source);
-
-  return source;
-};
-
-const resolveModule = (from: string, specifier: string): string | null => {
-  const base = join(dirname(from), specifier);
-  const candidates = [base, `${base}.tsx`, `${base}.ts`, `${base}/index.ts`, `${base}/index.tsx`];
-  const hit = candidates.find((path) => /\.tsx?$/.test(path) && existsSync(join(SRC, path)));
-
-  return hit === undefined ? null : relative(SRC, join(SRC, hit));
-};
-
-/** The file that defines `name` as exported by `module`, through any barrels. */
-const definingFile = (module: string, name: string, depth = 0): string | null => {
-  const source = sourceOf(module);
-
-  if (new RegExp(`export (?:const|function) ${name}\\b`).test(source)) return module;
-
-  if (depth > 4) return null;
-
-  for (const [, names = "", specifier = ""] of source.matchAll(
-    /export\s+\{([^}]*)\}\s+from\s+"(\.[^"]+)"/g
-  )) {
-    const listed = names.split(",").some((part) => part.trim().replace(/^type\s+/, "") === name);
-    const target = listed ? resolveModule(module, specifier) : null;
-
-    if (target !== null) return definingFile(target, name, depth + 1);
-  }
-
-  return null;
-};
-
-const placedIn = (file: string): ReadonlySet<string> => {
-  const source = sourceOf(file);
-  const placed = new Set<string>();
-
-  for (const [, names = "", specifier = ""] of source.matchAll(IMPORT)) {
-    const module = resolveModule(file, specifier);
-
-    if (module === null) continue;
-
-    for (const part of names.split(",")) {
-      const [imported = "", local = imported] = part
-        .trim()
-        .replace(/^type\s+/, "")
-        .split(/\s+as\s+/);
-
-      const defined = /^[A-Z]/.test(imported) ? definingFile(module, imported) : null;
-
-      if (defined !== null && new RegExp(`<${local}[\\s/>]`).test(source)) placed.add(defined);
-    }
-  }
-
-  return placed;
-};
+const placedIn = (file: string): ReadonlySet<string> =>
+  new Set(
+    importsOf(file).flatMap((imported) =>
+      /^[A-Z]/.test(imported.name) && new RegExp(`<${imported.local}[\\s/>]`).test(sourceOf(file))
+        ? [imported.file]
+        : []
+    )
+  );
 
 const placements = new Map<string, ReadonlySet<string>>();
 

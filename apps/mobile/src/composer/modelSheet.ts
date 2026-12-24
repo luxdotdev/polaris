@@ -17,6 +17,7 @@ import {
 } from "@polaris/protocol";
 import { Data } from "effect";
 import { PERMISSION_MODES, type PermissionOption } from "../newSession/model.ts";
+import { forkOffer } from "../runtime/deviceMay.ts";
 
 export type ModelChange = Data.TaggedEnum<{
   /** `SetModel` between Turns. */
@@ -46,7 +47,7 @@ export const modelChange = (ctx: ChangeContext): ModelChange => {
       ? ModelChange.Blocked({ reason: "Switch model once this turn ends" })
       : ModelChange.Set();
 
-  if (ctx.capabilities.includes("session.fork") && ctx.hasFinishedTurn) return ModelChange.Fork();
+  if (forkOffer(ctx.capabilities) === "here" && ctx.hasFinishedTurn) return ModelChange.Fork();
 
   return ModelChange.Blocked({ reason: "This harness can't switch model in a session yet" });
 };

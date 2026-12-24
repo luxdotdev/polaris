@@ -6,6 +6,8 @@ const CONSTELLATION_TAB = "constellation/output/ConstellationTab.tsx";
 
 const OUTPUT_PANE = "constellation/output/OutputPane.tsx";
 
+const REVIEW_GATE = "constellation/output/ReviewGate.tsx";
+
 const ASK = "constellation/output/ask.tsx";
 
 const ROWS = "constellation/output/rows.tsx";
@@ -17,6 +19,13 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
     "textDefault",
     "needsYouText",
   ]),
+  ...onAnySurface(
+    CONSTELLATION_TAB,
+    "the strip's segments",
+    "exempt",
+    ["accepted", "failed", "needsYou", "textDefault", "textSubtle", "fillSelected"],
+    { reason: "the rows under it carry every Task and its state" }
+  ),
   // The tab sits on the output pane's second half, which is panel (duo/DuoShell.tsx).
   ...pairsOf(CONSTELLATION_TAB, "the needs you chip", "text", ["needsYouText"], ["needsYouFill"], {
     under: "panel",
@@ -25,7 +34,8 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
   ...onFillAnywhere(CONSTELLATION_TAB, "the chip's dot", "exempt", ["needsYou"], "needsYouFill", {
     reason: BESIDE_WORDS,
   }),
-  ...onAnySurface(OUTPUT_PANE, "text", "text", ["textSubtle", "textStrong", "textDefault"]),
+  ...onAnySurface(OUTPUT_PANE, "text", "text", ["textSubtle", "textStrong"]),
+  ...onAnySurface(REVIEW_GATE, "text", "text", ["textSubtle", "textDefault"]),
   ...onAnySurface(ASK, "text", "text", [
     "failedText",
     "needsYouText",
@@ -47,5 +57,5 @@ export const CONSTELLATION_OUTPUT_PAIRS: ReadonlyArray<ColourPair> = [
     "textDefault",
     "textStrong",
   ]),
-  ...onAnySurface(ROWS, "a done task's id", "text", ["acceptedText"]),
+  ...onAnySurface(ROWS, "a done task's id, a met condition", "text", ["acceptedText"]),
 ];

@@ -26,7 +26,7 @@ const host = (
       : { state: items.reduce(applyHostItem, emptyHostFeed), seen: true, error: null },
 });
 
-const studio = host("Mac Studio", [
+const studio = host("Vega Studio", [
   snapshot({
     workspaces: [workspace("w1", "polaris")],
     sessions: [
@@ -61,7 +61,7 @@ describe("the Review tab", () => {
 
     expect(ready.rows.map((row) => [row.hostId, row.session.id, row.stale])).toEqual([
       ["Linux VM", "vm-ended", true],
-      ["Mac Studio", "ended", false],
+      ["Vega Studio", "ended", false],
     ]);
     expect(ready.rows[1]?.workspaceName).toBe("polaris");
     expect(ready.empty).toBeNull();
@@ -69,7 +69,7 @@ describe("the Review tab", () => {
 
   test("says why it is empty: no hosts, none reached yet, or nothing to review", () => {
     expect(readyToReview([]).empty).toBe("no-hosts");
-    expect(readyToReview([host("Mac Studio", null)]).empty).toBe("unreachable");
-    expect(readyToReview([host("Mac Studio", [snapshot(), synchronized()])]).empty).toBe("none");
+    expect(readyToReview([host("Vega Studio", null)]).empty).toBe("unreachable");
+    expect(readyToReview([host("Vega Studio", [snapshot(), synchronized()])]).empty).toBe("none");
   });
 });

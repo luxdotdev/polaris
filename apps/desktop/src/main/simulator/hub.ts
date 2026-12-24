@@ -22,7 +22,7 @@ import {
 const failed = (code: string, message: string): IpcError => ({ code, message });
 
 const unreachable = (port: number) =>
-  failed("HubUnreachable", `Nothing answered on port ${port} of the Host's loopback.`);
+  failed("HubUnreachable", `Nothing answered on port ${port} of the host's loopback.`);
 
 const connectLocal = (port: number) =>
   Effect.acquireRelease(

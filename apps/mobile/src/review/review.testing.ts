@@ -11,6 +11,7 @@ import {
   RiskSummaryKey,
   RiskSummaryLayers,
   SessionId,
+  type Turn,
   Walkthrough,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -79,6 +80,35 @@ export const summary = (
     startedAt: "2026-10-27T10:00:00.000Z",
     endedAt: status === "running" ? null : "2026-10-27T10:01:00.000Z",
   });
+
+/** The Risk Summary of `turn` alone, whose Reviewer ended with `agent` ("skipped": rules only). */
+export const turnReview = (turn: Turn, agent: LayerRun["status"] = "completed") => {
+  const { id, key, workspaceId, checkoutId, reviewer, cost, note, findings, startedAt, endedAt } =
+    summary("completed");
+
+  return new RiskSummary({
+    id,
+    key,
+    workspaceId,
+    checkoutId,
+    reviewer,
+    cost,
+    note,
+    findings,
+    startedAt,
+    endedAt,
+    status: "completed",
+    subject: ReviewSubject.cases.SessionTurns.make({
+      sessionId: turn.sessionId,
+      firstTurnId: turn.id,
+      lastTurnId: turn.id,
+    }),
+    layers: new RiskSummaryLayers({
+      rules: new LayerRun({ status: "completed", note: null }),
+      agent: new LayerRun({ status: agent, note: null }),
+    }),
+  });
+};
 
 /** An intent group over `<key>.ts`. */
 export const group = (key: string, critical = false) =>

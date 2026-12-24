@@ -31,10 +31,10 @@ export interface HarnessTerminalProps {
 
 const INITIAL = { cols: 100, rows: 16 };
 
-export const WAITING_FOR_HOST = "Waiting for the Host to connect…";
+export const WAITING_FOR_HOST = "Waiting for the host to connect…";
 
 /** Never says the command stopped: its close reaches the Host only once it reconnects (V-343). */
-export const HOST_LOST = "The Host disconnected during this sign-in.";
+export const HOST_LOST = "The host disconnected during this sign-in.";
 
 /** What each phase shows; a Record over the phases, so a new one must be added here. */
 const SHOWS: Record<

@@ -677,7 +677,7 @@ describe("transport", () => {
       Effect.gen(function* () {
         yield* startServer({
           ...serverOptions(home),
-          handlers: GitRpcsLive,
+          handlers: GitRpcsLive.pipe(Layer.provide(EventStore.layerSqlite(":memory:"))),
           capabilities: ["git.diff"],
         });
         const conn = yield* localHost(home);

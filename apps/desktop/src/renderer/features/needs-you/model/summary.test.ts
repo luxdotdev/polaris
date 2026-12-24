@@ -35,13 +35,13 @@ describe("turnsOf", () => {
     ]);
 
     const turns = turnsOf({
-      hosts: [host("local", "Mac Studio"), host("vm", "Linux VM")],
+      hosts: [host("local", "Vega Studio"), host("vm", "Linux VM")],
       models: { local, vm },
       views: {},
     });
 
     expect(turns.map((t) => [t.hostLabel, t.sessionId, t.state, t.harness])).toEqual([
-      ["Mac Studio", "w", "working", "Claude Code"],
+      ["Vega Studio", "w", "working", "Claude Code"],
       ["Linux VM", "i", "idle", "Codex"],
     ]);
   });
@@ -65,7 +65,7 @@ describe("turnsOf", () => {
     const sessions = new Map([...model.sessions, ["i", { ...entry, userTurn }]]);
 
     const turns = turnsOf({
-      hosts: [host("local", "Mac Studio")],
+      hosts: [host("local", "Vega Studio")],
       models: { local: { ...model, sessions } },
       views: {},
     });
@@ -95,7 +95,7 @@ describe("turnsOf", () => {
     ]);
 
     const [turn] = turnsOf({
-      hosts: [host("local", "Mac Studio")],
+      hosts: [host("local", "Vega Studio")],
       models: { local: model },
       views: {},
     });
@@ -212,7 +212,7 @@ describe("notificationsOf", () => {
     };
 
     const shown = notificationsOf({
-      hosts: [host("local", "Mac Studio")],
+      hosts: [host("local", "Vega Studio")],
       models: { local },
       views: { local: [C1] },
     });
@@ -237,7 +237,7 @@ describe("toSummary", () => {
     const waiting: WaitingSession = {
       key: "local:s1",
       hostKey: "local",
-      hostLabel: "Mac Studio",
+      hostLabel: "Vega Studio",
       workspace: "polaris",
       branch: null,
       entry: {
@@ -279,7 +279,7 @@ describe("toSummary", () => {
     const waiting: WaitingSession = {
       key: "local:s1",
       hostKey: "local",
-      hostLabel: "Mac Studio",
+      hostLabel: "Vega Studio",
       workspace: "polaris",
       branch: null,
       entry: {

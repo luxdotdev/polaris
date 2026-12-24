@@ -80,7 +80,7 @@ const withMe = (hostKey: string): SharedWithMeView => ({
       sessionId: "s1",
       title: "Fix",
       owner: { login: "octocat", name: "The Octocat", avatar: null },
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       role: "commenter",
       selfPersonId: "p-hubot",
       hostOffline: false,

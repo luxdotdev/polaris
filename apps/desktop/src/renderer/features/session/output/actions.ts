@@ -12,7 +12,7 @@ import {
   useTerminalKeepsOutput,
 } from "../../terminal/index.ts";
 import { showSubagent, showSubagentReport, uiKey } from "../state.ts";
-import { isOutputOpen, openForEdit, setOutputOpen, useOutputOpen } from "./open.ts";
+import { isOutputOpen, openForEdit, outputCovers, setOutputOpen, useOutputOpen } from "./open.ts";
 
 export const hideOutput = (place: TerminalPlace, sessionId: string) => {
   setOutputOpen(uiKey(place.hostKey, sessionId), false);
@@ -25,6 +25,10 @@ export const offerOutput = (hostKey: string, sessionId: string) =>
 
 export const showOutput = (place: TerminalPlace, sessionId: string) =>
   setOutputOpen(uiKey(place.hostKey, sessionId), true);
+
+/** Opens Output for a link the user clicked: offered beside Intent, opened where it covers Intent. */
+export const openForLink = (place: TerminalPlace, sessionId: string) =>
+  outputCovers() ? showOutput(place, sessionId) : offerOutput(place.hostKey, sessionId);
 
 /** Opens Output on a Subagent's tab: its transcript, live, or at its report. */
 export const openSubagent = (

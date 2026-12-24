@@ -3,20 +3,15 @@
  * and the Risk Summary the Host already holds for its head, followed live. It never starts a review.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
-import {
-  GitDiffSpec,
-  RiskSummaryRef,
-  SessionId,
-  SessionStreamItem,
-  type Turn,
-  TurnId,
-} from "@polaris/protocol";
+import { SessionId, SessionStreamItem, type Turn, TurnId } from "@polaris/protocol";
 import { type FeedState, feedEnd, feedReopen, feedStart, feedValue } from "@polaris/view-state";
 import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import { useCallback, useEffect, useState } from "react";
+import { isReviewed, type SummarizedTurn, turnSummary } from "../../duo/turnSummary.ts";
 import type { HomeHost, SessionRow } from "../../home/model/home.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../../runtime/hosts.tsx";
+import { askTurnDiff } from "../turnDiff.ts";
 import { reviewedTurn } from "../useReview.ts";
 import { type QueueTurn, type TurnRisk, turnKey } from "./queue.ts";
 
@@ -41,12 +36,10 @@ const latestEnded = (client: DaemonClient, sessionId: string) =>
 /** The diff's index only; its bytes are taken so the connection lets go of them. */
 const fileStats = (live: LiveHost, cwd: string, turn: Turn) =>
   Effect.gen(function* () {
-    const diff = yield* live.client["git.diff"]({
+    const diff = yield* askTurnDiff(live, {
       cwd,
-      spec: GitDiffSpec.cases.Turn.make({
-        sessionId: turn.sessionId,
-        turnId: TurnId.make(turn.id),
-      }),
+      sessionId: turn.sessionId,
+      turnId: TurnId.make(turn.id),
     });
 
     yield* Effect.ignore(live.blobs.take(diff.blobId));
@@ -59,14 +52,19 @@ const fileStats = (live: LiveHost, cwd: string, turn: Turn) =>
     };
   }).pipe(Effect.orElseSucceed(() => null));
 
-const cachedRisk = (live: LiveHost, repo: string, head: string | null) =>
-  head === null || !live.capabilities.includes("review.latest-summary")
+/** The Turn's Risk Summary, once a Reviewer has looked: the rules alone run after every Turn. */
+export const cachedRisk = (
+  live: Pick<LiveHost, "capabilities" | "client">,
+  repo: string,
+  turn: SummarizedTurn
+) =>
+  !live.capabilities.includes("review.latest-summary")
     ? Effect.succeed<TurnRisk>({ kind: "unreviewed" })
-    : live.client["review.riskSummary"]({
-        ref: RiskSummaryRef.cases.LatestAt.make({ repo, head }),
-      }).pipe(
+    : turnSummary((ref) => live.client["review.riskSummary"]({ ref }), repo, turn).pipe(
         Effect.map((summary): TurnRisk =>
-          summary === null ? { kind: "unreviewed" } : { kind: "summary", summary }
+          summary !== null && isReviewed(summary)
+            ? { kind: "summary", summary }
+            : { kind: "unreviewed" }
         ),
         Effect.catch((error) =>
           Effect.succeed<TurnRisk>({ kind: "failed", message: error.message })
@@ -99,7 +97,7 @@ const followTurn = (
     };
 
     const [files, risk] = yield* Effect.all(
-      [fileStats(live, session.cwd, turn), cachedRisk(live, repo, turn.checkpointAfter)],
+      [fileStats(live, session.cwd, turn), cachedRisk(live, repo, turn)],
       { concurrency: 2 }
     );
 

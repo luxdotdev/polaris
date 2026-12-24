@@ -68,17 +68,17 @@ test("status never requests an empty Host tool list for unsupported languages an
     },
   };
 
-  const cancelled = watchHostTools(api, "lucas-rpi", "typescript");
+  const cancelled = watchHostTools(api, "attic-rpi", "typescript");
   cancelled();
-  const unsupported = watchHostTools(api, "lucas-rpi", "plain");
-  const python = watchHostTools(api, "lucas-rpi", "python");
+  const unsupported = watchHostTools(api, "attic-rpi", "plain");
+  const python = watchHostTools(api, "attic-rpi", "python");
   pending.resolve(catalog);
   await Promise.resolve();
   await Promise.resolve();
   expect(subscribed).toEqual([
     {
       kind: "languages.host.state.watch",
-      input: { hostKey: "lucas-rpi", toolIds: ["basedpyright", "ruff", "node"], refresh: false },
+      input: { hostKey: "attic-rpi", toolIds: ["basedpyright", "ruff", "node"], refresh: false },
     },
   ]);
   unsupported();

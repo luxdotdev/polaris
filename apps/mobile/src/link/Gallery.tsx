@@ -37,18 +37,18 @@ const DATA: Readonly<
   >
 > = {
   demo: {
-    hostName: "mac-studio",
-    hosts: ["mac-studio", "lucas-rpi"],
+    hostName: "vega-studio",
+    hosts: ["vega-studio", "attic-rpi"],
     failure: "This link expired. Make a new one in the desktop app.",
   },
   worst: {
     hostName: LONG_HOST,
     hosts: [
       LONG_HOST,
-      "lucas-rpi",
+      "attic-rpi",
       "build-farm-ubuntu-24-04-arm64-07",
       "Jo",
-      "mac-studio",
+      "vega-studio",
       "ci-runner-ephemeral-3f9c2a1b",
     ],
     failure: `${LONG_HOST} didn't answer. The link may be used or expired, or the host is offline.`,

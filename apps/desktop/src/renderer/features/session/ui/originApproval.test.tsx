@@ -66,7 +66,7 @@ test("an Origin Approval in the conversation is the Origin Approval card, and Ap
   const card = screen.getByTestId("origin-approval");
 
   expect(card.textContent).toContain("Fix overdue totals wants to POST /invoices/overdue there.");
-  expect(card.textContent).toContain("Remembered on Mac Studio");
+  expect(card.textContent).toContain("Remembered on Vega Studio");
   fireEvent.click(within(card).getByTestId("origin-approval-approve"));
 
   await waitFor(() =>

@@ -16,8 +16,10 @@ import {
 import { FlatList, type ListRenderItem, Text, useWindowDimensions, View } from "react-native";
 import type { RefObject } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
+import { alsoChangedText } from "../review/otherChanges.ts";
 import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
+import { DataLabel } from "../typography/DataLabel.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { rowAnchor } from "./anchor.ts";
@@ -140,8 +142,8 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
       <View style={[styles.panel, layout === "split" && styles.panelSplit]}>
         {layout === "split" ? (
           <View style={styles.sides}>
-            <Text style={styles.side}>BEFORE</Text>
-            <Text style={styles.side}>AFTER</Text>
+            <DataLabel style={styles.side}>Before</DataLabel>
+            <DataLabel style={styles.side}>After</DataLabel>
           </View>
         ) : null}
         <FlatList
@@ -159,6 +161,13 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
             paddingBottom: bottomInset,
           }}
           indicatorStyle={scheme === "light" ? "black" : "white"}
+          ListHeaderComponent={
+            file.alsoChangedBy === undefined ? undefined : (
+              <Text style={styles.also} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                {alsoChangedText(file.alsoChangedBy)}
+              </Text>
+            )
+          }
           ListEmptyComponent={
             <Text style={styles.empty} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
               {noLinesNote(file.diff)}
@@ -192,16 +201,18 @@ const useStyles = themedStyles((colours) => ({
     paddingBottom: 8,
     color: colours.textSubtle,
   },
+  also: {
+    ...mobileType.footnote,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+    color: colours.textSubtle,
+  },
   empty: { ...mobileType.footnote, padding: 16, color: colours.textSubtle },
   sides: { flexDirection: "row", gap: 1, backgroundColor: colours.hairline },
   side: {
-    ...mobileType.index,
     flex: 1,
-    fontSize: 11,
-    lineHeight: 14,
     paddingVertical: 7,
     paddingHorizontal: 10,
-    color: colours.textSubtle,
     backgroundColor: colours.panel,
   },
 }));

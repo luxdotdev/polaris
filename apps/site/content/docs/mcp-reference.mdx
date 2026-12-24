@@ -208,6 +208,12 @@ An older line is available only when a release includes its docs bundle.
 `E-DOCS-UNAVAILABLE` means the server cannot load the bundle. Retry, or omit `version` for the site's docs.
 The server caches downloaded bundles by release tag.
 
+### Discovery
+
+Clients that discover servers can read the server card at
+`https://polaris.lux.dev/docs/mcp/server-card`, listed in
+`https://polaris.lux.dev/.well-known/ai-catalog.json`.
+
 ### Add to Claude Code
 
 Run this command in your terminal:

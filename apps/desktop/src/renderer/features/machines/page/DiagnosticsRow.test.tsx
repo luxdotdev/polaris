@@ -31,7 +31,7 @@ const machine = (view: ConnectionStatusView): MachineView => ({
   daemon: null,
   key: "studio",
   kind: "ssh",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: "studio",
   target: null,
@@ -65,7 +65,7 @@ test("exporting asks main for that host's bundle, then names the saved zip", asy
       return new Promise((resolve) => {
         const value = {
           path: "/tmp/x.zip",
-          fileName: "polaris-diagnostics-mac-studio.zip",
+          fileName: "polaris-diagnostics-vega-studio.zip",
           files: [],
           turns: 3,
         };
@@ -93,5 +93,5 @@ test("exporting asks main for that host's bundle, then names the saved zip", asy
   });
 
   expect(exportButton().textContent).toBe("Export…");
-  expect(screen.getByText("Saved polaris-diagnostics-mac-studio.zip")).not.toBeNull();
+  expect(screen.getByText("Saved polaris-diagnostics-vega-studio.zip")).not.toBeNull();
 });

@@ -292,6 +292,7 @@ export const CheckoutMenu = (props: MenuProps) => {
   return (
     <PopoverContent
       align="end"
+      data-surface="raised"
       data-testid="checkout-menu"
       aria-label={
         held === null ? "Review checkout" : `Review checkout at ${shortSha(held.checkout.head)}`

@@ -195,7 +195,7 @@ export const Controls = ({
     ) : null}
     <IconButton
       size="sm"
-      label={canAttach ? "Attach a screenshot" : "Screenshots need a newer Daemon"}
+      label={canAttach ? "Attach a screenshot" : "Screenshots need a newer daemon"}
       icon={<CameraIcon size={14} />}
       disabled={!live || !canAttach}
       onClick={onScreenshot}

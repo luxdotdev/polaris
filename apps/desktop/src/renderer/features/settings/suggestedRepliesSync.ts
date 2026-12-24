@@ -1,7 +1,8 @@
 /**
  * Keeps every connected Host's Suggested Replies preference equal to the user's (Settings →
  * Sessions, ENG-887): written to each Host with the capability when it changes and when it
- * connects, after reading the Host's copy. Hosts without the capability are skipped.
+ * connects, after reading the Host's copy. Hosts without the capability are skipped; one that
+ * can't take a Daybreak pick is kept on Automatic instead (`repliesFor`).
  */
 import type { SuggestedReplyFallback } from "@polaris/protocol";
 import { useEffect } from "react";
@@ -11,6 +12,7 @@ import type { SuggestedRepliesPref } from "../../../shared/contract.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { hostPublisher } from "./hostPublisher.ts";
+import { repliesFor } from "./model/daybreakHosts.ts";
 import { useSettings } from "./store.ts";
 
 export const SUGGESTED_REPLIES_CAPABILITY = "sessions.suggested-replies";
@@ -28,12 +30,15 @@ const sameFallback = (
 ) =>
   host === null || user === null
     ? host === user
-    : host.harness === user.harness && host.model === user.model && host.effort === user.effort;
+    : host.harness === user.harness &&
+      host.model === user.model &&
+      host.effort === user.effort &&
+      (host.daybreak === true) === (user.daybreak === true);
 
 const sameSetting = (host: SuggestedRepliesPref, user: SuggestedRepliesPref) =>
   host.enabled === user.enabled && sameFallback(host.fallback, user.fallback);
 
-/** True when the Host holds `user` afterwards. */
+/** True when the Host holds `user`, as `repliesFor` gives it, afterwards. */
 export const syncHostSuggestedReplies = async (
   hostKey: string,
   user: SuggestedRepliesPref
@@ -70,7 +75,7 @@ export const SuggestedRepliesPublisher = () => {
       if (host.status.state !== "connected") continue;
 
       if (!host.status.capabilities.includes(SUGGESTED_REPLIES_CAPABILITY)) continue;
-      publisher.publish(host.key, host.status.epoch, user);
+      publisher.publish(host.key, host.status.epoch, repliesFor(host.status.capabilities, user));
     }
   }, [hosts, user, loaded]);
 

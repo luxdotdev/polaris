@@ -225,8 +225,13 @@ const runSection = (
     divider: { turn: turn.number, harness: session.harness, quote: quoteOf(turn.prompt) },
     spec:
       first === last
-        ? Specs.Turn({ sessionId: session.id, turnId: first.id })
-        : Specs.Turns({ sessionId: session.id, firstTurnId: first.id, lastTurnId: last.id }),
+        ? Specs.Turn({ sessionId: session.id, turnId: first.id, attributed: true })
+        : Specs.Turns({
+            sessionId: session.id,
+            firstTurnId: first.id,
+            lastTurnId: last.id,
+            attributed: true,
+          }),
     base: first.checkpointBefore,
     next: last.checkpointAfter,
   };

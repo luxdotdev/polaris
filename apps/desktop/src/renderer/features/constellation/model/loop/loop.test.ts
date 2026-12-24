@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   Attempt,
   type AttemptState,
+  ConstellationId,
   CountSource,
   DomainEvent,
   ExitCondition,
@@ -453,7 +454,45 @@ describe("a Loop's reading", () => {
         { ...entry("V-4", "a-newer-reason", true) },
       ],
       more: 5,
+      leftOut: { bySeverity: [], unknown: 5 },
     });
     expect(leadDismissedOf(LoopReading.cases.Count.make({ count: 0, summary: null }))).toBeNull();
+  });
+
+  test("a cut list says how many it left out at each Severity, and whose Lead dismissed one (ENG-1641)", () => {
+    const entry = (id: string, severity: "high" | "medium") => ({
+      id: VulnerabilityId.make(id),
+      severity,
+      reason: "mitigated",
+      note: "checked",
+      reopened: false,
+    });
+
+    const list = leadDismissedOf(
+      LoopReading.cases.Count.make({
+        count: 0,
+        leadDismissed: [
+          entry("V-3", "high"),
+          { ...entry("V-4", "medium"), by: ConstellationId.make("c-other") },
+        ],
+        leadDismissedTotal: 9,
+        leadDismissedBySeverity: [
+          { severity: "high", count: 1 },
+          { severity: "medium", count: 3 },
+          { severity: "low", count: 4 },
+        ],
+        summary: null,
+      })
+    );
+
+    expect(list?.more).toBe(7);
+    expect(list?.leftOut).toEqual({
+      bySeverity: [
+        { severity: "medium", count: 2 },
+        { severity: "low", count: 4 },
+      ],
+      unknown: 1,
+    });
+    expect(list?.entries.map((e) => e.by)).toEqual([undefined, "c-other"]);
   });
 });

@@ -6,6 +6,7 @@ import {
   NotificationItem,
   Revision,
   SessionId,
+  StallAudit,
   TaskId,
   TurnId,
 } from "@polaris/protocol";
@@ -33,7 +34,8 @@ export const blockedB3 = new ConstellationNotification({
 export const digestOf = (
   turnId: string,
   items: ReadonlyArray<ConstellationNotification>,
-  steered = false
+  steered = false,
+  audit: StallAudit | null = null
 ) =>
   new ConstellationDigest({
     turnId: TurnId.make(turnId),
@@ -42,4 +44,5 @@ export const digestOf = (
     at: "2026-12-15T11:41:00.000Z",
     items,
     steered,
+    audit,
   });

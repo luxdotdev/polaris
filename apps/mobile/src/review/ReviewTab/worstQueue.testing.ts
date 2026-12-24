@@ -112,7 +112,7 @@ const LONG_TITLE =
 const WORST: DevQueue = queue([
   [
     "studio",
-    "lucas-mac-studio.taild0d828.ts.net",
+    "ada-vega-studio.tail0000.ts.net",
     [
       {
         id: "q-long",
@@ -207,7 +207,7 @@ const WORST: DevQueue = queue([
 const ONE: DevQueue = queue([
   [
     "studio",
-    "mac-studio",
+    "vega-studio",
     [
       {
         id: "q-one",
@@ -221,12 +221,12 @@ const ONE: DevQueue = queue([
   ],
 ]);
 
-const EMPTY: DevQueue = queue([["studio", "mac-studio", []]]);
+const EMPTY: DevQueue = queue([["studio", "vega-studio", []]]);
 
 const HUGE: DevQueue = queue([
   [
     "studio",
-    "mac-studio",
+    "vega-studio",
     Array.from({ length: 200 }, (_, n) => ({
       id: `q${n}`,
       title: `Turn ${n + 1} of 200`,

@@ -192,6 +192,17 @@ describe("Command Palette", () => {
     expect(document.body.textContent).toContain("Nothing matches");
   });
 
+  test("opened with a query (Mission Control's `>`), it starts filtered; reopened, it is empty", () => {
+    mount();
+    act(() => navigation.actions.setPaletteOpen(true, "theme"));
+    expect(input()?.value).toBe("theme");
+    expect(rows().map((r) => r.id)).toEqual(["theme.toggle"]);
+
+    act(() => navigation.actions.setPaletteOpen(false));
+    open();
+    expect(input()?.value).toBe("");
+  });
+
   test("a '…' command asks its follow-up in place; ⌫ goes back; a disabled choice is skipped", () => {
     trust = "trust.declined";
     mount();

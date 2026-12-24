@@ -36,7 +36,7 @@ const DemoBody = () => {
           Spike GPUI review screen
         </Text>
         <Text style={[mobileType.footnote, { color: colours.textSubtle }]}>
-          Codex · mac-studio · polaris
+          Codex · vega-studio · polaris
         </Text>
         <Text style={[mobileType.subhead, styles.ask, { color: colours.needsYouText }]}>
           Wants to run a command
@@ -128,8 +128,8 @@ export const SheetDemo = () => {
       />
       <DemoBody />
       <StatusFooter note="drag · flick · scroll">
-        <StatusItem color={colours.diffAddedText} label="mac-studio" />
-        <StatusItem color={colours.needsYouText} label="lucas-rpi reconnecting" />
+        <StatusItem color={colours.diffAddedText} label="vega-studio" />
+        <StatusItem color={colours.needsYouText} label="attic-rpi reconnecting" />
       </StatusFooter>
     </FormSheet>
   );

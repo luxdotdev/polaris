@@ -5,9 +5,8 @@
  * restore. Restoring those files would clobber their work, so the revert is
  * refused at admission and checked again before writing.
  */
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
-import type { AgentSession, SessionId, Timestamp, Turn } from "@polaris/protocol";
+import type { AgentSession, ChangedBy, SessionId, Timestamp, Turn } from "@polaris/protocol";
+import { isWithin, realPathOrNull } from "../files/fs.ts";
 import { gitText, resolveCommit } from "../git/git.ts";
 import { splitPaths } from "./revert.ts";
 
@@ -17,21 +16,6 @@ export interface RevertConflict {
   /** The overlapping files; empty when the session's changes can't be read. */
   readonly paths: ReadonlyArray<string>;
 }
-
-/** `child` is `parent` or inside it. */
-export const contains = (parent: string, child: string): boolean => {
-  const rel = relative(parent, child);
-
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
-};
-
-const real = (path: string) => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return null;
-  }
-};
 
 type OtherTurn = Pick<Turn, "checkpointBefore" | "checkpointAfter" | "endedAt">;
 
@@ -89,16 +73,16 @@ export const revertConflicts = async (input: {
   readonly paths: ReadonlySet<string>;
   readonly sessions: Iterable<OtherSession>;
 }): Promise<ReadonlyArray<RevertConflict>> => {
-  const root = real(input.root) ?? input.root;
+  const root = realPathOrNull(input.root) ?? input.root;
   const conflicts: Array<RevertConflict> = [];
 
   if (input.paths.size === 0) return conflicts;
 
   for (const record of input.sessions) {
     const { session } = record;
-    const cwd = session.id === input.sessionId ? null : real(session.cwd);
+    const cwd = session.id === input.sessionId ? null : realPathOrNull(session.cwd);
 
-    if (cwd === null || !(contains(root, cwd) || contains(cwd, root))) continue;
+    if (cwd === null || !(isWithin(root, cwd) || isWithin(cwd, root))) continue;
     const turns = record.turns.filter((turn) => since(turn, input.after));
     const paths = await overlap(root, turns, input.paths);
 
@@ -110,7 +94,7 @@ export const revertConflicts = async (input: {
 
 const SHOWN_PATHS = 3;
 
-const described = ({ title, paths }: RevertConflict) => {
+const described = ({ title, paths }: Pick<RevertConflict, "title" | "paths">) => {
   const name = `"${title.trim() || "Untitled"}"`;
 
   if (paths.length === 0) return `${name}, whose changes can't be read`;
@@ -129,5 +113,28 @@ export const conflictReason = (conflicts: ReadonlyArray<RevertConflict>): string
     `${who} in this checkout changed files the revert would restore ` +
     `(${conflicts.map(described).join("; ")}); ` +
     "accept without reverting the later Turns, or run the sessions in separate Worktrees"
+  );
+};
+
+/** Why the Turns can't be committed: `shared` holds each file others changed too, and who did. */
+export const sharedReason = (
+  shared: ReadonlyMap<string, ReadonlyArray<ChangedBy>>
+): string | null => {
+  const sessions = new Map<SessionId | null, { title: string; paths: Array<string> }>();
+
+  for (const [path, by] of shared)
+    for (const { sessionId, title } of by) {
+      const found = sessions.get(sessionId) ?? { title, paths: [] };
+      found.paths.push(path);
+      sessions.set(sessionId, found);
+    }
+
+  if (sessions.size === 0) return null;
+  const who = sessions.size === 1 ? "another Agent Session" : "other Agent Sessions";
+
+  return (
+    `${who} in this checkout changed the same files as these Turns, and the changes can't be ` +
+    `told apart (${[...sessions.values()].map(described).join("; ")}); ` +
+    "commit those files yourself first, or run the sessions in separate Worktrees"
   );
 };

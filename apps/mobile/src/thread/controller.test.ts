@@ -6,7 +6,9 @@ import {
   AttachmentId,
   Command,
   DomainEvent,
+  Sequence,
   SessionId,
+  SessionStreamItem,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
@@ -65,7 +67,7 @@ const withThread = (
           capabilities: options.capabilities ?? ALL,
         });
 
-        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "lucas-rpi" });
+        const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "attic-rpi" });
 
         yield* Effect.ensuring(
           run(host, thread),
@@ -199,7 +201,7 @@ describe("send, steer, queue", () => {
         host.dropNextAnswer();
         yield* Effect.promise(() => thread.submit());
         const [lost] = (yield* until(thread, (s) => s.steers[0]?.status === "failed")).steers;
-        expect(lost?.error).toBe(lostAnswer("lucas-rpi"));
+        expect(lost?.error).toBe(lostAnswer("attic-rpi"));
       })
     ));
 
@@ -658,7 +660,7 @@ describe("one submission, one command", () => {
         host.dropNextAnswer();
         yield* Effect.promise(() => thread.submit());
         const [lost] = (yield* until(thread, (s) => s.sends[0]?.status === "failed")).sends;
-        expect(lost?.error).toBe(droppedSend("lucas-rpi"));
+        expect(lost?.error).toBe(droppedSend("attic-rpi"));
 
         thread.sendAgain(lost!.id);
         yield* until(thread, (s) => s.sends[0]?.status === "sent");
@@ -786,3 +788,26 @@ describe("a failed send (MX-AV)", () => {
       })
     ));
 });
+
+test("after a reconnect the thread counts as caught up only once its feed says so there", () =>
+  withThread((host, thread) =>
+    Effect.gen(function* () {
+      const caughtUp = (sequence: number) =>
+        SessionStreamItem.cases.Synchronized.make({ sequence: Sequence.make(sequence) });
+
+      yield* host.push(snapshot([{ turn: turn(0) }]));
+      yield* host.push(caughtUp(1));
+      yield* until(thread, (s) => s.syncedEpoch === 1);
+
+      host.goAway();
+      yield* host.dropFeed();
+      yield* host.comeBack();
+      // The new connection replays what changed first: what the thread shows may still be stale.
+      yield* host.push(stateChanged(2, "working"));
+      yield* until(thread, (s) => s.fold?.session.state === "working");
+      expect(thread.get().syncedEpoch).toBe(1);
+
+      yield* host.push(caughtUp(2));
+      yield* until(thread, (s) => s.syncedEpoch === 2);
+    })
+  ));

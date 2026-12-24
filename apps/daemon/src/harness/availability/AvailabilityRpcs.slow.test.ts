@@ -81,6 +81,10 @@ const run = <A, E>(
     Effect.scoped(body).pipe(Effect.provide(Availability.layer({ env, bench: false })))
   );
 
+/** Muse's status on this Host: Windows Hosts never run it. */
+const museStatus = (elsewhere: "ready" | "unknown") =>
+  process.platform === "win32" ? "not-installed" : elsewhere;
+
 const client = RpcTest.makeClient(AvailabilityRpcs).pipe(Effect.provide(AvailabilityRpcsLive));
 
 const request = (holds: boolean, id: number) => ({
@@ -346,12 +350,14 @@ echo '{"connected_providers":[]}'`
   });
 
   test.each([
-    ["muse", "antigravity"],
-    ["antigravity", "muse"],
-  ] as const)(
+    ["antigravity", "muse"] as const,
+    ...(process.platform === "win32" ? [] : [["muse", "antigravity"] as const]),
+  ])(
     "the first report doesn't wait on usage, and %s can settle while %s is still gated",
     async (released, gated) => {
       const host = fakeHost();
+      const settledAs = { antigravity: "ready", muse: museStatus("ready") };
+      const gatedAs = { antigravity: "unknown", muse: museStatus("unknown") };
       host.signIn();
       mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
       bunFake(
@@ -380,7 +386,7 @@ echo '{"connected_providers":[]}'`
           const rpc = yield* client;
           const first = yield* ask().pipe(Effect.timeoutOption("15 seconds"));
           expect(Option.map(first, statuses)).toMatchObject(
-            Option.some({ codex: "ready", antigravity: "unknown", muse: "unknown" })
+            Option.some({ codex: "ready", ...gatedAs })
           );
 
           const watch = rpc["harness.watchAvailability"]({});
@@ -394,20 +400,20 @@ echo '{"connected_providers":[]}'`
           );
 
           expect(Option.map(partial, statuses)).toMatchObject(
-            Option.some({ codex: "ready", [released]: "ready", [gated]: "unknown" })
+            Option.some({ codex: "ready", [released]: "ready", [gated]: gatedAs[gated] })
           );
 
           writeFileSync(join(host.env.HOME, `release-${gated}`), "");
 
           const settled = yield* watch.pipe(
-            Stream.filter((report) => statuses(report)[gated] === "ready"),
+            Stream.filter((report) => statuses(report)[gated] === settledAs[gated]),
             Stream.runHead,
             Effect.flatMap(Effect.fromOption),
             Effect.timeoutOption("15 seconds")
           );
 
           expect(Option.map(settled, statuses)).toMatchObject(
-            Option.some({ codex: "ready", antigravity: "ready", muse: "ready" })
+            Option.some({ codex: "ready", ...settledAs })
           );
         })
       );

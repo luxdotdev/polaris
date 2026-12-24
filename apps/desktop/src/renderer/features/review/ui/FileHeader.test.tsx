@@ -23,6 +23,7 @@ const show = (divider: DividerRow) => {
     additions: 1,
     deletions: 0,
     binary: false,
+    alsoChangedBy: null,
     collapsed: false,
     viewed: false,
     changed: false,

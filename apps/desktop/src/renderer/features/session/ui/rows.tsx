@@ -738,6 +738,7 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
           row={row}
           harness={ctx.harness}
           limit={ctx.limit}
+          archived={ctx.state === "archived"}
           onContinue={ctx.onContinue}
           onRetry={ctx.onRetry}
         />

@@ -8,12 +8,13 @@ import { join } from "node:path";
 import {
   AUTO_REVIEWERS,
   type HostHarnesses,
+  normalizedPick,
   ResolvedReviewer,
-  ReviewerChoice,
+  type ReviewerChoice,
   ReviewerSettings,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Record, Struct } from "effect";
 import { polarisHome } from "../paths.ts";
 import { ServiceError } from "../services.ts";
 
@@ -24,7 +25,23 @@ export const EMPTY_SETTINGS = ReviewerSettings.make({ default: null, workspaces:
 
 export const settingsPath = (): string => join(polarisHome(), "reviewer-settings.json");
 
-export const loadSettings = (path: string) => Effect.sync(() => readGroup(path, "reviewer"));
+/** Every saved choice with a retired Daybreak id mapped forward (ADR 0147). */
+const forwarded = (settings: ReviewerSettings): ReviewerSettings => {
+  const next = {
+    ...Struct.pick(settings, ["onPullRequests", "onSessions", "askAboveLines"]),
+    default: settings.default === null ? null : normalizedPick(settings.default),
+    workspaces: Record.map(settings.workspaces, (choice) => normalizedPick(choice)),
+  };
+
+  return ReviewerSettings.make(
+    settings.walkthrough === undefined
+      ? next
+      : { ...next, walkthrough: normalizedPick(settings.walkthrough) }
+  );
+};
+
+export const loadSettings = (path: string) =>
+  Effect.sync(() => forwarded(readGroup(path, "reviewer")));
 
 export const saveSettings = (path: string, settings: ReviewerSettings) =>
   Effect.try({

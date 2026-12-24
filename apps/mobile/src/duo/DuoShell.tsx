@@ -14,6 +14,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useVisits } from "../home/feed/useVisits.ts";
 import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
@@ -29,6 +30,7 @@ import {
 import { ContextPane } from "./ContextPane.tsx";
 import { type DuoThread, DuoThreadContext, LeadsContext, useLeads } from "./duoThread.ts";
 import { Monitor } from "./Monitor.tsx";
+import { PaneSafeArea } from "./PaneSafeArea.tsx";
 import { paneInsets, type Posture, type Rect } from "./posture.ts";
 import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
@@ -61,25 +63,14 @@ const placed = (rect: Rect): ViewStyle => ({
   height: rect.height,
 });
 
-/** The second half placed, padded off the window edges it touches, on the panel ground. */
+/** The second half placed on the panel ground; what it holds reads the insets of its own edges. */
 const SecondHalf = ({ rect, children }: { readonly rect: Rect; readonly children: ReactNode }) => {
   const styles = useStyles();
   const edges = useEdgeInsets(rect);
 
   return (
-    <View
-      style={[
-        placed(rect),
-        styles.second,
-        {
-          paddingTop: edges.top,
-          paddingRight: edges.right,
-          paddingBottom: edges.bottom,
-          paddingLeft: edges.left,
-        },
-      ]}
-    >
-      {children}
+    <View style={[placed(rect), styles.second]}>
+      <SafeAreaInsetsContext.Provider value={edges}>{children}</SafeAreaInsetsContext.Provider>
     </View>
   );
 };
@@ -171,6 +162,8 @@ const Arranged = ({
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
 
+  useVisits(top);
+
   const thread = useMemo<DuoThread>(() => {
     if (session === null) return {};
 
@@ -216,14 +209,6 @@ const Arranged = ({
             tab={focus.tabs.get(session) ?? null}
             onTab={(next) => focus.tab(session, next)}
             compact={stacked(arrangement.first, arrangement.second)}
-            onOpenReview={() =>
-              navigation.push({
-                screen: "review",
-                hostId: top.hostId,
-                sessionId: top.sessionId,
-                turnId: null,
-              })
-            }
             onOpenSession={(hostId, sessionId) =>
               navigation.push({ screen: "thread", hostId, sessionId })
             }
@@ -249,7 +234,9 @@ const Arranged = ({
       ) : null}
       {arrangement.kind === "aside" ? (
         <SecondHalf rect={arrangement.second}>
-          <Aside below={stacked(arrangement.first, arrangement.second)} />
+          <PaneSafeArea style={styles.pane}>
+            <Aside below={stacked(arrangement.first, arrangement.second)} />
+          </PaneSafeArea>
         </SecondHalf>
       ) : null}
       {arrangement.kind === "monitor" ? (
@@ -293,6 +280,7 @@ export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
 const useStyles = themedStyles((colours) => ({
   fill: { flex: 1, backgroundColor: colours.ground },
   second: { backgroundColor: colours.panel },
+  pane: { flex: 1 },
   aside: { flex: 1, justifyContent: "center", padding: 40, backgroundColor: colours.panel },
   asideBeside: { borderLeftWidth: 1, borderLeftColor: colours.hairline },
   asideBelow: { borderTopWidth: 1, borderTopColor: colours.hairline },

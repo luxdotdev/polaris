@@ -8,6 +8,7 @@ import {
   NotificationItem,
   type QuestionRoute,
   SessionId,
+  StallAudit,
   TurnId,
 } from "@polaris/protocol";
 import { attempt, constellationOf, LEAD } from "../preview/graph.ts";
@@ -48,6 +49,17 @@ describe("fold: K-ENG fields", () => {
 
       expect(r?.digests.at(-1)?.steered).toBe(steered);
     }
+  });
+
+  test("a digest keeps the stall audit it carried (ENG-1684)", () => {
+    const audit = new StallAudit({ key: "k", working: [], gates: [], lead: true });
+
+    const r = applyEnvelopes(loaded(), [
+      envelope(2, E.LeadNotified.make({ ...notified(false), audit })),
+      envelope(3, E.LeadNotified.make({ ...notified(false), revision: 41 })),
+    ]).byId.get(c.id);
+
+    expect(r?.digests.slice(-2).map((d) => d.audit?.lead ?? null)).toEqual([true, null]);
   });
 
   test("a failed settle keeps its reason, failure kind and reset", () => {

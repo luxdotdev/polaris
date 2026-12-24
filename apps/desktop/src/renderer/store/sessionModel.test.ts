@@ -215,7 +215,7 @@ describe("session model", () => {
       sessionId,
       requestId: secret.id,
       decision,
-      resolvedBy: "Mac Studio",
+      resolvedBy: "Vega Studio",
     });
 
   const D = ApprovalDecision.cases;
@@ -279,10 +279,10 @@ describe("session model", () => {
     E.ApprovalResolved.make({ sessionId, requestId: write.id, decision, resolvedBy });
 
   test.each<readonly [string, DomainEvent, WriteOutcome]>([
-    ["allowed", answeredBy(D.Allow.make({ remember: false }), "Mac Studio"), { kind: "allowed" }],
+    ["allowed", answeredBy(D.Allow.make({ remember: false }), "Vega Studio"), { kind: "allowed" }],
     [
       "denied with a reason",
-      answeredBy(D.Deny.make({ reason: "use EUR" }), "Mac Studio"),
+      answeredBy(D.Deny.make({ reason: "use EUR" }), "Vega Studio"),
       { kind: "denied", reason: "use EUR" },
     ],
     [
@@ -329,7 +329,7 @@ describe("session model", () => {
       sessionId: request.sessionId,
       requestId: request.id,
       decision,
-      resolvedBy: "Mac Studio",
+      resolvedBy: "Vega Studio",
     });
 
   test("a requested approval replaces only the pending request from the same owner", () => {
@@ -424,7 +424,7 @@ describe("session model", () => {
           sessionId,
           requestId: approval.id,
           decision: D.Deny.make({ reason: null }),
-          resolvedBy: "Mac Studio",
+          resolvedBy: "Vega Studio",
         })
       ),
     ]);

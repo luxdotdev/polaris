@@ -4,6 +4,7 @@
  */
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { MISSING_CHIP } from "../../home/model/format.ts";
 import { HostsPill } from "../../home/ui/Header.tsx";
 import { InboxBadge } from "../../inbox/index.ts";
 import { themedStyles } from "../../theme/index.ts";
@@ -14,6 +15,8 @@ export interface QueueHeaderProps {
   readonly queue: Queue | null;
   readonly hostCount: number;
   readonly workspaces: ReadonlyArray<string>;
+  /** Those whose folder no Host can find. */
+  readonly missing: ReadonlySet<string>;
   readonly selected: string | null;
   readonly onSelect: (workspace: string | null) => void;
   readonly onHosts: () => void;
@@ -41,11 +44,13 @@ const Chip = ({
   label,
   count,
   active,
+  missing = false,
   onPress,
 }: {
   readonly label: string;
   readonly count: number | null;
   readonly active: boolean;
+  readonly missing?: boolean;
   readonly onPress: () => void;
 }) => {
   const styles = useStyles();
@@ -59,7 +64,11 @@ const Chip = ({
     >
       <Text
         maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        style={[styles.chipLabel, active ? styles.chipLabelActive : null]}
+        style={[
+          styles.chipLabel,
+          active ? styles.chipLabelActive : null,
+          missing ? styles.chipLabelMissing : null,
+        ]}
         numberOfLines={1}
       >
         {label}
@@ -69,6 +78,11 @@ const Chip = ({
           {count}
         </Text>
       )}
+      {missing ? (
+        <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.chipCount}>
+          {MISSING_CHIP}
+        </Text>
+      ) : null}
     </Pressable>
   );
 };
@@ -77,6 +91,7 @@ export const QueueHeader = ({
   queue,
   hostCount,
   workspaces,
+  missing,
   selected,
   onSelect,
   onHosts,
@@ -111,6 +126,7 @@ export const QueueHeader = ({
               label={name}
               count={null}
               active={selected === name}
+              missing={missing.has(name)}
               onPress={() => onSelect(name)}
             />
           ))}
@@ -162,6 +178,7 @@ const useStyles = themedStyles((c) => ({
     flexShrink: 1,
   },
   chipLabelActive: { color: c.textStrong },
+  chipLabelMissing: { color: c.textSubtle },
   chipCount: {
     ...mobileType.footnote,
     lineHeight: 16,

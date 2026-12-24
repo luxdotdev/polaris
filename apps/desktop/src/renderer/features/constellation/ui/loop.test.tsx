@@ -1,8 +1,13 @@
 import "../../../test/dom.testing.ts";
-import { VulnerabilityId } from "@polaris/protocol";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ConstellationId, constellationSummaryOf, VulnerabilityId } from "@polaris/protocol";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
+import { createStore } from "zustand/vanilla";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import { AppProvider } from "../../../shell/hooks.ts";
 import { asPlain } from "../../../store/plain.ts";
+import { type AppState, initialState } from "../../../store/store.ts";
 import {
   buildRail,
   type ConstellationRecord,
@@ -11,6 +16,7 @@ import {
   plainFacts,
   type RailRow,
 } from "../model/index.ts";
+import { c1Record } from "../preview/graph.ts";
 import { loopCappedRecord, loopExitedRecord } from "../preview/loops.ts";
 import { patchLeadUi, useLeadUi } from "../state.ts";
 import { type LoopHandlers, LoopRowView } from "./loop.tsx";
@@ -161,10 +167,101 @@ const exitedRow = () => {
           },
         ],
         more: 11,
+        leftOut: { bySeverity: [{ severity: "low" as const, count: 11 }], unknown: 0 },
       },
     },
   };
 };
+
+/** The exited Loop's row in an app that knows these Constellations by name. */
+const mountExited = (names: ReadonlyArray<readonly [id: string, name: string]>) =>
+  mountListed(listedOf(names)).block;
+
+const listedOf = (names: ReadonlyArray<readonly [id: string, name: string]>) => {
+  const records = names.map(([id, name]) => c1Record({ id: ConstellationId.make(id), name }));
+
+  return new Map(records.map((r) => [r.constellation.id, constellationSummaryOf(r.constellation)]));
+};
+
+type Listed = AppState["constellations"][string]["listed"];
+
+const mountListed = (listed: Listed) => {
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    constellations: {
+      local: {
+        listed,
+        byId: new Map(),
+      },
+    },
+  }));
+
+  render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <Harness record={loopExitedRecord()} ended={[]} />
+    </AppProvider>
+  );
+
+  return { store, block: screen.getByTestId("loop-lead-dismissed") };
+};
+
+test("a dismissal by another Constellation's lead says whose, and a cut list its Severities (ENG-1641)", () => {
+  const block = mountExited([["c-billing", "Billing audit"]]);
+
+  expect(block.textContent).toContain("Dismissed by leads · 10");
+  expect(screen.getAllByText(/by the lead of/).map((e) => e.textContent)).toEqual([
+    "· by the lead of Billing audit",
+  ]);
+  expect(screen.getByTestId("loop-lead-dismissed-more").textContent).toBe(
+    "and 7 more3 Medium4 Low· the full list is in Vulnerabilities"
+  );
+});
+
+test("a dismissal by a Constellation this Client doesn't list still isn't the lead's own", () => {
+  expect(mountExited([]).textContent).toContain("by another constellation's lead");
+});
+
+/** A listing that counts every walk over it; a lookup by id isn't one. */
+class CountedMap<K, V> extends Map<K, V> {
+  walks = 0;
+
+  override values() {
+    this.walks += 1;
+
+    return super.values();
+  }
+
+  override entries() {
+    this.walks += 1;
+
+    return super.entries();
+  }
+
+  override [Symbol.iterator]() {
+    return this.entries();
+  }
+}
+
+test("naming whose dismissal it is walks no listing, on mount or on an app store update (ENG-1641)", () => {
+  const listed = new CountedMap(listedOf([["c-billing", "Billing audit"]]));
+  const { store, block } = mountListed(listed);
+
+  act(() => store.setState({ hostsListed: true }));
+
+  expect(block.textContent).toContain("by the lead of Billing audit");
+  expect(listed.walks).toBe(0);
+});
 
 /** The lane a header line starts in: its row's first child, the spacer under the Task id. */
 const laneOf = (el: Element) => {

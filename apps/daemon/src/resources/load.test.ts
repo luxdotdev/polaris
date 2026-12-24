@@ -220,7 +220,7 @@ test("on a loaded 12-core Host the floor's slots start and the snapshot names th
       working: 3,
       waiting: 1,
       effective: 3,
-      load: { average: 87, cores: 12 },
+      load: { average: 87, cores: 12, restoreBelow: 10.2 },
     });
 
     for (const fiber of fibers) await runtime.runPromise(Fiber.interrupt(fiber));

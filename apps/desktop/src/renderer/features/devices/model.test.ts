@@ -23,7 +23,7 @@ describe("linked devices across hosts", () => {
     const iphone = noiseKey();
 
     const hosts = [
-      await ready("studio", "Mac Studio", [
+      await ready("studio", "Vega Studio", [
         await phone({ noiseKey: iphone, lastUsedAt: "2026-10-27T11:56:00.000Z" }),
       ]),
       await ready("pi", "Raspberry Pi 4", []),
@@ -51,7 +51,7 @@ describe("linked devices across hosts", () => {
 
   test("an unlinked device is gone, and one on every relay host says how many", async () => {
     const hosts = [
-      await ready("studio", "Mac Studio", [
+      await ready("studio", "Vega Studio", [
         await phone({ noiseKey: noiseKey(), unlinkedAt: "2026-10-22T00:00:00.000Z" }),
         await phone({ noiseKey: noiseKey(), name: "iPad" }),
       ]),
@@ -78,7 +78,7 @@ describe("a host's relay line", () => {
   ] as const)("%s", async (_, state, connected, line) => {
     const host: HostRelay = {
       key: "k",
-      label: "Mac Studio",
+      label: "Vega Studio",
       kind: "ready",
       route: await route(state, connected),
       devices: [],
@@ -106,7 +106,7 @@ describe("a device counts as connected to a host by the Daemon's presence (ENG-6
   ] as const)("%s", async (_, connectedSince, lastUsedAt, connected, live) => {
     const host: HostRelay = {
       key: "studio",
-      label: "Mac Studio",
+      label: "Vega Studio",
       kind: "ready",
       route: await route("on", connected),
       devices: [],
@@ -129,7 +129,7 @@ describe("a device counts as connected to a host on an older Daemon (stopgap)", 
   ] as const)("%s", async (_, ago, connected, live) => {
     const host: HostRelay = {
       key: "studio",
-      label: "Mac Studio",
+      label: "Vega Studio",
       kind: "ready",
       route: await route("on", connected),
       devices: [],
@@ -147,7 +147,7 @@ describe("a device counts as connected to a host on an older Daemon (stopgap)", 
   test("a device that never opened a session isn't connected", async () => {
     const host: HostRelay = {
       key: "studio",
-      label: "Mac Studio",
+      label: "Vega Studio",
       kind: "ready",
       route: await route("on"),
       devices: [],

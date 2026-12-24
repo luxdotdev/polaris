@@ -181,12 +181,12 @@ describe("tab lists", () => {
 
   // The workspace check comes after the URL's and before the tab limit.
   test.each([
-    ["a tab it may open", 0, "localhost:3000", "This session's Browser is in another workspace"],
+    ["a tab it may open", 0, "localhost:3000", "This session's browser is in another workspace"],
     [
       "a full session",
       MAX_TABS,
       "localhost:3000",
-      "This session's Browser is in another workspace",
+      "This session's browser is in another workspace",
     ],
     ["a URL no tab may open", 0, "javascript:alert(1)", "A tab can't open javascript:alert(1)"],
   ])("a session's Browser stays in its first workspace: %s", async (_, tabs, url, reason) => {

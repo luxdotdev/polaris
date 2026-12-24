@@ -11,7 +11,10 @@ import {
 } from "./daybreak.ts";
 import { DomainEvent } from "./events.ts";
 import type { DaybreakAccess, ModelDaybreak } from "./models.ts";
+import { ReviewerChoice, ReviewerRun, Walkthrough, WalkthroughSettings } from "./review.ts";
 import { HarnessModels } from "./rpc.ts";
+import { ScheduleStartOptions } from "./schedules.ts";
+import { SuggestedReplyFallback } from "./suggestedReply.ts";
 import { SweepPairing } from "./vulnerabilities.ts";
 
 const picked = (model: string | null, daybreak?: boolean | null) =>
@@ -94,6 +97,14 @@ const PAIRING =
   '{"constellationId":"c","taskId":"SR","worker":"SR-1","harness":"codex",' +
   '"model":"gpt-6-sol","pairs":2,"partitioned":false}';
 
+const PICK = '{"harness":"codex","model":"gpt-6-sol","effort":null}';
+
+const WALKTHROUGH =
+  '{"state":"ready","markdown":"","head":"h","fromHead":null,"fullSummaryId":null,' +
+  '"harness":"codex","model":"gpt-6-sol","effort":null,"sessionId":null,"lines":1,' +
+  '"tokensEstimate":null,"filesRead":0,"filesTotal":1,"startedAt":null,"durationMs":null,' +
+  '"tokens":null,"reason":null,"evidence":null}';
+
 /** Each schema a Daybreak choice travels in, as JSON text from before the field existed. */
 const carriers: ReadonlyArray<[string, Schema.Codec<unknown, unknown>, string]> = [
   ["StartSession", Command, START],
@@ -116,6 +127,17 @@ const carriers: ReadonlyArray<[string, Schema.Codec<unknown, unknown>, string]> 
     '{"_tag":"Pair","of":"SR","scope":"relay","harness":"codex","model":"gpt-6-sol","effort":null}',
   ],
   ["SweepPairing", SweepPairing, PAIRING],
+  [
+    "Schedule start options",
+    ScheduleStartOptions,
+    '{"harness":"codex","model":"gpt-6-sol","effort":null,"permissionMode":"supervised",' +
+      '"placement":{"_tag":"InPlace"}}',
+  ],
+  ["ReviewerChoice", ReviewerChoice, PICK],
+  ["ReviewerRun", ReviewerRun, '{"harness":"codex","model":null,"effort":null,"sessionId":null}'],
+  ["WalkthroughSettings", WalkthroughSettings, PICK],
+  ["Walkthrough", Walkthrough, WALKTHROUGH],
+  ["SuggestedReplyFallback", SuggestedReplyFallback, PICK],
 ];
 
 const Relayed = Schema.fromJsonString(

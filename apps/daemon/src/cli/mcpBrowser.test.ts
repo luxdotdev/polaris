@@ -154,6 +154,32 @@ test("distinguishes malformed JSON from an invalid JSON-RPC request", async () =
   ]);
 });
 
+test("only an eval's script is marked for the relay's REPL mode", async () => {
+  const client = pipes();
+  const sent: unknown[] = [];
+
+  const exit = runMcpBrowser([process.execPath], client.io, () => ({
+    request: async (_method, params) => {
+      sent.push(params.arguments);
+
+      return {};
+    },
+    notify: () => {},
+    close: () => {},
+  }));
+
+  const call = (id: number, name: string, args: Record<string, string>) =>
+    client.send({ id, method: "tools/call", params: { name, arguments: args } });
+
+  call(1, "agent_browser_eval", { script: "const n = 1; n" });
+  call(2, "agent_browser_wait_for_text", { text: "const n" });
+  await client.wrote(2);
+  client.send(null);
+  await exit;
+
+  expect(sent).toEqual([{ script: "/*polaris:eval*/const n = 1; n" }, { text: "const n" }]);
+});
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   test(`${signal} while the Browser backend starts still closes it`, async () => {
     const client = pipes();

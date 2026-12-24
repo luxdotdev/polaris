@@ -12,6 +12,7 @@ import { decodeInput } from "./inputs.ts";
 import * as lead from "./lead.ts";
 import { loop } from "./loop.ts";
 import { outputText, parseResult, type ToolResult } from "./result.ts";
+import { loggedSend } from "./sendLookup.ts";
 import { notify, requestSecret, waitForCommand } from "./session.ts";
 import type { Built, PolarisToolView, Refusal, ToolCallItem } from "./types.ts";
 import * as visualization from "./visualization.ts";
@@ -104,7 +105,13 @@ const BUILDERS = new Map<string, Builder>([
   ["docs", tool(inputs.DocsInput, inspection.docs)],
   ["origins", tool(inputs.OriginsInput, inspection.origins)],
   ["profile", tool(inputs.ProfileInput, inspection.profile)],
-  ["send_request", tool(inputs.SendRequestInput, inspection.sendRequest)],
+  [
+    "send_request",
+    (item, result) => ({
+      ...inspection.sendRequest(decodeInput(inputs.SendRequestInput, item), result),
+      send: result === null ? null : loggedSend(item),
+    }),
+  ],
   ["vulnerabilities_import", tool(inputs.ImportInput, inspection.vulnerabilitiesImport)],
   ["data_sources", (_, result) => data.dataSources(result)],
   ["describe", tool(inputs.DataInput, data.describe)],
@@ -133,6 +140,10 @@ const BUILDERS = new Map<string, Builder>([
     (item) => (isUpdate("vulnerability_record", item) ? updateRow(item) : recordRow(item)),
   ],
   ["vulnerability_update", updateRow],
+  [
+    "vulnerability_dismiss",
+    vulnerabilities.viewed("vulnerability_dismiss", vulnerabilities.dismiss),
+  ],
   ["sweep_finish", vulnerabilities.viewed("sweep_finish", vulnerabilities.sweepFinish)],
   ["vulnerabilities", vulnerabilities.viewed("vulnerabilities", vulnerabilities.query)],
 ]);
@@ -161,6 +172,7 @@ const VULNERABILITY_TOOLS = new Set([
   "sweep_start",
   "vulnerability_record",
   "vulnerability_update",
+  "vulnerability_dismiss",
   "sweep_finish",
   "vulnerabilities",
 ]);
@@ -237,6 +249,7 @@ export const polarisToolView = (item: ToolCallItem): PolarisToolView | null => {
     links: built.links,
     sessions: built.sessions ?? [],
     vulnerabilities: built.vulnerabilities ?? null,
+    send: built.send ?? null,
     notice: noticeOf(name, item),
     raw: { name: item.name, input: JSON.stringify(item.input, null, 2) ?? "", output: text },
   };

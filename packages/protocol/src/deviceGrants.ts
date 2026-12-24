@@ -11,7 +11,7 @@ import { NotGranted } from "./extensions.ts";
 import type { DaemonRpcTag } from "./grants.ts";
 import { PermissionMode } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
-import { AttachmentId, SessionId, WorkspaceId } from "./ids.ts";
+import { AttachmentId, SessionId, TurnId, WorkspaceId } from "./ids.ts";
 import type { LinkedDeviceKind } from "./linkedDevices.ts";
 import { addedNullable, ModelId, ReasoningEffort, ServiceTier } from "./models.ts";
 
@@ -55,6 +55,24 @@ const DEVICE_START_SESSION = {
 } satisfies Record<keyof typeof Command.cases.StartSession.fields, Schema.Top>;
 
 const isDeviceStartSession = Schema.is(Schema.Struct(DEVICE_START_SESSION));
+
+/**
+ * ForkSession as the Mobile App sends it (ENG-546): the fork starts at the parent's permission
+ * mode. Exhaustive over the Command's fields, as `DEVICE_START_SESSION` is.
+ */
+const DEVICE_FORK_SESSION = {
+  _tag: Schema.tag("ForkSession"),
+  sessionId: SessionId,
+  fromSessionId: SessionId,
+  fromTurnId: TurnId,
+  harness: HarnessKind,
+  model: addedNullable(ModelId),
+  effort: addedNullable(ReasoningEffort),
+  serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  daybreak: Schema.optionalKey(Schema.Boolean),
+} satisfies Record<keyof typeof Command.cases.ForkSession.fields, Schema.Top>;
+
+const isDeviceForkSession = Schema.is(Schema.Struct(DEVICE_FORK_SESSION));
 
 /** A phone archives a session but never deletes its branch, so Unarchive undoes it (ENG-491). */
 const isDeviceArchive = (command: Command) =>
@@ -428,7 +446,8 @@ export const DEVICE_COMMANDS = {
   Interrupt: "device",
   StopBackgroundTasks: "local",
   BackgroundCommand: "local",
-  StopSubagent: "local",
+  // ENG-1427: the phone interrupts a Turn, so it may stop one Subagent of it.
+  StopSubagent: "device",
   // ENG-494: the phone's Needs You menus pick up an Interrupted Turn or resend a Failed one.
   Continue: "device",
   Retry: "device",
@@ -440,7 +459,7 @@ export const DEVICE_COMMANDS = {
   SetPermissionMode: "device",
   SetSessionStartLimit: "local",
   SetModel: "device",
-  ForkSession: "local",
+  ForkSession: isDeviceForkSession,
   ArchiveSession: isDeviceArchive,
   UnarchiveSession: "device",
   OpenInTerminal: "local",

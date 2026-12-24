@@ -58,14 +58,16 @@
     ]
   },
   "read-a-conversation": {
-    "hash": "79dcc175133d48a1",
+    "hash": "d51bc853c0d052d5",
     "questions": [
-      "read what the agent did on my phone",
-      "copy text of a reply on mobile",
-      "can i fork from the phone",
-      "my draft message showed up on my phone",
-      "open the review from the conversation on mobile",
-      "fix critical finding button"
+      "view an agent's chat on my iphone",
+      "how do I copy the agent's reply on my phone",
+      "branch off from an earlier message on mobile",
+      "open a chart full screen on the phone",
+      "unsent message I typed on my mac showed up on my phone",
+      "what are the suggestion buttons above the message box",
+      "see the changes an agent made when it finishes, on mobile",
+      "does tapping fix critical finding send it right away"
     ]
   },
   "when-a-host-disconnects": {

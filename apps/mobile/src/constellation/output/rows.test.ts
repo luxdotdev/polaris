@@ -35,6 +35,7 @@ test("compact Output shows the waiting gate's dependency in words, not just a gl
     details: [],
     verdicts: null,
     ask: null,
+    slot: "vega-studio/paper/C4",
     here: false,
     onAnswer: null,
     onOpenSession: null,

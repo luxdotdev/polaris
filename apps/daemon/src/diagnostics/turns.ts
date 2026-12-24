@@ -3,7 +3,6 @@
  * and why a Turn failed. Ids and times only; never a prompt, reply or session title.
  */
 import { type HarnessKind, type Turn, TurnItem } from "@polaris/protocol";
-import { Option, Schema } from "effect";
 import type { ReadModel } from "../store/model.ts";
 
 /** At most this many rows, newest first. */
@@ -15,18 +14,6 @@ export interface TurnRow {
   /** The message of the Turn's last Error item; null when it recorded none. */
   readonly failure: string | null;
 }
-
-/**
- * When Stop was asked for: `Turn.interruptRequestedAt`, which ENG-1131's `InterruptRequested`
- * adds. Read by decoding so this column fills in once that field exists, and stays empty before.
- */
-const InterruptRequest = Schema.Struct({
-  interruptRequestedAt: Schema.optional(Schema.NullOr(Schema.String)),
-});
-
-const interruptRequestedAt = (turn: Turn): string | null =>
-  Option.getOrNull(Schema.decodeUnknownOption(InterruptRequest)(turn))?.interruptRequestedAt ??
-  null;
 
 /** The newest Turns across every session the model holds, newest first. */
 export const recentTurns = (model: ReadModel, limit = TURN_ROWS) =>
@@ -54,6 +41,7 @@ export const TURN_COLUMNS = [
   "ended_at",
   "duration_ms",
   "interrupt_requested_at",
+  "interrupt_unconfirmed_at",
   "interrupt_acknowledged_at",
   "interrupt_ms",
   "failure",
@@ -71,7 +59,7 @@ const cell = (value: string | number | null) => {
 };
 
 const rowCells = ({ harness, turn, failure }: TurnRow) => {
-  const requested = interruptRequestedAt(turn);
+  const requested = turn.interruptRequestedAt ?? null;
   // The Turn's `TurnEnded` is the Harness's acknowledgement that it stopped.
   const acknowledged = turn.status === "interrupted" ? turn.endedAt : null;
 
@@ -84,6 +72,7 @@ const rowCells = ({ harness, turn, failure }: TurnRow) => {
     turn.endedAt,
     between(turn.startedAt, turn.endedAt),
     requested,
+    turn.interruptUnconfirmedAt ?? null,
     acknowledged,
     between(requested, acknowledged),
     failure === null ? null : failure.replace(/\s+/g, " ").slice(0, 500),

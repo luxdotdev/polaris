@@ -4,7 +4,7 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 import { orderedOutput } from "./orderedOutput.ts";
@@ -49,6 +49,8 @@ export const Scenario = Schema.Struct({
   initializeError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   /** Refuse a second session/new and record startup argv and PID as fake/spawn. */
   oneSessionPerConnection: Schema.optional(Schema.Boolean),
+  /** A file the agent deletes before it answers `method`: a change made while a client waits. */
+  removeOn: Schema.optional(Schema.Struct({ method: Schema.String, file: Schema.String })),
   /** A file the test creates to let the agent answer session/resume. */
   resumeGate: Schema.optional(Schema.String),
   /** A file the test creates to let the agent answer session/new. */
@@ -457,6 +459,8 @@ const onMessage = (message: Received) => {
 
     return;
   }
+
+  if (message.method === scenario.removeOn?.method) rmSync(scenario.removeOn.file, { force: true });
 
   if (isHandled(message.method)) handlers[message.method](message);
 };

@@ -1,9 +1,16 @@
 /** The Working strip under the trace bar and Follow (ENG-689), on ⌘5 over a scripted TracesApi. */
-import { type TraceSummary, TraceAvailability, type TracesSnapshot } from "@polaris/protocol";
+import {
+  type TraceSummary,
+  TraceAvailability,
+  type TracesSnapshot,
+  TurnItem,
+} from "@polaris/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { StoreApi } from "zustand/vanilla";
-import type { AppState } from "../../../store/store.ts";
+import { turnWith } from "../../../store/fixtures.testing.ts";
+import { emptySessionModel } from "../../../store/sessionModel.ts";
+import { type AppState, sessionKey } from "../../../store/store.ts";
 import { setFollow } from "../model/follow.ts";
 import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
 import { LEDGER_PROFILE } from "../preview/profiles.ts";
@@ -74,6 +81,99 @@ test("the strip says the session is working, its Harness, Turn and the Turn's tr
 
   setState(store, "idle");
   expect(screen.queryByTestId("traces-working-strip")).toBeNull();
+});
+
+const command = (id: string, line: string) =>
+  [
+    id,
+    {
+      item: TurnItem.cases.CommandExecution.make({
+        id,
+        command: line,
+        cwd: "/repo",
+        output: "",
+        exitCode: null,
+        status: "running",
+      }),
+      text: "",
+      output: "",
+    },
+  ] as const;
+
+/** The session's feed, with the running Turn's commands in flight. */
+const setFeed = (
+  store: StoreApi<AppState>,
+  commands: ReadonlyArray<ReturnType<typeof command>>,
+  synchronized = true
+) =>
+  act(() =>
+    store.setState((s) => {
+      const { session } = s.hostModels[HOST]!.sessions.get(FIXTURE_SESSION)!;
+
+      const turn = turnWith({ status: "working", endedAt: null });
+
+      return {
+        sessions: {
+          [sessionKey(HOST, FIXTURE_SESSION)]: {
+            ...emptySessionModel,
+            synchronized,
+            session: { ...session, state: "working" },
+            turns: [{ turn, items: [], live: new Map(commands), subagents: [] }],
+          },
+        },
+      };
+    })
+  );
+
+test("the strip names the running command as the composer's does, and drops it when it ends", async () => {
+  const fake = scripted(() => FIXTURE_DETAILS);
+
+  fake.publish(() => listening(summaries));
+  const { store } = mountTraces(fake.api);
+
+  setState(store, "working");
+  const strip = await screen.findByTestId("traces-working-strip");
+
+  setFeed(store, [command("a", "bun test overdue-totals")]);
+  expect(strip.textContent).toContain("is working· running bun test overdue-totalsClaude Code");
+
+  setFeed(store, [command("a", "bun test overdue-totals"), command("b", "sleep 40")]);
+  expect(screen.getByTestId("traces-working-command").textContent).toBe("· 2 commands running");
+
+  // A feed that is catching up may hold a command that ended while it was closed.
+  setFeed(store, [command("a", "bun test overdue-totals")], false);
+  expect(screen.queryByTestId("traces-working-command")).toBeNull();
+
+  setFeed(store, []);
+  expect(screen.queryByTestId("traces-working-command")).toBeNull();
+});
+
+test("the session's feed is open only while the strip is on screen", async () => {
+  const fake = scripted(() => FIXTURE_DETAILS);
+
+  fake.publish(() => listening(summaries));
+  const { store, feeds } = mountTraces(fake.api);
+
+  await screen.findByTestId("traces-mode");
+  expect(feeds).toEqual([]);
+
+  setState(store, "working");
+  await screen.findByTestId("traces-working-strip");
+  expect(feeds).toEqual([FIXTURE_SESSION]);
+
+  // Under a Profile in the main area the strip is hidden.
+  act(() => {
+    selectProfile(AT, LEDGER_PROFILE);
+    setProfileMaximized(AT, true);
+  });
+  await screen.findByTestId("profile-panel");
+  expect(feeds).toEqual([]);
+
+  act(() => selectProfile(AT, null));
+  expect(feeds).toEqual([FIXTURE_SESSION]);
+
+  setState(store, "idle");
+  expect(feeds).toEqual([]);
 });
 
 test("Follow opens the running Turn's newest trace, then each new one as it arrives", async () => {

@@ -147,7 +147,7 @@ const withMe = (sessionId: string): SharedWithMeView => ({
       sessionId,
       title: "Orchestrator layouts",
       owner: lucas,
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       role: "commenter",
       selfPersonId: null,
       hostOffline: false,
@@ -232,7 +232,7 @@ export const teammateState = (
   const theirs: HostView = {
     ...ownHost,
     key: SHARED_HOST,
-    label: "Mac Studio",
+    label: "Vega Studio",
     kind: "relay",
     shared: true,
   };

@@ -9,6 +9,16 @@ let calls = 0;
 
 export const nativeCalls = () => calls;
 
+const hashed: Array<Uint8Array> = [];
+
+/** Hash inputs still holding an HMAC key pad: a key under 64 bytes leaves the rest at the pad byte. */
+export const padsLeft = () =>
+  hashed.filter((input) => {
+    const rest = input.subarray(64, 128);
+
+    return rest.byteLength === 64 && [0x36, 0x5c].some((pad) => rest.every((byte) => byte === pad));
+  }).length;
+
 const counted =
   <A extends Array<never>, R>(run: (...args: A) => R) =>
   (...args: A): R => {
@@ -49,9 +59,10 @@ export const native: NativeSodium = {
     (m: Uint8Array, c: Uint8Array, ad: Uint8Array, nonce: Uint8Array, key: Uint8Array) =>
       sodium.crypto_aead_chacha20poly1305_ietf_decrypt(m, null, c, ad, nonce, key)
   ),
-  crypto_generichash: counted((out: Uint8Array, input: Uint8Array, key: Uint8Array) =>
-    key.byteLength === 0
-      ? sodium.crypto_generichash(out, input)
-      : sodium.crypto_generichash(out, input, key)
-  ),
+  crypto_generichash: counted((out: Uint8Array, input: Uint8Array, key: Uint8Array) => {
+    hashed.push(input);
+
+    if (key.byteLength === 0) sodium.crypto_generichash(out, input);
+    else sodium.crypto_generichash(out, input, key);
+  }),
 };

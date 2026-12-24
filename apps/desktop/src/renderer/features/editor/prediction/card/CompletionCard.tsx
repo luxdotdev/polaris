@@ -117,7 +117,7 @@ const Models = ({
 }: {
   readonly models: ReadonlyArray<ModelChoice>;
   readonly busy: boolean;
-  /** "On Mac Studio · auto": where the models run. */
+  /** "On Vega Studio · auto": where the models run. */
   readonly placement: string | null;
   readonly selected: string | null;
   readonly onModel: (model: string | null) => void;

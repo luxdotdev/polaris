@@ -34,6 +34,7 @@ const input = (
   patch: Partial<UsageLowInput> = {}
 ): UsageLowInput => ({
   limits,
+  plans: [],
   hostKey: "studio",
   harness: "claude",
   model: "claude-opus-5-5",
@@ -203,7 +204,7 @@ describe("closing the usage notice", () => {
 
 describe("the clock usage low reads", () => {
   const on = (limits: ReadonlyArray<Limit>, now = NOW) =>
-    usageMayRunLow({ limits, hostKey: "studio", harness: "claude", model: "opus", now });
+    usageMayRunLow({ limits, plans: [], hostKey: "studio", harness: "claude", model: "opus", now });
 
   test("runs only while some window of this Harness is low", () => {
     expect(on([limit({ usedPercent: 40 })])).toBe(false);

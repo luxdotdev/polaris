@@ -29,7 +29,32 @@ export { BrowserOutputTab } from "./ui/BrowserOutput.tsx";
 
 export { onAgentSimulator, pickSimulator } from "./output/simulator.ts";
 
-export { clampWidth, defaultWidth, KEY_STEP, RAIL_WIDTH, widthCss } from "./output/layout.ts";
+export {
+  clampOverlay,
+  clampWidth,
+  defaultOverlayWidth,
+  defaultWidth,
+  isNarrow,
+  KEY_STEP,
+  OutputView,
+  outputViewOf,
+  overlayCss,
+  RAIL_WIDTH,
+  STRIP_WIDTH,
+  widthCss,
+} from "./output/layout.ts";
+
+export { setOutputCovers } from "./output/open.ts";
+
+export { openChanges } from "./output/rail/open.ts";
+
+export { ChangesIcon } from "./output/rail/parts.tsx";
+
+export { showHint } from "./output/OutputRail.tsx";
+
+export { showAside, useAsideTabVisible } from "./aside/index.ts";
+
+export { useSimulatorTab } from "./ui/SimulatorOutput.tsx";
 
 export { useFilesTick } from "./output/watch.ts";
 

@@ -579,7 +579,7 @@ test("a session that lost Daybreak keeps it through a fast change, and can only 
   ]);
 });
 
-test("a surface that can't carry Daybreak shows no switch and sends none", async () => {
+test("a surface that can't carry Daybreak shows no switch or access badge, and sends none", async () => {
   const { screen, picked } = await mount(
     {
       harness: "codex",
@@ -593,6 +593,7 @@ test("a surface that can't carry Daybreak shows no switch and sends none", async
 
   open(screen);
   expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  expect(screen.queryByText("Daybreak access")).toBeNull();
   act(() => {
     fireEvent.click(screen.getByText("GPT-6.3-Astra"));
   });

@@ -81,7 +81,7 @@ const Ended = ({ trace }: { readonly trace: TraceView }) => {
 
   return (
     <div
-      className="border-hairline text-micro flex h-8 shrink-0 items-center gap-2 border-t pl-4 font-mono"
+      className="border-hairline text-micro flex h-8 shrink-0 items-center gap-2 border-t pl-4 font-mono whitespace-nowrap"
       data-testid="waterfall-ended"
     >
       <span className="text-text-subtle font-medium tracking-[0.06em]">ENDED</span>

@@ -4,12 +4,11 @@
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../navigation/BackBar.tsx";
 import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
-import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../horizon";
+import { HORIZON_CLEAR } from "../horizon";
+import { LargeTitlePage } from "../horizon/LargeTitlePage.tsx";
 import { LINK_ANOTHER_COPY, ScanSheet } from "../link/ScanSheet.tsx";
 import { hostMenu, LongPressMenu, useMenuActions } from "../menus/index.ts";
 import { useRelay } from "../relay/RelayProvider.tsx";
@@ -213,9 +212,6 @@ const LINK_ANOTHER_CAPTION = "Its hosts join this list";
 
 const LINK_ANOTHER_FOOTNOTE = "On that Mac, open Polaris → Settings → Devices for the code.";
 
-/** The list ends where the scene starts (DESIGN.md: no row sits on the horizon); this lifts its last row past the fade. */
-const LIST_FOOT = 40;
-
 /** Room under the last row for the development toggle that stands at the list's foot. */
 const DEV_TOGGLE_ROOM = 40;
 
@@ -236,15 +232,15 @@ const DevHostsToggle = ({ bottom }: { readonly bottom: number }) => {
   );
 };
 
-export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
+export const HostsScreen = () => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const relay = useRelay();
   const followed = useFollowedHosts();
   const dev = useDevHosts();
   const hosts = dev ?? followed.map(toInput);
   const [openId, setOpenId] = useState<string | null>(DEV_HOST_SHEET);
-  const notes = useUnlinkNotes();
+  // Every note says a Host stayed linked; one that revoked this iPhone after the wait didn't.
+  const notes = useUnlinkNotes().filter(({ hostId }) => relay.routeOf(hostId) !== null);
   const unlinking = useUnlinking(openId);
   const linkAnother = useLinkAnother(DEV_HOST_LINK);
   const now = useTicking(hosts.some(({ state }) => state === "reconnecting"));
@@ -265,48 +261,23 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
   };
 
   return (
-    <HorizonScreen>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <BackBar label="Settings" onBack={onBack} />
-        <View style={styles.list}>
-          <ScrollView
-            contentContainerStyle={[
-              styles.content,
-              { paddingBottom: dev === null ? LIST_FOOT : LIST_FOOT + DEV_TOGGLE_ROOM },
-            ]}
-          >
-            <View style={styles.head}>
-              <Text
-                style={styles.title}
-                accessibilityRole="header"
-                maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-              >
-                Hosts
-              </Text>
-              <Text style={styles.summary} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-                {model.summary}
-              </Text>
-            </View>
-            <View style={styles.sections}>
-              {model.sections.map((section, index) => (
-                <Section
-                  key={section.title}
-                  section={section}
-                  first={index === 0}
-                  onOpen={setOpenId}
-                />
-              ))}
-              <LinkAnotherRow onLink={linkAnother.open} />
-              {notes.map((note) => (
-                <Text key={note.hostId} style={styles.note}>
-                  {note.text}
-                </Text>
-              ))}
-            </View>
-          </ScrollView>
-          <EdgeFade />
+    <>
+      <LargeTitlePage extraBottom={dev === null ? 0 : DEV_TOGGLE_ROOM}>
+        <Text style={styles.summary} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+          {model.summary}
+        </Text>
+        <View style={styles.sections}>
+          {model.sections.map((section, index) => (
+            <Section key={section.title} section={section} first={index === 0} onOpen={setOpenId} />
+          ))}
+          <LinkAnotherRow onLink={linkAnother.open} />
+          {notes.map((note) => (
+            <Text key={note.hostId} style={styles.note}>
+              {note.text}
+            </Text>
+          ))}
         </View>
-      </View>
+      </LargeTitlePage>
       <HostSheet
         details={open === null ? null : hostDetails(open, now)}
         onClose={() => setOpenId(null)}
@@ -325,17 +296,18 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
         }}
       />
       <DevHostsToggle bottom={HORIZON_CLEAR + 4} />
-    </HorizonScreen>
+    </>
   );
 };
 
 const useStyles = themedStyles((colours) => ({
-  screen: { flex: 1 },
-  list: { flex: 1, marginBottom: HORIZON_CLEAR },
-  content: { paddingTop: 4 },
-  head: { paddingHorizontal: 16, paddingBottom: 12, gap: 6 },
-  title: { ...mobileType.largeTitle, fontWeight: "600", lineHeight: 41, color: colours.textStrong },
-  summary: { ...mobileType.footnote, color: colours.textSubtle, fontVariant: ["tabular-nums"] },
+  summary: {
+    ...mobileType.footnote,
+    color: colours.textSubtle,
+    fontVariant: ["tabular-nums"],
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
   sections: { paddingHorizontal: 10, gap: 10 },
   kicker: { paddingHorizontal: 8, paddingTop: 6 },
   laterKicker: { paddingTop: 10 },

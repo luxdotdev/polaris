@@ -64,7 +64,7 @@ const LONG_ERROR =
 
 const studioWorkspaces = [
   workspace("w1", "polaris"),
-  workspace("w2", "northwind-industries-customer-portal-monorepo"),
+  workspace("w2", "northwind-industries-customer-portal-monorepo", true),
   workspace("w3", "a"),
   workspace("w4", "设计系统组件库"),
   workspace("w5", "مشروع-الواجهة"),
@@ -147,7 +147,7 @@ const studioSessions = [
   summary(at({ id: "d-zero", title: "No turns yet", turnCount: 0, minutes: 30 })),
 ];
 
-const studio = host("studio", "lucas-mac-studio.taild0d828.ts.net", [
+const studio = host("studio", "ada-vega-studio.tail0000.ts.net", [
   snapshot({
     workspaces: studioWorkspaces,
     sessions: studioSessions,
@@ -182,7 +182,7 @@ const rpi = host(
 
 const vm = host("vm", "192.168.100.254", [], "offline");
 
-const one = host("studio", "mac-studio", [
+const one = host("studio", "vega-studio", [
   snapshot({
     workspaces: [workspace("w1", "polaris")],
     sessions: [
@@ -213,7 +213,7 @@ const many = (count: number, prefix: string, input: Partial<SessionInput>) =>
     )
   );
 
-const huge = host("studio", "mac-studio", [
+const huge = host("studio", "vega-studio", [
   snapshot({
     workspaces: Array.from({ length: 40 }, (_, n) => workspace(`w${n}`, `workspace-${n + 1}`)),
     sessions: [
@@ -225,12 +225,12 @@ const huge = host("studio", "mac-studio", [
   synchronized(),
 ]);
 
-const empty = host("studio", "mac-studio", [snapshot({}), synchronized()]);
+const empty = host("studio", "vega-studio", [snapshot({}), synchronized()]);
 
 /** Never reached this launch, still being tried, with the relay's own words (MX-AV). */
 export const unreachableRpi: HomeHost = {
   hostId: "rpi",
-  name: "lucas-rpi",
+  name: "attic-rpi",
   connection: "reconnecting",
   followed: { state: emptyHostFeed, seen: false, error: null },
   failure: "the relay closed the socket (1006)",

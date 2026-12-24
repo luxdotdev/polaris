@@ -377,7 +377,13 @@ describe("rows", () => {
       machine({
         install: install({
           step: "approval",
-          offer: { platform: "linux-arm64", version: "0.1.0", sha256: sha, sizeBytes: 38_200_000 },
+          offer: {
+            platform: "linux-arm64",
+            version: "0.1.0",
+            sha256: sha,
+            sizeBytes: 38_200_000,
+            delivery: "HostFetch",
+          },
         }),
       })
     );

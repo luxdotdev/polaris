@@ -29,6 +29,7 @@ import {
   type ConstellationRecord,
   type Digest,
   digestFold,
+  digestShows,
   steeredDigest,
   type ViewerRole,
 } from "../model/index.ts";
@@ -75,7 +76,9 @@ const LeadIntent = ({
 
   // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.
   const digests = new Map<string, Digest>(
-    record.digests.flatMap((d) => (d.steered === true ? [] : [[d.turnId, d]]))
+    record.digests.flatMap((d) =>
+      d.steered === true || !digestShows(record, d) ? [] : [[d.turnId, d]]
+    )
   );
 
   const turns = useApp((s) => s.sessions[sessionKey(hostKey, sessionId)]?.turns) ?? NO_TURNS;
@@ -113,7 +116,7 @@ const LeadIntent = ({
       const view = turns.find((t) => t.turn.id === turnId);
       const digest = view === undefined ? null : steeredDigest(record.digests, view, itemId);
 
-      return digest === null ? null : (
+      return digest === null || !digestShows(record, digest) ? null : (
         <DigestCard
           record={record}
           digest={digest}

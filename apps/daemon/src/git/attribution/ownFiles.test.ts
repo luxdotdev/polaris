@@ -1,0 +1,58 @@
+import { expect, test } from "bun:test";
+import { SessionId } from "@polaris/protocol";
+import { type Left, ownFilesOnly } from "./ownFiles.ts";
+import { type Claim, Verdict, verdicts, type Writer } from "./verdicts.ts";
+
+const command = (...added: ReadonlyArray<string>): Claim => ({
+  how: "command",
+  edits: [{ removed: [], added }],
+});
+
+const named: Claim = { how: "command", edits: null };
+
+const writer = (
+  claims: Record<string, Claim>,
+  unlistedAfter: ReadonlyArray<string> = []
+): Writer => ({
+  claims: new Map(Object.entries(claims).map(([path, claim]) => [path, [claim]])),
+  unlistedAfter,
+});
+
+/** The files a Teammate still reads, of those left, each a new file holding one line, `text`. */
+const read = (mine: Writer, theirs: Writer, files: Record<string, string>) => {
+  const left: Left = new Map(Object.keys(files).map((path) => [path, { status: "added" }]));
+  const evidence = { mine, others: new Map([[SessionId.make("s-other"), theirs]]) };
+
+  const diffs = new Map(
+    Object.entries(files).map(([path, text]) => [
+      path,
+      [{ removed: [], added: [text], oldStart: 0, oldLines: 0, newStart: 1, newLines: 1 }],
+    ])
+  );
+
+  const found = ownFilesOnly(verdicts(left.keys(), evidence, diffs), evidence, left);
+
+  return [...found].flatMap(([path, verdict]) => (Verdict.$is("Own")(verdict) ? [path] : []));
+};
+
+test("a file both had commands on is left out, though the other's is known by name alone", () => {
+  const mine = writer({ "a.md": command("plan"), "b.md": command("mine") });
+
+  expect(read(mine, writer({ "a.md": named }), { "a.md": "plan", "b.md": "mine" })).toEqual([
+    "b.md",
+  ]);
+});
+
+test("a file moved from one past the other's cut-short list may hold its text", () => {
+  const mine = writer({ "a.md": command("plan"), "z.md": command() });
+
+  expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
+  // Listed whole, theirs never held z.md.
+  expect(read(mine, writer({ "b.md": named }), { "a.md": "plan" })).toEqual(["a.md"]);
+});
+
+test("when both lists are cut short, a moved file may be in neither", () => {
+  const mine = writer({ "a.md": command("plan") }, ["y.md"]);
+
+  expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
+});

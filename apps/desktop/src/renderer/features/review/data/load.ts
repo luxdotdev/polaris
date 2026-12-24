@@ -4,9 +4,11 @@
  * handle rejects, and the view turns that into a failed state (`failureOf`), never a blank pane.
  */
 import type { FileDiffMetadata } from "@pierre/diffs";
+import type { OtherChanges } from "@polaris/protocol";
 import type { IpcError } from "../../../../shared/api.ts";
 import type { ReviewFile, ReviewSection } from "../model/layout.ts";
 import { type ReviewScale, scaleOf } from "../model/policy.ts";
+import { mergeOtherChanges } from "../../session/model/otherChanges.ts";
 import type { DiffSource, SourceSection } from "./source.ts";
 
 export type ReviewDiff =
@@ -17,6 +19,8 @@ export type ReviewDiff =
       readonly kind: "ready";
       readonly source: DiffSource;
       readonly sections: ReadonlyArray<ReviewSection>;
+      /** What else changed meanwhile, in a checkout the session shares; null when it was alone. */
+      readonly others: OtherChanges | null;
       readonly scale: ReviewScale;
       /** Parsed files by `ReviewFile.key`; grows batch by batch. */
       readonly parsed: ReadonlyMap<string, FileDiffMetadata>;
@@ -30,6 +34,7 @@ export interface Fetched {
   readonly section: SourceSection;
   readonly bytes: Uint8Array;
   readonly files: ReadonlyArray<ReviewFile>;
+  readonly others: OtherChanges | null;
 }
 
 export type ParseAll = (
@@ -84,7 +89,23 @@ export const loadReviewDiff = async (source: DiffSource, deps: LoadDeps) => {
   const bytes = new Map(fetched.map((f) => [f.section.id, f.bytes]));
   const parsed = new Map<string, FileDiffMetadata>();
 
-  deps.set({ kind: "ready", source, sections, scale, parsed, bytes, size, complete: false });
+  const others = mergeOtherChanges(
+    fetched.flatMap((f) => (f.others === null ? [] : [f.others])),
+    new Set(fetched.flatMap((f) => f.files.map(({ file }) => file.path)))
+  );
+
+  deps.set({
+    kind: "ready",
+    // As fetched: an attributed section expands context from the trees it compares.
+    source: { ...source, sections: fetched.map((f) => f.section) },
+    sections,
+    others,
+    scale,
+    parsed,
+    bytes,
+    size,
+    complete: false,
+  });
   await deps.parse(
     fetched,
     scale,

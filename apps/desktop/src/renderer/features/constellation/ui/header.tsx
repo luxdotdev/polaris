@@ -2,19 +2,12 @@
  * The tab's header (DESIGN.md, Header): the mark, the name, "led by this session · running" and
  * Stats; the progress strip on its own full-width row; the next thing that needs you as a chip.
  */
-import {
-  cn,
-  Input,
-  Kbd,
-  PixelHandIcon,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@polaris/ui";
+import { cn, Input, Kbd, PixelHandIcon } from "@polaris/ui";
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
 import { ConstellationPicker, type PickerProps, pickerShows } from "./picker.tsx";
+import { Clipped } from "./clipped.tsx";
 import { ConstellationMark } from "./glyphs.tsx";
 import { ProgressStrip } from "./strip.tsx";
 
@@ -55,30 +48,24 @@ export const Header = (props: HeaderProps) => {
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2"
       data-testid="constellation-header"
     >
-      {/* The title row: the name keeps its width until the rest is at its least; both show in full on hover. */}
+      {/* The title row: the name keeps its width until the rest is at its least; both show in full on hover or focus. */}
       <span
         className="flex min-w-0 basis-full items-center gap-3"
         data-testid="constellation-title"
       >
         <ConstellationMark />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <h2 className="text-heading-sm text-text-strong min-w-12 shrink truncate">{c.name}</h2>
-          </TooltipTrigger>
-          <TooltipContent>{c.name}</TooltipContent>
-        </Tooltip>
+        <Clipped
+          as="h2"
+          text={c.name}
+          className="text-heading-sm text-text-strong min-w-12 shrink truncate"
+        />
         <span className={cn("flex flex-1 basis-0 items-center gap-3", restMin)}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="text-body text-text-subtle min-w-16 shrink-[100] truncate"
-                data-testid="constellation-state"
-              >
-                {state}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{state}</TooltipContent>
-          </Tooltip>
+          <Clipped
+            as="span"
+            text={state}
+            className="text-body text-text-subtle min-w-16 shrink-[100] truncate"
+            testId="constellation-state"
+          />
           <span className="ml-auto flex min-w-0 shrink items-center gap-3">
             {empty ? null : (
               <StatsPopover

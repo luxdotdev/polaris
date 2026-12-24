@@ -3,7 +3,6 @@
  * foot, at a top-level screen's foot, one image pixel to a device pixel, fading in over its top so
  * the content scrolling behind fades out. Static: no timers, no time-of-day lighting.
  */
-import type { ReactNode } from "react";
 import {
   Dimensions,
   Image,
@@ -13,7 +12,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, Image as SvgImage, LinearGradient, Mask, Rect, Stop } from "react-native-svg";
 import dawnFoot from "../../../../design/assets/scenes/scene-dawn-foot.png";
 import midnightFoot from "../../../../design/assets/scenes/scene-midnight-foot.png";
@@ -37,27 +35,6 @@ export const RIDGE_TOP = deviceLayout.ridgeTop;
 
 /** How far above the foot the scene starts to show: a list that ends here never runs under it. */
 export const HORIZON_CLEAR = Math.ceil(HORIZON_HEIGHT - deviceLayout.fadeTop);
-
-const EDGE_FADE = 32;
-
-/** A fade at the foot of a list that ends above the horizon, so its last row dissolves. */
-export const EdgeFade = () => {
-  const { colours } = useTheme();
-
-  return (
-    <View pointerEvents="none" style={styles.edge}>
-      <Svg width="100%" height={EDGE_FADE}>
-        <Defs>
-          <LinearGradient id="edge-fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={colours.ground} stopOpacity={0} />
-            <Stop offset="1" stopColor={colours.ground} stopOpacity={1} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height={EDGE_FADE} fill="url(#edge-fade)" />
-      </Svg>
-    </View>
-  );
-};
 
 /** Scroll content's bottom padding: MX-C rests the last row 140pt up, clear of the tab pill and hills. */
 export const HORIZON_INSET = 140;
@@ -135,34 +112,7 @@ export const FootScene = ({ theme, width, height, sky }: FootSceneProps) => {
   );
 };
 
-/**
- * A top-level screen on the ground with the horizon over its foot; pad scroll content by
- * HORIZON_INSET. `foot={false}` leaves it out, for a state that raises the horizon (MX-AV).
- */
-export const HorizonScreen = ({
-  children,
-  foot = true,
-}: {
-  readonly children: ReactNode;
-  readonly foot?: boolean;
-}) => {
-  const { colours } = useTheme();
-  const insets = useSafeAreaInsets();
-
-  return (
-    <View style={[styles.screen, { backgroundColor: colours.ground }]}>
-      {/* The scene bleeds under a side cutout (the Duo's cover display); the screen keeps clear. */}
-      <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
-        {children}
-      </View>
-      {foot ? <Horizon /> : null}
-    </View>
-  );
-};
-
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  edge: { position: "absolute", left: 0, right: 0, bottom: 0, height: EDGE_FADE },
   horizon: { position: "absolute", left: 0, bottom: 0, height: HORIZON_HEIGHT, overflow: "hidden" },
   scene: { position: "absolute" },
 });

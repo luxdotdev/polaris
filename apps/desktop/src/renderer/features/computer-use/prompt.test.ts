@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { HostFacts } from "./model.ts";
 import { promptView } from "./prompt.ts";
 
-const studio: HostFacts = { name: "Mac Studio", platform: "macos", local: true };
+const studio: HostFacts = { name: "Vega Studio", platform: "macos", local: true };
 
 const ask = { harness: "Claude Code", app: "Simulator" };
 
@@ -22,7 +22,7 @@ describe("the inline prompt", () => {
 
   test("with Screen Recording missing, it opens that pane and says Accessibility is on", () => {
     expect(promptView(studio, mac(true, false), ask)).toMatchObject({
-      title: "Screen Recording is off on Mac Studio",
+      title: "Screen Recording is off on Vega Studio",
       fix: { kind: "open-setup", permission: "screen-recording" },
       note: "Accessibility on",
     });

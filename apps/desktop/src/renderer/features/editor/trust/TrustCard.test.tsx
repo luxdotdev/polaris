@@ -16,7 +16,7 @@ beforeAll(() => setClientPlatform("darwin"));
 
 afterAll(() => setClientPlatform(null));
 
-const HOST = "mac-studio";
+const HOST = "vega-studio";
 
 const hostId = P.HostId.make("host-1");
 
@@ -160,7 +160,7 @@ const Harness = ({ file, api }: { readonly file: string; readonly api: LanguageA
       status={open.ask.status}
       phase={open.ask.phase}
       workspace="polaris"
-      host="Mac Studio"
+      host="Vega Studio"
       onDecide={(action) => void decideTrust(api, open.key, action)}
     />
   );
@@ -185,7 +185,7 @@ describe("Trust card states", () => {
 
     expect(dialog.getAttribute("data-phase")).toBe("asking");
     expect(dialog.textContent).toContain(
-      "This workspace has TypeScript 7.0.2 and 2 tsconfig plugins. Trusting it runs them on Mac Studio as you, so errors match what tsc reports."
+      "This workspace has TypeScript 7.0.2 and 2 tsconfig plugins. Trusting it runs them on Vega Studio as you, so errors match what tsc reports."
     );
     expect(dialog.textContent).toContain("Change this any time with ⇧⌘P.");
     const buttons = view.getAllByRole("button").map((b) => b.textContent);
@@ -222,7 +222,7 @@ describe("Trust card states", () => {
     );
 
     expect(view.getByRole("alert").textContent).toBe(
-      "Can't reach Mac Studio. Try again when it's back."
+      "Can't reach Vega Studio. Try again when it's back."
     );
     expect(card(view.container)?.getAttribute("data-phase")).toBe("failed");
 
@@ -343,8 +343,8 @@ describe("Trust scopes", () => {
 
 describe("Trust copy", () => {
   test("names only what would run", () => {
-    expect(trustCopy(status({ plugins: [] }), "polaris", "Mac Studio").body).toBe(
-      "This workspace has TypeScript 7.0.2. Trusting it runs it on Mac Studio as you, so errors match what tsc reports."
+    expect(trustCopy(status({ plugins: [] }), "polaris", "Vega Studio").body).toBe(
+      "This workspace has TypeScript 7.0.2. Trusting it runs it on Vega Studio as you, so errors match what tsc reports."
     );
     expect(trustCopy(status({ version: null, plugins: ["one"] }), "polaris", "Pi").body).toBe(
       "This workspace has 1 tsconfig plugin. Trusting it runs them on Pi as you, so errors match what tsc reports."
@@ -381,7 +381,7 @@ describe("What runs, in words", () => {
     });
 
     expect(hostInSentence(host("This Mac", "local"))).toBe("this Mac");
-    expect(hostInSentence(host("Mac Studio", "local"))).toBe("Mac Studio");
+    expect(hostInSentence(host("Vega Studio", "local"))).toBe("Vega Studio");
     expect(hostInSentence(host("This Mac", "ssh"))).toBe("This Mac");
     expect(hostInSentence(host("This Mac", "socket"))).toBe("This Mac");
     expect(hostInSentence(undefined)).toBe("this host");

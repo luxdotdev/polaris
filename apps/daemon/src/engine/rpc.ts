@@ -311,7 +311,7 @@ export const sessionFeed = (
     : Stream.unwrap(
         Effect.map(
           Effect.promise(() => import("../shares/feeds.ts")),
-          (feeds) => feeds.teammateSessionFeed(items)
+          (feeds) => feeds.teammateSessionFeed(items, { sessionId, model: models })
         )
       );
 
@@ -400,13 +400,21 @@ export const turnPage = (
     const capabilities = announcedAll(client.annotations);
     const compat = composeCompat(actorTurnPageFor(capabilities), triggerTurnPageFor(capabilities));
 
-    const page = yield* engine.readTurnPage({
+    const read = yield* engine.readTurnPage({
       sessionId,
       beforeIndex,
       limit,
       subagents: announced(client.annotations, "session.subagents"),
       polarisSubagents: readsAsides(client) && capabilities.includes("session.polaris-subagents"),
     });
+
+    const page =
+      teammateOf(client) === null
+        ? read
+        : yield* Effect.flatMap(
+            Effect.promise(() => import("../shares/feeds.ts")),
+            (feeds) => feeds.teammateTurnPage(read, { sessionId, model: models })
+          );
 
     return compat === null ? page : compat(page);
   });

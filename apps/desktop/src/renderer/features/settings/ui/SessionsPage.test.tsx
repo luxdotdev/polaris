@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { Capability } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -34,10 +35,10 @@ afterEach(() => {
   settingsStore.setState(settingsStore.getInitialState(), true);
 });
 
-const mount = (dotfilesIsGit = true) => {
+const mount = (dotfilesIsGit = true, hosts = [{ ...hostView("mac"), label: "Vega Studio" }]) => {
   const state: AppState = {
     ...initialState,
-    hosts: [{ ...hostView("mac"), label: "Mac Studio" }],
+    hosts,
     hostModels: {
       mac: hostModel([{ id: "polaris" }, { id: "dotfiles", isGitRepo: dotfilesIsGit }]),
     },
@@ -96,7 +97,7 @@ test("a workspace that commits differently names its host, and × makes it follo
   const { card } = mount();
   const accepting = card("Accepting work");
 
-  expect(accepting.getByText("Mac Studio · overrides")).toBeTruthy();
+  expect(accepting.getByText("Vega Studio · overrides")).toBeTruthy();
   expect(accepting.getByText("1 workspace differs")).toBeTruthy();
 
   act(() => {
@@ -112,7 +113,7 @@ test("an override for a workspace that isn't a git repo still names it and its h
   const accepting = card("Accepting work");
 
   expect(accepting.getByText("dotfiles")).toBeTruthy();
-  expect(accepting.getByText("Mac Studio · overrides")).toBeTruthy();
+  expect(accepting.getByText("Vega Studio · overrides")).toBeTruthy();
 });
 
 const suggestedReplies = () => {
@@ -160,6 +161,40 @@ test("suggested replies state the cost once, on the fallback's model", () => {
       "Polaris writes each one with a small request on Haiku 5.5 after each turn."
     )
   ).toBeTruthy();
+});
+
+test("a Daybreak pick names the hosts that use Automatic instead, and nothing without Daybreak", () => {
+  const named = (key: string, label: string, capabilities: ReadonlyArray<Capability>) => {
+    const base = hostView(key);
+
+    return { ...base, label, status: { ...base.status, capabilities: [...capabilities] } };
+  };
+
+  const pick = (daybreak: boolean) =>
+    settingsStore.setState({
+      sessions: {
+        ...DEFAULT_SESSION_PREFS,
+        suggestedReplies: {
+          enabled: true,
+          fallback: { harness: "codex", model: "gpt-6-sol", effort: null, daybreak },
+        },
+      },
+    });
+
+  pick(true);
+  mount(true, [
+    named("mac", "Vega Studio", ["sessions.suggested-replies", "session.daybreak-choices"]),
+    named("attic", "attic-rpi", ["sessions.suggested-replies"]),
+    // It writes no replies at all, so it isn't left out of this.
+    named("vm", "Linux VM", []),
+  ]);
+
+  expect(suggestedReplies().getByTestId("left-out").textContent).toBe(
+    "The daemon on attic-rpi can't write replies with Daybreak yet, so it uses Automatic."
+  );
+
+  act(() => pick(false));
+  expect(suggestedReplies().queryByTestId("left-out")).toBeNull();
 });
 
 test("Schedule times follows Suggested replies and states its cost on the picked model", () => {

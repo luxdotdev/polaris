@@ -46,6 +46,7 @@ export const SCHEDULE_SCENES = [
   "schedule-empty",
   "schedule-offline",
   "schedule-daybreak",
+  "schedule-daybreak-older",
 ] as const;
 
 export type ScheduleScene = (typeof SCHEDULE_SCENES)[number];
@@ -86,7 +87,7 @@ const MACHINE: MachineView = {
   daemon: null,
   key: HOST,
   kind: "local",
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   target: null,
@@ -181,6 +182,18 @@ const session = (id: string, title: string, starter: AgentSession["starter"]) =>
     starter,
   });
 
+const statusOf = (scene: ScheduleScene): ConnectionStatusView => {
+  if (scene === "schedule-offline")
+    return { ...STATUS, state: "offline", since: Date.now() - 12 * 60_000 };
+
+  return scene === "schedule-daybreak-older"
+    ? {
+        ...STATUS,
+        capabilities: STATUS.capabilities.filter((c) => c !== "session.daybreak-choices"),
+      }
+    : STATUS;
+};
+
 const state = (scene: ScheduleScene): AppState => {
   const rows = scene === "schedule-empty" ? [] : schedules();
 
@@ -198,15 +211,12 @@ const state = (scene: ScheduleScene): AppState => {
     hosts: [
       {
         key: HOST,
-        label: "Mac Studio",
+        label: "Vega Studio",
         colour: null,
         alias: null,
         kind: "local",
         proofHarness: false,
-        status:
-          scene === "schedule-offline"
-            ? { ...STATUS, state: "offline", since: Date.now() - 12 * 60_000 }
-            : STATUS,
+        status: statusOf(scene),
       },
     ],
     hostModels: {
@@ -262,8 +272,12 @@ const readTime = (words: string, zone: string) => {
       });
 };
 
+/** Codex alone; `-older` is a Daemon that can't schedule Daybreak. */
+const isDaybreak = (scene: ScheduleScene) =>
+  scene === "schedule-daybreak" || scene === "schedule-daybreak-older";
+
 /** `schedule-daybreak`: Codex alone, its Models as `model/list` reported them (ADR 0147). */
-const CODEX_READY: RequestOutput<"harness.availability"> = {
+export const CODEX_READY: RequestOutput<"harness.availability"> = {
   harnesses: [
     {
       harness: "codex",
@@ -292,7 +306,7 @@ const codexModel = (id: string, name: string, daybreak: "available" | "unavailab
   daybreak,
 });
 
-const CODEX_MODELS: RequestOutput<"harness.models"> = {
+export const CODEX_MODELS: RequestOutput<"harness.models"> = {
   harness: "codex",
   models: [
     codexModel("gpt-6-sol", "GPT-6-Sol", "available"),
@@ -308,11 +322,31 @@ const CODEX_MODELS: RequestOutput<"harness.models"> = {
   fetchedAt: "2026-12-15T00:00:00.000Z",
 };
 
+const SOL_DAYBREAK = {
+  harness: "codex",
+  model: "gpt-6-sol",
+  effort: "high",
+  daybreak: true,
+} as const;
+
+/** Settings → Reviewer in the Daybreak scenes. */
+export const REVIEWER: RequestOutput<"review.reviewerSettings"> = {
+  settings: {
+    default: SOL_DAYBREAK,
+    workspaces: {},
+    onPullRequests: true,
+    onSessions: true,
+    askAboveLines: 2000,
+  },
+  resolved: { choice: SOL_DAYBREAK, source: "settings", note: null },
+};
+
 type Answer = Result<
   | RequestOutput<"harness.models">
   | RequestOutput<"harness.availability">
   | RequestOutput<"schedules.readTime">
   | RequestOutput<"schedules.hostSettings">
+  | RequestOutput<"review.reviewerSettings">
 >;
 
 const answer = (
@@ -320,7 +354,7 @@ const answer = (
   method: RequestMethod,
   input: RequestInput<RequestMethod>
 ): Answer => {
-  const daybreak = scene === "schedule-daybreak";
+  const daybreak = isDaybreak(scene);
 
   if (method === "harness.availability") return { ok: true, value: daybreak ? CODEX_READY : READY };
 
@@ -332,6 +366,8 @@ const answer = (
   if (method === "schedules.hostSettings")
     return { ok: true, value: { agentLimit: 10, timeReader: null } };
 
+  if (method === "review.reviewerSettings" && daybreak) return { ok: true, value: REVIEWER };
+
   return { ok: false, error: { code: "Unsupported", message: "preview" } };
 };
 
@@ -340,7 +376,7 @@ const feed = (scene: ScheduleScene, kind: SubscriptionKind): ReadonlyArray<unkno
 
   if (kind !== "harness.availability") return [];
 
-  return [scene === "schedule-daybreak" ? CODEX_READY : READY];
+  return [isDaybreak(scene) ? CODEX_READY : READY];
 };
 
 const bridge = (scene: ScheduleScene): PolarisApi => ({
@@ -373,8 +409,15 @@ export const mountSchedulePreview = (root: HTMLElement, scene: ScheduleScene) =>
   standInBridge(bridge(scene));
 
   // A saved retired Daybreak default; the app's own settings don't know this fixture Host.
-  if (scene === "schedule-daybreak")
+  if (isDaybreak(scene))
     settingsStore.setState((s) => ({
+      sessions: {
+        ...s.sessions,
+        suggestedReplies: {
+          enabled: true,
+          fallback: { harness: "codex", model: "gpt-6-luna", effort: null, daybreak: true },
+        },
+      },
       sessionDefaults: {
         ...s.sessionDefaults,
         [HOST]: {

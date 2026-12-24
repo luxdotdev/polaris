@@ -3,7 +3,7 @@
  * reach without signing in, per Service of the selected Agent Session's checkout. The sidebar on
  * the ground over the horizon, then one panel: header, routes beside the open route, status bar.
  */
-import { type ExposureService, type Vulnerability } from "@polaris/protocol";
+import { type ExposureService, SendLookup, type Vulnerability } from "@polaris/protocol";
 import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import { type AwayState, ResourceView } from "@polaris/view-state";
 import { Option } from "effect";
@@ -13,10 +13,9 @@ import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
-import { useRequestsApi } from "../../requests/index.ts";
+import { openLoggedSend, useRequestsApi } from "../../requests/index.ts";
 import { polaris } from "../../bridge.ts";
 import { useExposureApi, useExposureSnapshot } from "../data/hooks.tsx";
-import { openProbeSend } from "../data/openSend.ts";
 import { useLinkedVulnerabilities } from "../data/vulnerabilities.ts";
 import {
   isQueued,
@@ -111,8 +110,8 @@ const useActions = (at: ExposureAt) => {
         line,
       }),
     openSend: (id: string) =>
-      void openProbeSend(requests, session, id).then((send) => {
-        if (send === null) return;
+      void openLoggedSend(requests, session, SendLookup.cases.ById.make({ id })).then((opened) => {
+        if (opened !== "opened") return;
         selectSession(session);
         setMode("requests");
       }),

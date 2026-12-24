@@ -19,7 +19,16 @@ import {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { at, event, request, session, sessionId, snapshot, turn } from "./daemon.testing.ts";
+import {
+  at,
+  event,
+  request,
+  session,
+  sessionId,
+  snapshot,
+  suggested,
+  turn,
+} from "./daemon.testing.ts";
 import { applySessionItem, latestSecretOutcome, type SessionFold } from "./fold.ts";
 
 const helper = (id: string, status: Subagent["status"] = "working") =>
@@ -70,6 +79,32 @@ describe("subagents", () => {
       "a completed",
       "b working",
     ]);
+  });
+});
+
+describe("the Suggested Reply", () => {
+  const offered = (sequence: number, index: number) =>
+    event(
+      sequence,
+      DomainEvent.cases.SessionReplySuggested.make({ sessionId, reply: suggested(index) })
+    );
+
+  test("an event for the latest Turn is kept, and one for an older Turn is ignored", () => {
+    const opened = snapshot([{ turn: turn(0) }, { turn: turn(1) }]);
+
+    expect(fold(opened, offered(2, 1))?.session.suggestedReply).toEqual(suggested(1));
+    expect(fold(opened, offered(2, 0))?.session.suggestedReply ?? null).toBeNull();
+  });
+
+  test("a newer Turn clears it", () => {
+    const next = turn(1, { status: "working", endedAt: null });
+
+    const state = fold(
+      snapshot([{ turn: turn(0) }], { suggestedReply: suggested(0) }),
+      event(2, DomainEvent.cases.TurnStarted.make({ turn: next }))
+    );
+
+    expect(state?.session.suggestedReply).toBeNull();
   });
 });
 

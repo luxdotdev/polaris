@@ -5,14 +5,16 @@
 import {
   Schedule,
   carryScheduleAutomaticAt,
+  normalizedPick,
   type ScheduleFiringOutcome,
   type ScheduleId,
   sameScheduleFiring,
   settleScheduleFiring,
   ScheduleFiringOutcome as Outcome,
+  ScheduleTarget,
   type Timestamp,
 } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import type { ReadModel } from "../store/model.ts";
 import type { ScheduleEvent } from "./eventTags.ts";
 
@@ -29,6 +31,21 @@ type Fields = ConstructorParameters<typeof Schedule>[0];
 /** A copy of `schedule` with `patch` applied. */
 export const patchSchedule = (schedule: Fields, patch: Partial<Fields>): Schedule =>
   new Schedule({ ...schedule, ...patch });
+
+/** `target` with a retired Daybreak Blue id mapped forward; the same object when it has none. */
+export const forwardTarget = (target: ScheduleTarget): ScheduleTarget => {
+  if (!Predicate.isTagged(target, "NewSession")) return target;
+  const start = normalizedPick(target.start);
+
+  return start === target.start ? target : ScheduleTarget.cases.NewSession.make({ start });
+};
+
+/** A Schedule as an older Daemon saved it, its retired Daybreak id mapped forward (ADR 0147). */
+export const replayedSchedule = (schedule: Schedule): Schedule => {
+  const target = forwardTarget(schedule.target);
+
+  return target === schedule.target ? schedule : patchSchedule(schedule, { target });
+};
 
 const put = (book: ScheduleBook, schedule: Schedule, made = book.made): ScheduleBook => {
   const schedules = new Map(book.schedules);
@@ -71,11 +88,14 @@ const cancelled = (book: ScheduleBook, id: ScheduleId): ScheduleBook => {
 /** `book` after `event`, committed at `at`. */
 export const foldSchedule = (book: ScheduleBook, event: ScheduleEvent, at: Timestamp) =>
   Match.valueTags(event, {
-    ScheduleCreated: ({ schedule }) => put(book, schedule, book.made + 1),
+    ScheduleCreated: ({ schedule }) => put(book, replayedSchedule(schedule), book.made + 1),
     ScheduleChanged: ({ schedule }) =>
       put(
         book,
-        patchSchedule(schedule, carryScheduleAutomaticAt(book.schedules.get(schedule.id), schedule))
+        patchSchedule(
+          replayedSchedule(schedule),
+          carryScheduleAutomaticAt(book.schedules.get(schedule.id), schedule)
+        )
       ),
     SchedulePaused: ({ scheduleId, reason }) =>
       patch(book, scheduleId, () => ({ state: "paused", pauseReason: reason, nextFiringAt: null })),

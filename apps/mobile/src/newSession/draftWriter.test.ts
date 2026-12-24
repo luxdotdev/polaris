@@ -30,14 +30,14 @@ const memoryStore = () => {
 
 const polaris = draftKey({ hostId: "mac/studio 1", workspaceId: "polaris" });
 
-const dcai = draftKey({ hostId: "lucas-rpi", workspaceId: "dcai" });
+const dcai = draftKey({ hostId: "attic-rpi", workspaceId: "dcai" });
 
 test("each host and workspace keeps its own draft under a key SecureStore accepts", () => {
   const keys = [
     polaris,
     dcai,
     draftKey({ hostId: "mac/studio 1", workspaceId: "dcai" }),
-    draftKey({ hostId: "lucas-rpi", workspaceId: "polaris" }),
+    draftKey({ hostId: "attic-rpi", workspaceId: "polaris" }),
   ];
 
   expect(new Set(keys).size).toBe(4);

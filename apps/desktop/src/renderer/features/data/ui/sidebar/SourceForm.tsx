@@ -97,7 +97,7 @@ const fileProblem = (path: string): string | null => {
   if (path === "") return "Enter the database file's path";
 
   if (!path.startsWith("/") && !/^[a-z]:[\\/]/i.test(path))
-    return "Use the file's full path on the Host, starting with /";
+    return "Use the file's full path on the host, starting with /";
 
   return /[\r\n]/.test(path) ? "The path is one line" : null;
 };
@@ -129,7 +129,7 @@ export const saveErrorText = (error: IpcError, editing: boolean): string => {
 
   return editing
     ? "This data source is no longer in this checkout. Close the form and look again."
-    : `The Host couldn't save it under that name. ${NAME_PROBLEM}, and check the host and database.`;
+    : `The host couldn't save it under that name. ${NAME_PROBLEM}, and check the host and database.`;
 };
 
 const Field = ({
@@ -167,7 +167,7 @@ const NameField = ({ draft, set, editing }: FieldsProps) => {
 };
 
 const passwordHint = (draft: Draft, editing: boolean) => {
-  if (!editing) return "Kept on the Host. Agents never see it.";
+  if (!editing) return "Kept on the host. Agents never see it.";
 
   return draft.clearPassword
     ? "Save removes the saved password."
@@ -290,7 +290,7 @@ const ServerFields = ({ draft, set, ...props }: FieldsProps & { engine: ServerDa
 );
 
 const FileField = ({ draft, set, onPaste }: FieldsProps) => (
-  <Field label="File" hint="The database file's full path on the Host. Polaris opens it read-only.">
+  <Field label="File" hint="The database file's full path on the host. Polaris opens it read-only.">
     <Input
       className="font-mono"
       value={draft.path}

@@ -23,12 +23,16 @@ import {
   GitWatch,
   NotFound,
 } from "@polaris/protocol";
-import { Cause, Effect, Match, Queue, Stream } from "effect";
+import { Cause, Effect, Match, Option, Queue, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { BlobChannel } from "../services.ts";
+import { RequestShare } from "../shares/connection.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { ReadContent, toContent } from "../files/fs.ts";
 import { generatedPaths } from "../reviewer/generated.ts";
-import { computeDiff, DiffNotFound, type DiffResult } from "./diff.ts";
+import type { AttributedDiffOptions, Attribution, TurnsDiff } from "./attribution/index.ts";
+import { computeDiff, DiffNotFound, type DiffResult, type DiffSpec, turnsOf } from "./diff.ts";
+import { GitCommandError } from "./git.ts";
 import { finishingGit, interruptibleGit, interruptibleGitPromise } from "./interrupt.ts";
 import { gitLog } from "./log.ts";
 import { showFile } from "./show.ts";
@@ -93,7 +97,10 @@ const trackingOf = async (cwd: string, status: Status) => ({
 });
 
 /** The file index with each file's `generated` verdict; null where it couldn't be read. */
-const indexWithGenerated = async (diff: DiffResult): Promise<ReadonlyArray<DiffFile>> => {
+const indexWithGenerated = async (
+  diff: DiffResult,
+  own: Attribution | null
+): Promise<ReadonlyArray<DiffFile>> => {
   const { index } = diff;
 
   const generated = await generatedPaths({
@@ -103,20 +110,64 @@ const indexWithGenerated = async (diff: DiffResult): Promise<ReadonlyArray<DiffF
     paths: index.map((file) => file.path),
   }).catch(() => null);
 
-  return index.map(
-    (file) =>
-      new DiffFile({
-        path: file.path,
-        oldPath: file.oldPath,
-        status: file.status,
-        offset: file.offset,
-        length: file.length,
-        additions: file.additions,
-        deletions: file.deletions,
-        binary: file.binary,
-        generated: generated?.has(file.path) ?? null,
-      })
-  );
+  return index.map((file) => {
+    const by = own?.shared.get(file.path) ?? own?.shared.get(file.oldPath ?? file.path);
+
+    const entry = {
+      path: file.path,
+      oldPath: file.oldPath,
+      status: file.status,
+      offset: file.offset,
+      length: file.length,
+      additions: file.additions,
+      deletions: file.deletions,
+      binary: file.binary,
+      generated: generated?.has(file.path) ?? null,
+    };
+
+    return new DiffFile(by === undefined ? entry : { ...entry, alsoChangedBy: by });
+  });
+};
+
+/** What an attributed diff left out is listed this far, and counted past it. */
+const MAX_OTHERS_LISTED = 500;
+
+/** A Teammate's Share covers this Agent Session only: others' files are counted, not named. */
+const whatElse = ({ base, head, others }: Attribution, shared: boolean) => {
+  const files = shared ? [] : others.slice(0, MAX_OTHERS_LISTED);
+
+  return {
+    trees: { base, head },
+    otherChanges: { files, more: others.length - files.length },
+  };
+};
+
+/**
+ * A Teammate's diff is always attributed, whatever its Client asked for, and refused when it
+ * can't be: the rest of the checkout isn't shared (ADR 0153).
+ */
+const readDiff = (
+  store: EventStore["Service"] | null,
+  cwd: string,
+  spec: DiffSpec,
+  options: AttributedDiffOptions
+): Effect.Effect<TurnsDiff, unknown> => {
+  const turns = turnsOf(spec);
+  const teammate = options.teammate === true;
+
+  if (teammate && (store === null || turns === null))
+    return Effect.fail(new Error("Only a diff of the shared session's own changes can be read"));
+
+  return store !== null && turns !== null && (teammate || turns.attributed === true)
+    ? Effect.flatMap(
+        // Loaded with the first diff that asks for it: start-up doesn't pay for it.
+        Effect.promise(() => import("./attribution/index.ts")),
+        ({ attributedDiff }) => attributedDiff(store, cwd, turns, options)
+      )
+    : interruptibleGit({
+        try: async () => ({ diff: await computeDiff(cwd, spec, options), own: null }),
+        catch: (cause) => cause,
+      });
 };
 
 const notFoundOr = (cwd: string) => (cause: unknown) =>
@@ -124,22 +175,39 @@ const notFoundOr = (cwd: string) => (cause: unknown) =>
     ? new NotFound({ what: cause.what, id: cause.id })
     : gitError(cwd)(cause);
 
-export const handleGitDiff = Effect.fn("git.diff")(function* ({
-  cwd,
-  spec,
-}: typeof GitDiff.payloadSchema.Type) {
+/** For a Teammate: git's own words can name files their Share doesn't cover. */
+const withoutPaths = (cwd: string) => (cause: unknown) =>
+  notFoundOr(cwd)(
+    cause instanceof GitCommandError ? new Error("git couldn't read this diff") : cause
+  );
+
+/** `store` tells whose changes are whose; without it a diff holds everything that changed. */
+export const handleGitDiff = Effect.fn("git.diff")(function* (
+  { cwd, spec }: typeof GitDiff.payloadSchema.Type,
+  store: EventStore["Service"] | null = null
+) {
   const workingTree = yield* WorkingTreeFallback;
+  const shared = Option.isSome(yield* Effect.serviceOption(RequestShare));
 
-  const diff = yield* interruptibleGit({
-    try: () => computeDiff(cwd, spec, { workingTree }),
-    catch: notFoundOr(cwd),
-  });
+  const { diff, own } = yield* readDiff(store, cwd, spec, { workingTree, teammate: shared }).pipe(
+    Effect.mapError(shared ? withoutPaths(cwd) : notFoundOr(cwd))
+  );
 
-  const fileIndex = yield* interruptibleGitPromise(() => indexWithGenerated(diff));
+  const fileIndex = yield* interruptibleGitPromise(() => indexWithGenerated(diff, own));
+
   const blobs = yield* BlobChannel;
   const blobId = yield* blobs.offer(diff.bytes);
 
-  return { blobId, size: diff.bytes.byteLength, files: diff.files, fileIndex };
+  const answer: typeof GitDiff.successSchema.Type = {
+    blobId,
+    size: diff.bytes.byteLength,
+    files: diff.files,
+    fileIndex,
+  };
+
+  const attributed: typeof answer = own === null ? answer : { ...answer, ...whatElse(own, shared) };
+
+  return attributed;
 });
 
 export const handleGitShow = Effect.fn("git.show")(function* ({
@@ -241,16 +309,20 @@ export const handleGitSync = ({ cwd, action }: typeof GitSync.payloadSchema.Type
  * Requires `BlobChannel` per request: when the transport provides it per
  * connection through an RpcMiddleware, the handler picks that one up.
  */
-export const GitRpcsLive = GitRpcs.toLayer({
-  "git.status": handleGitStatus,
-  "git.diff": handleGitDiff,
-  "git.show": handleGitShow,
-  "git.init": handleGitInit,
-  "git.stage": handleGitStage,
-  "git.unstage": handleGitUnstage,
-  "git.discard": handleGitDiscard,
-  "git.commit": handleGitCommit,
-  "git.watch": ({ cwd }) => watchGit(cwd),
-  "git.sync": handleGitSync,
-  "git.log": handleGitLog,
-});
+export const GitRpcsLive = GitRpcs.toLayer(
+  Effect.map(EventStore, (store) =>
+    GitRpcs.of({
+      "git.status": handleGitStatus,
+      "git.diff": (payload) => handleGitDiff(payload, store),
+      "git.show": handleGitShow,
+      "git.init": handleGitInit,
+      "git.stage": handleGitStage,
+      "git.unstage": handleGitUnstage,
+      "git.discard": handleGitDiscard,
+      "git.commit": handleGitCommit,
+      "git.watch": ({ cwd }) => watchGit(cwd),
+      "git.sync": handleGitSync,
+      "git.log": handleGitLog,
+    })
+  )
+);

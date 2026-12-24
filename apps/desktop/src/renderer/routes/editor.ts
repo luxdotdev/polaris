@@ -7,6 +7,8 @@
 import type { ReviewCheckout, Workspace, WorkspaceId, Worktree } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { isWindowsPath, joinPath, pathWithin } from "../../shared/hostPath.ts";
+import { resolve as resolveOnHost } from "../features/editor/explorer/model/paths.ts";
 import type { AppState } from "../store/store.ts";
 import type { ShellActions } from "./navigation.ts";
 import { shownWorkspaces, hiddenWorkspaces } from "./topBar.ts";
@@ -54,8 +56,19 @@ export const useEditorOpenRequest = (): EditorOpenRequest | null =>
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 
-/** `path` made absolute against `root`, with `.` and `..` segments folded. */
+/** A path on a Windows Host: its root says so, or without one a drive or share does. */
+const onWindows = (path: string, root: string | null | undefined) =>
+  root ? isWindowsPath(root) && !path.startsWith("/") : isWindowsPath(path);
+
+/**
+ * `path` made absolute against `root`, with `.` and `..` segments folded, in the Host's own
+ * spelling (`C:\…` on Windows). A path under the Host's home (`~/…`) is already whole.
+ */
 export const resolvePath = (path: string, root: string | null | undefined): string => {
+  if (path === "~" || path.startsWith("~/")) return path;
+
+  if (onWindows(path, root)) return resolveOnHost(root ?? "", path);
+
   const joined = path.startsWith("/") || !root ? path : `${trimSlash(root)}/${path}`;
   const parts: Array<string> = [];
 
@@ -69,17 +82,26 @@ export const resolvePath = (path: string, root: string | null | undefined): stri
   return joined.startsWith("/") ? `/${parts.join("/")}` : parts.join("/");
 };
 
-const contains = (root: string, path: string) => {
-  const base = trimSlash(root);
-
-  return path === base || path.startsWith(base === "/" ? "/" : `${base}/`);
-};
+const contains = (root: string, path: string) => pathWithin(path, root) !== null;
 
 /** macOS's top-level links: the Daemon reports real paths (`/private/var/…`), a Workspace may keep the link's. */
 const LINKED = ["/var", "/tmp", "/etc"];
 
-/** `path` spelled the way `root` spells it, when one uses a macOS link and the other its target. */
+const windowsSpelling = (root: string, path: string): string => {
+  const rest = pathWithin(path, root);
+
+  if (rest === null) return path;
+
+  return rest === "" ? root : joinPath(root, rest);
+};
+
+/**
+ * `path` spelled the way `root` spells it: when one uses a macOS link and the other its target,
+ * or on Windows, where case and either slash name the same file.
+ */
 export const spelledAs = (root: string, path: string): string => {
+  if (isWindowsPath(root)) return windowsSpelling(root, path);
+
   if (contains(root, path)) return path;
 
   for (const link of LINKED) {
@@ -159,7 +181,7 @@ export const editorRequest = (
   const resolved = resolvePath(location.path, location.root);
   const model = app.hostModels[location.hostKey];
 
-  if (model === undefined || !resolved.startsWith("/")) return null;
+  if (model === undefined || !(resolved.startsWith("/") || isWindowsPath(resolved))) return null;
 
   // A given Workspace that doesn't hold the file yields to the one that does.
   const contained =

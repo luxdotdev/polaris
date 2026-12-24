@@ -31,7 +31,10 @@ export interface SendInput {
 export interface RequestsApi {
   /** The checkout's `.http` files and environments; the returned function stops watching. */
   readonly watch: (at: RequestsSessionKey, on: Watch<RequestsSnapshot>) => () => void;
-  /** Writes a Request to its file; `previousName` renames the one saved under it. */
+  /**
+   * Writes a Request to its file, over the one saved as `previousName`; null for a new Request,
+   * which a name already in the file refuses.
+   */
   readonly save: (
     at: RequestsSessionKey,
     request: HttpRequest,
@@ -68,7 +71,7 @@ export const liveRequestsApi: RequestsApi = {
   save: (at, request, previousName) =>
     polaris().request(
       "requests.save",
-      previousName === null || previousName === request.name
+      previousName === null
         ? { ...session(at), request }
         : { ...session(at), request, previousName }
     ),

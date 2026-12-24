@@ -129,6 +129,8 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
   const jwts = new Set<string>();
   /** Runs as the gateway is asked to forget a Host. */
   const on = { unregister: () => {} };
+  /** Whether the Account Server's list of agents answers. */
+  const list = { reachable: true };
   let next = 0;
 
   const signedIn = async (init?: RequestInit) =>
@@ -143,6 +145,8 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
 
       return Response.json({ jwt });
     }
+
+    if (path === "/v1/remote-agents" && !list.reachable) return new Response(null, { status: 503 });
 
     if (path === "/v1/remote-agents") return Response.json([...agents.values()]);
     const id = decodeURIComponent(path.replace("/v1/remote-agents/", ""));
@@ -194,7 +198,7 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
   };
 
   /** Every URL a request went to, to show a token never leaves for a host-chosen one. */
-  return { fetch, agents, registered, sent, on };
+  return { fetch, agents, registered, sent, on, list };
 };
 
 const setup = async (options: { gatewayIssuer?: string; refusesEnable?: boolean } = {}) => {
@@ -281,7 +285,20 @@ describe("cutting remote agents off", () => {
     expect(result.ok && result.value.agents.map((a) => [a.name, a.agentId])).toEqual([
       ["Claude", null],
     ]);
+    expect(result.ok && result.value.accessKnown).toBe(true);
     expect(host.config()).not.toBeNull();
+  });
+
+  test("an account server that can't be read leaves each agent's access unknown, not removed", async () => {
+    const { host, services, account, run, gateway, choice } = await setup();
+    await run(enable(host.route, gateway, { accountId: account.id, ...choice }));
+    services.list.reachable = false;
+
+    const result = await run(setGrant(host.route, ["start"], null));
+
+    expect(result.ok && result.value.accountHere).toBe(true);
+    expect(result.ok && result.value.accessKnown).toBe(false);
+    expect(result.ok && result.value.agents.map((a) => a.name)).toEqual(["Claude"]);
   });
 
   test("off turns the route off on the host first, then unregisters it from the gateway", async () => {

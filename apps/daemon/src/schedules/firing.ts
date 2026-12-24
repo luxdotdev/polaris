@@ -19,7 +19,7 @@ import {
   type Timestamp,
   type TurnId,
 } from "@polaris/protocol";
-import { Effect, Match, Predicate } from "effect";
+import { Effect, Match, Predicate, Struct } from "effect";
 import type { Dispatch } from "../engine/dispatch.ts";
 import { type ReadModel, workingTurn } from "../store/model.ts";
 
@@ -175,6 +175,7 @@ const startCommand = (firing: Firing, start: ScheduleStartOptions) =>
     permissionMode: start.permissionMode,
     model: start.model,
     effort: start.effort,
+    ...Struct.pick(start, ["daybreak"]),
     serviceTier: null,
     prompt: firing.schedule.message,
     attachments: [],

@@ -62,6 +62,10 @@ const host = (key: string, capabilities: ReadonlyArray<Capability>, epoch = 1): 
 
 const capable = (key: string, epoch = 1) => host(key, [SUGGESTED_REPLIES_CAPABILITY], epoch);
 
+/** Takes Daybreak in a saved pick too (ENG-1654). */
+const current = (key: string, epoch = 1) =>
+  host(key, [SUGGESTED_REPLIES_CAPABILITY, "session.daybreak-choices"], epoch);
+
 const offline = (key: string): HostView => {
   const base = capable(key);
 
@@ -155,3 +159,49 @@ test("a Host without the capability is skipped silently", async () => {
 
   expect(asked).not.toContain("old");
 });
+
+test("the fallback's Daybreak reaches the Host, and a saved retired id is sent as gpt-6-sol with it", async () => {
+  const luna = { harness: "codex", model: "gpt-6-luna", effort: null };
+
+  stored.studio = { enabled: true, fallback: luna };
+  setUser({ enabled: true, fallback: { ...luna, daybreak: true } });
+  publish([current("studio")]);
+  await act(drained);
+  expect(stored.studio?.fallback).toEqual({ ...luna, daybreak: true });
+
+  act(() => setUser({ enabled: true, fallback: { ...luna, model: "gpt-daybreak-blue-latest" } }));
+  await act(drained);
+  expect(stored.studio?.fallback).toEqual({ ...luna, model: "gpt-6-sol", daybreak: true });
+});
+
+const SOL_WITH_DAYBREAK = {
+  harness: "codex",
+  model: "gpt-6-sol",
+  effort: null,
+  daybreak: true,
+} as const;
+
+test.each([
+  ["a Daybreak pick", SOL_WITH_DAYBREAK],
+  ["a retired Daybreak id", { harness: "codex", model: "gpt-daybreak-blue-latest", effort: null }],
+])(
+  "%s leaves an older Host on Automatic, and isn't written again on a reconnect",
+  async (_, fallback) => {
+    setUser({ enabled: true, fallback });
+    const setHosts = publish([current("studio"), capable("attic")]);
+
+    await act(drained);
+    expect(stored).toEqual({ studio: { enabled: true, fallback: SOL_WITH_DAYBREAK }, attic: ON });
+
+    setHosts([current("studio"), capable("attic", 2)]);
+    await act(drained);
+    expect(
+      fake.sent("sessions.setSuggestedReplies").filter((w) => w.hostKey === "attic")
+    ).toHaveLength(1);
+
+    // Its Daemon is updated: it takes the pick now.
+    setHosts([current("studio"), current("attic", 3)]);
+    await act(drained);
+    expect(stored["attic"]?.fallback).toEqual(SOL_WITH_DAYBREAK);
+  }
+);

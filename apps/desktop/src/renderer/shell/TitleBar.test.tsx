@@ -118,7 +118,7 @@ const onHost = (capabilities: ReadonlyArray<"traces">) => {
   const host = hostView("local");
 
   const mounted = mount({
-    hosts: [{ ...host, label: "Mac Studio", status: { ...host.status, capabilities } }],
+    hosts: [{ ...host, label: "Vega Studio", status: { ...host.status, capabilities } }],
     hostModels: { local: hostModel(workspaces("local", 1)) },
   });
 
@@ -134,7 +134,7 @@ test("without the traces capability, Traces is disabled with its reason and ⌘5
 
   expect(tracesTab().hasAttribute("disabled")).toBe(true);
   expect(tracesTab().querySelector("[title]")?.getAttribute("title")).toBe(
-    "Traces need a newer daemon on Mac Studio"
+    "Traces need a newer daemon on Vega Studio"
   );
   press(commands, "Digit5");
   expect(navigation.current().mode).toBe("orchestrate");

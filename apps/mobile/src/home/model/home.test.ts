@@ -60,7 +60,7 @@ const REACH = [
 
 const keys = (rows: ReadonlyArray<HomeRow>) => rows.map((row) => row.key.split("/").at(-1));
 
-const studio = host("Mac Studio", [
+const studio = host("Vega Studio", [
   snapshot({
     workspaces: [workspace("w1", "polaris"), workspace("w2", "nj-homes")],
     sessions: [
@@ -125,6 +125,22 @@ describe("workspaces", () => {
     expect(home.sections.working).toEqual([]);
   });
 
+  test("a chip says its folder is missing only when no Host can find it", () => {
+    const home = buildHome(
+      [
+        host("studio", [
+          snapshot({ workspaces: [workspace("w1", "gone", true), workspace("w2", "moved", true)] }),
+        ]),
+        host("rpi", [
+          snapshot({ workspaces: [workspace("w3", "moved"), workspace("w4", "here")] }),
+        ]),
+      ],
+      null
+    );
+
+    expect(home.chips.filter((chip) => chip.missing).map((chip) => chip.label)).toEqual(["gone"]);
+  });
+
   test("chips list every workspace once across Hosts, most recently active first", () => {
     const names = Array.from({ length: 12 }, (_, n) => `ws-${String(n).padStart(2, "0")}`);
 
@@ -176,7 +192,7 @@ describe("Hosts that aren't connected", () => {
 describe("a Host named by its tailnet hostname", () => {
   const tailnet = (connection: ConnectionState) => ({
     ...studio,
-    name: "lucas-mac-studio.taild0d828.ts.net",
+    name: "ada-vega-studio.tail0000.ts.net",
     connection,
   });
 
@@ -185,9 +201,9 @@ describe("a Host named by its tailnet hostname", () => {
     const row = home.sections.needsYou[0];
 
     expect(row === undefined ? null : whereLine(row)).toBe(
-      "Claude Code · lucas-mac-studio · polaris"
+      "Claude Code · ada-vega-studio · polaris"
     );
-    expect(home.attention).toBe("lucas-mac-studio reconnecting");
+    expect(home.attention).toBe("ada-vega-studio reconnecting");
   });
 
   test("an IP address stays whole", () => {
@@ -275,14 +291,14 @@ describe("can't reach your hosts", () => {
   });
 
   test("shows the host's own failure line, named by its host only among several", () => {
-    expect(unreachableOf([away("lucas-rpi", "the relay closed the socket (1006)")]).failure).toBe(
+    expect(unreachableOf([away("attic-rpi", "the relay closed the socket (1006)")]).failure).toBe(
       "the relay closed the socket (1006)"
     );
     expect(
-      unreachableOf([away("mac-studio", null), away("lucas-rpi", "ssh: connection refused")])
+      unreachableOf([away("vega-studio", null), away("attic-rpi", "ssh: connection refused")])
         .failure
-    ).toBe("lucas-rpi: ssh: connection refused");
-    expect(unreachableOf([away("lucas-rpi", "")]).failure).toBeNull();
+    ).toBe("attic-rpi: ssh: connection refused");
+    expect(unreachableOf([away("attic-rpi", "")]).failure).toBeNull();
   });
 
   test("says Reconnecting only while a host is still being tried", () => {
@@ -301,7 +317,7 @@ describe("constellation workers", () => {
 
   const home = buildHome(
     [
-      host("Mac Studio", [
+      host("Vega Studio", [
         snapshot({
           sessions: [
             summary(session({ id: "lead", state: "working" })),
@@ -332,7 +348,7 @@ describe("a navigator (ADR 0124)", () => {
   const navigated = (state: "running" | "completed", navigatorState: "idle" | "needs-you") =>
     buildHome(
       [
-        host("Mac Studio", [
+        host("Vega Studio", [
           snapshot({
             sessions: [
               summary(session({ id: "lead", state: "working", updatedAt: minutesAgo(5) })),
@@ -388,7 +404,7 @@ describe("a navigator (ADR 0124)", () => {
   test("a navigator this host doesn't list leaves the constellation row as it was", () => {
     const home = buildHome(
       [
-        host("Mac Studio", [
+        host("Vega Studio", [
           snapshot({
             sessions: [summary(session({ id: "lead", state: "working" }))],
             constellations: [constellation("eng-1166", "lead", "w1", "running", "elsewhere")],

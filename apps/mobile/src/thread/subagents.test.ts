@@ -80,7 +80,7 @@ describe("Subagent rows", () => {
       "subagent neon working antigravity moon 0",
     ]);
     expect(rows.find((row) => row.kind === "subagent")).toMatchObject({
-      subagent: { title: "Review a", model: "gemini-4-neon", report: null },
+      subagent: { title: "Review a", model: "gemini-4-neon", report: null, session: "child" },
     });
   });
 

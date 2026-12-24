@@ -4,6 +4,8 @@
  * Files are parsed (Pierre's `parsePatchFiles`) one slice at a time, so nothing reads the whole patch twice.
  */
 
+import type { ChangedBy } from "@polaris/protocol";
+
 export type PatchFileStatus =
   | "added"
   | "modified"
@@ -24,20 +26,12 @@ export interface PatchFile {
   readonly binary: boolean;
   /** The Daemon's verdict (`DiffFile.generated`); null when it gave none. */
   readonly generated: boolean | null;
+  /** Other Agent Sessions that changed it too, when the changes can't be told apart (ADR 0153). */
+  readonly alsoChangedBy?: ReadonlyArray<ChangedBy> | undefined;
 }
 
 /** `git.diff`'s `fileIndex` entry (protocol `DiffFile`). */
-export interface IndexedFile {
-  readonly path: string;
-  readonly oldPath: string | null;
-  readonly status: PatchFileStatus;
-  readonly offset: number;
-  readonly length: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly binary: boolean;
-  readonly generated: boolean | null;
-}
+export type IndexedFile = PatchFile;
 
 const NEWLINE = 0x0a;
 

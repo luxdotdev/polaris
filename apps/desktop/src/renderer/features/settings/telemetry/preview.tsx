@@ -36,13 +36,13 @@ export const telemetryHosts = (base: HostView, scene: string): ReadonlyArray<Hos
 
   return scene === "telemetry"
     ? [
-        make("studio", "Mac Studio", 0),
+        make("studio", "Vega Studio", 0),
         make("vm", "Linux VM", 1),
         make("pi", "Raspberry Pi 4", 2),
         make("box", "Build box", 3, "reconnecting"),
         make("old", "Old Mac", 0, "needs-attention"),
       ]
-    : [make("studio", "Mac Studio", 0), make("vm", "Linux VM", 1)];
+    : [make("studio", "Vega Studio", 0), make("vm", "Linux VM", 1)];
 };
 
 const hour = (h: number) => `2026-12-09T${String(h).padStart(2, "0")}:00:00.000Z`;

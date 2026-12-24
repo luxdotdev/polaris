@@ -84,5 +84,11 @@ describe("steeredDigest", () => {
     expect(steeredDigest(digests, turn, "steer:a")?.at).toBe(at(1));
     expect(steeredDigest(digests, turn, "steer:b")?.at).toBe(at(2));
     expect(steeredDigest(digests, turn, "steer:u")).toBeNull();
+
+    // SAFETY: as above; only the first steer's digest has arrived.
+    const first = [{ ...base, turnId, steered: true, at: at(1) }] as never;
+
+    expect(steeredDigest(first, turn, "steer:a")?.at).toBe(at(1));
+    expect(steeredDigest(first, turn, "steer:b")).toBeNull();
   });
 });

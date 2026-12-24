@@ -25,6 +25,6 @@ export const elapsed = (ms: number): string => {
   return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 };
 
-/** "Claude Code · Mac Studio · polaris", leaving out what isn't known yet. */
+/** "Claude Code · Vega Studio · polaris", leaving out what isn't known yet. */
 export const subtitle = (parts: ReadonlyArray<string | null>): string =>
   parts.filter((part): part is string => part !== null && part !== "").join(" · ");

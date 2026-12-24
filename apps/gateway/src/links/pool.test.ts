@@ -5,6 +5,7 @@ import {
   generateRelayIdentity,
   generateStaticKeyPair,
   RelayInitiator,
+  RelaySession,
 } from "@polaris/protocol/relay/party";
 import { Effect, Option, Redacted } from "effect";
 import curve from "noise-handshake/dh";
@@ -100,6 +101,25 @@ test("the hybrid init an older Host leaves unanswered is wiped once the link ope
   } finally {
     wiped.mockRestore();
     pool.closeAll();
+    host.stop();
+  }
+});
+
+test("a link that ends wipes its session's transport keys (V-11)", async () => {
+  const host = await startFakeHost(relay.url, defaultHandlers);
+  const { log, closed } = closingLog();
+  const pool = linkPool({ log, seen: () => {} });
+  const link = await linkTo(host);
+  await summarise(pool, link);
+  const wiped = spyOn(RelaySession.prototype, "dispose");
+
+  try {
+    pool.closeAll();
+    await closed;
+
+    expect(wiped).toHaveBeenCalledTimes(1);
+  } finally {
+    wiped.mockRestore();
     host.stop();
   }
 });

@@ -160,7 +160,7 @@ describe("the popover", () => {
       })
     );
 
-    expect(screen().getByText("Run on Mac Studio")).toBeTruthy();
+    expect(screen().getByText("Run on Vega Studio")).toBeTruthy();
     expect(screen().getByText("uv")).toBeTruthy();
     const copy = screen().getByRole("button", { name: "Copy" });
 
@@ -177,7 +177,7 @@ describe("the popover", () => {
         note={PopoverNoteView.Failed({
           text: actionFailure(
             new P.LanguageError({ reason: "not-connected", message: "x", retryable: true }),
-            "Mac Studio"
+            "Vega Studio"
           ),
         })}
         onRun={() => undefined}
@@ -186,7 +186,7 @@ describe("the popover", () => {
     );
 
     expect(screen().getByRole("alert").textContent).toBe(
-      "Can't reach Mac Studio. Try again when it's back."
+      "Can't reach Vega Studio. Try again when it's back."
     );
     expect(
       screen().getByText("Restart TypeScript server").closest("button")?.getAttribute("aria-busy")
@@ -337,7 +337,7 @@ test("repeated failure appears once and never exposes a raw transport placeholde
       message: "Language operation: server-failed",
       retryable: true,
     }),
-    "lucas-rpi"
+    "attic-rpi"
   );
 
   render(

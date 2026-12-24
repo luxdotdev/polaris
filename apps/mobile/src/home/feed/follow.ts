@@ -7,7 +7,7 @@ import { Cause, Effect, Fiber, Predicate, Stream } from "effect";
 import type { DaemonClient } from "@polaris/client/rpc";
 import type { LiveSource } from "@polaris/client/resume";
 import { selfTracer, type SelfSpanHandle } from "../../selfTraces/index.ts";
-import { applyHostItem, emptyHostFeed, type HostFeedState } from "./fold.ts";
+import { emptyHostFeed, hostItemFold, type HostFeedState } from "./fold.ts";
 import { type HostLink, liveSourceOf } from "./link.ts";
 
 export interface FollowedHost {
@@ -77,7 +77,9 @@ export const followHost = (
       Effect.sync(() => {
         subscribing?.end("ok");
         subscribing = null;
-        publish({ state: applyHostItem(followed.state, item), seen: true, error: null });
+        const apply = hostItemFold(link.status().capabilities);
+
+        publish({ state: apply(followed.state, item), seen: true, error: null });
       })
     );
   }).pipe(

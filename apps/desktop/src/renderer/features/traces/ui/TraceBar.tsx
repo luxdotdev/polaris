@@ -2,15 +2,16 @@
  * The 34px trace bar (DESIGN.md, Traces → Trace bar; Paper T1), like Data's connection bar:
  * `TRACE`, the root span, service, duration, span and service counts and the trace id, then
  * "Add to agent session ⌘L", which puts a reference to the trace (and selected span) in the draft.
- * A trace a Send started says "from Requests" and offers "Resend in Requests ⌘6" (Paper Q3).
+ * A trace a Send started says "from Requests" and offers "Resend in Requests ⌘6" (Paper Q3); any
+ * other whose root is an HTTP server span offers "Open as Request" (ENG-811).
  */
 import { REQUESTS_CAPABILITY, type Send, SendLookup, type TraceDetail } from "@polaris/protocol";
 import { Kbd } from "@polaris/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
 import { showBidi } from "../../data/grid/value.ts";
-import { loadSend, useRequestsApi } from "../../requests/index.ts";
+import { draftFromSpan, loadSend, openSpanRequest, useRequestsApi } from "../../requests/index.ts";
 import { useOpenTrace } from "../model/openTrace.ts";
 import { useProfileFocused } from "../model/profile/store.ts";
 import { traceReference } from "../model/reference.ts";
@@ -43,14 +44,20 @@ const useAddTrace = (at: TracesSessionKey, detail: TraceDetail | null, spanId: s
 /** Sends' root spans are service `polaris`; Self-Traces never come from a Send. */
 const SEND_SERVICE = "polaris";
 
+/** Whether the bar may offer Requests: the Host has it, and these aren't Polaris's own traces. */
+const useOffersRequests = ({ hostKey, scope }: TracesSessionKey) => {
+  const capabilities = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.capabilities);
+
+  return scope === undefined && capabilities?.includes(REQUESTS_CAPABILITY) === true;
+};
+
 /** The Send that started the trace, looked up only where one could have; null for any other. */
 const useStartingSend = (at: TracesSessionKey, detail: TraceDetail | null): Send | null => {
   const api = useRequestsApi();
-  const { hostKey, sessionId, scope } = at;
-  const capabilities = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.capabilities);
-  const capable = capabilities?.includes(REQUESTS_CAPABILITY) === true;
+  const { hostKey, sessionId } = at;
+  const offers = useOffersRequests(at);
   const id = detail?.summary.id ?? null;
-  const candidate = capable && scope === undefined && detail?.summary.service === SEND_SERVICE;
+  const candidate = offers && detail?.summary.service === SEND_SERVICE;
   const [found, setFound] = useState<{ traceId: string; send: Send } | null>(null);
 
   useEffect(() => {
@@ -82,6 +89,29 @@ const useResend = (at: TracesSessionKey, send: Send | null) => {
   }, [send, hostKey, sessionId, setMode]);
 };
 
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+/** Opens the root HTTP server span as a new, incomplete Request; null when it isn't one. */
+const useOpenAsRequest = (at: TracesSessionKey, detail: TraceDetail | null) => {
+  const api = useRequestsApi();
+  const { setMode } = useShellActions();
+  const offers = useOffersRequests(at);
+  const { hostKey, sessionId } = at;
+
+  const served = useMemo(() => {
+    const root = detail?.spans.find((s) => s.id === detail.summary.rootSpanId);
+
+    return !offers || root === undefined || draftFromSpan(root, NO_NAMES) === null ? null : root;
+  }, [offers, detail]);
+
+  if (served === null) return null;
+
+  return () =>
+    void openSpanRequest(api, { hostKey, sessionId }, served).then((opened) => {
+      if (opened === "opened") setMode("requests");
+    });
+};
+
 const ACTION =
   "text-caption text-text-subtle hover:text-text-default focus-visible:ring-starlight rounded-control flex shrink-0 cursor-default items-center gap-1.5 px-1 outline-none focus-visible:ring-2";
 
@@ -98,6 +128,7 @@ export const TraceBar = ({
   const add = useAddTrace(at, detail, spanId);
   const send = useStartingSend(at, detail);
   const resend = useResend(at, send);
+  const openAsRequest = useOpenAsRequest(at, detail);
   const commands = useCommands();
   // The open Profile takes ⌘L while focus is in it, however often this re-registers.
   const profileFocused = useProfileFocused(at);
@@ -145,6 +176,17 @@ export const TraceBar = ({
         ) : null}
         {send === null ? null : <span data-testid="trace-bar-from-requests"> · from Requests</span>}
       </span>
+      {send !== null || openAsRequest === null ? null : (
+        <button
+          type="button"
+          onClick={openAsRequest}
+          title="Rebuilt from the root span: no body, and headers may be missing"
+          data-testid="trace-open-as-request"
+          className={ACTION}
+        >
+          Open as request
+        </button>
+      )}
       {send === null ? null : (
         <button type="button" onClick={resend} data-testid="trace-resend" className={ACTION}>
           Resend in Requests

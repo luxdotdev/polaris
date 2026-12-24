@@ -75,4 +75,6 @@ parent; Polaris shows it with the same rows, cards and Output tab as a Harness's
   Polaris Subagent in its own. Clients merge the two into one roster.
 - Spawning without a Grant is a Daemon change that is sensitive to security. Building it needs a
   security loop on the `subagent` tool, the permission cap and Approval routing.
-- The Mobile App shows Polaris Subagents read-only in v1; steering them there is a follow-up.
+- On the Mobile App (ENG-1427) a Polaris Subagent's row opens its own thread, where the composer
+  messages it, and stops it by interrupting its session. A Harness Subagent stops with `StopSubagent`,
+  which a Linked Device may send, where the Host and Harness can stop one. A Teammate gets neither.

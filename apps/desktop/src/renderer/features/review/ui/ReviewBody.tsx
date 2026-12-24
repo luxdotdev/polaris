@@ -26,6 +26,7 @@ import {
   usePublishReviewPlace,
 } from "../../editor-links/index.ts";
 import { CentrePane, setTab, type SessionInfo } from "../overview/index.ts";
+import { OtherChangesLine } from "../../session/ui/OtherChanges.tsx";
 import { DiffPane } from "./DiffPane.tsx";
 import { setTestsHidden } from "../data/testsStore.ts";
 import {
@@ -217,6 +218,7 @@ const Ready = ({
     items: model.items.length,
     complete: diff.complete,
     scale: diff.scale,
+    othersChanged: diff.others !== null,
   });
 
   // A Schema Diff or Route timings stands in for the diff until a file is opened.
@@ -303,6 +305,12 @@ const Ready = ({
             >
               {session !== null && Centre.$is("Diff")(centre) && (
                 <SessionGroupingBar grouping={model.grouping} />
+              )}
+              {(Centre.$is("Diff")(centre) || Centre.$is("Message")(centre)) && (
+                <OtherChangesLine
+                  others={diff.others}
+                  during={diff.source.sections.length === 1 ? "turn" : "turns"}
+                />
               )}
               {Centre.$match(centre, {
                 Diff: () => null,

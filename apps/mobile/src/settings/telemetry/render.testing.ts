@@ -20,6 +20,7 @@ const HOSTS = [
   "ScrollView",
   "Switch",
   "ActivityIndicator",
+  "KeyboardAvoidingView",
 ] as const;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
@@ -40,6 +41,7 @@ export const mockNative = (
     Stop: "Stop",
   }));
   void mock.module("react-native", () => ({
+    AccessibilityInfo: { announceForAccessibility: () => undefined },
     ...Object.fromEntries(HOSTS.map((name) => [name, name])),
     Settings: { get: setting },
     Keyboard: { dismiss: () => undefined },

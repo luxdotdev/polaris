@@ -1,5 +1,7 @@
 /** The API catalog (RFC 9727): a linkset (RFC 9264) pointing at the OpenAPI document and the docs. */
 import { site } from "../../components/links";
+import { DOCS_MCP_PATH } from "../docs-mcp/identity";
+import { SERVER_CARD_PATH, SERVER_CARD_TYPE } from "./mcp-discovery";
 
 export const API_CATALOG_PATH = "/.well-known/api-catalog";
 
@@ -19,6 +21,11 @@ export function apiCatalog() {
         ],
         "service-doc": [{ href: `${site.origin}/docs`, type: "text/html" }],
         "service-meta": [{ href: `${site.origin}/llms.txt`, type: "text/plain" }],
+      },
+      {
+        anchor: `${site.origin}${DOCS_MCP_PATH}`,
+        "service-desc": [{ href: `${site.origin}${SERVER_CARD_PATH}`, type: SERVER_CARD_TYPE }],
+        "service-doc": [{ href: `${site.origin}/docs/mcp-reference`, type: "text/html" }],
       },
     ],
   };

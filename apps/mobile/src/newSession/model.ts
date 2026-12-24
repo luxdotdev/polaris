@@ -8,6 +8,7 @@ import {
   type AttachmentId,
   type Capability,
   Command,
+  CommandRejected,
   type ConnectionState,
   type HarnessKind,
   ModelId,
@@ -20,6 +21,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Option, Predicate, Schema } from "effect";
+import type { ForkableSession } from "./forkSource.ts";
 
 /** How this phone reaches a Host (DESIGN.md, Mobile App: Hosts). */
 export type Route = "relay" | "network";
@@ -40,6 +42,8 @@ export interface SheetHost {
   readonly homeDir: string | null;
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly sessions: ReadonlyArray<SessionUse>;
+  /** Its sessions for "Fork a turn"; null where this phone can't fork (`forkOffer`). */
+  readonly forkable: ReadonlyArray<ForkableSession> | null;
   readonly capabilities: ReadonlyArray<Capability>;
 }
 
@@ -121,7 +125,7 @@ export const lastUsedHarnesses = (host: SheetHost): ReadonlyMap<string, string> 
   return used;
 };
 
-/** The composer's head: "mac-studio / polaris". */
+/** The composer's head: "vega-studio / polaris". */
 export const placeLine = (host: SheetHost, workspace: Workspace): string =>
   `${host.hostName} / ${workspace.name}`;
 
@@ -377,7 +381,10 @@ export const startCommand = (choices: StartChoices): Command => {
 
 /** A caught failure's words for one caption line. */
 export const failureText = (failure: NonNullable<unknown> | null | undefined): string => {
-  if (failure instanceof Error) return failure.message;
+  // The Host's own words: the error's `message` is empty.
+  if (failure instanceof CommandRejected) return failure.reason;
+
+  if (failure instanceof Error) return failure.message || "the host refused it";
 
   return Predicate.isString(failure) ? failure : "Couldn't start the session";
 };

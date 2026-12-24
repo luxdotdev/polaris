@@ -4,18 +4,27 @@
  * `DaemonRpcs`. Built with the Daemon's handlers; it binds itself into the route's `GatewayPeer`.
  */
 import { type ByteTransport, type HarnessKind, RemoteAgentRpcs, makeWire } from "@polaris/protocol";
-import { Effect, Layer, Option, Predicate, Queue } from "effect";
+import {
+  Clock,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Queue,
+  type Scope,
+} from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
 import { Engine } from "../engine/Engine.ts";
 import { Availability } from "../harness/availability/Availability.ts";
-import { modelListing } from "../harness/modelListing.ts";
+import { HarnessModelLists } from "../harness/HarnessRpcs.ts";
 import { GatewayPeer } from "../linkedDevices/route.ts";
 import { remoteCall, type RemotePorts, remoteSummary } from "../mcp/remote/index.ts";
 import { startedBy } from "../mcp/remote/ports.ts";
 import { hostSessionDefaultsAt } from "../mcp/sessions/defaults.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
-import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { VERSION } from "../service/platform.ts";
 import { RemoteAgentRoute } from "./route.ts";
@@ -23,45 +32,70 @@ import { RemoteAgentRoute } from "./route.ts";
 /** The gateway sends small requests; a frame past this is no gateway's. */
 const GATEWAY_WIRE = { maxBlobBytes: 0, maxBufferedBlobBytes: 0, maxQueuedJsonBytes: 1024 * 1024 };
 
+/** How long after a failed listing only a listing someone else got is answered. */
+export const FAILURE_REMEMBERED = Duration.minutes(1);
+
+const NONE: ReadonlyArray<string> = [];
+
+/**
+ * A Harness's Model ids from the Host's shared listing. That listing never caches a failure and
+ * asking again may start the Harness, so a failure is remembered here (ENG-1198).
+ */
+export const listedModels = (list: HarnessModelLists["Service"], scope: Scope.Scope) => {
+  const failedAt = new Map<HarnessKind, number>();
+
+  const ask = Effect.fnUntraced(function* (harness: HarnessKind, starts: boolean) {
+    const failed = failedAt.get(harness);
+    const now = yield* Clock.currentTimeMillis;
+
+    const cacheOnly =
+      !starts || (failed !== undefined && now - failed < Duration.toMillis(FAILURE_REMEMBERED));
+
+    return yield* list({ harness, refresh: false }, cacheOnly).pipe(
+      Effect.map(({ models }) => models.map((model) => model.id)),
+      // A cache-only miss starts nothing, so it doesn't extend the wait.
+      Effect.tapError(() =>
+        cacheOnly
+          ? Effect.void
+          : Effect.map(Clock.currentTimeMillis, (at) => void failedAt.set(harness, at))
+      ),
+      Effect.orElseSucceed(() => NONE)
+    );
+  });
+
+  /** Empty when the Harness gives none within `patience`; without `starts`, only what is cached. */
+  return (harness: HarnessKind, patience: Duration.Input, starts = true) =>
+    // Forked: giving up on a slow listing must not cancel the one other askers share.
+    ask(harness, starts).pipe(
+      Effect.forkIn(scope),
+      Effect.flatMap(Fiber.join),
+      Effect.timeoutOrElse({ duration: patience, orElse: () => Effect.succeed(NONE) })
+    );
+};
+
 const makePorts = Effect.gen(function* () {
   const engine = yield* Engine;
   const store = yield* EventStore;
   const availability = Option.getOrNull(yield* Effect.serviceOption(Availability));
-  const registry = yield* Effect.serviceOption(HarnessRegistry);
-
-  const listed = new Map<HarnessKind, ReadonlyArray<string>>();
-
-  const ask = (harness: HarnessKind) =>
-    Option.match(registry, {
-      onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
-      onSome: (harnesses) =>
-        harnesses.get(harness).pipe(
-          Effect.flatMap(modelListing),
-          Effect.map(({ models }) => models.map((model) => model.id)),
-          Effect.tap((ids) => Effect.sync(() => listed.set(harness, ids))),
-          Effect.timeout("10 seconds"),
-          Effect.orElseSucceed(() => [])
-        ),
-    });
+  const list = yield* HarnessModelLists;
+  const listed = listedModels(list, yield* Effect.scope);
 
   const ports: RemotePorts = {
     store,
     dispatch: engine.dispatch,
-    harnesses: () =>
+    harnesses: (cached) =>
       availability === null
         ? Effect.succeed([])
-        : Effect.map(availability.get(false), (host) =>
+        : Effect.map(availability.get(cached === undefined ? false : "cache-only"), (host) =>
             host.harnesses.map((entry) => ({
               kind: entry.harness,
               ready: entry.status === "ready",
               status: entry.status,
             }))
           ),
-    models: (harness, wanted) => {
-      const cached = listed.get(harness);
-
-      return cached !== undefined || !wanted ? Effect.succeed(cached ?? []) : ask(harness);
-    },
+    // The summary waits less: the gateway gives a Host 5 seconds in all.
+    models: (harness, how) =>
+      listed(harness, how === "wanted" ? "10 seconds" : "3 seconds", how !== "cached"),
     defaults: hostSessionDefaultsAt(),
     idempotency: idempotency(),
     version: VERSION,

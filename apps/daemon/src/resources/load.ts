@@ -27,6 +27,9 @@ export const LOAD_RECHECK_MS = 5000;
 /** Load per core below which a shrunk cap is restored; it shrinks only above 1.0, so it can't flap. */
 export const LOAD_RESTORE = 0.85;
 
+/** The load average under which a cap shrunk on `cores` is restored, to one decimal. */
+export const restoreBelow = (cores: number) => Math.round(cores * LOAD_RESTORE * 10) / 10;
+
 /** Hosts with this many cores keep a floor under the backoff; smaller ones (a Pi 4) go down to one. */
 export const FLOOR_CORES = 8;
 

@@ -11,7 +11,9 @@ export {
   useHarnessModels,
   useHarnessRunning,
   useRunningHarnesses,
+  keepPlanLimitHosts,
   setCodexBarOff,
+  usePlanEvidence,
   usePlanLimits,
 } from "./live.ts";
 
@@ -22,6 +24,8 @@ export { connectModelGate, modelRefusal, whenGranted } from "./sendGate.ts";
 export { limitAge, withoutCodexBar } from "./model/limits.ts";
 
 export { AvailabilityCheck } from "./model/check.ts";
+
+export { DaybreakRow, daybreakFor, daybreakRowOf, withDaybreak } from "./model/daybreak.ts";
 
 export { useGrantedChoice, useModelGate } from "./granted.ts";
 

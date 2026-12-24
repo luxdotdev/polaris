@@ -203,9 +203,11 @@ export const agentCaption = (agent: RemoteAgentView, now: number): string => {
   return `${sessions(agent.sessions)}${used}`;
 };
 
-/** Why an agent has no Revoke: already removed, or its Account isn't signed in here. */
+/** Why an agent has no Revoke: its Account isn't signed in here or can't be read, or it was removed. */
 export const revokeNote = (agent: RemoteAgentView, view: RemoteAgentsView): string | null => {
   if (!view.accountHere) return `Sign in as ${view.account?.login ?? "its account"} to revoke`;
+
+  if (!view.accessKnown) return "Can't check its access right now";
 
   return agent.agentId === null ? "Revoked · can't renew its access" : null;
 };

@@ -66,7 +66,7 @@ const useMove = ({ draft }: Pick<WhereMenuProps, "draft">) => {
   };
 };
 
-/** "Mac Studio": every Host, those not connected listed with their state and not choosable. */
+/** "Vega Studio": every Host, those not connected listed with their state and not choosable. */
 export const HostMenu = (props: WhereMenuProps) => {
   const bar = useBar();
   const move = useMove(props);

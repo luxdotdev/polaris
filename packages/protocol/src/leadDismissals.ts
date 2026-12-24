@@ -89,6 +89,36 @@ export const severityCounts = (entries: ReadonlyArray<{ readonly severity: Sever
     }))
     .filter(({ count }) => count > 0);
 
+/** How many records are at one Severity. */
+export interface SeverityTally {
+  readonly severity: Severity;
+  readonly count: number;
+}
+
+/** What a cut list left out: how many at each Severity, and how many no Severity is known for. */
+export interface LeftOut {
+  readonly bySeverity: ReadonlyArray<SeverityTally>;
+  /** Readings from before V-398 count no Severities, so all of theirs are here. */
+  readonly unknown: number;
+}
+
+/** The `more` entries left out of `shown`, from `all`, how many there are at each Severity. */
+export const leftOutOf = (
+  shown: ReadonlyArray<{ readonly severity: Severity }>,
+  all: ReadonlyArray<SeverityTally>,
+  more: number
+): LeftOut => {
+  const bySeverity = all.flatMap(({ severity, count }) => {
+    const left = count - shown.filter((entry) => entry.severity === severity).length;
+
+    return left > 0 ? [{ severity, count: left }] : [];
+  });
+
+  const counted = bySeverity.reduce((sum, { count }) => sum + count, 0);
+
+  return { bySeverity, unknown: Math.max(0, more - counted) };
+};
+
 /**
  * `entries` as a count reading carries them: the first `LEAD_DISMISSED_MAX` by Severity, notes
  * cut, the total and how many at each Severity, so a cut list says what it left out.

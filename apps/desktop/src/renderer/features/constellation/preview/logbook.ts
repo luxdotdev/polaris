@@ -241,11 +241,14 @@ const build = () => {
       verdict: "approve",
       route: "lead",
       nextAttempt: null,
+      head: "7a1d04b9e",
+      harness: "claude",
+      model: "opus 5.5",
       text: "The handover actions and their invariant match the brief, the diff stays inside the Area, and all three checks pass when re-run on the claimed head. One gap: the new scenario test isn't in the README mapping.",
     })
   );
 
-  // B5: sent back, then lost after a silence, then redispatched on the Mac Studio.
+  // B5: sent back, then lost after a silence, then redispatched on the Vega Studio.
   attempts.push(
     boundary("B5", 1, {
       cause: "Initial",
@@ -270,6 +273,9 @@ const build = () => {
       verdict: "send_back",
       route: "sent_back",
       nextAttempt: 2,
+      head: "2b77e90c4",
+      harness: "claude",
+      model: "opus 5.5",
       text: "2b77e90: the validator rejects every trace with a handover in it; the spec needs the action first (B1).",
     })
   );
@@ -293,7 +299,7 @@ const build = () => {
     at(53, "B5", 2, "worker", "Progress", {
       completed: null,
       total: null,
-      text: "Replaying the 2,400-event recording from apps/daemon/src/verification/fixtures/handover-2026-11-19-lucas-rpi.jsonl on the Pi 4; this takes a while.",
+      text: "Replaying the 2,400-event recording from apps/daemon/src/verification/fixtures/handover-2026-11-19-attic-rpi.jsonl on the Pi 4; this takes a while.",
     }),
     at(38, "B5", 2, "polaris", "Lost", {
       outcome: "lost",
@@ -316,7 +322,7 @@ const build = () => {
     at(37, "B5", 3, "lead", "Brief", {
       title: "Trace validation for the handover log across every Client feed and resume",
       criteria: [],
-      text: "Start from 4e90c3d. Read attempts 1 and 2 in this logbook first: attempt 1 was sent back for the missing handover action, attempt 2 stalled inside the 2,400-event replay. Run the replay on the Mac Studio and post progress every 5 minutes.",
+      text: "Start from 4e90c3d. Read attempts 1 and 2 in this logbook first: attempt 1 was sent back for the missing handover action, attempt 2 stalled inside the 2,400-event replay. Run the replay on the Vega Studio and post progress every 5 minutes.",
     }),
     at(2, "B5", 3, "worker", "Progress", {
       completed: 1850,

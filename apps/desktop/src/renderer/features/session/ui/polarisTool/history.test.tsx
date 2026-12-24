@@ -72,7 +72,7 @@ test("a session read_history read by id reads by its title on the row and the fo
     </AppProvider>
   );
 
-  fireEvent.click(screen.getByRole("button", { name: `Read ${title} · last 1 Turn` }));
+  fireEvent.click(screen.getByRole("button", { name: `Read ${title} · last 1 turn` }));
 
   expect(screen.getByRole("button", { name: `Open ${title}` })).not.toBeNull();
   expect(screen.container.innerHTML).not.toContain("bfc65d59");

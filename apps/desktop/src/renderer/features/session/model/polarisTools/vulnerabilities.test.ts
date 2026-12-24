@@ -330,6 +330,54 @@ describe("Vulnerability tool rows", () => {
     }
   });
 
+  test("a Lead's dismissal reads as what it did, opening to its note and the record (ENG-1641)", () => {
+    const input = { id: "V-9", reason: "false-positive", note: "timingSafeEqual since 2f1c9e0" };
+
+    const dismissed = View.LeadDismissed.make({
+      vulnerability: { ...V9, status: "dismissed" },
+      reason: "False positive",
+      note: "timingSafeEqual since 2f1c9e0",
+    });
+
+    const view = call("vulnerability_dismiss", input, "V-9: Dismissed.", dismissed);
+
+    expect(line(view)).toBe("Dismissed V-9 Medium · False positive");
+    expect(view.caption).toBeNull();
+    expect(view.vulnerabilities?.id).toBe(VulnerabilityId.make("V-9"));
+    expect(listWell(view).prose).toMatchObject([
+      { label: "Note", text: "timingSafeEqual since 2f1c9e0" },
+    ]);
+    expect(listWell(view).lines.map((l) => l.id)).toEqual(["V-9"]);
+  });
+
+  test("a retried dismissal the user has reopened says so", () => {
+    const view = call(
+      "vulnerability_dismiss",
+      { id: "V-9", reason: "wont-fix", note: "Accepted." },
+      "V-9: reopened.",
+      View.LeadDismissed.make({ vulnerability: V9, reason: "Won't fix", note: "Accepted." })
+    );
+
+    expect(view.caption).toBe("reopened by you since");
+  });
+
+  test("a refused dismissal keeps Polaris's finding", () => {
+    const view = call(
+      "vulnerability_dismiss",
+      { id: "V-9", reason: "wont-fix", note: "Accepted." },
+      "E-USER-ONLY: from the text",
+      View.Refused.make({
+        findings: [
+          { code: "E-USER-ONLY", message: "The user reopened V-9", fix: "Leave it Open." },
+        ],
+      }),
+      "failed"
+    );
+
+    expect(view.verb).toBe("Didn't dismiss");
+    expect(view.detail[0]?.text).toBe("the user reopened V-9");
+  });
+
   test("a refused merge reads neutral, with the finding from Polaris's view, not the text", () => {
     const view = call(
       "vulnerability_update",

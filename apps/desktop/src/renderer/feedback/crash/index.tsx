@@ -15,7 +15,7 @@ export const CRASH_PROMPT_DURATION_MS = 20_000;
 export const crashPromptCopy = (prompt: CrashPrompt) => ({
   title:
     prompt.process === "daemon"
-      ? `The Daemon on ${prompt.hostLabel} stopped`
+      ? `The daemon on ${prompt.hostLabel} stopped`
       : "The Desktop App hit an error",
   message:
     prompt.process === "daemon"

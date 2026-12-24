@@ -12,6 +12,8 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import type { AppState, Connection } from "../../../store/store.ts";
 import { DataLayer } from "../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../data/preview/fixtureApi.ts";
+import { RequestsLayer } from "../../requests/index.ts";
+import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { TracesLayer } from "../data/hooks.tsx";
 import { ProfilesLayer } from "../data/profiles.tsx";
 import { fixtureAppState, HOST, host } from "./appState.ts";
@@ -19,6 +21,7 @@ import { fixtureTracesApi } from "./fixtureApi.ts";
 import { withLargeTrace } from "./large.ts";
 import { TracesSettingsLayer } from "../settings/hooks.tsx";
 import { FIXTURE_SESSION, FIXTURE_SNAPSHOTS, type TracesScene } from "./fixtures.ts";
+import { workingState } from "./working.ts";
 import { opensSettings, previewSettingsApi } from "./settings.ts";
 import {
   isStateView,
@@ -29,12 +32,15 @@ import {
   viewProfilesApi,
 } from "./views.ts";
 
-const appState = (view: PreviewView): AppState =>
-  fixtureAppState(
+const appState = (view: PreviewView): AppState => {
+  if (view === "working") return workingState();
+
+  return fixtureAppState(
     view === "reconnecting" || view === "offline" || view === "needs-attention"
       ? { ...host, status: { ...host.status, state: view, attempt: 2 } }
       : host
   );
+};
 
 const isScene = (name: string): name is TracesScene => Object.hasOwn(FIXTURE_SNAPSHOTS, name);
 
@@ -74,13 +80,15 @@ export const mountTracesPreview = (
       <ProfilesLayer api={viewProfilesApi(view)}>
         <TracesSettingsLayer api={previewSettingsApi(hash)}>
           <DataLayer api={fixtureDataApi()}>
-            <App
-              value={{
-                connection,
-                navigation,
-                commands: createCommandRegistry({ platform: "mac" }),
-              }}
-            />
+            <RequestsLayer api={fixtureRequestsApi()}>
+              <App
+                value={{
+                  connection,
+                  navigation,
+                  commands: createCommandRegistry({ platform: "mac" }),
+                }}
+              />
+            </RequestsLayer>
           </DataLayer>
         </TracesSettingsLayer>
       </ProfilesLayer>

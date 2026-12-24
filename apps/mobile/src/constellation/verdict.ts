@@ -48,7 +48,7 @@ export class VerdictRefused extends Error {
   readonly _tag = "VerdictRefused";
 
   constructor(readonly findings: ReadonlyArray<ConstellationFinding>) {
-    super(findings[0]?.message ?? "The Host refused it");
+    super(findings[0]?.message ?? "The host refused it");
   }
 }
 

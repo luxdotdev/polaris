@@ -36,7 +36,6 @@ interface ClaimSnap {
   readonly appliedApprovals: number;
   readonly appliedTells: number;
   readonly maxConcurrent: number;
-  readonly calls: number;
   readonly everDelivered: boolean;
 }
 
@@ -49,11 +48,17 @@ interface Snap {
 /** One action's reply: the snapshot after its round, and what a retry found to resend. */
 interface Outcome {
   readonly after: Snap;
-  /** Claims whose delivery was lost (failed, not refused) when `retryLost` ran. */
-  readonly lostBefore: ReadonlyArray<ClaimSlot>;
-  /** Each claim's step calls (approve and message) before the action. */
-  readonly callsBefore: Readonly<Record<ClaimSlot, number>>;
+  readonly retry: Retry;
 }
+
+interface Retry {
+  /** Claims whose delivery was lost (failed, not refused) when `retryLost` ran. */
+  readonly lost: ReadonlyArray<ClaimSlot>;
+  /** Claims the retry itself sent a step for, not another action of the round. */
+  readonly sent: ReadonlyArray<ClaimSlot>;
+}
+
+const NO_RETRY: Retry = { lost: [], sent: [] };
 
 const CLAIMS = {
   a: {
@@ -84,7 +89,6 @@ interface ClaimCounters {
   readonly appliedTells: Set<CommandId>;
   activeCalls: number;
   maxConcurrent: number;
-  calls: number;
   everDelivered: boolean;
 }
 
@@ -93,7 +97,6 @@ const makeCounters = (): ClaimCounters => ({
   appliedTells: new Set(),
   activeCalls: 0,
   maxConcurrent: 0,
-  calls: 0,
   everDelivered: false,
 });
 
@@ -114,7 +117,6 @@ const applyStep = async (
   commandId: CommandId,
   fault: Fault
 ): Promise<void> => {
-  counters.calls += 1;
   counters.activeCalls += 1;
   counters.maxConcurrent = Math.max(counters.maxConcurrent, counters.activeCalls);
 
@@ -193,7 +195,6 @@ const observeSlot = (h: OutboxHarness, slot: ClaimSlot): ClaimSnap => {
     appliedApprovals: c.appliedApprovals.size,
     appliedTells: c.appliedTells.size,
     maxConcurrent: c.maxConcurrent,
-    calls: c.calls,
     everDelivered: c.everDelivered,
   };
 };
@@ -258,28 +259,39 @@ const deliveriesSettled = (h: OutboxHarness) =>
 
 const runRetryLost = async (h: OutboxHarness, approveFault: Fault, tellFault: Fault) => {
   const lost = SLOTS.filter((slot) => isLost(h, slot));
+  const sent = new Set<ClaimSlot>();
+  const steps = h.steps(approveFault, tellFault);
 
-  h.outbox.retryLost(h.steps(approveFault, tellFault), CLAIMS.a.constellationId);
+  const noting =
+    (step: VerdictSteps["approve"]): VerdictSteps["approve"] =>
+    (input, id) => {
+      sent.add(slotOf(input));
+
+      return step(input, id);
+    };
+
+  h.outbox.retryLost(
+    { approve: noting(steps.approve), tell: noting(steps.tell) },
+    CLAIMS.a.constellationId
+  );
   await deliveriesSettled(h);
 
-  return lost;
+  return { lost, sent: [...sent] };
 };
 
-const runAction = async (h: OutboxHarness, a: Act): Promise<ReadonlyArray<ClaimSlot>> => {
+const runAction = async (h: OutboxHarness, a: Act): Promise<Retry> => {
   if (a.op === "submit") {
     await runSubmit(h, a);
 
-    return [];
+    return NO_RETRY;
   }
 
   if (a.op === "retryLost") return runRetryLost(h, a.approveFault, a.tellFault);
 
   h.outbox.cancel(KEYS[a.slot]);
 
-  return [];
+  return NO_RETRY;
 };
-
-const callsOf = (h: OutboxHarness) => ({ a: h.counters.a.calls, b: h.counters.b.calls });
 
 const flush = async () => {
   for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -288,21 +300,19 @@ const flush = async () => {
 const outboxHost = host<OutboxHarness, Act, Outcome, Snap>({
   open: () => makeHarness(),
   act: async (h, a) => {
-    const callsBefore = callsOf(h);
-    const lostBefore = await runAction(h, a);
+    const retry = await runAction(h, a);
 
     await flush();
 
-    return { after: observeHarness(h), lostBefore, callsBefore };
+    return { after: observeHarness(h), retry };
   },
   round: async (h, actions) => {
-    const callsBefore = callsOf(h);
-    const lost = await Promise.all(actions.map((a) => runAction(h, a)));
+    const retries = await Promise.all(actions.map((a) => runAction(h, a)));
 
     await flush();
     const after = observeHarness(h);
 
-    return lost.map((lostBefore) => ({ after, lostBefore, callsBefore }));
+    return retries.map((retry) => ({ after, retry }));
   },
   observe: (h) => observeHarness(h),
 });
@@ -350,9 +360,9 @@ const checkFindUndelivered = (snap: Snap) => {
 
 /** A retry resends every lost delivery, and delivers it when the Host answers. */
 const checkRetry = (a: Extract<Act, { readonly op: "retryLost" }>, r: Outcome) => {
-  for (const slot of r.lostBefore) {
+  for (const slot of r.retry.lost) {
     assert(
-      r.after[slot].calls > r.callsBefore[slot],
+      r.retry.sent.includes(slot),
       "retry-lost-resends",
       `claim ${slot} was lost and the retry made no call`
     );

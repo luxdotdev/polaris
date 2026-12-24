@@ -12,7 +12,7 @@ import { NAVIGATOR, withNavigator } from "../../sessions/preview/navigatorFixtur
 const waiting = (pending: ApprovalRequest): WaitingSession => ({
   key: "local:s1",
   hostKey: "local",
-  hostLabel: "Mac Studio",
+  hostLabel: "Vega Studio",
   workspace: "polaris",
   branch: "main",
   entry: {

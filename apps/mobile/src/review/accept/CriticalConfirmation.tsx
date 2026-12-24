@@ -4,7 +4,7 @@
  * and the actions stay pinned under them (ENG-580).
  */
 import type { RiskFinding } from "@polaris/protocol";
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,6 +25,7 @@ import {
 } from "./confirmation.ts";
 import { CriticalSheet } from "./CriticalSheet.tsx";
 import type { AcceptReview } from "./useAcceptReview.ts";
+import { DataLabel } from "../../typography/DataLabel.tsx";
 
 export interface CriticalConfirmationProps extends Pick<
   AcceptReview,
@@ -54,14 +55,15 @@ const Diamond = ({ size, color }: { readonly size: number; readonly color: strin
 
 const CriticalRow = ({ finding }: { readonly finding: RiskFinding }) => {
   const styles = useStyles();
+  const { colours } = useTheme();
   const clamped = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
 
   return (
     <View style={styles.critical}>
       <View style={styles.criticalHead}>
-        <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.kicker}>
+        <DataLabel color={colours.severityCriticalText} style={styles.criticalLabel}>
           Critical
-        </Text>
+        </DataLabel>
         <Text
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
           numberOfLines={clamped ? CLAMPED_TITLE_LINES : undefined}
@@ -221,16 +223,8 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: `${colours.severityCritical}14`,
   },
   criticalHead: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: "500",
-    marginTop: 2,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: colours.severityCriticalText,
-  },
+  // Centred on the title's first 20pt line.
+  criticalLabel: { marginTop: 3 },
   criticalTitle: { ...mobileType.label, lineHeight: 20, flex: 1, color: colours.textStrong },
   path: { ...mobileType.index, fontSize: 12, lineHeight: 17, color: colours.textSubtle },
   more: { ...mobileType.footnote, paddingHorizontal: 14, color: colours.textSubtle },

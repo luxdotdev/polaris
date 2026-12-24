@@ -6,7 +6,7 @@ import {
   MAX_PLAINTEXT_CHUNK,
   RelayChannelError,
   RelayInitiator,
-  type RelaySession,
+  RelaySession,
 } from "./channel.ts";
 
 const sameKey = (a: Uint8Array) => (b: Uint8Array) => Buffer.compare(a, b) === 0;
@@ -122,5 +122,25 @@ describe("relay channel", () => {
     expect(reason(() => a.hostSession.open(b.deviceSession.seal(new Uint8Array(4))[0]!))).toBe(
       "malformed"
     );
+  });
+
+  test("a disposed session holds neither transport key and sends nothing, sealed or plain (V-11)", () => {
+    const { hostSession, deviceSession } = linkedPair();
+    const [record] = deviceSession.seal(new Uint8Array(4));
+    const keys = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)] as const;
+
+    const session = new RelaySession(
+      hostSession.tag,
+      hostSession.remoteStatic,
+      hostSession.handshakeHash,
+      ...keys
+    );
+
+    session.dispose();
+    hostSession.dispose();
+
+    expect(keys.map((key) => key.every((byte) => byte === 0))).toEqual([true, true]);
+    expect(reason(() => session.seal(new Uint8Array(4)))).toBe("exhausted");
+    expect(reason(() => hostSession.open(record!))).toBe("exhausted");
   });
 });

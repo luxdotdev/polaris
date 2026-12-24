@@ -124,7 +124,7 @@ export const createAcknowledgedPreparation =
         !sameContext(context, receipt.context) ||
         receipt.acceptedSequence < input.request.fence.requiredSequence
       )
-        throw new Error("The Host buffer acknowledgment changed.");
+        throw new Error("The host buffer acknowledgment changed.");
 
       await unchanged();
     }

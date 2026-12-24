@@ -50,6 +50,7 @@ const scrollFrames = `new Promise((resolve) => {
 })`;
 
 const SHOT_SCENES = new Map([
+  ["shared-checkout-open", "shared-checkout"],
   ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
   ["daybreak-on", "daybreak"],
@@ -57,6 +58,9 @@ const SHOT_SCENES = new Map([
   ["daybreak-denied-picker", "daybreak-denied"],
   ["daybreak-security", "daybreak"],
   ["schedule-daybreak-picker", "schedule-daybreak"],
+  ["schedule-daybreak-older-picker", "schedule-daybreak-older"],
+  ["settings-daybreak-reviewer", "schedule-daybreak"],
+  ["settings-daybreak-replies", "schedule-daybreak"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -258,6 +262,13 @@ const recallSteer = async (page: Page) => {
 
   await input.getByText("And drop the hover shadow").waitFor();
   await page.waitForFunction(`!document.body.textContent.includes("Taking the steer back")`);
+};
+
+/** The quiet line over the diff, opened: the files that changed but aren't the session's. */
+const openOtherChanges = async (page: Page) => {
+  if ((await page.getByTestId("other-file").count()) === 0)
+    await page.getByTestId("other-changes").getByRole("button").first().click();
+  await page.getByTestId("other-file").first().waitFor();
 };
 
 /** The long scene scrolled up by the wheel: the jump-to-latest arrow shows over the composer. */
@@ -515,14 +526,31 @@ const forkDaybreak = async (page: Page) => {
 
 /** A Schedule from a saved retired Daybreak default: GPT-6-Sol, no Daybreak row, and the note. */
 const scheduleDaybreak = async (page: Page) => {
-  await page.getByTestId("daybreak-note").waitFor();
-  await page.getByTestId("model-picker").first().click();
-  await page.getByTestId("model-card").waitFor();
+  if ((await page.getByTestId("model-card").count()) === 0)
+    await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("model-card").getByText("GPT-6-Luna", { exact: true }).waitFor();
+};
+
+/** Settings → `section`, with a Daybreak chip on its Model. */
+const settingsDaybreak = (section: string) => async (page: Page) => {
+  const chip = page.getByRole("combobox", { name: "Daybreak" }).first();
+
+  if ((await chip.count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: section, exact: true }).first().click();
+  }
+
+  await chip.waitFor();
+  await chip.scrollIntoViewIfNeeded();
 };
 
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["shared-checkout-open", openOtherChanges],
   ["fork-daybreak", forkDaybreak],
   ["schedule-daybreak-picker", scheduleDaybreak],
+  ["schedule-daybreak-older-picker", scheduleDaybreak],
+  ["settings-daybreak-reviewer", settingsDaybreak("Reviewer")],
+  ["settings-daybreak-replies", settingsDaybreak("Sessions")],
   ["todos-long-keys", keyTodos],
   ["todos-long-escaped", escapeTodos],
   ["todos-antigravity-open", openTodos],

@@ -1,7 +1,7 @@
 /**
  * A new agent session (Paper MR-4a–4d; the Desktop App's New session page): over the horizon, the
  * kicker, "What should happen next?", where it runs, the composer with its Harness · Model and
- * permission chips, then the Harness cards. Keyboard up, all but the composer collapse (MR-4c).
+ * permission chips, then the Harness cards and Fork a turn. Keyboard up, all but the composer collapse (MR-4c).
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
@@ -17,6 +17,7 @@ import { StartView } from "./startView.ts";
 import { StartChips } from "./StartChips.tsx";
 import { Blocker } from "./Blocker.tsx";
 import { HarnessChoice } from "./HarnessChoice.tsx";
+import { forksToWorktree, ForkView } from "./forkSource.ts";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
 import { CompactTitle, type Where, WhereLine } from "./WhereLine.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
@@ -59,7 +60,13 @@ const Heading = ({
 /** Under the composer: why the start mode or the send isn't what was asked for. */
 const Notes = ({ session }: { readonly session: NewSession }) => {
   const styles = useStyles();
-  const lines = [session.permission.note].filter((line): line is string => line !== null);
+
+  // A fork keeps its session's mode, so nothing about the chip's applies.
+  const forking = !ForkView.$is("Off")(session.fork.view);
+
+  const lines = [forking ? null : session.permission.note].filter(
+    (line): line is string => line !== null
+  );
 
   return lines.map((line) => (
     <Text key={line} style={styles.note} testID="permission-note">
@@ -68,8 +75,15 @@ const Notes = ({ session }: { readonly session: NewSession }) => {
   ));
 };
 
-const worktreeOf = ({ workspace, worktreeCaption, newWorktree, setNewWorktree }: NewSession) =>
-  workspace === null || worktreeCaption === null
+/** A fork's place is the Daemon's rule, not a choice, so the sheet leaves New worktree out. */
+const worktreeOf = ({
+  workspace,
+  worktreeCaption,
+  newWorktree,
+  setNewWorktree,
+  fork,
+}: NewSession) =>
+  workspace === null || worktreeCaption === null || !ForkView.$is("Off")(fork.view)
     ? null
     : {
         on: newWorktree,
@@ -86,7 +100,16 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
   const typing = useKeyboard(true).height > 0;
   const columns = cardColumns(width);
   const { workspace } = session;
-  const where: Where = { host: session.host, workspace, newWorktree: session.newWorktree };
+  const forking = !ForkView.$is("Off")(session.fork.view);
+
+  const where: Where = {
+    host: session.host,
+    workspace,
+    newWorktree: forking
+      ? forksToWorktree(session.fork.view, workspace?.isGitRepo ?? false)
+      : session.newWorktree,
+  };
+
   const place = session.busy ? undefined : () => setPlacing(true);
 
   const editable =
@@ -130,6 +153,7 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
                 unstarted
                 autoFocus={editable && autoFocus === true}
                 canSend={session.why === null}
+                sendsEmpty={forking}
                 onChange={session.draft.setText}
                 attach={session.attachments.input}
                 attaching={session.attachments.staging}

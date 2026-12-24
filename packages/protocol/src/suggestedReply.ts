@@ -31,6 +31,8 @@ export class SuggestedReplyFallback extends Schema.Class<SuggestedReplyFallback>
   harness: HarnessKind,
   model: Schema.NullOr(ModelId),
   effort: Schema.NullOr(ReasoningEffort),
+  /** Daybreak on the request (ADR 0147); absent is off, and only Codex takes it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /** The automatic fallbacks, first ready wins: Codex's small model, then Claude Haiku. */

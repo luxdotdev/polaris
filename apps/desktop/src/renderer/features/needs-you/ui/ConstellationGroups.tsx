@@ -573,7 +573,7 @@ const WorkerContext = ({
         {
           constellationId: group.view.constellation.id,
           target: MessageTarget.cases.Worker.make({ attemptId: id }),
-          text: "Your context is nearly full: compact it, then carry on with your Task.",
+          text: "Your context is nearly full: compact it, then carry on with your task.",
         },
         "Couldn't ask it to compact"
       )

@@ -36,7 +36,7 @@ export const PREVIEW_SESSION = FIXTURE_SESSIONS.overdue.id;
 
 const host: HostView = {
   key: HOST,
-  label: "Mac Studio",
+  label: "Vega Studio",
   colour: null,
   alias: null,
   kind: "local",

@@ -38,7 +38,7 @@ describe("applyDismissed", () => {
   test("an Also item comes back when its session changes, not before", () => {
     const failedAt = (updatedAt: string) =>
       buildInbox({
-        hosts: [host("local", "Mac Studio")],
+        hosts: [host("local", "Vega Studio")],
         models: {
           local: hostModel([{ session: sessionWith("f", { state: "failed", updatedAt }) }]),
         },

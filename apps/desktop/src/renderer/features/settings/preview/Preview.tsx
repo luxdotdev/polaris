@@ -7,7 +7,8 @@
  * no 5-hour window), `appearance`, and Product telemetry: `telemetry` (sending, DO_NOT_TRACK,
  * offline), `telemetry-new` (held, no report yet), `telemetry-error` (the Daemon's RPCs aren't
  * implemented) and `telemetry-notice` (Paper T2); and `constellations` (two Hosts with different
- * worker defaults, a third offline). Its own chunk.
+ * worker defaults, a third offline); and `daybreak-reviewer` and `daybreak-replies` (one of two
+ * Hosts can't save the Daybreak pick). Its own chunk.
  */
 import { Match } from "effect";
 import { createRoot } from "react-dom/client";
@@ -26,6 +27,7 @@ import {
   telemetryAnswer,
   telemetryHosts,
 } from "../telemetry/preview.tsx";
+import { daybreakAnswer, daybreakHosts, isDaybreakScene, seedDaybreakReplies } from "./daybreak.ts";
 import { HOSTS as NEEDS_YOU_HOSTS } from "../../needs-you/preview/fixtures.ts";
 import {
   CODEX_ONLY,
@@ -98,7 +100,7 @@ const bridge = (usage: UsageQueryView | null, limits: Limits, scene: string): Po
       return Promise.resolve(telemetry as never);
     }
 
-    const value = answer(usage, method, hostKey);
+    const value = daybreakAnswer(scene, method, hostKey) ?? answer(usage, method, hostKey);
     const unset = value !== null && "unset" in value;
 
     // SAFETY: each answered method gets its output type; the CodexBar setting answers null.
@@ -141,6 +143,7 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
       (s) => s.startsWith("telemetry"),
       (s) => telemetryHosts(base, s)
     ),
+    Match.when(isDaybreakScene, () => daybreakHosts(base)),
     Match.orElse(() => [base])
   );
 
@@ -158,6 +161,8 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const section: SettingsSection = Match.value(scene).pipe(
     Match.when("appearance", () => "appearance" as const),
     Match.when("constellations", () => "constellations" as const),
+    Match.when("daybreak-reviewer", () => "reviewer" as const),
+    Match.when("daybreak-replies", () => "sessions" as const),
     Match.when(
       (s) => s.startsWith("telemetry"),
       () => "telemetry" as const
@@ -175,6 +180,8 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const value = { connection, navigation, commands: createCommandRegistry({ platform: "mac" }) };
 
   if (scene.startsWith("telemetry")) seedTelemetryChoice(scene === "telemetry-notice");
+
+  if (isDaybreakScene(scene)) seedDaybreakReplies();
 
   if (scene === "telemetry-notice") {
     createRoot(root).render(

@@ -19,6 +19,7 @@ import { Effect, Result, type Schema } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import {
   callerKey,
+  mayStart,
   type RemoteCaller,
   type RemoteHarness,
   type RemotePorts,
@@ -135,7 +136,7 @@ export const delegate = Effect.fn("remote.delegate")(function* (
   if (input.session !== undefined)
     return yield* moreWork(ports, caller, { ...input, session: input.session }, raw);
 
-  if (!caller.config.grant.includes("start"))
+  if (!mayStart(caller))
     return fail(
       "E-NOT-GRANTED",
       `Remote agents may not start sessions on ${host}`,
@@ -152,7 +153,7 @@ export const delegate = Effect.fn("remote.delegate")(function* (
 
   if ("error" in pickedHarness) return pickedHarness.error;
   const harness = pickedHarness.value;
-  const models = input.model === undefined ? [] : yield* ports.models(harness.kind, true);
+  const models = input.model === undefined ? [] : yield* ports.models(harness.kind, "wanted");
 
   if (input.model !== undefined && models.length > 0 && !models.includes(input.model))
     return fail(

@@ -36,7 +36,7 @@ const host = (key: string, label: string, state: HostView["status"]["state"] = "
 
 export const HOSTS: ReadonlyArray<HostView> = [
   host("local", "MacBook Pro"),
-  host("studio", "Mac Studio"),
+  host("studio", "Vega Studio"),
   host("linux-vm", "Linux VM", "reconnecting"),
 ];
 
@@ -91,7 +91,7 @@ const entry: SessionEntry = {
   subagents: [],
 };
 
-/** #88's Review Checkout on the Mac Studio ("checked out"), its summary cached at `h88`. */
+/** #88's Review Checkout on the Vega Studio ("checked out"), its summary cached at `h88`. */
 const checkout88 = new ReviewCheckout({
   id: ReviewCheckoutId.make("c-88"),
   workspaceId: WorkspaceId.make("w-nj"),

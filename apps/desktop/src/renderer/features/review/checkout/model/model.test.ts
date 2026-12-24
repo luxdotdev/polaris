@@ -62,7 +62,7 @@ const input = (patch: Partial<ChipInput> = {}): ChipInput => ({
   host: { label: "Linux VM", state: "connected", since: 0 },
   canCheckOut: true,
   places: 2,
-  firstConnected: "Mac Studio",
+  firstConnected: "Vega Studio",
   noCheckout: CheckoutView.WaitingForHost({ hostKey: "vm" }),
   labelOf: (key) => (key === "vm" ? "Linux VM" : key),
   removed: null,
@@ -125,8 +125,8 @@ describe("chipView", () => {
 
     const offline = chipView(input({ host: { label: "Linux VM", state: "offline", since: 0 } }));
 
-    expect(offline).toEqual({ kind: "offline", host: "Linux VM", next: "Mac Studio" });
-    expect(chipAction(offline)).toEqual({ kind: "move", label: "Check out on Mac Studio" });
+    expect(offline).toEqual({ kind: "offline", host: "Linux VM", next: "Vega Studio" });
+    expect(chipAction(offline)).toEqual({ kind: "move", label: "Check out on Vega Studio" });
     expect(
       chipAction(
         chipView(
@@ -272,7 +272,7 @@ describe("hosts", () => {
   ];
 
   const hosts: ReadonlyArray<PlaceHost> = [
-    { key: "studio", label: "Mac Studio", local: false, state: "connected", latencyMs: 4 },
+    { key: "studio", label: "Vega Studio", local: false, state: "connected", latencyMs: 4 },
     { key: "vm", label: "Linux VM", local: false, state: "connected", latencyMs: 18.4 },
     { key: "local", label: "MacBook Pro", local: true, state: "offline", latencyMs: null },
   ];
@@ -314,7 +314,7 @@ describe("hosts", () => {
         current: true,
       }),
       expect.objectContaining({
-        label: "Mac Studio",
+        label: "Vega Studio",
         caption: "nj-homes-choice",
         trailing: "4 ms",
         current: false,

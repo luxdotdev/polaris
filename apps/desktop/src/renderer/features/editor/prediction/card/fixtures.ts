@@ -28,7 +28,7 @@ const endpoint = (url: string, ...models: string[]) => ({ kind: "openai" as cons
 
 export const INSPECTION: PredictionInspection = {
   clientLabel: "This Mac",
-  hostLabel: "Mac Studio",
+  hostLabel: "Vega Studio",
   client: {
     machine: machine(36, "Apple M3 Pro"),
     endpoints: [endpoint("http://127.0.0.1:8080", MELLUM, QWEN, "qwen3-coder-30b-a3b")],
@@ -211,7 +211,7 @@ export const SCENES: ReadonlyArray<readonly [string, CardInput]> = [
     "next-edit",
     {
       ...BASE,
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       inspection: withManaged(managed(phases.Serving.make({}))),
       result: SWEEP_SERVED,
       server: null,
@@ -225,7 +225,7 @@ export const SCENES: ReadonlyArray<readonly [string, CardInput]> = [
     "serving-ollama",
     {
       ...BASE,
-      hostName: "Mac Studio",
+      hostName: "Vega Studio",
       inspection: {
         ...INSPECTION,
         client: { ...INSPECTION.client, endpoints: [] },
@@ -237,7 +237,7 @@ export const SCENES: ReadonlyArray<readonly [string, CardInput]> = [
       result: {
         ...SERVED,
         model: OLLAMA_MELLUM,
-        machine: "Mac Studio",
+        machine: "Vega Studio",
         side: "host",
         endpoint: { kind: "ollama", url: "http://10.0.0.12:11434" },
         latency: { p50: 186, last: 171, count: 31 },
@@ -261,7 +261,7 @@ export const SCENES: ReadonlyArray<readonly [string, CardInput]> = [
         name,
         {
           ...BASE,
-          hostName: "Mac Studio",
+          hostName: "Vega Studio",
           inspection,
           server: null,
           memory: null,

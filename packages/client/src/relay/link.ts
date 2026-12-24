@@ -108,7 +108,7 @@ export const linkDevice = Effect.fn("linkDevice")(function* (
     reconnect: false,
   });
 
-  yield* Effect.tryPromise({
+  const session = yield* Effect.tryPromise({
     try: () =>
       openSession(
         socket,
@@ -122,6 +122,9 @@ export const linkDevice = Effect.fn("linkDevice")(function* (
         message: `${link.hostName} didn't answer. The link may be used or expired, or the host is offline.`,
       }),
   }).pipe(Effect.ensuring(Effect.sync(() => socket.stop())));
+
+  // Only the Host's answer was wanted: nothing is sent over this session.
+  session.dispose();
 
   return linkedHosts(envelope);
 });

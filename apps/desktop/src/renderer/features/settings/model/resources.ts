@@ -17,7 +17,14 @@ export interface WorkerCap {
   /** While load holds the cap back: the slots granted now, under `cap` (ENG-1258). */
   readonly effective?: number | undefined;
   /** While held back: the one-minute load average and the cores it is measured against. */
-  readonly load?: { readonly average: number; readonly cores: number } | undefined;
+  readonly load?:
+    | {
+        readonly average: number;
+        readonly cores: number;
+        /** The load average that gives the cap back; absent from an older Daemon. */
+        readonly restoreBelow?: number | undefined;
+      }
+    | undefined;
 }
 
 export interface HostResourcesSnapshot {
@@ -94,11 +101,16 @@ export const isAutomatic = (cap: WorkerCap) => cap.cap === cap.default;
 /** The slots a worker can take now: the cap in force, or fewer while load holds it back. */
 export const capNow = (cap: WorkerCap) => cap.effective ?? cap.cap;
 
-/** "Load 87 on 12 cores holds the cap of 12 at 3", or null while nothing holds it back. */
-export const heldBackLine = (cap: WorkerCap): string | null =>
-  cap.effective === undefined || cap.load === undefined
-    ? null
-    : `Load ${cap.load.average} on ${cap.load.cores} cores holds the cap of ${cap.cap} at ${cap.effective}`;
+/** "Load 87 on 12 cores holds the cap of 12 at 3 · back to 12 below load 10.2"; null when not held. */
+export const heldBackLine = (cap: WorkerCap): string | null => {
+  if (cap.effective === undefined || cap.load === undefined) return null;
+  const { average, cores, restoreBelow } = cap.load;
+  const held = `Load ${average} on ${cores} cores holds the cap of ${cap.cap} at ${cap.effective}`;
+
+  return restoreBelow === undefined
+    ? held
+    : `${held} · back to ${cap.cap} below load ${restoreBelow}`;
+};
 
 /** "2 of 4 working · 1 waiting for a slot", counted against the slots open now. */
 export const capLine = (cap: WorkerCap) => {

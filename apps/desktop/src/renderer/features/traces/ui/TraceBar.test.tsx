@@ -1,9 +1,18 @@
 /** "Resend in Requests ⌘6" in the trace bar, only on a trace a Send started (Paper Q3; ENG-809). */
-import { REQUESTS_CAPABILITY, Send, SessionId, type TraceDetail, TraceId } from "@polaris/protocol";
+import {
+  HttpRequest,
+  RequestFile,
+  REQUESTS_CAPABILITY,
+  Send,
+  SessionId,
+  type TraceDetail,
+  TraceId,
+} from "@polaris/protocol";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { RequestsApi } from "../../requests/data/api.ts";
 import { RequestsLayer } from "../../requests/data/hooks.tsx";
+import { NEW_REQUEST_FILE } from "../../requests/model/draft.ts";
 import { clearRequestsView, requestsView } from "../../requests/model/store.ts";
 import { drained } from "../../session/drain.testing.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
@@ -54,10 +63,16 @@ const sendFor = (detail: TraceDetail, ref: Send["requestRef"]) =>
   });
 
 /** The bar over `detail`, with the Requests calls counted; `capable` is the Host's `requests`. */
-const mount = (detail: TraceDetail, sends: ReadonlyArray<Send>, capable = true, active = true) => {
+const mount = (
+  detail: TraceDetail,
+  sends: ReadonlyArray<Send>,
+  capable = true,
+  active = true,
+  files?: ReadonlyArray<RequestFile>
+) => {
   const fake = scripted(() => [detail]);
   const { store, navigation, commands, wrapper: Wrapper } = providers(fake.api);
-  const base = fixtureRequestsApi({ sends });
+  const base = fixtureRequestsApi(files === undefined ? { sends } : { sends, files });
   const lookups: Array<string> = [];
 
   const api: RequestsApi = {
@@ -127,6 +142,67 @@ test.each([
   expect(screen.queryByTestId("trace-resend")).toBeNull();
   expect(screen.queryByTestId("trace-bar-from-requests")).toBeNull();
   expect(lookups.length).toBe(asked);
+});
+
+test("Open as Request opens the root HTTP server span as an incomplete draft, and sends nothing", async () => {
+  const { navigation, commands } = mount(BASE, []);
+
+  fireEvent.click(await screen.findByTestId("trace-open-as-request"));
+
+  await settle();
+  const view = requestsView(AT);
+
+  expect(navigation.store.getState().mode).toBe("requests");
+  expect(view.open === null ? undefined : view.drafts[view.open]).toMatchObject({
+    method: "POST",
+    url: "http://localhost:3000/invoices/overdue",
+    incomplete: true,
+    line: null,
+  });
+  expect(view.picked).toEqual({});
+  // ⌘6 keeps only switching to Requests: it never opens a draft on its own.
+  expect(commands.enabled("view.requests")).toBe(false);
+});
+
+test("Open as Request never takes a saved Request's name, so saving it can't replace that one", async () => {
+  const saved = new HttpRequest({
+    file: NEW_REQUEST_FILE,
+    name: "POST /invoices/overdue",
+    method: "POST",
+    url: "{{base}}/invoices/overdue",
+    headers: [],
+    body: "{}",
+    line: 1,
+  });
+
+  mount(BASE, [], true, true, [
+    new RequestFile({ path: NEW_REQUEST_FILE, requests: [saved], parseErrors: [] }),
+  ]);
+
+  fireEvent.click(await screen.findByTestId("trace-open-as-request"));
+  await settle();
+  const view = requestsView(AT);
+
+  expect(view.drafts[view.open ?? ""]?.name).toBe("POST /invoices/overdue 2");
+});
+
+test("a Send's trace offers Resend, not Open as Request", async () => {
+  const detail = traceOf("polaris");
+
+  mount(detail, [sendFor(detail, null)]);
+  await screen.findByTestId("trace-resend");
+
+  expect(screen.queryByTestId("trace-open-as-request")).toBeNull();
+});
+
+test.each([
+  ["whose root isn't an HTTP server span", FIXTURE_DETAILS[1]!, true],
+  ["on a Host whose Daemon lacks requests", BASE, false],
+] as const)("a trace %s gets no Open as Request", async (_name, detail, capable) => {
+  mount(detail, [], capable);
+  await screen.findByTestId("trace-bar");
+
+  expect(screen.queryByTestId("trace-open-as-request")).toBeNull();
 });
 
 test("Resend opens Requests with the saved Request the Send sent selected", async () => {

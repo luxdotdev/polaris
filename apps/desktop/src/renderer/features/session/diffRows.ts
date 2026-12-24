@@ -3,6 +3,7 @@
  * list: each file is a header, its hunks and lines (unless folded) and a foot.
  */
 import type { DiffFile, DiffLine } from "./model/diff.ts";
+import { alsoChangedText } from "./model/otherChanges.ts";
 
 export type DiffRow =
   | {
@@ -71,6 +72,12 @@ const fileBody = (file: DiffFile, marks: ReadonlySet<string>): ReadonlyArray<Dif
   ]);
 };
 
+/** Says the file holds others' changes too, before any of them is read as this session's. */
+const sharedNote = ({ path, alsoChangedBy }: DiffFile): ReadonlyArray<DiffRow> =>
+  alsoChangedBy === undefined
+    ? []
+    : [{ kind: "note", key: `${path}:shared`, text: alsoChangedText(alsoChangedBy) }];
+
 export const diffRows = (
   files: ReadonlyArray<DiffFile>,
   folded: ReadonlySet<string>,
@@ -83,7 +90,13 @@ export const diffRows = (
 
     if (isFolded) return [...gap, head];
 
-    return [...gap, head, ...fileBody(file, marks), { kind: "foot", key: `foot:${file.path}` }];
+    return [
+      ...gap,
+      head,
+      ...sharedNote(file),
+      ...fileBody(file, marks),
+      { kind: "foot", key: `foot:${file.path}` },
+    ];
   });
 
 /** The tab stop `white-space: pre` uses (CSS `tab-size`'s default). */

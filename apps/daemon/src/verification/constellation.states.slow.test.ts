@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
 import { Match, Struct } from "effect";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   CheckReceipt,
   Claim,
@@ -12,7 +10,6 @@ import {
   TurnItem,
   WorkerPlacement,
   type ConstellationCommand,
-  type DomainEvent,
   type EvidenceTier,
 } from "@polaris/protocol";
 import { decideConstellation } from "../engine/constellation.ts";
@@ -21,7 +18,6 @@ import {
   B,
   C,
   CID,
-  HOST,
   LEAD,
   WS,
   ctx,
@@ -38,6 +34,7 @@ import {
   foldReference,
   referenceState,
 } from "./constellation.reference.testing.ts";
+import { traceBatch, type TraceBatch, writeTrace } from "./constellationTrace.testing.ts";
 
 for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<EvidenceTier>) {
   test(`unstarted Tasks become ready after accepted ${tier} evidence; restart preserves the model`, () => {
@@ -45,7 +42,7 @@ for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<
 
     let record: ConstellationRecord | undefined;
 
-    const batches: Array<{ hostId: string; events: ReadonlyArray<DomainEvent> }> = [];
+    const batches: Array<TraceBatch> = [];
 
     const run = (command: ConstellationCommand, context: ConstellationContext = ctx()) => {
       const decision = decideConstellation(record, command, context);
@@ -53,7 +50,7 @@ for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<
       expect(decision.rejection).toBeNull();
       record = foldDecision(record, decision.events);
       foldReference(reference, decision.events);
-      batches.push({ hostId: HOST, events: decision.events });
+      batches.push(traceBatch(decision.events, true, context.offlineSessionIds));
 
       for (const p of projectTasks(record))
         expect(p.state).toBe(referenceState(reference, p.taskId));
@@ -149,12 +146,6 @@ for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<
 
     expect(projectTasks(restored!)).toEqual(projectTasks(accepted));
 
-    if (process.env.POLARIS_TRACE_DIR !== undefined) {
-      mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
-      writeFileSync(
-        join(process.env.POLARIS_TRACE_DIR, `states-${tier}.json`),
-        JSON.stringify({ version: 1, ownerHostId: HOST, batches })
-      );
-    }
+    writeTrace(`states-${tier}`, batches);
   });
 }

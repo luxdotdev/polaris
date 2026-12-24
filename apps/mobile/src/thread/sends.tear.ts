@@ -3,7 +3,7 @@
  * Turns showing before or after them, the Host going away, and Send again on what failed.
  */
 import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
-import { Command } from "@polaris/protocol";
+import { Command, CommandId } from "@polaris/protocol";
 import { Match } from "effect";
 import { sessionId } from "./daemon.testing.ts";
 import type { SendEvent } from "./sendMachine.ts";
@@ -38,6 +38,8 @@ interface App {
 type Act =
   /** `reuse` repeats a refused message's words, as "continue" is typed again. */
   | { readonly op: "submit"; readonly reuse?: number }
+  /** New session left a prompt whose answer was lost (`Handoff`); the Host has it, or never got it. */
+  | { readonly op: "handed"; readonly applied: boolean }
   | { readonly op: "answer"; readonly index: number; readonly as: "ok" | "refuse" | "lose" }
   | { readonly op: "dropBeforeHost"; readonly index: number }
   | { readonly op: "turn" }
@@ -145,6 +147,27 @@ const submit = (app: App, reuse: number | undefined) => {
   });
 };
 
+/** Only a new session's first message, before any other. */
+const handed = (app: App, applied: boolean) => {
+  if (app.messages.length > 0 || app.turnCount > 0) return;
+  const prompt = "message 0";
+  const commandId = CommandId.make("sent-by-new-session");
+
+  const record = app.outbox.addLost(
+    { text: prompt, attachments: [], command: command(prompt) },
+    { commandId, error: "lost" }
+  );
+
+  app.messages.push({
+    id: record.id,
+    prompt,
+    truth: applied ? "applied" : "lost-unapplied",
+    shown: false,
+    lost: true,
+    heldId: commandId,
+  });
+};
+
 /** Send again, only with nothing pending (the controller's `sendAgain`). */
 const again = (app: App, target: Message) => {
   if (!distinct(app.messages, target.prompt, app.messages.indexOf(target))) return;
@@ -158,6 +181,8 @@ const run = (app: App, a: Act) => {
   const target = "index" in a ? app.messages[a.index] : undefined;
 
   if (a.op === "submit") return submit(app, a.reuse);
+
+  if (a.op === "handed") return handed(app, a.applied);
 
   if (a.op === "turn") return showTurn(app);
 
@@ -238,6 +263,12 @@ export default test<Act, undefined, { outbox: typeof outboxHost }>({
     const list: Choice<Act>[] = [choice<Act>({ op: "turn" }, 3)];
 
     list.push(...submits(s));
+
+    if (s.messages.length === 0)
+      list.push(
+        choice<Act>({ op: "handed", applied: true }),
+        choice<Act>({ op: "handed", applied: false })
+      );
     list.push(choice<Act>({ op: s.away ? "back" : "away" }));
 
     // The source waits for the Host: nothing answers while it is away.
