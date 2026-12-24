@@ -47,7 +47,12 @@ valueless `Provided` decision is committed.**
 - **A secret the user types.** A shell command the user types (`RunShellCommand`) that holds a
   live secret is recorded redacted, in the Turn's prompt and `shellCommand` as in its command
   item, and runs with the value as typed (decided 2026-12-23, ENG-1500). Retry of that Turn
-  starts from the record, so it runs the redacted text.
+  would start from the record and run the redacted text, so it is refused and asks the user to
+  type the command again (decided 2026-12-24, ENG-1776). A command typed with a literal
+  `[secret]` is refused too.
+- **Failures and logs.** What the Daemon records when a session fails, a send is refused or a steer
+  doesn't go in may quote the Harness, so it is redacted as it is recorded. The Daemon's log and its
+  Self-Trace logs redact every line where they are written, not where they are logged (ENG-1775).
 - **Clients.** The Desktop App and Mobile App answer. Extensions skip the kind. A push names only
   the label and opens the card; it has no quick action.
 

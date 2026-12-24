@@ -12,7 +12,13 @@ import {
   waitingOnBackgroundWork,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
-import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import {
+  canAdoptLimitedTurn,
+  commandWasRedacted,
+  harnessTurn,
+  takesTurn,
+  turnRefusal,
+} from "./session.turns.ts";
 import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
@@ -117,12 +123,14 @@ const continueTurn = ({ context }: { context: Context }, enq: Enqueue) => {
   });
 };
 
-/** A Failed last Turn's prompt goes again as a new Turn, like a sent one. */
+/** A Failed last Turn's prompt goes again as a new Turn, like a sent one, if the log has it whole. */
 const retryTurn = (
   { context, event }: { context: Context; event: { type: "turn.retry"; turn: Turn } },
   enq: Enqueue
 ) => {
-  if (lastTurn(need(context))?.status !== "failed") return undefined;
+  const last = lastTurn(need(context));
+
+  if (last?.status !== "failed" || commandWasRedacted(last)) return undefined;
 
   return sendTurn({ context, event: { type: "turn.send", turn: event.turn } }, enq);
 };
