@@ -180,6 +180,13 @@ const availabilityOf = Effect.fnUntraced(function* (
 
   if (row?.status === "not-installed") return yield* missing(driver.kind);
 
+  if (row?.status === "unsupported")
+    return yield* rejection(
+      "E-SUBAGENT-AVAILABILITY",
+      `${driver.kind} isn't supported on this Host.`,
+      "Choose a different model and Harness."
+    );
+
   if (row?.status === "needs-sign-in")
     return yield* rejection(
       "E-SUBAGENT-SIGNED-OUT",

@@ -346,7 +346,7 @@ describe("host model", () => {
 
     const entry = model.sessions.get(sessionId);
 
-    expect(entry?.lastTurnId).toBe("t-continued");
+    expect(entry?.lastTurnId).toBe(TurnId.make("t-continued"));
     expect(entry?.userTurn).toEqual({
       id: turn.id,
       startedAt: turn.startedAt,

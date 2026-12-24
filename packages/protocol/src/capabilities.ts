@@ -166,6 +166,11 @@ export const Capability = Schema.Literals([
   "harness.commands",
   /** `harness.availability` and `harness.watchAvailability`: each Harness's status on this Host. */
   "harness.availability",
+  /**
+   * The Client knows the Harness status `unsupported`. A Daemon answers a Client without it with
+   * `not-installed` instead (ENG-1787).
+   */
+  "harness.unsupported-status",
   /** `harness.spinnerVerbs`: Claude Code's `spinnerVerbs` setting on this Host. */
   "harness.spinner-verbs",
   "workspace.setup",

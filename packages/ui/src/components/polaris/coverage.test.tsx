@@ -117,6 +117,26 @@ describe("HarnessChoice", () => {
     expect(onValueChange).toHaveBeenCalledWith("codex");
   });
 
+  test("a Harness with no build for the Host can't be chosen and offers no setup (ENG-1787)", () => {
+    const { getAllByRole, queryByRole } = render(
+      <HarnessChoice
+        aria-label="Harness"
+        value="claude"
+        onValueChange={() => undefined}
+        harnesses={[
+          { kind: "claude", caption: "Opus 5" },
+          { kind: "codex", caption: "GPT-5.4", status: "unsupported" },
+        ]}
+      />
+    );
+
+    const [, codex] = getAllByRole("radio");
+
+    expect(codex?.textContent).toBe("CodexNot supported on this host");
+    expect(codex?.hasAttribute("disabled")).toBe(true);
+    expect(queryByRole("link")).toBeNull();
+  });
+
   test("a Harness that isn't installed shows the setup line and a docs link only", () => {
     const { container, getAllByRole, getByRole } = render(
       <HarnessChoice

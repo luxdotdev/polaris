@@ -26,6 +26,8 @@ export interface TableReader {
   readonly title: string;
   readonly harness: HarnessKind;
   readonly turn: number;
+  /** The Turn its query runs in, which Stop names. */
+  readonly turnId: TurnId;
   /** ISO; the strip's elapsed time counts from it. */
   readonly turnStartedAt: string;
   /** What its query does: reads, changes rows, or waits on the user to change them. */
@@ -66,6 +68,7 @@ export const tableReader = (
         title: facts.title,
         harness: facts.harness,
         turn: facts.turn.number,
+        turnId: facts.turn.id,
         turnStartedAt: facts.turn.startedAt,
         verb,
       },

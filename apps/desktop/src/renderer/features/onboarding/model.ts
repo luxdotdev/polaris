@@ -64,18 +64,20 @@ const named = (harnesses: ReadonlyArray<Reported>) =>
     return note === null ? name : `${name}, ${note}`;
   });
 
+/** A Harness this Host has: neither missing nor without a build for it. */
+const isInstalled = ({ status }: Reported) =>
+  status !== "not-installed" && status !== "unsupported";
+
 /**
  * Installed Harnesses with their versions: "Claude Code 2.1.4", in catalogue order; one older
  * than tested says so, quietly: "Claude Code 2.1.272, older than tested (2.1.283)".
  */
 export const installedHarnesses = (availability: Availability | null): ReadonlyArray<string> =>
-  named((availability?.harnesses ?? []).filter((h) => h.status !== "not-installed"));
+  named((availability?.harnesses ?? []).filter(isInstalled));
 
 /** The installed Harnesses' names alone: "Claude Code". */
 export const installedNames = (availability: Availability | null): ReadonlyArray<string> =>
-  (availability?.harnesses ?? [])
-    .filter((h) => h.status !== "not-installed")
-    .map((h) => harnessName(h.harness));
+  (availability?.harnesses ?? []).filter(isInstalled).map((h) => harnessName(h.harness));
 
 export const hostsLine = (count: number) =>
   count === 1 ? "1 host in ~/.ssh/config" : `${count} hosts in ~/.ssh/config`;

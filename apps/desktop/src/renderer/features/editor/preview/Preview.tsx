@@ -33,7 +33,7 @@ import {
   setAgentEdits,
   setAgentFiles,
 } from "../runtime/actions.ts";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, TurnId } from "@polaris/protocol";
 import { ensureEditor } from "../runtime/app.ts";
 import { getActiveEditor } from "../runtime/hooks.ts";
 import { EditorPane } from "../ui/EditorPane.tsx";
@@ -98,7 +98,7 @@ const E3_EDIT = {
   sessionId: SessionId.make("ses_polaris_planning"),
   title: "Polaris planning",
   harness: "claude",
-  turnId: "turn_24",
+  turnId: TurnId.make("turn_24"),
   turnNumber: 24,
   turnStartedAt: new Date(Date.now() - 72_000).toISOString(),
   lastChangeAt: new Date().toISOString(),

@@ -7,6 +7,7 @@ import type { HostInfo } from "@polaris/protocol";
 import { Data, Effect, Exit, Scope, Stream } from "effect";
 import {
   type ApprovalResponse,
+  type InterruptOptions,
   openPolaris,
   type Polaris,
   type PolarisOptions,
@@ -46,7 +47,7 @@ export interface PolarisClient {
     requestId: string,
     response: ApprovalResponse
   ): Promise<void>;
-  interrupt(hostId: string, sessionId: string): Promise<void>;
+  interrupt(hostId: string, sessionId: string, options?: InterruptOptions): Promise<void>;
   continue(hostId: string, sessionId: string): Promise<void>;
   /** Resolves with the new session's id. */
   startSession(hostId: string, input: StartSessionInput): Promise<string>;
@@ -71,7 +72,8 @@ export const promiseClient = (polaris: Polaris, scope: Scope.Closeable): Polaris
     Effect.runPromise(polaris.sendTurn(hostId, sessionId, prompt, options)),
   respondToApproval: (hostId, sessionId, requestId, response) =>
     Effect.runPromise(polaris.respondToApproval(hostId, sessionId, requestId, response)),
-  interrupt: (hostId, sessionId) => Effect.runPromise(polaris.interrupt(hostId, sessionId)),
+  interrupt: (hostId, sessionId, options) =>
+    Effect.runPromise(polaris.interrupt(hostId, sessionId, options)),
   continue: (hostId, sessionId) => Effect.runPromise(polaris.continue(hostId, sessionId)),
   startSession: (hostId, input) => Effect.runPromise(polaris.startSession(hostId, input)),
   transcribe: (hostId, audio) =>
