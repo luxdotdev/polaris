@@ -1,4 +1,4 @@
-/** Only a session outside the fixer's chain of Subagent parents and Starters confirms a fix (ENG-1639). */
+/** Only a session outside the fixer's chain of Subagent parents, Fork sources and Starters confirms a fix (ENG-1639). */
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -46,6 +46,9 @@ const subagentOf = (name: string): Link => ({
   },
 });
 
+/** As the decider commits a Fork: its Starter reads as the user, whoever forked it. */
+const forkOf = (name: string): Link => ({ parentSessionId: id(name), forkedFromTurnId: "t" });
+
 const scheduledBy = (...chain: ReadonlyArray<string>): Link => ({
   starter: Starter.cases.Schedule.make({
     scheduleId: ScheduleId.make("nightly"),
@@ -63,6 +66,9 @@ const LINKS = {
   "helper-of-helper": subagentOf("helper"),
   "started-by-helper": startedBy("helper"),
   scheduled: scheduledBy("worker", "lead"),
+  fork: forkOf("worker"),
+  "second-fork": forkOf("worker"),
+  "fork-of-gone": forkOf("gone"),
   orphan: subagentOf("gone"),
   stranger: {},
 } satisfies Record<string, Link>;
@@ -123,6 +129,14 @@ const CASES: ReadonlyArray<readonly [fixer: string, sweeper: string, after: unkn
   ["worker", "lead", OPEN],
   ["lead", "worker", OPEN],
   ["lead", "helper", OPEN],
+  // A Fork continues its source on another Harness.
+  ["worker", "fork", OPEN],
+  ["fork", "worker", OPEN],
+  ["fork", "second-fork", OPEN],
+  ["fork", "helper", OPEN],
+  ["fork", "lead", OPEN],
+  ["worker", "fork-of-gone", OPEN],
+  ["fork", "peer", FIXED],
   // A chain that can't be followed proves nothing.
   ["worker", "orphan", OPEN],
   ["orphan", "stranger", OPEN],

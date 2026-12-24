@@ -51,13 +51,11 @@ const upLink = (session: AgentSession): SessionId | undefined => {
   return Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
 };
 
-/**
- * `sessionId`, its Subagent parents and its agent Starters, nearest first; null when a link is
- * not on this Host, the chain is longer than `MAX_CHAIN_DEPTH` links, or it loops.
- */
-export const sessionChain = (
+/** The links from `sessionId` up, as `link` gives them; null as `sessionChain` says. */
+const chainBy = (
   sessions: SessionRecords,
-  sessionId: SessionId
+  sessionId: SessionId,
+  link: (session: AgentSession) => SessionId | undefined
 ): ReadonlyArray<SessionId> | null => {
   const chain: Array<SessionId> = [];
   let current = sessionId;
@@ -67,7 +65,7 @@ export const sessionChain = (
 
     if (session === undefined || chain.includes(current)) return null;
     chain.push(current);
-    const next = upLink(session);
+    const next = link(session);
 
     if (next === undefined) return chain;
     current = next;
@@ -76,16 +74,35 @@ export const sessionChain = (
   return null;
 };
 
-/** `sessionId`'s chain from the session it acts for: a Subagent acts for its nearest non-Subagent. */
-const principalChain = (sessions: SessionRecords, sessionId: SessionId) => {
-  const chain = sessionChain(sessions, sessionId);
+/**
+ * `sessionId`, its Subagent parents and its agent Starters, nearest first; null when a link is
+ * not on this Host, the chain is longer than `MAX_CHAIN_DEPTH` links, or it loops.
+ */
+export const sessionChain = (sessions: SessionRecords, sessionId: SessionId) =>
+  chainBy(sessions, sessionId, upLink);
 
-  return chain?.slice(chain.findIndex((id) => sessions.get(id)?.session.subagent == null)) ?? null;
+/** The session one continues: a Fork's holds the same work, whoever forked it (its Starter is unset). */
+const continues = (session: AgentSession): SessionId | undefined =>
+  session.subagent?.parentSessionId ??
+  (session.forkedFromTurnId === null ? undefined : (session.parentSessionId ?? undefined));
+
+/** `sessionId`'s chain from the session it acts for: the first that is no Subagent and no Fork. */
+const principalChain = (sessions: SessionRecords, sessionId: SessionId) => {
+  const chain = chainBy(sessions, sessionId, (session) => continues(session) ?? upLink(session));
+
+  const principal = chain?.findIndex((id) => {
+    const session = sessions.get(id)?.session;
+
+    return session !== undefined && continues(session) === undefined;
+  });
+
+  return chain?.slice(principal) ?? null;
 };
 
 /**
  * Whether two sessions act for one another, so neither checks the other's work (ENG-1639): one is
- * in the other's chain, or both are Subagents of one session. True when a chain can't be followed.
+ * in the other's chain of Subagent parents, Fork sources and Starters, or both are Subagents or Forks
+ * of one session. True when a chain can't be followed.
  */
 export const sameChain = (sessions: SessionRecords, a: SessionId, b: SessionId): boolean => {
   const [one, other] = [principalChain(sessions, a), principalChain(sessions, b)];

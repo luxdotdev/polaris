@@ -122,7 +122,7 @@ export const stillOpen = (check: Exclude<FixCheck, "verified">) =>
     Match.when(
       "same-chain",
       () =>
-        "the session that recorded the fix started this one, was started by it, or shares its subagent parent (or that can't be told on this Host); a Sweep by a session outside that chain must confirm"
+        "the session that recorded the fix started this one, was started by it, is a fork of it, or shares its subagent parent (or that can't be told on this Host); a Sweep by a session outside that chain must confirm"
     ),
     Match.exhaustive
   );

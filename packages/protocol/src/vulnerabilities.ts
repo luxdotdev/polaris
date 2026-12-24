@@ -480,7 +480,7 @@ export const compareModels = (
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
  * - `unknown-model`: it ran on the Harness of a fix, and their Models can't be told apart;
- * - `same-chain`: the Sweep's session is in a fixer's chain of Subagent parents and Starters, or
+ * - `same-chain`: the Sweep's session is in a fixer's chain of Subagent parents, Forks and Starters, or
  *   the reverse, or a chain can't be followed (`Sweep.sameChain`, decided when it finished);
  * - `verified`: it is later than every standing fix and independent of each: another
  *   Harness, or on the same one a Model known to be distinct (`compareModels`).

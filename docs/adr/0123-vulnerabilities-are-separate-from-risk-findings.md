@@ -30,7 +30,9 @@ A find reopens a Fixed Vulnerability only from a Sweep started after the one tha
 Another Model is not enough: a worker could start a Subagent on one and have it confirm the worker's
 own fix. So a fix is confirmed only by a session outside the fixer's chain of Subagent parents and
 Starters (ENG-1639). Neither session may be in the other's chain, and a Subagent counts as the
-session it helps, so two Subagents of one session don't confirm each other. Two workers one Lead
+session it helps, so two Subagents of one session don't confirm each other. A Fork counts as the
+session it was forked from: it holds the same work, and its Starter reads as the user even when the
+fixer forked itself. Two workers one Lead
 started do: that is how a Loop checks a fix. A chain the Host can't follow (a missing session, a
 loop, more than 8 links) confirms nothing. The decider asks this when the Sweep finishes and puts the
 answer on the event (`sameChain`), since sessions come and go; an older event has none, so a record
