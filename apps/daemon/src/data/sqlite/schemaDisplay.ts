@@ -1,4 +1,6 @@
+import { SAFE_DEFAULT } from "../catalogDefaults.ts";
 import { Predicate } from "effect";
+import { catalogReadRefused, postgresQuote as quote, projectCatalog } from "../catalogRead.ts";
 import type { Database } from "bun:sqlite";
 import { reference } from "../readExpression.ts";
 import { identifierText, readProjection, type Tokens } from "../readProjection.ts";
@@ -7,26 +9,14 @@ import { readTokens, type ReadToken } from "../readTokens.ts";
 import { namesCredential } from "../readVisibility.ts";
 import { scrubCatalogText } from "../schemaScrub.ts";
 import { sqliteSchemaName } from "./guard.ts";
+import { SCHEMA_COLUMNS, sqliteCatalogName, sqlitePragmaFacts } from "./catalogFacts.ts";
 import type { SqliteValue } from "./jobs.ts";
 
 const SQLITE = { engine: "sqlite" } as const;
 
-export const SCHEMA_COLUMNS = ["type", "name", "tbl_name", "rootpage", "sql"];
-
 const SCHEMA_DEFINITION_BYTES = 1024 * 1024;
 
 const REDACTED = "[redacted]";
-
-const SAFE_DEFAULT = [
-  "null",
-  "true",
-  "false",
-  "0",
-  "1",
-  "current_timestamp",
-  "current_date",
-  "current_time",
-];
 
 const CONSTRAINT = [
   "constraint",
@@ -80,6 +70,53 @@ function harmlessDefault(tokens: Tokens, start: number) {
     : wrapped && harmlessTime(value);
 }
 
+function generatedItem(sql: string, tokens: Tokens, start: number, end: number) {
+  const name = tokens[start];
+
+  if (name?.text === undefined) return undefined;
+
+  for (let i = start + 1; i < end; i++) {
+    const token = tokens[i];
+
+    if (word(token, "as") && symbol(tokens[i + 1], "(")) {
+      const stop = closing(tokens, i + 1);
+
+      return stop < end
+        ? ([name.lower, sql.slice(tokens[i + 1]!.end, tokens[stop]!.start)] as const)
+        : undefined;
+    }
+
+    if (symbol(token, "(")) i = closing(tokens, i);
+  }
+
+  return undefined;
+}
+
+/** SQLite lists which columns are generated in table_xinfo, but keeps the expression in the DDL. */
+export function generatedSqlite(sql: string | null) {
+  const tokens = sql === null ? undefined : readTokens(sql, SQLITE);
+  const expressions = new Map<string, string>();
+
+  if (tokens === undefined || sql === null || !word(tokens[0], "create")) return expressions;
+  const open = tokens.findIndex((token) => symbol(token, "("));
+
+  if (open < 0) return expressions;
+  const end = closing(tokens, open);
+  let start = open + 1;
+
+  for (let i = start; i <= end; i++) {
+    if (symbol(tokens[i], "(")) i = closing(tokens, i);
+    else if (i === end || symbol(tokens[i], ",")) {
+      const expression = generatedItem(sql, tokens, start, i);
+
+      if (expression !== undefined) expressions.set(...expression);
+      start = i + 1;
+    }
+  }
+
+  return expressions;
+}
+
 function containsComment(tokens: Tokens, sql: string) {
   let end = 0;
 
@@ -107,19 +144,81 @@ function displayDefinition(value: SqliteValue) {
 
   if (tokens === undefined) return REDACTED;
 
-  if (!namesCredential(tokens)) return scrubCatalogText(value);
-
   if (containsComment(tokens, value)) return REDACTED;
+  const sensitive = namesCredential(tokens);
   const table = word(tokens[0], "create") && word(tokens[1], "table");
+  const numeric = tokens.some((token) => token.kind === "word" && /^\d/.test(token.lower));
+  const expression = tokens.some((token) => word(token, "as", "check", "generated"));
+
+  if (numeric && (!table || expression)) return REDACTED;
 
   const safe = table
-    ? tokens.every((token, i) => !word(token, "default") || harmlessDefault(tokens, i + 1))
-    : !tokens.some((token) => mayBeLiteral(token, value));
+    ? tokens.every(
+        (token, i) =>
+          !word(token, "default") ||
+          harmlessDefault(tokens, i + 1) ||
+          (!sensitive && tokens[i + 1]?.kind === "literal")
+      )
+    : !sensitive || !tokens.some((token) => mayBeLiteral(token, value));
 
   return safe ? scrubCatalogText(value) : REDACTED;
 }
 
-const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+function displayDefault(value: SqliteValue) {
+  if (value === null) return null;
+
+  if (!Predicate.isString(value) || value.length > SCHEMA_DEFINITION_BYTES) return REDACTED;
+  const tokens = readTokens(value, SQLITE);
+  const end = tokens && (symbol(tokens[0], "(") ? closing(tokens, 0) : 0);
+
+  return tokens !== undefined &&
+    end === tokens.length - 1 &&
+    !containsComment(tokens, value) &&
+    harmlessDefault(tokens, 0)
+    ? scrubCatalogText(value)
+    : REDACTED;
+}
+
+export function sqliteCatalogReadSql(db: Database, sql: string) {
+  return projectCatalog(sql, SQLITE, {
+    quote,
+    nested: true,
+    watches: (tokens, i) => {
+      const token = tokens[i];
+
+      return (
+        token !== undefined &&
+        token.kind !== "symbol" &&
+        (token.kind !== "literal" || token.clause === "from") &&
+        sqliteCatalogName(token.lower)
+      );
+    },
+    project: (source) => {
+      if ("table" in source)
+        return sqliteSchemaName(source.table)
+          ? schemaDefinitionSelect(
+              db,
+              source.schema ?? catalogSchema(source.table),
+              source.table,
+              false
+            )
+          : undefined;
+      const name = source.metadata.toLowerCase();
+      const columns = sqlitePragmaFacts(name);
+
+      if (columns === undefined) throw catalogReadRefused();
+
+      const argument = `'${source.argument.replaceAll("'", "''")}'`;
+      const scrub = catalogFunction(db, displayDefault);
+
+      const select = columns.map((column) =>
+        column === "dflt_value" ? `${scrub}(dflt_value) AS dflt_value` : quote(column)
+      );
+
+      return `SELECT ${select.join(", ")} FROM ${quote(name)}(${argument})`;
+    },
+  });
+}
 
 interface Edit {
   readonly start: number;
@@ -230,14 +329,23 @@ interface CatalogDatabase extends Database {
 const acceptsCatalogFunctions = (db: Database): db is CatalogDatabase =>
   "function" in db && Predicate.isFunction(db.function);
 
-function displaySource(db: Database, schema: string, table: string, alias: string) {
-  if (!acceptsCatalogFunctions(db)) throw new Error("SQLite catalog display is unavailable");
+function catalogFunction(db: Database, render: (value: SqliteValue) => string | null) {
+  if (!acceptsCatalogFunctions(db)) throw catalogReadRefused();
   const scrub = `polaris_ddl_${crypto.randomUUID().replaceAll("-", "")}`;
-  db.function(scrub, { deterministic: true, directOnly: true }, displayDefinition);
+  db.function(scrub, { deterministic: true, directOnly: true }, render);
 
-  return `(SELECT type, name, tbl_name, rootpage, rowid AS rowid, oid AS oid, _rowid_ AS _rowid_,
-    CASE WHEN length(CAST(sql AS BLOB)) > ${SCHEMA_DEFINITION_BYTES} THEN '${REDACTED}'
-      ELSE ${scrub}(sql) END AS sql FROM ${quote(schema)}.${quote(table)}) AS ${alias}`;
+  return scrub;
+}
+
+const catalogSchema = (table: string) =>
+  table.toLowerCase().startsWith("sqlite_temp_") ? "temp" : "main";
+
+function schemaDefinitionSelect(db: Database, schema: string, table: string, rowids = true) {
+  const scrub = catalogFunction(db, displayDefinition);
+  const identities = rowids ? "rowid AS rowid, oid AS oid, _rowid_ AS _rowid_, " : "";
+
+  return `SELECT type, name, tbl_name, rootpage, ${identities}CASE WHEN length(CAST(sql AS BLOB)) > ${SCHEMA_DEFINITION_BYTES} THEN '${REDACTED}'
+      ELSE ${scrub}(sql) END AS sql FROM ${quote(schema)}.${quote(table)}`;
 }
 
 /** A direct catalog read evaluates predicates and ordering on scrubbed definitions, never raw DDL. */
@@ -264,8 +372,7 @@ export function schemaRead(db: Database, sql: string) {
   )
     return undefined;
 
-  const schema =
-    source.schema ?? (source.table.toLowerCase().startsWith("sqlite_temp_") ? "temp" : "main");
+  const schema = source.schema ?? catalogSchema(source.table);
 
   const alias = quote(source.alias);
   const { columns, edits } = selectEdits(tokens, list.items, alias);
@@ -275,7 +382,7 @@ export function schemaRead(db: Database, sql: string) {
   edits.push({
     start: tokens[start]!.start,
     end: tokens[end - 1]!.end,
-    text: displaySource(db, schema, source.table, alias),
+    text: `(${schemaDefinitionSelect(db, schema, source.table)}) AS ${alias}`,
   });
   stripSchemaQualifiers(tokens, edits, schema.toLowerCase(), source.table.toLowerCase());
 

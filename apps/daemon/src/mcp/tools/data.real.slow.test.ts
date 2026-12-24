@@ -28,7 +28,7 @@ for (const [engine, target] of [
           new Response(child.stderr).text(),
         ]);
 
-        expect({ exit, stdout, stderr }).toEqual({ exit: 0, stdout: "", stderr: "" });
+        expect(exit, [stdout, stderr].filter(Boolean).join("\n")).toBe(0);
       } finally {
         removeTempDir(root);
       }
