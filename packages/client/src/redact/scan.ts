@@ -1,12 +1,17 @@
 /** Value scanning shared by every rule: where a value starts, where it stops, and its range. */
 export const marker = "[redacted]";
 
-/** A value to replace with the marker, or with `replacement`; `keep` is one that is already only the marker. */
+/**
+ * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
+ * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
+ * attribute's value that is only the marker: what follows it is the rest of the tag.
+ */
 export type Range = {
   readonly start: number;
   readonly end: number;
   readonly keep?: boolean;
-  readonly replacement?: string;
+  readonly after?: number;
+  readonly whole?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -32,14 +37,17 @@ export const isQuote = (char: string | undefined): boolean =>
 
 export const isBreak = (char: string | undefined): boolean => char === "\r" || char === "\n";
 
+/** `:` or `=`, plain, percent-encoded in any number of layers, unicode-escaped or as an HTML entity. */
+export const separatorSource = String.raw`(?:[:=]|%(?:25){0,8}3[aAdD]|\\+u003[aAdD]|&(?:#0{0,4}(?:58|61)|#[xX]0{0,4}3[aAdD]|equals|colon);)`;
+
 // Punctuation belongs to the value unless it introduces another field.
-const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*(?:[:=]|%3[aAdD]|\\+u003[aAdD]|&#(?:61|58|x3[aAdD]);))`;
+const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*${separatorSource})`;
 
 // `\n` in JSON-stringified text ends a line like a real line break; tried once per backslash run.
 const escapedBreak = String.raw`(?<!\\)\\+[nr]`;
 
 // Only the first blank of a run is tried, so a run of blanks is read once (V-255).
-const fieldStop = String.raw`(?:(?<![^\S\r\n])[^\S\r\n]|[\r\n,;&]|%26|(?<!\\)\\+u0026)${fieldAhead}`;
+const fieldStop = String.raw`(?:(?<![^\S\r\n])[^\S\r\n]|[\r\n,;&]|%(?:25){0,8}26|(?<!\\)\\+u0026)${fieldAhead}`;
 
 // An unquoted `key=value` runs to the end of the line unless another field or a flag follows.
 const assignStop = new RegExp(
@@ -84,12 +92,32 @@ const noLine = { text: "", from: 0, end: 0 };
 
 let lineCache = noLine;
 
+// Where a far-off closing quote is, by where its value starts; -1 when there is none.
+const farQuotes = new Map<number, number>();
+
 /**
- * Drop the remembered line. Call it once a text is done: `===` on another text of the same length
- * compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
+ * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
+ * same length compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
  */
-export const forgetLine = () => {
+export const forgetText = () => {
   lineCache = noLine;
+
+  if (farQuotes.size > 0) farQuotes.clear();
+};
+
+/** The next `quote` (as spelled: `"` or `\\"`) from `from` on, across lines; -1 when there is none. */
+export const nextQuote = (text: string, quote: string, from: number): number => {
+  const known = farQuotes.get(from);
+
+  if (known !== undefined) return known;
+  let at = text.indexOf(quote, from);
+
+  // `\\\"` is one level deeper than `\"`, so it does not close it.
+  while (quote.length > 1 && at > 0 && text[at - 1] === "\\") at = text.indexOf(quote, at + 1);
+
+  if (at < 0 || at - from > 1024) farQuotes.set(from, at);
+
+  return at;
 };
 
 /** The next line break at or after `at`, remembered so repeated asks on one line stay linear. */
