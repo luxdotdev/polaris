@@ -423,6 +423,50 @@ echo '{"connected_providers":[]}'`
     60_000
   );
 
+  test("a Remote Agent's read runs no usage check, and the user's next ask still does (ENG-1290)", async () => {
+    const host = fakeHost();
+    host.signIn();
+    mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
+    const checked = join(host.env.HOME, "usage-checked");
+    shellFake(
+      host.env.PATH,
+      "agy",
+      `if [ "$1" = "--version" ]; then echo 1.5.25; exit 0; fi
+echo x >> "${shPath(checked)}"; echo '{"status":"SUCCESS"}'`
+    );
+
+    await run(
+      host.env,
+      Effect.gen(function* () {
+        const availability = yield* Availability;
+
+        const cold = yield* availability.get("without-usage");
+        expect(statuses(cold)).toMatchObject({ codex: "ready", antigravity: "unknown" });
+
+        // The user's refresh a moment later isn't held back by the Remote Agent's probe.
+        const refreshed = yield* force();
+        expect(statuses(refreshed)).toMatchObject({ codex: "ready", antigravity: "ready" });
+        expect(readFileSync(checked, "utf8")).toBe("x\n");
+
+        yield* TestClock.adjust(STALE_AFTER);
+        const probes = yield* Effect.promise(() => host.probes());
+        yield* availability.get("without-usage");
+
+        const next = yield* availability.changes.pipe(
+          Stream.filter((report) => report.checkedAt !== refreshed.checkedAt),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow)
+        );
+
+        // What the user's probe learned stays, and no usage check ran for this one.
+        expect(statuses(next)).toMatchObject({ codex: "ready", antigravity: "ready" });
+        expect(yield* Effect.promise(() => host.probes())).toBe(probes + 1);
+        yield* force(false);
+        expect(readFileSync(checked, "utf8")).toBe("x\n");
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+  }, 60_000);
+
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
     const host = fakeHost();
     host.signIn();
