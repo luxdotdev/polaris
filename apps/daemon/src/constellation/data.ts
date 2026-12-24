@@ -97,6 +97,7 @@ export const graphData = (graph: Constellation) => ({
   leadCheckout: graph.leadCheckout,
   name: graph.name,
   state: graph.state,
+  pausedBy: graph.pausedBy,
   revision: graph.revision,
   settings: graph.settings,
   tasks: graph.tasks,

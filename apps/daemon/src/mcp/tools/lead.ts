@@ -30,11 +30,11 @@ import {
   looped,
   messaged,
   planned,
-  restated,
   reviewed,
   stated,
   withLeadDismissals,
 } from "./outcomes.ts";
+import { restated } from "../../constellation/statusView.ts";
 
 const C = ConstellationCommand.cases;
 
@@ -272,7 +272,10 @@ export const leadTools = (
       // Accepting the final Task completes the Constellation: the completion lists them too.
       const dismissed =
         result.constellation?.state === "completed" && leadDismissals !== undefined
-          ? yield* leadDismissals(binding.constellationId)
+          ? yield* leadDismissals(
+              { kind: "session", sessionId: binding.sessionId },
+              binding.constellationId
+            )
           : [];
 
       return withLeadDismissals(reviewed(result, input.task, attemptId, action), dismissed);
@@ -425,7 +428,7 @@ export const leadTools = (
   status,
   define(
     "set_state",
-    "Pause, resume, complete, archive or hand over the Constellation. Complete ends it once the goal is met (accepting a final Task completes it too); your Lead tools then start the next one through plan. Archive closes every worker's tools. HandOver gives the graph to a new Lead session with your summary, and your Lead tools close; selection takes Harness and model names.",
+    "Pause, resume, complete, archive or hand over the Constellation. Only the user resumes one the user paused; you resume your own pause. Complete ends it once the goal is met (accepting a final Task completes it too); your Lead tools then start the next one through plan. Archive closes every worker's tools. HandOver gives the graph to a new Lead session with your summary, and your Lead tools close; selection takes Harness and model names.",
     Schema.Struct({
       action: C.SetState.fields.action.annotate({
         description:
@@ -453,7 +456,10 @@ export const leadTools = (
 
       const dismissed =
         SetConstellationStateAction.guards.Complete(action) && leadDismissals !== undefined
-          ? yield* leadDismissals(binding.constellationId)
+          ? yield* leadDismissals(
+              { kind: "session", sessionId: binding.sessionId },
+              binding.constellationId
+            )
           : [];
 
       return stated(result, action, dismissed);

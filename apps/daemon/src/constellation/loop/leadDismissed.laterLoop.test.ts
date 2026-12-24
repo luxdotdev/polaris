@@ -197,9 +197,9 @@ describe("V-412: a Loop declared after a Lead dismissal lists it", () => {
         expect(reports.reading).toEqual([["V-1", "c1"]]);
         expect(reports.completion).toEqual([["V-1", "c1"]]);
         expect(reports.lines.join("\n")).toContain(
-          'V-1 (High, False positive, by the lead of "c1"): "Waved through."'
+          'V-1 (High, False positive, by the lead of "Constellation c1"): "Waved through."'
         );
-        expect(reports.completionLines.join("\n")).toContain('by the lead of "c1"');
+        expect(reports.completionLines.join("\n")).toContain('by the lead of "Constellation c1"');
         expect(reports.closed?.map((e) => String(e.id))).toEqual(["V-1"]);
       })
     ));

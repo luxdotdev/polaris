@@ -230,7 +230,9 @@ test("a worktree reused by another Constellation's Attempt in review is kept", a
     })
   );
 
-  expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
+  expect(reasons(results)).toEqual([
+    `Attempt A of Constellation ${OTHER} is still live in the worktree`,
+  ]);
   expect(existsSync(tree)).toBe(true);
 });
 
@@ -371,7 +373,9 @@ test("a live Attempt of another owner Host's Constellation keeps the worktree (V
     })
   );
 
-  expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
+  expect(reasons(results)).toEqual([
+    `Attempt A of Constellation ${OTHER} is still live in the worktree`,
+  ]);
   expect(existsSync(tree)).toBe(true);
 });
 
@@ -386,7 +390,7 @@ test("another owner's newer graph under the same id can't hide a live Attempt (V
     })
   );
 
-  expect(occupied).toBe("Attempt A of Other is still live in the worktree");
+  expect(occupied).toBe("Attempt A is still live in the worktree");
 });
 
 test("one cleanup resolves each session's directory once, and an archived one's never (V-7)", async () => {

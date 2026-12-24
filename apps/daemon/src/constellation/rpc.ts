@@ -1,5 +1,6 @@
 import { ConstellationCommand, ConstellationRpcs } from "@polaris/protocol";
-import { Context, Effect, Option, Stream } from "effect";
+import { Context, Effect, Match, Option, Stream } from "effect";
+import type { Rpc } from "effect/rpc";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { ClientCapabilities } from "../engine/rpc.ts";
 import { getDefaults, setDefaults } from "./defaults.ts";
@@ -12,6 +13,7 @@ import { EventStore } from "../store/EventStore.ts";
 import { ConstellationRuntime } from "./runtime.ts";
 import { startWorker } from "./startWorker.ts";
 import { RemoteWorkers } from "./transfers/assignments.ts";
+import { actorOf } from "../transport/actor.ts";
 import { holdsUserAccess } from "../userAccess/index.ts";
 import { RequestShare } from "../shares/connection.ts";
 
@@ -23,6 +25,30 @@ export class ConstellationCaller extends Context.Service<
 
 const caller = (annotations: Context.Context<never>): ConstellationBinding =>
   Context.getOrUndefined(annotations, ConstellationCaller) ?? { kind: "user" };
+
+/**
+ * Who changes a Constellation's state: an agent's connection never counts as the user, so it can't
+ * resume what the user paused (V-413), even if the transport's gate let it through.
+ */
+const stateCaller = (client: Rpc.ServerClient) =>
+  Match.value(actorOf(client)).pipe(
+    Match.when({ kind: "user" }, () => Effect.succeed(caller(client.annotations))),
+    Match.when({ kind: "agentSession" }, ({ sessionId }) =>
+      Effect.succeed<ConstellationBinding>({ kind: "session", sessionId })
+    ),
+    Match.when({ kind: "agentUnattributed" }, () =>
+      Effect.fail(
+        refusal(undefined, [
+          finding(
+            "E-AUTHORITY",
+            "This agent's session can't be identified, so it can't change a Constellation's state",
+            "Use the session's own set_state tool, or leave it to the user."
+          ),
+        ])
+      )
+    ),
+    Match.exhaustive
+  );
 
 const announced = (annotations: Context.Context<never>) =>
   Context.getOrUndefined(annotations, ClientCapabilities) ?? [];
@@ -110,7 +136,9 @@ export const ConstellationRpcHandlers = ConstellationRpcs.toLayer(
           graphs.command(binding, commandId, C.Message.make(payload))
         ),
       "constellation.set_state": ({ commandId, ...payload }, { client }) =>
-        graphs.command(caller(client.annotations), commandId, C.SetState.make(payload)),
+        Effect.flatMap(stateCaller(client), (binding) =>
+          graphs.command(binding, commandId, C.SetState.make(payload))
+        ),
       "constellation.loop": ({ commandId, ...payload }, { client }) =>
         graphs.command(caller(client.annotations), commandId, C.Loop.make(payload)),
       "constellation.worker.block": ({ commandId, ...payload }, { client }) =>

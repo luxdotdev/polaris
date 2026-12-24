@@ -15,7 +15,12 @@ import { graphEvent, type ConstellationRecord } from "../store/constellation.ts"
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
-import { leadDismissalLines, loopEventLine, loopStatusLines } from "./loop/format.ts";
+import {
+  leadDismissalLines,
+  type LeadNames,
+  loopEventLine,
+  loopStatusLines,
+} from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
 import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
@@ -26,7 +31,13 @@ import { heldWait } from "./waiting.ts";
 import { userName } from "./userName.ts";
 import { sharedFilesWarning } from "./sharedFiles.ts";
 import { agreementLines } from "./sweeps/index.ts";
-import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
+import {
+  eventTask,
+  leadNamesOf,
+  statusScope,
+  type StatusScope,
+  type StatusView,
+} from "./statusView.ts";
 import {
   allowsSources,
   allowsWorkerText,
@@ -233,7 +244,8 @@ const taskLines = (
     lines.push(
       ...loopStatusLines(
         projectLoop(view.workerText, record, loop),
-        view.held?.readings?.(loop) === true
+        view.held?.readings?.(loop) === true,
+        leadNamesOf(view)
       )
     );
 
@@ -384,7 +396,7 @@ export const statusOutline = (
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision}`,
     leadLine(graph, sessions),
     ...navigatorDigestLine(record),
-    ...leadDismissalLines(view.leadDismissed ?? []),
+    ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view));
@@ -441,7 +453,8 @@ const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
 const eventLine = (
   record: ConstellationRecord,
   e: ConstellationEvent,
-  allow: WorkerText | undefined
+  allow: WorkerText | undefined,
+  names?: LeadNames
 ): string | null => {
   const lead = () =>
     record.handovers.find((h) => h.revision > e.revision)?.from ?? record.graph.leadSessionId;
@@ -549,13 +562,15 @@ const eventLine = (
         ConstellationEvent.cases.LoopChecked.make({
           ...x,
           reading: projectReading(allow, record.loopSources.get(x.taskId), x.reading),
-        })
+        }),
+        undefined,
+        names
       ),
     LoopCheckStarted: () => null,
     LoopCheckSpawned: () => null,
     LoopCheckSettled: () => null,
     LoopRoundStarted: loopEventLine,
-    LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId)),
+    LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId), names),
     LoopStopped: loopEventLine,
     LoopCapRaised: loopEventLine,
     LoopTightened: loopEventLine,
@@ -585,7 +600,7 @@ export const statusSince = (
     const event = graphEvent(envelope.event);
 
     if (event === null || event.revision <= since || !about(eventTask(record, event))) return [];
-    const text = eventLine(provenance, event, view.workerText);
+    const text = eventLine(provenance, event, view.workerText, leadNamesOf(view));
 
     return text === null ? [] : [`${event.revision} · ${envelope.occurredAt} · ${text}`];
   });
@@ -615,7 +630,7 @@ export const statusSince = (
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
     ...(leaderlessIn(graph, sessions) ? [leadLine(graph, sessions)] : []),
     ...navigatorDigestLine(record),
-    ...leadDismissalLines(view.leadDismissed ?? []),
+    ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

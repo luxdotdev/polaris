@@ -11,7 +11,7 @@ import {
   trackedCrashCountsApl,
 } from "./axiom";
 import { crashCommentUuid, crashIssueUuid } from "./format";
-import { crashCronRoute, createCrashCron, upstashOpenBudget } from "./runtime";
+import { crashCronRoute, createCrashCron, upstashIssueBudget } from "./runtime";
 
 const DAY = "2026-12-15";
 
@@ -33,7 +33,7 @@ const ENG_LABELS = new Map([
   ["Regression", "lbl-regression"],
 ]);
 
-test("the open budget sends its day, cap and expiry, and opens only on the store's yes", async () => {
+test("the issue budget keeps opens and reopens under separate keys, and writes only on the store's yes", async () => {
   const replies = [
     Response.json({ result: 1 }),
     Response.json({ result: 0 }),
@@ -54,17 +54,17 @@ test("the open budget sends its day, cap and expiry, and opens only on the store
     { preconnect: globalThis.fetch.preconnect }
   );
 
-  const budget = upstashOpenBudget("https://redis.test", "token", fetcher);
+  const budget = upstashIssueBudget("https://redis.test", "token", fetcher);
 
-  expect(await budget.consume(DAY, 2)).toBe(true);
-  expect(await budget.consume(DAY, 2)).toBe(false);
+  expect(await budget.consume("opened", DAY, 2)).toBe(true);
+  expect(await budget.consume("reopened", DAY, 2)).toBe(false);
 
-  const refused = await budget.consume(DAY, 2).then(
+  const refused = await budget.consume("opened", DAY, 2).then(
     () => null,
     (error: Error) => error.message
   );
 
-  expect(refused).toBe("Crash open budget store refused a command");
+  expect(refused).toBe("Crash issue budget store refused a command");
   expect(commands[0]).toEqual([
     "EVAL",
     expect.any(String),
@@ -73,6 +73,7 @@ test("the open budget sends its day, cap and expiry, and opens only on the store
     2,
     172_800,
   ]);
+  expect(commands[1]).toContain(`polaris:feedback:crashes:reopened:${DAY}`);
 });
 
 test("CRON_SECRET protects the route with constant-time 404 rejection and sanitized 503 errors", async () => {
@@ -191,6 +192,19 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     const body = DecodeApl(await request.text());
 
     aplQueries.push(body);
+
+    if (body.apl.includes("make_set(key)")) {
+      const rows = [
+        `${SIG_OPEN}|stable|0.14.1`,
+        `${SIG_COMMENT}|stable|0.14.0`,
+        `${SIG_REGRESS}|stable|0.14.1`,
+      ].flatMap((key) => [20_700, 20_701, 20_702].map((day) => [key, day, 1]));
+
+      return tabular(
+        ["key", "registered", "hosts"],
+        [0, 1, 2].map((column) => rows.map((row) => row[column]))
+      );
+    }
 
     if (body.apl.includes("processKind")) {
       return tabular(
@@ -550,13 +564,14 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     });
 
     // Verify APL queries span the full 8-day rolling window, use dcount(host), and never touch frames.
-    expect(aplQueries).toHaveLength(5);
+    expect(aplQueries).toHaveLength(6);
     // Host-gating queries read 30 days of Reports; crash rows stay inside the 8-day window.
     expect(aplQueries.map((q) => [q.startTime, q.endTime])).toEqual([
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
     ]);
 
@@ -567,8 +582,9 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     for (const { apl } of aplQueries.slice(0, 3)) {
       expect(apl).toContain('["telemetry-reports"]');
       expect(apl).toContain("| extend established = host in (Established)");
-      expect(apl).not.toContain("join");
     }
+
+    for (const { apl } of aplQueries) expect(apl).not.toContain("join");
 
     const window = {
       startTime: "2026-12-08T00:00:00.000Z",

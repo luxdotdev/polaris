@@ -12,7 +12,7 @@ import {
   type Sequence,
   type TaskProjection,
 } from "@polaris/protocol";
-import { completedDismissals, leadDismissalsIn } from "./loop/leadDismissals.ts";
+import { completedDismissals, completionDismissals } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
@@ -40,7 +40,7 @@ import { statusRetries } from "./statusRetries.ts";
 import { projectRejection, projectStatus, withWorkerText } from "./statusPrivacy.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
 import { selfDispatchNotes } from "./selfDispatch.ts";
-import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
+import { restated, scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
@@ -237,11 +237,12 @@ const make = Effect.gen(function* () {
 
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? { ...input, reader, leadDismissed }
+        ? { ...input, reader, leadDismissed, constellations: model.constellations }
         : {
             ...input,
             reader,
             leadDismissed,
+            constellations: model.constellations,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -304,16 +305,7 @@ const make = Effect.gen(function* () {
     if (since === undefined)
       return cleaned.length === 0
         ? projected
-        : new ConstellationResult({
-            summary: [projected.summary, ...cleaned].join("\n"),
-            next: projected.next,
-            revision: projected.revision,
-            sequence: projected.sequence,
-            leaderless: projected.leaderless,
-            constellation: projected.constellation,
-            projections: projected.projections,
-            proposals: projected.proposals,
-          });
+        : restated(projected, [projected.summary, ...cleaned].join("\n"));
 
     // A read of this graph's own stream; the Lead asks for it, no timer does.
     const events = yield* store
@@ -334,19 +326,10 @@ const make = Effect.gen(function* () {
       );
     });
 
-    return new ConstellationResult({
-      summary: [
-        statusSince(record, shown, since, model.sessions, host, view, full),
-        ...cleaned,
-      ].join("\n"),
-      next: projected.next,
-      revision: projected.revision,
-      sequence: projected.sequence,
-      leaderless: projected.leaderless,
-      constellation: projected.constellation,
-      projections: projected.projections,
-      proposals: projected.proposals,
-    });
+    return restated(
+      projected,
+      [statusSince(record, shown, since, model.sessions, host, view, full), ...cleaned].join("\n")
+    );
   });
 
   const heldRejection = (
@@ -736,6 +719,7 @@ const make = Effect.gen(function* () {
             graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
               workerText: allow,
               leadDismissed,
+              constellations: model.constellations,
             }),
             record,
             allow
@@ -762,16 +746,11 @@ const make = Effect.gen(function* () {
 
     return notes.length === 0 && cleanup.length === 0
       ? result
-      : new ConstellationResult({
-          summary: [result.summary, ...cleanup].join("\n"),
-          next: [...notes, result.next].join(" "),
-          revision: result.revision,
-          sequence: result.sequence,
-          leaderless: result.leaderless,
-          constellation: result.constellation,
-          projections: result.projections,
-          proposals: result.proposals,
-        });
+      : restated(
+          result,
+          [result.summary, ...cleanup].join("\n"),
+          [...notes, result.next].join(" ")
+        );
   });
 
   const command = (
@@ -816,7 +795,8 @@ const make = Effect.gen(function* () {
               return needed === null || capabilities.includes(needed);
             }
       ),
-    leadDismissals: (id: ConstellationId) => Effect.map(store.model, leadDismissalsIn(id)),
+    leadDismissals: (binding: ConstellationBinding, id: ConstellationId) =>
+      completionDismissals(store, binding, id),
     /**
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.
