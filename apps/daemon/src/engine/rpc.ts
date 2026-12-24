@@ -38,7 +38,7 @@ import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { opaqueAgentCommand, reservedReceiptNamespace } from "../store/receipts.ts";
-import { ClientCapabilities } from "./clientCapabilities.ts";
+import { ClientCapabilities } from "../userAccess/connection.ts";
 import { Engine } from "./Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";

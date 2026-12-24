@@ -1,7 +1,7 @@
 import { choice, expect, host, test } from "@anomaly/tear/mbt";
 import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { Deferred, Effect, Scope } from "effect";
-import { createProbeRuns, type ProbeReach } from "./probeRuns.ts";
+import { createProbeRuns, type ProbeReach } from "./Availability.ts";
 
 /** Asks made at once, or each once the last one's probe is over, all within one interval. */
 type Round = { asks: ReadonlyArray<ProbeReach>; wait: "first" | "done"; apart: boolean };

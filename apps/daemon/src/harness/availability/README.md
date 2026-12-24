@@ -5,8 +5,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 | File | Role |
 |---|---|
 | `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX` / `POLARIS_MUSE`, else absolute PATH entries), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
-| `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. Its layer also provides `HarnessSignIn` (below). |
-| `probeRuns.ts` | One probe at a time, shared by every ask, with or without the usage checks. Model: `probeRuns.tear.ts`. |
+| `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. `createProbeRuns` runs one probe at a time, shared by every ask, with or without the usage checks (model: `probeRuns.tear.ts`). Its layer also provides `HarnessSignIn` (below). |
 | `AvailabilityRpcs.ts` | `harness.availability` and `harness.watchAvailability` share one user-access check. Without user access, they only read the cache, which starts with every Harness `unknown`. A watch also receives later reports without requesting probes. Both omit sign-in commands without user access. |
 
 ## Statuses
