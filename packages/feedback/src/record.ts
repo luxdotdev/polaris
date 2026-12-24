@@ -82,7 +82,7 @@ export const FeedbackLinearLink = Schema.Struct({
   issueUrl: Schema.String.check(Schema.isPattern(/^https:\/\/linear\.app\/.+$/)),
   /** Canonical issue identifier when marked Duplicate of an existing issue, else null. */
   duplicateOf: Schema.NullOr(LinearIssueIdentifier),
-  /** How the duplicate was found (`crash-signature` or Jev `semantic`), else null. */
+  /** `crash-signature`, else null. Records from before ENG-1643 can hold Jev's `semantic` guess. */
   duplicateMatch: Schema.NullOr(DuplicateMatchKind),
   /** Existing ENG labels applied plus `Feedback`. */
   labels: Schema.Array(EngAreaLabel).check(Schema.isMaxLength(20)),
