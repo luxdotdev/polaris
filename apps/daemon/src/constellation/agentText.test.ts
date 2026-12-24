@@ -34,7 +34,7 @@ const user: ConstellationBinding = { kind: "user" };
 const block = (reason: string) =>
   C.WorkerBlock.make({ constellationId: CID, attemptId, on: [], reason });
 
-const ask = (text: string, id = "base") =>
+const ask = (text: string, id = "q1") =>
   C.WorkerAsk.make({
     constellationId: CID,
     attemptId,
@@ -59,7 +59,7 @@ const asked = apply(dispatched(), ask("Which base?"), ctx({ binding: worker }));
 describe("text an agent writes for another", () => {
   test.each([
     ["a block reason", worker, block, 4_000],
-    ["a question", worker, (text: string) => ask(text, "next"), 4_000],
+    ["a question", worker, (text: string) => ask(text, "q2"), 4_000],
     ["the Lead's message", lead, message, 32_000],
     ["the Lead's answer", lead, answer, 32_000],
   ] as const)("%s over its limit is refused, and one at it is taken", (_, binding, make, limit) => {

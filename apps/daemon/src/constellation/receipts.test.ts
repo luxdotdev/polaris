@@ -321,10 +321,20 @@ test("a claimant's words can't pass for the Daemon's account of a check (V-92)",
   expect(line).toBe(`${JSON.stringify(forged)} (reported): ${JSON.stringify(forged)}`);
 });
 
-test("a Lead's check is withheld from a reader who may not read the Lead (V-103)", () => {
+test("what a Lead added to an Accept is withheld from a reader who may not read the Lead (V-103)", () => {
   const { record, command: accept, context } = accepting(LEAD, command("deploy --secret"));
-  const accepted = apply(record, accept, context);
-  const worker = accepted.graph.attempts.at(-1)!.sessionId;
+
+  if (!ReviewAction.guards.Accept(accept.action)) throw new Error("expected an Accept");
+  const said = CheckReceipt.cases.Reported.make({ label: "by hand", text: "told in secret" });
+
+  const action = ReviewAction.cases.Accept.make({
+    ...accept.action,
+    receipts: [...accept.action.receipts, said],
+  });
+
+  const byLead = { ...context, binding: { kind: "session", sessionId: LEAD } } as const;
+  const accepted = apply(record, C.Review.make({ ...accept, action }), byLead);
+  const attempt = accepted.graph.attempts.at(-1)!;
 
   const receiptsFor = (reader: SessionId) =>
     projectStatus(
@@ -338,9 +348,9 @@ test("a Lead's check is withheld from a reader who may not read the Lead (V-103)
         constellation: accepted.graph,
       }),
       accepted,
-      (source, hasText) => !hasText || source === worker || source === reader
+      (source, hasText) => !hasText || source === attempt.sessionId || source === reader
     ).constellation!.attempts.at(-1)!.receipts;
 
-  expect(receiptsFor(LEAD)).toHaveLength(accepted.graph.attempts.at(-1)!.receipts.length);
-  expect(JSON.stringify(receiptsFor(worker))).not.toContain("deploy --secret");
+  expect(receiptsFor(LEAD)).toEqual(attempt.receipts);
+  expect(receiptsFor(attempt.sessionId)).toEqual(attempt.claim!.receipts);
 });

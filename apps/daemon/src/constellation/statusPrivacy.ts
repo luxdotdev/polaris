@@ -246,9 +246,21 @@ export const claimMetadata = (claim: Claim) =>
     summary: PRIVATE_WORKER_TEXT,
   });
 
-/** An Accept's receipts mix the worker's commands with the Lead's; each follows who ran it. */
-const allowsReceipt = (allow: WorkerText, receipt: CheckReceipt) =>
-  !CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true);
+/** The Claim's receipts are the worker's; what follows them came from whoever accepted. */
+const acceptedReceipts = (
+  allow: WorkerText,
+  { id, claim, receipts }: Attempt,
+  record: ConstellationRecord | undefined
+) => {
+  const claimed = claim?.receipts.length ?? 0;
+  const added = allowsSources(allow, record?.outcomeSources.get(id), receipts.length > claimed);
+
+  return receipts.filter(
+    (receipt, index) =>
+      (index < claimed || added) &&
+      (!CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true))
+  );
+};
 
 const projectAttempt = (
   allow: WorkerText,
@@ -268,7 +280,7 @@ const projectAttempt = (
   const handedUpReason = handUpReason(record, attempt, allow);
   const inspection = projectInspection(attempt.inspection, allow);
   const visible = allow(sessionId, hasText);
-  const shownReceipts = visible ? receipts.filter((r) => allowsReceipt(allow, r)) : [];
+  const shownReceipts = visible ? acceptedReceipts(allow, attempt, record) : [];
 
   if (
     visible &&
