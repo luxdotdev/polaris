@@ -264,15 +264,15 @@ export const namedReceipts = (
     });
   });
 
-/** A receipt as a reviewer reads it: the label is the claimant's words, the command is not. */
+/** A receipt as a reviewer reads it, the claimant's words quoted apart from the Daemon's. */
 export const receiptLine = (receipt: CheckReceipt) =>
   CheckReceipt.match(receipt, {
     Verified: ({ label, command, ranBy }) =>
       command === undefined
-        ? `${label} (verified: a command Polaris recorded)`
-        : `${label} (verified: the ${ranBy ?? "worker"} ran ${frameInline(command)})`,
+        ? `${frameInline(label)} (verified: a command Polaris recorded)`
+        : `${frameInline(label)} (verified: the ${ranBy ?? "worker"} ran ${frameInline(command)})`,
     Reported: ({ label, text, exitCode }) =>
-      `${label} (reported${exitCode == null ? "" : `, exit ${exitCode}`}): ${text}`,
+      `${frameInline(label)} (reported${exitCode == null ? "" : `, exit ${exitCode}`}): ${frameInline(text)}`,
   });
 
 /** The commits on `head` that `base` lacks, oldest first, as `<short sha> <subject>`. */

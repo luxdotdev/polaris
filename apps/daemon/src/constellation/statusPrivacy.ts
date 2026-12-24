@@ -1,6 +1,7 @@
 import {
   Attempt,
   type AttemptId,
+  CheckReceipt,
   Claim,
   Constellation,
   type ConstellationCommand,
@@ -245,6 +246,10 @@ export const claimMetadata = (claim: Claim) =>
     summary: PRIVATE_WORKER_TEXT,
   });
 
+/** An Accept's receipts mix the worker's commands with the Lead's; each follows who ran it. */
+const allowsReceipt = (allow: WorkerText, receipt: CheckReceipt) =>
+  !CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true);
+
 const projectAttempt = (
   allow: WorkerText,
   attempt: Attempt,
@@ -263,9 +268,11 @@ const projectAttempt = (
   const handedUpReason = handUpReason(record, attempt, allow);
   const inspection = projectInspection(attempt.inspection, allow);
   const visible = allow(sessionId, hasText);
+  const shownReceipts = visible ? receipts.filter((r) => allowsReceipt(allow, r)) : [];
 
   if (
     visible &&
+    shownReceipts.length === receipts.length &&
     reason === attempt.rejectionReason &&
     settled === attempt.settleReason &&
     handedUpReason === attempt.handedUpReason &&
@@ -280,7 +287,7 @@ const projectAttempt = (
     handedUpReason,
     inspection,
     claim: visible || claim == null ? claim : claimMetadata(claim),
-    receipts: visible ? receipts : [],
+    receipts: shownReceipts,
     failedChecks: visible ? failedChecks : [],
     blockedReason: visible || blockedReason == null ? blockedReason : PRIVATE_WORKER_TEXT,
   });

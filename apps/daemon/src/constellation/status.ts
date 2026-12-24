@@ -146,14 +146,14 @@ const reviewLines = (
 const leadCheckLines = (attempt: Attempt, allow?: WorkerText) =>
   attempt.receipts.flatMap((receipt) =>
     CheckReceipt.guards.Verified(receipt) && receipt.ranBy === "lead"
-      ? [`  Check ${shown(workerText(allow, receipt.item.sessionId, receiptLine(receipt)))}`]
+      ? [`  Check ${workerText(allow, receipt.item.sessionId, receiptLine(receipt))}`]
       : []
   );
 
 const claimCheckLines = (attempt: Attempt, allow?: WorkerText) =>
   (attempt.claim?.receipts ?? []).flatMap((receipt) =>
     CheckReceipt.guards.Verified(receipt)
-      ? [`  Check ${shown(workerText(allow, attempt.sessionId, receiptLine(receipt)))}`]
+      ? [`  Check ${workerText(allow, attempt.sessionId, receiptLine(receipt))}`]
       : []
   );
 
