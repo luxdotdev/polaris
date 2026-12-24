@@ -4,7 +4,7 @@
  */
 import { join } from "node:path";
 import { type PermissionMode, SessionId } from "@polaris/protocol";
-import { Effect, Fiber, Schema, type Scope, Stream } from "effect";
+import { Effect, Fiber, Option, Schema, type Scope, Stream } from "effect";
 import {
   type OpenOptions,
   type HarnessDriver,
@@ -211,6 +211,19 @@ export const FAKE_EFFECTIVE_CONFIG = {
   plugins: { "chrome@openai-bundled": { enabled: true } },
 };
 
+const decodeAsked = Schema.decodeUnknownOption(
+  Schema.Struct({ config: Schema.Struct({ default_permissions: Schema.String }) })
+);
+
+/** How codex-cli 0.177.1 reports a thread's confinement: the profile it was asked for, or null. */
+export const confinedAsAsked = (params: ClientRequest["params"]) => ({
+  sandbox: READ_ONLY_SANDBOX,
+  activePermissionProfile: Option.match(decodeAsked(params), {
+    onNone: () => null,
+    onSome: ({ config }) => ({ id: config.default_permissions, extends: null }),
+  }),
+});
+
 export const scripted =
   (
     rest: (request: ClientRequest, conn: FakeConnection) => void | Promise<void>,
@@ -221,11 +234,11 @@ export const scripted =
       case "initialize":
         return conn.reply({ userAgent, codexHome: "/home/user/.codex" });
       case "thread/start":
-        return conn.reply({ thread: { id: THREAD }, sandbox: READ_ONLY_SANDBOX });
+        return conn.reply({ thread: { id: THREAD }, ...confinedAsAsked(request.params) });
       case "thread/resume":
         return conn.reply({
           thread: { id: decodeThreadId(request.params).threadId },
-          sandbox: READ_ONLY_SANDBOX,
+          ...confinedAsAsked(request.params),
         });
       case "thread/unsubscribe":
         return conn.reply({ status: "unsubscribed" });
