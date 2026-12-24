@@ -452,3 +452,14 @@ test("record-response-cut-inside-a-secret-keeps-none-of-it (V-274)", () => {
     '{"echo":"plain"}'
   );
 });
+
+test("record-undeclared-query-credentials-redacted-in-a-path (V-314)", () => {
+  const mask = masker([]);
+
+  expect(mask.path("/v1?api_key=sk_live_undeclared_999&token=tok_plain_123&page=2")).toBe(
+    "/v1?api_key=[redacted]&token=[redacted]&page=2"
+  );
+  // A quote in the path doesn't end the URL before its query.
+  expect(mask.path("/it's/v1?token=tok_plain_123")).toBe("/it's/v1?token=[redacted]");
+  expect(mask.path("/v1/items?page=2&sort=name#top")).toBe("/v1/items?page=2&sort=name#top");
+});

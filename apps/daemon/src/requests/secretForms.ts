@@ -1,5 +1,8 @@
 /** The forms a known secret may take on the wire or in an echo, for the Send Log and Turn text. */
 
+/** Shorter secrets match only as whole tokens: as a substring they are in ordinary words and hashes. */
+export const MIN_SUBSTRING_LENGTH = 6;
+
 /** A secret's whole value in base64, unpadded base64 and base64url. */
 export const base64Forms = (secret: string) => {
   const standard = Buffer.from(secret, "utf8").toString("base64");

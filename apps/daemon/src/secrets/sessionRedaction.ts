@@ -2,22 +2,22 @@
  * Redaction of live Secret Request values in Turn text: each secret raw, JSON-escaped, and in
  * every encoded form the Send Log masker covers (percent, JSON, HTML, base64), then decoded runs.
  */
-import { base64Forms, enumeratedForms, secretPatterns } from "../requests/secretForms.ts";
+import {
+  base64Forms,
+  enumeratedForms,
+  MIN_SUBSTRING_LENGTH,
+  secretPatterns,
+} from "../requests/secretForms.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
-
-/**
- * Shorter secrets would match inside ordinary words and hashes, so they are masked only as whole
- * tokens (not touching a letter or digit; an escape like `\n` or `%0A` before one is a boundary).
- */
-export const MIN_SUBSTRING_LENGTH = 6;
 
 /** Decoded base64 and percent runs are searched for a short secret, as a whole token, from this length. */
 const MIN_DECODED_LENGTH = 4;
 
 const WORD = "[A-Za-z0-9]";
 
+/** A short secret starts after no letter or digit; an escape like `\n` or `%0A` is a boundary too. */
 const BEFORE = `(?:(?<=\\\\[nrtbf])|(?<=%[0-9A-Fa-f]{2})|(?<!${WORD}))`;
 
 /** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */

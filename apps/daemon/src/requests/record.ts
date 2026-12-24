@@ -14,7 +14,7 @@ import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded } from "./decodedRuns.ts";
-import { scrubBody, scrubPath } from "./scrub.ts";
+import { scrubBody, scrubPath, scrubPathAndQuery } from "./scrub.ts";
 import { base64Forms, enumeratedForms, secretPatterns } from "./secretForms.ts";
 import type { WireResponse } from "./transmit.ts";
 
@@ -22,7 +22,7 @@ export interface Masker {
   readonly text: (text: string) => string;
   readonly url: (url: string) => string;
   readonly headers: (headers: ReadonlyArray<HttpHeader>) => HttpHeader[];
-  /** A URL path, with segments that look like credentials replaced. */
+  /** A URL path and query, with segments and parameters that look like credentials replaced. */
   readonly path: (path: string) => string;
   /** A body: its text masked, and, when it is JSON, its decoded strings too. */
   readonly body: (body: string) => string;
@@ -93,7 +93,7 @@ export const masker = (
     text,
     truncatedBody,
     url: (url) => redactUrls(scrubPath(text(url))),
-    path: (path) => scrubPath(text(path)),
+    path: (path) => scrubPathAndQuery(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({
         name: redactText(text(name)),
