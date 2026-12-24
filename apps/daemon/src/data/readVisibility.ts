@@ -31,6 +31,8 @@ export interface ReadRelation {
   readonly columns: ReadonlyArray<{
     readonly name: string;
     readonly number?: number;
+    /** Absent for an ordinary column; null when the generated expression is unavailable. */
+    readonly generated?: string | null;
     /** MySQL invisible or SQLite virtual-table hidden columns must be named explicitly. */
     readonly explicitOnly?: boolean;
   }>;
@@ -50,6 +52,8 @@ export interface ReadCatalog {
   readonly schema?: string;
   /** Something the statement calls may read a table with credentials that it doesn't name. */
   readonly hiddenReads?: boolean;
+  /** A view reaches a protected catalog that the query cannot project at its source. */
+  readonly catalogView?: boolean;
   /** A function the statement calls reads a view that can't be traced. */
   readonly closedReads?: boolean;
   /** Why the closed views can't be traced. */
@@ -119,6 +123,47 @@ const identifiers = (tokens: Tokens) =>
       .map((token) => token.lower)
   );
 
+function generationInputs(expression: string | null, mode: ReadMode) {
+  const tokens = expression === null ? undefined : readTokens(expression, mode);
+
+  return tokens === undefined || tokens.length === 0 || namesCredential(tokens)
+    ? undefined
+    : tokens.filter(isIdentifier).map(({ lower }) => lower);
+}
+
+function generatedCredentials(
+  relation: ReadRelation,
+  named: ReadonlyArray<string>,
+  mode: ReadMode
+) {
+  const hidden = new Set(named);
+  const dependents = new Map<string, string[]>();
+
+  for (const { name, generated } of relation.columns) {
+    if (generated === undefined) continue;
+    const column = name.toLowerCase();
+    const inputs = generationInputs(generated, mode);
+
+    if (inputs === undefined) {
+      hidden.add(column);
+      continue;
+    }
+
+    for (const lower of inputs) {
+      const usedBy = dependents.get(lower) ?? [];
+      usedBy.push(column);
+      dependents.set(lower, usedBy);
+
+      if (storedCredential(relation, lower)) hidden.add(column);
+    }
+  }
+
+  for (const column of hidden)
+    for (const dependent of dependents.get(column) ?? []) hidden.add(dependent);
+
+  return hidden;
+}
+
 function indexRelation(index: Map<string, ReadRelation[]>, name: string, relation: ReadRelation) {
   const named = index.get(name) ?? [];
   named.push(relation);
@@ -178,7 +223,7 @@ export class Credentials {
     );
 
     if (relation.definition === undefined) {
-      const hidden = new Set(named);
+      const hidden = generatedCredentials(relation, named, this.#mode);
       this.#hidden.set(relation, hidden);
 
       return hidden;

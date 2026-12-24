@@ -3,7 +3,9 @@ import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
 import { guardSqliteRead, sqliteSchemaName, sqliteSourceNames, sqliteTokens } from "./guard.ts";
-import { SCHEMA_COLUMNS, schemaRead } from "./schemaDisplay.ts";
+import { catalogReadRefused } from "../catalogRead.ts";
+import { SCHEMA_COLUMNS, sqliteCatalogName } from "./catalogFacts.ts";
+import { generatedSqlite, schemaRead, sqliteCatalogReadSql } from "./schemaDisplay.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -25,7 +27,11 @@ export interface ReadJob {
 export interface NamedRelation {
   readonly name: string;
   readonly schema?: string;
-  readonly columns: ReadonlyArray<{ readonly name: string; readonly explicitOnly?: boolean }>;
+  readonly columns: ReadonlyArray<{
+    readonly name: string;
+    readonly explicitOnly?: boolean;
+    readonly generated?: string | null;
+  }>;
   readonly definition?: string;
   readonly rowid?: boolean;
   readonly rowidKey?: string;
@@ -111,6 +117,12 @@ function compile<A>(prepare: () => A): A {
 
 export function runRead(db: Database, job: ReadJob): ReadOutput {
   const checked = guardSqliteRead(job.sql);
+  const relations = job.relations === true ? readRelations(db, job.sql) : undefined;
+  const schema = job.relations === true ? schemaRead(db, checked.sql) : undefined;
+
+  const projected =
+    job.relations === true ? (schema?.sql ?? sqliteCatalogReadSql(db, checked.sql)) : checked.sql;
+
   const statement = compile(() => db.prepare(checked.sql));
 
   // sqlite3_stmt_readonly; older bun-types lack the property Bun 1.4.4 has.
@@ -132,13 +144,12 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
     if (job.relations === true && tokens[1]?.word === "QUERY" && tokens[2]?.word === "PLAN")
       return { ...output, queryPlan: true };
 
-    return withRelations(db, job, output);
+    return relations === undefined ? output : { ...output, relations };
   }
 
-  const schema = job.relations === true ? schemaRead(db, checked.sql) : undefined;
-  const { rows, clipped, over } = budgetedRows(db, schema?.sql ?? checked.sql, params, job.limit);
+  const { rows, clipped, over } = budgetedRows(db, projected, params, job.limit);
   const result = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
-  const output = withRelations(db, job, result);
+  const output = relations === undefined ? result : { ...result, relations };
   const display = schema?.columns.length === output.width ? schema : undefined;
 
   const bounded = over ? { ...output, truncated: true } : output;
@@ -146,14 +157,18 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
   return display === undefined ? bounded : { ...bounded, schemaDisplay: display.columns };
 }
 
-function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutput {
-  if (job.relations !== true) return output;
+function readRelations(db: Database, sql: string) {
+  const relations = namedRelations(db, sql);
 
-  try {
-    return { ...output, relations: namedRelations(db, job.sql) };
-  } catch {
-    return { ...output, relations: null };
-  }
+  if (
+    relations?.some(
+      ({ definition }) =>
+        definition !== undefined && sqliteSourceNames(definition).some(sqliteCatalogName)
+    )
+  )
+    throw catalogReadRefused();
+
+  return relations;
 }
 
 function schemaRelation(candidate: string): NamedRelation | undefined {
@@ -190,15 +205,15 @@ function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation>
     const name = text(row?.[0]);
 
     if (name === null || found.has(name)) continue;
-    const definition = row?.[2] === "view" ? text(row[1]) : null;
-
-    const relation = namedRelation(db, name, definition, Boolean(row?.[3]));
+    const ddl = text(row?.[1]);
+    const view = row?.[2] === "view";
+    const relation = namedRelation(db, name, ddl, view, Boolean(row?.[3]));
 
     if (relation === null) return null;
     found.set(name, relation);
 
-    if (definition !== null)
-      for (const dependency of sqliteSourceNames(definition)) candidates.push(dependency);
+    if (view && ddl !== null)
+      for (const dependency of sqliteSourceNames(ddl)) candidates.push(dependency);
   }
 
   return [...found.values()];
@@ -207,16 +222,24 @@ function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation>
 function namedRelation(
   db: Database,
   name: string,
-  definition: string | null,
+  ddl: string | null,
+  view: boolean,
   rowid: boolean
 ): NamedRelation | null {
   const listed = db
     .query("SELECT name, hidden, type, pk FROM pragma_table_xinfo(?) ORDER BY cid")
     .values(name);
 
+  const expressions = listed.some(([, hidden]) => Number(hidden) >= 2)
+    ? generatedSqlite(ddl)
+    : undefined;
+
   const columns = listed.map(([column, hidden]) => ({
     name: String(column),
-    explicitOnly: hidden === 1,
+    explicitOnly: Number(hidden) === 1,
+    ...(Number(hidden) >= 2
+      ? { generated: expressions?.get(String(column).toLowerCase()) ?? null }
+      : undefined),
   }));
 
   if (columns.length === 0) return null;
@@ -236,7 +259,7 @@ function namedRelation(
     name,
     columns,
     rowid,
-    ...(definition === null ? undefined : { definition }),
+    ...(view && ddl !== null ? { definition: ddl } : undefined),
   };
 
   return rowidKey === null

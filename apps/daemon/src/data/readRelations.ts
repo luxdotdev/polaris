@@ -16,6 +16,8 @@ import { readTokens, type ReadMode } from "./readTokens.ts";
 import { Credentials, type ReadCatalog, type ReadRelation } from "./readVisibility.ts";
 import { routineKey, storedCalls } from "./storedCalls.ts";
 import { credentialColumn } from "./writeRedaction.ts";
+import { mysqlCatalogColumns, mysqlSystemSchema } from "./mysqlCatalogFacts.ts";
+import { postgresSystemSchema } from "./postgresCatalogFacts.ts";
 
 const PostgresRows = Schema.Array(
   Schema.Struct({
@@ -25,7 +27,13 @@ const PostgresRows = Schema.Array(
     child: Schema.Boolean,
     stored: Schema.Boolean,
     columns: Schema.fromJsonString(
-      Schema.Array(Schema.Struct({ name: Schema.String, number: Schema.Int }))
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          number: Schema.Int,
+          generated: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        })
+      )
     ),
     definition: Schema.NullOr(Schema.String),
   })
@@ -60,7 +68,20 @@ const reachedNames = (
   return names;
 };
 
-const SYSTEM = new Set(["pg_catalog", "information_schema"]);
+function postgresCatalogViews(relations: typeof PostgresRows.Type, mode: LexicalMode) {
+  const system = new Set(
+    relations
+      .filter(({ schema }) => postgresSystemSchema(schema))
+      .map(({ name }) => name.toLowerCase())
+  );
+
+  return relations.some(
+    ({ schema, definition }) =>
+      definition !== null &&
+      !postgresSystemSchema(schema) &&
+      namesIn(definition, mode).some((name) => system.has(name) || postgresSystemSchema(name))
+  );
+}
 
 /**
  * PostgreSQL keeps a lock on every table a statement reads until the transaction ends, those behind
@@ -86,9 +107,12 @@ export async function postgresRelations(
           AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass)
       SELECT c.oid::pg_catalog.text AS id, n.nspname AS schema, c.relname AS name,
         EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid) AS child,
-        (SELECT coalesce(pg_catalog.json_agg(pg_catalog.json_build_object(
-            'name', a.attname, 'number', a.attnum)), '[]')::pg_catalog.text
-          FROM pg_catalog.pg_attribute a
+        (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+            'name', a.attname, 'number', a.attnum) || CASE WHEN a.attgenerated <> '' THEN
+            pg_catalog.jsonb_build_object('generated', CASE WHEN NOT c.relhassubclass
+              THEN pg_catalog.pg_get_expr(g.adbin, g.adrelid) END) ELSE '{}'::pg_catalog.jsonb END),
+          '[]')::pg_catalog.text FROM pg_catalog.pg_attribute a
+          LEFT JOIN pg_catalog.pg_attrdef g ON g.adrelid = a.attrelid AND g.adnum = a.attnum
           WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns,
         c.relkind = 'm' AS stored,
         CASE WHEN c.relkind IN ('v', 'm') THEN pg_catalog.pg_get_viewdef(c.oid) END AS definition
@@ -99,14 +123,14 @@ export async function postgresRelations(
 
   const relations = rows.map(({ definition, ...row }) => ({
     ...row,
-    ...(definition === null ? undefined : { definition }),
+    ...(definition === null || postgresSystemSchema(row.schema) ? undefined : { definition }),
   }));
 
   const reached = reachedNames(sql, mode, relations);
   const credentials = new Credentials({ relations }, mode);
 
   const secret = relations.filter(
-    (relation) => !SYSTEM.has(relation.schema) && credentials.of(relation).size > 0
+    (relation) => !postgresSystemSchema(relation.schema) && credentials.of(relation).size > 0
   );
 
   const hiddenReads =
@@ -118,7 +142,12 @@ export async function postgresRelations(
     isIdentifier(token) && tokens[i - 1]?.lower === "." ? [token.lower] : []
   );
 
-  return { relations, hiddenReads, rowFunctions: await rowFunctions(tx, dotted) };
+  return {
+    relations,
+    hiddenReads,
+    catalogView: postgresCatalogViews(rows, mode),
+    rowFunctions: await rowFunctions(tx, dotted),
+  };
 }
 
 const Ids = Schema.Array(Schema.Struct({ id: Schema.NumberFromString }));
@@ -128,7 +157,12 @@ export async function postgresTables(tx: SQL, ids: ReadonlyArray<number>) {
   const rows = Schema.decodeUnknownSync(Ids)(
     await tx`
       SELECT c.oid::pg_catalog.text AS id FROM pg_catalog.pg_class c
-      WHERE c.relkind IN ('r', 'p') AND c.oid::pg_catalog.text = ANY(${ids.map(String)}::pg_catalog.text[])`
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p') AND c.oid::pg_catalog.text = ANY(${ids.map(String)}::pg_catalog.text[])
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+        AND n.nspname NOT LIKE 'pg_toast_temp_%'
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+          WHERE a.attrelid = c.oid AND a.attgenerated <> '')`
   );
 
   return rows.map((row) => row.id);
@@ -184,6 +218,7 @@ const MysqlColumns = Schema.Array(
     table_name: Schema.String,
     column_name: Schema.String,
     extra: Schema.optionalKey(Schema.String),
+    generation_expression: Schema.optionalKey(Schema.NullOr(Schema.String)),
     table_type: Schema.NullOr(Schema.String),
     definition: Schema.NullOr(Schema.String),
   })
@@ -208,6 +243,19 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
   Object.entries(Arrays.groupBy(rows, (row) => `${row.schema_name}\0${row.table_name}`)).map(
     ([key, columns]) => {
       const { schema_name: schema, table_name: name, table_type: type, definition } = columns[0];
+
+      if (mysqlSystemSchema(schema)) {
+        const facts = mysqlCatalogColumns(schema, name);
+
+        const restricted: ReadRelation = {
+          schema,
+          name,
+          columns: (facts ?? []).map((name) => ({ name })),
+        };
+
+        return [key, restricted] as const;
+      }
+
       const unread = definition === null || definition === "";
 
       const relation: ReadRelation = {
@@ -216,6 +264,9 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
         columns: columns.map((column) => ({
           name: column.column_name,
           explicitOnly: column.extra?.toUpperCase().split(" ").includes("INVISIBLE") === true,
+          ...(/\b(?:stored|virtual) generated\b/i.test(column.extra ?? "")
+            ? { generated: column.generation_expression ?? null }
+            : undefined),
         })),
         ...(unread ? undefined : { definition }),
         ...(unread && (type === null || type === "VIEW") ? { closed: true } : undefined),
@@ -278,6 +329,7 @@ async function reach(
       await tx.unsafe(
         `SELECT CAST(c.TABLE_SCHEMA AS CHAR) AS schema_name, CAST(c.TABLE_NAME AS CHAR) AS table_name,
           CAST(c.COLUMN_NAME AS CHAR) AS column_name, CAST(c.EXTRA AS CHAR) AS extra,
+          CAST(c.GENERATION_EXPRESSION AS CHAR) AS generation_expression,
           CAST(t.TABLE_TYPE AS CHAR) AS table_type,
           CAST(v.VIEW_DEFINITION AS CHAR) AS definition
         FROM information_schema.COLUMNS c
@@ -326,6 +378,7 @@ export async function mysqlRelations(
 
   const catalog = {
     relations: marked.relations,
+    catalogView: views.some(({ text, mode }) => namesIn(text, mode).some(mysqlSystemSchema)),
     hiddenReads: calls.credential,
     closedReads: calls.closed.length > 0,
     closed: [...marked.closed, ...calls.closed],
@@ -372,6 +425,7 @@ const bodyReads = async (
 
   const credential =
     reached.cut ||
+    relations.some(({ schema }) => schema !== undefined && mysqlSystemSchema(schema)) ||
     relations.some(
       (relation) =>
         relation.closed !== true &&

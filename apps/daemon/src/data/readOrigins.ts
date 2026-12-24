@@ -11,6 +11,7 @@ import {
 import { nonAscii, symbol, word } from "./readShape.ts";
 import { both, proveExpression, reference, type Engine, type Proof } from "./readExpression.ts";
 import type { ReadRelation } from "./readVisibility.ts";
+import { sqlitePragmaFacts } from "./sqlite/catalogFacts.ts";
 
 interface Origin {
   readonly name?: string | undefined;
@@ -403,8 +404,12 @@ export class ReadOrigins {
   private source(source: Source, ctes: Ctes | undefined, frame: Frame): Binding {
     if ("query" in source) return binding(this.derived(this.query(source.query, frame, ctes)));
 
-    if ("metadata" in source)
-      return binding(this.unqualified.has("pragma_table_info") ? undefined : METADATA_COLUMNS);
+    if ("metadata" in source) {
+      const name = source.metadata.toLowerCase();
+      const facts = this.unqualified.has(name) ? undefined : sqlitePragmaFacts(name);
+
+      return binding(facts?.map((name) => ({ name, safe: true })));
+    }
 
     const cte =
       source.schema === undefined ? cteBinding(ctes, this.nameKey(source.table)) : undefined;
@@ -508,11 +513,6 @@ function relationBinding(relation: ReadRelation, unsafe: ReadonlySet<string>) {
 }
 
 const ROWIDS = ["rowid", "oid", "_rowid_"];
-
-const METADATA_COLUMNS = ["cid", "name", "type", "notnull", "dflt_value", "pk"].map((name) => ({
-  name,
-  safe: name !== "dflt_value",
-}));
 
 type Hidden = (relation: ReadRelation) => ReadonlySet<string>;
 

@@ -4,7 +4,7 @@ import type { ReadMode, ReadToken } from "./readTokens.ts";
 
 export type Tokens = ReadonlyArray<ReadToken>;
 
-type Mode = Exclude<ReadMode["engine"], "postgres">;
+type Mode = ReadMode["engine"];
 
 export interface Query {
   readonly ctes: ReadonlyArray<Cte>;
@@ -26,13 +26,18 @@ export interface Select {
 
 export type JoinColumns = "natural" | ReadonlyArray<string>;
 
+export interface SourceSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
 export type Source = {
   readonly alias: string;
   readonly merge?: JoinColumns;
 } & (
-  | { readonly table: string; readonly schema: string | undefined }
+  | { readonly table: string; readonly schema: string | undefined; readonly span: SourceSpan }
   | { readonly query: Query }
-  | { readonly metadata: true }
+  | { readonly metadata: string; readonly argument: string; readonly span: SourceSpan }
 );
 
 interface From {
@@ -72,9 +77,6 @@ export const identifierText = (token: ReadToken | undefined) =>
   isIdentifier(token) && (token?.kind === "name" || !/^\d+$/.test(token!.lower))
     ? (token!.text ?? token!.lower)
     : undefined;
-
-const aliases = (token: ReadToken | undefined) =>
-  word(token, ...NOT_ALIAS) ? undefined : identifierText(token);
 
 function brackets(tokens: Tokens) {
   const ends = new Map<number, number>();
@@ -361,7 +363,7 @@ class Projection {
     }
 
     const token = this.tokens[at];
-    const name = this.mode === "sqlite" && token?.kind === "literal" ? token.text : aliases(token);
+    const name = word(token, ...NOT_ALIAS) ? undefined : this.tableName(at);
 
     return { name, at: at + (name === undefined ? 0 : 1) };
   }
@@ -405,7 +407,7 @@ class Projection {
 
     if (table === undefined) return undefined;
 
-    if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, end);
+    if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, at, end);
     const alias = this.alias(end);
 
     if (alias === undefined) return undefined;
@@ -413,28 +415,47 @@ class Projection {
 
     return {
       at: after,
-      sources: [{ schema, table, alias: alias.name ?? table }],
+      sources: [{ schema, table, alias: alias.name ?? table, span: this.span(at, after) }],
       predicates: [],
     };
   }
 
-  private metadata(table: string, schema: string | undefined, open: number): From | undefined {
+  private span(start: number, end: number): SourceSpan {
+    return { start: this.tokens[start]!.start, end: this.tokens[end - 1]!.end };
+  }
+
+  private metadata(
+    table: string,
+    schema: string | undefined,
+    start: number,
+    open: number
+  ): From | undefined {
     if (
       this.mode !== "sqlite" ||
       schema !== undefined ||
-      table.toLowerCase() !== "pragma_table_info"
+      !table.toLowerCase().startsWith("pragma_")
     )
       return undefined;
     const close = this.ends.get(open);
 
-    if (close !== open + 2 || this.tokens[open + 1]?.kind !== "literal") return undefined;
+    const parameter = this.tokens[open + 1];
+
+    if (close !== open + 2 || parameter?.kind !== "literal" || parameter.text === undefined)
+      return undefined;
     const alias = this.alias(close + 1);
 
     return alias === undefined
       ? undefined
       : {
           at: alias.at,
-          sources: [{ alias: alias.name ?? table, metadata: true }],
+          sources: [
+            {
+              alias: alias.name ?? table,
+              metadata: table,
+              argument: parameter.text,
+              span: this.span(start, alias.at),
+            },
+          ],
           predicates: [],
         };
   }
@@ -442,7 +463,12 @@ class Projection {
   private tableName(at: number) {
     const token = this.tokens[at];
 
-    return this.mode === "sqlite" && token?.kind === "literal" ? token.text : identifierText(token);
+    if (this.mode === "sqlite" && token?.kind === "literal") return token.text;
+
+    if (this.mode === "postgres" && token?.kind === "word")
+      return identifierText(token)?.toLowerCase();
+
+    return identifierText(token);
   }
 
   private indexHints(start: number) {

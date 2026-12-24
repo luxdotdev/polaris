@@ -313,15 +313,15 @@
     ]
   },
   "query": {
-    "hash": "80b18d9292bb0b56",
+    "hash": "2b620809fcd88af3",
     "questions": [
-      "run a select from the agent",
-      "can the agent change data with sql",
-      "SHOW TABLES refused on mysql",
-      "query timed out after 30 seconds",
-      "pass parameters to a sql query",
-      "max rows returned by a query",
-      "multiple statements in one query fails"
+      "let my agent run a select",
+      "why can't the agent see defaults in the catalog",
+      "list mysql tables with show tables",
+      "why is mysql explain refused",
+      "bind values instead of putting them in sql",
+      "how long can a database query run",
+      "change the number of rows a query returns"
     ]
   },
   "execute": {

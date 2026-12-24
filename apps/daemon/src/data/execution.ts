@@ -6,6 +6,9 @@ import type { DataConnection } from "./connection.ts";
 import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
 import { guardFunctions } from "./functionGuard.ts";
+import { catalogReadRefused } from "./catalogRead.ts";
+import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
+import { postgresCatalogRead } from "./postgresCatalogFacts.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
@@ -201,26 +204,46 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
   const checked = guardSql(input.sql, mode);
-  await guardFunctions(tx, checked.sql, mode);
+  await guardFunctions(tx, checked.sql, mode, false, input.redact === true);
 
   if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
   const params = bindValues(input.params ?? [], input.source.engine);
+  const statement = mode.engine === "mysql" ? mysqlStatement(input, mode, checked) : checked.sql;
+  const sql = await agentCatalogSql(tx, input, mode, statement);
 
-  if (input.source.engine === "mysql") {
-    if (["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword))
-      throw invalid(
-        "Polaris can't bound this statement's output on MySQL yet.",
-        "Use describe, or SELECT from information_schema."
-      );
+  if (mode.engine === "mysql") {
+    const raw = await mysqlRead(tx, active, sql, params, input.limit + 1);
 
-    const raw = await mysqlRead(tx, active, checked.sql, params, input.limit + 1);
-
-    return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
+    return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
   }
 
-  const raw = await cursorRead(tx, active, checked.sql, params, input.limit + 1);
+  const raw = await cursorRead(tx, active, sql, params, input.limit + 1);
 
-  return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
+  return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
+}
+
+function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType<typeof guardSql>) {
+  if (!["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword)) return checked.sql;
+
+  const catalog =
+    input.redact === true
+      ? mysqlCatalogStatement(checked.sql, mode, input.source.database)
+      : undefined;
+
+  if (catalog !== undefined) return catalog;
+
+  throw invalid(
+    "Polaris can't bound this statement's output on MySQL yet.",
+    "Use describe, or SELECT from information_schema."
+  );
+}
+
+function agentCatalogSql(tx: TransactionSQL, input: ReadInput, mode: LexicalMode, sql: string) {
+  if (input.redact !== true) return sql;
+
+  return mode.engine === "postgres"
+    ? postgresCatalogRead(tx, sql, mode)
+    : mysqlCatalogRead(tx, sql, mode, input.source.database);
 }
 
 /** Columns to hide from an agent. A catalog that can't be read leaves every table suspect. */
@@ -246,6 +269,7 @@ async function credentialColumns(
     return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
   });
 
+  if (catalog.catalogView === true) throw catalogReadRefused();
   const { columns, untraced } = resultVisibility(sql, raw.columns, mode, catalog, raw.width);
 
   if (hiddenByClosedViews(sql, raw.columns, mode, catalog))

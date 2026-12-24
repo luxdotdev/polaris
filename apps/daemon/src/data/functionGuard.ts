@@ -2,6 +2,8 @@
 import type { TransactionSQL } from "bun";
 import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { catalogReadRefused } from "./catalogRead.ts";
+import { allowedPostgresCatalogFunction } from "./postgresCatalogFacts.ts";
 import {
   attributeNames,
   deniedFunction,
@@ -84,6 +86,7 @@ interface Proc {
   schema: string;
   unsafe: boolean;
   attribute: boolean;
+  catalog: boolean;
 }
 
 /** Extensions whose functions only compute; any other extension's functions are refused. */
@@ -116,6 +119,8 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
     SELECT p.proname AS name, n.nspname AS schema,
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
+      (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
+        AND (p.provolatile <> 'i' OR p.proretset))) AS catalog,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)
@@ -170,7 +175,8 @@ export async function guardFunctions(
   tx: TransactionSQL,
   sql: string,
   mode: LexicalMode,
-  builtinsOnly = false
+  builtinsOnly = false,
+  agentCatalog = false
 ) {
   guardFunctionCalls(sql, mode);
   const calls = functionCalls(sql, mode);
@@ -189,19 +195,27 @@ export async function guardFunctions(
   const names = [...new Set([...calls.map((call) => call.name), ...attributes])];
   const procs = await postgresProcs(tx, names, builtinsOnly);
 
-  const called = procs.some(
-    (fn) =>
-      fn.unsafe &&
-      calls.some(
-        (call) =>
-          call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
-      )
-  );
+  const called = (fn: Proc) =>
+    calls.some(
+      (call) =>
+        call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
+    );
+
+  const attribute = (fn: Proc) => fn.attribute && attributes.includes(fn.name);
+
+  if (
+    agentCatalog &&
+    procs.some(
+      (fn) =>
+        fn.catalog && !allowedPostgresCatalogFunction(fn.name) && (called(fn) || attribute(fn))
+    )
+  )
+    throw catalogReadRefused();
+  const callsUnsafe = procs.some((fn) => fn.unsafe && called(fn));
 
   const viaAttribute = procs.some(
-    (fn) =>
-      fn.attribute && attributes.includes(fn.name) && (fn.unsafe || deniedFunction(fn.name, mode))
+    (fn) => attribute(fn) && (fn.unsafe || deniedFunction(fn.name, mode))
   );
 
-  if (called || viaAttribute) refuse();
+  if (callsUnsafe || viaAttribute) refuse();
 }
