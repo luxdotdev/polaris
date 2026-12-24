@@ -11,6 +11,13 @@ type Fixture = ReturnType<typeof writeFixture>;
 const read = ({ pools, source, connection, signal }: Fixture, sql: string, redact: boolean) =>
   executeRead(pools, { source, connection, sql, params: [], limit: 20, redact }, signal);
 
+/** As the agent's call meets it: the preview, or the approved run of a write that has none. */
+const writeOf = async (f: Fixture, sql: string) => {
+  const preview = await f.write(sql);
+
+  if (preview.previewed === false) await f.write(sql, { dryRun: false, previewed: false });
+};
+
 const failure = async (run: Promise<unknown>) => {
   try {
     await run;
@@ -140,7 +147,7 @@ for (const engine of ["postgres", "mysql"] as const)
         }
 
         for (const [sql, says] of LEAKS[engine].writes) {
-          const { message, fix } = await failure(f.write(named(sql)));
+          const { message, fix } = await failure(writeOf(f, named(sql)));
 
           expect({ sql, leaked: `${message}${fix}`.includes(SECRET.slice(0, 4)) }).toEqual({
             sql,

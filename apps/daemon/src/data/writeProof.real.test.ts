@@ -205,7 +205,7 @@ for (const engine of ["postgres", "mysql"] as const) {
 
       const later = pg ? "now() + interval '30 days'" : "NOW(6) + INTERVAL 30 DAY";
       const update = `UPDATE ${f.name} SET v = 1, at = ${later} WHERE at < ${pg ? "now()" : "NOW()"} AND id = 'a'`;
-      const insert = `INSERT INTO ${f.name}(id, v, at) VALUES (${pg ? "gen_random_uuid()" : "UUID()"}, 7, CURRENT_TIMESTAMP)`;
+      const insert = `INSERT INTO ${f.name}(id, v, at) VALUES (${pg ? "pg_catalog.gen_random_uuid()" : "UUID()"}, 7, CURRENT_TIMESTAMP)`;
 
       for (const [sql, filled] of [
         [update, ["at"]],

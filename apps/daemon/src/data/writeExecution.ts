@@ -278,6 +278,13 @@ async function changeRows(
       ? updatedColumns(plan.sql, mode).filter((column) => !names(generated, column, engine))
       : undefined;
 
+  // Fails as the database words it, at the statement's own position.
+  if (written?.some((column) => !names(table.columns, column, engine))) {
+    await runStatement(tx, active, input, prepared);
+
+    return undefined;
+  }
+
   const locked = await lockRows(
     tx,
     active,
@@ -293,7 +300,8 @@ async function changeRows(
   checkPreviewKeys(before.raw, table.primaryKey);
 
   const { rows, affected } = await runStatement(tx, active, input, prepared, (sql) => {
-    const fence = locked.fence?.(input.params?.length ?? 0);
+    // With no row to hold, the statement runs as written: it fails as itself, or must change none.
+    const fence = locked.count === 0 ? undefined : locked.fence?.(input.params?.length ?? 0);
     const held = fence === undefined ? sql : fenced(sql, plan.where, fence);
 
     return {
