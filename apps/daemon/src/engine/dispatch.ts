@@ -61,8 +61,7 @@ import {
   type SubagentDispatch,
 } from "./sessionGrantPolicy.ts";
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
-import { resumeDue } from "../constellation/liveness/resume.ts";
-import { endedAssignment } from "./retryAssignment.ts";
+import { endedAssignment, resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
 import {
