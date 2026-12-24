@@ -1,6 +1,11 @@
 /** Per-Host Origin Approvals projected from durable approval events, keyed by origin. */
 import type { Database } from "bun:sqlite";
-import type { ApprovalRequest, EventEnvelope, OriginScope } from "@polaris/protocol";
+import type {
+  ApprovalRequest,
+  EventEnvelope,
+  OriginApproval,
+  OriginScope,
+} from "@polaris/protocol";
 import { Match } from "effect";
 
 export type OriginOutcome =
@@ -25,7 +30,12 @@ interface RequestRow {
   readonly status: "pending" | "approved" | "denied";
   readonly scope: OriginScope | null;
   readonly reason: string | null;
+  /** `askedOf` its card's Send; null from before it was kept, which no Send can spend. */
+  readonly asked: string | null;
 }
+
+/** The Send a card shows. Another method or path that joined the card isn't the one allowed. */
+const askedOf = ({ method, path }: Pick<OriginApproval, "method" | "path">) => `${method} ${path}`;
 
 export class OriginApprovalStore {
   constructor(readonly db: Database) {
@@ -34,6 +44,13 @@ export class OriginApprovalStore {
       CREATE TABLE IF NOT EXISTS origin_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL, scope TEXT, reason TEXT);
       CREATE TABLE IF NOT EXISTS origin_approval_waiters (request TEXT NOT NULL, session TEXT NOT NULL, turn TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(request,session,turn));
       CREATE TABLE IF NOT EXISTS origin_approval_rules (origin TEXT PRIMARY KEY, scope TEXT NOT NULL);`);
+
+    const columns = db
+      .query<{ name: string }, []>("PRAGMA table_info(origin_approval_requests)")
+      .all();
+
+    if (!columns.some((column) => column.name === "asked"))
+      db.exec("ALTER TABLE origin_approval_requests ADD COLUMN asked TEXT");
   }
 
   get cursor() {
@@ -69,12 +86,15 @@ export class OriginApprovalStore {
   private opened(request: ApprovalRequest) {
     if (!request.origin) return;
     this.db
-      .query("INSERT OR IGNORE INTO origin_approval_requests VALUES (?,?,?,'pending',?,NULL)")
+      .query(
+        "INSERT OR IGNORE INTO origin_approval_requests(id,session,origin,status,scope,asked) VALUES (?,?,?,'pending',?,?)"
+      )
       .run(
         request.id,
         request.sessionId,
         request.origin.origin,
-        request.origin.write ? "reads-and-writes" : "reads"
+        request.origin.write ? "reads-and-writes" : "reads",
+        askedOf(request.origin)
       );
   }
 
@@ -142,14 +162,15 @@ export class OriginApprovalStore {
       .run(id, session, turn);
   }
 
-  /** Spends a one-Send grant: the card's own Agent Session, the waiter's Turn, the same origin and a scope that allows it. */
-  consume(id: string, session: string, turn: string, origin: string, write: boolean) {
+  /** Spends a one-Send grant: the card's own Agent Session and Send, the waiter's Turn, a scope that allows it. */
+  consume(id: string, session: string, turn: string, send: OriginApproval) {
     const row = this.row(id);
 
-    if (row?.status !== "approved" || row.session !== session || row.origin !== origin)
+    if (row?.status !== "approved" || row.session !== session || row.origin !== send.origin)
       return false;
 
-    if (!scopeAllows(row.scope ?? undefined, write)) return false;
+    if (row.asked !== askedOf(send) || !scopeAllows(row.scope ?? undefined, send.write))
+      return false;
 
     return (
       this.db
@@ -179,7 +200,7 @@ export class OriginApprovalStore {
   private row(id: string) {
     return this.db
       .query<RequestRow, [string]>(
-        "SELECT session,origin,status,scope,reason FROM origin_approval_requests WHERE id=?"
+        "SELECT session,origin,status,scope,reason,asked FROM origin_approval_requests WHERE id=?"
       )
       .get(id);
   }

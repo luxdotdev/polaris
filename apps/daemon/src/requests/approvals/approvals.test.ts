@@ -218,6 +218,22 @@ test("an Allow once with no scope lets go the Send its card showed, and no other
     })
   ));
 
+test("an Allow once goes to the Send its card showed, not to another that joined the card", () =>
+  run(
+    Effect.gen(function* () {
+      const id = (yield* send("POST"))!;
+      const elsewhere = `${API}/v1/invoices`;
+      expect(yield* send("PUT", elsewhere)).toBe(id);
+      yield* respond(id, ApprovalDecision.cases.Allow.make({ remember: false }));
+
+      const asked = yield* send("PUT", elsewhere, id);
+      expect(asked).toBeDefined();
+      expect(asked).not.toBe(id);
+      expect((yield* pending)[0]?.origin).toMatchObject({ method: "PUT", path: "/v1/invoices" });
+      expect(yield* send("POST", undefined, id)).toBeUndefined();
+    })
+  ));
+
 test("a remembered Allow with no scope covers reads only", () =>
   run(
     Effect.gen(function* () {

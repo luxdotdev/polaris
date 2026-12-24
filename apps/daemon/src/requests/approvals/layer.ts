@@ -166,7 +166,7 @@ export const originApprovalsLayer = (probes?: LocalityProbes) =>
 
         if (granted && active && turnMatches) {
           const spent = yield* storage(() =>
-            store.consume(granted, sessionId, active.id, parsed.origin, write)
+            store.consume(granted, sessionId, active.id, approvalOf(send, parsed))
           );
 
           if (spent) return;
