@@ -35,6 +35,7 @@ import {
   xml,
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
+import { spacedCredential, spacedLabel } from "./opaque.ts";
 import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./pairs.ts";
 import { credential, forgetText, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
@@ -71,7 +72,8 @@ const tokenSource = (keySource: string): string =>
       login.source,
       `(?<insert>${insert.source})`,
       `(?<sql>${sql.source})`,
-      `(?<bearer>${bearer.source})`
+      `(?<bearer>${bearer.source})`,
+      `(?<spaced>${spacedLabel.source})`
     ),
     `(?<vendor>${vendorToken.source})`,
     "(?<end>$)",
@@ -103,6 +105,7 @@ export const tokensWith = (keySource: string) => {
     columns: at("columns"),
     sql: at("sql"),
     bearer: at("bearer"),
+    spaced: at("spaced"),
     vendor: at("vendor"),
     end: at("end"),
   };
@@ -142,6 +145,12 @@ const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
   if (name !== undefined) return callCredential(text, name, offset);
 
   if (match[tokens.login] !== undefined) return loginCredential(text, offset);
+
+  if (match[tokens.spaced] !== undefined) {
+    if (/[./-]/.test(text[match.index - 1] ?? "")) return;
+
+    return spacedCredential(text, offset);
+  }
 
   if (match[tokens.vendor] !== undefined && vendorToken.test(match[0])) {
     return { start: match.index, end: offset };

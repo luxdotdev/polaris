@@ -1,5 +1,6 @@
 /** Credentials in fixed forms: userinfo, XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
 import { sensitive } from "./keys.ts";
+import { singleAuthCredential } from "./opaque.ts";
 import {
   closeOf,
   credential,
@@ -794,6 +795,8 @@ export const callCredential = (text: string, name: string, offset: number): Rang
   const second = account || isLogin.test(last) ? loginCredential(text, offset) : undefined;
 
   if (account || second !== undefined) return second;
+
+  if (/^authenticate$/i.test(last)) return singleAuthCredential(text, offset);
 
   if (nameVerb.test(last) || !sensitive(last)) return;
 

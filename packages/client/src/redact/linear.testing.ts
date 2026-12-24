@@ -95,8 +95,21 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("escaped ampersands in a URL", (n) => `https://x/?${repeated("a=1\\\\u0026")(n)}`),
   linearCase("pairs in a URL path", (n) => `https://x/${repeated("token=a1/")(n)}`),
   linearCase("nested schemes in a query", (n) => `https://x/?a=${repeated("https://b:c")(n)}`),
+  linearCase(
+    "long padded Sentry token payload",
+    (n) => `sntrys_${"Zx90".repeat(Math.ceil(n / 4))}==_${"a".repeat(42)}+`
+  ),
+  linearCase("unclosed Sentry token payload", (n) => `sntrys_${"a1B2".repeat(Math.ceil(n / 4))}=`),
+  linearCase("Tailscale prefix runs before an underscore", (n) => `${repeated("tskey-")(n)}_`),
   linearCase("JWT headers", repeated("eyJhbGciOiJIUzI1NiJ9-")),
   linearCase("bare sk- prefixes", repeated("sk-a-")),
+  linearCase(
+    "bare vendor prefix near-misses",
+    repeated("r8_rewrite ops_eyJ ntn_note cfut_x 1//0no ")
+  ),
+  linearCase("long service account token", (n) => `ops_eyJ${"a1B2".repeat(Math.ceil(n / 4))}`),
+  linearCase("long Fly token tail", (n) => `FlyV1 fm2_${"a1B2+/".repeat(Math.ceil(n / 6))}==`),
+  linearCase("overlong Google refresh token shapes", repeated(`1//0${"a-".repeat(270)} `)),
   linearCase("logins after a command", repeated("ssh bob:x@h ")),
   linearCase("Oracle commands without a login", repeated("sqlplus -s ")),
   linearCase("values before other fields", repeated('{"value":1,"b":"c",')),
@@ -122,6 +135,22 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("multiply escaped ampersands", repeated("&amp;amp;amp;")),
   linearCase("cut elements", repeated('<password value="a" ')),
   linearCase("password lines", repeated("password a1b2c3 x\n")),
+  linearCase(
+    "spaced credential labels in prose",
+    repeated("token expired secret santa passwd\tchanged ")
+  ),
+  linearCase(
+    "long blanks after a spaced credential label",
+    (n) => `auth_token${"\t".repeat(n)}expired`
+  ),
+  linearCase(
+    "oversized words after ambiguous labels",
+    repeated(`token ${"Zx9".repeat(120)}.json `)
+  ),
+  linearCase(
+    "contextual password flags",
+    repeated("mosquitto_pub -P x; openssl enc -k x; make -k x; ")
+  ),
   linearCase("segmented bearer words", repeated("bearer a-b.c-")),
   linearCase("bare URL fragments", repeated("https://x.test/#sk-a#sk-")),
   linearCase("credential calls that never close", repeated('setCookie("a", ')),
