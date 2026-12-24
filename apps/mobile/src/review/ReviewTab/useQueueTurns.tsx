@@ -7,7 +7,12 @@ import { SessionId, SessionStreamItem, type Turn, TurnId } from "@polaris/protoc
 import { type FeedState, feedEnd, feedReopen, feedStart, feedValue } from "@polaris/view-state";
 import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import { useCallback, useEffect, useState } from "react";
-import { isReviewed, type SummarizedTurn, turnSummary } from "../../duo/turnSummary.ts";
+import {
+  isReviewed,
+  type SummarizedTurn,
+  type SummaryHost,
+  turnSummary,
+} from "../../duo/turnSummary.ts";
 import type { HomeHost, SessionRow } from "../../home/model/home.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../../runtime/hosts.tsx";
@@ -53,23 +58,15 @@ const fileStats = (live: LiveHost, cwd: string, turn: Turn) =>
   }).pipe(Effect.orElseSucceed(() => null));
 
 /** The Turn's Risk Summary, once a Reviewer has looked: the rules alone run after every Turn. */
-export const cachedRisk = (
-  live: Pick<LiveHost, "capabilities" | "client">,
-  repo: string,
-  turn: SummarizedTurn
-) =>
-  !live.capabilities.includes("review.latest-summary")
-    ? Effect.succeed<TurnRisk>({ kind: "unreviewed" })
-    : turnSummary((ref) => live.client["review.riskSummary"]({ ref }), repo, turn).pipe(
-        Effect.map((summary): TurnRisk =>
-          summary !== null && isReviewed(summary)
-            ? { kind: "summary", summary }
-            : { kind: "unreviewed" }
-        ),
-        Effect.catch((error) =>
-          Effect.succeed<TurnRisk>({ kind: "failed", message: error.message })
-        )
-      );
+export const cachedRisk = (host: SummaryHost, repo: string, turn: SummarizedTurn) =>
+  turnSummary(host, repo, turn).pipe(
+    Effect.map((summary): TurnRisk =>
+      summary !== null && isReviewed(summary)
+        ? { kind: "summary", summary }
+        : { kind: "unreviewed" }
+    ),
+    Effect.catch((error) => Effect.succeed<TurnRisk>({ kind: "failed", message: error.message }))
+  );
 
 /** What one read tells the queue: each Turn as read (null: none has ended), then its end. */
 interface TurnSink {

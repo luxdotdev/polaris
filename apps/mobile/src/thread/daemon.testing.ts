@@ -387,6 +387,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
           },
           ById: () => null,
           ByKey: () => null,
+          OfTurn: () => null,
         })
       ),
     "session.turns": ({ beforeIndex, limit }) =>

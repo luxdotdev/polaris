@@ -337,6 +337,18 @@ export const reviewReads = (sql: SqlClient.SqlClient): ReviewReads => ({
             rows[0] === undefined ? null : RiskSummaryJson.decode(rows[0].data)
           )
         ),
+      OfTurn: ({ repo, head, sessionId, turnId }) =>
+        sql<{ data: string }>`
+          SELECT data FROM risk_summaries WHERE repo = ${repo} AND head = ${head}
+            AND json_extract(data, '$.subject._tag') = 'SessionTurns'
+            AND json_extract(data, '$.subject.sessionId') = ${sessionId}
+            AND json_extract(data, '$.subject.firstTurnId') = ${turnId}
+            AND json_extract(data, '$.subject.lastTurnId') = ${turnId}
+          ORDER BY started_sequence DESC LIMIT 1`.pipe(
+          Effect.map((rows) =>
+            rows[0] === undefined ? null : RiskSummaryJson.decode(rows[0].data)
+          )
+        ),
     }).pipe(Effect.mapError(storeError("read a Risk Summary")), Effect.orDie),
   riskSummariesAt: (repo, head, limit) =>
     sql<{ data: string }>`

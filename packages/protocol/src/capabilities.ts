@@ -398,6 +398,8 @@ export const Capability = Schema.Literals([
   "review.walkthrough",
   /** `review.riskSummary` by `LatestAt`: a repository's newest summary at a head, incremental ones too. */
   "review.latest-summary",
+  /** `review.riskSummary` by `OfTurn`: one Turn's own summary, though others ended on its commit. */
+  "review.turn-summary",
   /** `session.acceptPlan` with a null `throughTurnId`: through the latest Turn. */
   "session.accept-latest",
 ]);
