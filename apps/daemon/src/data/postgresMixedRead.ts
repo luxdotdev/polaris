@@ -62,6 +62,9 @@ function typeNames(tokens: Tokens) {
   const names = spell(
     tokens.filter((token, i) => {
       if (isText(tokens[i + 1], ".")) return false;
+
+      // `FROM dom(1)` casts.
+      if (isText(tokens[i + 1], "(")) return true;
       let first = i;
 
       while (isText(tokens[first - 1], ".")) first -= 2;
@@ -171,9 +174,6 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
   const types = typeNames(tokens);
   const symbols = operators(readTokens(projected, mode) ?? []);
 
-  // These build a row of whatever type they are given, checking its domains without naming one.
-  const fills = names.some((name) => name.includes("populate_record")) || symbols.includes("#=");
-
   return tx`EXISTS (
     WITH RECURSIVE bodies AS MATERIALIZED (
       SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
@@ -181,6 +181,13 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
         OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
           WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
             AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[])))
+    ), generic AS MATERIALIZED (
+      -- A function of any type can turn a literal into the checked type it was given beside it.
+      SELECT ${symbols.some((symbol) => symbol === "||" || symbol === "#=")} OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.unnest(p.proargtypes) AS taken(typ)
+        JOIN pg_catalog.pg_type t ON t.oid = taken.typ
+        WHERE p.proname = ANY(${names}::pg_catalog.text[]::pg_catalog.name[])
+          AND t.typtype = 'p' AND t.typname LIKE 'any_%') AS used
     ), rules AS MATERIALIZED (
       SELECT 'pg_catalog.pg_rewrite'::pg_catalog.regclass AS kind, w.oid, w.ev_action::pg_catalog.text AS tree
       FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_class c ON c.oid = w.ev_class
@@ -190,21 +197,25 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
       SELECT 'pg_catalog.pg_policy'::pg_catalog.regclass, w.oid, w.polqual::pg_catalog.text
       FROM pg_catalog.pg_policy w JOIN pg_catalog.pg_class c ON c.oid = w.polrelid
       WHERE c.relrowsecurity AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
+    ), steps(aggregate, step) AS MATERIALIZED (
+      SELECT a.aggfnoid::pg_catalog.oid, step.id::pg_catalog.oid FROM pg_catalog.pg_aggregate a
+      CROSS JOIN LATERAL pg_catalog.unnest(ARRAY[a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
+        a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn]) AS step(id)
+      WHERE a.aggfnoid::pg_catalog.oid >= ${FIRST_USER_OID}::pg_catalog.int8
     ), used(oid) AS MATERIALIZED (
       SELECT calls.parts[1]::pg_catalog.oid FROM rules w CROSS JOIN LATERAL pg_catalog.regexp_matches(
         w.tree, ':(?:funcid|aggfnoid|winfnoid) ([0-9]+)[[:space:]]', 'g') AS calls(parts)
       UNION SELECT o.oprcode FROM pg_catalog.pg_operator o WHERE o.oid >= ${FIRST_USER_OID}::pg_catalog.int8
       UNION SELECT c.castfunc FROM pg_catalog.pg_cast c WHERE c.oid >= ${FIRST_USER_OID}::pg_catalog.int8
-    ), written AS MATERIALIZED (
+      UNION SELECT s.step FROM steps s
+    ), unsafe AS MATERIALIZED (
       SELECT oid FROM bodies UNION ALL
       SELECT p.oid FROM used JOIN pg_catalog.pg_proc p ON p.oid = used.oid
       WHERE p.oid < ${FIRST_USER_OID}::pg_catalog.int8 AND (p.provolatile <> 'i' OR p.proretset)
         AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[])
-      UNION ALL
-      SELECT a.aggfnoid FROM pg_catalog.pg_aggregate a
-      WHERE a.aggfnoid::pg_catalog.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND EXISTS (SELECT 1 FROM bodies b
-        WHERE b.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn, a.aggdeserialfn,
-          a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn))
+    ), written AS MATERIALIZED (
+      SELECT oid FROM unsafe UNION ALL
+      SELECT s.aggregate FROM steps s WHERE s.step IN (SELECT oid FROM unsafe)
     ), casts AS MATERIALIZED (
       SELECT c.castsource, c.casttarget, c.castcontext FROM pg_catalog.pg_cast c
       WHERE c.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND c.castfunc IN (SELECT oid FROM written)
@@ -267,7 +278,7 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
           OR (d.refclassid = 'pg_catalog.pg_type'::pg_catalog.regclass
             AND d.refobjid IN (SELECT h.typ FROM holds h JOIN checked ON checked.typ = h.root))))
     UNION ALL
-    SELECT 1 FROM checked JOIN roots r ON r.root = checked.typ WHERE r.typed OR r.called OR (r.present AND ${fills})
+    SELECT 1 FROM checked JOIN roots r ON r.root = checked.typ CROSS JOIN generic WHERE r.typed OR r.called OR (r.present AND generic.used)
     UNION ALL
     SELECT 1 FROM casts c JOIN ends s ON s.typ = c.castsource JOIN ends t ON t.typ = c.casttarget
     LEFT JOIN roots sr ON sr.root = s.root LEFT JOIN roots tr ON tr.root = t.root

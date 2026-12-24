@@ -213,8 +213,10 @@ credential to it. Statements over tables without credential columns are unaffect
     target. A user type is brought in by its name, or by a table, function or operator that has it.
   - an operator the statement writes, or that a word such as IN or LIKE stands for, when its operands'
     types could be there. A one-character operator on a type the statement doesn't have doesn't count.
-  - a domain whose check runs one, named as a type, alone or inside another type, or in a row that
-    `json_populate_record` and its like build from a table's. Reading a stored value runs no check.
+  - a domain whose check runs one, named as a type, alone or inside another type, or in a table's
+    column when the statement also calls a function of any type, which can turn a literal into it.
+    Reading a stored value runs no check. A literal compared with an array of such a domain isn't
+    looked for: a check answers only true or false, which its error already tells in any statement.
 
   Some cases can't be told apart cheaply and are refused: such an operator on two built-in types,
   when the statement uses its symbol at all; such an implicit cast between two built-in types, which

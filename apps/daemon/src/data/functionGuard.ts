@@ -4,7 +4,10 @@ import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { catalogReadRefused } from "./catalogRead.ts";
 import { PURE_EXTENSIONS } from "./postgresMixedRead.ts";
-import { allowedPostgresCatalogFunction } from "./postgresCatalogFacts.ts";
+import {
+  allowedPostgresCatalogFunction,
+  reviewedPostgresFunctions,
+} from "./postgresCatalogFacts.ts";
 import {
   attributeNames,
   deniedFunction,
@@ -89,7 +92,7 @@ interface Proc {
   unsafe: boolean;
   attribute: boolean;
   catalog: boolean;
-  /** It, or a function its aggregate runs, is SQL or procedural code that could read a catalog. */
+  /** It is SQL or procedural code that could read a catalog, or an aggregate that runs such code. */
   written: boolean;
 }
 
@@ -114,7 +117,9 @@ const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
         JOIN pg_catalog.pg_proc s ON s.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn,
           a.aggserialfn, a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn)
         JOIN pg_catalog.pg_language sl ON sl.oid = s.prolang
-        WHERE a.aggfnoid = p.oid AND sl.lanname NOT IN ('internal', 'c'))) AS written,
+        WHERE a.aggfnoid = p.oid AND (sl.lanname NOT IN ('internal', 'c') OR (n.nspname <> 'pg_catalog'
+          AND s.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
+          AND (s.provolatile <> 'i' OR s.proretset) AND s.proname <> ALL(${reviewedPostgresFunctions()}::text[]))))) AS written,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)

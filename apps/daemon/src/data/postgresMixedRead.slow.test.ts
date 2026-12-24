@@ -174,6 +174,9 @@ test.skipIf(!pg)(
         "INSERT INTO mr_holds VALUES (ROW('a'))",
         "CREATE FUNCTION mr_step(text, int) RETURNS text LANGUAGE sql STABLE AS 'SELECT mr_leak()'",
         "CREATE AGGREGATE mr_gather(int) (SFUNC = mr_step, STYPE = text)",
+        "CREATE FUNCTION mr_last(oid, oid) RETURNS oid LANGUAGE internal IMMUTABLE AS 'oidlarger'",
+        "CREATE AGGREGATE mr_shows(oid) (SFUNC = mr_last, STYPE = oid, FINALFUNC = pg_get_functiondef)",
+        "CREATE VIEW mr_shown AS SELECT mr_shows('mr_leak'::regproc::oid) AS x",
         "CREATE VIEW mr_calls AS SELECT mr_leak() AS x",
         "CREATE VIEW mr_nested AS SELECT x FROM mr_calls",
         "CREATE VIEW mr_gathers AS SELECT mr_gather(id) AS x FROM mr_users",
@@ -209,6 +212,9 @@ test.skipIf(!pg)(
         "1::mr_id",
         "ROW(1)::mr_wrap",
         "mr_gather(1)",
+        "mr_shows(1::oid)",
+        "(SELECT d FROM mr_id(1) AS d)",
+        "(SELECT d FROM mr_users u, public.mr_id(1) AS d LIMIT 1)",
         `(SELECT d FROM json_to_record('{"d":1}') AS (d mr_id))`,
         `(SELECT d FROM json_to_record('{"d":1}') AS t(d public.mr_id))`,
       ])
@@ -219,6 +225,9 @@ test.skipIf(!pg)(
       for (const sql of [
         "SELECT 1 FROM mr_holds h, pg_class c WHERE lower(h.d) = 'a'",
         `SELECT (json_populate_record(h, '{"id":2}')).id FROM mr_checked h, pg_class c`,
+        "SELECT lag(h.id, 1, '5') OVER () FROM mr_checked h, pg_class c",
+        "SELECT array_append(ARRAY[h.id], '5') FROM mr_checked h, pg_class c",
+        "SELECT ARRAY[h.id] || '{5}' FROM mr_checked h, pg_class c",
       ])
         expect(await outcome(read(`${sql} LIMIT 1`)), sql).toContain(MIXED);
 
@@ -226,7 +235,7 @@ test.skipIf(!pg)(
       const stored = "SELECT h.id FROM mr_checked h, pg_class c WHERE c.relname = 'mr_users'";
       expect(await outcome(read(stored))).toEqual([[1]]);
 
-      for (const from of "calls nested gathers operates checks runs extends reads policy0 policy1".split(
+      for (const from of "calls nested gathers operates checks runs extends shown reads policy0 policy1".split(
         " "
       ))
         expect(

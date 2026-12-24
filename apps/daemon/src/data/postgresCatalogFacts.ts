@@ -401,6 +401,9 @@ const PG_DATABASE = "1262";
 
 const PG_INDEX = "2610";
 
+/** Built-ins an agent's catalog read may call, whose results show no omitted catalog text. */
+export const reviewedPostgresFunctions = () => [...PURE];
+
 export const allowedPostgresCatalogFunction = (name: string) => PURE.has(name);
 
 export const postgresSystemSchema = (schema: string) =>
@@ -600,7 +603,7 @@ export async function checkPostgresCatalogLocks(
           OR (c.relkind IN ('v', 'm') AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
             WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')))
         AND NOT EXISTS (SELECT 1 FROM approved a WHERE a.oid = c.oid)) AS blocked,
-    ${plan.ids.length > 0} AND ${mixedCode(tx, { sql, projected: plan.sql, mode, held, reviewed: [...PURE] })} AS mixed`;
+    ${plan.ids.length > 0} AND ${mixedCode(tx, { sql, projected: plan.sql, mode, held, reviewed: reviewedPostgresFunctions() })} AS mixed`;
 
   if (found?.blocked !== false) throw catalogReadRefused();
 
