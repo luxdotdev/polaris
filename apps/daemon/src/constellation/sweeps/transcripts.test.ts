@@ -14,9 +14,10 @@ import {
   SessionId,
   SessionSummary,
   TurnId,
+  WorktreeSetupRun,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema } from "effect";
-import { LEAD } from "../../engine/constellation.testing.ts";
+import { CID, LEAD } from "../../engine/constellation.testing.ts";
 import { loadPairConfinement, pairConfinementRefusal } from "../../engine/pairConfinement.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -194,6 +195,64 @@ describe("the Host feed of an agent that is no pair", () => {
       changed(""),
       created(""),
     ]);
+  });
+
+  describe("a pair's worktree setup (V-519)", () => {
+    const setup = (text: string, fingerprint: string | null) =>
+      new WorktreeSetupRun({
+        id: "setup-1",
+        constellationId: CID,
+        taskId: SR2,
+        command: text,
+        cwd: text,
+        fingerprint,
+        status: "failed",
+        output: text,
+        exitCode: 7,
+        startedAt: "2026-12-04T10:00:00.000Z",
+        endedAt: "2026-12-04T10:00:01.000Z",
+      });
+
+    const held = sessionWith(TWO, {
+      harnessCursor: SECRET,
+      worktreeSetup: Schema.encodeSync(WorktreeSetupRun)(setup(SECRET, SECRET)),
+      subagent: { parentSessionId: ONE, parentTurnId: "t", name: SECRET, background: false },
+    });
+
+    test("a live run passes by its state only", async () => {
+      const changed = (run: WorktreeSetupRun) =>
+        hostEvent(DomainEvent.cases.SessionSetupChanged.make({ sessionId: TWO, setup: run }));
+
+      expect(await feedOf(LEAD, [changed(setup(SECRET, SECRET))])).toEqual([
+        changed(setup("", null)),
+      ]);
+    });
+
+    test("so does the run on a created session and on a snapshot's row", async () => {
+      const items = await feedOf(LEAD, [
+        hostEvent(DomainEvent.cases.SessionCreated.make({ session: held })),
+        HostStreamItem.cases.Snapshot.make({
+          sequence: Sequence.make(1),
+          workspaces: [],
+          worktrees: [],
+          sessions: [
+            new SessionSummary({
+              session: held,
+              pendingApprovals: [],
+              lastTurnPreview: null,
+              subagents: [],
+            }),
+          ],
+        }),
+      ]);
+
+      expect(items).toHaveLength(2);
+
+      for (const item of items) {
+        expect(JSON.stringify(item)).not.toContain(SECRET);
+        expect(JSON.stringify(item)).toContain('"exitCode":7');
+      }
+    });
   });
 
   test("a snapshot keeps the pair's row and state without its reply or Approvals", async () => {

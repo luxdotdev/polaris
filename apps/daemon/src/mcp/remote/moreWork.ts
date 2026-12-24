@@ -14,6 +14,7 @@ import {
   callerKey,
   type RemoteCaller,
   type RemotePorts,
+  remoteHold,
   sessionName,
   sessionRef,
   startedBy,
@@ -76,7 +77,7 @@ export const moreWork = Effect.fn("remote.moreWork")(function* (
 ) {
   const host = caller.config.hostName;
   const model = yield* ports.store.model;
-  const named = sessionsNamed(model, input.session, ports.store.memoryPrivacy.exposed);
+  const named = yield* sessionsNamed(model, input.session, ports.store.memoryPrivacy.exposed);
 
   if (named.length !== 1)
     return named.length === 0
@@ -92,6 +93,7 @@ export const moreWork = Effect.fn("remote.moreWork")(function* (
         );
   const found = named[0]!;
   const label = `${sessionName(found)} on ${host}`;
+  const held = yield* remoteHold(model);
   const workspace = model.workspaces.get(found.workspaceId)?.name ?? "";
   const refused = refusal(caller, found, label, host);
 
@@ -121,7 +123,7 @@ export const moreWork = Effect.fn("remote.moreWork")(function* (
       "E-SEND",
       `${label} did not take the turn: ${sent.failure.message}`,
       "Call session to see its state, then try again.",
-      sessionRef(found, workspace, caller.agent)
+      sessionRef(held(found).shown, workspace, caller.agent)
     );
   }
 
@@ -130,6 +132,6 @@ export const moreWork = Effect.fn("remote.moreWork")(function* (
   return ok(
     `Sent ${label} a new turn. It is ${now.state}.`,
     `session {host: "${host}", session: "${sessionName(now)}", wait: 45} holds until it finishes or needs the user.`,
-    sessionRef(now, workspace, caller.agent)
+    sessionRef(held(now).shown, workspace, caller.agent)
   );
 });

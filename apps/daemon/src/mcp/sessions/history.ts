@@ -201,8 +201,11 @@ const readable = (reader: Reader, session: AgentSession, reference: string) => {
 /** An id without its `session_`/`ses_` kind, so a prefix compares where ids differ. */
 const bareId = (id: string) => id.replace(/^(?:session_|ses_)/, "");
 
-/** The sessions a prefix or a title names: the id prefix first, then the exact title. */
-const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
+/**
+ * The sessions a prefix or a title names: the id prefix first, then the exact title as `reader`
+ * is shown it. A held session's own title answers as an unknown one does (V-522).
+ */
+const named = (reader: Reader, sessions: ReadonlyArray<AgentSession>, reference: string) => {
   const lower = reference.toLowerCase();
   const prefix = bareId(reference);
 
@@ -213,7 +216,11 @@ const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
 
   return prefixed.length > 0
     ? prefixed
-    : sessions.filter((session) => session.title.toLowerCase() === lower);
+    : sessions.filter(
+        (session) =>
+          !reader.visibility.hidesSession(session.id) &&
+          shownTo(reader, session).title.toLowerCase() === lower
+      );
 };
 
 /**
@@ -231,7 +238,7 @@ const resolveSession = (model: ReadModel, reader: Reader, reference: string | nu
 
   if (exact !== undefined) return readable(reader, exact, reference);
 
-  const every = named(sessions, reference);
+  const every = named(reader, sessions, reference);
   const matches = every.filter((session) => reader.holds(session.id) === null);
   const [only] = matches;
 
