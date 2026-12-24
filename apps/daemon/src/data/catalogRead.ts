@@ -1,5 +1,11 @@
 import { DataError } from "@polaris/protocol";
-import { readProjection, type Source, type SourceSpan, type Tokens } from "./readProjection.ts";
+import {
+  readProjection,
+  type Query,
+  type Source,
+  type SourceSpan,
+  type Tokens,
+} from "./readProjection.ts";
 import { flatSelectList, symbol } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 
@@ -19,6 +25,7 @@ interface CatalogPolicy {
   readonly project: (source: NamedSource) => string | undefined;
   readonly quote: (identifier: string) => string;
   readonly force?: boolean;
+  readonly nested?: boolean;
 }
 
 interface Edit extends SourceSpan {
@@ -37,6 +44,15 @@ function apply(sql: string, edits: ReadonlyArray<Edit>) {
   return result + sql.slice(from);
 }
 
+function namedSources(query: Query): NamedSource[] {
+  return [
+    ...query.ctes.flatMap(({ query }) => namedSources(query)),
+    ...query.arms.flatMap(({ sources }) =>
+      sources.flatMap((source) => ("query" in source ? namedSources(source.query) : [source]))
+    ),
+  ];
+}
+
 function watchedTokens(tokens: Tokens, watches: CatalogPolicy["watches"]) {
   return tokens.filter((_, i) => watches(tokens, i));
 }
@@ -50,12 +66,15 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
 
   if (watched.length === 0 && policy.force !== true) return sql;
 
-  const arm = flatSelectList(tokens, mode) && readProjection(tokens, mode.engine, false)?.arms[0];
+  if (policy.nested !== true && flatSelectList(tokens, mode) === undefined)
+    throw catalogReadRefused();
 
-  if (arm === undefined || tokens.some((token) => symbol(token, ";"))) throw catalogReadRefused();
+  const query = readProjection(tokens, mode.engine, false);
 
-  const edits = arm.sources.flatMap((source): Edit[] => {
-    if (!("span" in source)) throw catalogReadRefused();
+  if (query === undefined || tokens.some((token) => symbol(token, ";"))) throw catalogReadRefused();
+  const sources = namedSources(query);
+
+  const edits = sources.flatMap((source): Edit[] => {
     const replacement = policy.project(source);
 
     return replacement === undefined
@@ -64,10 +83,8 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
   });
 
   const projected = new Set(
-    arm.sources.flatMap((source) =>
-      "span" in source && edits.some((edit) => edit.start === source.span.start)
-        ? [source.alias.toLowerCase()]
-        : []
+    sources.flatMap((source) =>
+      edits.some((edit) => edit.start === source.span.start) ? [source.alias.toLowerCase()] : []
     )
   );
 
@@ -88,7 +105,10 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
   )
     throw catalogReadRefused();
 
-  return apply(sql, edits);
+  return apply(
+    sql,
+    edits.sort((a, b) => a.start - b.start)
+  );
 }
 
 export const postgresQuote = (name: string) => `"${name.replaceAll('"', '""')}"`;

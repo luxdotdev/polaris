@@ -157,8 +157,16 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
   return display === undefined ? bounded : { ...bounded, schemaDisplay: display.columns };
 }
 
+function listedRelations(db: Database, sql: string) {
+  try {
+    return namedRelations(db, sql);
+  } catch {
+    return null;
+  }
+}
+
 function readRelations(db: Database, sql: string) {
-  const relations = namedRelations(db, sql);
+  const relations = listedRelations(db, sql);
 
   if (
     relations?.some(

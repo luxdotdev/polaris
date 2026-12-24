@@ -172,6 +172,15 @@ for (const engine of ["postgres", "mysql"] as const) {
   );
 }
 
+test.skipIf(!mysql)("MySQL catalog types do not include enumeration literals", async () => {
+  await reader("mysql", mysql!, async (db, _database, read) => {
+    await db`CREATE TABLE cf_enum (status ENUM('draft', 'published'))`;
+    const result = await read("SHOW COLUMNS FROM cf_enum");
+
+    expect(result.rows[0]?.slice(0, 2)).toEqual(["status", "enum"]);
+  });
+});
+
 test("SQLite supported pragmas scrub defaults before applying filters, not after (V-552)", () => {
   using db = new Database(":memory:");
   db.exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, status TEXT DEFAULT 'draft', active INT DEFAULT 1);

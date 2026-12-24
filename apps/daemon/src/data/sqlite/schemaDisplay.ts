@@ -192,6 +192,7 @@ function displayDefault(value: SqliteValue) {
 export function sqliteCatalogReadSql(db: Database, sql: string) {
   return projectCatalog(sql, SQLITE, {
     quote,
+    nested: true,
     watches: (tokens, i) => {
       const token = tokens[i];
 

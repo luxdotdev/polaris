@@ -61,7 +61,14 @@ function mysqlFacts(schema: string, table: string) {
   const projection = columns.map((column) => {
     const name = mysqlQuote(column);
 
-    return NUMERIC.has(column) ? name : `CAST(${name} AS CHAR CHARACTER SET utf8mb4) AS ${name}`;
+    if (NUMERIC.has(column)) return name;
+
+    const value =
+      column === "COLUMN_TYPE"
+        ? `CASE WHEN DATA_TYPE IN ('enum', 'set') THEN DATA_TYPE ELSE ${name} END`
+        : name;
+
+    return `CAST(${value} AS CHAR CHARACTER SET utf8mb4) AS ${name}`;
   });
 
   return `SELECT ${projection.join(", ")} FROM ${mysqlQuote(schema)}.${mysqlQuote(table)}`;
