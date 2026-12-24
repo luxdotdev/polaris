@@ -6,18 +6,18 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 337 | 36 | 140 | 20 | 141 |
+| Requests (`RequestInputs`) | 338 | 36 | 140 | 20 | 142 |
 | Subscriptions (`SubscriptionInputs`) | 51 | 6 | 28 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **388** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **178** computed in main: 21 browser-local, 157 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **389** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **179** computed in main: 21 browser-local, 158 hidden/unsupported).
 
 The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides methods whose underlying RPCs are local-only in `DEVICE_RPCS`. The Daemon still checks each command in `dispatch` and each action in `constellation.set_state`. A Host may support fewer methods.
 
 Visualizations (ADR 0101) need a frame document on its own origin with its own CSP, which only the Desktop App's main process serves. Under the Web App's policy (ADR 0149: script and style pinned to the entry) a sandboxed `srcdoc` frame inherits that policy and its scripts never run, so the Web App turns `visualizationFrames` off: each Visualization card keeps its title and says it is in the Desktop App, and no frame is mounted. The parent policy is not relaxed.
 
-## Requests (`RequestInputs`, 337)
+## Requests (`RequestInputs`, 338)
 
 | Method | Desktop main | Web App v1 | Notes |
 |---|---|---|---|
@@ -301,6 +301,7 @@ Visualizations (ADR 0101) need a frame document on its own origin with its own C
 | `sharing.list` | Computed in main | Hidden (`accounts`) | Main DesktopSharing list Shares |
 | `sharing.renew` | Computed in main | Hidden (`accounts`) | Main DesktopSharing renew Share |
 | `sharing.revoke` | Computed in main | Hidden (`accounts`) | Main DesktopSharing revoke Share |
+| `sharing.setRole` | Computed in main | Hidden (`accounts`) | Main DesktopSharing change Share role |
 | `sharing.share` | Computed in main | Hidden (`accounts`) | Main DesktopSharing create Share + Invite |
 | `sharing.sharedSessions` | Computed in main | Hidden (`accounts`) | Main DesktopSharing list shared sessions |
 | `shell.openExternal` | Computed in main | Browser-local | Validated http/https window.open(_, _blank, noopener) |
