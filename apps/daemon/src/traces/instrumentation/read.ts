@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { sameFile } from "../../files/sameFile.ts";
 
 export const contains = (root: string, path: string) => {
   const rel = relative(root, path);
@@ -13,7 +14,7 @@ export const readCheckoutFile = async (checkout: string, file: string): Promise<
   try {
     const root = await realpath(checkout);
     const path = join(root, file);
-    const before = await lstat(path);
+    const before = await lstat(path, { bigint: true });
 
     if (!contains(root, path) || !before.isFile() || before.size > 65536) return "";
     const canonical = await realpath(path);
@@ -26,10 +27,9 @@ export const readCheckoutFile = async (checkout: string, file: string): Promise<
     );
 
     try {
-      const stat = await handle.stat();
+      const stat = await handle.stat({ bigint: true });
 
-      if (!stat.isFile() || stat.size > 65536 || stat.ino !== before.ino || stat.dev !== before.dev)
-        return "";
+      if (!stat.isFile() || stat.size > 65536 || !sameFile(stat, before)) return "";
 
       if (!contains(root, await realpath(path))) return "";
       const buffer = Buffer.alloc(65537);
