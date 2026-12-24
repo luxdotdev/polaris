@@ -11,6 +11,7 @@ import {
   type QueryResult,
   RequestId,
   SchemaTree,
+  Sequence,
   SessionId,
   TableDetail,
   TableSummary,
@@ -474,6 +475,9 @@ export const FIXTURE_DATA_TARGET = {
 } as const;
 
 /** A Data Source Approval as X's event carries it, until the protocol has `dataSource`. */
+/** The Host's last event before a fixture request; an approval after it has a later sequence. */
+export const FIXTURE_ASKED_AFTER = 100;
+
 export const fixtureDataApproval = (
   sessionId: SessionId,
   turnId: TurnId,
@@ -486,6 +490,8 @@ export const fixtureDataApproval = (
       readonly port?: number;
       readonly user?: string;
     };
+    /** The Host's last event before it asked; null from an older Daemon. */
+    readonly afterSequence?: number | null;
   } = {}
 ): ApprovalRequest => {
   const request = {
@@ -503,6 +509,9 @@ export const fixtureDataApproval = (
     callId: null,
     openedAt,
     dataSource: { ...FIXTURE_DATA_TARGET, ...change.dataSource },
+    ...(change.afterSequence === null
+      ? undefined
+      : { afterSequence: Sequence.make(change.afterSequence ?? FIXTURE_ASKED_AFTER) }),
   } as const;
 
   return request;

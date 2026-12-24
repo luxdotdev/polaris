@@ -10,7 +10,7 @@ export class DataApprovals extends Context.Service<
     readonly writes: WriteApprovals;
     readonly read: (
       source: DataSource
-    ) => Effect.Effect<{ access: DataSource["access"]; writes: DataSource["writes"] }, DataError>;
+    ) => Effect.Effect<Pick<DataSource, "access" | "writes" | "approvedSequence">, DataError>;
     readonly require: (
       sessionId: SessionId,
       source: DataSource,

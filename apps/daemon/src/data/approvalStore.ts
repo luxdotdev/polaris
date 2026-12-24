@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { WriteApprovalStore } from "./writeApprovalStore.ts";
 import {
   DataSourceApproval,
+  DomainEvent,
+  type Sequence,
   type ApprovalRequest,
   type EventEnvelope,
   type DataSource,
@@ -89,7 +91,28 @@ const upgradeBranchlessRules = (db: Database) => {
 interface SourcePolicy {
   access: DataSource["access"];
   writes: DataSource["writes"];
+  approvedSequence?: number;
 }
+
+type RevokedEarlier = NonNullable<
+  Extract<DomainEvent, { readonly _tag: "DataAccessRevoked" }>["earlier"]
+>;
+
+/** The replay cursor; `revokes_logged` is 0 until revokes older Daemons kept here are in the log. */
+const openCursor = (db: Database) => {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, revokes_logged INTEGER NOT NULL DEFAULT 0)"
+  );
+
+  const columns = db.query<{ name: string }, []>("PRAGMA table_info(data_approval_cursor)").all();
+
+  if (!columns.some((column) => column.name === "revokes_logged"))
+    db.exec(
+      "ALTER TABLE data_approval_cursor ADD COLUMN revokes_logged INTEGER NOT NULL DEFAULT 0"
+    );
+  // A new file folds the whole log, so it holds no revoke the log lacks.
+  db.exec("INSERT OR IGNORE INTO data_approval_cursor(id,seq,revokes_logged) VALUES (1,0,1)");
+};
 
 const decodeTarget = Schema.decodeUnknownSync(Schema.fromJsonString(DataSourceApproval));
 
@@ -97,9 +120,8 @@ export class ApprovalStore {
   readonly writes: WriteApprovalStore;
   constructor(readonly db: Database) {
     this.writes = new WriteApprovalStore(db);
-    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
-      INSERT OR IGNORE INTO data_approval_cursor VALUES (1,0);
-      CREATE TABLE IF NOT EXISTS data_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, reason TEXT);
+    openCursor(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, reason TEXT);
       CREATE TABLE IF NOT EXISTS data_approval_waiters (request TEXT NOT NULL, session TEXT NOT NULL, turn TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(request,session,turn));
       CREATE TABLE IF NOT EXISTS data_approval_rules (key TEXT PRIMARY KEY, access TEXT NOT NULL, writes TEXT NOT NULL DEFAULT 'off');`);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(data_approval_rules)").all();
@@ -114,6 +136,9 @@ export class ApprovalStore {
 
     if (!columns.some((column) => column.name === "write_locality"))
       db.exec("ALTER TABLE data_approval_rules ADD COLUMN write_locality TEXT");
+
+    if (!columns.some((column) => column.name === "decided_sequence"))
+      db.exec("ALTER TABLE data_approval_rules ADD COLUMN decided_sequence INTEGER");
     upgradeBranchlessRules(db);
 
     const requests = db
@@ -134,7 +159,7 @@ export class ApprovalStore {
     this.db.transaction(() => {
       for (const envelope of events) {
         this.writes.apply(envelope);
-        const { event } = envelope;
+        const { event, sequence } = envelope;
         Match.value(event).pipe(
           Match.tag("ApprovalRequested", ({ request }) => this.opened(request)),
           Match.tag("ApprovalResolved", ({ requestId, decision, actor }) => {
@@ -165,7 +190,8 @@ export class ApprovalStore {
                 if (allowed === 1 && choice.remember && !teammate) {
                   this.set(
                     choice.dataScope === "server" ? serverKey(target) : targetKey(target),
-                    "approved"
+                    "approved",
+                    sequence
                   );
                 }
               }),
@@ -174,12 +200,14 @@ export class ApprovalStore {
                   .query("UPDATE data_approval_requests SET status='denied',reason=? WHERE id=?")
                   .run(reason, requestId);
 
-                if (!teammate) this.set(targetKey(target), "denied");
+                if (!teammate) this.set(targetKey(target), "denied", sequence);
               }),
               Match.orElse(() => {})
             );
           }),
-          Match.tag("DataAccessRevoked", ({ target }) => this.revoked(target)),
+          Match.tag("DataAccessRevoked", ({ target, earlier }) =>
+            earlier === undefined ? this.revoked(target) : this.revokedEarlier(target, earlier)
+          ),
           Match.tag("ApprovalWithdrawn", ({ requestId, reason }) => {
             this.db
               .query(
@@ -212,12 +240,68 @@ export class ApprovalStore {
       )
       .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
   }
-  private set(key: string, access: string) {
+  private revokedEarlier(target: DataSourceApproval, { rule, through }: RevokedEarlier) {
     this.db
       .query(
-        "INSERT INTO data_approval_rules(key,access,origin) VALUES (?,?,'decision') ON CONFLICT(key) DO UPDATE SET access=excluded.access,origin='decision'"
+        "DELETE FROM data_approval_rules WHERE key=? AND origin='decision' AND decided_sequence<=?"
       )
-      .run(key, access);
+      .run(rule === "server" ? serverKey(target) : targetKey(target), through);
+  }
+  get revokesLogged() {
+    return (
+      this.db
+        .query<{ logged: number }, []>(
+          "SELECT revokes_logged AS logged FROM data_approval_cursor WHERE id=1"
+        )
+        .get()!.logged === 1
+    );
+  }
+  markRevokesLogged() {
+    this.db.exec("UPDATE data_approval_cursor SET revokes_logged=1 WHERE id=1");
+  }
+  /** Rules the log (`events`, through `cut`) still folds to and this projection dropped (V-395). */
+  unloggedRevokes(events: ReadonlyArray<EventEnvelope>, cut: Sequence) {
+    const db = new Database(":memory:");
+
+    try {
+      new ApprovalStore(db).apply(events, cut);
+
+      const decided = (from: Database) =>
+        from
+          .query<{ key: string }, []>("SELECT key FROM data_approval_rules WHERE origin='decision'")
+          .all()
+          .map(({ key }) => key);
+
+      const held = new Set(decided(this.db));
+      const dropped = new Set(decided(db).filter((key) => !held.has(key)));
+
+      const targets = db
+        .query<{ target: string }, []>("SELECT target FROM data_approval_requests")
+        .all()
+        .map((row) => decodeTarget(row.target));
+
+      return targets.flatMap((target) =>
+        (["target", "server"] as const).flatMap((rule) =>
+          dropped.delete(rule === "server" ? serverKey(target) : targetKey(target))
+            ? [
+                DomainEvent.cases.DataAccessRevoked.make({
+                  target,
+                  earlier: { rule, through: cut },
+                }),
+              ]
+            : []
+        )
+      );
+    } finally {
+      db.close();
+    }
+  }
+  private set(key: string, access: string, sequence: Sequence) {
+    this.db
+      .query(
+        "INSERT INTO data_approval_rules(key,access,origin,decided_sequence) VALUES (?,?,'decision',?) ON CONFLICT(key) DO UPDATE SET access=excluded.access,origin='decision',decided_sequence=excluded.decided_sequence"
+      )
+      .run(key, access, sequence);
   }
   read(source: DataSource): SourcePolicy {
     if (source.engine === "sqlite") return filePolicy(source);
@@ -229,9 +313,12 @@ export class ApprovalStore {
         writes: DataSource["writes"];
         origin: string;
         write_locality: string | null;
+        decided_sequence: number | null;
       },
       [string]
-    >("SELECT access,writes,origin,write_locality FROM data_approval_rules WHERE key=?");
+    >(
+      "SELECT access,writes,origin,write_locality,decided_sequence FROM data_approval_rules WHERE key=?"
+    );
 
     const exact = query.get(targetKey(target));
     const server = query.get(serverKey(target));
@@ -241,6 +328,9 @@ export class ApprovalStore {
     return {
       access: decision?.origin === "decision" ? decision.access : local ? "read" : "needs-approval",
       writes: exact?.write_locality === source.locality ? exact.writes : local ? "ask" : "off",
+      ...(decision?.access === "approved" && decision.decided_sequence !== null
+        ? { approvedSequence: decision.decided_sequence }
+        : undefined),
     };
   }
   /** The writes policy is this Host's setting, kept here; access is folded from the event log. */

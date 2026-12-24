@@ -1,9 +1,17 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { ApprovalDecision, DataSource, type RequestId } from "@polaris/protocol";
-import { Context, Effect, Fiber, Layer, Predicate, type Scope } from "effect";
+import {
+  ApprovalDecision,
+  DataSource,
+  DomainEvent,
+  type RequestId,
+  Sequence,
+} from "@polaris/protocol";
+import { Context, Effect, Fiber, Layer, Predicate, Schema, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals, dataApprovalsLayer } from "./approvals.ts";
+import { targetOf } from "./approvalStore.ts";
 import { DataDatabase } from "./database.ts";
 import { approvalLayer, seedDataSession, started, startWaiting } from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -42,14 +50,14 @@ const request = Effect.gen(function* () {
 });
 
 /** The Allow the Host would decide for `id` now: an auto answer is never remembered. */
-const allowNow = (id: RequestId, remember: boolean) =>
+const allowNow = (id: RequestId, remember: boolean, dataScope: "target" | "server" = "target") =>
   Effect.gen(function* () {
     const model = yield* (yield* EventStore).model;
 
     return decideSession(model.sessions.get(started.session.id), {
       type: "approval.respond",
       requestId: id,
-      decision: ApprovalDecision.cases.Allow.make({ remember, dataScope: "target" }),
+      decision: ApprovalDecision.cases.Allow.make({ remember, dataScope }),
       resolvedBy: "test",
     }).events;
   });
@@ -137,6 +145,122 @@ test("a projection rebuilt from the event log keeps the revoke (V-395)", () =>
       expect((yield* Context.get(rebuilt, DataApprovals).read(remote)).access).toBe(
         "needs-approval"
       );
+    })
+  ));
+
+/** DataApprovals over `db` and this test's event log, as a Daemon starting on them has it. */
+const startedOn = (db: Database) =>
+  Effect.gen(function* () {
+    const built = yield* Layer.build(
+      Layer.fresh(dataApprovalsLayer).pipe(
+        Layer.provide(Layer.succeed(DataDatabase, { db })),
+        Layer.provide(Layer.succeed(EventStore, yield* EventStore))
+      )
+    );
+
+    return Context.get(built, DataApprovals);
+  });
+
+const other = new DataSource({
+  ...Schema.encodeSync(DataSource)(remote),
+  id: "other",
+  name: "other",
+  host: "other.example",
+});
+
+const askOn = (approvals: DataApprovals["Service"], source: DataSource) =>
+  Effect.gen(function* () {
+    const result = yield* Effect.flip(approvals.require(started.session.id, source));
+
+    if (!Predicate.isTagged(result, "DataApprovalRequired")) throw new Error(result.message);
+
+    return result.approvalId;
+  });
+
+for (const scope of ["target", "server"] as const)
+  test(`a ${scope} revoke an older Daemon kept out of the log is logged once, and a rebuild keeps it (V-395)`, () =>
+    run(
+      Effect.gen(function* () {
+        yield* seedDataSession;
+        const store = yield* EventStore;
+        const db = new Database(":memory:");
+        const before = yield* startedOn(db);
+        yield* commit(yield* allowNow(yield* askOn(before, remote), true, scope));
+        yield* commit(yield* allowNow(yield* askOn(before, other), true));
+        yield* before.change(other, "ask");
+        yield* before.read(remote);
+
+        // What that Daemon left: the rule gone from data.sqlite, and no sign of it in the log.
+        db.exec("DELETE FROM data_approval_rules WHERE key LIKE '%db.example%'");
+        db.exec("ALTER TABLE data_approval_cursor DROP COLUMN revokes_logged");
+
+        const upgraded = yield* startedOn(db);
+        expect((yield* upgraded.read(remote)).access).toBe("needs-approval");
+        expect(yield* upgraded.read(other)).toMatchObject({ access: "approved", writes: "ask" });
+
+        const { sequence } = yield* store.model;
+        yield* startedOn(db);
+        expect((yield* store.model).sequence).toBe(sequence);
+
+        const rebuilt = yield* startedOn(new Database(":memory:"));
+        expect((yield* rebuilt.read(remote)).access).toBe("needs-approval");
+        expect((yield* rebuilt.read(other)).access).toBe("approved");
+
+        // Approved again since, it stands: the late entry ends only what came before it.
+        yield* commit(yield* allowNow(yield* askOn(upgraded, remote), true, scope));
+        expect((yield* upgraded.read(remote)).access).toBe("approved");
+        const again = yield* startedOn(new Database(":memory:"));
+        expect((yield* again.read(remote)).access).toBe("approved");
+      })
+    ));
+
+test("a late-logged revoke spares an approval recorded while it was being written (V-395)", () =>
+  run(
+    Effect.gen(function* () {
+      yield* seedDataSession;
+      const approvals = yield* DataApprovals;
+      const store = yield* EventStore;
+      const id = yield* request;
+      const through = Sequence.make((yield* store.model).sequence);
+      yield* commit(yield* allowNow(id, true));
+
+      const endThrough = (upTo: Sequence) =>
+        commit([
+          DomainEvent.cases.DataAccessRevoked.make({
+            target: targetOf(remote),
+            earlier: { rule: "target", through: upTo },
+          }),
+        ]);
+
+      yield* endThrough(through);
+      expect((yield* approvals.read(remote)).access).toBe("approved");
+      yield* endThrough(Sequence.make((yield* store.model).sequence));
+      expect((yield* approvals.read(remote)).access).toBe("needs-approval");
+    })
+  ));
+
+test("the Host numbers an approval after the request it answers, and before the next one a revoke leads to (V-496)", () =>
+  run(
+    Effect.gen(function* () {
+      yield* seedDataSession;
+      const approvals = yield* DataApprovals;
+      const store = yield* EventStore;
+
+      const askedAfter = Effect.gen(function* () {
+        const id = yield* request;
+        const record = (yield* store.model).sessions.get(started.session.id);
+
+        return { id, after: record?.pending.get(id)?.afterSequence ?? Number.NaN };
+      });
+
+      const first = yield* askedAfter;
+      yield* commit(yield* allowNow(first.id, true));
+      const { approvedSequence = Number.NaN } = yield* approvals.read(remote);
+      expect(approvedSequence).toBeGreaterThan(first.after);
+
+      yield* approvals.change(remote, undefined, true);
+      expect(yield* approvals.read(remote)).not.toHaveProperty("approvedSequence");
+      expect((yield* askedAfter).after).toBeGreaterThan(approvedSequence);
     })
   ));
 

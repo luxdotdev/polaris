@@ -119,6 +119,11 @@ const DataSourceFields = Schema.Struct({
     key: Schema.optionalKey(Schema.String),
   }),
   access: Schema.Literals(["read", "needs-approval", "approved", "denied"]),
+  /**
+   * For `approved`: the sequence of the event that approved it. A Client orders the list against a request by it
+   * (`ApprovalRequest.afterSequence`). Absent from older Daemons and for approvals they recorded.
+   */
+  approvedSequence: Schema.optionalKey(Schema.Int),
   writes: Schema.Literals(["ask", "off"]),
   label: DataSourceLabel,
   reachable: Schema.optionalKey(Schema.Boolean),

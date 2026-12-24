@@ -135,7 +135,8 @@ the card pending.
 A Teammate's answer counts only for the Agent Session shared with them: it leaves no rule, and
 sessions that joined the same card are told to ask again (V-396). A revoke is a `DataAccessRevoked`
 event in the commit that withdraws the cards it covers, so a rebuilt `data.sqlite` keeps it (V-395);
-revokes made before that event existed are only in `data.sqlite`.
+revokes made before that event existed are logged on the first start that knows it. Each approval
+keeps its event's sequence (`approvedSequence`), which Clients order against a request (V-496).
 
 The Query Log retains the latest 10,000 entries per checkout. Remote entries contain
 SQL and attribution, but never bound parameters or result rows. Approval outcomes
