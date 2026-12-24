@@ -351,24 +351,26 @@ export async function afterRows(
   let truncated = false;
   const changes: boolean[][] = [];
 
-  for (const row of before.raw ?? []) {
-    const params = table.primaryKey.map((key) => {
-      const index = before.columns.findIndex((col) => col.name === key);
+  const indexes = table.primaryKey.map((key) =>
+    before.columns.findIndex((column) => column.name === key)
+  );
 
-      return keyParam(row[index], before.columns[index]!, input);
-    });
+  const keys = indexes.map((index) => before.columns[index]!);
+
+  for (const row of before.raw ?? []) {
+    const params = indexes.map((index, i) => keyParam(row[index], keys[i]!, input));
 
     const predicate = table.primaryKey
       .map(
         (key, i) =>
-          `${identifier(key, input.source.engine)}=${input.source.engine === "postgres" ? `$${i + 1}` : "?"}`
+          `${identifier(key, input.source.engine)}=${input.source.engine === "postgres" ? `$${i + 1}` : keyPlaceholder(keys[i]!)}`
       )
       .join(" AND ");
 
     const result = await rawRead(
       tx,
       active,
-      `SELECT * FROM ${table.sql} WHERE ${predicate} LIMIT 1`,
+      `SELECT * FROM ${table.sql} WHERE ${predicate} LIMIT 2`,
       params,
       input
     );

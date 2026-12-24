@@ -2,6 +2,7 @@
 import type { TransactionSQL } from "bun";
 import { Schema } from "effect";
 import { attributeNames, functionCalls, type LexicalMode } from "./guard.ts";
+import { names } from "./writeProof.ts";
 import { commaList, closing, type Tokens } from "./writeRedaction.ts";
 import { explicitInsertColumns } from "./writeRows.ts";
 import { sqlTokens, topLevel, updatedColumns, type writePlan } from "./writeSql.ts";
@@ -139,15 +140,10 @@ export interface Varying {
   readonly generated: ReadonlyArray<string>;
 }
 
-/** A MySQL WHERE without a key to check rows by must read only the row's own columns. */
-const plainWhere = (plan: Plan, mode: LexicalMode) => {
-  const where = sqlTokens(plan.where, mode);
-
-  return (
-    functionCalls(plan.where, mode).length === 0 &&
-    !where.some((token) => token.word === "SELECT" || CLOCK_WORDS.has(token.word))
-  );
-};
+/** Reads only literals, parameters and the row's own columns: all a MySQL table without a key may. */
+const plain = (sql: string, mode: LexicalMode) =>
+  functionCalls(sql, mode).length === 0 &&
+  !sqlTokens(sql, mode).some((token) => token.word === "SELECT" || CLOCK_WORDS.has(token.word));
 
 export async function varying(
   tx: TransactionSQL,
@@ -159,12 +155,22 @@ export async function varying(
   const values = plan.keyword === "DELETE" ? [] : writtenValues(plan, mode, table);
   const fixed = values.filter(({ value }) => !generated(value));
 
+  const byRun = values.flatMap(({ column, value }) =>
+    column !== undefined && generated(value) ? [column] : []
+  );
+
+  // One row's own value would go unchecked where another row's is the time or an id.
+  const mixed = fixed.some(
+    ({ column }) => column !== undefined && names(byRun, column, mode.engine)
+  );
+
   const calls = await volatileCalls(tx, plan.sql, mode);
 
   const free = (name: string) =>
     CLOCK_CALLS.has(name.toUpperCase()) || ID_CALLS.has(name.toUpperCase());
 
   const unprovable =
+    mixed ||
     calls.some((name) => !free(name)) ||
     [...fixed.map(({ value }) => value), sqlTokens(plan.where, mode)].some((tokens) =>
       tokens.some((_, i) => isId(tokens, i))
@@ -172,12 +178,9 @@ export async function varying(
     fixed.some(({ value }) => clockInValue(value)) ||
     (mode.engine === "mysql" &&
       (sqlTokens(plan.sql, mode).some((token) => token.word === "@") ||
-        (plan.keyword !== "INSERT" && !table.primaryKey.length && !plainWhere(plan, mode))));
+        (plan.keyword !== "INSERT" &&
+          !table.primaryKey.length &&
+          !plain(plan.sql.slice(plan.targetEnd), mode))));
 
-  return {
-    unprovable,
-    generated: values.flatMap(({ column, value }) =>
-      column !== undefined && generated(value) ? [column] : []
-    ),
-  };
+  return { unprovable, generated: byRun };
 }

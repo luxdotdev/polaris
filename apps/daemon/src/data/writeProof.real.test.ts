@@ -33,7 +33,7 @@ const approved = (
   );
 
 const rows = async (f: Fixture, sql = `SELECT id FROM ${f.name} ORDER BY id`) =>
-  Array.from(await f.admin.unsafe<Array<{ id?: number; v?: number }>>(sql));
+  Array.from(await f.admin.unsafe<Array<{ id?: number; v?: number; w?: number }>>(sql));
 
 const onDatabase = (
   engine: "postgres" | "mysql",
@@ -128,14 +128,18 @@ for (const engine of ["postgres", "mysql"] as const) {
   const p = (n: number) => (pg ? `$${n}` : "?");
 
   onDatabase(engine, "values that vary by run ask to run without a preview", async (f) => {
-    await f.admin.unsafe(`CREATE TABLE ${f.name}(id int PRIMARY KEY, v double precision)`);
-    await f.admin.unsafe(`INSERT INTO ${f.name} VALUES (1,0),(2,0)`);
+    await f.admin.unsafe(
+      `CREATE TABLE ${f.name}(id int PRIMARY KEY, v double precision, at timestamp NULL)`
+    );
+    await f.admin.unsafe(`INSERT INTO ${f.name}(id,v) VALUES (1,0),(2,0)`);
     const random = pg ? "random()" : "RAND()";
 
     for (const sql of [
       `UPDATE ${f.name} SET v = ${random}`,
       `DELETE FROM ${f.name} WHERE ${random} < 0.5`,
       `INSERT INTO ${f.name}(id,v) VALUES (3, ${random})`,
+      // One row's time would leave the other row's own value unchecked.
+      `INSERT INTO ${f.name}(id,at) VALUES (3, now()), (4, '2020-01-01')`,
       ...(pg
         ? [`UPDATE ${f.name} SET v = extract(epoch FROM clock_timestamp())`]
         : [
@@ -252,6 +256,11 @@ for (const engine of ["postgres", "mysql"] as const) {
       const updating = await f.write(update, {}, [4, 0]);
       expect(updating, type).toMatchObject({ previewed: true, affected: 2 });
       expect(updating.after, type).toHaveLength(2);
+      // Each row beside itself, however close the two keys are.
+      expect(
+        updating.after.map(([key]) => key),
+        type
+      ).toEqual(updating.before.map(([key]) => key));
       await approved(f, updating, update, [4, 0]);
       const remove = `DELETE FROM ${t} WHERE v = 4 AND k = ${second}`;
       const removing = await f.write(remove);
@@ -284,13 +293,16 @@ for (const engine of ["postgres", "mysql"] as const) {
 
 onDatabase(
   "mysql",
-  "without a key, only a WHERE over the row's own columns is previewed",
+  "without a key, only a write over the row's own columns is previewed",
   async (f) => {
     await f.admin.unsafe(`CREATE TABLE ${f.name}(id int, v int)`);
     await f.admin.unsafe(`INSERT INTO ${f.name} VALUES (1,0),(2,0)`);
 
     for (const where of ["id = ABS(-1)", "id = (SELECT 1)", "CURRENT_DATE > '2020-01-01'"])
       expect((await f.write(`DELETE FROM ${f.name} WHERE ${where}`)).previewed, where).toBe(false);
+
+    for (const value of ["(SELECT 1)", "ABS(v)"])
+      expect((await f.write(`UPDATE ${f.name} SET v = ${value}`)).previewed, value).toBe(false);
 
     const sql = `DELETE FROM ${f.name} WHERE id = 1 AND v < 5`;
     const preview = await f.write(sql);
