@@ -281,7 +281,7 @@ test("origins holds another session's Turns from a pair's worker of running pair
 
         expect(held.error).toBe(false);
         expect(held.text).toContain(
-          "1 other Agent Session wrote them too; you work alone until SR settles, so their Turns are held from you."
+          "1 other Agent Session wrote them too; their Turns are held from every agent until SR settles."
         );
         expect(held.text).not.toContain(AGENT);
         expect(held.text).not.toContain(turnId);
