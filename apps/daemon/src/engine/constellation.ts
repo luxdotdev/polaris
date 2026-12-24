@@ -187,7 +187,8 @@ const propose = (
 const askAsWorker = (d: GraphDecision, command: GraphCommand<"WorkerAsk">, attempt: Attempt) => {
   const question = withQuestionId(d.record, attempt.id, command.question);
 
-  if (!validateQuestionId(d, question.id)) return;
+  // Only an id the worker chose can break the rule: Polaris minted any other.
+  if (question === command.question && !validateQuestionId(d, question.id)) return;
 
   if (d.record.questions.has(questionKey(attempt.id, question.id)))
     d.reject(

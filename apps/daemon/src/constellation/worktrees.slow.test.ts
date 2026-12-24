@@ -6,6 +6,7 @@ import { Effect, Struct } from "effect";
 import { HEAVY_GIT_MS, makeRepo, removeTempDirSettled, write, commitAll } from "../git/testing.ts";
 import { gitText } from "../git/git.ts";
 import { ConstellationWorktrees } from "./worktrees.ts";
+import { unfenced } from "./cleanup/repo.testing.ts";
 import { TransferStorage } from "./transfers/storage.ts";
 import {
   CID,
@@ -38,12 +39,14 @@ const graph = (attempt: Attempt) =>
     updatedAt: AT,
   });
 
-const idle = Effect.succeed({ hostId: HOST, occupied: () => null });
+const idle = unfenced(Effect.succeed({ hostId: HOST, occupied: () => null }));
 
-const busy = Effect.succeed({
-  hostId: HOST,
-  occupied: () => "Its worker session has a running Turn",
-});
+const busy = unfenced(
+  Effect.succeed({
+    hostId: HOST,
+    occupied: () => "Its worker session has a running Turn",
+  })
+);
 
 const run = <T, E>(program: Effect.Effect<T, E, ConstellationWorktrees>) =>
   Effect.runPromise(

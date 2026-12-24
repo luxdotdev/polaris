@@ -261,7 +261,7 @@ describe("Constellation delivery journal", () => {
         constellationId: CID,
         attemptId: attempt.id,
         question: new ConstellationQuestion({
-          id: "q",
+          id: "q1",
           to: "lead",
           text: "Which base?",
           blocking: true,

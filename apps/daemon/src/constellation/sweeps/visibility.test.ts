@@ -279,7 +279,7 @@ const claimed = () => {
       constellationId: CID,
       attemptId: draft(SR1, "w1").id,
       question: new ConstellationQuestion({
-        id: "tenants",
+        id: "q1",
         to: "lead",
         text: "Is the tenant id in the query string a known risk?",
         blocking: false,
@@ -324,7 +324,7 @@ describe("the graph a pair's worker reads", () => {
     const text = statusFor(claimed(), ONE);
 
     expect(text).toContain("tenant id is taken from the query string");
-    expect(text).toContain("Question tenants");
+    expect(text).toContain("Question q1");
   });
 
   test("the JSON it is given holds no Claim and no question of its sibling", () => {

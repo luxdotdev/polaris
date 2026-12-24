@@ -286,7 +286,7 @@ const askStep = (ref: Reference, taskId: TaskId, index: number): Step => {
       constellationId: CID,
       attemptId: AttemptId.make(attempt?.id ?? "missing"),
       question: new ConstellationQuestion({
-        id: `q-${index}`,
+        id: `q${index}`,
         to: index % 2 === 0 ? "user" : "lead",
         text: "Which base?",
         blocking: false,
@@ -833,7 +833,7 @@ describe("the Navigator reference (ADR 0124) that D1, D3 and D4 fold their event
           item: NotificationItem.cases.Question.make({
             attemptId: AttemptId.make("a"),
             question: new ConstellationQuestion({
-              id: "q",
+              id: "q1",
               to: "user",
               text: "?",
               blocking: false,

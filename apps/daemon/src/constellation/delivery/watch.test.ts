@@ -735,7 +735,7 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
           constellationId: CID,
           attemptId: AttemptId.make("a1"),
           question: new ConstellationQuestion({
-            id: "base",
+            id: "q1",
             text: "Which base branch?",
             to: "user",
             blocking: true,
@@ -751,7 +751,7 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
       expect(turn.prompt).toContain('"Build" · a question for the user');
       expect(turn.prompt).toContain(
-        "Questions waiting on the user:\nA asks (questionId base, blocking): Which base branch?"
+        "Questions waiting on the user:\nA asks (questionId q1, blocking): Which base branch?"
       );
       yield* finishObserved(NAV, "completed", yield* clock);
       expect(watchWindow(yield* record)).toBeNull();

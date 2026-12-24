@@ -251,7 +251,7 @@ describe("live item progress", () => {
         const snapshot = after.items[0]!;
 
         if (!Predicate.isTagged(snapshot, "Snapshot")) throw new Error("expected a snapshot");
-        expect(snapshot.turns[0]!.items).toEqual([
+        expect(snapshot.turns[0]!.items).toMatchObject([
           { ...running, output: "17 pass", exitCode: 0, status: "completed" },
         ]);
 

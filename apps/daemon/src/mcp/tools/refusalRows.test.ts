@@ -149,7 +149,8 @@ describe("a Claim's question ids follow the id rule (ENG-1293, repro b)", () => 
       expect(authoredRows(findings)).toEqual([]);
     });
 
-  for (const id of ["x".repeat(140_000), "q 1"])
+  // The last could carry a secret past what is withheld from another Lead (V-81).
+  for (const id of ["x".repeat(140_000), "q 1", "c2VjcmV0LXRva2Vu"])
     test(`a worker's ask with ${id.length > 100 ? "an oversized" : JSON.stringify(id)} id is refused, briefly`, () => {
       const record = dispatched();
 
@@ -171,7 +172,7 @@ describe("a Claim's question ids follow the id rule (ENG-1293, repro b)", () => 
 
   test("a valid question id still answers as closed once its Attempt settles", () => {
     const question = ConstellationQuestion.make({
-      id: "q-1_a",
+      id: "q1",
       to: "user",
       text: "Light or dark?",
       blocking: true,

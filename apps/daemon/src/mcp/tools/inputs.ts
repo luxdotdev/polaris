@@ -20,8 +20,16 @@ const R = ReviewAction.cases;
 
 const A = AnswerAction.cases;
 
+const V = CheckReceipt.cases.Verified.fields;
+
 /** An Accept's extra receipt: flat, as `claim` takes it, or the tagged protocol shape. */
-const AcceptReceipt = Schema.Union([VerifiedReceipt, ReportedReceipt, CheckReceipt]);
+const AcceptReceipt = Schema.Union([
+  VerifiedReceipt,
+  ReportedReceipt,
+  // Without `command` and `ranBy`, which Polaris fills in.
+  Schema.TaggedStruct("Verified", { label: V.label, item: V.item }),
+  CheckReceipt.cases.Reported,
+]);
 
 export const FriendlyReview = Schema.TaggedUnion({
   Accept: {
@@ -34,7 +42,7 @@ export const FriendlyReview = Schema.TaggedUnion({
     receipts: Schema.optionalKey(
       Schema.Array(AcceptReceipt).annotate({
         description:
-          "Extra receipts from your own checks; the Claim's are already counted. Each is { label, hostId, sessionId, turnId, itemId } or { label, text }.",
+          "Extra receipts from your own checks, or commands this Attempt's worker ran; the Claim's are already counted. Each is { label, hostId, sessionId, turnId, itemId } or { label, text }.",
       })
     ),
   },
