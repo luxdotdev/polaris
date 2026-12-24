@@ -392,7 +392,7 @@ test("a gateway call's foreground report is receipted when a live secret is reda
   const driver = makeFakeDriver("codex");
   const value = "tskey-auth-sibling-of-the-report";
 
-  // A live secret of another session, found by the store's sweep when the Engine starts.
+  // A live secret of another session, under a name the store's start-up sweep takes as its own.
   const secrets = join(
     polarisHome(),
     "secrets",
@@ -401,7 +401,7 @@ test("a gateway call's foreground report is receipted when a live secret is reda
   );
 
   mkdirSync(secrets, { recursive: true });
-  writeFileSync(join(secrets, "seeded"), value);
+  writeFileSync(join(secrets, "0".repeat(32)), value);
 
   try {
     await Effect.runPromise(
