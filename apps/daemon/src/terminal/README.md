@@ -23,7 +23,7 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/complet
 - **bash** runs as a login shell, including on Bash 3.2. A one-time `PROMPT_COMMAND` bootstrap reads `/etc/profile`, the first readable user login profile, and its chosen history file before drawing the first prompt. It preserves existing prompt commands, including exported arrays, and uses bash-preexec's hook arrays when present. Bash runs its native logout hook. Bash 3 leaves an unrelated DEBUG trap alone rather than replacing it to add command marks.
 - **fish** loads its usual config before `--init-command`. Polaris uses fish events for the agreed BEL-terminated prompt marks and wraps the existing left prompt to mark its end. No bindings are changed. Fish has no hook for every edit, so it sends marks only and the Client reads the line after OSC 133;B.
 
-The Daemon writes static shims at startup to a private, content-addressed directory under `POLARIS_HOME` (0700 directory, 0600 files). It falls back to the original shell if shims cannot be installed safely. Nothing is added to the user's startup files or the Daemon's idle loop. Running shells retain their hooks across an execve upgrade, and the previous shims remain available to shells still starting.
+The Daemon writes static shims at startup to a private, content-addressed directory under `POLARIS_HOME` (0700 directory, 0600 files). It falls back to the original shell if shims cannot be installed safely. Each shell takes its nonce from a one-time file in that directory, never from its environment. Nothing is added to the user's startup files or the Daemon's idle loop. Running shells retain their hooks across an execve upgrade, and the previous shims remain available to shells still starting.
 
 At startup the Daemon also clears the folders earlier versions left, unless a shell it recorded still runs. The first versions could make zsh save its history there (V-157). Such `.zsh_history` files and `.zsh_sessions` folders are never deleted or merged: they move to `recovered-shell-history` under `POLARIS_HOME`, and the Daemon's log names each one. To use one, read it into a zsh with `fc -R <file>`. The old folder goes at the next start that finds no history in it, and only if it holds nothing but the Daemon's own unchanged files.
 
@@ -42,8 +42,10 @@ code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
 including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and
-sixteen per Host, tracked separately for outstanding cwd lookups and generator keys. A timed-out
-filesystem lookup counts until the underlying operation returns. When the Terminal exits or closes,
+sixteen per Host, tracked separately for outstanding cwd lookups and generator keys. A cwd
+lookup runs in a short process (on Windows, in the Daemon), which the deadline kills. One the
+filesystem still holds counts against its own Terminal until it returns, not against the Host
+(V-147). When the Terminal exits or closes,
 its generators are cancelled. The RPC still waits for the reaper's attempt at tree retirement (using
 a Job Object on Windows). An unconfirmed tree counts and blocks replacements while its Terminal is
 alive, until the reaper confirms retirement. Ending the Terminal releases that accounting without
