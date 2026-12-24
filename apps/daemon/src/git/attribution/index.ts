@@ -2,7 +2,7 @@
  * What an Agent Session's Turns changed when others worked in its checkout meanwhile (ADR 0153):
  * the diff, the commit and the Risk Summary all read it here. The rest loads once there is another.
  */
-import type { SessionId, Turn, TurnId } from "@polaris/protocol";
+import type { SessionId, Timestamp, Turn, TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import {
@@ -26,6 +26,8 @@ export interface TurnRun {
   readonly sessionId: SessionId;
   readonly firstTurnId: TurnId;
   readonly lastTurnId: TurnId;
+  /** When its `ends` start, if that is before the first Turn did. */
+  readonly since?: Timestamp | null;
 }
 
 const findTurn = (
@@ -53,7 +55,8 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, te
   const last = yield* findTurn(store, viewer.turns, run.sessionId, run.lastTurnId);
 
   if (first === null || last === null) return yield* unknown("turn", run.lastTurnId);
-  const window = windowOf(first, last);
+  const startedAt = run.since ?? first.startedAt;
+  const window = windowOf({ startedAt, endedAt: first.endedAt }, last);
   const nearby = neighbours(model.sessions, model.worktrees, viewer, window);
 
   return !sharedDuring(model.sessions, run.sessionId, nearby)

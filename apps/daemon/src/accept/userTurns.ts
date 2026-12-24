@@ -2,7 +2,7 @@
  * An accept counts in user Turns (`Turn.userTurnNumber`): a Turn the Harness started by itself
  * continues the user Turn before it, and is committed with it.
  */
-import { harnessTriggered, type Turn } from "@polaris/protocol";
+import { harnessTriggered, type Timestamp, type Turn } from "@polaris/protocol";
 import { userTurnNumber } from "../store/userTurns.ts";
 
 export interface UserTurn {
@@ -14,13 +14,22 @@ export interface UserTurn {
   /** The checkpoints its change goes between, as Review shows it; null when there is none. */
   readonly before: string | null;
   readonly after: string | null;
+  /** When `before` was taken, if by the Turn before: others may have worked since. */
+  readonly since: Timestamp | null;
 }
 
 /** A Turn the Harness started has no before-checkpoint: it goes on from the Turn before it. */
-const startOf = (turn: Turn, all: ReadonlyArray<Turn>) =>
-  turn.checkpointBefore === null && harnessTriggered(turn.trigger)
-    ? (all.find(({ index }) => index === turn.index - 1)?.checkpointAfter ?? null)
-    : turn.checkpointBefore;
+const startOf = (turn: Turn, all: ReadonlyArray<Turn>): Pick<UserTurn, "before" | "since"> => {
+  if (turn.checkpointBefore !== null || !harnessTriggered(turn.trigger))
+    return { before: turn.checkpointBefore, since: null };
+
+  const previous = all.find(({ index }) => index === turn.index - 1);
+
+  // Without the time it ended, nobody can say whose the changes since are.
+  return previous?.endedAt == null
+    ? { before: null, since: null }
+    : { before: previous.checkpointAfter, since: previous.endedAt };
+};
 
 /** `range` (oldest first) by user Turn; `all` holds the session's Turns. */
 export const userTurnsOf = (
@@ -31,6 +40,6 @@ export const userTurnsOf = (
     number,
     prompt: all.find((turn) => userTurnNumber(turn) === number)?.prompt ?? "",
     turns,
-    before: startOf(turns[0]!, all),
+    ...startOf(turns[0]!, all),
     after: turns.at(-1)!.checkpointAfter,
   }));

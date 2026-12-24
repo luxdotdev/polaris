@@ -128,17 +128,23 @@ export const checkpointed = (root: string, turns: ReadonlyArray<UserTurn>) =>
         throw new CommitRefused(`Turn ${turn.number} has no checkpoint to commit from`);
       }
 
-      out.push({ turnIds: turn.turns.map(({ id }) => id), number: turn.number, before, after });
+      out.push({
+        turnIds: turn.turns.map(({ id }) => id),
+        number: turn.number,
+        before,
+        since: turn.since,
+        after,
+      });
     }
 
     return out;
   });
 
-/** The first and last Turn of a run of user Turns. */
+/** The first and last Turn of a run of user Turns, and when its change starts. */
 const endsOf = (turns: ReadonlyArray<CheckpointedTurn>) => {
   const ids = turns.flatMap(({ turnIds }) => turnIds);
 
-  return { firstTurnId: ids[0]!, lastTurnId: ids.at(-1)! };
+  return { firstTurnId: ids[0]!, lastTurnId: ids.at(-1)!, since: turns[0]?.since ?? null };
 };
 
 /** A run of Turns as one change: the session's own part when others worked in the checkout. */

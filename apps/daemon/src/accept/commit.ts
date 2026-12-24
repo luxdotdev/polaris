@@ -5,7 +5,7 @@
  * working tree is never touched: later Turns and the user's own edits stay
  * uncommitted. Committed Turns are marked under `refs/polaris/committed/`.
  */
-import type { TurnId } from "@polaris/protocol";
+import type { Timestamp, TurnId } from "@polaris/protocol";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,8 @@ export interface CheckpointedTurn {
   /** The number the user sees (`userTurnNumber`). */
   readonly number: number;
   readonly before: string;
+  /** `UserTurn.since`. */
+  readonly since?: Timestamp | null;
   readonly after: string;
   /** Its session's part, when others worked in the checkout meanwhile (ADR 0153): what is committed. */
   readonly own?: Pick<Attribution, "base" | "head" | "partly">;

@@ -18,6 +18,7 @@ import {
   Turn,
   TurnId,
   TurnItem,
+  TurnTrigger,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -81,16 +82,17 @@ export class SharedSession {
     return this.turns.at(-1)!;
   }
 
-  /** Starts a Turn, or a new one after `end`. */
-  async start(): Promise<this> {
+  /** Starts a Turn, or a new one after `end`; `continued` as the Harness does, with no checkpoint. */
+  async start({ continued = false } = {}): Promise<this> {
     const id = TurnId.make(`${this.id}-t${this.turns.length}`);
-    const before = await this.checkpoint(id, "before");
+    const before = continued ? null : await this.checkpoint(id, "before");
 
     this.started = {
       id,
       sessionId: this.id,
       index: this.turns.length,
       prompt: `prompt ${this.turns.length}`,
+      trigger: continued ? TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }) : null,
       attachments: [],
       model: null,
       effort: null,

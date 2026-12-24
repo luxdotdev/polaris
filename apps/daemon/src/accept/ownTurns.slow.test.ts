@@ -101,6 +101,36 @@ const committed = ({ root }: SharedCheckout, path: string) =>
 const status = ({ root }: SharedCheckout) => gitText(root, ["status", "--porcelain"]);
 
 test(
+  "what another session did before a Turn the Harness started stays out of its commit",
+  async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.end();
+    await mine.edit("pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+    await commit(mine);
+
+    // All of their work falls between the committed Turn and the one that continues it.
+    await theirs.start();
+    await theirs.create("plums.ts", "plum\n");
+    await theirs.end();
+    await mine.start({ continued: true });
+    await mine.create("new-pear.ts", "fresh\n");
+    await mine.end();
+
+    const shown = await plan(mine);
+    expect(shown).toMatchObject({ files: 1, additions: 1 });
+    expect(shown.turns.map(({ files }) => files)).toEqual([1]);
+
+    await commit(mine);
+    expect(await gitText(checkout.root, ["show", "--name-only", "--format=%s"])).toBe(
+      "Prune 1\n\nnew-pear.ts"
+    );
+    expect(await status(checkout)).toBe("?? plums.ts");
+  },
+  HEAVY_GIT_MS
+);
+
+test(
   "a commit holds the files the panel shows, and leaves the other session's uncommitted",
   async () => {
     const { checkout, mine, theirs } = await two();
