@@ -5,6 +5,7 @@ import {
   endOf,
   isQuote,
   lineEnd,
+  pemEnd,
   quotedEnd,
   type Range,
   recent,
@@ -142,13 +143,21 @@ export const configSet = /\bconfig(?:ure)?[^\S\r\n]+set(?=[^\S\r\n])/;
 const configWord =
   /[^\S\r\n]*(?:"[^"\r\n]{0,256}"|'[^'\r\n]{0,256}'|[^\s=]{1,256})(?=[^\S\r\n]|=)=?/y;
 
-// Beside a flag, which word is the name and which the value is unknown: the rest of the line goes.
-const configValue = (text: string, start: number, afterFlag: boolean): Range | undefined =>
-  credential(
+// Beside a flag, which word is the name and which the value is unknown: the rest of the line goes,
+// and a private key that starts on it.
+const configValue = (text: string, start: number, besideFlag: boolean): Range | undefined => {
+  const end = valueEnd(text, start, "word");
+
+  if (!besideFlag && text[start] !== "-") return credential(text, start, end);
+  const line = lineEnd(text, start);
+  const pem = text.slice(start, line).indexOf("-----BEGIN");
+
+  return credential(
     text,
     start,
-    afterFlag || text[start] === "-" ? lineEnd(text, start) : valueEnd(text, start, "word")
+    Math.max(end, line, pem < 0 ? 0 : lineEnd(text, pemEnd(text, start + pem)))
   );
+};
 
 /**
  * `aws configure set --profile p aws_secret_access_key x`, `npm config set -- _authToken x`: the word
@@ -163,8 +172,9 @@ export const configSetCredential = (text: string, offset: number): Range | undef
 
     if (word === "") return;
 
-    if (sensitive(word)) return configValue(text, endOf(spaces, text, end), afterFlag);
     const isFlag = word.startsWith("-");
+
+    if (sensitive(word)) return configValue(text, endOf(spaces, text, end), afterFlag || isFlag);
 
     if (!isFlag && !afterFlag) return;
     afterFlag = isFlag && word !== "--";

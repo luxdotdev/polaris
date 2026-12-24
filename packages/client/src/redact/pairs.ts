@@ -57,7 +57,7 @@ export const key = keyWith(unicodeEscape, "*");
  * `key` that also reads `\xXX` and character entities in a key; it scans any text a fifth slower. A
  * key starts at any of them, so the cap on how many it holds bounds the work and hides nothing.
  */
-export const escapedKey = keyWith(anyEscape, "{0,32}");
+export const escapedKey = keyWith(anyEscape, "{0,128}");
 
 /** Whether a text holds an escape that only `escapedKey` reads. */
 export const hasRareEscape = (text: string): boolean => text.includes("&#") || text.includes("\\x");

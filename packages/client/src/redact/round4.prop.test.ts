@@ -83,6 +83,16 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     "aws configure set --profile token aws_secret_access_key abc123",
     "aws configure set --profile token [redacted]",
   ],
+  [
+    "V-499",
+    "pulumi config set --secret dbPassword hunter2",
+    "pulumi config set --secret [redacted]",
+  ],
+  [
+    "V-499",
+    'x config set --f api_key --p q "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----"',
+    "x config set --f api_key [redacted]",
+  ],
   ["V-500", "password&#x003D;hunter2", "password&#x003D;[redacted]"],
   ["V-500", "password&#0061;hunter2", "password&#0061;[redacted]"],
   ["V-500", "password&equals;hunter2", "password&equals;[redacted]"],
@@ -229,6 +239,17 @@ test.each(["&#119;", "\\x70", "a&#x77;"])("a key glued to a long run of %s is re
   const run = unit.repeat(5000);
 
   expect(redactText(`${run}password=hunter2`)).toBe(`${run}password=[redacted]`);
+});
+
+test("a long key written only in entities is read from its start", () => {
+  const name = "password_for_the_production_database_of_the_shop";
+
+  const key = name
+    .split("")
+    .map((char) => `&#${char.charCodeAt(0)};`)
+    .join("");
+
+  expect(redactText(`${key}=hunter2`)).toBe(`${key}=[redacted]`);
 });
 
 propTest(
