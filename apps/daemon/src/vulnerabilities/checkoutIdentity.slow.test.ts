@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { chmodSync, copyFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   DomainEvent,
@@ -173,8 +174,46 @@ test(
 );
 
 test(
-  "an older Sweep without an identity stays with the original linked Worktree only",
+  "a Worktree whose .git file is rewritten in place or replaced by a copy keeps its book (V-107)",
   async () => {
+    const root = await makeRepo();
+    const outside = tempDir("polaris-checkout-identity-copy-");
+    const cwd = join(outside, "feature");
+    const marker = join(cwd, ".git");
+
+    try {
+      await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
+      const head = await gitText(cwd, ["rev-parse", "HEAD"]);
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* seedCheckout(root, cwd, head);
+          yield* sweep;
+          copyFileSync(marker, `${marker}.new`);
+          renameSync(`${marker}.new`, marker);
+          chmodSync(marker, 0o600);
+          yield* Effect.promise(() => gitText(root, ["worktree", "repair", cwd]));
+
+          const book = yield* Vulnerabilities.use((s) => s.book(HOME, worktreeIdFor(cwd)));
+          expect([...book.sweeps.keys()].map(String)).toEqual(["S-1"]);
+          expect([...book.vulnerabilities.keys()].map(String)).toEqual(["V-1"]);
+        }).pipe(Effect.provide(layerAt(join(outside, "state.sqlite"))))
+      );
+    } finally {
+      removeTempDir(outside);
+      removeTempDir(root);
+    }
+  },
+  HEAVY_GIT_MS
+);
+
+test.each([
+  ["without an identity", undefined],
+  // The .git file's device, inode and creation time, as Sweeps before ENG-1764 were stamped.
+  ["with a former identity", "16777231:757423998:1796784016948964869"],
+])(
+  "an older Sweep %s stays with the original linked Worktree only",
+  async (_, checkoutIdentity) => {
     const root = await makeRepo();
     const outside = tempDir("polaris-checkout-identity-legacy-");
     const cwd = join(outside, "feature");
@@ -187,7 +226,7 @@ test(
       const startedAt = new Date().toISOString();
       const sweepId = SweepId.make("S-1");
 
-      const legacy = new Sweep({
+      const stamped = {
         id: sweepId,
         workspaceId: HOME,
         worktreeId,
@@ -204,7 +243,11 @@ test(
         startedAt,
         endedAt: null,
         pairing: null,
-      });
+      };
+
+      const legacy = new Sweep(
+        checkoutIdentity === undefined ? stamped : { ...stamped, checkoutIdentity }
+      );
 
       await Effect.runPromise(
         Effect.gen(function* () {
