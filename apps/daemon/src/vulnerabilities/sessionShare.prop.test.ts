@@ -25,17 +25,29 @@ const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x523_000
 
 const CALLERS = [OPUS, SONNET, CODEX];
 
+/** Fixed-size bytes a write may leave with the finder; texts and paths go past it. */
+const OVERHEAD = 320;
+
 const SESSIONS = CALLERS.flatMap((caller) =>
   VulnerabilityCaller.$is("Agent")(caller) ? [caller.sessionId] : []
 );
 
 const write = gen.record({
   by: gen.int(0, CALLERS.length - 1),
-  kind: gen.constantFrom("record", "fix", "proof", "link", "proposal"),
+  kind: gen.constantFrom(
+    "record",
+    "fix",
+    "proof",
+    "link",
+    "proposal",
+    "suggestion",
+    "refind",
+    "merge"
+  ),
   /** The record it adds to, of those there are. */
   target: gen.int(0, 20),
   /** Few distinct texts and commits, so sessions also add what another already did. */
-  size: gen.int(1, 400),
+  size: gen.int(1, 490),
   commit: gen.constantFrom("0a1b2c3d", "1b2c3d4e", "2c3d4e5f"),
 });
 
@@ -57,7 +69,7 @@ const partOf = ({ kind, size, commit }: Write) => {
             attachments: [EvidenceAttachment.cases.Repro.make({ command: commit, output: note })],
           })
         : null,
-    suggestedFix: null,
+    suggestedFix: kind === "suggestion" ? note : null,
     fix: kind === "fix" ? { commit, note } : null,
     proposeDismissal: kind === "proposal" ? ({ reason: "mitigated", note } as const) : null,
     links: kind === "link" ? [VulnerabilityLink.cases.Commit.make({ sha: commit })] : [],
@@ -102,6 +114,20 @@ propTest(
 
       if (one.kind === "record")
         s.record(caller, draft(`Found ${n + 1}`, "high", `src/${n + 1}.ts`));
+      else if (one.kind === "refind")
+        s.record(
+          caller,
+          draft(`Again ${n}`, "high", `src/${"p".repeat(one.size)}.ts`),
+          (one.target % records) + 1
+        );
+      else if (one.kind === "merge")
+        s.send(
+          caller,
+          VulnerabilityCommand.Merge({
+            from: v((one.target % records) + 1),
+            into: v((one.size % records) + 1),
+          })
+        );
       else
         s.send(
           caller,
@@ -113,9 +139,9 @@ propTest(
 
       const after = shares(s.book);
 
-      // Reasoned becoming Proved is the finder's: a few bytes of the record's own shape.
+      // The record's own shape stays the finder's: a credit, a merged id, a tally's row.
       for (const [other, held] of before.entries())
-        if (other !== one.by) expect(after[other]! - held).toBeLessThan(32);
+        if (other !== one.by) expect(after[other]! - held).toBeLessThan(OVERHEAD);
       expect(sum(after)).toBe(total(s.book));
     }
 

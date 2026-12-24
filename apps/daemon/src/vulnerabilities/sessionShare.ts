@@ -12,6 +12,7 @@ import {
   VulnerabilityLink,
   VulnerabilityRefused,
 } from "@polaris/protocol";
+import { textBytes } from "../store/addedBytes.ts";
 import { firstSweepOf, listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import {
   LIST_BUDGET_BYTES,
@@ -61,7 +62,7 @@ const addedBy = (attachment: EvidenceAttachment) =>
     ? (attachment.sessionId ?? undefined)
     : undefined);
 
-/** Every part of `record` that says who added it, with that session. */
+/** Every part of `record` that itself says who added it, with that session. */
 const addedParts = (
   record: Vulnerability
 ): ReadonlyArray<readonly [SessionId, VulnerabilityPart]> => {
@@ -92,12 +93,33 @@ const addedParts = (
   return candidates.flatMap(([by, part]) => (by === undefined ? [] : [[by, part] as const]));
 };
 
-/** Bytes of the parts `counts` picks by who added them, each with the comma beside it. */
+type Added = readonly [by: SessionId, bytes: number];
+
+const tallies = new WeakMap<Vulnerability, ReadonlyArray<Added>>();
+
+/** Who added how much to `record`, each part with the comma beside it; cached by identity. */
+const addedTo = (record: Vulnerability): ReadonlyArray<Added> => {
+  const known = tallies.get(record);
+
+  if (known !== undefined) return known;
+  const { addedBytes = [], suggestedFix, suggestedFixBy } = record;
+
+  const added: ReadonlyArray<Added> = [
+    ...addedParts(record).map(([by, part]): Added => [by, measurePartBytes(part) + 1]),
+    ...addedBytes.map(({ sessionId, bytes }): Added => [sessionId, bytes]),
+    ...(suggestedFix === null || suggestedFixBy === undefined
+      ? []
+      : [[suggestedFixBy, textBytes(suggestedFix)] as const]),
+  ];
+
+  tallies.set(record, added);
+
+  return added;
+};
+
+/** Bytes of what the sessions `counts` picks added to `record`. */
 const partsBytes = (record: Vulnerability, counts: (by: SessionId) => boolean) =>
-  addedParts(record).reduce(
-    (bytes, [by, part]) => (counts(by) ? bytes + measurePartBytes(part) + 1 : bytes),
-    0
-  );
+  addedTo(record).reduce((sum, [by, bytes]) => (counts(by) ? sum + bytes : sum), 0);
 
 /**
  * Bytes of the session's Sweeps, of the records its Sweeps recorded first less what other

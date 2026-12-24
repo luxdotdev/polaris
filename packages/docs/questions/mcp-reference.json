@@ -627,14 +627,15 @@
     ]
   },
   "set_state": {
-    "hash": "a26d774a32d85b5d",
+    "hash": "75a0e399a65fb058",
     "questions": [
       "tool call to pause all the workers",
       "agent cannot unpause what I paused",
-      "E-AUTHORITY on Resume",
+      "E-AUTHORITY on Resume or Complete",
       "finish or archive a group of tasks from the lead",
       "pass leadership to a new session",
-      "can the lead restart after it paused itself"
+      "can the lead restart after it paused itself",
+      "why can't the lead accept the last task while paused"
     ]
   },
   "loop": {

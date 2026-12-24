@@ -25,6 +25,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { addedByFind, addedByMerge, mergedSuggestion } from "./addedBytes.ts";
 
 /** One Workspace's Vulnerabilities (merged-away records included) and Sweeps, in the order numbered. */
 export interface VulnerabilityBook {
@@ -164,6 +165,13 @@ const leadRecordOf = (dismissal: Dismissal) =>
 export const firstSweepOf = (v: Vulnerability): SweepId | undefined =>
   v.firstSweep ?? v.credits[0]?.sweepId;
 
+/** The session whose Sweep first recorded `v`; null for an import the user ran. */
+const finderOf = (book: VulnerabilityBook, v: Vulnerability) => {
+  const first = firstSweepOf(v);
+
+  return first === undefined ? null : book.sweeps.get(first)?.sessionId;
+};
+
 const firstSweepField = (firstSweep: SweepId | undefined) =>
   firstSweep === undefined ? {} : { firstSweep };
 
@@ -191,6 +199,8 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     fingerprints: v.fingerprints,
     credits: v.credits,
     ...firstSweepField(v.firstSweep),
+    ...(v.suggestedFixBy === undefined ? undefined : { suggestedFixBy: v.suggestedFixBy }),
+    ...(v.addedBytes === undefined ? undefined : { addedBytes: v.addedBytes }),
     fixes: v.fixes,
     fixedBy: v.fixedBy,
     links: v.links,
@@ -366,19 +376,24 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
 
       const locations = joinLocations(v.locations, e.locations);
 
+      const after = {
+        locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+        fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
+      };
+
       return {
         credits,
         severity: severityOf(credits, v.severity),
         ...originField(
           v.preExisting === true && e.clearsPreExisting === true ? false : v.preExisting
         ),
-        locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+        ...after,
+        ...addedByFind(v, after, book.sweeps.get(e.sweepId)?.sessionId),
         retainsAttribution:
           e.observationVerified === true &&
           e.locations.length > 0 &&
           locations.length <= VULNERABILITY_LIMITS.locations,
         evidence: joinEvidence(v.evidence, e.evidence),
-        fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
         // The decider said whether this find reopens a Fixed one (`reopensFixed`).
         ...standingOf(v, e.reopens),
       };
@@ -404,6 +419,9 @@ const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: str
   return changeVulnerability(book, id, at, (v) => ({
     evidence: joinEvidence(v.evidence, e.evidence),
     suggestedFix: e.suggestedFix ?? v.suggestedFix,
+    ...(e.suggestedFix === null || e.sessionId === null
+      ? undefined
+      : { suggestedFixBy: e.sessionId }),
     fixes: fix === null ? v.fixes : [...v.fixes, fix],
     links: joinLinks(v.links, [
       ...(e.sessionId === null
@@ -512,16 +530,21 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
   const standing = standingOf(into, reopens);
   const locations = joinLocations(into.locations, from.locations);
 
+  const after = {
+    locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+    fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
+  };
+
   const joined = patchVulnerability(into, {
     credits,
     ...originField(into.preExisting === true ? from.preExisting === true : into.preExisting),
     severity: severityOf(credits, into.severity),
-    locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+    ...after,
+    ...addedByMerge(into, from, after, finderOf(book, from)),
     evidence: joinEvidence(into.evidence, from.evidence),
-    fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
     fixes: [...into.fixes, ...from.fixes].toSorted((a, b) => a.afterSweep - b.afterSweep),
     links: joinLinks(into.links, from.links),
-    suggestedFix: into.suggestedFix ?? from.suggestedFix,
+    ...mergedSuggestion(into, from, finderOf(book, from)),
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
     // The user's reopen of either, or a merge that leaves a Dismissed one's flaw Open (the user's).

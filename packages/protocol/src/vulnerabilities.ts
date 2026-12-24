@@ -265,6 +265,11 @@ export const VulnerabilityLink = Schema.TaggedUnion({
 
 export type VulnerabilityLink = typeof VulnerabilityLink.Type;
 
+/** UTF-8 JSON bytes of locations and fingerprints `sessionId` added to a record. */
+export const AddedBytes = Schema.Struct({ sessionId: SessionId, bytes: Schema.Int });
+
+export type AddedBytes = typeof AddedBytes.Type;
+
 /** A Vulnerability as its Workspace's events fold it. */
 export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")({
   id: VulnerabilityId,
@@ -303,6 +308,10 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   credits: Schema.Array(SweepCredit),
   /** The Sweep that first recorded it; unchanged by later credits or merges (ADR 0146). */
   firstSweep: Schema.optionalKey(SweepId),
+  /** The session that wrote `suggestedFix` after the record was made; absent for its finder's. */
+  suggestedFixBy: AddedBy,
+  /** What each session's finds and merges added; its bytes count to its share (ADR 0146). */
+  addedBytes: Schema.optionalKey(Schema.Array(AddedBytes)),
   fixes: Schema.Array(VulnerabilityFix),
   /** The Sweep that made it Fixed; null unless Fixed. */
   fixedBy: Schema.NullOr(SweepId),

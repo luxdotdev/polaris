@@ -143,7 +143,7 @@ describe("a session that keeps adding to another's record (V-523)", () => {
     30_000
   );
 
-  test("its proof, commit link and dismissal proposal count to it too", () =>
+  test("its proof, commit link, dismissal proposal and suggested fix count to it too", () =>
     run(
       Effect.gen(function* () {
         yield* seed;
@@ -159,6 +159,7 @@ describe("a session that keeps adding to another's record (V-523)", () => {
           }),
           update({ links: [VulnerabilityLink.cases.Commit.make({ sha: "0a1b2c3d" })] }),
           update({ proposeDismissal: { reason: "mitigated", note: text } }),
+          update({ suggestedFix: text }),
         ];
 
         for (const part of parts) {
@@ -169,7 +170,7 @@ describe("a session that keeps adding to another's record (V-523)", () => {
         }
 
         // The finder keeps only the record's own punctuation around them.
-        expect(sessionShare(yield* bookOf, FINDER) - before).toBeLessThan(64);
+        expect(sessionShare(yield* bookOf, FINDER) - before).toBeLessThan(128);
       })
     ));
 });
