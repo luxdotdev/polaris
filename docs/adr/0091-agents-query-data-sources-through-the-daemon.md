@@ -185,7 +185,22 @@ credential to it. Statements over tables without credential columns are unaffect
   indirect catalog reads. Unreviewed extension views are catalog reads; extension tables still use the
   ordinary origin checks. A projected built-in catalog view can read its own backing relations, whose
   pinned dependencies are in its rewrite rule rather than all being named in `pg_depend`.
-  The opt-in catalog inventory tests compare identifiers on real PostgreSQL 17 and MySQL 8.4 with the
+  A name can't mean two things in one statement (ENG-1643). A source, derived table or CTE reference
+  whose alias is also a watched catalog name is refused, and the error asks for another alias. A
+  catalog's own name may qualify its columns (`pg_class.relname`), but only where an expression
+  stands: after TABLE, FROM, JOIN, IN and the like, in a FROM list, in a call or in a longer path it
+  still names a relation. `a IS DISTINCT FROM pg_class.b` is refused by this too; an alias avoids it.
+  A CTE may still take a catalog's name, because only its definition and the sources that read it are
+  exempt, by position. Names fold as the server folds them: MySQL takes `İnformation_schema` for
+  the catalog, and SQLite takes a string after `IN` for a table.
+- A PostgreSQL login may be unable to read `pg_locks`, so nothing shows which catalogs a statement
+  reached (ENG-1643). An agent's read is then refused before it runs, and the error names the grant.
+  One exception keeps plain table reads working for such a login: the statement names no catalog,
+  view, or table with row security, calls no function outside `pg_catalog`, and the database has no
+  operator, cast or domain that runs a routine written in SQL or a procedural language. C code,
+  base types and operator classes take a superuser to create, so they are trusted here. Views are refused, not hidden, because a predicate on
+  a hidden column still tells its value through the row count.
+- The opt-in catalog inventory tests compare identifiers on real PostgreSQL 17 and MySQL 8.4 with the
   committed policy. The inventory needs no row values, sampled data or statement text.
 - SQLite substitutes display-safe `sql` and pragma defaults per row, before predicates, ordering and
   result clipping. The child checks bounded, uncut definitions. Comments and expressions that cannot

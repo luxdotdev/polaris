@@ -491,16 +491,64 @@ export function postgresCatalogLocks(tx: TransactionSQL) {
     });
 }
 
+const locksUnreadable = () =>
+  catalogReadRefused(
+    "Polaris can't check which catalogs this statement reads: this database user can't read pg_locks.",
+    "Ask a database admin to grant this user SELECT on pg_catalog.pg_locks, or read tables directly, without a catalog, a view, a table with row security, or a function outside pg_catalog."
+  );
+
+/** A name as written, and as PostgreSQL folds it: a word's ASCII letters only. */
+const spellings = (sql: string, mode: ReadMode) => [
+  ...new Set(
+    (readTokens(sql, mode) ?? []).filter(isIdentifier).flatMap(({ text, lower }) => {
+      const written = text ?? lower;
+
+      return [written, lower, written.replace(/[A-Z]/g, (letter) => letter.toLowerCase())];
+    })
+  ),
+];
+
+/**
+ * Without `pg_locks`, a read runs only when nothing in it could reach a catalog out of sight: no
+ * catalog, routine, view or row policy, and no operator, cast or domain that runs a routine (ADR 0091).
+ */
+export async function checkPostgresReadWithoutLocks(
+  tx: TransactionSQL,
+  sql: string,
+  mode: ReadMode,
+  indirect: boolean
+) {
+  if (indirect) throw locksUnreadable();
+  const names = spellings(sql, mode);
+
+  // The cast to name[] cuts a long identifier where the server does.
+  const [found] = await tx<Array<{ unseen: boolean }>>`
+    SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+      WHERE (c.relkind IN ('v', 'm') OR c.relrowsecurity)
+        AND (c.relname = ANY(${names}::pg_catalog.text[]::pg_catalog.name[])
+          OR lower(c.relname) = ANY(${names}::pg_catalog.text[])))
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+      JOIN pg_catalog.pg_proc p ON p.oid = d.refobjid
+      JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+      LEFT JOIN pg_catalog.pg_constraint k
+        ON d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND k.oid = d.objid
+      WHERE d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass
+        AND l.lanname NOT IN ('internal', 'c')
+        AND (k.contypid <> 0 OR d.classid IN ('pg_catalog.pg_operator'::pg_catalog.regclass,
+          'pg_catalog.pg_cast'::pg_catalog.regclass))) AS unseen`;
+
+  if (found?.unseen !== false) throw locksUnreadable();
+}
+
 /** Approved catalog views may themselves read private backing relations. */
 export async function checkPostgresCatalogLocks(
   tx: TransactionSQL,
-  before: ReadonlyArray<string> | undefined,
+  before: ReadonlyArray<string>,
   projected: ReadonlyArray<string>
 ) {
-  if (before === undefined) return;
   const after = await postgresCatalogLocks(tx);
 
-  if (after === undefined) throw catalogReadRefused();
+  if (after === undefined) throw locksUnreadable();
   const baseline = new Set(before);
   const acquired = after.filter((id) => !baseline.has(id));
 
