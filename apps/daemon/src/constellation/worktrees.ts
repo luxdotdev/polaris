@@ -31,6 +31,7 @@ import { shellQuote } from "../git/safeConfig/index.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./cleanup/inspect.ts";
 import type { Occupancy } from "./cleanup/occupancy.ts";
 import type { CleanupResult } from "./cleanup/reports.ts";
+import { frameInline } from "./delivery/framing.ts";
 import { TransferStorage, decodePlacement, encodePlacement } from "./transfers/storage.ts";
 
 const RequestJson = Schema.fromJsonString(WorktreeRequest);
@@ -165,6 +166,10 @@ const calculate = async (request: WorktreeRequest, hideTitle = false) => {
 const cleanAtBase = (status: Awaited<ReturnType<typeof gitStatus>>, branch: string, base: string) =>
   status.branch === branch && status.head === base && status.entries.length === 0;
 
+/** File names are a worker's own text: quoted and cut short, never read as Polaris's (V-502). */
+const quotedPath = (path: string) =>
+  frameInline(path.length > 120 ? `${path.slice(0, 119)}…` : path);
+
 /** Why a worktree stays where it is, or null when a fast-forward to `base` loses nothing. */
 const alignBlock = async (
   status: Awaited<ReturnType<typeof gitStatus>>,
@@ -176,7 +181,7 @@ const alignBlock = async (
     const paths = status.entries.map((e) => e.path);
     const more = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
 
-    return `it has uncommitted changes (${paths.slice(0, 5).join(", ")}${more})`;
+    return `it has uncommitted changes (${paths.slice(0, 5).map(quotedPath).join(", ")}${more})`;
   }
 
   if (!(await mergedInto(worktree, status.head, base))) return "it has commits that base lacks";
