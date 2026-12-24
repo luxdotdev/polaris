@@ -342,6 +342,20 @@ test("V-345: after a failed sign-in to your own server, the card stays on it and
   expect(fake.sent("accounts.signIn.start")).toEqual([{ server: OWN }]);
 });
 
+test("V-345: a sign-in that failed while the page was closed is retried on its own server", () => {
+  const OWN = "https://auth.example.test";
+
+  // The page never saw it run: only the failure is left in the feed.
+  mount(view({ failure: { server: OWN, message: "The server said no" } }));
+  press("Add account");
+
+  expect(checked(/Use your own server/)).toBeTrue();
+  expect(address()).toBe(OWN);
+  press("Sign in with GitHub");
+
+  expect(fake.sent("accounts.signIn.start")).toEqual([{ server: OWN }]);
+});
+
 test("V-345: after that failure the server can still be changed, here to Polaris Cloud", () => {
   const OWN = "https://auth.example.test";
 
