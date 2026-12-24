@@ -104,14 +104,16 @@
     ]
   },
   "8-answer-approvals": {
-    "hash": "bf81cb264cc64a60",
+    "hash": "a871662c69321b54",
     "questions": [
-      "reply to a permission prompt from my script",
-      "how do i approve or deny what the agent wants to do with code",
-      "extension auto answer agent questions",
-      "list what's waiting for my ok through the sdk",
-      "can my bot say no and tell the agent why",
-      "stop it asking every time from my own program"
+      "say yes or no to an agent's permission prompt from my own script",
+      "auto reply to questions the agent asks in code",
+      "how do i reject a command and tell the agent why",
+      "can my plugin turn on \"always allow\" for a prompt",
+      "list everything agents are waiting on me for",
+      "write was refused even though my app allowed it, old daemon",
+      "pick one of the choices the agent offered",
+      "should i send the whole request object or just its id"
     ]
   },
   "9-start-an-agent-session": {

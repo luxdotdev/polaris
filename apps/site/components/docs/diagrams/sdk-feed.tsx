@@ -77,7 +77,7 @@ for await (const view of polaris.subscribeSession(hostId, sessionId)) {
   for (const approval of view.approvals) {
     console.log(\`\${approval.kind}: \${approval.title}\`);
     await polaris.respondToApproval(hostId, approval.sessionId,
-      approval.id, { kind: "allow" });
+      approval, { kind: "allow" });
   }`,
     out: [
       { text: "command: Run the login tests" },

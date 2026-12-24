@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApprovalDecision, HostStreamItem } from "@polaris/protocol";
 import { decodeHostSlice } from "@polaris/protocol/relay";
-import { answerOf, PushAction } from "../push/answer.ts";
+import { answerTo, askedOf, PushAction, type PushResponse } from "../push/answer.ts";
 import { Option } from "effect";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
@@ -20,6 +20,12 @@ import { liveContent } from "./content.ts";
 
 const push = commandApproval("s1", "r1", "git push");
 
+const notified = (response: PushResponse) => {
+  const asked = askedOf(response);
+
+  return asked === null ? null : answerTo(asked, push);
+};
+
 const target = { hostId: "studio", sessionId: "s1", requestId: "r1", line: "git push" };
 
 test.each([
@@ -29,7 +35,7 @@ test.each([
 ] as const)(
   "the takeover's %s is the notification's answer, sent once from either",
   (decision, action) => {
-    const notification = answerOf({
+    const notification = notified({
       actionIdentifier: action,
       category: "approval",
       userInfo: [{ polaris: { kind: "needs-you", ...target } }],
@@ -43,7 +49,7 @@ test.each([
 
 test("notifications and the takeover deduplicate independently for two owners of the same request id", () => {
   const commands = ["s1", "child"].map((sessionId) => {
-    const notification = answerOf({
+    const notification = notified({
       actionIdentifier: PushAction.approve,
       category: "approval",
       userInfo: [{ polaris: { kind: "needs-you", ...target, sessionId } }],
