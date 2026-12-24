@@ -186,10 +186,15 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
 /** How deep views and functions are followed; past it a read counts as reaching a credential. */
 const DEPTH = 8;
 
+interface ViewText {
+  readonly schema: string;
+  readonly text: string;
+}
+
 interface Reached {
   readonly relations: ReadonlyMap<string, ReadRelation>;
   /** The definitions of the views it uses. */
-  readonly views: ReadonlyArray<string>;
+  readonly views: ReadonlyArray<ViewText>;
   readonly cut: boolean;
 }
 
@@ -203,9 +208,10 @@ async function reach(
   const relations = new Map<string, ReadRelation>();
   const asked = new Set<string>();
   const texts = [...sql];
+  const views: ViewText[] = [];
 
   for (let depth = 0, from = 0; from < texts.length; depth++) {
-    if (depth === DEPTH) return { relations, views: texts.slice(sql.length), cut: true };
+    if (depth === DEPTH) return { relations, views, cut: true };
 
     const names = [...new Set(texts.slice(from).flatMap((text) => namesIn(text, mode)))].filter(
       // MySQL's catalog holds no name past U+FFFF, and comparing one is an error.
@@ -236,11 +242,13 @@ async function reach(
     for (const [key, relation] of mysqlGrouped(rows)) {
       relations.set(key, relation);
 
-      if (relation.definition !== undefined) texts.push(relation.definition);
+      if (relation.definition === undefined) continue;
+      texts.push(relation.definition);
+      views.push({ schema: relation.schema ?? "", text: relation.definition });
     }
   }
 
-  return { relations, views: texts.slice(sql.length), cut: false };
+  return { relations, views, cut: false };
 }
 
 /** MySQL lists no locks to a reader, so tables are found by name, a view's from its definition. */
@@ -269,42 +277,51 @@ const routinesNamed = async (tx: SQL, names: ReadonlyArray<string>) =>
     )
   );
 
+const routineKey = (schema: string, name: string) => `${schema}\0${name}`.toLowerCase();
+
 /**
  * MySQL's own text of a view quotes a stored function's name and never a built-in's, so one that
  * `routinesNamed` doesn't list is there but closed to this user.
  */
-const storedCalls = (view: string, mode: LexicalMode) =>
-  (readTokens(view, mode) ?? []).flatMap((token, i, tokens) =>
-    token.kind === "name" && tokens[i + 1]?.lower === "(" ? [token.lower] : []
-  );
+const storedCalls = ({ schema, text }: ViewText, mode: LexicalMode) =>
+  (readTokens(text, mode) ?? []).flatMap((token, i, tokens) => {
+    if (token.kind !== "name" || tokens[i + 1]?.lower !== "(") return [];
+    const within = tokens[i - 1]?.lower === "." ? tokens[i - 2]!.lower : schema;
+
+    return [routineKey(within, token.lower)];
+  });
 
 /**
  * Whether a stored function the SQL calls, or one that calls, reads a credential or can't be read.
  * What a function declares (`NO SQL`) isn't checked by MySQL, so it isn't trusted here.
  */
-async function routineReads(tx: SQL, sql: string, used: ReadonlyArray<string>, mode: LexicalMode) {
+async function routineReads(
+  tx: SQL,
+  sql: string,
+  used: ReadonlyArray<ViewText>,
+  mode: LexicalMode
+) {
   const asked = new Set<string>();
   const listed = new Set<string>();
   let texts: ReadonlyArray<string> = [sql];
   let views = used;
 
   for (let depth = 0; depth < DEPTH; depth++) {
-    const calls = [...texts, ...views].flatMap((text) => functionCalls(text, mode));
+    const calls = [...texts, ...views.map((view) => view.text)].flatMap((text) =>
+      functionCalls(text, mode)
+    );
 
     const names = [...new Set(calls.map((call) => call.name.toLowerCase()))].filter(
       (name) => !asked.has(name)
     );
 
-    if (names.length === 0) return false;
-
     for (const name of names) asked.add(name);
-    const rows = await routinesNamed(tx, names);
+    const rows = names.length === 0 ? [] : await routinesNamed(tx, names);
 
-    for (const row of rows) listed.add(row.name);
+    for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
 
-    const stored = views.flatMap((view) => storedCalls(view, mode));
-
-    if (stored.some((name) => !listed.has(name))) return true;
+    if (views.some((view) => storedCalls(view, mode).some((call) => !listed.has(call))))
+      return true;
 
     if (rows.length === 0) return false;
     const bodies = rows.flatMap(({ definition }) => (definition === null ? [] : [definition]));

@@ -409,18 +409,43 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       await first`SELECT 1`;
       await first.close();
 
-      const { hidden } = await executeRead(
-        pools,
-        { source, connection, sql: `SELECT note FROM ${user}_v`, limit: 5, redact: true },
-        new AbortController().signal
-      );
+      // Its own function reads the view, which the outer statement can shadow with a CTE's name.
+      await admin.unsafe(`CREATE DEFINER = ${user} FUNCTION ${user}_g() RETURNS varchar(50)
+        DETERMINISTIC NO SQL SQL SECURITY INVOKER RETURN (SELECT note FROM ${user}_v)`);
+      await admin.unsafe(`GRANT EXECUTE ON FUNCTION ${user}_g TO ${user}`);
 
-      expect(hidden).toEqual([true]);
+      const hidden = async (sql: string) =>
+        (
+          await executeRead(
+            pools,
+            { source, connection, sql, limit: 5, redact: true },
+            new AbortController().signal
+          )
+        ).hidden;
+
+      const shown: string[] = [];
+
+      const check = async (sql: string) => {
+        if ((await hidden(sql))?.[0] !== true) shown.push(sql.replaceAll(user, "u"));
+      };
+
+      await check(`SELECT note FROM ${user}_v`);
+      await check(`SELECT ${user}_g() AS note`);
+      await check(`WITH ${user}_f(x) AS (SELECT 1) SELECT ${user}_g() AS note FROM ${user}_f`);
+
+      // The same name in another schema, which this user may see, is another function.
+      await admin.unsafe(`CREATE DATABASE ${user}_d`);
+      await admin.unsafe(`CREATE DEFINER = ${user} FUNCTION ${user}_d.${user}_f() RETURNS int
+        DETERMINISTIC NO SQL RETURN 1`);
+      await check(`SELECT note FROM ${user}_v`);
+      expect(shown).toEqual([]);
     } finally {
       await pools.close();
       await admin.unsafe(`DROP USER IF EXISTS ${user}`);
       await admin.unsafe(`DROP VIEW IF EXISTS ${user}_v`);
       await admin.unsafe(`DROP FUNCTION IF EXISTS ${user}_f`);
+      await admin.unsafe(`DROP FUNCTION IF EXISTS ${user}_g`);
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${user}_d`);
       await admin.close({ timeout: 0 });
     }
   },
