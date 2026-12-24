@@ -125,6 +125,7 @@ export const decideAttemptEnd = (
       outcome: end.outcome,
       reason: end.reason,
       failureKind: end.outcome === "failed" ? classifyFailure(end.reason) : null,
+      resetsAt: end.resetsAt ?? null,
     },
     journalContext(record, now)
   );

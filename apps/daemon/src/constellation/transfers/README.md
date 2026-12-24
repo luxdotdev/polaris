@@ -31,7 +31,8 @@ through its existing `HostConnection`s. There is no relay polling or idle timer.
    A worker that can't go on (startup failed, Session archived, or its last Turn failed)
    gives its slot back at once and refuses input until the owner's mirror ends the
    assignment. `reportAttemptEnd` queues one outbox packet per Attempt with `ended`, and
-   the owner settles the Attempt with that reason. An owner that predates `ended` applies
+   the owner settles the Attempt with that reason. A capacity failure also carries
+   `resetsAt`, read from the worker Host's own Plan Limits. An owner that predates `ended` applies
    the packet's `WorkerBlock` instead, so its Lead still reads why.
 5. Wrap the final Runtime with `withWorktreePreparation(runtime)`. It supplies actual
    local Git Claim probes and exact fetched/merged Accept checks, preserves preparation
