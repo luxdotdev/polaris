@@ -308,7 +308,7 @@ _Avoid_: Retry, run
 An Attempt waiting on other Tasks, or on the Lead when no Tasks are named. Acceptance of every named Task or a Lead message starts its next Turn. This is distinct from Needs You, the Session State for user input.
 
 **Waiting on Background Work**:
-A working Attempt whose worker ended its Turn with its own background work out: background tasks its Harness wakes it for, or a wait it declared with `waiting_on`. It is derived from the log, not a Session State or an Attempt state; it isn't stopped or stalled, nobody nudges it, and it never Needs You. It ends with the worker's next Turn or its Claim; if no Turn starts by the time the wait runs out, the worker is nudged as after any silent end.
+A working Attempt whose worker ended its Turn with its own background work out: background tasks its Harness wakes it for, or a wait it declared with `waiting_on`. It is derived from the log, not a Session State or an Attempt state; it isn't stopped or stalled, nobody nudges it, and it never Needs You. It ends with the worker's next Turn or its Claim; if no Turn starts by the time the wait runs out, the worker is nudged as after any silent end. A declared wait runs out at once when the session goes Dormant, as when its Harness crashes while Idle.
 _Avoid_: Blocked (that waits on Tasks or the Lead), idle
 
 **Claim**:
