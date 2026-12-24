@@ -5,15 +5,17 @@ import {
   type Attempt,
   CheckReceipt,
   type HostId,
-  type SessionId,
   shellScript,
   ToolCallReference,
+  type Turn,
   type TurnItem,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { isWithin } from "../files/fs.ts";
 import { gitText } from "../git/git.ts";
 import type { EventStore } from "../store/EventStore.ts";
+import type { RecordedCheck } from "../engine/constellation.inputs.ts";
+import { frameInline } from "./delivery/framing.ts";
 import { finding, refusal } from "./decision.ts";
 
 type CommandExecution = Extract<TurnItem, { _tag: "CommandExecution" }>;
@@ -66,11 +68,20 @@ const unreadable = (error: { readonly message: string }) =>
 const canonical = (path: string) =>
   isAbsolute(path) ? realpath(path).catch(() => null) : Promise.resolve(null);
 
-const inWorktree = async (root: string, item: CommandExecution) => {
-  const cwd = await canonical(item.cwd);
+/** Where a command ran, by the path resolved as it ran; an older item's is resolved now. */
+const placeOf = async (root: string, item: CommandExecution) => {
+  const cwd = item.realCwd === undefined ? await canonical(item.cwd) : item.realCwd;
 
-  return cwd !== null && isWithin(root, cwd);
+  if (cwd === null) return "unknown";
+
+  return isWithin(root, cwd) ? "inside" : "outside";
 };
+
+/** A Turn of this Attempt, not of an earlier one in the same session (V-93). */
+const ofAttempt = (turn: Turn, attempt: Pick<Attempt, "id" | "startedAt">) =>
+  turn.workerAttemptId == null
+    ? Date.parse(turn.startedAt) >= Date.parse(attempt.startedAt)
+    : turn.workerAttemptId === attempt.id;
 
 const requirePass = (item: CommandExecution, named: string) => {
   if (item.exitCode === null)
@@ -106,26 +117,32 @@ const select = Effect.fnUntraced(function* (
 
   if (root === null) return undefined;
 
-  for (const candidate of candidates.toReversed())
-    if (yield* Effect.promise(() => inWorktree(root, candidate.item))) return candidate;
+  // A newer run that can't be placed may be the one that failed, so it is never passed over.
+  for (const candidate of candidates.toReversed()) {
+    const place = yield* Effect.promise(() => placeOf(root, candidate.item));
+
+    if (place !== "outside") return place === "inside" ? candidate : undefined;
+  }
 
   return undefined;
 });
 
-/** The newest finished matching command in the Attempt's own Agent Session and worktree. */
+/** The newest finished matching command of the Attempt, in its own Agent Session and worktree. */
 export const receiptItem = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   hostId: HostId,
-  sessionId: SessionId,
   match: ReceiptMatch,
-  worktree: string
+  attempt: Pick<Attempt, "id" | "sessionId" | "worktree" | "startedAt">
 ) {
+  const { sessionId, worktree } = attempt;
   const model = yield* store.model;
 
-  const turns = yield* Effect.mapError(
+  const recent = yield* Effect.mapError(
     store.readTurns({ sessionId, beforeIndex: null, limit: RECEIPT_TURNS }),
     unreadable
   );
+
+  const turns = recent.filter((turn) => ofAttempt(turn, attempt));
 
   const items = yield* Effect.mapError(
     store.readTurnItems({ turnIds: turns.map((t) => t.id), upTo: model.sequence }),
@@ -151,7 +168,7 @@ export const receiptItem = Effect.fnUntraced(function* (
   if (found === undefined)
     return yield* refuse(
       "E-RECEIPT-UNKNOWN",
-      `No finished command ${named} in this Attempt's worktree in your last ${RECEIPT_TURNS} Turns`,
+      `No finished command ${named} of this Attempt in its worktree in your last ${RECEIPT_TURNS} Turns`,
       "Run the check in this Attempt's worktree and give the command exactly as you ran it, or report it as { label, text }."
     );
 
@@ -192,16 +209,18 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
       const item = items?.get(ref.turnId)?.find((entry) => entry.id === ref.itemId);
 
       if (
+        turn === null ||
+        !ofAttempt(turn, attempt) ||
         !Predicate.isTagged(item, "CommandExecution") ||
         item.origin === "user" ||
         item.command.trim() === "" ||
         !finished(item, fx) ||
         root === null ||
-        !(yield* Effect.promise(() => inWorktree(root, item)))
+        (yield* Effect.promise(() => placeOf(root, item))) !== "inside"
       )
         return yield* refuse(
           "E-RECEIPT-UNKNOWN",
-          `Receipt ${ref.itemId} is not a finished command from this Attempt's worktree`,
+          `Receipt ${ref.itemId} is not a finished command of this Attempt in its worktree`,
           "Run the check in this Attempt's worktree and use { label, command }, or report it as { label, text }."
         );
 
@@ -211,6 +230,50 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
     })
   );
 });
+
+const RECEIPT_COMMAND = 300;
+
+export const sameCommand = (a: ToolCallReference, b: ToolCallReference) =>
+  a.hostId === b.hostId &&
+  a.sessionId === b.sessionId &&
+  a.turnId === b.turnId &&
+  a.itemId === b.itemId;
+
+/** Verified receipts with the command Polaris recorded and whose it was, whatever the caller wrote. */
+export const namedReceipts = (
+  receipts: ReadonlyArray<CheckReceipt>,
+  checks: ReadonlyArray<RecordedCheck>,
+  attempt: Pick<Attempt, "hostId" | "sessionId">
+): ReadonlyArray<CheckReceipt> =>
+  receipts.map((receipt) => {
+    if (!CheckReceipt.guards.Verified(receipt)) return receipt;
+    const { label, item } = receipt;
+    const ran = checks.find((check) => sameCommand(check.reference, item))?.item;
+
+    if (!Predicate.isTagged(ran, "CommandExecution"))
+      return CheckReceipt.cases.Verified.make({ label, item });
+
+    return CheckReceipt.cases.Verified.make({
+      label,
+      item,
+      command:
+        ran.command.length > RECEIPT_COMMAND
+          ? `${ran.command.slice(0, RECEIPT_COMMAND)}…`
+          : ran.command,
+      ranBy: receiptBelongsTo(item, attempt) ? "worker" : "lead",
+    });
+  });
+
+/** A receipt as a reviewer reads it: the label is the claimant's words, the command is not. */
+export const receiptLine = (receipt: CheckReceipt) =>
+  CheckReceipt.match(receipt, {
+    Verified: ({ label, command, ranBy }) =>
+      command === undefined
+        ? `${label} (verified: a command Polaris recorded)`
+        : `${label} (verified: the ${ranBy ?? "worker"} ran ${frameInline(command)})`,
+    Reported: ({ label, text, exitCode }) =>
+      `${label} (reported${exitCode == null ? "" : `, exit ${exitCode}`}): ${text}`,
+  });
 
 /** The commits on `head` that `base` lacks, oldest first, as `<short sha> <subject>`. */
 export const claimCommits = (worktree: string, base: string, head: string) =>

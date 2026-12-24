@@ -74,7 +74,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
-import { worktreeCreated } from "./supervisor.worktrees.ts";
+import { withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -502,7 +502,8 @@ const make = (
       TurnItem.guards.AssistantMessage(event.item) &&
       (yield* isWatchOutput(store, model, sessionId, event.turnId));
 
-    const item = heldOutput(foldNavigatorReply(redact(event.item), model, sessionId, fromWatch));
+    const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
+    const item = heldOutput(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 
@@ -515,6 +516,11 @@ const make = (
     sessionId: SessionId,
     event: HarnessEventOf<"ItemCompleted">
   ) {
+    const located = yield* withRealCwd(
+      event.item,
+      progress.get(sessionId)?.get(event.item.id)?.item
+    );
+
     progress.get(sessionId)?.delete(event.item.id);
     // Its held delta tail is dropped: the completed item carries the full, redacted text.
     deltas.end([sessionId, event.turnId, event.item.id]);
@@ -528,7 +534,7 @@ const make = (
         sessionId,
         turnId: event.turnId,
         item: foldNavigatorReply(
-          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, event.item)),
+          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, located)),
           model,
           sessionId,
           fromWatch

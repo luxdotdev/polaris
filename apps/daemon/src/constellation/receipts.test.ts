@@ -1,20 +1,35 @@
 import { describe, expect, test } from "bun:test";
 import {
   CheckReceipt,
+  Claim,
   ReviewAction,
+  SessionId,
   ToolCallReference,
   TurnId,
-  type TurnItem,
+  TurnItem,
 } from "@polaris/protocol";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
-import { C, CID, HOST, LEAD, claimed, ctx } from "../engine/constellation.testing.ts";
+import {
+  apply,
+  C,
+  CID,
+  claimed,
+  ctx,
+  dispatched,
+  HOST,
+  LEAD,
+  report,
+} from "../engine/constellation.testing.ts";
 import { toolCallItem } from "../harness/acp/translate.ts";
 import type { ToolPayload } from "../harness/claude/payloads.ts";
 import { toolItem as claudeToolItem } from "../harness/claude/translate.ts";
 import { toTurnItem } from "../harness/codex/mapping.ts";
 import { type Json, ThreadItem } from "../harness/codex/protocol.ts";
 import { toolItem as opencodeToolItem } from "../harness/opencode/mapping.ts";
+import { acceptFindings } from "./attempts.ts";
+import { receiptLine } from "./claimDraft.ts";
+import { statusOutline } from "./status.ts";
 
 const ref = new ToolCallReference({
   hostId: HOST,
@@ -189,4 +204,110 @@ describe("a Verified receipt", () => {
 
     expect(outcome(item)).toBe("E-RECEIPT-UNKNOWN");
   });
+});
+
+const command = (text: string, origin: "user" | null = null) =>
+  TurnItem.cases.CommandExecution.make({
+    id: "check",
+    command: text,
+    cwd: "/repo",
+    output: "",
+    exitCode: 0,
+    status: "completed",
+    origin,
+  });
+
+const of = (sessionId: SessionId) => ToolCallReference.make(Struct.assign(ref, { sessionId }));
+
+test("a Claim's receipt keeps the command Polaris recorded, whatever its label says (V-92)", () => {
+  const record = dispatched();
+  const attempt = record.graph.attempts.at(-1)!;
+  const item = of(attempt.sessionId);
+
+  const { graph } = apply(
+    record,
+    C.WorkerClaim.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      claim: Claim.make(
+        Struct.assign(report(), {
+          receipts: [
+            CheckReceipt.cases.Verified.make({
+              label: "bun test: 147 pass",
+              item,
+              command: "bun test",
+              ranBy: "lead",
+            }),
+          ],
+        })
+      ),
+    }),
+    ctx({
+      binding: { kind: "session", sessionId: attempt.sessionId },
+      claimProbe: { dirtyPaths: [], branch: "polaris/A", head: "head" },
+      recordedChecks: [{ reference: item, item: command("true") }],
+    })
+  );
+
+  const receipt = graph.attempts.at(-1)!.claim!.receipts[0]!;
+
+  expect(receipt).toMatchObject({ command: "true", ranBy: "worker" });
+  expect(receiptLine(receipt)).toBe('bun test: 147 pass (verified: the worker ran "true")');
+});
+
+/** A Lead's Accept that cites `item` of `sessionId` as its own check. */
+const accepting = (sessionId: SessionId, item: TurnItem) => {
+  const record = claimed();
+  const attempt = record.graph.attempts.at(-1)!;
+  const reference = of(sessionId);
+
+  return {
+    record,
+    command: C.Review.make({
+      constellationId: CID,
+      attemptId: attempt.id,
+      revision: attempt.revision,
+      action: ReviewAction.cases.Accept.make({
+        mergedHead: "head",
+        receipts: [CheckReceipt.cases.Verified.make({ label: "tests", item: reference })],
+      }),
+    }),
+    context: ctx({ recordedChecks: [{ reference, item }] }),
+  };
+};
+
+test.each([
+  ["another session's command", SessionId.make("stranger"), command("true")],
+  ["a command the user typed", LEAD, command("true", "user")],
+] as const)("%s is no check of a Claim (V-103)", (_, sessionId, item) => {
+  const { record, command: accept, context } = accepting(sessionId, item);
+
+  expect(
+    decideConstellation(record, accept, context).rejection?.findings.map((f) => f.code)
+  ).toEqual(["E-RECEIPT-UNKNOWN"]);
+});
+
+test("another session's command is refused before anything is merged (V-103)", () => {
+  const { record, command: accept } = accepting(SessionId.make("stranger"), command("true"));
+
+  expect(acceptFindings(record, accept).map((f) => f.code)).toEqual(["E-RECEIPT-UNKNOWN"]);
+});
+
+test("a Lead's own command verifies an Accept, and status says the Lead ran it (V-103)", () => {
+  const { record, command: accept, context } = accepting(LEAD, command("bun test"));
+  const accepted = apply(record, accept, context);
+
+  expect(accepted.graph.attempts.at(-1)).toMatchObject({
+    evidence: "verified",
+    receipts: [{ label: "tests", command: "bun test", ranBy: "lead" }],
+  });
+  expect(statusOutline(accepted)).toContain("the lead ran");
+});
+
+test("receipts recorded before commands were kept still read", () => {
+  const old = `{"_tag":"Verified","label":"tests","item":{"hostId":"host","sessionId":"lead","turnId":"check","itemId":"check"}}`;
+
+  expect(receiptLine(Schema.decodeUnknownSync(Schema.fromJsonString(CheckReceipt))(old))).toBe(
+    "tests (verified: a command Polaris recorded)"
+  );
 });

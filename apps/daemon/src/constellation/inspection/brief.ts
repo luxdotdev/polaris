@@ -4,7 +4,6 @@
  */
 import {
   type Attempt,
-  CheckReceipt,
   type Claim,
   type Constellation,
   type Inspection,
@@ -17,6 +16,7 @@ import type { AssignmentClaim } from "../../harness/constellation/worker.ts";
 import type { EventStore, ProtectTransfer } from "../../store/EventStore.ts";
 import { admitAttributedText } from "../../store/attributedText.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { receiptLine } from "../claimDraft.ts";
 import { claimForStartup } from "../composition/startupPrompt.ts";
 import { PRIVATE_RESULT_WITHHELD, withholdTransfer } from "../delivery/privateResults.ts";
 import { readLogbook } from "../logbook/read.ts";
@@ -38,13 +38,6 @@ interface InspectorBrief {
 const list = (title: string, items: ReadonlyArray<string>) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
-const receipt = (r: CheckReceipt) =>
-  CheckReceipt.match(r, {
-    Verified: (v) => `${v.label} (verified: a command Polaris recorded)`,
-    Reported: (v) =>
-      `${v.label} (reported${v.exitCode == null ? "" : `, exit ${v.exitCode}`}): ${v.text}`,
-  });
-
 const claimLines = (claim: AssignmentClaim) => [
   `Branch ${claim.branch} at ${claim.head}`,
   ...("detailsWithheld" in claim
@@ -55,7 +48,7 @@ const claimLines = (claim: AssignmentClaim) => [
 const claimDetails = (claim: Claim) => [
   `Summary: ${claim.summary}`,
   ...list("Commits", claim.commits),
-  ...list("Checks", claim.receipts.map(receipt)),
+  ...list("Checks", claim.receipts.map(receiptLine)),
   ...list("Not done", claim.notDone),
   ...list("Follow-ups", claim.followups),
   ...list("Decisions", claim.decisions),

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
   Attempt,
+  AttemptId,
   CheckReceipt,
   CommandId,
   type ConstellationRejected,
@@ -36,8 +37,11 @@ const WORKER = SessionId.make("worker");
 
 const TEST_CWD = tmpdir();
 
+/** The Attempt that claims: the second in its session. */
+const CURRENT = { id: AttemptId.make("second"), sessionId: WORKER, startedAt: AT };
+
 const lookupReceipt = (store: EventStore["Service"], match: ReceiptMatch, worktree = TEST_CWD) =>
-  receiptItem(store, HOST, WORKER, match, worktree);
+  receiptItem(store, HOST, match, { ...CURRENT, worktree });
 
 const session = (harness: AgentSession["harness"]) =>
   new AgentSession({
@@ -589,6 +593,118 @@ test("a Claim receipt checks the recorded cwd for both command lookup and explic
   } finally {
     removeTempDir(dir);
   }
+});
+
+const verified = (turnId: string, itemId: string, label = "tests") =>
+  CheckReceipt.cases.Verified.make({
+    label,
+    item: new ToolCallReference({
+      hostId: HOST,
+      sessionId: WORKER,
+      turnId: TurnId.make(turnId),
+      itemId,
+    }),
+  });
+
+test("a pass from before the Attempt was sent back verifies nothing on the next one (V-93)", async () => {
+  const attempt = Attempt.make(
+    Struct.assign(claimed().graph.attempts[0]!, { ...CURRENT, hostId: HOST, worktree: TEST_CWD })
+  );
+
+  const result = await inStore(
+    Effect.fnUntraced(function* (store) {
+      let owner = AttemptId.make("first");
+      store.setTurnAttemptSource?.(() => owner);
+
+      const commit = (...events: ReadonlyArray<DomainEvent>) =>
+        store.commit({ commandId: null, decide: () => Effect.succeed(events) });
+
+      yield* commit(turn("t1", 0), ran("t1", "stale", "bun test", 0));
+      owner = CURRENT.id;
+      yield* commit(turn("t2", 1), ran("t2", "lint", "bun run lint", 0));
+
+      const stale = yield* Effect.flip(lookupReceipt(store, { command: "bun test" }));
+      const byId = yield* Effect.flip(workerClaimChecks(store, attempt, [verified("t1", "stale")]));
+      const own = yield* workerClaimChecks(store, attempt, [verified("t2", "lint")]);
+      yield* commit(ran("t2", "again", "bun test", 0));
+
+      return { stale, byId, own, rerun: yield* lookupReceipt(store, { command: "bun test" }) };
+    }),
+    []
+  );
+
+  expect(codes(result.stale)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(codes(result.byId)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(result.own.map((check) => check.item.id)).toEqual(["lint"]);
+  expect(result.rerun.itemId).toBe("again");
+});
+
+test("a Turn from before Attempts were stamped counts from the Attempt's start (V-93)", async () => {
+  const find = (startedAt: string) =>
+    inStore((store) =>
+      Effect.result(
+        receiptItem(
+          store,
+          HOST,
+          { command: "bun test" },
+          { ...CURRENT, startedAt, worktree: TEST_CWD }
+        )
+      )
+    );
+
+  expect(Result.isSuccess(await find(AT))).toBe(true);
+  expect(Result.isFailure(await find("2026-10-01T00:00:01.000Z"))).toBe(true);
+});
+
+const ranIn = (id: string, exitCode: number, realCwd: string | null, cwd = TEST_CWD) =>
+  completed(
+    TurnId.make("t1"),
+    TurnItem.cases.CommandExecution.make({
+      id,
+      command: "bun test",
+      cwd,
+      realCwd,
+      output: "",
+      exitCode,
+      status: exitCode === 0 ? "completed" : "failed",
+    })
+  );
+
+test("a run elsewhere stays elsewhere when its path is later linked into the worktree (V-87)", async () => {
+  const dir = newTempDir("claim-receipt-swap-");
+
+  try {
+    const worktree = join(dir, "worker");
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(worktree);
+    symlinkSync(worktree, elsewhere, "junction");
+
+    const refused = await inStore(
+      (store) => Effect.flip(lookupReceipt(store, { command: "bun test" }, worktree)),
+      [turn("t1", 0), ranIn("swapped", 0, `${realpathSync.native(dir)}/elsewhere`, elsewhere)]
+    );
+
+    expect(codes(refused)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test.each([
+  ["whose directory the Daemon couldn't resolve", null],
+  ["from an older log in a directory since deleted", undefined],
+])("a newer failed run %s is not passed over for an older pass (V-87)", async (_, realCwd) => {
+  const newer =
+    realCwd === undefined
+      ? ran("t1", "newer", "bun test", 1, join(TEST_CWD, "claim-receipt-gone"))
+      : ranIn("newer", 1, realCwd);
+
+  const refused = await inStore(
+    (store) => Effect.flip(lookupReceipt(store, { command: "bun test" })),
+    [turn("t1", 0), ran("t1", "older", "bun test", 0), newer]
+  );
+
+  expect(codes(refused)).toEqual(["E-RECEIPT-UNKNOWN"]);
 });
 
 const completed = (turnId: TurnId, item: TurnItem) =>
