@@ -29,7 +29,7 @@ import {
 } from "./leadCheckout.ts";
 import { shellQuote } from "../git/safeConfig/index.ts";
 import type { CleanupCandidate } from "./cleanup/inspect.ts";
-import type { Occupancy } from "./cleanup/occupancy.ts";
+import type { OccupancySource } from "./cleanup/occupancy.ts";
 import type { CleanupResult } from "./cleanup/reports.ts";
 import { runCleanup } from "./cleanup/run.ts";
 import { frameInline } from "./delivery/framing.ts";
@@ -321,14 +321,14 @@ export class ConstellationWorktrees extends Context.Service<
     ) => Effect.Effect<MergeOutcome, ConstellationTransferError>;
     /**
      * Removes each candidate that `cleanup/inspect.ts` finds removable, re-reading `occupancy` and
-     * git right before `git worktree remove` (no --force, branch kept). It holds each worktree's own
+     * git right before `git worktree remove` (no --force, branch kept), with no Turn starting there meanwhile. It holds each worktree's own
      * lock, which `prepare` also takes, never the permit merges and placements share (V-5).
      */
     readonly cleanup: (
       graph: Constellation,
       leadPath: string,
       candidates: ReadonlyArray<CleanupCandidate>,
-      occupancy: Effect.Effect<Occupancy, ConstellationTransferError>,
+      occupancy: OccupancySource,
       mergedRef?: string,
       onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;

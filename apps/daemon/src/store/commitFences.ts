@@ -1,7 +1,11 @@
-import type { DomainEvent, SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { sep } from "node:path";
+import type { DomainEvent, SessionId, SessionState } from "@polaris/protocol";
+import { Deferred, Effect, Match, Schema } from "effect";
 import type { SqlError } from "effect/sql";
+import { canonicalPath } from "../git/WorktreeTracker.ts";
+import type { ServiceError } from "../services.ts";
 import { hasTrustedStarter } from "../sharedMemory/trustedStarter.ts";
+import type { CommitOptions, CommitResult, Rejection } from "./commitOptions.ts";
 import type { MemoryPrivacyStore } from "./memoryPrivacy.ts";
 import type { ReadModel } from "./model.ts";
 
@@ -101,4 +105,104 @@ export const commitFences = (memoryPrivacy: MemoryPrivacyStore) => {
   });
 
   return { inheritFence, deliveryFences, protectInBatch, validateDelivery };
+};
+
+/** Session States in which a Turn is running, about to, or a terminal holds the session. */
+export const ACTIVE_STATES: ReadonlySet<SessionState | "new"> = new Set([
+  "starting",
+  "working",
+  "needs-you",
+  "in-terminal",
+]);
+
+export const insideDirectory = (path: string, root: string) =>
+  path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+/** Not written: the commit starts work in a worktree being removed, and is decided again after. */
+export class WorktreeFenced extends Schema.TaggedError<WorktreeFenced>()("WorktreeFenced", {
+  released: Schema.declare((value): value is Deferred.Deferred<void> => Deferred.isDeferred(value)),
+}) {}
+
+/** The directory an event starts work in, or undefined when it starts none. */
+const startsIn = (model: ReadModel, event: DomainEvent) => {
+  const cwdOf = (id: Parameters<ReadModel["sessions"]["get"]>[0]) =>
+    model.sessions.get(id)?.session.cwd;
+
+  return Match.value(event).pipe(
+    Match.tag("SessionCreated", (e) => e.session.cwd),
+    Match.tag("TurnStarted", (e) => cwdOf(e.turn.sessionId)),
+    Match.tag("SessionStateChanged", (e) =>
+      ACTIVE_STATES.has(e.state) ? cwdOf(e.sessionId) : undefined
+    ),
+    Match.orElse(() => undefined)
+  );
+};
+
+interface Fence {
+  readonly root: string;
+  readonly released: Deferred.Deferred<void>;
+}
+
+/** Worktrees being removed: no commit starts a Turn or an Agent Session in one meanwhile (V-6). */
+export const worktreeFences = () => {
+  const fences = new Set<Fence>();
+
+  return {
+    /** The fence `events`, decided on `model`, must wait for. */
+    blocking: (model: ReadModel, events: ReadonlyArray<DomainEvent>) => {
+      if (fences.size === 0) return undefined;
+
+      for (const event of events) {
+        const cwd = startsIn(model, event);
+
+        if (cwd === undefined) continue;
+        const path = canonicalPath(cwd);
+
+        for (const fence of fences)
+          if (insideDirectory(path, fence.root))
+            return new WorktreeFenced({ released: fence.released });
+      }
+
+      return undefined;
+    },
+    /** Runs `removal` behind a fence; `settled` first waits out commits decided before it. */
+    whileRemoving: <A, E, R, E2>(
+      worktree: string,
+      settled: Effect.Effect<unknown, E2>,
+      removal: Effect.Effect<A, E, R>
+    ) =>
+      Effect.acquireUseRelease(
+        Effect.sync((): Fence => {
+          const fence = { root: canonicalPath(worktree), released: Deferred.makeUnsafe<void>() };
+          fences.add(fence);
+
+          return fence;
+        }),
+        () => Effect.andThen(settled, removal),
+        (fence) =>
+          Effect.suspend(() => {
+            fences.delete(fence);
+
+            return Deferred.succeed(fence.released, undefined);
+          })
+      ),
+  };
+};
+
+/** Nothing was written behind a fence, so once it is down the command is decided afresh. */
+export const decidedAfterRelease = (
+  submit: <E extends Rejection>(
+    options: CommitOptions<E>
+  ) => Effect.Effect<CommitResult, E | ServiceError | WorktreeFenced>
+) => {
+  const commit = <E extends Rejection>(
+    options: CommitOptions<E>
+  ): Effect.Effect<CommitResult, E | ServiceError> =>
+    Effect.catchIf(
+      submit(options),
+      (error): error is WorktreeFenced => error instanceof WorktreeFenced,
+      ({ released }) => Effect.andThen(Deferred.await(released), commit(options))
+    );
+
+  return commit;
 };

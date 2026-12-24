@@ -1,9 +1,15 @@
 import { realpathSync } from "node:fs";
-import { resolve, sep } from "node:path";
-import type { Constellation, HostId, SessionId, SessionState } from "@polaris/protocol";
+import { resolve } from "node:path";
+import type {
+  Constellation,
+  ConstellationTransferError,
+  HostId,
+  SessionId,
+} from "@polaris/protocol";
 import { Effect } from "effect";
 import { snapshotOf, stateOf } from "../../engine/session.ts";
-import type { ReadModel } from "../../store/model.ts";
+import type { ReadModel, SessionRecord } from "../../store/model.ts";
+import { ACTIVE_STATES, insideDirectory } from "../../store/commitFences.ts";
 import type { TransferStorage } from "../transfers/storage.ts";
 
 /** Who else is in a worktree right now, read from one model: a reason to keep it, or null. */
@@ -12,13 +18,16 @@ export interface Occupancy {
   readonly occupied: (worktree: string) => string | null;
 }
 
-/** Session States in which a Turn is running, about to, or a terminal holds the session. */
-const ACTIVE: ReadonlySet<SessionState | "new"> = new Set([
-  "starting",
-  "working",
-  "needs-you",
-  "in-terminal",
-]);
+/** How a cleanup learns who is in a worktree, and keeps others out while it removes one. */
+export interface OccupancySource {
+  /** Read afresh at each use. */
+  readonly read: Effect.Effect<Occupancy, ConstellationTransferError>;
+  /** Runs `removal` while nothing can start in `worktree` (V-6); a `read` in it is the last word. */
+  readonly whileRemoving: <A, E, R>(
+    worktree: string,
+    removal: Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E | ConstellationTransferError, R>;
+}
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
 
@@ -69,7 +78,10 @@ const latest = (graphs: ReadonlyArray<Constellation>) => {
   return [...byOwner.values()];
 };
 
-const inside = (path: string, root: string) => path === root || path.startsWith(`${root}${sep}`);
+const hasBackgroundWork = (record: SessionRecord | undefined) =>
+  record !== undefined &&
+  stateOf(snapshotOf(record)) === "idle" &&
+  (record.session.backgroundTasks.length > 0 || record.session.backgroundReportsPending);
 
 /**
  * Occupancy across every Constellation and Agent Session on this Host, by worktree path: a live
@@ -117,12 +129,16 @@ export const occupancyOf = (
         // The reason is kept as text and read by any Lead: an id, never another author's name.
         return `Attempt ${live.attempt.taskId}${live.graph.id === graph.id ? "" : ` of Constellation ${live.graph.id}`} is still live in the worktree`;
 
-      if (here.some((a) => ACTIVE.has(sessionState(a.attempt.sessionId))))
+      if (here.some((a) => ACTIVE_STATES.has(sessionState(a.attempt.sessionId))))
         return "Its worker session has a running Turn";
+
+      // Its Harness can start a Turn by itself when that work reports back.
+      if (here.some((a) => hasBackgroundWork(model.sessions.get(a.attempt.sessionId))))
+        return "Its worker session has background work";
 
       const workers = new Set(here.map((a) => a.attempt.sessionId));
 
-      const other = sessions.find((s) => !workers.has(s.id) && inside(s.cwd, root));
+      const other = sessions.find((s) => !workers.has(s.id) && insideDirectory(s.cwd, root));
 
       return other === undefined ? null : `Session ${other.id} works in the worktree`;
     },
