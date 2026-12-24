@@ -64,8 +64,7 @@ import {
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem } from "./session.failure.ts";
-import { exited } from "./session.exit.ts";
-import { turnEnded } from "./session.turnEnded.ts";
+import { exited, turnEnded } from "./session.turnEnded.ts";
 import {
   requestChildStop,
   nativeEndReport,

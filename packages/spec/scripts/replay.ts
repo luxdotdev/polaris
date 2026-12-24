@@ -225,7 +225,7 @@ const INTERRUPT_FORCED = "interrupt-forced";
 /** Dormant's reason for a session beside a forced Stop, with nothing in flight (`RECOVERY_DORMANT`). */
 const HARNESS_RESTARTED = "harness-restarted";
 
-/** The Dormant reason of a Harness that crashed while Idle (`session.exit.ts`). */
+/** The Dormant reason of a Harness that crashed while Idle (`session.turnEnded.ts`). */
 const HARNESS_CRASHED = "harness-crashed";
 
 const isIdleCrash = (e: TEvent) =>

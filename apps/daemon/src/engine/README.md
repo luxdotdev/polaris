@@ -34,7 +34,7 @@ The orchestration engine: `decider.ts` validates Client commands, the `Engine` s
 | `review.ts` | The decider's Review commands: `SendFeedback` (with `commentIds`: one Turn whose Actor is the sender, the batch's comments then each carried Comment crediting its author, `commentsPrompt`; `Turn.commentIds` records them) and `AcceptTurns` through the session machine, the Review Checkout commands through the checkout machine, `LinkPullRequest`, `RecordVerdict`. |
 | `checkout.ts` | The Review Checkout lifecycle machine (below). |
 | `loop.ts` | The Loop lifecycle machine (ADR 0122): running, exited, capped, unchecked, ended. `../constellation/README.md` has its diagram; the Constellation decider and fold are its only callers. |
-| `session.exit.ts` | `harness.exited` in the machine: the Turn in flight ends, requests go, and the session is Failed, or Dormant after a clean exit or a crash while Idle (below). |
+| `session.turnEnded.ts` | `harness.turnEnded`, and `harness.exited` in the machine: the Turn in flight ends, requests go, and the session is Failed, or Dormant after a clean exit or a crash while Idle (below). |
 | `session.interrupt.ts` | Stop in the machine (below): `turn.interrupt` records the request, `turn.interruptUnattended` ends a Turn no Harness runs, `turn.interruptExpired` ends one whose Harness never answered where closing it stops the work, and otherwise records `InterruptUnconfirmed` and keeps the Turn in flight until Stop is forced; `turn.forceStopFailed` says on the Turn that a forced Stop couldn't restart the server. |
 | `session.settle.ts` | How the machine's transition functions answer: the folded session they read (`Context`, `need`), and `settle` (emit events and the state change they lead to), `reject` and `HANDLED`. |
 | `session.queue.ts` | Queued Turns in the machine (below): when a sent Turn waits, the head as the Turn it starts as, the pause on an Interrupt and the resume, the drop when a Turn does not end, and who may cancel or edit. |
@@ -144,7 +144,7 @@ Not drawn: `model.set` changes no Session State (it records `SessionModelChanged
 
 Starting never waits forever: the supervisor gives a Harness `harnessStartTimeout` (90 seconds) to open (`supervisor.start.ts`), and a crash while opening, or anywhere in StartSession's reactor, becomes `session.fail` (→ Failed) with a line naming the Harness and the Host, rather than a log line that leaves the session Starting.
 
-A Harness that crashes while Idle failed no Turn, so the session doesn't Fail (ENG-1172, `session.exit.ts`): the last Turn gains an Error item (`exited:`) with what the Harness said, the Notice, and the session goes Dormant (reason `harness-crashed`); its next Turn resumes it. A paused queue stays.
+A Harness that crashes while Idle failed no Turn, so the session doesn't Fail (ENG-1172, `session.turnEnded.ts`): the last Turn gains an Error item (`exited:`) with what the Harness said, the Notice, and the session goes Dormant (reason `harness-crashed`); its next Turn resumes it. A paused queue stays.
 
 ### Guards (illegal transitions are refused)
 
