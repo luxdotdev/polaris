@@ -1,4 +1,5 @@
 import { dirname, isAbsolute } from "node:path";
+import { Effect } from "effect";
 import { collectUntilRetired, runOwnedCommand } from "../../platform/reaper/command.ts";
 import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
 
@@ -12,6 +13,13 @@ interface CommandOptions {
   readonly env: Env;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
+}
+
+export interface UsageAnswer {
+  readonly exitCode: number;
+  readonly stdout: string;
+  /** Empty on exit 0, where it isn't waited for. */
+  readonly stderr: string;
 }
 
 const readOutput = async (
@@ -33,7 +41,13 @@ const readOutput = async (
   }
 };
 
-const collect = async (binary: string, options: CommandOptions, signal: AbortSignal) => {
+const unreadable = () => null;
+
+const collect = async (
+  binary: string,
+  options: CommandOptions,
+  signal: AbortSignal
+): Promise<UsageAnswer | null> => {
   if (!isAbsolute(binary)) return null;
 
   const owned = spawnOwnedProcess([binary, "usage", "--json"], {
@@ -41,32 +55,52 @@ const collect = async (binary: string, options: CommandOptions, signal: AbortSig
     env: options.env,
     stdin: "ignore",
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
 
   const { child } = owned;
   const reader = child.stdout.getReader();
+  const errors = child.stderr.getReader();
 
   try {
     return await collectUntilRetired(
       owned,
       { signal, timeoutMs: options.timeoutMs ?? TIMEOUT_MS },
       async () => {
-        const text = await readOutput(() => reader.read(), options.maxBytes ?? MAX_BYTES);
+        const maxBytes = options.maxBytes ?? MAX_BYTES;
+        const failure = readOutput(() => errors.read(), maxBytes).catch(unreadable);
+        const stdout = await readOutput(() => reader.read(), maxBytes);
 
-        return text !== null && (await child.exited) === 0 ? text : null;
+        if (stdout === null) return null;
+        const exitCode = await child.exited;
+
+        if (exitCode === 0) return { exitCode, stdout, stderr: "" };
+        const stderr = await failure;
+
+        return stderr === null ? null : { exitCode, stdout, stderr };
       },
       () => null
     );
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    for (const stream of [reader, errors]) {
+      await stream.cancel().catch(() => undefined);
+      stream.releaseLock();
+    }
   }
 };
 
-/** Untrusted output, exit failures and spawn errors never enter the Effect's error channel. */
-export const usageCommand = (binary: string, options: CommandOptions) =>
+/**
+ * The CLI's answer, a failed exit's too; null when it gave none. Untrusted output and spawn
+ * errors never enter the Effect's error channel.
+ */
+export const usageAnswer = (binary: string, options: CommandOptions) =>
   runOwnedCommand(
     (signal) => collect(binary, options, signal),
     () => null
+  );
+
+/** What the CLI printed when it exited 0; null for anything else. */
+export const usageCommand = (binary: string, options: CommandOptions) =>
+  Effect.map(usageAnswer(binary, options), (answer) =>
+    answer?.exitCode === 0 ? answer.stdout : null
   );

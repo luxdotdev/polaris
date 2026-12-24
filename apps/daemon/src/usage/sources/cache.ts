@@ -31,6 +31,9 @@ export const emptyCodexBar: SourceInventory = {
   maxAccounts: 0,
 };
 
+/** Antigravity CLI is signed out: none of its windows is anyone's now. */
+export const emptyAgy: SourceInventory = { ...emptyCodexBar, source: "agy" };
+
 export class LimitSourceCache extends Context.Service<
   LimitSourceCache,
   {
