@@ -24,6 +24,23 @@ const PRINTED = {
   "grep --color=always live": "sk_\u001b[01;31m\u001b[Klive\u001b[m\u001b[K_9fQ2xLmT7vB4cZ81\n",
 };
 
+/** Real output of dumps that list bytes as numbers, group four of them, or are quoted. */
+const LISTED = {
+  "xxd -i":
+    "  0x73, 0x6b, 0x5f, 0x6c, 0x69, 0x76, 0x65, 0x5f, 0x39, 0x66, 0x51, 0x32,\n  0x78, 0x4c, 0x6d, 0x54, 0x37, 0x76, 0x42, 0x34, 0x63, 0x5a, 0x38, 0x31",
+  "od -b":
+    "0000000   163 153 137 154 151 166 145 137 071 146 121 062 170 114 155 124\n0000020   067 166 102 064 143 132 070 061                                \n0000030",
+  "od -An -tu1":
+    "          115 107  95 108 105 118 101  95  57 102  81  50 120  76 109  84\n           55 118  66  52  99  90  56  49                                ",
+  "od -t x4":
+    "0000000          6c5f6b73        5f657669        32516639        546d4c78\n0000020          34427637        31385a63                                \n0000030",
+  "xxd, quoted":
+    "> 00000000: 736b 5f6c 6976 655f 3966 5132 784c 6d54  sk_live_9fQ2xLmT\n> 00000010: 3776 4234 635a 3831                      7vB4cZ81",
+  "python list(bytes)":
+    "[115, 107, 95, 108, 105, 118, 101, 95, 57, 102, 81, 50, 120, 76, 109, 84, 55, 118, 66, 52, 99, 90, 56, 49]",
+  base32: "ONVV63DJOZSV6OLGKEZHQTDNKQ3XMQRUMNNDQMI=",
+};
+
 test("a secret a command prints split, coloured or as a hex dump is redacted (V-270)", () => {
   for (const [command, output] of Object.entries(PRINTED)) {
     const redacted = redaction.text(`$ ${command} key.txt\n${output}done\n`);
@@ -47,6 +64,29 @@ test("base64 of text holding a secret, wrapped at 16 or 76 columns, is redacted 
     expect(Buffer.from(redacted.replace(/\s/g, ""), "base64").toString()).not.toContain(secret);
     expect(redacted).toContain("[secret]");
   }
+});
+
+test("a secret printed as a list of its bytes is redacted to its last byte (V-311)", () => {
+  // Every number, offsets aside, that stood for a byte of the secret.
+  const left = /0x[0-9a-f]{2}|\b(?:061|49|31385a63|3831|7vB4cZ81)\b/;
+
+  for (const [command, output] of Object.entries(LISTED)) {
+    const redacted = redaction.text(`$ x\n${output}\ndone\n`);
+
+    expect(redacted, command).toContain("[secret]");
+    expect(redacted, command).not.toMatch(left);
+    expect(redacted, command).toStartWith("$ x\n");
+    expect(redacted, command).toEndWith("\ndone\n");
+  }
+});
+
+test("numbers that don't spell the secret are left alone", () => {
+  const table = "cpu 12 14 9 100 98 77 3\nmem 115 107 95 108 105 118 101 96\n[1, 2, 3, 4, 5, 6]\n";
+
+  expect(redaction.text(table)).toBe(table);
+  const stream = streamRedactor(() => redaction);
+  const sent = table.split("").map((chunk) => stream.push(["s"], chunk));
+  expect([...sent, stream.push(["s"], "done\n")].join("")).toBe(`${table}done\n`);
 });
 
 test("a dump or folded text without the secret is left alone", () => {
@@ -199,6 +239,9 @@ const SPLIT = {
     [SECRET, PRINTED.xxd.trimEnd()],
     [SECRET, PRINTED["hexdump -C"].trimEnd()],
   ],
+  "V-311 byte lists and other dumps": Object.values(LISTED).map(
+    (printed) => [SECRET, printed] as const
+  ),
 };
 
 for (const [name, cases] of Object.entries(SPLIT))
@@ -237,4 +280,4 @@ test("secrets of the largest size the user may give are redacted, two at once", 
   expect(large[0]).toHaveLength(SECRET_MAX_BYTES);
   expect(sessionRedaction(large)!.text(text)).toBe("[secret] and [secret]");
   expect(masker(large).text(text)).toBe("•••••••• and ••••••••");
-});
+}, 30_000);

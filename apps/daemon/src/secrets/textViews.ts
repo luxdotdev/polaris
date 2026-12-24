@@ -3,6 +3,7 @@
  * base64 at 76 columns), in a hex dump (`xxd`, `hexdump -C`, `od -c`), or quoted and escaped
  * (shell, repr, JSON `\uXXXX`, HTML). Each is found in a view of the text and its span replaced.
  */
+import { byteLists, byteListTails } from "./byteLists.ts";
 import { decodedRanges, MAX_PERCENT_LAYERS } from "../requests/decodedRuns.ts";
 
 export interface Range {
@@ -14,6 +15,8 @@ export interface Range {
 export interface ViewMatchers {
   readonly patterns: ReadonlyArray<RegExp>;
   readonly literals?: ReadonlyArray<string>;
+  /** The secrets as {@link byteText}, looked for in lists of byte numbers. */
+  readonly bytes?: ReadonlyArray<string>;
   readonly holdsSecret: (decoded: string) => boolean;
 }
 
@@ -315,18 +318,32 @@ export interface TailView {
   readonly at: ReadonlyArray<number>;
 }
 
+/** A view of `source`'s text with its places mapped on to the original's. */
+const inSource =
+  (source: View) =>
+  ({ text, at, until }: View): View => ({
+    text,
+    at: at.map((from) => source.at[from]!),
+    until: until.map((to) => source.until[to - 1]!),
+  });
+
 /** Every view of a text's end in which a secret may have begun, an escape cut short left out. */
 export const tailViews = (text: string): ReadonlyArray<TailView> => {
   const controls = viewOf(text, VT);
 
+  return [...escapedTails(controls), ...byteListTails(controls.text).map(inSource(controls))].map(
+    (view) => dropping(view, /\s+/g)
+  );
+};
+
+const escapedTails = (controls: View): ReadonlyArray<View> => {
   if (!/[%\\&']/.test(controls.text)) return [];
   const whole = withoutOpenEscape(controls);
   const folded = withoutOpenEscape(dropping(controls, /\s+/g));
 
   return (whole.text === folded.text ? [whole] : [whole, folded])
     .flatMap((view) => [view, ...unescapedViews(view)])
-    .flatMap(percentLayers)
-    .map((view) => dropping(view, /\s+/g));
+    .flatMap(percentLayers);
 };
 
 /** Every place `literal` starts in `text`, not counting ones that overlap the last. */
@@ -353,9 +370,19 @@ const matchRanges = (view: View, { patterns, literals, holdsSecret }: ViewMatche
   ].map(({ start, end }) => ({ start: view.at[start]!, end: view.until[end - 1]! }));
 };
 
-const OFFSET = /^([0-9a-fA-F]{6,16}):?(?=\s|$)/;
+const byteListRanges = (view: View, bytes: ReadonlyArray<string>) =>
+  byteLists(view.text)
+    .map(inSource(view))
+    .flatMap((list) =>
+      bytes
+        .flatMap((secret) => literalRanges(list.text, secret))
+        .map(({ start, end }) => ({ start: list.at[start]!, end: list.until[end - 1]! }))
+    );
 
-const HEX_TOKEN = /^(?:[0-9a-fA-F]{2}){1,2}$/;
+/** A dump line's offset, also quoted or marked by another tool (`> `, `+ `). */
+const OFFSET = /^[\s>|+#*-]{0,8}([0-9a-fA-F]{6,16}):?(?=\s|$)/;
+
+const HEX_TOKEN = /^(?:[0-9a-fA-F]{2}|[0-9a-fA-F]{4}|[0-9a-fA-F]{8}|[0-9a-fA-F]{16})$/;
 
 const OD_ESCAPES = new Map(
   Object.entries({
@@ -381,7 +408,7 @@ const asciiColumn = (rest: string) => {
   return /^.*\s{2}(\S.*)$/.exec(rest)?.[1] ?? "";
 };
 
-/** The hex columns as bytes, in order and with each 4-digit group byte-swapped (`hexdump`, `od -x`). */
+/** The hex columns as bytes, in order and with each group byte-swapped (`hexdump`, `od -x`, `od -t x4`). */
 const hexColumns = (rest: string): [Buffer, Buffer] => {
   const tokens: string[] = [];
 
@@ -390,9 +417,7 @@ const hexColumns = (rest: string): [Buffer, Buffer] => {
     tokens.push(token);
   }
 
-  const swapped = tokens.map((token) =>
-    token.length === 4 ? token.slice(2) + token.slice(0, 2) : token
-  );
+  const swapped = tokens.map((token) => token.match(/../g)!.reverse().join(""));
 
   return [Buffer.from(tokens.join(""), "hex"), Buffer.from(swapped.join(""), "hex")];
 };
@@ -505,7 +530,8 @@ const splice = (text: string, ranges: ReadonlyArray<Range>, marker: string) => {
 
 /**
  * `text` with secrets found in its views replaced by `marker`: `plain` in the text without
- * control sequences, `compact` there with whitespace removed too, and `plain` in hex dumps.
+ * control sequences, `compact` there with whitespace removed too and in byte lists, and `plain` in
+ * hex dumps.
  */
 export const redactViews = (
   text: string,
@@ -524,6 +550,7 @@ export const redactViews = (
     ...(clean ? [] : matchRanges(controls, plain)),
     ...unescapedViews(controls).flatMap((view) => matchRanges(view, plain)),
     ...matchRanges(viewOf(text, new RegExp(`${VT.source}|\\s+`, "gu")), compact),
+    ...byteListRanges(controls, compact.bytes ?? []),
     ...dumpRanges(controls.text, plain.holdsSecret).map(({ start, end }) =>
       clean ? { start, end } : { start: controls.at[start]!, end: controls.at[end - 1]! + 1 }
     ),

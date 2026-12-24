@@ -12,6 +12,7 @@ import {
 } from "../requests/secretForms.ts";
 import { withParts } from "../requests/secretParts.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
+import { byteText } from "./byteLists.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
 
@@ -81,6 +82,7 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
   const compact = {
     patterns: patternsOf(long.map(sourceOf)),
     literals: long.flatMap(encodedForms),
+    bytes: long.map(byteText),
     holdsSecret: (decoded: string) => longHolders.some((holder) => holder.test(decoded)),
   };
 
@@ -104,5 +106,9 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
     return redactViews(current, plain, compact, REDACTED);
   };
 
-  return { text, forms: [...new Set(unique.flatMap(formsOf))], literals: textForms(unique) };
+  return {
+    text,
+    forms: [...new Set(unique.flatMap(formsOf))],
+    literals: [...textForms(unique), ...unique.map(byteText)],
+  };
 };

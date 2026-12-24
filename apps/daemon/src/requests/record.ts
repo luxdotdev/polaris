@@ -9,6 +9,7 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { byteText } from "../secrets/byteLists.ts";
 import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
@@ -48,6 +49,7 @@ const compactMatchers = (secrets: ReadonlyArray<string>): ViewMatchers => {
   return {
     patterns: patternsOf(patterns.map((pattern) => pattern.source)),
     literals: long.flatMap(encodedForms),
+    bytes: long.map(byteText),
     holdsSecret: (decoded) => patterns.some((pattern) => decoded.search(pattern) >= 0),
   };
 };
@@ -100,7 +102,7 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
     ]),
   ];
 
-  const literals = [...textForms(secrets), ...(live?.literals ?? [])];
+  const literals = [...textForms(secrets), ...secrets.map(byteText), ...(live?.literals ?? [])];
 
   const truncatedBody = (value: string) => {
     const masked = body(value);

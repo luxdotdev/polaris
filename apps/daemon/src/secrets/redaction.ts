@@ -253,7 +253,7 @@ const openEscape = (text: string) => {
 const BASE64_LINE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
 
 /** A partial last line that may still become a dump or base64 line. */
-const OPEN_LINE = /^[A-Za-z0-9+/=_-]*$/;
+const OPEN_LINE = /^[\s>|+#*-]{0,8}[A-Za-z0-9+/=_-]*$/;
 
 /** Length of the trailing block of dump or wrapped base64 lines, which a view reads as one. */
 const lineBlock = (text: string) => {
