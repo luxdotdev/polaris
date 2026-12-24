@@ -9,6 +9,7 @@ import {
   Command,
   CommentAnchor,
   CommentId,
+  DomainEvent,
   FeedbackBatch,
   PersonId,
   SessionId,
@@ -308,6 +309,22 @@ const editQueuedReview = (turnId: TurnId, prompt: string) =>
 const editReviewComment = (commentId: CommentId) =>
   Command.cases.EditComment.make({ sessionId: S, commentId, body: "A new note" });
 
+const interruptibleDriver = () =>
+  makeFakeDriver("claude", {
+    onInterrupt: (session) => [
+      HarnessEvent.TurnEnded({
+        turnId: session.turns.at(-1)!.turnId,
+        status: "interrupted",
+        error: null,
+      }),
+    ],
+  });
+
+const pauseQueue = Effect.gen(function* () {
+  yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
+  yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+});
+
 describe("editing queued Review feedback (ENG-957)", () => {
   test.each([
     { form: "its quoted block", kept: KEPT_BLOCK },
@@ -353,22 +370,13 @@ describe("editing queued Review feedback (ENG-957)", () => {
   test.each(["resume", "cancel"] as const)(
     "can %s after editing a paused queue",
     async (action) => {
-      const driver = makeFakeDriver("claude", {
-        onInterrupt: (session) => [
-          HarnessEvent.TurnEnded({
-            turnId: session.turns.at(-1)!.turnId,
-            status: "interrupted",
-            error: null,
-          }),
-        ],
-      });
+      const driver = interruptibleDriver();
 
       await whileWorking(
         driver,
         Effect.gen(function* () {
           const original = yield* addReviewComments;
-          yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
-          yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+          yield* pauseQueue;
 
           const prompt = action === "resume" ? "Just run the tests" : KEPT_BLOCK;
           yield* editQueuedReview(original.id, prompt);
@@ -399,6 +407,41 @@ describe("editing queued Review feedback (ENG-957)", () => {
       );
     }
   );
+
+  test("resuming a paused queue never sends Comments omitted by a legacy edit", async () => {
+    const driver = interruptibleDriver();
+
+    await whileWorking(
+      driver,
+      Effect.gen(function* () {
+        const original = yield* addReviewComments;
+        yield* pauseQueue;
+        const store = yield* EventStore;
+        const prompt = "Just run the tests";
+
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.QueuedTurnEdited.make({
+                sessionId: S,
+                turnId: original.id,
+                actor: OWNER,
+                prompt,
+              }),
+            ]),
+        });
+        yield* dispatch(Command.cases.ResumeQueue.make({ sessionId: S }));
+        yield* waitUntil(() => driver.latest(S)?.turns.length === 2);
+
+        const after = yield* record;
+        expect(after.turns.at(-1)).toMatchObject({ id: original.id, prompt, feedback: null });
+        expect(commentsOf(after).get(KEEP)?.sentInTurnId).toBeNull();
+        expect(commentsOf(after).get(REMOVE)?.sentInTurnId).toBeNull();
+        expect(driver.latest(S)?.turns.at(-1)?.prompt).toBe(prompt);
+      })
+    );
+  });
 });
 
 describe("a SendFeedback sent while a Turn is in flight (ENG-957)", () => {

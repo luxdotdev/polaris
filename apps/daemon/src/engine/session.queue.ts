@@ -125,6 +125,11 @@ export const nextQueued = (
 
   if (head === undefined) return { cancelled, started: null };
 
+  // A legacy edit may have left Review metadata that no longer matches its prompt.
+  const review = head.editedAt === null ? undefined : editedReview(record, head, head.prompt);
+  const feedback = review === undefined ? (head.feedback ?? null) : review.feedback;
+  const commentIds = review?.commentIds ?? head.commentIds;
+
   const sent = patchTurn(
     userTurn(record.session, {
       id: head.id,
@@ -132,13 +137,11 @@ export const nextQueued = (
       attachments: head.attachments,
       at,
     }),
-    { actor: head.actor, feedback: head.feedback ?? null }
+    { actor: head.actor, feedback }
   );
 
   const turn =
-    head.commentIds === undefined || head.commentIds.length === 0
-      ? sent
-      : patchTurn(sent, { commentIds: head.commentIds });
+    commentIds === undefined || commentIds.length === 0 ? sent : patchTurn(sent, { commentIds });
 
   return { cancelled, started: DomainEvent.cases.TurnStarted.make({ turn, actor: head.actor }) };
 };
