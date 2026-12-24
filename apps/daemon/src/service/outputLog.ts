@@ -2,10 +2,16 @@
  * The service's stdout log (ENG-1151): lines carry the date, and `daemon.out.log` rolls over to
  * `daemon.out.1.log` past a size. The check runs as lines are written, never on a timer.
  */
-import { copyFileSync, fstatSync, ftruncateSync, statSync, writeSync } from "node:fs";
+import {
+  type BigIntStats,
+  copyFileSync,
+  fstatSync,
+  ftruncateSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Cause, Logger, References } from "effect";
-import { sameFile } from "../files/sameFile.ts";
 
 export const OUTPUT_LOG = "daemon.out.log";
 
@@ -39,6 +45,9 @@ export interface OutputRotationOptions {
 }
 
 const NO_ROTATION: OutputRotation = { wrote: () => {} };
+
+/** `files/sameFile.ts`, written out: the Daemon loads this file at startup, and not that one. */
+const sameFile = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
 
 const statsOf = (fd: number, path: string) => {
   try {

@@ -63,7 +63,6 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
-import { namingGlob, WRITTEN_WHERE } from "./naming.ts";
 import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -299,20 +298,20 @@ export class EventStore extends Context.Service<
         readonly turnIds: ReadonlyArray<TurnId>;
         readonly paths: ReadonlyArray<string>;
         readonly upTo: number;
-      }) => {
-        if (options.turnIds.length === 0 || options.paths.length === 0) return Effect.succeed([]);
+      }) =>
+        Effect.gen(function* () {
+          if (options.turnIds.length === 0 || options.paths.length === 0) return [];
+          // Loaded on first use: only a Teammate's reads ask.
+          const { namingGlob, WRITTEN_WHERE } = yield* Effect.promise(() => import("./naming.ts"));
+          const where = sql.literal(WRITTEN_WHERE);
+          const named = sql.or(options.paths.map((path) => sql`${where} GLOB ${namingGlob(path)}`));
 
-        const named = sql.or(
-          options.paths.map((path) => sql`${sql.literal(WRITTEN_WHERE)} GLOB ${namingGlob(path)}`)
-        );
+          const rows = yield* sql<{ turn_id: string }>`
+            SELECT DISTINCT turn_id FROM turn_items
+            WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`;
 
-        return sql<{ turn_id: string }>`
-          SELECT DISTINCT turn_id FROM turn_items
-          WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`.pipe(
-          Effect.map((rows) => rows.map((row) => TurnId.make(row.turn_id))),
-          storeRead("search turn items", "EventStore.turnsNaming")
-        );
-      };
+          return rows.map((row) => TurnId.make(row.turn_id));
+        }).pipe(storeRead("search turn items", "EventStore.turnsNaming"));
 
       const readSubagents = (options: {
         readonly turnIds: ReadonlyArray<TurnId>;
