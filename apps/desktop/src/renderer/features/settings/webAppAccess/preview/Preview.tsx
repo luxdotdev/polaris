@@ -238,6 +238,17 @@ const IPHONE = (id: string) =>
     unlinkedAt: null,
   });
 
+/** A second key build-box alone lists under the phone's name: Retry marks it and shows the key (V-534). */
+const NAMESAKE = device({
+  id: "d5",
+  name: "Rowan's iPhone",
+  relayAddress: "N".repeat(22),
+  noiseKey: "q7Zk2VbX9sLm4TfRw1Hc8YpNe3Jd6GuAo5Ki0BxQvEs",
+  createdAt: "2026-12-15T22:14:00.000Z",
+  lastUsedAt: null,
+  unlinkedAt: null,
+});
+
 const ROUTE = Schema.decodeUnknownSync(RelayRouteStatus)({
   state: "on",
   url: "wss://relay.polaris.lux.dev/v1",
@@ -259,7 +270,7 @@ const HOSTS: ReadonlyArray<HostRelay> = [
     label: "build-box",
     kind: "ready",
     route: ROUTE,
-    devices: [IPHONE("d3"), SAFARI("d4")],
+    devices: [IPHONE("d3"), SAFARI("d4"), NAMESAKE],
   },
 ];
 
