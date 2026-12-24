@@ -20,7 +20,7 @@ import { pairingVisibility, reviewRunning } from "../constellation/sweeps/visibi
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { SweepCheckout, VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { isFormerIdentity, observeWorktreeIdentity } from "./checkoutIdentity.ts";
+import { isEarlierIdentity, observeWorktreeIdentity } from "./checkoutIdentity.ts";
 
 const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
   if (sweep.pairing != null)
@@ -369,6 +369,7 @@ export const leadWorktree = (model: ReadModel, graph: Constellation) => {
 
 export interface CheckoutScope extends SweepCheckout {
   readonly checkoutCreatedAtMs?: number;
+  readonly checkoutEarlierIdentity?: string;
 }
 
 export const checkoutOf = (
@@ -387,12 +388,14 @@ export const checkoutOf = (
     checkoutGeneration: removalsOf(model, workspaceId, worktreeId).at(-1)?.sequence ?? 0,
   };
 
-  if (marker !== undefined) Object.assign(checkout, { checkoutIdentity: marker.identity });
-
-  if (marker?.createdAtMs !== undefined)
-    Object.assign(checkout, { checkoutCreatedAtMs: marker.createdAtMs });
-
-  return checkout;
+  return marker === undefined
+    ? checkout
+    : {
+        ...checkout,
+        checkoutIdentity: marker.identity,
+        checkoutEarlierIdentity: marker.earlierIdentity,
+        checkoutCreatedAtMs: marker.createdAtMs,
+      };
 };
 
 const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
@@ -401,11 +404,16 @@ const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
 export const sameCheckout = (a: SweepCheckout, b: SweepCheckout) =>
   sameGeneration(a, b) && a.checkoutIdentity === b.checkoutIdentity;
 
-/** An older Sweep, with no identity or a former one, remains if this checkout predates its start. */
+/**
+ * An older Sweep, with no identity or an earlier kind, remains if it carries this checkout's own
+ * earlier identity or this checkout predates its start.
+ */
 export const sweepInCheckout = (sweep: Sweep, scope: CheckoutScope) =>
   sameGeneration(sweep, scope) &&
   (sweep.checkoutIdentity === scope.checkoutIdentity ||
-    ((sweep.checkoutIdentity === undefined || isFormerIdentity(sweep.checkoutIdentity)) &&
+    (sweep.checkoutIdentity !== undefined &&
+      sweep.checkoutIdentity === scope.checkoutEarlierIdentity) ||
+    ((sweep.checkoutIdentity === undefined || isEarlierIdentity(sweep.checkoutIdentity)) &&
       scope.checkoutCreatedAtMs !== undefined &&
       scope.checkoutCreatedAtMs < Date.parse(sweep.startedAt)));
 
