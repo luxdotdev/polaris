@@ -26,7 +26,7 @@ const CLAUSE = new Map<string, Clause>([
     .map((word) => [word, "other"] as const),
 ]);
 
-const WORD = /^[\p{L}\p{N}_$]/u;
+const WORD = /^[\w$\u0080-\uffff]/;
 
 /** A literal's text; backslashes go, so `'e\mail'` reads as the `email` MySQL names a column. */
 const literalText = (raw: string) => {
@@ -80,6 +80,12 @@ const sqliteLexemes = (sql: string): Lexeme[] =>
     return { lower: text.toLowerCase(), kind: WORD.test(text) ? "word" : "symbol" };
   });
 
+/** A parenthesis here holds a FROM item, `(users u JOIN …)`, not a call's arguments. */
+const opensItem = (before: Lexeme | undefined) =>
+  before !== undefined &&
+  before.kind !== "name" &&
+  ["from", "join", "straight_join", "lateral", ",", "("].includes(before.lower);
+
 /** The statement's tokens, each with the clause it sits in; undefined when it can't be split. */
 export const readTokens = (sql: string, mode: ReadMode): ReadonlyArray<ReadToken> | undefined => {
   let lexemes: Lexeme[];
@@ -94,7 +100,10 @@ export const readTokens = (sql: string, mode: ReadMode): ReadonlyArray<ReadToken
 
   return lexemes.map((lexeme, i) => {
     if (lexeme.lower === "(" && lexeme.kind === "symbol")
-      levels.push({ clause: "other", selects: false });
+      levels.push({
+        clause: levels.at(-1)!.clause === "from" && opensItem(lexemes[i - 1]) ? "from" : "other",
+        selects: false,
+      });
     else if (lexeme.lower === ")" && lexeme.kind === "symbol" && levels.length > 1) levels.pop();
     const level = levels.at(-1)!;
     const clause = lexeme.kind === "word" ? CLAUSE.get(lexeme.lower) : undefined;

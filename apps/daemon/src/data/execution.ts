@@ -12,7 +12,7 @@ import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
 import { sqliteRead } from "./sqlite/client.ts";
 import { mysqlRelations, postgresRelations } from "./readRelations.ts";
-import { hiddenColumns } from "./readVisibility.ts";
+import { hiddenColumns, type ReadCatalog } from "./readVisibility.ts";
 
 const DriverError = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
@@ -290,8 +290,8 @@ async function credentialColumns(
         })
       : mysqlRelations(tx, sql, mode);
 
-  const catalog = await listed.catch(function unlisted() {
-    return undefined;
+  const catalog = await listed.catch(function unlisted(): ReadCatalog {
+    return { relations: [], unlisted: true };
   });
 
   return hiddenColumns(sql, raw.columns, mode, catalog);

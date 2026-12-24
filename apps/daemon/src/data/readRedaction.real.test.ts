@@ -74,6 +74,16 @@ const ENGINE_LEAKS = {
     "SELECT id, password/**/id FROM rr_users",
     "SELECT id, CASE WHEN 1=1 THEN password END id FROM rr_users",
     "SELECT u FROM rr_users u",
+    "SELECT u.*::text AS x FROM rr_users u",
+    "SELECT concat('', public.rr_users.*) AS x FROM rr_users",
+    "SELECT '' || u.* AS x FROM rr_users u",
+    "SELECT first::text AS x FROM rr_users first",
+    "SELECT rows::text AS x FROM (SELECT * FROM rr_users) AS rows",
+    "WITH next(a, b, c, d) AS (SELECT * FROM rr_users) SELECT c || '' AS x FROM next",
+    "SELECT c || '' AS x FROM rr_users AS filter(a, b, c, d)",
+    "SELECT u::text AS x FROM (rr_users u JOIN rr_orders o ON o.id = u.id)",
+    "SELECT u::text AS x FROM ((rr_users u CROSS JOIN rr_orders o) CROSS JOIN rr_orders q)",
+    "SELECT c || '' AS x FROM (rr_users AS t(a, b, c, d) CROSS JOIN rr_orders o)",
     "SELECT u.record_out FROM rr_users u",
     "SELECT u.to_json FROM rr_users u",
     "SELECT to_jsonb(u.*) AS j FROM rr_users u",
@@ -84,6 +94,7 @@ const ENGINE_LEAKS = {
   ],
   mysql: [
     ...LEAKS,
+    "SELECT p `😀` FROM rr_leaky",
     "SELECT p FROM (SELECT password#\n p FROM rr_users) x",
     "SELECT id, password 'email' FROM rr_users",
     "SELECT id, password 'e\\mail' FROM rr_users",
@@ -263,6 +274,7 @@ test.skipIf(!pgUrl)(
       await admin.unsafe("REVOKE SELECT ON pg_catalog.pg_locks FROM PUBLIC");
       expect(await hidden(`SELECT id, note FROM ${user}_t`)).toEqual([false, false]);
       expect(await hidden(union)).toEqual([true, true]);
+      expect(await hidden(`SELECT note AS n FROM ${user}_t`)).toEqual([true]);
     } finally {
       await admin.unsafe("GRANT SELECT ON pg_catalog.pg_locks TO PUBLIC");
       await pools.close();

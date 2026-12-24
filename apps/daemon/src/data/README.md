@@ -119,7 +119,7 @@ tables and views the statement names, since neither driver gives a column's orig
 traced to a table is judged by that table's column. One without an origin is hidden when the
 statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
 or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
-every table counts as having one. A MySQL view whose definition the user may not read counts by its
+only a plain column under its own name is shown. A MySQL view whose definition the user may not read counts by its
 own column names.
 
 Remote agent reads use the Agent Session machine's Data Source Approval. The

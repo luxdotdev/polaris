@@ -106,6 +106,39 @@ test("without origins, a name given to anything is hidden and a plain column sta
     expect(hidden(sql, name), sql).toEqual([false]);
 });
 
+test("SQLite's own identifier rules decide what a name is (V-310)", () => {
+  const catalog: ReadCatalog = {
+    relations: [
+      ...CATALOG.relations.slice(0, 2),
+      {
+        name: "vué",
+        columns: columns("id", "p"),
+        definition: "CREATE VIEW vué AS SELECT id, password AS p FROM users",
+      },
+    ],
+  };
+
+  const shown = (sql: string, name: string) =>
+    hiddenColumns(sql, [{ name }], { engine: "sqlite" }, catalog);
+
+  for (const [sql, name] of [
+    ["WITH 😀(a, b, c) AS (SELECT * FROM users) SELECT c FROM 😀", "c"],
+    ["WITH left(a, b, c) AS (SELECT * FROM users) SELECT c FROM left", "c"],
+    ["SELECT p FROM vué", "p"],
+    ["SELECT * FROM (SELECT * FROM vué x, vué y)", "p:1"],
+    ["SELECT * FROM (SELECT id, CASE WHEN 1 THEN password END id FROM users)", "id:1"],
+    ["SELECT mod email FROM (SELECT password AS mod FROM users)", "email"],
+    ["SELECT like email FROM (SELECT password AS like FROM users)", "email"],
+    ["SELECT password\u00a0email FROM users", "email"],
+  ] as const)
+    expect(shown(sql, name), sql).toEqual([true]);
+
+  expect(shown("SELECT * FROM (SELECT * FROM users x, users y)", "email:1")).toEqual([false]);
+  expect(shown("SELECT email FROM users WHERE password <> '' ORDER BY email", "email")).toEqual([
+    false,
+  ]);
+});
+
 test("a statement that can't be split into tokens hides every column", () => {
   expect(hidden("SELECT 'open FROM orders", "status")).toEqual([true]);
 });

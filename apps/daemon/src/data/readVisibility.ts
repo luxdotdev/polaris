@@ -31,6 +31,8 @@ export interface ReadCatalog {
   readonly relations: ReadonlyArray<ReadRelation>;
   /** Something the statement calls may read a table with credentials that it doesn't name. */
   readonly hiddenReads?: boolean;
+  /** The tables couldn't be listed: only a plain column under its own name is shown. */
+  readonly unlisted?: boolean;
   /** PostgreSQL functions that take a whole row, callable as `alias.name`. */
   readonly rowFunctions?: ReadonlyArray<string>;
 }
@@ -140,7 +142,9 @@ export class Credentials {
 
   /** A credential may reach a column that the statement gives another name or no name. */
   spreads(tokens: Tokens) {
-    if (namesCredential(tokens) || this.#catalog?.hiddenReads === true) return true;
+    if (this.#catalog?.unlisted === true || this.#catalog?.hiddenReads === true) return true;
+
+    if (namesCredential(tokens)) return true;
     const relations = this.named(tokens);
     const used = identifiers(tokens);
 
@@ -180,19 +184,24 @@ function hiddenByTokens(
   return names.map((name) => {
     const lower = name.toLowerCase();
 
-    if (unsafe.has(lower)) return true;
+    // SQLite numbers a repeated column of a subquery: `p:1`.
+    const listedAs = lower.replace(/:\d+$/, "");
+
+    if (unsafe.has(lower) || unsafe.has(listedAs)) return true;
 
     if (!spreads) return false;
 
     if (unreadable) return true;
 
     const at = tokens.flatMap((token, i) =>
-      token.kind !== "symbol" && token.lower === lower ? [i] : []
+      token.kind !== "symbol" && (token.lower === lower || token.lower === listedAs) ? [i] : []
     );
 
     if (rowFunctions.includes(lower) || at.some((i) => gives(tokens, i))) return true;
 
-    return !at.some((i) => plainItem(tokens, i)) && !(all && listed.has(lower));
+    return (
+      !at.some((i) => plainItem(tokens, i)) && !(all && (listed.has(lower) || listed.has(listedAs)))
+    );
   });
 }
 
@@ -212,7 +221,7 @@ const hiddenByOrigin = (relation: ReadRelation, column: ReadColumn, credentials:
   );
 };
 
-/** For each result column, whether to hide its values. Without a catalog, every table is suspect. */
+/** For each result column, whether to hide its values; without a catalog, from the SQL alone. */
 export const hiddenColumns = (
   sql: string,
   columns: ReadonlyArray<ReadColumn>,
@@ -224,7 +233,7 @@ export const hiddenColumns = (
 
   if (tokens === undefined) return columns.map(() => true);
 
-  if (mode.engine !== "postgres" || catalog === undefined)
+  if (mode.engine !== "postgres" || catalog === undefined || catalog.unlisted === true)
     return hiddenByTokens(
       tokens,
       columns.map((column) => column.name),

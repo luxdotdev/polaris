@@ -163,7 +163,8 @@ export async function mysqlRelations(
 
   for (let depth = 0, from = 0; depth < VIEW_DEPTH && from < texts.length; depth++) {
     const names = [...new Set(texts.slice(from).flatMap((text) => namesIn(text, mode)))].filter(
-      (name) => !asked.has(name)
+      // MySQL's catalog holds no name past U+FFFF, and comparing one is an error.
+      (name) => !asked.has(name) && !/[\u{10000}-\u{10ffff}]/u.test(name)
     );
 
     from = texts.length;
