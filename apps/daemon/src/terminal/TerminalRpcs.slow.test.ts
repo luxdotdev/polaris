@@ -224,7 +224,7 @@ posixTest("the tool is a shell script")(
       ["/usr/bin/env", "-C", "..", `./${basename(root)}/review/tool`],
     ];
 
-    const own = [["./own-tool"], "./own-tool --help", "true | ./own-tool 'a b' \"c\""];
+    const own = [["./own-tool"], ["/usr/bin/env", "./own-tool", "a b"]];
     const scripts = [...review, ...own];
 
     const outputs = await Effect.runPromise(

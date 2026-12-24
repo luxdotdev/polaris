@@ -33,11 +33,12 @@ At startup the Daemon also clears the folders earlier versions left, unless a sh
 `terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
 both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
 string through the Host user's shell. It uses the allowlisted environment if the Terminal opened
-with that policy, or if the resolved cwd, or any argument or shell word taken as a path (through its
+with that policy, or if the resolved cwd, or any argument or word in one taken as a path (through its
 links) or as a program on `PATH`, is inside a Review Checkout. While the Host has a Review Checkout,
-a script whose paths are only known as it runs (shell escapes, variables, substitutions, globs, `cd`,
-`eval` or a nested shell; `-C`, `--cwd` and the like in any script) gets the allowlisted environment too; that still has `PATH` and `HOME`. A path that another
-program builds in its own code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell.
+a script whose paths can't be known before it runs gets the allowlisted environment too: a string or
+any argv with a shell in it, options such as `-C` and `--cwd`, and a path with `..` that doesn't
+resolve. That environment still has `PATH` and `HOME`. A path that another program builds in its own
+code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell.
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
 including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and
