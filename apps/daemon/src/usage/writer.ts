@@ -56,7 +56,7 @@ export interface FileRecord {
   readonly harness: string;
   readonly offset: number;
   readonly size: number;
-  readonly ino: number;
+  readonly ino: string;
   readonly state: string | null;
 }
 
@@ -151,7 +151,7 @@ export const writerOver = (db: Database) => {
     ),
     alias: db.query("INSERT OR IGNORE INTO claude_alias (msg, session, entry) VALUES (?, ?, ?)"),
     file: db.query<FileRecord, [string]>(
-      "SELECT path, harness, offset, size, ino, state FROM files WHERE path = ?"
+      "SELECT path, harness, offset, size, CAST(ino AS TEXT) AS ino, state FROM files WHERE path = ?"
     ),
     putFile: db.query(
       `INSERT INTO files (path, harness, offset, size, ino, state) VALUES ($path, $harness, $offset, $size, $ino, $state)

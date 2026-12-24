@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { Predicate } from "effect";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { MobileColours } from "../theme/appearance.ts";
-import { Workspace, WorkspaceId } from "@polaris/protocol";
+import { withWorkspace, Workspace, WorkspaceId } from "@polaris/protocol";
 import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { SheetHost } from "./model.ts";
 
@@ -118,6 +118,20 @@ const rows = (node: ReactNode): ReadonlyArray<readonly [string, boolean]> => {
 
   return Children.toArray(node.props.children).flatMap(rows);
 };
+
+test("a Host lists its pinned workspaces in the user's order, and says when none is (ENG-1755)", () => {
+  const placed = (id: string, position: number, hidden = false) =>
+    withWorkspace(workspace(id, false), { position, hidden });
+
+  const group = (...workspaces: ReadonlyArray<Workspace>) =>
+    HostGroup({ host: { ...host, workspaces }, target: null, onPick: () => undefined });
+
+  const names = rows(group(placed("beta", 1), placed("off", 2, true), placed("alpha", 0)));
+
+  expect(names.map(([text]) => /alpha|beta|off/.exec(text)?.[0])).toEqual(["alpha", "beta"]);
+  expect(words(group(placed("off", 0, true)))).toContain("No pinned workspaces on");
+  expect(words(group())).toContain("No workspaces on");
+});
 
 test("a workspace whose folder is gone says so and can't be picked, in Recent and on its Host", () => {
   const on = { ...host, workspaces: [workspace("gone", true), workspace("here", false)] };

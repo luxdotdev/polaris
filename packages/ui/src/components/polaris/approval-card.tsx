@@ -19,6 +19,8 @@ export interface ApprovalCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   /** "Mac Studio · polaris · ⎇ spike/gpui-review". */
   readonly where: ReactNode;
   readonly onApprove?: () => void;
+  /** "Allow once" where the request's own card can allow more. */
+  readonly approveLabel?: string;
   readonly onAlwaysAllow?: () => void;
   readonly onDeny?: () => void;
   /** Shows ↵ on Approve; off where ↵ does something else (Mission Control's preview). */
@@ -36,6 +38,7 @@ export function ApprovalCard({
   command,
   where,
   onApprove,
+  approveLabel = "Approve",
   onAlwaysAllow,
   onDeny,
   approveKey = true,
@@ -59,7 +62,7 @@ export function ApprovalCard({
       <p className="text-caption text-text-subtle truncate px-3.5 pb-3">{where}</p>
       <div className="border-hairline flex items-center gap-1.5 border-t px-3.5 py-2.5">
         <Button variant="primary" onClick={onApprove}>
-          Approve
+          {approveLabel}
           {approveKey ? <Kbd variant="plain">↵</Kbd> : null}
         </Button>
         {onAlwaysAllow === undefined ? null : (

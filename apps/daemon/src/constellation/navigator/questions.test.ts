@@ -48,7 +48,7 @@ const fold = (record: ConstellationRecord, tag: "NavigatorAttached" | "Navigator
         }),
   ]);
 
-const ask = (record: ConstellationRecord, to: "user" | "lead", id = "base") =>
+const ask = (record: ConstellationRecord, to: "user" | "lead", id = "q1") =>
   apply(
     record,
     C.WorkerAsk.make({
@@ -59,7 +59,7 @@ const ask = (record: ConstellationRecord, to: "user" | "lead", id = "base") =>
     ctx({ binding: as(WORKER) })
   );
 
-const answer = (id = "base") =>
+const answer = (id = "q1") =>
   C.Answer.make({
     constellationId: CID,
     action: AnswerAction.cases.Question.make({
@@ -69,7 +69,7 @@ const answer = (id = "base") =>
     }),
   });
 
-const escalate = (id = "base") =>
+const escalate = (id = "q1") =>
   C.Escalate.make({ constellationId: CID, attemptId: ATTEMPT, questionId: id });
 
 const decide = (
@@ -161,9 +161,9 @@ describe("escalation", () => {
   });
 
   test("escalating one question leaves the Navigator its others", () => {
-    const two = ask(escalated, "user", "second");
+    const two = ask(escalated, "user", "q2");
 
-    expect(outcome(two, as(NAV), answer("second"))).toEqual(["answered by navigator"]);
+    expect(outcome(two, as(NAV), answer("q2"))).toEqual(["answered by navigator"]);
   });
 });
 
@@ -172,12 +172,12 @@ describe("what the Navigator's own acts leave for its Watch Turns", () => {
     watchPrompt(record, { leadTurns: 0, lastMessage: "", status: "", steered: false });
 
   test("a Watch Turn names an escalated question as the user's alone", () => {
-    const two = ask(escalated, "user", "second");
+    const two = ask(escalated, "user", "q2");
 
     expect(prompt(two)).toContain(
-      "A asks (questionId base, blocking, escalated: only the user answers): Which base?"
+      "A asks (questionId q1, blocking, escalated: only the user answers): Which base?"
     );
-    expect(prompt(two)).toContain("A asks (questionId second, blocking): Which base?");
+    expect(prompt(two)).toContain("A asks (questionId q2, blocking): Which base?");
   });
 
   test("an escalation becomes a durable signal without another Lead Turn", () => {

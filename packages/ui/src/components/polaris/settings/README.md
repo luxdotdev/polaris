@@ -89,6 +89,8 @@ While it asks, the row takes a faint `failed` tint, the caption becomes the cons
   confirm="Revoke Even G2" onConfirm={() => revoke(id)} />
 ```
 
+**`SettingsAskingRow`** is that asking state on its own, for a row with a second action to confirm: drive it with `useSettingsConfirm`, and pass its `cancel` ref, `stop` and `confirm`. `tone="plain"` drops the `failed` tint for a confirm that gives access instead of taking something away (Devices' "Share {name}").
+
 ## Empty states
 
 **`SettingsEmpty`** is one caption line in a well, used in place of an empty list: `<SettingsEmpty>No unpinned workspaces</SettingsEmpty>`.

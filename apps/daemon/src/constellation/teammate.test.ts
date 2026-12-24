@@ -135,7 +135,7 @@ test("a Teammate's message and answer are recorded as theirs, and the Lead hears
     C.WorkerAsk.make({
       constellationId: CID,
       attemptId: attempt.id,
-      question: new ConstellationQuestion({ id: "q", to: "user", text: "Which?", blocking: true }),
+      question: new ConstellationQuestion({ id: "q1", to: "user", text: "Which?", blocking: true }),
     }),
     ctx({ binding: { kind: "session", sessionId: attempt.sessionId } })
   );
@@ -146,7 +146,7 @@ test("a Teammate's message and answer are recorded as theirs, and the Lead hears
       constellationId: CID,
       action: AnswerAction.cases.Question.make({
         attemptId: attempt.id,
-        questionId: "q",
+        questionId: "q1",
         text: "base2",
       }),
     }),
@@ -157,6 +157,6 @@ test("a Teammate's message and answer are recorded as theirs, and the Lead hears
     actor: octocat,
   });
   expect(leadHears(foldDecision(asked, answered.events)).join("\n")).toContain(
-    "received an answer from The Octocat (a Teammate) to q: base2"
+    "received an answer from The Octocat (a Teammate) to q1: base2"
   );
 });

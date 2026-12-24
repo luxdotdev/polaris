@@ -257,7 +257,7 @@ describe("Constellation store and service", () => {
               constellationId: CID,
               attemptId,
               question: new ConstellationQuestion({
-                id: "q",
+                id: "q1",
                 to: "user",
                 text: "Which base?",
                 blocking: true,

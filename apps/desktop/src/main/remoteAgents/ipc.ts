@@ -12,10 +12,8 @@ const routeHost = (session: LiveSession): RouteHost => ({
   enable: (config) =>
     session.client["remoteAgents.enable"](config).pipe(Effect.mapError(toIpcError)),
   disable: session.client["remoteAgents.disable"]().pipe(Effect.mapError(toIpcError)),
-  setGrant: (grant, permissionMode) =>
-    session.client["remoteAgents.setGrant"]({ grant, permissionMode }).pipe(
-      Effect.mapError(toIpcError)
-    ),
+  setGrant: (choice) =>
+    session.client["remoteAgents.setGrant"](choice).pipe(Effect.mapError(toIpcError)),
 });
 
 const hostAt = (hostKey: string) =>
@@ -40,8 +38,8 @@ export const remoteAgentsHandlers: RemoteAgentsHandlers = {
     Effect.flatMap(Effect.all([hostAt(hostKey), gateway]), ([host, through]) =>
       disable(host, through)
     ),
-  "remoteAgents.setGrant": ({ hostKey, grant, permissionMode }) =>
-    Effect.flatMap(hostAt(hostKey), (host) => setGrant(host, grant, permissionMode)),
+  "remoteAgents.setGrant": ({ hostKey, grant, permissionMode, expected }) =>
+    Effect.flatMap(hostAt(hostKey), (host) => setGrant(host, { grant, permissionMode }, expected)),
   "remoteAgents.revoke": ({ hostKey, agentId }) =>
     Effect.flatMap(hostAt(hostKey), (host) => revoke(host, agentId)),
 };

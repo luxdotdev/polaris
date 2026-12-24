@@ -10,14 +10,14 @@ import type { PathLocks } from "../pathLocks.ts";
 import { encodePlacement, type TransferStorage } from "../transfers/storage.ts";
 import { CleanupLimits, type CleanupTimes, GIT_TIMEOUT, gitWithin } from "./deadline.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./inspect.ts";
-import type { Occupancy } from "./occupancy.ts";
+import type { OccupancySource } from "./occupancy.ts";
 import type { CleanupResult } from "./reports.ts";
 
 export interface CleanupInput {
   readonly graph: Constellation;
   readonly leadPath: string;
   readonly candidates: ReadonlyArray<CleanupCandidate>;
-  readonly occupancy: Effect.Effect<Occupancy, ConstellationTransferError>;
+  readonly occupancy: OccupancySource;
   readonly mergedRef: string;
   readonly onRemoved?: ((candidate: CleanupCandidate) => Effect.Effect<void>) | undefined;
 }
@@ -105,7 +105,7 @@ const cleanOne = Effect.fnUntraced(function* (
   git: CleanupGit
 ) {
   const { checkMs, removeMs } = git.limits;
-  const before = yield* occupancy;
+  const before = yield* occupancy.read;
   const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
   const busy = before.occupied(candidate.prepared.worktree);
 
@@ -120,7 +120,7 @@ const cleanOne = Effect.fnUntraced(function* (
   }
 
   // A Turn or an Attempt may have started while git ran: read the model again.
-  const now = (yield* occupancy).occupied(candidate.prepared.worktree);
+  const now = (yield* occupancy.read).occupied(candidate.prepared.worktree);
 
   if (now !== null) return kept(candidate, now);
 
@@ -128,12 +128,7 @@ const cleanOne = Effect.fnUntraced(function* (
 
   if (again.kept !== null) return kept(candidate, again.kept);
 
-  // V-6: the last model read, after git's re-check and right before removal.
-  const last = (yield* occupancy).occupied(candidate.prepared.worktree);
-
-  if (last !== null) return kept(candidate, last);
-
-  return yield* git
+  const removal = git
     .within(removeMs, () =>
       removeRegisteredWorktree({
         repoPath: candidate.prepared.repoPath,
@@ -164,6 +159,16 @@ const cleanOne = Effect.fnUntraced(function* (
       ),
       Effect.uninterruptible
     );
+
+  // V-6: nothing starts in the worktree from this last read until git is done with it.
+  return yield* occupancy.whileRemoving(
+    candidate.prepared.worktree,
+    Effect.flatMap(occupancy.read, (last) => {
+      const user = last.occupied(candidate.prepared.worktree);
+
+      return user === null ? removal : Effect.succeed(kept(candidate, user));
+    })
+  );
 });
 
 /** Cleans each candidate alone in its worktree; a Dispatch elsewhere and a merge never wait for it. */

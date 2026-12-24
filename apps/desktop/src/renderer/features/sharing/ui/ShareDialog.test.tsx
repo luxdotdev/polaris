@@ -2,7 +2,7 @@
 import "../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../app/slots.tsx";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, ShareId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -74,8 +74,8 @@ const share = (id: string, login: string): ShareView => ({
   log: [],
 });
 
-const sheet = (open = true) => {
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: HOSTS }));
+const sheet = (open = true, hosts = HOSTS) => {
+  const store = createStore<AppState>(() => ({ ...initialState, hosts }));
 
   const view = (shown: boolean) => (
     <AppProvider
@@ -251,6 +251,60 @@ test("a revoke the Host takes reads who has access, and which sessions are share
   expect(bridge.sent("sharing.list")).toHaveLength(2);
   expect(bridge.sent("sharing.sharedSessions")).toHaveLength(2);
   expect(page().queryAllByTestId("share-person")).toHaveLength(0);
+});
+
+const roleOf = () => page().getByRole("combobox", { name: "Role of @octocat" });
+
+/** Opens the person's role and picks `role`, as a keyboard does. */
+const pickRole = async (role: string) => {
+  fireEvent.keyDown(roleOf(), { key: "Enter" });
+  await settle();
+  fireEvent.keyDown(page().getByRole("option", { name: role }), { key: "Enter" });
+  await settle();
+};
+
+test("choosing another role changes that Share in place and shows what the Host now holds (ENG-960)", async () => {
+  bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
+  bridge.answerOk("sharing.setRole", { ...share("sh1", "octocat"), role: "commenter" });
+  await headerRead();
+  sheet();
+  signIn([account("a1", "hubot")]);
+  await settle();
+  expect(roleOf().textContent).toContain("Contributor");
+  bridge.answerOk("sharing.list", [{ ...share("sh1", "octocat"), role: "commenter" }]);
+  await pickRole("Commenter");
+
+  expect(bridge.sent("sharing.setRole")).toEqual([
+    { hostKey: "local", shareId: ShareId.make("sh1"), role: "commenter" },
+  ]);
+  expect(roleOf().textContent).toContain("Commenter");
+});
+
+test("a refused role change says the role the person still has", async () => {
+  bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
+  bridge.refuse("sharing.setRole", { code: "Unavailable", message: "Host away" });
+  sheet();
+  signIn([account("a1", "hubot")]);
+  await settle();
+  await pickRole("Commenter");
+
+  expect(page().getByTestId("share-person-failed").textContent).toBe(
+    "Couldn't change the role. @octocat is still a contributor."
+  );
+  expect(roleOf().textContent).toContain("Contributor");
+});
+
+test("a Host that can't change a role shows it as text", async () => {
+  bridge.answerOk("sharing.list", [share("sh1", "octocat")]);
+  sheet(
+    true,
+    HOSTS.map((h) => ({ ...h, status: { ...h.status, capabilities: [] } }))
+  );
+  signIn([account("a1", "hubot")]);
+  await settle();
+
+  expect(page().queryByRole("combobox", { name: "Role of @octocat" })).toBeNull();
+  expect(page().getByTestId("share-person").textContent).toContain("contributor");
 });
 
 test("a refused invite says why, under the handle", async () => {

@@ -26,8 +26,8 @@ const app = () => {
 };
 
 /** The moves of the screen instance in front, as its route gets them from `useScreenMoves`. */
-const screenInFront = ({ router, moves }: ReturnType<typeof app>) => {
-  const screen = screenMoves(router.screen(router.topKey()), moves.back);
+const screenInFront = ({ router }: ReturnType<typeof app>) => {
+  const screen = screenMoves(router.screen(router.topKey()), router);
 
   screen.follow();
 
@@ -187,7 +187,7 @@ describe("a new agent session that starts after its screen was left (RV1, RVF1)"
           port.dispatch(action);
         },
       },
-      shell.moves.back
+      shell.router
     );
 
     shell.router.hold();
@@ -197,7 +197,7 @@ describe("a new agent session that starts after its screen was left (RV1, RVF1)"
     screen.replace(started);
     shell.router.drain();
 
-    expect(sent).toEqual([]);
+    expect(sent).toEqual(["GO_BACK"]);
     expect(shell.router.stack()).toEqual([TABS]);
     expect(shell.router.canGoBack()).toBe(false);
     expect(shell.router.unhandled()).toEqual([]);
@@ -230,6 +230,37 @@ describe("a new agent session that starts after its screen was left (RV1, RVF1)"
 
     expect(shell.router.stack()).toEqual(left);
     expect(shell.router.unhandled()).toEqual([]);
+  });
+
+  test("Back while a push is still queued closes this screen, not the pushed one (ENG-1800)", () => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+    const screen = screenInFront(shell);
+
+    shell.router.hold();
+    shell.moves.push(other);
+    screen.back();
+    shell.router.drain();
+
+    expect(shell.router.stack()).toEqual([TABS, other]);
+    screen.replace(started);
+    expect(shell.router.stack()).toEqual([TABS, other]);
+    expect(shell.router.unhandled()).toEqual([]);
+  });
+
+  test("Back while its thread is still in the router's queue leaves that thread", () => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+    const screen = screenInFront(shell);
+
+    shell.router.hold();
+    screen.replace(started);
+    screen.back();
+    shell.router.drain();
+
+    expect(shell.router.stack()).toEqual([TABS]);
   });
 
   test("it does not replace another new agent session opened meanwhile", () => {

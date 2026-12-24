@@ -1,7 +1,22 @@
-import type { ConstellationEvent, ConstellationNotification, SessionId } from "@polaris/protocol";
+import type {
+  AttemptId,
+  ConstellationEvent,
+  ConstellationNotification,
+  SessionId,
+} from "@polaris/protocol";
 
 import { Predicate } from "effect";
 import { type ConstellationRecord, questionKey } from "./constellation.ts";
+
+/** The record with who wrote the text that ended an Attempt: a send-back, a settlement or an Accept. */
+export const withOutcome = (
+  record: ConstellationRecord,
+  id: AttemptId,
+  sources: ReadonlyArray<SessionId> | undefined
+): ConstellationRecord => ({
+  ...record,
+  outcomeSources: new Map(record.outcomeSources).set(id, sources),
+});
 
 /** Resolve the role against the graph at authorship, never the roles at later delivery. */
 export const operatorSources = (

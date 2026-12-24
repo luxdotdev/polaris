@@ -33,7 +33,7 @@ import {
   type WorkerAttempt,
 } from "../model/constellationCard.ts";
 import { runCardAction, useCardBusy } from "../cardActions.ts";
-import { offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { approve, deny } from "../respond.ts";
 
@@ -171,7 +171,7 @@ const Approval = ({
           disabled={busy}
           onClick={() => void act(() => approve(target, false, () => selectSession(target)))}
         >
-          Approve
+          {approveLabel(request)}
         </Button>
         {offersAlwaysAllow(request, theirs) ? (
           <Button

@@ -130,6 +130,10 @@ export const Capability = Schema.Literals([
   "shares.contributor",
   /** A shared session stream carries just its Lead notification eligibility. */
   "shares.session-attention",
+  /** `shares.setRole` (ENG-960): the user changes a live Share's role in place. */
+  "shares.set-role",
+  /** A Client announces it when it decodes the share log's `DeviceRefused` (ENG-952); others don't get it. */
+  "shares.device-refused",
   /**
    * Remote Agents (ADR 0124): `remoteAgents.*`, and the `RemoteAgentRpcs` group a Polaris
    * Gateway calls over the relay. Advertised only when the Daemon serves them.

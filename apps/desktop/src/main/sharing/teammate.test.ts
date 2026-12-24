@@ -6,6 +6,16 @@ import {
   AccountsError,
   type AccountsApi,
 } from "@polaris/client/accounts";
+import {
+  PersonId,
+  SessionId,
+  Share,
+  SHARE_ROLE_GRANTS,
+  ShareId,
+  SharePerson,
+  type ShareRole,
+  ShareTarget,
+} from "@polaris/protocol";
 import { Effect, Redacted, SubscriptionRef } from "effect";
 import type { HostView } from "../../shared/api.ts";
 import type { HostDirectory, HostEntry } from "../hosts.ts";
@@ -147,6 +157,47 @@ test("an Account Server that can't be reached leaves an offline Host's Share sta
   expect(hostsToCheck([entry("inv-1", "s1")], [unreachable(1)])).not.toEqual(
     hostsToCheck([entry("inv-1", "s1")], [unreachable(2)])
   );
+});
+
+const heldShare = (sessionId: string, role: ShareRole) =>
+  new Share({
+    id: ShareId.make(`sh-${sessionId}-${role}`),
+    target: ShareTarget.cases.Session.make({ sessionId: SessionId.make(sessionId) }),
+    issuer: "https://accounts.example",
+    person: new SharePerson({
+      id: PersonId.make("p-me"),
+      login: "me",
+      name: "Me",
+      avatarUrl: null,
+      commitEmail: null,
+    }),
+    role,
+    grant: SHARE_ROLE_GRANTS[role],
+    createdAt: "2026-12-01T00:00:00Z",
+    expiresAt: "2026-12-31T00:00:00Z",
+    revokedAt: null,
+  });
+
+test("a role the owner changed shows once the Host answers with it, and is kept (ENG-960)", async () => {
+  const { teammate, store } = await setup(
+    [entry("inv-1", "s1"), entry("inv-2", "s2"), { ...entry("inv-3", "s1"), accountId: "a2" }],
+    () => Effect.succeed(ACCEPTED)
+  );
+
+  await Effect.runPromise(teammate.followRoles(KEY, [heldShare("s1", "commenter")]));
+
+  // Only that session of that Host and Account: a Share the answer leaves out keeps its role.
+  expect((await Effect.runPromise(store.read)).map((s) => s.role)).toEqual([
+    "commenter",
+    "contributor",
+    "contributor",
+  ]);
+
+  // Two live Shares of a session allow what either does, in either order.
+  await Effect.runPromise(
+    teammate.followRoles(KEY, [heldShare("s1", "contributor"), heldShare("s1", "commenter")])
+  );
+  expect((await Effect.runPromise(store.read))[0]?.role).toBe("contributor");
 });
 
 test("accepting a new Invite from a Host whose Share ended dials it again at once and clears ended", async () => {

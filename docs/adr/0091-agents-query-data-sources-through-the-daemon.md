@@ -107,6 +107,27 @@ request, consumed once for its session and active Turn; it never authorizes a wr
 Remote execute still requires remembered read approval, writes enabled and a separate approval
 for each statement.
 
+Access rules are folded from the event log only: a revoke is a Daemon-only `DataAccessRevoked` event,
+committed with the withdrawals it causes (ENG-1628, V-395). The writes policy stays a Host setting in
+`data.sqlite`. A Teammate's answer decides for the session shared with them, never for the Host or
+for another session on the same card (V-396).
+
+Older Daemons kept revokes in `data.sqlite` only. The first start that knows the event compares the
+log's rules with `data.sqlite` and commits a `DataAccessRevoked` with `earlier` for each rule the log
+still holds and the file dropped. It ends that one rule if it was decided by `earlier.through`, so an
+approval made meanwhile stands, as do the writes policy and other rules (ENG-1643, V-395). A
+`data.sqlite` lost before that start can't be compared: its earlier revokes are gone.
+
+A Client answers a request for the user only from an approval the Host recorded after it raised the
+request (ENG-1643, V-496). Both carry event sequences, never times: `ApprovalRequest.afterSequence` is
+the Host's last event when it asked, `DataSource.approvedSequence` the event that approved the source.
+A list sent before a revoke has the lower number, however late it arrives; a revoke after the
+approval withdraws the request, so the Host refuses the answer. No recheck is added at answer time.
+Both fields are optional: older Clients ignore them, and without either one the card asks the user.
+
+Allow once is the only answer from a place that doesn't show the scope: a notification, the Inbox, a
+hover card, the shortcut, or a Host shared with you (ENG-1628, V-382).
+
 
 ## RW write fixes (ENG-645)
 

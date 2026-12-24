@@ -1,7 +1,7 @@
 /**
  * Shares on this Host (CONTEXT.md: Sharing; ADR 0112): the owner creates, renews, revokes and
- * lists them; while one is live its person's devices are relay peers, admitted by a statement
- * from the Share's pinned issuer. Revoking ends the person's sessions at once; an expiry or a
+ * lists them, and changes their role; while one is live its person's devices are relay peers,
+ * admitted by a statement from the Share's pinned issuer. A role change or revoking ends the person's sessions at once; an expiry or a
  * lapsed statement ends them when it comes. With no live Share nothing runs: no poll, no timer.
  */
 import {
@@ -23,6 +23,7 @@ import { Effect, Layer, Option, Predicate, Redacted } from "effect";
 import type { DeviceSession } from "../linkedDevices/session.ts";
 import { HostSecrets } from "../secrets/index.ts";
 import { TeammateConnections, type TeammateDevice } from "./connection.ts";
+import { cleanDeviceName } from "./deviceName.ts";
 import { deviceTable, POLL_TIMING } from "./devices.ts";
 import { DevicesAnswer, fetchDevices, revokeCapability } from "./issuer.ts";
 import { presenceFeed, sharePresence } from "./presence.ts";
@@ -210,6 +211,18 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
     timing: { ...POLL_TIMING, ...options.timing },
     capabilityOf,
     onStatement: accepted,
+    onRefused: (shareId, deviceKey, reason) =>
+      persist(
+        store.refuseDevice(
+          ShareLogEntry.cases.DeviceRefused.make({
+            shareId,
+            at: stamp(),
+            actor: null,
+            deviceKey,
+            reason,
+          })
+        )
+      ),
     onChange: () => settle(),
     log,
   });
@@ -540,6 +553,29 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
       serialize,
       Effect.uninterruptible
     ),
+    setRole: Effect.fn("Shares.setRole")(
+      function* (id, role, by) {
+        const stored = yield* find(id);
+
+        if (!isShareLive(stored.share, now())) return yield* refused("ended");
+
+        if (stored.share.role === role) return stored.share;
+        const grant = SHARE_ROLE_GRANTS[role];
+        const share = withShare(stored.share, { role, grant });
+
+        yield* write(
+          { ...stored, share },
+          ShareLogEntry.cases.Granted.make({ shareId: id, at: stamp(), actor: by, role, grant })
+        );
+
+        // What they have open was let through on the old role; their Client reads the new one.
+        for (const [session, held] of sessions) if (held.shares.has(id)) session.end();
+
+        return share;
+      },
+      serialize,
+      Effect.uninterruptible
+    ),
     revoke: Effect.fn("Shares.revoke")(
       function* (id, by) {
         const stored = yield* find(id);
@@ -584,6 +620,18 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
 
         return yield* standing(device);
       }),
+    nameDevice: (device, announced) =>
+      Effect.suspend(() => {
+        const name = cleanDeviceName(announced);
+
+        return name === null
+          ? Effect.void
+          : Effect.forEach(
+              table.sharesOf(device),
+              (id) => store.nameDevice(id, device.noiseKey, name),
+              { discard: true }
+            );
+      }).pipe(Effect.catch((error) => Effect.logError(`shares: ${error.message}`))),
     every: Effect.sync(() => [...shares.values()].map(({ share }) => share)),
     guests: {
       peers: table.peers,

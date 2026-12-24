@@ -434,7 +434,14 @@ export class ToolCallReference extends Schema.Class<ToolCallReference>("ToolCall
 }) {}
 
 export const CheckReceipt = Schema.TaggedUnion({
-  Verified: { label: Schema.NonEmptyString, item: ToolCallReference },
+  Verified: {
+    label: Schema.NonEmptyString,
+    item: ToolCallReference,
+    /** The recorded command, cut to size; the deciding Host writes it, never the caller (V-92). */
+    command: Schema.optionalKey(Schema.String),
+    /** Whose command it was (V-103); like `command`, absent in older logs. */
+    ranBy: Schema.optionalKey(Schema.Literals(["worker", "lead"])),
+  },
   Reported: {
     label: Schema.NonEmptyString,
     text: Schema.NonEmptyString,

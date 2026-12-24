@@ -105,7 +105,7 @@ const stamp = (path: string, head = false): string | null => {
 
     if (link?.isSymbolicLink())
       return `l${link.uid}:${createHash("sha256").update(readlinkSync(path)).digest("hex")}`;
-    const s = statSync(path);
+    const s = statSync(path, { bigint: true });
 
     if (s.isDirectory()) return `d${s.ino}:${s.uid}`;
 

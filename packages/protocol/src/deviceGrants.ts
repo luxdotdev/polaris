@@ -413,6 +413,7 @@ export const DEVICE_RPCS = {
   // The owner shares from their phone too (DESIGN.md "Shared Sessions", Mobile v1).
   "shares.create": "device",
   "shares.renew": "device",
+  "shares.setRole": "device",
   "shares.revoke": "device",
   "shares.list": "device",
   "shares.watchPresence": "device",

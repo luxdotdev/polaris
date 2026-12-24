@@ -407,6 +407,7 @@ export const USER_RPCS = {
   "exposure.probe": "user",
   "shares.create": "user",
   "shares.renew": "user",
+  "shares.setRole": "user",
   "shares.revoke": "user",
   "shares.list": "any",
   "shares.watchPresence": "any",

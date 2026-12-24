@@ -19,6 +19,8 @@ export interface RelayConfig {
   /** Gateway public keys, `ed25519:<base64url>` (README: Gateways); absent is none. */
   readonly gatewayKeys?: ReadonlyArray<string>;
   readonly maxConnectionsPerGateway?: number;
+  /** The origins parties dial (README: Bound proofs); absent is none, as an older relay. */
+  readonly origins?: ReadonlyArray<string>;
   readonly maxPeers: number;
   readonly messagesPerSecond: number;
   readonly bytesPerSecond: number;
@@ -47,6 +49,7 @@ const environment = (config: RelayConfig) => ({
   POLARIS_RELAY_CONNECT_BURST_PER_IP: String(config.connectBurstPerIp),
   POLARIS_RELAY_GATEWAY_KEYS: (config.gatewayKeys ?? []).join(","),
   POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY: String(config.maxConnectionsPerGateway ?? 1024),
+  POLARIS_RELAY_ORIGINS: (config.origins ?? []).join(","),
   POLARIS_RELAY_MAX_PEERS: String(config.maxPeers),
   POLARIS_RELAY_MESSAGES_PER_SECOND: String(config.messagesPerSecond),
   POLARIS_RELAY_BYTES_PER_SECOND: String(config.bytesPerSecond),

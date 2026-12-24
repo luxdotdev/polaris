@@ -32,7 +32,7 @@ import {
 import { decideConstellation } from "./constellation.ts";
 
 const toUser = ConstellationQuestion.make({
-  id: "dmg-light-labels",
+  id: "q1",
   to: "user",
   text: "Light or dark labels on the DMG background?",
   blocking: true,

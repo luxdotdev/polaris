@@ -1,7 +1,7 @@
 import { walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { EventFromLogic } from "xstate";
-import { openReveals, revealInDiff, revealMachine, reveals } from "./reveal.ts";
+import { openReveals, revealInDiff, revealInReview, revealMachine, reveals } from "./reveal.ts";
 
 type RevealEvent = EventFromLogic<typeof revealMachine>;
 
@@ -75,4 +75,49 @@ test("closing a Review drops its pending reveal, so reopening it never scrolls",
   // No Review is open: a reveal asks nothing.
   revealInDiff("src/serve.ts", 4);
   expect(reveals.get("pull:acme/atlas#7").matches("idle")).toBe(true);
+});
+
+const asked = (key: string) => reveals.get(key).context.request?.path ?? null;
+
+test("a place asked of a Review that isn't open yet is revealed once, when it opens", async () => {
+  revealInReview("pull:acme/atlas#7", "src/serve.ts", 4);
+
+  // React's Strict Mode opens, closes and opens again before the Review is used.
+  openReveals("pull:acme/atlas#7")();
+  const close = openReveals("pull:acme/atlas#7");
+
+  expect(asked("pull:acme/atlas#7")).toBe("src/serve.ts");
+  close();
+  await Promise.resolve();
+
+  const again = openReveals("pull:acme/atlas#7");
+
+  expect(asked("pull:acme/atlas#7")).toBeNull();
+  again();
+});
+
+test("another Review opening first drops the place, and never shows it", async () => {
+  revealInReview("pull:acme/atlas#7", "src/serve.ts", 4);
+  openReveals("pull:acme/atlas#8")();
+  expect(asked("pull:acme/atlas#8")).toBeNull();
+  await Promise.resolve();
+
+  const close = openReveals("pull:acme/atlas#7");
+
+  expect(asked("pull:acme/atlas#7")).toBeNull();
+  close();
+});
+
+test("a place asked of the open Review is revealed at once, and of another waits for that one", () => {
+  const close = openReveals("pull:acme/atlas#7");
+
+  revealInReview("pull:acme/atlas#7", "src/a.ts", 1);
+  revealInReview("pull:acme/atlas#8", "src/b.ts", 1);
+  expect(asked("pull:acme/atlas#7")).toBe("src/a.ts");
+  close();
+
+  const next = openReveals("pull:acme/atlas#8");
+
+  expect(asked("pull:acme/atlas#8")).toBe("src/b.ts");
+  next();
 });

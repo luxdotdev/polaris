@@ -149,6 +149,21 @@ export const RemoteAgentGrant = Schema.Array(RemoteAgentGrantKind);
 
 export type RemoteAgentGrant = typeof RemoteAgentGrant.Type;
 
+/** Whether two Grants and Permission Modes are the same; a Grant is a set, so in any order. */
+export const sameRemoteAgentGrant = (
+  a: { readonly grant: RemoteAgentGrant; readonly permissionMode: PermissionMode | null },
+  b: { readonly grant: RemoteAgentGrant; readonly permissionMode: PermissionMode | null }
+): boolean => {
+  const held = new Set(a.grant);
+  const other = new Set(b.grant);
+
+  return (
+    a.permissionMode === b.permissionMode &&
+    held.size === other.size &&
+    [...held].every((kind) => other.has(kind))
+  );
+};
+
 /** The Grant a newly turned-on route holds. */
 export const DEFAULT_REMOTE_AGENT_GRANT: RemoteAgentGrant = ["read", "start", "turn"];
 
@@ -259,9 +274,20 @@ export const DisableRemoteAgentRoute = Rpc.make("remoteAgents.disable", {
   error: routeError,
 });
 
-/** Replaces the route's Grant and Permission Mode; they apply from the next request. */
+/**
+ * Replaces the route's Grant and Permission Mode; they apply from the next request. With
+ * `expected`, only while the route still holds that: otherwise nothing is written, and the
+ * status answered holds what another Client set (ENG-1629, V-341). A Client that sends none
+ * overwrites, and a Daemon from before `expected` ignores it.
+ */
 export const SetRemoteAgentGrant = Rpc.make("remoteAgents.setGrant", {
-  payload: { grant: RemoteAgentGrant, permissionMode: Schema.NullOr(PermissionMode) },
+  payload: {
+    grant: RemoteAgentGrant,
+    permissionMode: Schema.NullOr(PermissionMode),
+    expected: Schema.optionalKey(
+      Schema.Struct({ grant: RemoteAgentGrant, permissionMode: Schema.NullOr(PermissionMode) })
+    ),
+  },
   success: RemoteAgentRouteStatus,
   error: routeError,
 });

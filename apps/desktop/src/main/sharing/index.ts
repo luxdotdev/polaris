@@ -118,6 +118,13 @@ const make = Effect.fn("DesktopSharing.make")(function* (input: DesktopSharingIn
       .join()
   );
 
+  const followRoles = (hostKey: string) =>
+    Effect.gen(function* () {
+      const session = yield* (yield* hosts.connection(hostKey)).session;
+
+      yield* teammate.followRoles(hostKey, session.shares ?? []);
+    });
+
   yield* teammate.connectAll;
 
   yield* Effect.forkIn(
@@ -142,6 +149,24 @@ const make = Effect.fn("DesktopSharing.make")(function* (input: DesktopSharingIn
       Stream.flatMap((due) => Stream.fromIterable(due)),
       Stream.changesWith((a, b) => a.hostKey === b.hostKey && a.attempt === b.attempt),
       Stream.runForEach(({ hostKey }) => Effect.ignore(teammate.checkStanding(hostKey)))
+    ),
+    scope
+  );
+
+  // The owner may change a role; the Host reconnects the Teammate, so each connection tells.
+  yield* Effect.forkIn(
+    SubscriptionRef.changes(hosts.views).pipe(
+      Stream.map((views) =>
+        views
+          .filter((v) => v.shared && v.status.state === "connected")
+          .map((v) => ({ hostKey: v.key, epoch: v.status.epoch }))
+      ),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      Stream.runForEach((connected) =>
+        Effect.forEach(connected, ({ hostKey }) => Effect.ignore(followRoles(hostKey)), {
+          discard: true,
+        })
+      )
     ),
     scope
   );

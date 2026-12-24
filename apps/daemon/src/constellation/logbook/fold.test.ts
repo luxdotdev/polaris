@@ -104,9 +104,9 @@ describe("a Task's Logbook", () => {
     expect(of("Progress")[0]).toMatchObject({ text: "Reading the store", completed: 1, total: 3 });
     expect(of("Question")[0]).toMatchObject({
       text: "Which base?",
-      question: { id: "base", to: "lead" },
+      question: { id: "q1", to: "lead" },
     });
-    expect(of("Answer")[0]).toMatchObject({ text: "Use main.", questionId: "base" });
+    expect(of("Answer")[0]).toMatchObject({ text: "Use main.", questionId: "q1" });
     expect(of("Message")[0]).toMatchObject({
       text: "Keep the fold pure.",
       channel: "operator",
@@ -294,7 +294,7 @@ describe("a Task's Logbook", () => {
         constellationId: CID,
         attemptId,
         question: new ConstellationQuestion({
-          id: "risky",
+          id: "q1",
           to: "user",
           text: "May I drop the table?",
           blocking: true,
@@ -307,7 +307,7 @@ describe("a Task's Logbook", () => {
       asked.fold,
       C.Answer.make({
         constellationId: CID,
-        action: AnswerAction.cases.Question.make({ attemptId, questionId: "risky", text: "Yes." }),
+        action: AnswerAction.cases.Question.make({ attemptId, questionId: "q1", text: "Yes." }),
       }),
       navigator
     );

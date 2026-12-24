@@ -5,10 +5,14 @@
  */
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@polaris/ui";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useStore } from "zustand";
 import type { MissionControlProps } from "../../../app/slots.tsx";
 import { useApp, useCommands, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { visibleViews } from "../../../../shared/views.ts";
+import { useReviewSubject } from "../../../routes/review.ts";
 import { useAllConstellations } from "../../constellation/hooks.ts";
+import { usePulls } from "../../pulls/store.ts";
+import { emptySurface, subjectKey, surfaceStore } from "../../review/surface.ts";
 import { useSettings } from "../../settings/index.ts";
 import { frecencyScores } from "../model/frecency.ts";
 import { INITIAL_FOCUS, nextFocus } from "../model/focus.ts";
@@ -18,9 +22,9 @@ import { buildSections } from "../model/sections.ts";
 import type { MissionItem, Section } from "../model/types.ts";
 import { Footer, Header } from "./chrome.tsx";
 import { MISSION_CONTROL_COPY } from "./copy.ts";
-import { missionItems } from "./items.ts";
+import { missionItems, reviewItems } from "./items.ts";
 import { List } from "./list.tsx";
-import { openItem } from "./open.ts";
+import { openItem, recentIdOf } from "./open.ts";
 import { Preview, runPreviewPrimary, usePreviewShown } from "./preview.tsx";
 import {
   DrillFooter,
@@ -29,6 +33,8 @@ import {
   escapeGoesBack,
   drillDomId,
   INITIAL_PROMPT,
+  INSIDE_LIST_LABEL,
+  type Inside,
   KeysList,
   nextPrompt,
   numberOf,
@@ -36,6 +42,7 @@ import {
   scopedResults,
   scopeEmpty,
   useControl,
+  useInside,
   useModHeld,
 } from "./prompt/index.ts";
 import {
@@ -43,8 +50,10 @@ import {
   mergeShownSections,
   resultRows,
   type Row,
+  sectionListGroups,
   sectionRows,
 } from "./rows.ts";
+import { useStable } from "./stable.ts";
 import { statusParts } from "./status.ts";
 import {
   noteRecent,
@@ -54,14 +63,30 @@ import {
   viewedSession,
 } from "./visits.ts";
 
+/** Review's rows, from what it already holds: its own memo, so a Host's update leaves it alone. */
+const useReviewItems = () => {
+  const pulls = usePulls((s) => s.list);
+  const subject = useReviewSubject();
+  const views = useSettings((s) => s.views);
+  const key = subject === null ? "" : subjectKey(subject);
+  const paths = useStore(surfaceStore, (s) => (s[key] ?? emptySurface).paths);
+  const findings = useStore(surfaceStore, (s) => (s[key] ?? emptySurface).findings);
+
+  return useMemo(
+    () => reviewItems({ pulls, subject, paths, findings }, visibleViews(views)),
+    [pulls, subject, paths, findings, views]
+  );
+};
+
 const useItems = () => {
+  const review = useReviewItems();
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
   const constellations = useAllConstellations();
   const views = useSettings((s) => s.views);
   const { hostKey } = useSelection();
 
-  return useMemo(() => {
+  const listed = useMemo(() => {
     const workers = workerSessionIds(Object.values(constellations).flat());
 
     const items = missionItems({
@@ -74,18 +99,23 @@ const useItems = () => {
 
     return { items, workers };
   }, [hosts, models, constellations, views, hostKey]);
+
+  return useMemo(
+    () => ({ items: [...listed.items, ...review], workers: listed.workers }),
+    [listed, review]
+  );
 };
 
-/** What is shown keeps its place as late results arrive (DESIGN.md, Stable rows). */
-const useStable = <A,>(next: A, merge: (shown: A, next: A) => A, query: string): A => {
-  const [shown, setShown] = useState({ value: next, query, source: next });
+/** The rows on show: what Tab looked inside, else a query's results or the sections. */
+const shownRows = (
+  inside: Inside | null,
+  typing: boolean,
+  results: ReadonlyArray<MissionItem>,
+  sections: ReadonlyArray<Section>
+): ReadonlyArray<Row> => {
+  if (inside !== null) return inside.groups.flatMap((group) => group.rows);
 
-  if (shown.source === next && shown.query === query) return shown.value;
-  const value = shown.query === query ? merge(shown.value, next) : next;
-
-  setShown({ value, query, source: next });
-
-  return value;
+  return typing ? resultRows(results) : sectionRows(sections);
 };
 
 const useHostLabel = () => {
@@ -153,14 +183,15 @@ const Card = ({ onClose, onEscape }: CardProps) => {
     key
   );
 
-  const rows = typing ? resultRows(results) : sectionRows(sections);
+  const inside = useInside(prompt, items, focus.focusedId);
+  const rows = shownRows(inside, typing, results, sections);
   const focused = rows.find((row) => row.id === focus.focusedId) ?? null;
 
   const open = (row: Row, review: boolean) => {
     // A Desktop App only row runs nothing here: its preview says where it runs.
     if (row.item.kind === "desktop-only") return;
     onClose();
-    noteRecent(row.item.id, Date.now());
+    noteRecent(recentIdOf(row.item), Date.now());
 
     if (row.worker !== undefined && row.item.kind === "lead") {
       actions.selectSession({ hostKey: row.item.hostKey, sessionId: row.worker.sessionId });
@@ -179,6 +210,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
     dispatchFocus,
     open,
     close: onClose,
+    insideFound: inside?.found ?? false,
     primary: runPreviewPrimary,
   });
 
@@ -216,8 +248,16 @@ const Card = ({ onClose, onEscape }: CardProps) => {
     onScroll: () => dispatchFocus({ type: "scroll" }),
   };
 
+  const emptyText = () => {
+    if (inside !== null) return inside.empty;
+
+    return scope === "host" || scope === "workspace"
+      ? scopeEmpty(scope, text)
+      : MISSION_CONTROL_COPY.empty;
+  };
+
   const list = () => {
-    if (control.gone) return <DrillGone />;
+    if (control.gone !== null) return <DrillGone kind={control.gone} />;
 
     if (drill !== null)
       return (
@@ -234,17 +274,14 @@ const Card = ({ onClose, onEscape }: CardProps) => {
 
     return (
       <List
-        sections={typing ? null : sections}
+        groups={inside?.groups ?? (typing ? null : sectionListGroups(sections))}
+        {...(inside === null ? {} : { label: INSIDE_LIST_LABEL[inside.kind] })}
         rows={rows}
         query={text}
         now={now}
         numberOf={numbered ? (id) => numberOf(control.focusIds, id) : () => null}
         onOpen={open}
-        empty={
-          scope === "host" || scope === "workspace"
-            ? scopeEmpty(scope, text)
-            : MISSION_CONTROL_COPY.empty
-        }
+        empty={emptyText()}
         {...listProps}
       />
     );
@@ -289,7 +326,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
           </div>
         </div>
       </div>
-      {drill === null ? <Footer /> : <DrillFooter />}
+      {prompt.drill === null ? <Footer /> : <DrillFooter kind={prompt.drill.kind} />}
     </div>
   );
 };

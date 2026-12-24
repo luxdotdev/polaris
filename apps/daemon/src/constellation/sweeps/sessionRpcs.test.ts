@@ -136,14 +136,14 @@ const reads = (who: Reader, target: SessionId) =>
       engine,
       READERS[who],
       { sessionId: target, afterSequence: null, turnLimit: null },
-      store.model
+      store
     ).pipe(Stream.runHead, answered);
 
     const page = yield* turnPage(
       engine,
       READERS[who],
       { sessionId: target, beforeIndex: 0, limit: 10 },
-      store.model
+      store
     ).pipe(answered);
 
     return { subscribeSession: feed, "session.turns": page };
@@ -396,7 +396,7 @@ describe("a Round that starts after the subscription", () => {
           engine,
           READERS.pair,
           { sessionId: TWO, afterSequence: null, turnLimit: null },
-          store.model
+          store
         ).pipe(
           Stream.tap((item) =>
             Predicate.isTagged(item, "Synchronized")
@@ -489,7 +489,7 @@ describe("a Round that starts after the subscription", () => {
           engine,
           READERS.pair,
           { sessionId: TWO, afterSequence: null, turnLimit: null },
-          store.model
+          store
         ).pipe(
           Stream.runHead,
           Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "read" })

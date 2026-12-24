@@ -4,11 +4,12 @@ import { Schema } from "effect";
 import { eng } from "../../_lib/linear";
 import {
   CRASH_ROLLING_WINDOW_DAYS,
-  rankedCrashCountsApl,
+  crashCountsApl,
+  crashWeightsApl,
+  rankedCrashWeightsApl,
   rollingCrashDailyBreakdownsApl,
   rollingCrashDailyCountsApl,
   rollingCrashVersionsApl,
-  trackedCrashCountsApl,
 } from "./axiom";
 import { crashCommentUuid, crashIssueUuid } from "./format";
 import { crashCronRoute, createCrashCron, upstashIssueBudget } from "./runtime";
@@ -259,31 +260,38 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       );
     }
 
-    const totals = ["signature", "crashes", "affectedHosts", "establishedHosts"];
-    const seen = ["firstSeen", "lastSeen"];
-
-    if (body.apl.includes("| where signature in (")) {
-      const rows = [
-        [SIG_COMMENT, 8, 4, 4, `${DAY}T02:00:00Z`, `${DAY}T20:00:00Z`],
-        [SIG_REGRESS, 9, 3, 3, `${DAY}T03:00:00Z`, `${DAY}T21:00:00Z`],
-      ].filter(([signature]) => body.apl.includes(`"${signature}"`));
+    if (body.apl.includes("weight = sum(share)")) {
+      const rows = body.apl.includes("| where signature in (")
+        ? [
+            [SIG_COMMENT, 4],
+            [SIG_REGRESS, 3],
+          ]
+        : [
+            [SIG_OPEN, 5],
+            [SIG_COMMENT, 4],
+            [SIG_REGRESS, 3],
+            [SIG_SINGLE_HOST, 1],
+          ];
 
       return tabular(
-        [...totals, ...seen],
-        [0, 1, 2, 3, 4, 5].map((column) => rows.map((row) => row[column]))
+        ["signature", "weight"],
+        [0, 1].map((column) => rows.map((row) => row[column]))
       );
     }
 
+    const totals = ["signature", "crashes", "affectedHosts", "establishedHosts"];
+    const seen = ["firstSeen", "lastSeen"];
+
+    const rows = [
+      [SIG_OPEN, 12, 5, 5, `${DAY}T01:00:00Z`, `${DAY}T19:00:00Z`],
+      [SIG_COMMENT, 8, 4, 4, `${DAY}T02:00:00Z`, `${DAY}T20:00:00Z`],
+      [SIG_REGRESS, 9, 3, 3, `${DAY}T03:00:00Z`, `${DAY}T21:00:00Z`],
+      [SIG_SINGLE_HOST, 40, 1, 1, `${DAY}T04:00:00Z`, `${DAY}T22:00:00Z`],
+    ].filter(([signature]) => body.apl.includes(`"${signature}"`));
+
     return tabular(
       [...totals, ...seen],
-      [
-        [SIG_OPEN, SIG_COMMENT, SIG_REGRESS, SIG_SINGLE_HOST],
-        [12, 8, 9, 40],
-        [5, 4, 3, 1],
-        [5, 4, 3, 1],
-        [`${DAY}T01:00:00Z`, `${DAY}T02:00:00Z`, `${DAY}T03:00:00Z`, `${DAY}T04:00:00Z`],
-        [`${DAY}T19:00:00Z`, `${DAY}T20:00:00Z`, `${DAY}T21:00:00Z`, `${DAY}T22:00:00Z`],
-      ]
+      [0, 1, 2, 3, 4, 5].map((column) => rows.map((row) => row[column]))
     );
   };
 
@@ -564,9 +572,10 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     });
 
     // Verify APL queries span the full 8-day rolling window, use dcount(host), and never touch frames.
-    expect(aplQueries).toHaveLength(6);
+    expect(aplQueries).toHaveLength(7);
     // Host-gating queries read 30 days of Reports; crash rows stay inside the 8-day window.
     expect(aplQueries.map((q) => [q.startTime, q.endTime])).toEqual([
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
@@ -579,8 +588,9 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       expect(apl).toContain("_time >= datetime(2026-12-08T00:00:00.000Z)");
     }
 
-    for (const { apl } of aplQueries.slice(0, 3)) {
-      expect(apl).toContain('["telemetry-reports"]');
+    for (const { apl } of aplQueries.slice(0, 4)) expect(apl).toContain('["telemetry-reports"]');
+
+    for (const { apl } of aplQueries.slice(2, 4)) {
       expect(apl).toContain("| extend established = host in (Established)");
     }
 
@@ -593,8 +603,7 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     };
 
     for (const query of [
-      rankedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, 3, 200),
-      trackedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, [SIG_COMMENT]),
+      crashCountsApl("telemetry-crashes", "telemetry-reports", window, [SIG_COMMENT]),
       rollingCrashVersionsApl("telemetry-crashes", "telemetry-reports", window, [SIG_OPEN]),
       rollingCrashDailyCountsApl("telemetry-crashes", window, [SIG_OPEN]),
       rollingCrashDailyBreakdownsApl("telemetry-crashes", window, [SIG_OPEN]),
@@ -602,6 +611,18 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       expect(query).toContain("affectedHosts = dcount(host)");
       expect(query).not.toContain("frames");
     }
+
+    const axiom = ["telemetry-crashes", "telemetry-reports", window] as const;
+    const weights = crashWeightsApl(...axiom, [SIG_COMMENT]);
+
+    // A Host's share divides by everything it reported, so the filter comes after the split.
+    expect(weights.indexOf("reported = dcountif")).toBeLessThan(
+      weights.indexOf("| where signature in (")
+    );
+
+    const floor = { minHostsToOpen: 3, minRegistrationDays: 3 };
+
+    expect(`${weights}${rankedCrashWeightsApl(...axiom, floor, 200)}`).not.toContain("frames");
 
     expect(redisCommands.some((cmd) => cmd[0] === "EVAL")).toBe(true);
 

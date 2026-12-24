@@ -1,5 +1,5 @@
 /**
- * The share sheet's invite and a person's renew or revoke under interleavings (14-7, ADR 0143):
+ * The share sheet's invite and a person's renew, revoke or new role under interleavings (14-7, ADR 0143):
  * presses while one is out, replies in any order, the sheet closed between a press and its reply,
  * and shares read again only after a change the Host took.
  */
@@ -104,6 +104,7 @@ const sheet = host<App, Act, null, Snap>({
     bridge.answerOk("sharing.sharedSessions", []);
     bridge.answer("sharing.renew", held("renew"));
     bridge.answer("sharing.revoke", held("revoke"));
+    bridge.answer("sharing.setRole", ({ role }) => held(role)());
     // The header read this Host's shares at its connection.
     void refreshSharedSessions(hostKey, 1);
     bridge.answer("sharing.share", ({ login }) => {
@@ -283,6 +284,7 @@ export default test<Act, State, { sheet: typeof sheet }>({
       choice<Act>({ op: "close" }, 1),
       choice<Act>({ op: "person", act: "renew" }, 2),
       choice<Act>({ op: "person", act: "revoke" }, 2),
+      choice<Act>({ op: "person", act: "commenter" }, 2),
     ];
 
     for (const index of w.state.personOut) {

@@ -11,6 +11,7 @@ import { gitExecutable } from "./executable.ts";
 import { handleGitDiff, handleGitStatus } from "./GitRpcs.ts";
 import { findRepoRoot, gitText, mayBeInWorkTree, runGitRaw } from "./git.ts";
 import { globalOptions } from "./safeConfig/index.ts";
+import { snapshotWorkingTree } from "./snapshot.ts";
 import { parsePorcelainV2 } from "./status.ts";
 import { commitAll, makeRepo, removeTempDir, tempDir, write } from "./testing.ts";
 
@@ -49,6 +50,18 @@ const sessionId = SessionId.make("s1");
 const turnId = TurnId.make("t1");
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+test("a snapshot in the middle of `git init` doesn't keep the parent as the repository", async () => {
+  const parent = await repo({ "a.txt": "a\n" });
+  const child = join(parent, "child");
+  write(child, "own.txt", "own\n");
+  // git writes HEAD before `objects` and `refs`, and takes the parent until all three are there.
+  write(child, ".git/HEAD", "ref: refs/heads/main\n");
+  expect(realpathSync((await snapshotWorkingTree(child))!.root)).toBe(realpathSync(parent));
+
+  await gitText(child, ["init", "-q"]);
+  expect(realpathSync((await snapshotWorkingTree(child))!.root)).toBe(realpathSync(child));
+});
 
 describe("mayBeInWorkTree", () => {
   test("finds .git upwards (a directory, or a worktree's file) and nothing outside repos", async () => {

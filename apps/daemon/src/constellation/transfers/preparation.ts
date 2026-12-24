@@ -7,11 +7,15 @@ import { ConstellationWorktrees, gitOperation, transferError } from "../worktree
 import { startIntegration, verifiedLeadPath } from "../leadCheckout.ts";
 import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
-import { workerClaimChecks } from "../claimDraft.ts";
+import { receiptBelongsTo, sameCommand, workerClaimChecks } from "../claimDraft.ts";
 import { finding, refusal } from "../decision.ts";
 import { RelayFacts } from "./outbox.ts";
 import { TransferStorage, decodeReceipt } from "./storage.ts";
-import { ConstellationOutboxPacket, ConstellationTransferError } from "@polaris/protocol";
+import {
+  CheckReceipt,
+  ConstellationOutboxPacket,
+  ConstellationTransferError,
+} from "@polaris/protocol";
 import { cleanupCommittedWorktrees } from "./cleanup.ts";
 import { Schema } from "effect";
 
@@ -76,7 +80,7 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
 
       if (Predicate.isTagged(command, "WorkerClaim")) {
         if (attempt.hostId === hostId) {
-          yield* workerClaimChecks(store, attempt, command.claim.receipts);
+          checks.push(...(yield* workerClaimChecks(store, attempt, command.claim.receipts)));
           probe = yield* worktrees.probeClaim(attempt).pipe(Effect.mapError(mapError));
         } else if (
           relay !== null &&
@@ -103,6 +107,9 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
 
         if (findings.length > 0) return yield* refusal(record, findings);
 
+        if (attempt.hostId === hostId)
+          yield* workerClaimChecks(store, attempt, addedOfWorker(attempt, command.action.receipts));
+
         const accepted = yield* acceptedChecks(
           record,
           attempt,
@@ -126,6 +133,21 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
     }) satisfies ConstellationRuntimeService["prepare"],
   } satisfies ConstellationRuntimeService;
 });
+
+/** The worker's commands an Accept cites beyond the Claim's own, which were checked as it came. */
+const addedOfWorker = (
+  attempt: import("@polaris/protocol").Attempt,
+  receipts: ReadonlyArray<CheckReceipt>
+) => {
+  const claimed = (attempt.claim?.receipts ?? []).filter(CheckReceipt.guards.Verified);
+
+  return receipts
+    .filter(CheckReceipt.guards.Verified)
+    .filter(
+      ({ item }) =>
+        receiptBelongsTo(item, attempt) && !claimed.some((c) => sameCommand(c.item, item))
+    );
+};
 
 /** Prepare the Plan's integration target before its first event records the branch. */
 const startBranch = Effect.fnUntraced(function* (

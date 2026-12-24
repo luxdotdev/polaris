@@ -1,7 +1,7 @@
-import { Command, CommandId, type SessionId } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import { Command, CommandId, Sequence, type SessionId } from "@polaris/protocol";
+import { Effect, Exit, Predicate } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
-import type { Rejection } from "./commitOptions.ts";
+import { CommitResult, type Rejection } from "./commitOptions.ts";
 import { RejectionJson, storeError } from "./projection.ts";
 import { isResetReceipt } from "./resetReceipt.ts";
 
@@ -28,6 +28,14 @@ export interface Receipt {
   readonly sequence: number | null;
   readonly rejection: Rejection | null;
 }
+
+/** What a command whose receipt is already written answers. */
+const replayed = ({ sequence, rejection }: Receipt): Exit.Exit<CommitResult, Rejection> =>
+  rejection === null
+    ? Exit.succeed(
+        CommitResult.Duplicate({ sequence: sequence === null ? null : Sequence.make(sequence) })
+      )
+    : Exit.fail(rejection);
 
 /** The part of a commit batch its receipts are read from and written to. */
 interface ReceiptBatch {
@@ -80,7 +88,13 @@ export const commandReceipts = (sql: SqlClient.SqlClient) => {
       write(batch, commandId, { sequence, rejection: null });
   });
 
-  return { find, write, alias };
+  /** The answer of a command already receipted, or undefined when it has yet to be decided. */
+  const replay = (batch: ReceiptBatch, commandId: CommandId) =>
+    Effect.map(find(batch, commandId), (receipt) =>
+      receipt === undefined ? undefined : replayed(receipt)
+    );
+
+  return { replay, write, alias };
 };
 
 /**

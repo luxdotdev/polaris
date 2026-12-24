@@ -1,6 +1,7 @@
 import {
   Attempt,
   type AttemptId,
+  CheckReceipt,
   Claim,
   Constellation,
   type ConstellationCommand,
@@ -245,6 +246,33 @@ export const claimMetadata = (claim: Claim) =>
     summary: PRIVATE_WORKER_TEXT,
   });
 
+/** What an Accept added to the Claim's receipts came from whoever accepted, not the worker. */
+const allowsAdded = (
+  allow: WorkerText,
+  { id, claim, receipts }: Attempt,
+  record: ConstellationRecord | undefined
+) =>
+  allowsSources(
+    allow,
+    record?.outcomeSources.get(id),
+    receipts.length > (claim?.receipts.length ?? 0)
+  );
+
+const acceptedReceipts = (allow: WorkerText, { claim, receipts }: Attempt, added: boolean) =>
+  receipts.filter(
+    (receipt, index) =>
+      (index < (claim?.receipts.length ?? 0) || added) &&
+      (!CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true))
+  );
+
+/** A failed check keeps its place in the count when its label is withheld. */
+const acceptedFailures = ({ claim, failedChecks }: Attempt, added: boolean) =>
+  added
+    ? failedChecks
+    : failedChecks.map((label) =>
+        claim?.receipts.some((receipt) => receipt.label === label) ? label : PRIVATE_WORKER_TEXT
+      );
+
 const projectAttempt = (
   allow: WorkerText,
   attempt: Attempt,
@@ -263,9 +291,12 @@ const projectAttempt = (
   const handedUpReason = handUpReason(record, attempt, allow);
   const inspection = projectInspection(attempt.inspection, allow);
   const visible = allow(sessionId, hasText);
+  const added = allowsAdded(allow, attempt, record);
+  const shownReceipts = visible ? acceptedReceipts(allow, attempt, added) : [];
 
   if (
     visible &&
+    shownReceipts.length === receipts.length &&
     reason === attempt.rejectionReason &&
     settled === attempt.settleReason &&
     handedUpReason === attempt.handedUpReason &&
@@ -280,8 +311,8 @@ const projectAttempt = (
     handedUpReason,
     inspection,
     claim: visible || claim == null ? claim : claimMetadata(claim),
-    receipts: visible ? receipts : [],
-    failedChecks: visible ? failedChecks : [],
+    receipts: shownReceipts,
+    failedChecks: visible ? acceptedFailures(attempt, added) : [],
     blockedReason: visible || blockedReason == null ? blockedReason : PRIVATE_WORKER_TEXT,
   });
 };

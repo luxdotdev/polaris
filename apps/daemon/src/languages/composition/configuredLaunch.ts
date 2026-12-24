@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import type { LanguageExecutable } from "@polaris/protocol";
+import { sameFile } from "../../files/sameFile.ts";
 import type { DiscoveryFacts } from "../discovery/index.ts";
 import type { LaunchAdmissionRequest, LaunchSelectionLease } from "../runtime/launchAdmission.ts";
 import type { createSelectionLedger } from "../install/selection-ledger.ts";
@@ -43,7 +44,7 @@ export function configuredLaunchAdapters(ledger: ReturnType<typeof createSelecti
 
       if (executable === null)
         throw failure("missing-prerequisite", "Configured executable is unavailable");
-      const captured = await stat(executable);
+      const captured = await stat(executable, { bigint: true });
 
       const identity =
         "sha256:" +
@@ -51,11 +52,11 @@ export function configuredLaunchAdapters(ledger: ReturnType<typeof createSelecti
           .update(
             JSON.stringify([
               executable,
-              captured.dev,
-              captured.ino,
-              captured.size,
-              captured.mtimeMs,
-              captured.ctimeMs,
+              String(captured.dev),
+              String(captured.ino),
+              String(captured.size),
+              String(captured.mtimeNs),
+              String(captured.ctimeNs),
               launch.argv,
               launch.environment,
               request.context.configurationFingerprint,
@@ -79,7 +80,7 @@ export function configuredLaunchAdapters(ledger: ReturnType<typeof createSelecti
           if (signal.aborted)
             throw failure("cancelled", "Configured provider launch was cancelled");
           lease.assertCurrent();
-          const current = await stat(executable);
+          const current = await stat(executable, { bigint: true });
           const canonical = await realpath(executable);
           await access(executable, constants.X_OK);
           lease.assertCurrent();
@@ -87,11 +88,10 @@ export function configuredLaunchAdapters(ledger: ReturnType<typeof createSelecti
           if (
             !current.isFile() ||
             canonical !== executable ||
-            current.dev !== captured.dev ||
-            current.ino !== captured.ino ||
+            !sameFile(current, captured) ||
             current.size !== captured.size ||
-            current.mtimeMs !== captured.mtimeMs ||
-            current.ctimeMs !== captured.ctimeMs
+            current.mtimeNs !== captured.mtimeNs ||
+            current.ctimeNs !== captured.ctimeNs
           )
             throw failure("conflict", "Configured executable changed before launch", true);
           await reservation.validate(signal);

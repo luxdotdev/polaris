@@ -184,7 +184,7 @@ export const story = () => {
       constellationId: CID,
       attemptId: first().id,
       question: new ConstellationQuestion({
-        id: "base",
+        id: "q1",
         to: "lead",
         text: "Which base?",
         blocking: false,
@@ -197,7 +197,7 @@ export const story = () => {
       constellationId: CID,
       action: AnswerAction.cases.Question.make({
         attemptId: first().id,
-        questionId: "base",
+        questionId: "q1",
         text: "Use main.",
       }),
     }),

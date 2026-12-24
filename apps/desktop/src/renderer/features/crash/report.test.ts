@@ -6,8 +6,12 @@ import { tmpdir } from "node:os";
 import { createCrashPrompts, offerRendererCrash } from "../../../main/crashes/prompt.ts";
 import type { CrashPrompt } from "../../../shared/crashPrompt.ts";
 import { Option } from "effect";
-import { decodeRendererCrash, type RendererCrash } from "../../../shared/crash.ts";
-import { reportCrash } from "./report.ts";
+import {
+  CRASH_MESSAGE_MAX,
+  decodeRendererCrash,
+  type RendererCrash,
+} from "../../../shared/crash.ts";
+import { crashReport, reportCrash } from "./report.ts";
 
 const sent: Array<RendererCrash> = [];
 
@@ -40,10 +44,10 @@ test("a crash in Polaris code carries a Crash Signature main can decode", () => 
 
 test("the same crash from another install, at other lines, has the same signature", () => {
   withBridge();
-  reportCrash({ kind: "error", message: "a", stack: polarisStack });
+  reportCrash({ kind: "error", message: "x is undefined", stack: polarisStack });
   reportCrash({
     kind: "error",
-    message: "a",
+    message: "x is undefined",
     stack: polarisStack
       .replaceAll("/Applications/Polaris.app", "/Users/sam/Apps/Polaris.app")
       .replace(":10:5", ":88:12"),
@@ -74,7 +78,7 @@ test("served renderer assets produce the packaged signature, not other origins",
     });
   }
 
-  reportCrash({ kind: "error", message: "boom", stack: polarisStack });
+  reportCrash({ kind: "error", message: "x is undefined", stack: polarisStack });
   expect(sent[0]?.signature).toEqual(sent[2]?.signature);
   expect(sent[1]?.signature).toBeUndefined();
   const dir = mkdtempSync(join(tmpdir(), "polaris-renderer-prompt-"));
@@ -93,4 +97,20 @@ test("served renderer assets produce the packaged signature, not other origins",
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("V-455: stack lines inside an error's message never choose its signature", () => {
+  withBridge();
+  const frames = polarisStack.slice(polarisStack.indexOf("\n"));
+  const forged = "refused\n    at pick (app://polaris/assets/index-3fa9c1d2.js:1:1)";
+  const cut = `${forged}${"x".repeat(CRASH_MESSAGE_MAX)}`;
+
+  reportCrash({ kind: "error", message: "x is undefined", stack: polarisStack });
+  reportCrash({ kind: "error", message: forged, stack: `HostError: ${forged}${frames}` });
+  reportCrash({ kind: "error", message: forged, stack: `HostError: ${forged}` });
+  reportCrash({ kind: "error", message: "renamed", stack: `HostError: ${forged}${frames}` });
+  reportCrash(crashReport("error", Object.assign(new Error(cut), { stack: `Error: ${cut}` })));
+
+  const [real, ...others] = sent.map((report) => report.signature);
+  expect(others).toEqual([real, undefined, undefined, undefined]);
 });

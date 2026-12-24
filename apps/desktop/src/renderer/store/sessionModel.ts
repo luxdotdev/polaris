@@ -456,6 +456,7 @@ const fold = (event: DomainEvent): Fold =>
       VulnerabilityReopened: () => same,
       VulnerabilityFixed: () => same,
       VulnerabilitiesMerged: () => same,
+      DataAccessRevoked: () => same,
       // Schedule events are the Host's (ENG-1512).
       ScheduleCreated: () => same,
       ScheduleChanged: () => same,

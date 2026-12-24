@@ -19,10 +19,13 @@ import { Schema } from "effect";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Most signatures without an issue considered per run, by established Hosts (V-462, V-489). */
+/** Most signatures without an issue considered per run, by weight (V-462, V-489). */
 export const SUMMARY_LIMIT = 200;
 
 const BREAKDOWN_LIMIT = 5_000;
+
+/** Signatures counted per Host; ingest's 5 crash stacks a day keep a Host far below it. */
+const HOST_SIGNATURES = 1_000;
 
 /** Signatures named in one query's filter. */
 const SIGNATURE_BATCH = 200;
@@ -59,6 +62,11 @@ const WindowSummaryRow = Schema.Struct({
   establishedHosts: HostCount,
   firstSeen: IsoTimestamp,
   lastSeen: IsoTimestamp,
+});
+
+const WeightRow = Schema.Struct({
+  signature: CrashSignature,
+  weight: Schema.Finite.check(Schema.isGreaterThan(0)),
 });
 
 const VersionRow = Schema.Struct({
@@ -130,6 +138,11 @@ export interface RollingCrashSummary {
   readonly establishedHosts: number;
   /** Registration days behind `establishedHosts`; filing needs several distinct ones (V-487). */
   readonly registrations: ReadonlyArray<CrashRegistration>;
+  /**
+   * Orders filing, never allows it (V-489): one point per registration day behind the crash, divided
+   * by how many signatures that day's most focused installation reported. 0 when none is established.
+   */
+  readonly weight: number;
   readonly firstSeen: string;
   readonly lastSeen: string;
   readonly versions: ReadonlyArray<VersionCrashCount>;
@@ -148,6 +161,8 @@ export interface CrashSummaryRequest {
   readonly windowDays: number;
   /** Fewest established Hosts a signature without an issue needs to be returned. */
   readonly minHostsToOpen: number;
+  /** Fewest days those Hosts must have registered on. */
+  readonly minRegistrationDays: number;
   /** Every one that isn't canceled is returned if it crashed in the window, whatever its rank. */
   readonly tracked: ReadonlyArray<TrackedSignature>;
 }
@@ -220,33 +235,63 @@ const crashRows = (dataset: string, window: CrashQueryWindow, extra: string) => 
   `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")})${extra}`,
 ];
 
-const countsBySignature = [
+/**
+ * Weights signatures by the established Hosts behind them, each Host sharing one vote between the
+ * signatures it reported (V-489). A union matches the Hosts, as in `crashRegistrationsApl`.
+ */
+const weightRows = (dataset: string, reportsDataset: string, window: CrashQueryWindow) => [
+  establishedHostsApl(reportsDataset, window.endDay, 'host, registered, signature = ""'),
+  ...crashRows(dataset, window, ""),
   `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
-  `| summarize ts = min(_time) by signature, crashReportId, host`,
-  `| extend established = host in (Established)`,
-  `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established), firstSeen = min(ts), lastSeen = max(ts) by signature`,
+  `| project host, registered = -1, signature`,
+  `| union (Established)`,
+  `| summarize registered = max(registered), reported = dcountif(signature, isnotempty(signature)), signatures = make_set(signature, ${HOST_SIGNATURES}) by host`,
+  `| where registered >= 0 and reported > 0`,
+  `| extend share = 1.0 / reported`,
+  `| mv-expand signatures`,
+  `| extend signature = tostring(signatures)`,
+  `| where isnotempty(signature)`,
 ];
 
-/** Window-level counts for the signatures with the most established Hosts; IDs stay in Axiom. */
-export function rankedCrashCountsApl(
+const weightBySignature = [
+  `| summarize hosts = count(), share = max(share) by signature, registered`,
+  `| summarize establishedHosts = sum(hosts), registrationDays = count(), weight = sum(share) by signature`,
+];
+
+/** The heaviest signatures that could open an issue; IDs stay in Axiom. */
+export function rankedCrashWeightsApl(
   dataset: string,
   reportsDataset: string,
   window: CrashQueryWindow,
-  minEstablishedHosts: number,
+  floor: Pick<CrashSummaryRequest, "minHostsToOpen" | "minRegistrationDays">,
   limit: number
 ): string {
   return [
-    establishedHostsApl(reportsDataset, window.endDay),
-    ...crashRows(dataset, window, ""),
-    ...countsBySignature,
-    `| where establishedHosts >= ${minEstablishedHosts}`,
-    `| order by establishedHosts desc, affectedHosts desc, crashes desc`,
+    ...weightRows(dataset, reportsDataset, window),
+    ...weightBySignature,
+    `| where establishedHosts >= ${floor.minHostsToOpen} and registrationDays >= ${floor.minRegistrationDays}`,
+    `| order by weight desc, establishedHosts desc, signature asc`,
     `| limit ${limit}`,
   ].join("\n");
 }
 
-/** Window-level counts for the given signatures, with no floor and no ranking. */
-export function trackedCrashCountsApl(
+/** Weights of the given signatures, with no floor and no ranking. */
+export function crashWeightsApl(
+  dataset: string,
+  reportsDataset: string,
+  window: CrashQueryWindow,
+  signatures: ReadonlyArray<CrashSignature>
+): string {
+  return [
+    ...weightRows(dataset, reportsDataset, window),
+    signatureFilter(signatures),
+    ...weightBySignature,
+    `| limit ${BREAKDOWN_LIMIT}`,
+  ].join("\n");
+}
+
+/** Window-level counts for the given signatures. */
+export function crashCountsApl(
   dataset: string,
   reportsDataset: string,
   window: CrashQueryWindow,
@@ -256,7 +301,10 @@ export function trackedCrashCountsApl(
     establishedHostsApl(reportsDataset, window.endDay),
     ...crashRows(dataset, window, ""),
     signatureFilter(signatures),
-    ...countsBySignature,
+    `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
+    `| summarize ts = min(_time) by signature, crashReportId, host`,
+    `| extend established = host in (Established)`,
+    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established), firstSeen = min(ts), lastSeen = max(ts) by signature`,
     `| limit ${BREAKDOWN_LIMIT}`,
   ].join("\n");
 }
@@ -412,7 +460,7 @@ interface QuerySpan {
   readonly endTime: string;
 }
 
-type SummaryRow = typeof WindowSummaryRow.Encoded;
+type SummaryRow = typeof WindowSummaryRow.Encoded & { readonly weight: number };
 
 function chunk<T>(items: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
@@ -420,24 +468,19 @@ function chunk<T>(items: ReadonlyArray<T>, size: number): ReadonlyArray<Readonly
   );
 }
 
-/** Totals for every tracked signature, then the highest-ranked ones that have no issue yet. */
+/** Totals for every tracked signature, then the heaviest ones that have no issue yet. */
 async function loadTotals(
   config: CrashSourceConfig,
   window: CrashQueryWindow,
   span: QuerySpan,
-  { tracked, minHostsToOpen }: CrashSummaryRequest
+  request: CrashSummaryRequest
 ): Promise<ReadonlyArray<SummaryRow>> {
-  const known = new Set(tracked.map((entry) => entry.signature));
-  const followed = tracked.filter((entry) => !entry.canceled).map((entry) => entry.signature);
-  const rows: Array<SummaryRow> = [];
+  const { dataset, reportsDataset } = config;
+  const known = new Set(request.tracked.map((entry) => entry.signature));
 
-  for (const batch of chunk(followed, SIGNATURE_BATCH)) {
-    const apl = trackedCrashCountsApl(config.dataset, config.reportsDataset, window, batch);
-
-    rows.push(
-      ...(await queryApl(config, { apl, ...span, rowLimit: BREAKDOWN_LIMIT }, WindowSummaryRow))
-    );
-  }
+  const followed = request.tracked
+    .filter((entry) => !entry.canceled)
+    .map((entry) => entry.signature);
 
   // Room for every known signature, so ones that already have an issue never use up a place.
   const limit = Math.min(SUMMARY_LIMIT + known.size, BREAKDOWN_LIMIT - 1);
@@ -445,22 +488,38 @@ async function loadTotals(
   const ranked = await queryApl(
     config,
     {
-      apl: rankedCrashCountsApl(
-        config.dataset,
-        config.reportsDataset,
-        window,
-        minHostsToOpen,
-        limit
-      ),
+      apl: rankedCrashWeightsApl(dataset, reportsDataset, window, request, limit),
       ...span,
       rowLimit: limit + 1,
     },
-    WindowSummaryRow
+    WeightRow
   );
 
-  const candidates = ranked.filter((row) => !known.has(CrashSignature.make(row.signature)));
+  const candidates = ranked
+    .filter((row) => !known.has(CrashSignature.make(row.signature)))
+    .slice(0, SUMMARY_LIMIT);
 
-  return [...rows, ...candidates.slice(0, SUMMARY_LIMIT)];
+  const weights = new Map(candidates.map((row) => [row.signature, row.weight]));
+  const wanted = { ...span, rowLimit: BREAKDOWN_LIMIT };
+
+  for (const batch of chunk(followed, SIGNATURE_BATCH)) {
+    const apl = crashWeightsApl(dataset, reportsDataset, window, batch);
+
+    for (const row of await queryApl(config, { apl, ...wanted }, WeightRow))
+      weights.set(row.signature, row.weight);
+  }
+
+  const signatures = [...followed, ...candidates.map((row) => CrashSignature.make(row.signature))];
+  const totals: Array<SummaryRow> = [];
+
+  for (const batch of chunk(signatures, SIGNATURE_BATCH)) {
+    const apl = crashCountsApl(dataset, reportsDataset, window, batch);
+
+    for (const row of await queryApl(config, { apl, ...wanted }, WindowSummaryRow))
+      totals.push({ ...row, weight: weights.get(row.signature) ?? 0 });
+  }
+
+  return totals;
 }
 
 /** One day's window at a time, so a day packed with junk rows can't hide the others. */
@@ -647,6 +706,7 @@ export function createAxiomCrashSource(config: CrashSourceConfig): RollingCrashS
         registrations: (registrationsBySig.get(signature) ?? []).map(
           ({ appVersion, channel, day }) => ({ appVersion, channel, day })
         ),
+        weight: total.weight,
         firstSeen: total.firstSeen,
         lastSeen: total.lastSeen,
         versions,

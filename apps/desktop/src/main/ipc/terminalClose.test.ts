@@ -1,82 +1,141 @@
 import { expect, test } from "bun:test";
-import { type HostConnection, type LiveSession, NotConnected } from "@polaris/client";
-import { Deferred, Effect, Exit, Layer, ManagedRuntime, SubscriptionRef } from "effect";
-import type { HostView, IpcError } from "../../shared/api.ts";
-import { HostDirectory } from "../hosts.ts";
-import { type RequestContext, requestHandlers, requestRunner } from "./requests.ts";
-
-const closed: Array<string> = [];
-
-const firstClose = Promise.withResolvers<void>();
-
-const client: Pick<LiveSession["client"], "terminal.close"> = {
-  "terminal.close": ({ terminalId }) =>
-    Effect.sync(() => {
-      closed.push(terminalId);
-      firstClose.resolve();
-    }),
-};
-
-const fixture = Effect.gen(function* () {
-  const back = yield* Deferred.make<LiveSession>();
-  let live: LiveSession | null = null;
-
-  // SAFETY: closeTerminal reads only `session` and `awaitSession` of a connection.
-  const connection = {
-    key: "vm",
-    session: Effect.suspend(() =>
-      live === null
-        ? Effect.fail(new NotConnected({ state: "reconnecting" } as never))
-        : Effect.succeed(live)
-    ),
-    awaitSession: Deferred.await(back),
-  } satisfies Pick<HostConnection, "key" | "session" | "awaitSession"> as HostConnection;
-
-  const views = yield* SubscriptionRef.make<ReadonlyArray<HostView>>([]);
-
-  const directory = Layer.succeed(HostDirectory)(
-    HostDirectory.of({
-      views,
-      entry: () => undefined,
-      connection: () => Effect.succeed(connection),
-      add: () => Effect.void,
-      remove: () => Effect.void,
-    })
-  );
-
-  // SAFETY: the Host returns with a session whose client answers only `terminal.close`.
-  const session = { client } as LiveSession;
-
-  const reconnect = Effect.sync(() => {
-    live = session;
-  }).pipe(Effect.andThen(Deferred.succeed(back, session)));
-
-  return { directory, reconnect };
-});
-
-// SAFETY: the terminal.close handler reads nothing from the request context.
-const handlers = requestHandlers({} as RequestContext);
+import { DaemonDefect } from "@polaris/client";
+import { NotFound, Unsupported } from "@polaris/protocol";
+import { Effect, Exit } from "effect";
+import { type Close, clientError, fixture, lost } from "./terminalClose.testing.ts";
 
 test("V-343: a terminal closed while its Host is away is closed on the Host when it reconnects", async () => {
-  const { directory, reconnect } = await Effect.runPromise(fixture);
-  const runtime = ManagedRuntime.make(directory);
-  const close = requestRunner(handlers, "terminal.close");
+  await using host = await fixture();
 
-  // SAFETY: the terminal.close handler uses only HostDirectory of the client services.
-  const closing = close({ hostKey: "vm", terminalId: "t1" }) as Effect.Effect<
-    null,
-    IpcError,
-    HostDirectory
-  >;
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  expect(host.closed).toEqual([]);
 
-  const exit = await runtime.runPromiseExit(closing);
+  await host.connect();
+  await host.closes(1);
 
-  expect(Exit.isSuccess(exit)).toBeTrue();
-  expect(closed).toEqual([]);
-
-  await Effect.runPromise(reconnect);
-  await firstClose.promise;
-
-  expect(closed).toEqual(["t1"]);
-  await runtime.dispose();
+  expect(host.closed).toEqual(["a:t1"]);
 });
+
+test("V-343: a close whose link is lost during the call is sent once the Host is back", async () => {
+  await using host = await fixture();
+  let attempts = 0;
+
+  const failing: Close = (input) =>
+    Effect.suspend(() => {
+      attempts++;
+
+      return lost(input);
+    });
+
+  // The lost session is still the published one when its call fails.
+  await host.connect({ close: failing });
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  await host.disconnect();
+  // That one is lost during the call too.
+  await host.connect({ close: failing });
+
+  while (attempts < 2) await Bun.sleep(1);
+  await host.disconnect();
+  await host.connect();
+  await host.closes(1);
+
+  expect(host.closed).toEqual(["a:t1"]);
+  expect(attempts).toBe(2);
+});
+
+test("V-343: a kept close follows its Host when changed settings replace the connection", async () => {
+  await using host = await fixture();
+
+  await host.connect();
+  await host.disconnect();
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  await host.replace();
+  await host.replace();
+  await host.connect();
+  await host.closes(1);
+
+  expect(host.closed).toEqual(["a:t1"]);
+});
+
+test("V-346: replacing a connected Host's connection twice still closes the terminal it ended", async () => {
+  await using host = await fixture();
+
+  await host.connect();
+  expect(Exit.isSuccess(await host.open())).toBeTrue();
+  await host.replace();
+  await host.quiet();
+  // The sign-in closes on the disconnect, when the new connection has seen no Host yet.
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  await host.replace();
+  await host.connect();
+  await host.closes(1);
+
+  expect(host.closed).toEqual(["a:t1"]);
+});
+
+test("V-343: a close made while the connection is being replaced is kept", async () => {
+  await using host = await fixture();
+
+  await host.connect();
+  const replacing = await host.replaceSlowly();
+
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  await replacing.finish();
+  await host.connect();
+  await host.closes(1);
+
+  expect(host.closed).toEqual(["a:t1"]);
+});
+
+test("a kept close never reaches another Host under the same key", async () => {
+  await using host = await fixture();
+
+  await host.connect();
+  await host.disconnect();
+  await host.close();
+  await host.remove();
+  await host.replace();
+  await host.connect({ hostId: "b" });
+  await host.quiet();
+  expect(host.closed).toEqual([]);
+
+  await host.replace();
+  await host.connect({ hostId: "a" });
+  await host.closes(1);
+
+  expect(host.closed).toEqual(["a:t1"]);
+});
+
+test("a terminal opened here is not closed on another Host that is connected under its key", async () => {
+  await using host = await fixture();
+
+  await host.connect();
+  expect(Exit.isSuccess(await host.open())).toBeTrue();
+  await host.replace();
+  await host.connect({ hostId: "b" });
+
+  expect(Exit.isSuccess(await host.close())).toBeTrue();
+  await host.quiet();
+  expect(host.closed).toEqual([]);
+});
+
+test("a close on a Host that was removed is refused", async () => {
+  await using host = await fixture();
+
+  await host.remove();
+
+  expect(Exit.isFailure(await host.close())).toBeTrue();
+});
+
+for (const [name, error] of [
+  ["the terminal is gone", new NotFound({ what: "terminal", id: "t1" })],
+  ["the Daemon can't close terminals", clientError(new Unsupported({ capability: "terminals" }))],
+  ["the call breaks the connection", clientError(new DaemonDefect({ defect: "unknown tag" }))],
+] as const) {
+  test(`a close the Host answers is not kept: ${name}`, async () => {
+    await using host = await fixture();
+
+    await host.connect({ close: () => Effect.fail(error) });
+    expect(Exit.isFailure(await host.close())).toBeTrue();
+  });
+}

@@ -1,17 +1,19 @@
 /**
- * The list: the empty query's sections, or a query's results. Each row has the focus diamond,
+ * The list: rows under headings (the empty query's sections, or what Tab looked inside), or a
+ * query's results. Each row has the focus diamond,
  * its glyph, the title, where it lives and its meta lane; a Lead nests its needs-you workers.
  */
 import type { SessionId } from "@polaris/protocol";
-import { Celestial, cn, sessionCelestial } from "@polaris/ui";
+import { BranchIcon, Celestial, cn, sessionCelestial, SeverityGlyph } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { modKey } from "../../../../shared/chord.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { matchSpans } from "../model/ranking.ts";
-import { type MissionItem, type Section, SECTION_LABELS } from "../model/types.ts";
+import type { MissionItem, ReviewItem } from "../model/types.ts";
+import { PullGlyph } from "../../pulls/ui/glyphs.tsx";
 import { metaTone, rowDetail, rowMeta, WORKER_ASK } from "./copy.ts";
 import { HOST_PLACE, SCHEDULE_PLACE, WORKSPACE_PLACE } from "./items.ts";
-import type { Row } from "./rows.ts";
+import type { ListGroup, Row } from "./rows.ts";
 
 const SessionMark = ({
   hostKey,
@@ -48,7 +50,14 @@ const placeGlyph = (item: Extract<MissionItem, { kind: "place" }>) => {
   return "›";
 };
 
-const GLYPH: Partial<Record<MissionItem["kind"], string>> = { action: ">", "dead-end": "+" };
+const FILE_GLYPH = "≡";
+
+const GLYPH: Partial<Record<MissionItem["kind"], string>> = {
+  action: ">",
+  "dead-end": "+",
+  turn: "↳",
+  "changed-file": FILE_GLYPH,
+};
 
 const DESKTOP_ONLY_GLYPH = { terminal: ">_", editor: "{}" } as const;
 
@@ -58,6 +67,22 @@ const glyphOf = (item: MissionItem) => {
   return item.kind === "desktop-only" ? DESKTOP_ONLY_GLYPH[item.feature] : "";
 };
 
+const reviewMark = (target: ReviewItem["target"]): ReactNode => {
+  if (target.kind === "pull") return <PullGlyph />;
+
+  return target.kind === "finding" ? (
+    <SeverityGlyph severity={target.severity} tone="text" />
+  ) : (
+    FILE_GLYPH
+  );
+};
+
+const glyphNode = (item: MissionItem): ReactNode => {
+  if (item.kind === "review") return reviewMark(item.target);
+
+  return item.kind === "worktree" ? <BranchIcon size={14} /> : (GLYPH[item.kind] ?? glyphOf(item));
+};
+
 const Mark = ({ item }: { readonly item: MissionItem }) => {
   if (item.kind === "session" || item.kind === "lead") {
     return (
@@ -65,11 +90,9 @@ const Mark = ({ item }: { readonly item: MissionItem }) => {
     );
   }
 
-  const glyph = GLYPH[item.kind] ?? glyphOf(item);
-
   return (
     <span className="text-text-subtle flex size-4 shrink-0 items-center justify-center font-mono text-[12px] leading-4">
-      {glyph}
+      {glyphNode(item)}
     </span>
   );
 };
@@ -191,7 +214,10 @@ const Label = ({ children }: { readonly children: ReactNode }) => (
 );
 
 export interface ListProps {
-  readonly sections: ReadonlyArray<Section> | null;
+  /** The rows under their headings; null lists `rows` without any. */
+  readonly groups: ReadonlyArray<ListGroup> | null;
+  /** What the rows are, for a screen reader. */
+  readonly label?: string;
   readonly rows: ReadonlyArray<Row>;
   readonly focusedId: string | null;
   readonly query: string;
@@ -207,7 +233,8 @@ export interface ListProps {
 }
 
 export const List = ({
-  sections,
+  groups,
+  label = "Places",
   rows,
   focusedId,
   query,
@@ -235,21 +262,16 @@ export const List = ({
   const body =
     rows.length === 0 ? (
       <div className="text-caption text-text-subtle px-row-x py-3">{empty}</div>
-    ) : sections === null ? (
+    ) : groups === null ? (
       rows.map(view)
     ) : (
-      sections.map((section) => (
-        <div
-          key={section.id}
-          role="group"
-          aria-label={SECTION_LABELS[section.id]}
-          className="flex flex-col"
-        >
+      groups.map((group) => (
+        <div key={group.id} role="group" aria-label={group.label} className="flex flex-col">
           <Label>
-            {SECTION_LABELS[section.id]}
-            {section.overflow > 0 ? ` · +${section.overflow}` : null}
+            {group.label}
+            {group.overflow > 0 ? ` · +${group.overflow}` : null}
           </Label>
-          {rows.filter((row) => row.section === section.id).map(view)}
+          {group.rows.map(view)}
         </div>
       ))
     );
@@ -258,7 +280,7 @@ export const List = ({
     <div
       id="mission-control-list"
       role="listbox"
-      aria-label="Places"
+      aria-label={label}
       onPointerMove={onPointerMove}
       onScroll={onScroll}
       // The rows' fill insets by row-x, so their content starts on the panel edge with the prompt.

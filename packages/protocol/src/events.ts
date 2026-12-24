@@ -9,6 +9,7 @@ import { queuedTurnEventFields } from "./queuedTurns.ts";
 import { constellationEventFields, resourceEventFields } from "./constellation/events.ts";
 import { ConstellationId } from "./constellation/domain.ts";
 import {
+  DataSourceApproval,
   AgentSession,
   BackgroundTask,
   ApprovalDecision,
@@ -98,6 +99,18 @@ export const DomainEvent = Schema.TaggedUnion({
   },
   SessionStartLimitChanged: { sessionId: SessionId, limit: Schema.NullOr(SessionStartLimit) },
   HostSessionStartLimitChanged: { limit: SessionStartLimit },
+  /**
+   * The user revoked agents' access to a data source and its server (ADR 0091): what was allowed or
+   * denied before it no longer counts. Left out of every stream; only the Daemon reads it.
+   * With `earlier`, it logs late a revoke older Daemons kept out of the log: that one rule ended, if
+   * it was decided at or before `through`, and nothing else changes.
+   */
+  DataAccessRevoked: {
+    target: DataSourceApproval,
+    earlier: Schema.optionalKey(
+      Schema.Struct({ rule: Schema.Literals(["target", "server"]), through: Sequence })
+    ),
+  },
   SessionStateChanged: {
     sessionId: SessionId,
     state: SessionState,

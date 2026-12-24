@@ -8,6 +8,7 @@ import { daemonCrashSource } from "./daemonCrashes.ts";
 const view = (recentCrashes: ReadonlyArray<{ at: number; signature: string }> = []) => ({
   key: "vm",
   label: "Linux VM",
+  kind: "ssh" as const,
   status: {
     state: "connected" as const,
     host: Schema.decodeUnknownSync(HostInfo)({
@@ -81,4 +82,15 @@ test("future times cannot outrank a current crash and malformed signatures are i
   observe(snapshot);
   observe(snapshot);
   expect(notices.map((n) => n.signature)).toEqual([CrashSignature.make("b".repeat(32))]);
+});
+
+test("V-455: only this computer's own Daemon vouches for the signature it reports", () => {
+  const notices: CrashNotice[] = [];
+  const observe = daemonCrashSource((n) => notices.push(n));
+  const crashed = view([{ at: Date.now(), signature: "a".repeat(32) }]);
+
+  for (const kind of ["local", "ssh", "wsl", "socket", "relay"] as const)
+    observe({ ...crashed, key: kind, kind });
+
+  expect(notices.map((n) => n.origin)).toEqual(["this-computer", "host", "host", "host", "host"]);
 });

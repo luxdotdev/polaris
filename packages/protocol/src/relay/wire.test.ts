@@ -1,13 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
-import { generateRelayIdentity, proveRelayKey, type RelayIdentity } from "./party/identity.ts";
+import {
+  generateRelayIdentity,
+  proveRelayKey,
+  proveToRelay,
+  type RelayIdentity,
+} from "./party/identity.ts";
 import {
   authMessage,
+  BOUND_NONCE_PREFIX,
+  boundAuthMessage,
   decodeClientControl,
   decodeDataFrame,
+  decodeNonce,
   encodeDataFrame,
+  fromBase64Url,
+  NONCE_BYTES,
   RELAY_WIRE_VERSION,
   RelayOp,
+  toBase64Url,
   verifyEd25519,
 } from "./wire.ts";
 
@@ -87,6 +98,27 @@ describe("relay wire", () => {
     );
     const stranger = generateRelayIdentity().publicKey;
     expect(await verifyEd25519(stranger, authMessage(nonce, "host"), proof)).toBe(false);
+  });
+
+  test("a proof for a relay that asks for bound ones verifies for the dialled origin only", async () => {
+    const identity = generateRelayIdentity();
+    const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
+    nonce.set(BOUND_NONCE_PREFIX);
+    const url = "wss://Relay.Example.com:443/v1";
+    const { sig, relay } = proveToRelay(identity, nonce, "device", url);
+    const signature = Option.getOrThrow(fromBase64Url(sig));
+
+    const verifies = (message: Uint8Array) => verifyEd25519(identity.publicKey, message, signature);
+
+    expect(relay).toBe("wss://relay.example.com");
+    expect(await verifies(boundAuthMessage(nonce, "device", "wss://relay.example.com"))).toBe(true);
+    expect(await verifies(boundAuthMessage(nonce, "device", "wss://evil.example.com"))).toBe(false);
+    expect(await verifies(boundAuthMessage(nonce, "host", "wss://relay.example.com"))).toBe(false);
+    expect(await verifies(authMessage(nonce, "device"))).toBe(false);
+  });
+
+  test.each([0, 31, 33, 64])("a nonce of %d bytes is not one to sign", (length) => {
+    expect(Option.isNone(decodeNonce(toBase64Url(new Uint8Array(length))))).toBe(true);
   });
 
   test("a garbage key or signature is a failed proof, not a throw", async () => {

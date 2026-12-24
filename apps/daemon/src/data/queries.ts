@@ -306,9 +306,9 @@ export const queries = Effect.gen(function* () {
       ),
     describe,
     queryStream,
-    awaitApproval: (id, timeout) =>
+    awaitApproval: (id, timeout, sessionId) =>
       approvals
-        .awaitApproval(id, timeout)
+        .awaitApproval(id, timeout, sessionId)
         .pipe(Effect.catch(() => Effect.succeed({ status: "pending" as const }))),
     recordOutside: Effect.fnUntraced(function* (input) {
       const ctx = yield* context(input.sessionId);

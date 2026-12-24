@@ -40,6 +40,7 @@ const logView = (entry: ShareLogEntry): ShareLogView => {
     Invited: (e): ShareLogView => ({ ...base, kind: "invited", detail: e.role }),
     Accepted: (): ShareLogView => ({ ...base, kind: "accepted", detail: null }),
     DeviceAdded: (e): ShareLogView => ({ ...base, kind: "device-added", detail: e.deviceName }),
+    DeviceRefused: (e): ShareLogView => ({ ...base, kind: "device-refused", detail: e.reason }),
     Renewed: (e): ShareLogView => ({ ...base, kind: "renewed", detail: e.expiresAt }),
     Granted: (e): ShareLogView => ({ ...base, kind: "granted", detail: e.role }),
     Revoked: (): ShareLogView => ({ ...base, kind: "revoked", detail: null }),

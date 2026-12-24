@@ -62,6 +62,9 @@ export const sessionDataTools = (
       id: Parameters<typeof queries.awaitApproval>[0],
       timeoutMs: number,
       sessionId: SessionId
-    ) => context(sessionId).pipe(Effect.flatMap(() => queries.awaitApproval(id, timeoutMs))),
+    ) =>
+      context(sessionId).pipe(
+        Effect.flatMap(() => queries.awaitApproval(id, timeoutMs, sessionId))
+      ),
   };
 };

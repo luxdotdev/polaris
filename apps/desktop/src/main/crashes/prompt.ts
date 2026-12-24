@@ -3,6 +3,7 @@
  * Signature per Host per week, never after "Don't ask about crashes". Both persist in one file.
  */
 import { join } from "node:path";
+import type { CrashOrigin } from "@polaris/feedback";
 import type { CrashSignature } from "@polaris/feedback/crashSignature";
 import type { TelemetryStatus } from "@polaris/protocol";
 import { Option, Schema } from "effect";
@@ -46,6 +47,7 @@ export interface CrashNotice {
   readonly hostLabel: string;
   readonly process: CrashPromptProcess;
   readonly signature: CrashSignature;
+  readonly origin: CrashOrigin;
   readonly telemetry?:
     | {
         readonly state: TelemetryStatus["state"];
@@ -86,6 +88,7 @@ export const offerRendererCrash = (
     hostLabel: "this computer",
     process: "client",
     signature: report.signature,
+    origin: "this-computer",
   });
 };
 
@@ -174,6 +177,7 @@ export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts =
         hostLabel: notice.hostLabel,
         process: notice.process,
         signature: notice.signature,
+        origin: notice.origin,
         crashReports:
           notice.process === "client"
             ? options.crashReports()

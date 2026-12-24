@@ -1,6 +1,7 @@
 import {
   inspecting,
   isLeaderless,
+  CheckReceipt,
   ConstellationEvent,
   type Task,
   type AttemptId,
@@ -13,6 +14,7 @@ import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
+import { receiptLine } from "./claimDraft.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import {
@@ -140,6 +142,21 @@ const reviewLines = (
   return lines;
 };
 
+/** Evidence an Accept took from the Lead's own commands, said as such (V-103). */
+const leadCheckLines = (attempt: Attempt, allow?: WorkerText) =>
+  attempt.receipts.flatMap((receipt) =>
+    CheckReceipt.guards.Verified(receipt) && receipt.ranBy === "lead"
+      ? [`  Check ${workerText(allow, receipt.item.sessionId, receiptLine(receipt))}`]
+      : []
+  );
+
+const claimCheckLines = (attempt: Attempt, allow?: WorkerText) =>
+  (attempt.claim?.receipts ?? []).flatMap((receipt) =>
+    CheckReceipt.guards.Verified(receipt)
+      ? [`  Check ${workerText(allow, attempt.sessionId, receiptLine(receipt))}`]
+      : []
+  );
+
 const failureLines = (
   record: ConstellationRecord,
   attempt: Attempt,
@@ -209,9 +226,12 @@ const attemptLines = (
 
   lines.push(...inspectionLines(attempt, allow));
 
+  if (attempt.state === "accepted") lines.push(...leadCheckLines(attempt, allow));
+
   if (attempt.claim !== null && attempt.state === "review")
     lines.push(
-      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${shown(workerText(allow, attempt.sessionId, attempt.claim.summary))}`
+      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${shown(workerText(allow, attempt.sessionId, attempt.claim.summary))}`,
+      ...claimCheckLines(attempt, allow)
     );
 
   return lines;

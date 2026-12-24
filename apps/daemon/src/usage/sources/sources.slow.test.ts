@@ -1,18 +1,21 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
 import { Clock, Effect, Fiber, Queue, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { usageCommand } from "./command.ts";
-import { startLimitSources } from "./index.ts";
+import type { SourceInventory } from "./cache.ts";
+import { type LimitSourceOptions, startLimitSources } from "./index.ts";
 import {
   agyOutput,
+  agyUsedIn,
   codexOutput,
   fakeSource,
   manualPollClock,
   printJson,
   publishFileScript,
+  SIGNED_OUT,
   waitForFile,
   withSourcePath,
 } from "./testing.ts";
@@ -42,8 +45,13 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
 
         const { codexbarFound, refresh } = yield* startLimitSources(
           {
-            env: { PATH: root, CLAUDE_CODE_OAUTH_TOKEN: "synthetic", POLARIS_HANDOFF: "synthetic" },
+            env: {
+              ...agyUsedIn(root),
+              CLAUDE_CODE_OAUTH_TOKEN: "synthetic",
+              POLARIS_HANDOFF: "synthetic",
+            },
             codexBarSetting: Effect.succeed(setting),
+            fallbackDirs: [],
           },
           (limit) => Queue.offer(readings, limit).pipe(Effect.asVoid)
         );
@@ -98,7 +106,11 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
         const reports = yield* Queue.unbounded<PlanLimit>();
 
         const { refresh } = yield* startLimitSources(
-          { env: { PATH: root, ...locales, ...rejected }, codexBarSetting: Effect.succeed(false) },
+          {
+            env: { ...agyUsedIn(root), ...locales, ...rejected },
+            fallbackDirs: [],
+            codexBarSetting: Effect.succeed(false),
+          },
           (limit) => Queue.offer(reports, limit).pipe(Effect.asVoid)
         );
 
@@ -116,7 +128,11 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
         yield* Effect.gen(function* () {
           const readings = yield* Queue.unbounded<PlanLimit>();
           yield* startLimitSources(
-            { searchPath: root, codexBarSetting: Effect.die("CodexBar missing") },
+            {
+              env: agyUsedIn(root),
+              fallbackDirs: [],
+              codexBarSetting: Effect.die("CodexBar missing"),
+            },
             (limit) => Queue.offer(readings, limit).pipe(Effect.asVoid)
           );
           yield* TestClock.adjust(299_999);
@@ -183,7 +199,7 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           const polls = yield* Queue.unbounded<{ source: string; decisionAt: bigint }>();
 
           const { refresh } = yield* startLimitSources(
-            { searchPath: root, codexBarSetting: Effect.succeed(null) },
+            { env: agyUsedIn(root), fallbackDirs: [], codexBarSetting: Effect.succeed(null) },
             () => Effect.void,
             () => Effect.void,
             ({ source }) => Queue.offer(polls, { source, decisionAt }).pipe(Effect.asVoid)
@@ -212,6 +228,127 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
           expect(readFileSync(agyRuns, "utf8")).toBe("start\nstart\n");
           expect(readFileSync(barRuns, "utf8")).toBe("start\nstart\n");
         }).pipe(Effect.provideService(Clock.Clock, observedClock));
+      })
+    ));
+
+  /** Polls once and says what the sources reported to the cache. */
+  const polledOnce = (options: Partial<LimitSourceOptions>) =>
+    Effect.gen(function* () {
+      const inventories: Array<SourceInventory> = [];
+
+      const { refresh } = yield* startLimitSources(
+        { fallbackDirs: [], codexBarSetting: Effect.succeed(true), ...options },
+        () => Effect.void,
+        () => Effect.void,
+        (inventory) => Effect.sync(() => void inventories.push(inventory))
+      );
+
+      yield* refresh;
+
+      return inventories;
+    });
+
+  /** CodexBar is polled after agy in a pass, so its inventory says agy's turn is over. */
+  const untilCodexBar = (inventories: ReadonlyArray<SourceInventory>) =>
+    Effect.gen(function* () {
+      while (!inventories.some(({ source }) => source === "codexbar"))
+        yield* Effect.sleep("10 millis");
+    });
+
+  test("agy is not run on a Host where the user never ran it, and is once they have (V-29)", () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const ran = join(root, "ran");
+        fakeSource(
+          root,
+          "agy",
+          `await Bun.write(${JSON.stringify(ran)}, ""); ${printJson(agyOutput)}`
+        );
+        fakeSource(root, "codexbar", printJson(codexOutput()));
+
+        yield* untilCodexBar(yield* polledOnce({ env: { HOME: root, PATH: root } }));
+        expect(existsSync(ran)).toBe(false);
+
+        yield* untilCodexBar(yield* polledOnce({ env: agyUsedIn(root) }));
+        expect(existsSync(ran)).toBe(true);
+      })
+    ));
+
+  test.each([
+    ["says it is signed out", SIGNED_OUT, [0]],
+    ["fails another way", "Error: network unreachable", []],
+  ] as const)(
+    "an agy that %s drops its cached windows only when signed out (V-29)",
+    (_, stderr, kept) =>
+      run(
+        Effect.gen(function* () {
+          const root = yield* withSourcePath;
+          fakeSource(root, "agy", `console.error(${JSON.stringify(stderr)}); process.exit(1);`);
+          fakeSource(root, "codexbar", printJson(codexOutput()));
+          const inventories = yield* polledOnce({ env: agyUsedIn(root) });
+          yield* untilCodexBar(inventories);
+
+          expect(
+            inventories.filter(({ source }) => source === "agy").map(({ keys }) => keys.size)
+          ).toEqual([...kept]);
+        })
+      )
+  );
+
+  test("POLARIS_ANTIGRAVITY picks the agy the source runs, as it picks the Harness's (V-21)", () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const own = join(root, "own");
+        mkdirSync(own);
+        const ran = join(root, "ran");
+
+        const says = (name: string) =>
+          `await Bun.write(${JSON.stringify(ran)}, "${name}"); ${printJson(agyOutput)}`;
+
+        fakeSource(root, "agy", says("on PATH"));
+        const chosen = fakeSource(own, "agy", says("chosen"));
+        fakeSource(root, "codexbar", printJson(codexOutput()));
+
+        const env = { ...agyUsedIn(root), POLARIS_ANTIGRAVITY: chosen };
+        yield* untilCodexBar(yield* polledOnce({ env }));
+        expect(readFileSync(ran, "utf8")).toBe("chosen");
+      })
+    ));
+
+  test("CodexBar off the PATH runs only from where no other account could plant it (V-21)", () =>
+    run(
+      Effect.gen(function* () {
+        const root = yield* withSourcePath;
+        const [dir, app] = [join(root, "brew"), join(root, "app")];
+        mkdirSync(dir, { mode: 0o755 });
+        mkdirSync(app, { mode: 0o755 });
+        const target = fakeSource(app, "codexbar", printJson(codexOutput()));
+        symlinkSync(target, join(dir, "codexbar"));
+
+        const found = Effect.map(
+          startLimitSources(
+            {
+              env: { HOME: root, PATH: join(root, "empty") },
+              fallbackDirs: [dir],
+              codexBarSetting: Effect.succeed(false),
+            },
+            () => Effect.void
+          ),
+          ({ codexbarFound }) => codexbarFound
+        );
+
+        expect(yield* found).toBe(true);
+
+        for (const path of [dir, app, target]) {
+          chmodSync(path, 0o757);
+          expect(yield* found).toBe(false);
+          chmodSync(path, 0o755);
+        }
+
+        rmSync(target);
+        expect(yield* found).toBe(false);
       })
     ));
 
@@ -312,7 +449,11 @@ test("no binaries means no timer or setting read, even if a Client watches", () 
 
       const found = yield* Effect.gen(function* () {
         const source = yield* startLimitSources(
-          { searchPath: root, codexBarSetting: Effect.die("unexpected setting read") },
+          {
+            env: agyUsedIn(root),
+            fallbackDirs: [],
+            codexBarSetting: Effect.die("unexpected setting read"),
+          },
           () => Effect.die("unexpected limit")
         );
 

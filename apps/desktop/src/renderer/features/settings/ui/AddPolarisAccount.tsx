@@ -131,6 +131,28 @@ const placed = (line: AccountLine) =>
     Failed: ({ message }) => ({ inside: null, below: `Couldn't sign in: ${message}` }),
   });
 
+/**
+ * The card's server: the user's choice, until the feed shows a sign-in run or fail on one. Then it
+ * is that sign-in's, so what is shown and what a retry uses are where it ran (V-345).
+ */
+const useServerChoice = ({ signIn, failure }: PolarisAccountsView) => {
+  const [own, setOwn] = useState(false);
+  const [address, setAddress] = useState("");
+  const [followed, setFollowed] = useState<string | null>(null);
+  const server = signIn?.server ?? failure?.server ?? null;
+  const attempt = server === null ? null : `${signIn === null ? "failed" : "running"} ${server}`;
+
+  if (attempt !== followed) {
+    setFollowed(attempt);
+
+    if (server !== null) setOwn(server !== POLARIS_CLOUD_ACCOUNTS_URL);
+
+    if (server !== null && server !== POLARIS_CLOUD_ACCOUNTS_URL) setAddress(server);
+  }
+
+  return { own, address, setOwn, setAddress };
+};
+
 export const AddPolarisAccount = ({
   view,
   phase,
@@ -138,15 +160,10 @@ export const AddPolarisAccount = ({
   readonly view: PolarisAccountsView;
   readonly phase: AddAccountPhase;
 }) => {
-  const [chosenOwn, setOwn] = useState(false);
-  const [draft, setDraft] = useState("");
+  const { own, address, setOwn, setAddress } = useServerChoice(view);
   // Why Main refused the last start, until the next one; the feed's own failure comes first.
   const [refused, setRefused] = useState<string | null>(null);
   const locked = flowRunning(phase);
-  // A running sign-in's server, never the card's choice, is shown and restarted on (V-345).
-  const running = view.signIn?.server ?? null;
-  const own = running === null ? chosenOwn : running !== POLARIS_CLOUD_ACCOUNTS_URL;
-  const address = running ?? draft;
   const server = own ? address.trim() : undefined;
   const ready = !own || address.trim() !== "";
 
@@ -245,7 +262,7 @@ export const AddPolarisAccount = ({
               value={address}
               disabled={locked}
               autoFocus
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => setAddress(event.target.value)}
               className="mt-1.5 h-7 max-w-[360px] font-mono text-[12px]"
             />
           ) : null}

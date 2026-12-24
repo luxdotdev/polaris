@@ -74,7 +74,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
-import { worktreeCreated } from "./supervisor.worktrees.ts";
+import { withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -502,7 +502,8 @@ const make = (
       TurnItem.guards.AssistantMessage(event.item) &&
       (yield* isWatchOutput(store, model, sessionId, event.turnId));
 
-    const item = heldOutput(foldNavigatorReply(redact(event.item), model, sessionId, fromWatch));
+    const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
+    const item = heldOutput(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 
@@ -515,6 +516,11 @@ const make = (
     sessionId: SessionId,
     event: HarnessEventOf<"ItemCompleted">
   ) {
+    const located = yield* withRealCwd(
+      event.item,
+      progress.get(sessionId)?.get(event.item.id)?.item
+    );
+
     progress.get(sessionId)?.delete(event.item.id);
     // Its held delta tail is dropped: the completed item carries the full, redacted text.
     deltas.end([sessionId, event.turnId, event.item.id]);
@@ -528,7 +534,7 @@ const make = (
         sessionId,
         turnId: event.turnId,
         item: foldNavigatorReply(
-          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, event.item)),
+          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, located)),
           model,
           sessionId,
           fromWatch
@@ -604,32 +610,36 @@ const make = (
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
       const limit = yield* limitOf(sessionId, event, at);
-      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+      const access = yield* queueAccess(store, shares, pairings, sessionId);
 
       const errorRecorded =
         event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
 
-      const ended = yield* rt.signalWith(sessionId, (record, model) => {
-        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+      const ended = yield* rt.signalWith(
+        sessionId,
+        (record, model, _assigned, barred) => {
+          const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
 
-        return {
-          type: "harness.turnEnded",
-          turnId: event.turnId,
-          status: event.status,
-          error: redactNullable(event.error),
-          checkpoint: after,
-          limit:
-            limit === null || turn === undefined
-              ? null
-              : {
-                  ...limit,
-                  resetSeat: resetSeatAtLimit(model, turn),
-                },
-          barred,
-          errorRecorded,
-          at,
-        };
-      });
+          return {
+            type: "harness.turnEnded",
+            turnId: event.turnId,
+            status: event.status,
+            error: redactNullable(event.error),
+            checkpoint: after,
+            limit:
+              limit === null || turn === undefined
+                ? null
+                : {
+                    ...limit,
+                    resetSeat: resetSeatAtLimit(model, turn),
+                  },
+            barred,
+            errorRecorded,
+            at,
+          };
+        },
+        { barred: access }
+      );
 
       yield* runQueued(sessionId, ended);
     });

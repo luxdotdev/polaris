@@ -42,7 +42,14 @@ const harness = (
     readonly announced?: boolean;
   } = {}
 ) => {
-  let reading: PromptReading = { atPrompt: true, line: "", cursor: 0, anchor: { col: 0, row: 0 } };
+  let reading: PromptReading = {
+    atPrompt: true,
+    confirmed: false,
+    line: "",
+    cursor: 0,
+    anchor: { col: 0, row: 0 },
+  };
+
   let now = 0;
   const timers: Array<Timer> = [];
   const written: Array<string> = [];
@@ -84,12 +91,18 @@ const harness = (
 
   /** The shell drew `line` with the cursor at its end (or at `cursor` code points)… */
   const draw = (line: string, cursor = codePointLength(line)) => {
-    reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
+    reading = {
+      atPrompt: true,
+      confirmed: false,
+      line,
+      cursor,
+      anchor: { col: 2 + cursor, row: 3 },
+    };
   };
 
   /** A command runs: the prompt is gone. */
   const leave = () => {
-    reading = { atPrompt: false, line: "", cursor: 0, anchor: null };
+    reading = { atPrompt: false, confirmed: false, line: "", cursor: 0, anchor: null };
     completion.changed();
   };
 
@@ -422,7 +435,13 @@ describe("the window for accept requests", () => {
 
       const completion = createCompletion({
         terminalId: "t1",
-        reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
+        reading: () => ({
+          atPrompt: true,
+          confirmed: false,
+          line: "git che",
+          cursor: 7,
+          anchor: { col: 9, row: 0 },
+        }),
         nonce: () => NONCE,
         canStartPrompt: () => live,
         write: () => {

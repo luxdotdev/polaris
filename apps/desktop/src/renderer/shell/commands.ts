@@ -157,7 +157,7 @@ export const shellCommands = ({
   };
 
   /**
-   * The approval in view, answered as its card would (a Data Source Approval's scope). Under
+   * The approval in view, allowed once whatever scope its card shows (V-382). Under
    * Output's overlay the first press only shows the card.
    */
   const answer = (approving: boolean) => () => {

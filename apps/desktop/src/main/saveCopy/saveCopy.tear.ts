@@ -4,7 +4,7 @@ import { FileContent } from "@polaris/protocol";
 import { Effect } from "effect";
 import { fixture } from "./saveCopy.testing.ts";
 
-type Act = "cancel" | "drop" | "finish" | "race" | "compete" | "replace";
+type Act = "cancel" | "drop" | "finish" | "race" | "compete" | "replace" | "edit";
 
 const openCopy = async () => {
   const app = await fixture();
@@ -61,6 +61,11 @@ const transfer = host<Awaited<ReturnType<typeof openCopy>>, Act, null, Snapshot>
       release.resolve();
     }
 
+    if (!state.first && act === "edit") {
+      writeFileSync(app.destination, "edited");
+      release.resolve();
+    }
+
     state.first ||= act;
 
     if (act === "finish" || act === "race") release.resolve();
@@ -95,6 +100,7 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
     choice<Act>("race"),
     choice<Act>("compete"),
     choice<Act>("replace"),
+    choice<Act>("edit"),
   ],
   act(w, action) {
     w.hosts.transfer.send(action);
@@ -116,9 +122,9 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
 
     expect(terminal.length, "single-terminal-event").toEqual(1);
 
-    if (first === "replace") {
+    if (first === "replace" || first === "edit") {
       expect(terminal, "replacement-refused").toEqual(["write-failed"]);
-      expect(contents, "replacement-preserved").toEqual("other");
+      expect(contents, "replacement-preserved").toEqual(first === "edit" ? "edited" : "other");
 
       return;
     }

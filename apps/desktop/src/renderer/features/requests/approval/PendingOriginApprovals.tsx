@@ -8,6 +8,7 @@ import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
 import { askedBy } from "../../data/approval/model.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
+import { useOnSharedHost } from "../../sharing/index.ts";
 import type { RequestsSessionKey } from "../model/session.ts";
 import { OriginApprovalCard } from "./OriginApprovalCard.tsx";
 
@@ -46,6 +47,7 @@ export const usePendingOrigins = (at: RequestsSessionKey) => {
 
 export const PendingOriginApprovals = ({ at }: { readonly at: RequestsSessionKey }) => {
   const pending = usePendingOrigins(at);
+  const theirs = useOnSharedHost(at.hostKey);
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "this host");
 
   if (pending.length === 0) return null;
@@ -64,6 +66,7 @@ export const PendingOriginApprovals = ({ at }: { readonly at: RequestsSessionKey
           who={askedBy(sessionTitle)}
           turn={null}
           hostLabel={hostLabel}
+          theirs={theirs}
         />
       ))}
     </div>

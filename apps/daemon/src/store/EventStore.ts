@@ -48,17 +48,23 @@ import {
 import { SqlClient, type SqlError } from "effect/sql";
 import { paths } from "../paths.ts";
 import type { ServiceError } from "../services.ts";
-import { StartupGraphIndex, startupSessions } from "./startupSessions.ts";
-import { type EphemeralItem, type InFlight, LiveHub, LiveItem } from "./hub.ts";
+import { StartupGraphIndex } from "./startupSessions.ts";
+import { type EphemeralItem, type InFlight, LiveHub, LiveItem, publishCommitted } from "./hub.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import {
   memoryPrivacyStore,
   type MemoryPrivacyBoundary,
   type MemoryPrivacyStore,
 } from "./memoryPrivacy.ts";
-import { commitFences, unprotectedTransfer } from "./commitFences.ts";
+import {
+  commitFences,
+  decidedAfterRelease,
+  unprotectedTransfer,
+  type WorktreeFenced,
+  worktreeFences,
+} from "./commitFences.ts";
 import { CommitResult, type CommitOptions, DrainFixture, type Rejection } from "./commitOptions.ts";
-import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
+import { hostOmittedEventTypes, project, type ReadModel, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
@@ -121,6 +127,11 @@ export class EventStore extends Context.Service<
     readonly commit: <E extends Rejection = never>(
       options: CommitOptions<E>
     ) => Effect.Effect<CommitResult, E | ServiceError>;
+    /** Runs `removal` while no commit can start work in `worktree`: one that would waits (V-6). */
+    readonly whileRemoving: <A, E, R>(
+      worktree: string,
+      removal: Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E | ServiceError, R>;
     /** Any durable outcome suppresses duplicate preflight; other callers need successful receipts. */
     readonly hasCommandReceipt: (
       id: CommandId,
@@ -207,6 +218,12 @@ export class EventStore extends Context.Service<
       readonly turnIds: ReadonlyArray<TurnId>;
       readonly upTo: number;
     }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
+    /** The Turns with a command, or a file tool's change, that names one of `paths`; Subagents' too. */
+    readonly turnsNaming: (options: {
+      readonly turnIds: ReadonlyArray<TurnId>;
+      readonly paths: ReadonlyArray<string>;
+      readonly upTo: number;
+    }) => Effect.Effect<ReadonlyArray<TurnId>, ServiceError>;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
     /** Loaded on first use: only a Host that has had a Share reads them. */
@@ -234,8 +251,11 @@ export class EventStore extends Context.Service<
         Effect.mapError(storeError("load shared memory fences"))
       );
 
+      const fences = worktreeFences();
+
       const commit = yield* groupCommit({
         sql,
+        fences,
         modelRef,
         hub,
         startupIndex,
@@ -287,6 +307,25 @@ export class EventStore extends Context.Service<
 
           return new Map([...byTurn].map(([turnId, items]) => [turnId, [...items.values()]]));
         }).pipe(storeRead("read turn items", "EventStore.readTurnItems"));
+
+      const turnsNaming = (options: {
+        readonly turnIds: ReadonlyArray<TurnId>;
+        readonly paths: ReadonlyArray<string>;
+        readonly upTo: number;
+      }) =>
+        Effect.gen(function* () {
+          if (options.turnIds.length === 0 || options.paths.length === 0) return [];
+          // Loaded on first use: only a Teammate's reads ask.
+          const { namingGlob, WRITTEN_WHERE } = yield* Effect.promise(() => import("./naming.ts"));
+          const where = sql.literal(WRITTEN_WHERE);
+          const named = sql.or(options.paths.map((path) => sql`${where} GLOB ${namingGlob(path)}`));
+
+          const rows = yield* sql<{ turn_id: string }>`
+            SELECT DISTINCT turn_id FROM turn_items
+            WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`;
+
+          return rows.map((row) => TurnId.make(row.turn_id));
+        }).pipe(storeRead("search turn items", "EventStore.turnsNaming"));
 
       const readSubagents = (options: {
         readonly turnIds: ReadonlyArray<TurnId>;
@@ -413,6 +452,12 @@ export class EventStore extends Context.Service<
         startupGraphs: (sessionId) =>
           Effect.map(Ref.get(modelRef), (model) => startupIndex.graphs(model, sessionId)),
         commit,
+        whileRemoving: (worktree, removal) =>
+          fences.whileRemoving(
+            worktree,
+            commit({ commandId: null, decide: () => Effect.succeed([]) }),
+            removal
+          ),
         hasCommandReceipt: (id, outcome = "success") =>
           sql<{
             accepted: number;
@@ -448,6 +493,7 @@ export class EventStore extends Context.Service<
         lastKnownWorktree,
         readTurnItems,
         readSubagents,
+        turnsNaming,
         review: reviewReads(sql),
         credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),
         continuity: continuityStore(sql),
@@ -479,12 +525,12 @@ export class EventStore extends Context.Service<
 
 interface Pending {
   readonly options: CommitOptions<Rejection>;
-  readonly deferred: Deferred.Deferred<CommitResult, Rejection | ServiceError>;
+  readonly deferred: Deferred.Deferred<CommitResult, Rejection | ServiceError | WorktreeFenced>;
   /** The caller was interrupted before its batch started: skip it. */
   abandoned: boolean;
 }
 
-type Outcome = Exit.Exit<CommitResult, Rejection | ServiceError>;
+type Outcome = Exit.Exit<CommitResult, Rejection | ServiceError | WorktreeFenced>;
 
 /** What the store's commit writes to and publishes on. */
 interface CommitTarget {
@@ -494,6 +540,7 @@ interface CommitTarget {
   readonly startupIndex: StartupGraphIndex;
   readonly attemptOf: TurnAttemptSource;
   readonly memoryPrivacy: MemoryPrivacyStore;
+  readonly fences: ReturnType<typeof worktreeFences>;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
@@ -508,8 +555,6 @@ interface Batch {
   readonly fences: Set<SessionId>;
 }
 
-const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
-
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
 const groupCommit = ({
   sql,
@@ -518,6 +563,7 @@ const groupCommit = ({
   startupIndex,
   attemptOf,
   memoryPrivacy,
+  fences: worktrees,
 }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
@@ -636,13 +682,8 @@ const groupCommit = ({
 
         if (reserved !== undefined && options.internalReceipt !== reserved)
           return Exit.fail(storeError("commit command with a reserved id")(commandId));
-        const receipt = yield* receipts.find(batch, commandId);
 
-        if (receipt === undefined) return undefined;
-
-        return receipt.rejection === null
-          ? Exit.succeed(CommitResult.Duplicate({ sequence: sequenceOf(receipt.sequence) }))
-          : Exit.fail(receipt.rejection);
+        return yield* receipts.replay(batch, commandId);
       });
 
     const decideCommand = (batch: Batch, options: CommitOptions<Rejection>) =>
@@ -668,9 +709,15 @@ const groupCommit = ({
           options.decide(batch.next, protectTransfer, batch.published, assigned)
         );
 
-        return Exit.isFailure(decided)
-          ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : yield* committed(batch, options, decided.value, transfers, session, assigned);
+        const receiptId = options.recordRejection === false ? null : commandId;
+
+        if (Exit.isFailure(decided)) return rejected(batch, receiptId, decided.cause);
+
+        const fenced = worktrees.blocking(batch.next, decided.value);
+
+        if (fenced !== undefined) return Exit.fail(fenced);
+
+        return yield* committed(batch, options, decided.value, transfers, session, assigned);
       });
 
     /** Decide one command against the batch's model so far. */
@@ -719,27 +766,7 @@ const groupCommit = ({
           return batch.next;
         });
 
-        for (const envelope of batch.published) {
-          const event = envelope.event;
-          const related = startupSessions(event, batch.next);
-
-          const sessionId = sessionOf(event);
-
-          const polarisParent = Predicate.isTagged(event, "SessionCreated")
-            ? event.session.subagent?.parentSessionId
-            : sessionId === null
-              ? undefined
-              : batch.next.sessions.get(sessionId)?.session.subagent?.parentSessionId;
-
-          hub.publish(
-            LiveItem.Event(
-              polarisParent === undefined
-                ? { envelope, sessionId }
-                : { envelope, sessionId, polarisParent }
-            ),
-            related
-          );
-        }
+        for (const envelope of batch.published) publishCommitted(hub, envelope, batch.next);
 
         return outcomes;
       }).pipe(memoryPrivacy.serialize);
@@ -819,7 +846,7 @@ const groupCommit = ({
       Effect.uninterruptible
     );
 
-    return <E extends Rejection>(options: CommitOptions<E>) =>
+    const submit = <E extends Rejection>(options: CommitOptions<E>) =>
       Effect.suspend(() => {
         const pending: Pending = {
           options,
@@ -838,6 +865,8 @@ const groupCommit = ({
               pending.abandoned = true;
             })
           )
-        ) as Effect.Effect<CommitResult, E | ServiceError>;
+        ) as Effect.Effect<CommitResult, E | ServiceError | WorktreeFenced>;
       });
+
+    return decidedAfterRelease(submit);
   });

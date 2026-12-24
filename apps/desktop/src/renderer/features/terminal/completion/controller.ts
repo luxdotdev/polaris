@@ -285,7 +285,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     const same = line !== null && line.text === caret.text && line.cursor === caret.cursor;
 
     line = { ...caret, cursorCell: reading.anchor };
-    authorship.observe(caret);
+    authorship.observe(caret, reading.confirmed);
 
     if (!enabled) return close();
 
@@ -488,7 +488,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     noteInput: (data: string) => {
       const reading = deps.reading();
 
-      if (reading.atPrompt) authorship.observe(caretOf(reading));
+      if (reading.atPrompt) authorship.observe(caretOf(reading), reading.confirmed);
       authorship.input(data, reading.atPrompt);
 
       if (!keepsLineEditor(data)) {

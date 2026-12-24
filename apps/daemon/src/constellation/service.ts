@@ -811,7 +811,7 @@ const make = Effect.gen(function* () {
         binding.kind === "session" &&
         binding.sessionId === attempt.sessionId &&
         hostId === attempt.hostId
-          ? receiptItem(store, hostId, binding.sessionId, match, attempt.worktree)
+          ? receiptItem(store, hostId, match, attempt)
           : Effect.fail(
               refusal(undefined, [
                 finding("E-AUTHORITY", "Only a worker's session claims", "Claim as the worker."),

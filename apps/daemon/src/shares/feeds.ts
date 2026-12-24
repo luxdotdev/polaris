@@ -18,7 +18,8 @@ import {
   TurnPage,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Stream } from "effect";
-import { neighbours, sharedDuring, windowOf } from "../git/attribution/neighbours.ts";
+import { windowOf } from "../git/attribution/neighbours.ts";
+import { anyoneDuring, type ReachStore } from "../git/attribution/reaching.ts";
 import type { ReadModel } from "../store/model.ts";
 
 const isAsideEvent = Schema.is(AsideEvent);
@@ -51,32 +52,33 @@ const withoutSecrets = (item: SessionStreamItem): SessionStreamItem => {
       });
 };
 
-type Model = Pick<ReadModel, "sessions" | "worktrees">;
+type Model = Pick<ReadModel, "sessions" | "worktrees" | "sequence">;
 
-/** Whose feed it is, and the Host's sessions as they stand. */
+/** Whose feed it is, and the store: the Host's sessions as they stand, and what they did. */
 export interface FeedOf {
   readonly sessionId: SessionId;
-  readonly model: Effect.Effect<Model>;
+  readonly store: ReachStore & { readonly model: Effect.Effect<Model> };
 }
 
 /**
  * Whether what a command of `turn` saw change could be another session's (ADR 0117 records it
  * whoever wrote it). `late`: a Subagent's command, which may run on after the Turn.
  */
-const mayBeOthers = (
-  { sessions, worktrees }: Model,
-  sessionId: SessionId,
+const mayBeOthers = Effect.fnUntraced(function* (
+  { sessionId, store }: FeedOf,
+  model: Model,
   turn: Turn | undefined,
   late: boolean
-): boolean => {
-  const viewer = sessions.get(sessionId);
+) {
+  const viewer = model.sessions.get(sessionId);
 
   if (viewer === undefined || turn === undefined) return true;
   const during = windowOf(turn, turn);
   const window = late ? { ...during, to: Infinity } : during;
 
-  return sharedDuring(sessions, sessionId, neighbours(sessions, worktrees, viewer, window));
-};
+  // Unreadable: nothing says it is this session's.
+  return yield* Effect.orElseSucceed(anyoneDuring(store, model, viewer, window), () => true);
+});
 
 const hasFiles = (item: TurnItem) =>
   TurnItem.guards.CommandExecution(item) && item.changes !== undefined && item.changes.length > 0;
@@ -89,59 +91,59 @@ const withoutFiles = (item: TurnItem): TurnItem => {
   return TurnItem.cases.CommandExecution.make(command);
 };
 
-const teammateTurn = (model: Model, sessionId: SessionId, detail: TurnDetail): TurnDetail => {
+const teammateTurn = Effect.fnUntraced(function* (feed: FeedOf, model: Model, detail: TurnDetail) {
   const { turn, items, subagents } = detail;
 
-  const shown = (list: ReadonlyArray<TurnItem>, late: boolean) =>
-    list.some(hasFiles) && mayBeOthers(model, sessionId, turn, late)
+  const shown = Effect.fnUntraced(function* (list: ReadonlyArray<TurnItem>, late: boolean) {
+    return list.some(hasFiles) && (yield* mayBeOthers(feed, model, turn, late))
       ? list.map(withoutFiles)
       : list;
+  });
 
   return new TurnDetail({
     turn,
-    items: shown(items, false),
-    subagents: subagents.map(
-      (one) => new SubagentDetail({ subagent: one.subagent, items: shown(one.items, true) })
+    items: yield* shown(items, false),
+    subagents: yield* Effect.forEach(subagents, (one) =>
+      Effect.map(
+        shown(one.items, true),
+        (own) => new SubagentDetail({ subagent: one.subagent, items: own })
+      )
     ),
   });
-};
+});
+
+const teammateTurns = (feed: FeedOf, turns: ReadonlyArray<TurnDetail>) =>
+  Effect.flatMap(feed.store.model, (now) =>
+    Effect.forEach(turns, (one) => teammateTurn(feed, now, one))
+  );
 
 /** A page of history as a Teammate reads it. */
-export const teammateTurnPage = (page: TurnPage, { sessionId, model }: FeedOf) =>
+export const teammateTurnPage = (page: TurnPage, feed: FeedOf) =>
   Effect.map(
-    model,
-    (now) =>
-      new TurnPage({
-        turns: page.turns.map((one) => teammateTurn(now, sessionId, one)),
-        sequence: page.sequence,
-        hasMore: page.hasMore,
-      })
+    teammateTurns(feed, page.turns),
+    (turns) => new TurnPage({ turns, sequence: page.sequence, hasMore: page.hasMore })
   );
 
 /** `item` of a Turn the feed names by id; one the model no longer holds may have been shared. */
-const liveItem = (
-  { sessionId, model }: FeedOf,
+const liveItem = Effect.fnUntraced(function* (
+  feed: FeedOf,
   turnId: TurnId,
   item: TurnItem,
   late: boolean
-): Effect.Effect<TurnItem> =>
-  hasFiles(item)
-    ? Effect.map(model, (now) => {
-        const turn = now.sessions.get(sessionId)?.turns.find(({ id }) => id === turnId);
+) {
+  if (!hasFiles(item)) return item;
+  const now = yield* feed.store.model;
+  const turn = now.sessions.get(feed.sessionId)?.turns.find(({ id }) => id === turnId);
 
-        return mayBeOthers(now, sessionId, turn, late) ? withoutFiles(item) : item;
-      })
-    : Effect.succeed(item);
+  return (yield* mayBeOthers(feed, now, turn, late)) ? withoutFiles(item) : item;
+});
 
 const withoutOthersFiles =
   (feed: FeedOf) =>
   (item: SessionStreamItem): Effect.Effect<SessionStreamItem> => {
     if (Predicate.isTagged(item, "Snapshot"))
-      return Effect.map(feed.model, (now) =>
-        SessionStreamItem.cases.Snapshot.make({
-          ...item,
-          turns: item.turns.map((one) => teammateTurn(now, feed.sessionId, one)),
-        })
+      return Effect.map(teammateTurns(feed, item.turns), (turns) =>
+        SessionStreamItem.cases.Snapshot.make({ ...item, turns })
       );
 
     if (Predicate.isTagged(item, "ItemProgress"))

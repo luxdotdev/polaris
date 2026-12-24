@@ -2,7 +2,8 @@
  * Interleaving model (ADR 0143) for answering Data Source Approvals (03-10): requests answered
  * from the card, for the user (the card's effect and the settler) and from the inbox, replies in
  * any order, a request resolving while an answer is in flight, a revoke that withdraws what it
- * covers (on a Host that does; V-380) after which the Host asks again, the Data Sources list each card reads (lagging, failed, away; V-387), and a write approved
+ * covers (on a Host that does; V-380) after which the Host asks again, the Data Sources list each card reads (lagging, delivered late in
+ * order, failed, away; V-387, V-496), and a write approved
  * from elsewhere while the window is hidden, unfocused or covered.
  */
 import "../../../test/dom.testing.ts";
@@ -87,6 +88,8 @@ type Act =
   | { readonly op: "host"; readonly withdraws: boolean }
   | { readonly op: "approve-elsewhere" }
   | { readonly op: "list" }
+  /** The oldest list the Host sent when its rule changed, whatever it did since. */
+  | { readonly op: "arrive" }
   | { readonly op: "feed"; readonly to: "fail" | "reopen" | "away" | "back" }
   | { readonly op: "window"; readonly part: Window; readonly on: boolean }
   | { readonly op: "run-write" }
@@ -110,8 +113,14 @@ interface App {
   writes: number;
   /** The Host accepted a user's Approve sent while `c` was pending: a grant may cover it. */
   coverable: boolean;
-  /** The Host holds a rule for the target. */
-  hostApproves: boolean;
+  /** The Host's last event. */
+  sequence: number;
+  /** The event of the Host's rule for the target; null without one. */
+  approvedAt: number | null;
+  /** The Host's last event when it raised each request. */
+  readonly askedAfter: Record<Name, number>;
+  /** Lists the Host sent as its rule changed that haven't arrived yet, oldest first. */
+  readonly inTransit: ReadonlyArray<DataSource>[];
   /** The Host advertises REVOKE_WITHDRAWS: a revoke withdraws the requests it covers. */
   withdraws: boolean;
   /** Requests a revoke withdrew: the Host records no answer for them after. */
@@ -273,7 +282,11 @@ const answer = (app: App, a: Extract<Act, { op: "answer" }>): Reply => {
   };
 
   // decide() dispatches before it awaits: a new call is an answer it sent.
-  app.decided.push(decide(target, decisionOf(a.answer), a.path === "auto"));
+  app.decided.push(
+    a.path === "inbox" && a.answer === "approved"
+      ? approve(target)
+      : decide(target, decisionOf(a.answer), a.path === "auto")
+  );
   const call = app.calls.length > before ? app.calls.at(-1) : undefined;
 
   return {
@@ -369,8 +382,12 @@ const runWrite = (app: App): Reply => {
 
 const FEED_FAILURE: IpcError = { code: "Unavailable", message: "the sources can't be read" };
 
-const listOf = (approved: boolean) => {
-  const view = listedAt(approved ? "approved" : "needs-approval");
+/** The Host's list now. A Host that can't withdraw is an older one, so it numbers nothing. */
+const listOf = ({ approvedAt, withdraws }: Pick<App, "approvedAt" | "withdraws">) => {
+  const view =
+    approvedAt === null
+      ? listedAt("needs-approval")
+      : listedAt("approved", withdraws ? approvedAt : undefined);
 
   // SAFETY: listedAt builds a Ready view.
   return (view as Extract<typeof view, { _tag: "Ready" }>).value;
@@ -388,7 +405,7 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
     const target = dataSourceTarget(REQUESTS[name]);
 
     if (target === null) continue;
-    const listing = listingOf(view, target);
+    const listing = listingOf(view, target, Sequence.make(app.askedAfter[name]));
     const seen = listedStep(app.cards[name] ?? LISTED_START, listing, app.withdraws);
 
     app.cards[name] = seen;
@@ -408,7 +425,7 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
     if (app.calls.length > before)
       sent.push({
         name,
-        hostApproves: app.hostApproves,
+        hostApproves: app.approvedAt !== null,
         withdraws: app.withdraws,
         feedLive: !app.away && Option.isNone(Option.flatten(app.feed.end)),
       });
@@ -419,9 +436,18 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
 
 /** The Host and the sources watch: a rule recorded elsewhere, a list delivered, a failure, the Host away. */
 const listChange = (app: App, a: Act) => {
-  if (a.op === "approve-elsewhere") app.hostApproves = true;
-  else if (a.op === "list") app.feed = feedValue(app.feed, listOf(app.hostApproves));
-  else if (a.op === "feed") {
+  if (a.op === "approve-elsewhere") {
+    app.approvedAt = ++app.sequence;
+    app.inTransit.push(listOf(app));
+  } else if (a.op === "arrive") {
+    const list = app.inTransit.shift();
+
+    if (list !== undefined) app.feed = feedValue(app.feed, list);
+  } else if (a.op === "list") {
+    // One watch, in order: what it sends now replaces anything still on its way.
+    app.inTransit.length = 0;
+    app.feed = feedValue(app.feed, listOf(app));
+  } else if (a.op === "feed") {
     if (a.to === "fail") app.feed = feedEnd(app.feed, FEED_FAILURE);
     else if (a.to === "reopen") app.feed = feedReopen(app.feed);
     else app.away = a.to === "away";
@@ -431,7 +457,9 @@ const listChange = (app: App, a: Act) => {
 /** The user revokes the target: the Host drops its rule, withdraws what waits if it can, asks again. */
 const revoke = (app: App) => {
   if (!app.raised.has("c")) app.coverable = false;
-  app.hostApproves = false;
+  app.approvedAt = null;
+  app.sequence++;
+  app.inTransit.push(listOf(app));
 
   if (app.withdraws)
     for (const name of NAMES)
@@ -440,6 +468,7 @@ const revoke = (app: App) => {
         app.resolved.add(name);
       }
 
+  if (!app.raised.has("c")) app.askedAfter.c = app.sequence;
   app.raised.add("c");
 };
 
@@ -455,7 +484,11 @@ const change = (app: App, a: Act): Reply => {
 
   if (a.op === "revoke") revoke(app);
   else if (a.op === "resolve") app.resolved.add(a.name);
-  else if (a.op === "host") app.withdraws = a.withdraws;
+  else if (a.op === "host") {
+    app.withdraws = a.withdraws;
+    // Another Daemon version is a restart: what the last one was sending is gone.
+    app.inTransit.length = 0;
+  }
 
   const withdrawn = [...app.withdrawn].filter((name) => !before.has(name));
 
@@ -487,10 +520,13 @@ const approvalsHost = host<App, Act, Replied, Snap>({
       writes: 0,
       coverable: false,
       // `a` and `b` are pending, so the Host holds no rule; the list says so.
-      hostApproves: false,
+      sequence: 2,
+      approvedAt: null,
+      askedAfter: { a: 0, b: 1, c: 2 },
+      inTransit: [],
       withdraws: true,
       withdrawn: new Set(),
-      feed: feedValue(feedStart(), listOf(false)),
+      feed: feedValue(feedStart(), listOf({ approvedAt: null, withdraws: true })),
       away: false,
       cards: {},
     };
@@ -617,6 +653,9 @@ const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) =>
   if (r.path === "auto" && r.sent)
     expect(r.remember, `an-answer-for-the-user-leaves-no-rule:${r.name}`).toEqual(false);
 
+  if (r.path === "inbox" && r.sent)
+    expect(r.remember, `an-approve-that-shows-no-scope-leaves-no-rule:${r.name}`).toEqual(false);
+
   if (r.sent)
     state.records[r.name] = {
       ...prev,
@@ -702,19 +741,20 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
       choice<Act>({ op: "resolve", name }, 1),
     ]);
 
-    out.push(choice<Act>({ op: "revoke" }, 2), choice<Act>({ op: "run-write" }, 2));
+    out.push(choice<Act>({ op: "revoke" }, 5), choice<Act>({ op: "run-write" }, 2));
     out.push(
       choice<Act>({ op: "host", withdraws: false }, 3),
       choice<Act>({ op: "host", withdraws: true }, 1)
     );
     out.push(choice<Act>({ op: "deny-write" }, 1));
-    out.push(choice<Act>({ op: "approve-elsewhere" }, 2), choice<Act>({ op: "list" }, 3));
+    out.push(choice<Act>({ op: "approve-elsewhere" }, 5), choice<Act>({ op: "list" }, 3));
     out.push(
       ...(["fail", "reopen", "away", "back"] as const).map((to) =>
         choice<Act>({ op: "feed", to }, 1)
       )
     );
     out.push(...windowChoices());
+    out.push(choice<Act>({ op: "arrive" }, 12));
 
     for (let index = 0; index < w.snapshots.approvals.inFlight; index++) {
       out.push(choice<Act>({ op: "reply", index, outcome: "ok" }, 3));

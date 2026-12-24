@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useRef, useState, type ReactNode } from "rea
 import { cn } from "../../../lib/cn";
 import { SettingsButton } from "./button";
 import { CONFIRM_START, type ConfirmEvent, confirmStep, confirmSynced } from "./confirmMachine";
-import { ROW_PAD } from "./tones";
+import { FAINT_FILL, ROW_PAD } from "./tones";
 
 /** Cancel's Starlight ring on any focus, since a click that opens the confirm isn't keyboard focus. */
 const HELD_FOCUS =
@@ -138,6 +138,47 @@ export function SettingsConfirmRow({
     );
 
   return (
+    <SettingsAskingRow
+      title={title}
+      leading={leading}
+      consequence={consequence}
+      confirm={confirm}
+      cancelRef={cancel}
+      onCancel={stop}
+      onConfirm={confirmNow}
+      className={className}
+    />
+  );
+}
+
+export interface SettingsAskingRowProps {
+  readonly title: ReactNode;
+  readonly leading?: ReactNode;
+  /** What happens on confirm, and to what. */
+  readonly consequence: ReactNode;
+  /** The confirming button, naming its object. */
+  readonly confirm: string;
+  /** `danger` (the default) takes something away; `plain` gives access and takes no failed tint. */
+  readonly tone?: "danger" | "plain";
+  readonly cancelRef: RefObject<HTMLButtonElement | null>;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+  readonly className?: string | undefined;
+}
+
+/** A row while it asks, for a row with a second action to confirm through `useSettingsConfirm`. */
+export function SettingsAskingRow({
+  title,
+  leading,
+  consequence,
+  confirm,
+  tone = "danger",
+  cancelRef,
+  onCancel,
+  onConfirm,
+  className,
+}: SettingsAskingRowProps) {
+  return (
     <div
       data-slot="settings-confirm-row"
       data-asking=""
@@ -146,9 +187,14 @@ export function SettingsConfirmRow({
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
-        stop();
+        onCancel();
       }}
-      className={cn("bg-failed-text/4 flex items-center gap-3", ROW_PAD, className)}
+      className={cn(
+        "flex items-center gap-3",
+        tone === "danger" ? "bg-failed-text/4" : FAINT_FILL,
+        ROW_PAD,
+        className
+      )}
     >
       {leading}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -156,10 +202,10 @@ export function SettingsConfirmRow({
         <span className="text-caption text-text-default">{consequence}</span>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <SettingsButton ref={cancel} variant="ghost" className={HELD_FOCUS} onClick={stop}>
+        <SettingsButton ref={cancelRef} variant="ghost" className={HELD_FOCUS} onClick={onCancel}>
           Cancel
         </SettingsButton>
-        <SettingsButton variant="danger" onClick={confirmNow}>
+        <SettingsButton variant={tone === "danger" ? "danger" : "secondary"} onClick={onConfirm}>
           {confirm}
         </SettingsButton>
       </div>

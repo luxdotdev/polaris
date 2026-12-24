@@ -17,7 +17,13 @@ import { teammateSessionFeed } from "./feeds.ts";
 
 const FEED = {
   sessionId: SESSION_ID,
-  model: Effect.succeed({ sessions: new Map(), worktrees: new Map() }),
+  store: {
+    model: Effect.succeed({ sessions: new Map(), worktrees: new Map(), sequence: 0 }),
+    readTurns: () => Effect.succeed([]),
+    readTurnItems: () => Effect.succeed(new Map()),
+    readSubagents: () => Effect.succeed(new Map()),
+    turnsNaming: () => Effect.succeed([]),
+  },
 };
 
 const event = (domain: DomainEvent, sequence: number) =>

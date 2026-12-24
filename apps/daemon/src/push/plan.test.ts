@@ -461,3 +461,19 @@ test("P9-10: attach push uses a category without Always here", () => {
   const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
   expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
 });
+
+test("a push for a Grant asked each time has no Always here (ENG-1793)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("cancel")),
+    kind: "grant",
+    grant: {
+      kind: "schedule",
+      action: "schedules.cancel",
+      targetSessionId: null,
+      rememberable: false,
+    },
+  });
+
+  const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
+  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
+});
