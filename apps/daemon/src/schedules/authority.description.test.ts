@@ -8,7 +8,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { emptyModel } from "../store/model.ts";
-import { scheduleDescription } from "./description.ts";
+import { scheduleDescription } from "./authority.ts";
 
 const daily = {
   workspaceId: WorkspaceId.make("polaris"),

@@ -7,8 +7,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
-import { scheduleTargetRefusal } from "./authority.ts";
-import { scheduleDescription } from "./description.ts";
+import { scheduleDescription, scheduleTargetRefusal } from "./authority.ts";
 import { waitForModel } from "./events.testing.ts";
 import { patchSchedule } from "./fold.ts";
 import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
