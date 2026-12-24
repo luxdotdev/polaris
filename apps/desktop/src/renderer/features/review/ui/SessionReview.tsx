@@ -15,6 +15,7 @@ import {
   type TurnPick,
 } from "../data/source.ts";
 import { useReviewDiff } from "../data/useReviewDiff.ts";
+import { reveals } from "../model/reveal.ts";
 import { promptTurns } from "../overview/model/prompts.ts";
 import { reviewSlots, subjectKey } from "../surface.ts";
 import { ReviewBody } from "./ReviewBody.tsx";
@@ -50,6 +51,9 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
   const { pick } = picker;
   const source = session === null ? null : sessionSource(hostKey, session, turns, pick, spans);
   const diff = useReviewDiff(source);
+  // The last pick's diff stays on screen until this one's is read: it is no Turn's until then.
+  const current = diff.kind === "ready" && diff.source.key === source?.key;
+  const shownTurn = current && asked.kind === "turn" ? asked.turnId : null;
   const slotProps = { subject, checkout: null };
   const actions = useShellActions();
   const turnsScope = pending.length === 0 ? "" : turnRange(pending);
@@ -92,7 +96,12 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
             harness={session?.harness ?? ""}
             caption={caption}
             picker={picker}
-            onPick={setPick}
+            onPick={(next) => {
+              const turnId = next.kind === "turn" ? next.turnId : null;
+
+              reveals.send(subjectKey(subject), { type: "turned", turnId });
+              setPick(next);
+            }}
             actions={
               <>
                 <CheckoutChip {...slotProps} />
@@ -107,6 +116,7 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
           session === null ? null : { hostKey, root: session.cwd, workspaceId: session.workspaceId }
         }
         diff={diff}
+        shownTurn={shownTurn}
         schema={schema}
         traces={traces}
         pullViewed={null}

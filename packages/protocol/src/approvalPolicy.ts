@@ -1,6 +1,11 @@
 /** Which answers a Client may offer an approval, matching what the Daemon accepts (ENG-1793). */
 import { appDecisionRefusal } from "./computerUsePolicy.ts";
-import { ApprovalDecision, type ApprovalRequest } from "./domain.ts";
+import {
+  ApprovalDecision,
+  type ApprovalRequest,
+  type OriginApproval,
+  type OriginScope,
+} from "./domain.ts";
 import type { Actor } from "./extensions.ts";
 
 /** The parts of a request that decide whether "always" can answer it. */
@@ -26,3 +31,23 @@ export const plainAlwaysAllowed = (request: AlwaysFacts, actor: Actor | null = n
   request.dataWrite === undefined &&
   request.origin === undefined &&
   appDecisionRefusal(request.kind, REMEMBER, actor) === null;
+
+/** What a waiting Send needs of its origin: a write is denied by `reads`, and a read asks no more. */
+export const neededScope = (origin: Pick<OriginApproval, "write">): OriginScope =>
+  origin.write ? "reads-and-writes" : "reads";
+
+/**
+ * Allows this request only. An Origin Approval's names what its Send needs: Daemons from before
+ * ENG-1628 read an absent scope as `reads`, and deny the write the user just allowed.
+ */
+export const allowOnce = (request: Pick<ApprovalRequest, "origin">): ApprovalDecision =>
+  request.origin === undefined
+    ? ApprovalDecision.cases.Allow.make({ remember: false })
+    : ApprovalDecision.cases.Allow.make({
+        remember: false,
+        originScope: neededScope(request.origin),
+      });
+
+/** What a button that allows once is called: "Allow once" where the request's own card would remember more. */
+export const approveLabel = (request: Pick<ApprovalRequest, "dataSource" | "origin">) =>
+  request.dataSource === undefined && request.origin === undefined ? "Approve" : "Allow once";

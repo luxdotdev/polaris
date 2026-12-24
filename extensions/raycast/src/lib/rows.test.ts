@@ -89,7 +89,7 @@ test("approvals across Hosts list oldest first", () => {
   ]);
 });
 
-test("workspaces list by name with their agent sessions counted", () => {
+test("workspaces list in the user's order with their agent sessions counted (ENG-1755)", () => {
   const view = hostView(
     "mac",
     [
@@ -100,8 +100,8 @@ test("workspaces list by name with their agent sessions counted", () => {
   );
 
   expect(workspaceRows([view], null).map((r) => [r.workspace.name, r.sessionCount])).toEqual([
-    ["alpha", 0],
     ["zeta", 1],
+    ["alpha", 0],
   ]);
 });
 

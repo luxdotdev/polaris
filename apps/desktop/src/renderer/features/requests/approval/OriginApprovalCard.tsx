@@ -4,7 +4,12 @@
  * either goes through RespondToApproval and settles both.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type { ApprovalDecision, ApprovalRequest, OriginApproval } from "@polaris/protocol";
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  neededScope,
+  type OriginApproval,
+} from "@polaris/protocol";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import { decide as send } from "../../needs-you/respond.ts";
 import {
@@ -24,7 +29,6 @@ import { denyDecision, rememberedOn, TEAMMATE_REMEMBERED } from "../../data/appr
 import {
   approveOrigin,
   byLine,
-  neededScope,
   ORIGIN_SETTLED,
   originBody,
   originNote,

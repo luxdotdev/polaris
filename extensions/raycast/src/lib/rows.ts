@@ -119,20 +119,19 @@ export interface WorkspaceRow {
   readonly sessionCount: number;
 }
 
+/** Each Host's Workspaces in the user's order, as its view gives them. */
 export const workspaceRows = (
   views: ReadonlyArray<HostView>,
   host: HostFilter
 ): ReadonlyArray<WorkspaceRow> =>
   shown(views, host).flatMap((view) =>
-    view.workspaces
-      .map((workspace) => ({
-        key: `${view.hostId}/${workspace.id}`,
-        hostId: view.hostId,
-        hostName: view.hostName,
-        workspace,
-        sessionCount: view.sessions.filter((e) => e.session.workspaceId === workspace.id).length,
-      }))
-      .sort((a, b) => a.workspace.name.localeCompare(b.workspace.name))
+    view.workspaces.map((workspace) => ({
+      key: `${view.hostId}/${workspace.id}`,
+      hostId: view.hostId,
+      hostName: view.hostName,
+      workspace,
+      sessionCount: view.sessions.filter((e) => e.session.workspaceId === workspace.id).length,
+    }))
   );
 
 /** Only where the Daemon takes an Extension's "always". */

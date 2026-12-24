@@ -26,6 +26,8 @@ import {
   sendBatch,
   targetAfter,
 } from "./commenting.ts";
+import { sessionRole } from "./roles.ts";
+import { useShared } from "./SharedProvider.tsx";
 import { type QueueView, queueView } from "./queue.ts";
 import {
   OWNER,
@@ -91,12 +93,6 @@ export interface SharedThread {
 
 const NO_COMMENTS: ReadonlyArray<Comment> = [];
 
-/** The viewer's role on this session: their live Share's, else the one they accepted. */
-const roleOn = (live: ReturnType<typeof useLiveHost>, sessionId: SessionId) =>
-  live?.shares.find(
-    (held) => Predicate.isTagged(held.target, "Session") && held.target.sessionId === sessionId
-  )?.role ?? null;
-
 /** Who has the session open, while the Host serves Shares. */
 const usePresence = (connection: HostConnection | null, sessionId: SessionId) => {
   const live = useLiveHost(connection);
@@ -128,7 +124,11 @@ export const useSharedThread = (
 ): SharedThread => {
   const live = useLiveHost(connection);
   const teammate = connection?.teammate ?? null;
-  const role = roleOn(live, sessionId) ?? teammate?.role ?? null;
+  const { accepted } = useShared();
+  const hostKey = connection?.hostId ?? "";
+
+  const role =
+    sessionRole(sessionId, live?.shares ?? [], accepted, hostKey) ?? teammate?.role ?? null;
 
   const viewer = useMemo(
     (): Viewer =>

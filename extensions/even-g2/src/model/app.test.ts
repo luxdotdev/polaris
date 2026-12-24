@@ -1,4 +1,5 @@
 import {
+  ApprovalRequest,
   ConstellationId,
   ConstellationSummary,
   HostId,
@@ -9,6 +10,7 @@ import {
 } from "@polaris/protocol";
 import { applyHostItem, emptyHostState, hostView } from "../../../../packages/sdk/src/hostView.ts";
 import { describe, expect, test } from "bun:test";
+import { Schema } from "effect";
 import type { HostView } from "@polaris/sdk";
 import {
   type AppState,
@@ -183,9 +185,8 @@ describe("computer use approvals (CU4)", () => {
     { kind: "app", line: "Use Simulator?" },
     { kind: "headed-input", line: "Take mouse and keyboard? · Simulator" },
   ] as const)("$kind asks '$line' and offers Allow once and Deny, never an always", (c) => {
-    const waiting = entry(session("s", "needs-you"), [
-      approval("r1", "s", { kind: c.kind, app: "Simulator" }),
-    ]);
+    const request = approval("r1", "s", { kind: c.kind, app: "Simulator" });
+    const waiting = entry(session("s", "needs-you"), [request]);
 
     const state = {
       ...onHosts(initialState(true), [host("h1", [waiting])]),
@@ -194,11 +195,22 @@ describe("computer use approvals (CU4)", () => {
 
     expect(layout(state).texts[0]?.content).toContain(c.line);
     expect(menuFor(waiting, null).map((item) => [item.label, item.action])).toEqual([
-      ["Allow once", { kind: "allow", requestId: "r1" }],
+      ["Allow once", { kind: "allow", approval: request }],
       ["Deny", { kind: "deny", requestId: "r1" }],
       ["Interrupt", { kind: "interrupt" }],
     ]);
   });
+});
+
+test("an origin's approval is allowed once, and the answer carries what it asked (ENG-1628)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("r1", "s")),
+    origin: { origin: "https://api.example.com", method: "POST", path: "/v1/items", write: true },
+  });
+
+  const [allow] = menuFor(entry(session("s", "needs-you"), [request]), null);
+
+  expect(allow).toEqual({ label: "Allow once", action: { kind: "allow", approval: request } });
 });
 
 describe("an approval arriving while the app is open", () => {
@@ -514,7 +526,7 @@ test("a Lead Approval opens with its own prompt and actions, not the Navigator's
     onlyQuestion: press(press(before, click()).state, click()).state.screen,
   }).toMatchObject({
     body: "Approval: Run cargo build",
-    action: { action: { kind: "allow", requestId: "a" } },
+    action: { action: { kind: "allow", approval: { id: "a" } } },
     voice: { kind: "voice", voice: { requestId: null } },
     onlyQuestion: { kind: "menu", items: [{ label: "Interrupt" }] },
   });

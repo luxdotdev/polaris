@@ -106,6 +106,25 @@ export const commandApproval = (
     openedAt,
   });
 
+/** An agent's Send to a Remote Origin, waiting for its Origin Approval; a POST is a write. */
+export const originApproval = (sessionId: string, id: string, method: "GET" | "POST") =>
+  new ApprovalRequest({
+    id: RequestId.make(id),
+    sessionId: SessionId.make(sessionId),
+    turnId: TurnId.make(`${sessionId}-t1`),
+    kind: "tool",
+    title: `${method} /v1/items`,
+    detail: `${method} /v1/items`,
+    options: [],
+    openedAt: AT,
+    origin: {
+      origin: "https://api.example.com",
+      method,
+      path: "/v1/items",
+      write: method === "POST",
+    },
+  });
+
 /** A Secret Request: the agent's label as its title, its reason as the detail. */
 export const secretRequest = (
   sessionId: string,

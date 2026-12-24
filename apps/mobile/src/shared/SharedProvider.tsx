@@ -5,7 +5,7 @@
  */
 import type { AccountRecord, PendingInvite } from "@polaris/client/accounts";
 import { devicePublicKeys, type RelayDevice } from "@polaris/client/relay";
-import { TransportError } from "@polaris/protocol";
+import { type Share, TransportError } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
 import { Effect, Option, Schema } from "effect";
 import {
@@ -24,6 +24,7 @@ import type { HostTransport } from "../runtime/hostConnection.ts";
 import { useHostRegistry } from "../runtime/hosts.tsx";
 import { useInviteAnswers } from "./inviteAnswer.ts";
 import { type InviteRow, type InvitesAnswer, nextInvites, personName } from "./invites.ts";
+import { withLiveRoles } from "./roles.ts";
 import { type AcceptedShare, relayUrlOf, sharedHostKey, sharedStore } from "./store.ts";
 
 export interface Shared {
@@ -166,6 +167,33 @@ export const SharedProvider = ({ children }: { readonly children: ReactNode }) =
       });
     }
   }, [linked, signedIn, device, call, sharedHosts, addHost, removeHost]);
+
+  // The owner may change a role; the Host reconnects the Teammate, so each `hello` tells.
+  useEffect(() => {
+    const followed = new Map<string, ReadonlyArray<Share>>();
+
+    const follow = () => {
+      for (const connection of sharedHosts) {
+        const { hostId } = connection;
+        const shares = connection.live()?.shares;
+
+        if (shares === undefined || followed.get(hostId) === shares) continue;
+        followed.set(hostId, shares);
+        void store
+          .update((held) => withLiveRoles(held, hostId, shares))
+          .then((next) => (next === null ? undefined : setAccepted(next)))
+          // Not kept: the next answer tries again, and the open thread follows the live role.
+          .catch(() => followed.delete(hostId));
+      }
+    };
+
+    follow();
+    const unsubscribes = sharedHosts.map((connection) => connection.subscribe(follow));
+
+    return () => {
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
+  }, [sharedHosts]);
 
   const refresh = useCallback(async () => {
     const answers = await invitesOf(signedIn, call);

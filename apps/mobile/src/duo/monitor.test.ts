@@ -5,6 +5,7 @@ import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
   commandApproval,
   minutesAgo,
+  originApproval,
   question,
   session,
   snapshot,
@@ -18,6 +19,7 @@ import { buildHome, type HomeHost } from "../home/model/home.ts";
 import {
   Below,
   belowOf,
+  choicesOf,
   isNight,
   skyLine,
   starLabel,
@@ -191,4 +193,12 @@ describe("a card's answer (17-11)", () => {
     expect(showsFailure(viewOf(next))).toBe(false);
     expect(isLive(viewOf(next))).toBe(true);
   });
+});
+
+test("an origin's approval is allowed once from the hero, never always (ENG-1628)", () => {
+  const labels = (approval: Parameters<typeof choicesOf>[0]) =>
+    choicesOf(approval).map((choice) => choice.label);
+
+  expect(labels(originApproval("s1", "r1", "POST"))).toEqual(["Allow once"]);
+  expect(labels(commandApproval("s1", "r1", "ls"))).toEqual(["Approve", "Always here"]);
 });

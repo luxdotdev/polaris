@@ -4,6 +4,7 @@
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import {
+  allowOnce,
   type ApprovalDecision,
   type ApprovalRequest,
   type DataSource,
@@ -15,9 +16,11 @@ import { Predicate } from "effect";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
-import { neededScope, originTarget } from "../../requests/approval/model.ts";
+import { originTarget } from "../../requests/approval/model.ts";
 import { type DataScope, type DataSourceTarget, dataSourceTarget } from "./model.ts";
 import { type Answer, approvalAnswers } from "./answer.ts";
+
+export { allowOnce, approveLabel } from "@polaris/protocol";
 
 /**
  * An Approve the Host took, for the other requests pending when it was sent. A request raised
@@ -85,15 +88,6 @@ export const notePending = (pending: ReadonlyMap<string, ReadonlySet<string>>) =
 const hasCard = (request: ApprovalRequest) =>
   dataSourceTarget(request) !== null || originTarget(request) !== null;
 
-/** Allows this request only. An origin's names what its Send needs: older Daemons deny a write without it. */
-export const allowOnce = (request: ApprovalRequest): ApprovalDecision => {
-  const origin = originTarget(request);
-
-  return origin === null
-    ? Decisions.Allow({ remember: false })
-    : Decisions.Allow({ remember: false, originScope: neededScope(origin) });
-};
-
 /**
  * Approve from a place that doesn't show the request's scope (a notification, the inbox, a hover
  * card, the shortcut): once, whatever scope its card holds, unless "always" was asked and has no
@@ -103,10 +97,6 @@ export const allowFor = (request: ApprovalRequest, remember: boolean): ApprovalD
   remember && plainAlwaysAllowed(request)
     ? Decisions.Allow({ remember: true })
     : allowOnce(request);
-
-/** What such a place calls it: "Allow once" where the request's own card would remember more. */
-export const approveLabel = (request: ApprovalRequest) =>
-  hasCard(request) ? "Allow once" : "Approve";
 
 /**
  * Whether an Allow may outlive its request. Never on a Host shared with you: a Teammate allows

@@ -67,10 +67,6 @@ export const originRows = (
   ];
 };
 
-/** What the waiting Send needs: a write is denied by Reads only, so it pre-selects writes. */
-export const neededScope = (target: OriginApproval): OriginScope =>
-  target.write ? "reads-and-writes" : "reads";
-
 export const originScopes = (target: OriginApproval) =>
   [
     {

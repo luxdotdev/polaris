@@ -5,8 +5,8 @@
  */
 import type { HostInfo } from "@polaris/protocol";
 import { Data, Effect, Exit, Scope, Stream } from "effect";
+import type { ApprovalRef, ApprovalResponse } from "./approvals.ts";
 import {
-  type ApprovalResponse,
   type InterruptOptions,
   openPolaris,
   type Polaris,
@@ -44,7 +44,7 @@ export interface PolarisClient {
   respondToApproval(
     hostId: string,
     sessionId: string,
-    requestId: string,
+    approval: ApprovalRef,
     response: ApprovalResponse
   ): Promise<void>;
   interrupt(hostId: string, sessionId: string, options?: InterruptOptions): Promise<void>;
@@ -70,8 +70,8 @@ export const promiseClient = (polaris: Polaris, scope: Scope.Closeable): Polaris
     Stream.toAsyncIterable(polaris.subscribeSession(hostId, sessionId, options)),
   sendTurn: (hostId, sessionId, prompt, options) =>
     Effect.runPromise(polaris.sendTurn(hostId, sessionId, prompt, options)),
-  respondToApproval: (hostId, sessionId, requestId, response) =>
-    Effect.runPromise(polaris.respondToApproval(hostId, sessionId, requestId, response)),
+  respondToApproval: (hostId, sessionId, approval, response) =>
+    Effect.runPromise(polaris.respondToApproval(hostId, sessionId, approval, response)),
   interrupt: (hostId, sessionId, options) =>
     Effect.runPromise(polaris.interrupt(hostId, sessionId, options)),
   continue: (hostId, sessionId) => Effect.runPromise(polaris.continue(hostId, sessionId)),
