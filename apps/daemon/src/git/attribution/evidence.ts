@@ -109,38 +109,47 @@ const writesUnseen = Match.type<TurnItem>().pipe(
   Match.orElse(() => null)
 );
 
-/** Another checkout, as a session at work outside it may reach it. */
+/** A checkout, as a session at work outside it may reach it. */
 export interface Away {
   readonly root: string;
   /** `rootNames` of it. */
   readonly names: ReadonlyArray<string>;
-  /** The session's own folder. */
-  readonly own: string;
+  /** The session's own folder when that lies inside `root` (a nested repository or Worktree). */
+  readonly inner: string | null;
 }
 
-/** What follows each place `text` names the folder `name`, whole: not `app` in `app.worktrees`. */
-const after = (text: string, name: string): ReadonlyArray<string> =>
-  text
-    .split(name)
-    .slice(1)
-    .filter((rest) => !/^[\w.-]/.test(rest));
+export const awayFrom = (root: string, names: ReadonlyArray<string>, own: string): Away => {
+  const there = resolvedPath(own);
 
-/** Whether a command's text names the checkout, other than by a session's `inner` folder in it. */
-const namesRoot = (names: ReadonlyArray<string>, inner: string | null, text: string) =>
-  names.some((name) => after(text, name).length > (inner === null ? 0 : after(text, inner).length));
+  return { root, names, inner: there !== root && isWithin(root, there) ? there : null };
+};
+
+/** Goes on with the folder's name (`app.worktrees`), so it isn't that folder. */
+const GOES_ON = /^[\w.-]/;
+
+/** `text` without the paths in `inner`; one that climbs out of it stays. */
+const withoutInner = (text: string, inner: string) =>
+  text
+    .split(inner)
+    .reduce((left, rest) => left + (/^[\w.-]|^\/\.\./.test(rest) ? inner : "\0") + rest);
+
+/** Whether a command's text names the checkout, other than by a session's own folder in it. */
+const namesRoot = ({ names, inner }: Away, text: string) => {
+  const read = inner === null ? text : withoutInner(text, inner);
+
+  return names.some((name) => read.split(name).some((rest, at) => at > 0 && !GOES_ON.test(rest)));
+};
 
 /**
  * Whether a command of a session at work in another repository may have written in the checkout: it
  * ran there or names it, past the session's own folder when that lies inside.
  */
-const reaches = ({ root, names, own }: Away, item: Command) => {
-  const inner = own !== root && isWithin(root, own) ? own : null;
+const reaches = (away: Away, item: Command) => {
+  if (!mayRun(item)) return false;
+  const at = resolvedPath(item.cwd);
+  const ranHere = isWithin(away.root, at) && (away.inner === null || !isWithin(away.inner, at));
 
-  return (
-    mayRun(item) &&
-    ((isWithin(root, item.cwd) && (inner === null || !isWithin(inner, item.cwd))) ||
-      namesRoot(names, inner, item.sentCommand ?? item.command))
-  );
+  return ranHere || namesRoot(away, item.sentCommand ?? item.command);
 };
 
 /** Whether an item of a session at work elsewhere may have changed a file under `root`. */
@@ -167,6 +176,8 @@ export class WriterBuilder {
   private readonly unlistedAfter: Array<string> = [];
   private readonly unseen: Array<Window> = [];
   private unsettledFrom = Infinity;
+  /** From when one at work elsewhere still runs: it may be writing here once anything of its has. */
+  private awayFrom = Infinity;
 
   add(path: string, claim: Claim): void {
     const known = this.claims.get(path);
@@ -197,17 +208,20 @@ export class WriterBuilder {
       this.unseen.push({ from, to: how === "after" ? Infinity : to });
     }
 
-    // One at work elsewhere may be writing here only once something of its has.
-    if (log.during.to === Infinity && (away === null || this.claims.size + this.unseen.length > 0))
-      this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
+    if (log.during.to !== Infinity) return;
+
+    if (away === null) this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
+    else this.awayFrom = Math.min(this.awayFrom, log.during.from);
   }
 
   build(): Writer {
+    const wroteHere = this.claims.size + this.unseen.length > 0;
+
     return {
       claims: this.claims,
       unlistedAfter: this.unlistedAfter,
       unseen: this.unseen,
-      unsettledFrom: this.unsettledFrom,
+      unsettledFrom: wroteHere ? Math.min(this.unsettledFrom, this.awayFrom) : this.unsettledFrom,
     };
   }
 

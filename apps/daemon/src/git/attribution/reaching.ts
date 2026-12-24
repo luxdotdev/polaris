@@ -6,7 +6,7 @@ import type { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
-import { pathsUnder, writesUnder } from "./evidence.ts";
+import { awayFrom, pathsUnder, writesUnder } from "./evidence.ts";
 import {
   checkoutRoot,
   farDuring,
@@ -77,7 +77,8 @@ export const reaching = Effect.fn("git.reaching")(function* (
       ...(subagents.get(id) ?? []).flatMap((one) => one.items),
     ];
 
-    if (did.some((item) => writesUnder({ root, names, own: cwd }, pathOf, item))) found.add(record);
+    if (did.some((item) => writesUnder(awayFrom(root, names, cwd), pathOf, item)))
+      found.add(record);
   }
 
   return [...found];

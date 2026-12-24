@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { filePatch, SessionId, TurnItem } from "@polaris/protocol";
-import { pathsUnder, WriterBuilder, writesUnder } from "./evidence.ts";
+import { awayFrom, pathsUnder, type Worklog, WriterBuilder, writesUnder } from "./evidence.ts";
 import { rootNames } from "./neighbours.ts";
 import { type Evidence, Verdict, verdicts } from "./verdicts.ts";
 
@@ -159,7 +160,7 @@ test("a session at work elsewhere wrote here when its items name a path under th
   const own = "/repo/.worktrees/w1";
 
   const under = (item: TurnItem) =>
-    writesUnder({ root: ROOT, names: [ROOT], own }, pathsUnder(ROOT, own, []), item);
+    writesUnder(awayFrom(ROOT, [ROOT], own), pathsUnder(ROOT, own, []), item);
 
   expect(under(command(5, { cwd: own, command: "echo a > /repo/a.ts" }))).toBe(true);
   expect(under(command(5, { cwd: own, command: "cd /repo && make" }))).toBe(true);
@@ -178,7 +179,7 @@ test.each([
   ["that starts like the root", "/repo", "/repo.worktrees/w1"],
 ])("a command names the root though its session's folder is one %s", (_, own, root) => {
   const under = (item: TurnItem) =>
-    writesUnder({ root, names: [root], own }, pathsUnder(root, own, []), item);
+    writesUnder(awayFrom(root, [root], own), pathsUnder(root, own, []), item);
 
   expect(under(command(5, { cwd: own, command: `echo a > ${root}/a.ts` }))).toBe(true);
   expect(under(command(5, { cwd: root }))).toBe(true);
@@ -187,14 +188,64 @@ test.each([
 
 test("a command may name the root from the home folder, or as the shared session was given it", () => {
   const root = join(homedir(), "code/app");
-  const away = { root, names: rootNames(root, "/links/app"), own: "/elsewhere" };
+  const own = "/elsewhere";
+  const away = awayFrom(root, rootNames(root, "/links/app"), own);
 
   for (const path of ["~/code/app", "$HOME/code/app", "${HOME}/code/app", "/links/app"])
     expect(
       writesUnder(
         away,
-        pathsUnder(root, away.own, []),
-        command(5, { cwd: away.own, command: `cp a.ts "${path}/a.ts"` })
+        pathsUnder(root, own, []),
+        command(5, { cwd: own, command: `cp a.ts "${path}/a.ts"` })
       )
     ).toBe(true);
+});
+
+test("a session's folder inside the root hides no other way the command names the root", () => {
+  const root = join(homedir(), "code/app");
+  const own = join(root, ".worktrees/w1");
+  const away = awayFrom(root, rootNames(root, root), own);
+
+  const under = (text: string) =>
+    writesUnder(away, pathsUnder(root, own, []), command(5, { cwd: own, command: text }));
+
+  expect(under(`cd ${own} && cp a.ts ~/code/app/a.ts`)).toBe(true);
+  expect(under(`cp a.ts ${own}/../../a.ts`)).toBe(true);
+  expect(under(`cd ${own} && make`)).toBe(false);
+});
+
+test("a command that ran in the root through a symlink wrote there", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "polaris-away-")));
+
+  try {
+    const [root, link] = [join(dir, "app"), join(dir, "link")];
+    await mkdir(root);
+    await symlink(root, link);
+    const away = awayFrom(root, [root], "/elsewhere");
+
+    expect(writesUnder(away, pathsUnder(root, "/elsewhere", []), command(5, { cwd: link }))).toBe(
+      true
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a session at work elsewhere that wrote here may still be writing, whichever agent was read first", () => {
+  const running = { items: [], during: { from: WINDOW.from, to: Infinity } };
+  const ended = { items: [fileChange("/repo/a.ts")], during: WINDOW };
+
+  const unsettled = (logs: ReadonlyArray<Worklog>) => {
+    const writer = new WriterBuilder();
+    const away = awayFrom(ROOT, [ROOT], "/elsewhere");
+
+    for (const log of logs)
+      writer.read(log, { pathOf: pathsUnder(ROOT, "/elsewhere", []), window: WINDOW, away });
+
+    return writer.build().unsettledFrom;
+  };
+
+  expect(unsettled([running, ended])).toBe(WINDOW.from);
+  expect(unsettled([ended, running])).toBe(WINDOW.from);
+  expect(unsettled([running])).toBe(Infinity);
 });

@@ -9,7 +9,14 @@ import type { EventStore } from "../../store/EventStore.ts";
 import { findRepoRoot } from "../git.ts";
 import { interruptibleGit } from "../interrupt.ts";
 import type { LineEdit } from "./edits.ts";
-import { mayWrite, type PathOf, pathsUnder, type Worklog, WriterBuilder } from "./evidence.ts";
+import {
+  awayFrom,
+  mayWrite,
+  type PathOf,
+  pathsUnder,
+  type Worklog,
+  WriterBuilder,
+} from "./evidence.ts";
 import {
   existingFolder,
   overlaps,
@@ -256,7 +263,7 @@ const evidenceOf = (
 
   const read = (record: SessionTurns, owner: SessionId, logs: ReadonlyArray<Worklog>) => {
     const { id, cwd } = record.session;
-    const from = away.has(id) ? { root, names: spelled, own: cwd } : null;
+    const from = away.has(id) ? awayFrom(root, spelled, cwd) : null;
 
     for (const log of logs) writerOf(owner).read(log, { pathOf: pathOf(cwd), window, away: from });
   };

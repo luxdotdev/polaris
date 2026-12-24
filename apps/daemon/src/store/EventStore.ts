@@ -63,7 +63,7 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
-import { namingGlob } from "./naming.ts";
+import { namingGlob, WRITTEN_WHERE } from "./naming.ts";
 import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -208,7 +208,7 @@ export class EventStore extends Context.Service<
       readonly turnIds: ReadonlyArray<TurnId>;
       readonly upTo: number;
     }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
-    /** Which of the Turns have an item, their Subagents' included, whose text names one of `paths`. */
+    /** The Turns with a command, or a file tool's change, that names one of `paths`; Subagents' too. */
     readonly turnsNaming: (options: {
       readonly turnIds: ReadonlyArray<TurnId>;
       readonly paths: ReadonlyArray<string>;
@@ -302,7 +302,9 @@ export class EventStore extends Context.Service<
       }) => {
         if (options.turnIds.length === 0 || options.paths.length === 0) return Effect.succeed([]);
 
-        const named = sql.or(options.paths.map((path) => sql`data GLOB ${namingGlob(path)}`));
+        const named = sql.or(
+          options.paths.map((path) => sql`${sql.literal(WRITTEN_WHERE)} GLOB ${namingGlob(path)}`)
+        );
 
         return sql<{ turn_id: string }>`
           SELECT DISTINCT turn_id FROM turn_items
