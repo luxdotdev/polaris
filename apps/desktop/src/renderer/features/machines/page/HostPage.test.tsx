@@ -12,6 +12,7 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { standInBridge } from "../../bridge.ts";
 import type { WorkerCap } from "../../settings/model/resources.ts";
 import { resetResourcesClient, setResourcesClient } from "../../settings/resources.ts";
+import { daemon } from "../preview/fixtures.ts";
 import { resetDaemonRestarts } from "../restart/useRestart.ts";
 import { HostPage } from "./HostPage.tsx";
 
@@ -241,6 +242,15 @@ describe("Restart daemon", () => {
     expect(restartButton().hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("daemon-card").textContent).toContain(
       "Restarts once Vega Studio is connected"
+    );
+  });
+
+  test("a development build can't restart this Mac's daemon, and says so (ENG-1077)", () => {
+    mount(machine({ daemon: daemon({ managed: false }) }), { preview: nothing, result: back });
+
+    expect(restartButton().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("daemon-card").textContent).toContain(
+      "This development build doesn't restart this daemon"
     );
   });
 

@@ -17,7 +17,8 @@ shell and a binary from inside the app bundle.
 ## Decision
 
 - When the local Host is the installed system Daemon (`LocalDaemon.installedHome`,
-  never the app's dev Daemon or a given socket) and nothing is installed there,
+  never the app's dev Daemon, a given socket, or any Daemon under a development
+  build, ADR 0007) and nothing is installed there,
   the socket transport reports `polaris-not-installed` and the app installs the
   `darwin-*` build it carries: `polaris install` through `Ssh.local(home)`,
   the same planner, copy and SHA-256 check as a remote Host.

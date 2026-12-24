@@ -177,7 +177,7 @@ describe("Machines acts on each Host through its HostAccess channel", () => {
       (m: Machines["Service"]) => m.openSsh("local"),
     ]) {
       const error = await t.refused(use);
-      expect(error.message).toContain("not one Polaris installed");
+      expect(error.message).toContain("doesn't install, upgrade or restart");
     }
 
     expect(t.ran).toEqual([]);

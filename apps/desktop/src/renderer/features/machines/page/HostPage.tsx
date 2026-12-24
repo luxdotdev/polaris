@@ -14,7 +14,7 @@ import { HostResources } from "../../settings/ui/HostResources.tsx";
 import { ScheduleLimitCard } from "../../settings/ui/ScheduleLimit.tsx";
 import { Approval, Attention } from "../Attention.tsx";
 import { call } from "../hooks.tsx";
-import { attentionCard, outcomeNote } from "../model.ts";
+import { attentionCard, isLeftAlone, outcomeNote } from "../model.ts";
 import { isRestartBusy } from "../restart/machine.ts";
 import { channelWords, commandLine, managerFor, platformOf } from "../restart/model.ts";
 import { type RestartState, useRestart } from "../restart/useRestart.ts";
@@ -80,6 +80,16 @@ const NeedsYou = ({ machine, now }: { readonly machine: MachineView; readonly no
   );
 };
 
+/** Why Restart daemon… can't run now; null when it can. */
+const restartUnavailable = (machine: MachineView, connected: boolean) => {
+  if (isLeftAlone(machine)) return "This development build doesn't restart this daemon";
+
+  // This Mac restarts locally even when its daemon won't answer.
+  return machine.alias !== null && !connected
+    ? `Restarts once ${machine.label} is connected`
+    : null;
+};
+
 /** What the page derives from the machine view at `clock`. */
 const factsOf = (machine: MachineView, clock: number) => {
   const connected = machine.status?.state === "connected";
@@ -92,8 +102,7 @@ const factsOf = (machine: MachineView, clock: number) => {
     manager: managerFor(platformOf(machine.status?.host?.platform)),
     upMs: connected && startedAt !== null ? clock - Date.parse(startedAt) : null,
     version: machine.daemon?.installedVersion ?? machine.status?.host?.daemonVersion ?? null,
-    // This Mac restarts locally even when its daemon won't answer.
-    unavailable: !local && !connected ? `Restarts once ${machine.label} is connected` : null,
+    unavailable: restartUnavailable(machine, connected),
   };
 };
 
