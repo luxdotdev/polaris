@@ -116,42 +116,75 @@ test("forget frees an active slot without reusing the ID or losing its receipt",
     );
   }));
 
-test("a history refusal rolls back the revision, index and receipt; owner forget still works", () =>
+test("a history refusal rolls back the agent's revision, index and receipt; owner forget still works", () =>
   fixture((root) =>
-    run(root, { guards: 6, requests: 3 }, (store) =>
+    run(root, { requests: 2 }, (store) =>
       Effect.gen(function* () {
         const saved = applied(yield* store.create(agent, first, guard));
 
-        const corrected = applied(
+        const updated = applied(
           yield* store.revise(
-            owner,
+            agent,
             { ...ref(saved), ...second, requestId: RequestId.make("notes") },
             guard
           )
         );
 
-        const input = { ...ref(corrected), ...third, requestId: RequestId.make("version-notes") };
-        expect((yield* Effect.flip(store.revise(owner, input, guard))).reason).toBe("capacity");
-        expect((yield* Effect.flip(store.revise(owner, input, guard))).reason).toBe("capacity");
-        expect(yield* store.read(agent, { id: saved.id })).toEqual(corrected);
+        const input = { ...ref(updated), ...third, requestId: RequestId.make("version-notes") };
+        expect((yield* Effect.flip(store.revise(agent, input, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.revise(agent, input, guard))).reason).toBe("capacity");
+        expect(yield* store.read(agent, { id: saved.id })).toEqual(updated);
         expect((yield* store.search(agent, { query: "version" })).lessons).toEqual([]);
         expect(
           (yield* store.search(agent, { query: "template" })).lessons.map(({ id }) => id)
         ).toEqual([saved.id]);
 
-        const forget = { ...ref(corrected), requestId: RequestId.make("remove-notes") };
+        const forget = { ...ref(updated), requestId: RequestId.make("remove-notes") };
         const receipt = applied(yield* store.forget(owner, forget, guard));
         expect(applied(yield* store.forget(owner, forget, guard))).toEqual(receipt);
         expect((yield* store.search(agent, { query: "template" })).lessons).toEqual([]);
-
-        for (const content of [first, second]) {
-          expect((yield* Effect.flip(store.create(agent, content, guard))).reason).toBe(
-            "protected"
-          );
-        }
+        expect((yield* Effect.flip(store.create(agent, second, guard))).reason).toBe("protected");
       })
     )
   ));
+
+test.each([
+  ["the lesson's revisions", { revision: 2 }],
+  ["the Host's request rows", { requests: 2 }],
+  ["the Host's guard hashes", { guards: 2 }],
+] as const)("the owner still corrects a lesson after agents spent %s", (_name, limits) =>
+  fixture((root) =>
+    run(root, limits, (store) =>
+      Effect.gen(function* () {
+        const saved = applied(yield* store.create(agent, first, guard));
+
+        const updated = applied(
+          yield* store.revise(
+            agent,
+            { ...ref(saved), ...first, requestId: RequestId.make("agent-edit") },
+            guard
+          )
+        );
+
+        const input = { ...ref(updated), ...second, requestId: RequestId.make("owner-edit") };
+        const corrected = applied(yield* store.revise(owner, input, guard));
+        expect(applied(yield* store.revise(owner, input, guard))).toEqual(corrected);
+        const again = applied(yield* store.revise(owner, { ...ref(corrected), ...third }, guard));
+        expect(yield* store.read(agent, { id: saved.id })).toMatchObject({
+          ...third,
+          revision: 4,
+          protection: "user-protected",
+        });
+
+        // The budget still holds for the agent, and the owner's older text stays protected.
+        const agentEdit = { ...ref(again), ...first, requestId: RequestId.make("agent-again") };
+        expect((yield* Effect.flip(store.revise(agent, agentEdit, guard))).reason).toBe("capacity");
+        expect((yield* Effect.flip(store.create(agent, second, guard))).reason).toBe("protected");
+        yield* store.forget(owner, ref(again), guard);
+      })
+    )
+  )
+);
 
 test("a protected revision opens an Approval only if its new guard hashes fit", () =>
   fixture((root) =>

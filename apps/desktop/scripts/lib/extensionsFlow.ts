@@ -22,13 +22,16 @@ export const extensionsFlow = async ({ app, page, step, shoot }: ExtensionsFlowI
 
   const local = page.locator('[data-testid="extensions-host"][data-host="local"]');
 
-  await local.getByTestId("pair-extension").click();
+  await local.getByRole("button", { name: "Pair an extension" }).click();
   const form = local.getByTestId("pair-form");
 
   await form.getByLabel("Name").fill("Phone shortcuts");
-  await form.getByLabel("Approve").check();
-  await form.getByLabel("Send turns").check();
+  // Each Grant is a pill whose checkbox is visually hidden: press the pill, as a user does.
+  await form.getByText("Approve", { exact: true }).click();
+  await form.getByText("Send turns", { exact: true }).click();
   await shoot("settings-extensions-pair");
+  // Leaving a pill swaps its hint for the whole Grant, a line taller: off it before pressing Pair.
+  await form.getByLabel("Name").hover();
   await form.getByRole("button", { name: "Pair" }).click();
 
   const reveal = local.getByTestId("pairing-reveal");
@@ -61,7 +64,7 @@ export const extensionsFlow = async ({ app, page, step, shoot }: ExtensionsFlowI
 
   await row.getByRole("button", { name: "Revoke" }).click();
   await shoot("settings-extensions-revoke");
-  await row.getByTestId("confirm-revoke").click();
+  await row.getByRole("button", { name: "Revoke Phone shortcuts" }).click();
   await local.getByText("No extensions paired with").waitFor({ timeout: 10_000 });
   step("revoked; the Host lists no live Pairing");
 

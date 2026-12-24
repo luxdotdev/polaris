@@ -5,6 +5,7 @@
  * checkout machine (`checkout.ts`) with what happened. One checkout's steps run
  * one at a time; a Daemon restart picks up a fetch or removal it interrupted.
  */
+import { realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import {
   type ReviewCheckout,
@@ -145,14 +146,20 @@ const make = Effect.gen(function* () {
       });
     });
 
+  /** A terminal records its real folder, so a checkout reached through a symlink is resolved too. */
   const terminalsInside = (path: string) =>
     Option.match(terminals, {
       onNone: () => Effect.succeed(0),
       onSome: (service) =>
-        Effect.map(
-          service.list,
-          (list) => list.filter((t) => t.exit === null && isInside(path, t.cwd)).length
-        ),
+        Effect.gen(function* () {
+          const real = yield* Effect.tryPromise(() => realpath(path)).pipe(
+            Effect.orElseSucceed(() => path)
+          );
+
+          const list = yield* service.list;
+
+          return list.filter((t) => t.exit === null && isInside(real, t.cwd)).length;
+        }),
     });
 
   /** InUse when a running session or an open terminal is inside the checkout. */

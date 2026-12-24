@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
@@ -45,7 +45,26 @@ const schemaOf = (status: ReviewSchema["status"]): ReviewSchema => ({
   onOpenTable: () => undefined,
 });
 
-const mount = (props: Partial<Pick<ReviewBodyProps, "diff" | "placeholder" | "schema">> = {}) => {
+type Shown = Partial<Pick<ReviewBodyProps, "diff" | "placeholder" | "schema" | "header">>;
+
+const body = (props: Shown) => (
+  <ReviewBody
+    subjectKey={KEY}
+    slotProps={{ subject: { kind: "pull", pull }, checkout: null }}
+    diff={props.diff ?? { kind: "loading" }}
+    pullViewed={null}
+    placeholder={props.placeholder ?? null}
+    session={null}
+    shownTurn={null}
+    mergeBase={null}
+    place={null}
+    header={props.header ?? null}
+    schema={props.schema ?? null}
+    traces={null}
+  />
+);
+
+const mount = (props: Shown = {}) => {
   const app = createStore<AppState>(() => initialState);
 
   const connection: Connection = {
@@ -67,23 +86,7 @@ const mount = (props: Partial<Pick<ReviewBodyProps, "diff" | "placeholder" | "sc
     </AppProvider>
   );
 
-  return render(
-    <ReviewBody
-      subjectKey={KEY}
-      slotProps={{ subject: { kind: "pull", pull }, checkout: null }}
-      diff={props.diff ?? { kind: "loading" }}
-      pullViewed={null}
-      placeholder={props.placeholder ?? null}
-      session={null}
-      shownTurn={null}
-      mergeBase={null}
-      place={null}
-      header={null}
-      schema={props.schema ?? null}
-      traces={null}
-    />,
-    { wrapper }
-  );
+  return render(body(props), { wrapper });
 };
 
 beforeEach(() => {
@@ -113,6 +116,17 @@ test("with no diff to read yet it doesn't say the diff is being read, nor speak 
   mount({ diff: { kind: "idle" } });
 
   expect(waiting()).toBe("Waiting for the review checkout…");
+});
+
+test("what the user has open in the header stays when the diff finishes loading (ENG-1774)", () => {
+  const header = <input aria-label="Commit title" />;
+  const view = mount({ header });
+
+  fireEvent.change(screen.getByLabelText("Commit title"), { target: { value: "Retry webhooks" } });
+  view.rerender(body({ header, diff: EMPTY }));
+
+  expect(waiting()).toContain("No changes");
+  expect(screen.getByLabelText<HTMLInputElement>("Commit title").value).toBe("Retry webhooks");
 });
 
 test("a read failure shows even when the parent has a sentence of its own", () => {

@@ -46,10 +46,11 @@ const REFUSING_MODES = new Map<string, ReadonlyArray<(typeof ALL_MODES)[number]>
 /** The report `scene`'s Host gives. */
 export const availability = (scene: string) => {
   const probes = hostFor(scene);
+  const absent: Probe | null = scene === "none-ready" ? ["not-installed", null] : null;
 
   return {
     harnesses: HARNESS_CATALOGUE.map((entry) => {
-      const [status, version] = probes[entry.kind] ?? ["ready", entry.minVersion];
+      const [status, version] = probes[entry.kind] ?? absent ?? ["ready", entry.minVersion];
 
       return {
         harness: entry.kind,

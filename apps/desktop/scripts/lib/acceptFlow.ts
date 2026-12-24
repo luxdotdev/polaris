@@ -38,14 +38,14 @@ const startSession = async (page: Page) => {
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 60_000 });
 };
 
-/** ⌘↵ on a session in the jump menu opens its Turns in Review. */
+/** ⌘↵ on a session in Mission Control opens its Turns in Review. */
 const openInReview = async (page: Page) => {
   await page.keyboard.press("Meta+K");
   const input = page.getByRole("combobox");
 
   await input.waitFor({ timeout: 5000 });
   await input.pressSequentially("accept-smoke", { delay: 20 });
-  await page.getByTestId("jump-item").first().waitFor();
+  await page.getByTestId("mission-control-row").first().waitFor();
   await page.keyboard.press("Meta+Enter");
   await page.getByTestId("accept-action").waitFor({ timeout: 15_000 });
 };

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type ElectronApplication } from "playwright-core";
 import { startDaemon } from "./lib/daemon.ts";
 import { scriptedElectron as electron, APP_DIR, electronBinary } from "./lib/electron.ts";
-import { machineFlow, prepareFakeHost } from "./lib/machineFlow.ts";
+import { FAKE_ALIAS, machineFlow, prepareFakeHost } from "./lib/machineFlow.ts";
 import { MOCK_KEYCHAIN } from "./lib/githubFlow.ts";
 
 const root = mkdtempSync(join(tmpdir(), "polaris-update-smoke-"));
@@ -45,11 +45,14 @@ try {
       contents.send("polaris:app", { kind: "command", id: "settings.hosts" });
   });
   await page.getByTestId("hosts-settings").waitFor();
+  // The list has no upgrade line: it is on the host's own page (DESIGN.md, Hosts redesign).
+  await page.getByTestId(`machine-${FAKE_ALIAS}`).getByRole("button").click();
+  await page.getByTestId("host-page").waitFor();
   await page.getByText("Upgraded to 0.0.0-dev.900.abc1234", { exact: false }).waitFor();
 
   if (await page.locator("[data-sonner-toast]").filter({ hasText: "Daemon upgraded" }).count())
     throw new Error("Daemon Upgrade still makes a success toast");
-  console.log("Daemon Upgrade smoke: quiet Hosts row, no success toast");
+  console.log("Daemon Upgrade smoke: quiet line on the host page, no success toast");
   console.log("Daemon update IPC smoke: ok");
 } finally {
   await app?.close();

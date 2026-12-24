@@ -29,17 +29,20 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 /** A `polaris` that installs itself into `$HOME/.polaris` like the real one. */
 export const standInPolaris = ({ version, platform, daemon }: StandIn): string => {
   const run = daemon === undefined ? null : daemon.map(quote).join(" ");
+  // The Daemon reports the stand-in's version, as a compiled build does, not its source's.
+  const build = `POLARIS_HOME="$HOME/.polaris" POLARIS_BUILD_VERSION=${quote(version)}`;
 
+  // An ephemeral gateway port: 7477 is the user's own Daemon's.
   const start =
     run === null
       ? ""
       : [
-          `    POLARIS_HOME="$HOME/.polaris" nohup ${run} serve --foreground >"$HOME/.polaris/daemon.log" 2>&1 &`,
+          `    ${build} POLARIS_GATEWAY_PORT=0 nohup ${run} serve --foreground >"$HOME/.polaris/daemon.log" 2>&1 &`,
           `    echo $! > "$HOME/.polaris/stand-in.pid"`,
           `    i=0; while [ ! -S "$HOME/.polaris/daemon.sock" ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done`,
         ].join("\n");
 
-  const bridge = run === null ? "exit 69" : `POLARIS_HOME="$HOME/.polaris" exec ${run} bridge`;
+  const bridge = run === null ? "exit 69" : `${build} exec ${run} bridge`;
 
   return `#!/bin/sh
 case "$1" in

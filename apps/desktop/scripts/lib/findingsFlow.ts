@@ -6,6 +6,7 @@
  */
 import type { Page } from "playwright-core";
 import type { GitHubFake } from "./githubFake/index.ts";
+import { openPullByUrl } from "./openPull.ts";
 
 interface FindingsFlowInput {
   readonly page: Page;
@@ -33,15 +34,20 @@ const lineNumber = (page: Page, path: string, line: number) =>
     .filter({ hasText: new RegExp(`^${line}$`) })
     .first();
 
+/** #42's diff, wherever its review has moved it in the queue. */
+const openChanges = async (page: Page) => {
+  await openPullByUrl(page, "acme/widgets", 42);
+  await page.getByTestId("review-tab-changes").click();
+};
+
 /** Refreshes the detail cache after a fixture edit, then opens #42 again. */
 const reopen = async (page: Page) => {
   await page.evaluate(`window.polaris.request("github.pull.detail", {
     pull: { repo: { owner: "acme", name: "widgets" }, number: 42 }, refresh: true
   }).then((result) => { if (!result.ok) throw new Error(result.error.message); })`);
-  await page.getByRole("button", { name: "Pull requests" }).click();
-  await page.locator(`[data-testid="pull-row"][data-pull="${PULL_ID}"]`).click();
+  await openChanges(page);
   await page
-    .locator('[data-testid="risk-summary"][data-state="ready"]')
+    .locator('[data-testid="risk-summary"][data-state="Findings"]')
     .waitFor({ timeout: 60_000 });
 };
 
@@ -71,7 +77,7 @@ const until = async (what: string, check: () => boolean | Promise<boolean>, ms =
 /** Waits for the open subject's summary to finish and to flag something. */
 const summaryWithFindings = async (page: Page) => {
   await page
-    .locator('[data-testid="risk-summary"][data-state="ready"]')
+    .locator('[data-testid="risk-summary"][data-state="Findings"]')
     .waitFor({ timeout: 90_000 });
   await page.getByTestId("risk-finding").first().waitFor({ timeout: 90_000 });
 
@@ -110,7 +116,7 @@ const pullRequest = async (input: FindingsFlowInput) => {
   await page.getByTestId("reviewer-card").waitFor({ timeout: 15_000 });
   await page.keyboard.press("Escape");
   await page.getByRole("radio", { name: /^Review/ }).click();
-  await page.locator('[data-testid="risk-summary"][data-state="ready"]').waitFor();
+  await page.locator('[data-testid="risk-summary"][data-state="Findings"]').waitFor();
   step(`cost line "${cost}"; its Change opened Settings → Reviewer`);
 
   await commentOnFirst(page, "Add to review");
@@ -140,7 +146,10 @@ const pullRequest = async (input: FindingsFlowInput) => {
   await page.getByTestId("submit-review").waitFor();
   await page.getByTestId("submit-review-send").click();
   await until("SubmitPullRequestReview on the fake", () => sent(fake, "SubmitPullRequestReview"));
-  step("Submit review → Comment: SubmitPullRequestReview on the fake");
+  // The review moves #42 to Reviewed and the queue opens the next request (ADR 0038): go back.
+  await page.getByTestId("pull-review-subject").filter({ hasNotText: "#42" }).waitFor();
+  step("Submit review → Comment: SubmitPullRequestReview on the fake; the next request opened");
+  await openChanges(page);
   await threads(input);
   await rangeAndOutdated(input);
   await decisions(input);

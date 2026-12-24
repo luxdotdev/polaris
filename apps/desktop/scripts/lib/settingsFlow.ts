@@ -39,7 +39,9 @@ const sessionsPage = async (
 ) => {
   await page.getByRole("button", { name: "Sessions" }).click();
   await page.locator('[data-section="sessions"]').waitFor({ timeout: 5_000 });
-  await page.locator("#delete-merged").click();
+  const deleteMerged = page.getByRole("switch", { name: "Delete merged branches" });
+
+  await deleteMerged.click();
   const prefix = page.locator("#branch-prefix");
 
   await prefix.fill("a b");
@@ -53,7 +55,7 @@ const sessionsPage = async (
     throw new Error(`Settings → Sessions not saved: ${JSON.stringify(saved)}`);
   step("Sessions: delete merged branches and the branch prefix saved; worktree stays off");
   await shoot("settings-sessions");
-  await page.locator("#delete-merged").click();
+  await deleteMerged.click();
   await prefix.fill("polaris/");
   await prefix.press("Enter");
   await workingVerbs(page, step);
@@ -66,6 +68,8 @@ const workingVerbs = async (page: Page, step: (message: string) => void) => {
 
   await page.getByTestId("verb-input").fill("Smoke testing");
   await page.getByTestId("verb-input").press("Enter");
+  // Only the first few verbs show until "+n more".
+  await list.getByRole("button", { name: /^\+\d+ more$/ }).click();
   await list.getByText("Smoke testing", { exact: true }).waitFor({ timeout: 5_000 });
   await page.getByRole("button", { name: "Remove Working…" }).click();
   await page.waitForTimeout(300);
@@ -73,7 +77,7 @@ const workingVerbs = async (page: Page, step: (message: string) => void) => {
 
   if (saved.at(-1) !== "Smoke testing" || saved.includes("Working…"))
     throw new Error(`Working verbs not saved: ${JSON.stringify(saved)}`);
-  await page.getByRole("button", { name: "Reset to the built-in verbs" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.waitForTimeout(300);
 
   if ((await savedSessions(page)).spinnerVerbs !== null)
@@ -121,8 +125,8 @@ export const settingsFlow = async ({ app, page, step, shoot }: SettingsFlowInput
   await sessionsPage(page, step, shoot);
 
   await page.getByRole("button", { name: "Harnesses", exact: true }).click();
-  await page.getByTestId("harness-group").first().waitFor({ timeout: 5_000 });
-  step(`Harnesses: ${await page.getByTestId("harness-group").count()} groups`);
+  await page.getByTestId("harness-row").first().waitFor({ timeout: 5_000 });
+  step(`Harnesses: ${await page.getByTestId("harness-row").count()} rows`);
   await shoot("settings-harnesses");
 
   await constellationShellFlow({ page, step, shoot });

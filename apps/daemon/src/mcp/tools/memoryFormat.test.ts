@@ -133,7 +133,7 @@ test("a capacity refusal exposes no storage details and points to owner forget",
   expect(result.findings).toMatchObject([
     { code: "E-MEMORY-CAPACITY", message: "Shared memory has reached a pilot limit" },
   ]);
-  expect(result.findings[0]?.fix).toContain("read or forget lessons in Settings");
+  expect(result.findings[0]?.fix).toContain("read, edit or forget lessons in Settings");
   expect(JSON.stringify(result)).not.toContain("private details");
 });
 

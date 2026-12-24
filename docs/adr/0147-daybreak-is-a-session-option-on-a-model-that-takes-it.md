@@ -64,9 +64,26 @@ Live `model/list` rows that day: `available` with `daybreakBlue` on `gpt-6-sol`,
 and `codex-auto-review`); `unavailableForModel` with only `standard` on `gpt-6.3-astra`,
 `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`.
 
-Not observed: a refusal for an account that is not enrolled (`enrollmentRequired`), a
-`cyberPolicy` stop on a Daybreak Turn, and whether a thread keeps the program for a later
-Turn that omits it. The Daemon sends the program on every Daybreak Turn.
+Not observed: a refusal for an account that is not enrolled (`enrollmentRequired`), and a
+`cyberPolicy` stop on a Daybreak Turn. The Daemon sends the program on every Daybreak Turn,
+and `standard` on every other one.
+
+### A thread does not keep the program (V-434, 2026-12-24)
+
+Codex takes `cyberAccessProgram` only on `turn/start`. `review/start` and
+`thread/compact/start` have no such field in 0.177.1's experimental schema, and neither does
+`thread/settings/update`, so `/review` and `/compact` can't ask for `standard`.
+
+They don't need to in order to leave Daybreak. The real 0.177.1 app-server, pointed at a fake
+model server, sent `access_programs: {"cyber":"daybreak_blue"}` for a Daybreak Turn and no
+`access_programs` for the `/compact`, `/review` or program-less Turn right after one. Codex's
+source agrees: the program is an option of the one Turn, and both calls start theirs with
+default options (`core/src/session/handlers.rs`, read at 0.172.0
+and 0.177.1). `daybreakSwitch.test.ts` repeats the check with
+`POLARIS_E2E_CODEX=1`; run it when the supported Codex version moves.
+
+So after Daybreak is switched off, `/review` and `/compact` run as in a session that never used
+it: they name no program, and OpenAI's server chooses. What the server chooses was not observed.
 
 ## Decision
 
