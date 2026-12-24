@@ -60,11 +60,14 @@ const menuAndChips = async (page: Page, step: (m: string) => void) => {
   await clear(page);
   await page.keyboard.type("/mod");
   await page.keyboard.press("Enter");
-  await page.locator('[role="menu"]').waitFor({ timeout: 2_000 });
+  // The Model card is a popover with its own controls, no longer a menu.
+  const card = page.getByTestId("model-card");
+
+  await card.waitFor({ timeout: 2_000 });
   await page.keyboard.press("Escape");
-  await page.locator('[role="menu"]').waitFor({ state: "detached" });
+  await card.waitFor({ state: "detached" });
   await expectText(page, "", "after /model");
-  step("/model opens the Model menu and leaves no text");
+  step("/model opens the Model card and leaves no text");
 
   // Frecency: what was just picked leads a bare /, under "Recent".
   await clear(page);

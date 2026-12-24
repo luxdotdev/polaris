@@ -12,18 +12,13 @@ import type { Page } from "playwright-core";
 
 const bench = (script: Record<string, number>) => `bench:${JSON.stringify(script)}`;
 
-/** A file written under the session's cwd shows in the rail's count without a reload (files.watch). */
-const liveChanges = async (page: Page, step: (line: string) => void) => {
+/**
+ * A file written under the session's cwd while its Turn runs shows in the rail's count without a
+ * reload (files.watch). Once the Turn ends its diff is fixed, so an Idle session's never moves.
+ */
+const liveChanges = async (page: Page, cwd: string, step: (line: string) => void) => {
   const changes = page.getByTestId("output-rail-changes");
   const before = (await changes.textContent()) ?? "";
-
-  const cwd = await page
-    .getByTestId("output-rail")
-    .locator("[title]")
-    .first()
-    .getAttribute("title");
-
-  if (cwd === null) throw new Error("the rail shows no path");
   writeFileSync(join(cwd, "smoke-live.txt"), "written while output watched\n");
   await changes.filter({ hasNotText: before }).waitFor({ timeout: 5_000 });
   step(`rail updated live: ${before} → ${await changes.textContent()}`);
@@ -41,8 +36,8 @@ export const FIRST_TURN = bench({
   touchFiles: 2,
 });
 
-/** About eight seconds of streaming, for the frame sample. */
-const FOLLOW_UP = bench({ items: 8, deltasPerItem: 100, deltaBytes: 64, deltaIntervalMs: 10 });
+/** About fifteen seconds of streaming, for the frame sample and then a live change. */
+const FOLLOW_UP = bench({ items: 15, deltasPerItem: 100, deltaBytes: 64, deltaIntervalMs: 10 });
 
 export const initRepo = (dir: string) => {
   mkdirSync(dir, { recursive: true });
@@ -115,11 +110,17 @@ const switchModel = async (
 
   await chip.click();
   await page.getByTestId("model-option").filter({ hasText: "Bench Large" }).click();
-  await page.getByTestId("effort-high").waitFor();
+  // Effort is one slider, not a button per level: End picks the highest, Enter sends it.
+  const effort = page.getByRole("slider", { name: "Effort" });
+
+  await effort.waitFor();
   await shoot("model-picker");
-  // A press on the bar keeps the menu open; Enter sends what it shows.
-  await page.getByTestId("effort-high").click();
-  await page.keyboard.press("Enter");
+  await effort.press("End");
+  await page
+    .getByTestId("effort-level")
+    .filter({ hasText: /^high$/i })
+    .waitFor();
+  await effort.press("Enter");
   await chip.filter({ hasText: MODEL }).waitFor({ timeout: 10_000 });
   step(`SetModel between Turns: ${MODEL}`);
 };
@@ -197,18 +198,17 @@ export const sessionFlow = async ({ page, repo, step, shoot, atFirstApproval }: 
 
   if (files < 2) throw new Error(`expected the 2 bench files in the diff, saw ${files}`);
   // The bench Harness fills 15% of its window a Turn and times its thinking.
-  await page.getByTestId("session-context").filter({ hasText: "Context 15%" }).waitFor();
+  await page.getByTestId("session-context").filter({ hasText: /^15%$/ }).waitFor();
   await page
     .getByTestId("thought-label")
     .filter({ hasText: /^Thought for \d/ })
     .first()
     .waitFor();
-  step("header shows Context 15%; thinking reads Thought for Ns");
+  step("the composer's context chip reads 15%; thinking reads Thought for Ns");
   await shoot("session-idle");
   await page.keyboard.press("Meta+Alt+KeyB");
   await page.getByTestId("output-rail").waitFor();
   await shoot("output-rail");
-  await liveChanges(page, step);
   await page.keyboard.press("Meta+Alt+KeyB");
   await page.getByTestId("output-panel").waitFor();
   step("⌘⌥B hides and shows output");
@@ -230,6 +230,12 @@ export const sessionFlow = async ({ page, repo, step, shoot, atFirstApproval }: 
   const frames = frameStats(await sampleFrames(page, 5000));
 
   step(`frames while streaming: ${JSON.stringify(frames)}`);
+  await page.keyboard.press("Meta+Alt+KeyB");
+  await page.getByTestId("output-rail").waitFor();
+  // The session runs in place, so its directory is the repository.
+  await liveChanges(page, repo, step);
+  await page.keyboard.press("Meta+Alt+KeyB");
+  await page.getByTestId("output-panel").waitFor();
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 60_000 });
   // The first Turn is at the top, virtualized out while the list sits at the end. A new
   // Turn never folds the one being read (DESIGN.md, Orchestrator conversation), so it's open.
@@ -284,7 +290,12 @@ export const checkNoneReady = async (page: Page, step: (m: string) => void) => {
   const chip = await page.getByTestId("model-picker").textContent();
   const sendOff = await page.getByRole("button", { name: "Send", exact: true }).isDisabled();
   const claude = await page.getByTestId("not-ready-claude").textContent();
-  const installs = await page.getByRole("button", { name: /install|update/i }).count();
+
+  // In the card only: sidebar rows are buttons too, named by what their sessions want.
+  const installs = await page
+    .getByTestId("harness-not-ready")
+    .getByRole("button", { name: /install|update/i })
+    .count();
 
   if (checked !== 0) throw new Error("a Harness was pre-selected though none is ready");
 
