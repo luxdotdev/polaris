@@ -304,9 +304,11 @@ const contentRange = (
   offset: number,
   close: number
 ): Range | undefined => {
-  const hasValue = tag.attributes.some(({ local }) => valueAttribute.test(local));
+  const hasValue = tag.attributes.some(({ local }) => local === "value");
   const selfClosing = text[close - 1] === "/";
-  const named = !selfClosing && !hasValue && tag.attributes.some(isSecretName);
+  // A `<meta>` never has content: what follows it is other text.
+  const holdsContent = !selfClosing && !hasValue && !/^meta$/i.test(name);
+  const named = holdsContent && tag.attributes.some(isSecretName);
 
   if (!sensitive(name) && !named) return;
 
@@ -333,8 +335,7 @@ const contentRange = (
 export const elementCredentials = (text: string, name: string, offset: number) => {
   if (text[offset] === ">" && !sensitive(name)) return { ranges: [], whole: true };
   const tag = scanTag(text, name, offset);
-  // Cut before its `>`, a sensitive element still names its `value`.
-  const named = tag.attributes.some(namesValue) || (tag.close === undefined && sensitive(name));
+  const named = sensitive(name) || tag.attributes.some(namesValue);
 
   const content =
     tag.close === undefined ? undefined : contentRange(text, name, tag, offset, tag.close);

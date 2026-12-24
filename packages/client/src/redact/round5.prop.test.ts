@@ -384,7 +384,7 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ["V-248", "GET /x bearer abc-def-ghi ok", "GET /x [redacted] ok"],
   ["V-248", "GET /x BEARER abc.def.ghi ok", "GET /x [redacted] ok"],
   ["V-249", '<password value="hunter2"', "<password value=[redacted]"],
-  ["V-249", '<password data="hunter2"></password>', "<password [redacted]></password>"],
+  ["V-249", '<password data="hunter2"></password>', "<password data=[redacted]></password>"],
   [
     "V-249",
     '<meta name="csrf-token" content="hunter2">',
@@ -408,6 +408,21 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     String.raw`\u003cpassword\u003e[redacted]\u003c/password\u003e`,
   ],
   ["V-251", "user bob\npassword hunter2\nport 1", "user bob\npassword [redacted]\nport 1"],
+  [
+    "V-249",
+    '<property name="password" data="string">hunter2</property> ok',
+    '<property name="password" data=[redacted]>[redacted]</property> ok',
+  ],
+  [
+    "V-249",
+    '<password content="hunter2">hunter2</password> ok',
+    "<password content=[redacted]>[redacted]</password> ok",
+  ],
+  [
+    "V-249",
+    '<meta name="csrf-token" content="hunter2"> <p>hello</p>',
+    '<meta name="csrf-token" content=[redacted]> <p>hello</p>',
+  ],
   ["V-261", "https://x.test/#sk-proj-hunter2hunter2", "https://x.test/#[redacted]"],
   ["V-261", "https://x.test/?sk%2Dproj%2Dhunter2hunter2", "https://x.test/?[redacted]"],
   ["V-261", "https://sk-hunter2hunter2hunter2.x.test/a", "https://[redacted].x.test/a"],
