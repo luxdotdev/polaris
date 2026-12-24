@@ -206,6 +206,12 @@ const recoveryContinued = (
 
   if (d.record.recoveries.has(key)) return [];
 
+  if (d.record.graph.state === "paused")
+    d.reject(
+      "E-STATE",
+      "Cannot continue an interrupted Attempt while the Constellation is paused",
+      "Keep the interruption queued until the Constellation resumes."
+    );
   const attempt = currentAttempt(d, input.attemptId);
 
   if ([...d.record.recoveries].some((id) => id.startsWith(`[${JSON.stringify(input.attemptId)},`)))

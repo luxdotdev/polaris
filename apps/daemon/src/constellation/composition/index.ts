@@ -46,7 +46,7 @@ import { HarnessRegistry } from "../../services.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
 import {
-  canStartAttempt,
+  startupState,
   startAttempt,
   startPendingAttempt,
   resumeAttempt,
@@ -114,7 +114,7 @@ const localRuntime = Layer.unwrap(
           r.graph.attempts.some((a) => a.id === attempt.id)
         )?.graph;
 
-        if (graph !== undefined) yield* startAttempt(graph, attempt);
+        if (graph !== undefined) return yield* startAttempt(graph, attempt);
       }),
       resumeWorker:
         resumed === undefined
@@ -161,7 +161,7 @@ const remoteWorkers = Layer.unwrap(
           current !== undefined &&
           attempt !== undefined &&
           current.graph.revision >= assignment.graph.revision &&
-          canStartAttempt(current.graph, attempt)
+          startupState(current.graph, attempt)
         );
       });
 
@@ -214,7 +214,7 @@ const remoteWorkers = Layer.unwrap(
           ? Effect.void
           : startPendingAttempt(assignment.graph, attempt, () =>
               currentAssignment(assignment)
-            ).pipe(Effect.asVoid);
+            ).pipe(Effect.map((result) => (result === "paused" ? result : undefined)));
       },
       failed: (attempt, error) =>
         workerFailed(attempt, error, (end) =>

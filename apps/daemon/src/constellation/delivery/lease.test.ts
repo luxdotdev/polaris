@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { AttemptId, BackgroundTask, CommandId } from "@polaris/protocol";
+import {
+  AttemptId,
+  BackgroundTask,
+  CommandId,
+  SetConstellationStateAction,
+} from "@polaris/protocol";
 import { Effect, Exit, Predicate, type Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { A, C, CID, HOST } from "../../engine/constellation.testing.ts";
@@ -188,6 +193,40 @@ test("activity from the Attempt within the lease cancels it: a Turn, or a progre
       })
     );
   }
+}, 60_000);
+
+test("an overdue lease does not settle during the owner's pause", async () => {
+  const w = workerClockWorld();
+  await w.run(
+    Effect.gen(function* () {
+      yield* startClock;
+      yield* setup();
+      yield* silentTwice(w);
+      yield* drainStopped(w);
+      const delivery = yield* ConstellationDelivery;
+      const due = STOPPED_AT + LEASE_MS;
+      const lease = yield* w.scheduledAt(due);
+      const graphs = yield* Constellations;
+
+      const set = (action: SetConstellationStateAction) =>
+        graphs.command(
+          { kind: "user" },
+          CommandId.make(`lease-${action._tag}`),
+          C.SetState.make({ constellationId: CID, action })
+        );
+
+      yield* set(SetConstellationStateAction.cases.Pause.make({}));
+      yield* delivery.flush();
+      assertCancelled(lease);
+      yield* TestClock.setTime(due + 1);
+      yield* delivery.flush();
+      expect((yield* attempt).state).toBe("working");
+
+      yield* set(SetConstellationStateAction.cases.Resume.make({}));
+      yield* delivery.flush();
+      expect((yield* attempt).state).toBe("lost");
+    })
+  );
 }, 60_000);
 
 test("a stale Attempt on an Offline Host never expires", async () => {

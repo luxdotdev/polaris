@@ -254,9 +254,32 @@ module constellations_test {
     .then(setState("paused")).then(accept(1, 2, 43)).expect(view.promotions == [] and safety)
     .then(restart).then(setState("running")).expect(view.promotions == [2] and safety)
 
-  run userPauseRefusesLeadButNotUserSendBackTest = claimed.then(setState("paused"))
+  run userPauseTakesOverLeadPauseWithoutOpeningTest = working.then(setStateAs("paused", "lead"))
+    .expect(view.state == "paused" and view.pausedBy == "lead" and safety)
+    .then(setState("paused")).expect(view.state == "paused" and view.pausedBy == "user" and safety)
+    .then(setState("paused")).then(setStateAs("paused", "lead"))
+    .then(restart).then(setStateAs("running", "lead")).then(setStateAs("completed", "teammate"))
+    .expect(view.state == "paused" and view.pausedBy == "user" and safety)
+    .then(setState("running")).expect(view.state == "running" and view.pausedBy == "" and safety)
+
+  run userPauseTakesOverLegacyPauseTest = working.then(commit(OWNER, [ConstellationStateChanged("paused")]))
+    .expect(view.state == "paused" and view.pausedBy == "" and safety)
+    .then(setState("paused")).expect(view.state == "paused" and view.pausedBy == "user" and safety)
+
+  run userPauseRefusesLeadAndTeammateButNotOwnerSendBackTest = claimed.then(setState("paused"))
     .then(reject(0, 2)).expect(view.attempts[0].status == "review" and safety)
-    .then(rejectAs(0, 2, "user reviewed", true)).expect(view.attempts[0].status == "rejected" and safety)
+    .then(rejectAs(0, 2, "shared review", "teammate")).expect(view.attempts[0].status == "review" and safety)
+    .then(rejectAs(0, 2, "user reviewed", "user")).expect(view.attempts[0].status == "rejected" and safety)
+
+  run onlyOwnerInputReachesWorkersDuringPauseTest = working
+    .then(queueOperatorInput(0, "user", true)).then(queueOperatorInput(1, "user", false))
+    .then(queueOperatorInput(2, "", false)).then(queueOperatorInput(3, "lead", false))
+    .expect(operatorInputReady(view, 0, 1) and not(remoteByUser(view, 0)) and safety)
+    .then(setState("paused")).then(restart)
+    .expect(not(operatorInputReady(view, 0, 1)) and not(remoteByUser(view, 0))
+      and operatorInputReady(view, 1, 1) and remoteByUser(view, 1) and not(operatorInputReady(view, 1, view.lead))
+      and not(operatorInputReady(view, 2, 1)) and not(operatorInputReady(view, 3, 1)) and safety)
+    .then(setState("running")).expect(operatorInputReady(view, 0, 1) and not(remoteByUser(view, 0)) and safety)
 
   run handoverIsAtomicAndDoesNotTouchWorkersTest = working
     .then(ask(0, 0)).then(handover(3))
@@ -330,6 +353,12 @@ module constellations_test {
     .then(interrupt(0)).then(restart).then(recover(0))
     .expect(view.recoveries.length() == 1 and view.attempts[0].status == "working" and safety)
 
+  run pausedRecoveryKeepsProofThroughRestartTest = working.then(startFirstTurn(0))
+    .then(setState("paused")).then(interrupt(0)).then(recover(0)).then(restart).then(recover(0))
+    .expect(view.recoveries == [] and view.attempts[0].status == "working" and safety)
+    .then(setState("running")).then(recover(0)).then(recover(0))
+    .expect(view.recoveries == [{ attempt: 0, interruption: 1 }] and safety)
+
   run staleHostCannotMechanicallySettleTest = working
     .then(availability(true, true, Set(1))).then(harnessFail(0)).then(restart)
     .expect(view.attempts[0].status == "working" and safety)
@@ -378,6 +407,25 @@ module constellations_test {
     .then(startFirstTurn(0)).expect(view.firstTurns == [] and safety)
     .then(unblock(0, 2, "Lead", true)).then(startFirstTurn(0))
     .expect(view.firstTurns == [0] and safety)
+
+  run pausedFirstTurnKeepsStartupPendingThroughRestartTest = working.then(setState("paused"))
+    .then(startFirstTurn(0)).then(restart).then(startFirstTurn(0)).then(leaseExpire(0))
+    .expect(view.firstTurns == [] and view.attempts[0].status == "working" and safety)
+    .then(setState("running")).then(startFirstTurn(0)).then(startFirstTurn(0))
+    .expect(view.firstTurns == [0] and safety)
+
+  action ownerRetryDuringPause = claimed.then(setState("paused"))
+    .then(rejectAs(0, 2, "fix", "user")).then(commit(OWNER, [AttemptStarted({ task: 0, ref: 0, session: 1, mergeBase: "" })]))
+
+  run pausedOwnerRetryStartsThroughRestartTest = ownerRetryDuringPause.then(restart).then(startFirstTurn(1))
+    .expect(view.firstTurns == [1] and safety)
+    .then(interrupt(1)).then(recover(1)).expect(view.recoveries == [] and safety)
+    .then(setState("running")).then(recover(1))
+    .expect(view.recoveries == [{ attempt: 1, interruption: 1 }] and safety)
+
+  run pausedOwnerRetryDoesNotBorrowNextPauseTest = ownerRetryDuringPause.then(setState("running"))
+    .then(setState("paused")).then(startFirstTurn(1)).expect(view.firstTurns == [] and safety)
+    .then(setState("running")).then(startFirstTurn(1)).expect(view.firstTurns == [1] and safety)
 
   // __workers uses these same resource events; scope close cancels or releases.
   run workerSlotScopeCloseAndRestartReclaimTest = init

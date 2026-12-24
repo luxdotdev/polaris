@@ -4,15 +4,17 @@ import type { ReadMode, ReadToken } from "./readTokens.ts";
 
 export type Tokens = ReadonlyArray<ReadToken>;
 
-type Mode = Exclude<ReadMode["engine"], "postgres">;
+type Mode = ReadMode["engine"];
 
 export interface Query {
   readonly ctes: ReadonlyArray<Cte>;
+  readonly recursive: boolean;
   readonly arms: ReadonlyArray<Select>;
 }
 
 interface Cte {
   readonly name: string;
+  readonly span: SourceSpan;
   readonly columns: ReadonlyArray<string> | undefined;
   readonly query: Query;
 }
@@ -26,13 +28,18 @@ export interface Select {
 
 export type JoinColumns = "natural" | ReadonlyArray<string>;
 
+export interface SourceSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
 export type Source = {
   readonly alias: string;
   readonly merge?: JoinColumns;
 } & (
-  | { readonly table: string; readonly schema: string | undefined }
+  | { readonly table: string; readonly schema: string | undefined; readonly span: SourceSpan }
   | { readonly query: Query }
-  | { readonly metadata: true }
+  | { readonly metadata: string; readonly argument: string; readonly span: SourceSpan }
 );
 
 interface From {
@@ -72,9 +79,6 @@ export const identifierText = (token: ReadToken | undefined) =>
   isIdentifier(token) && (token?.kind === "name" || !/^\d+$/.test(token!.lower))
     ? (token!.text ?? token!.lower)
     : undefined;
-
-const aliases = (token: ReadToken | undefined) =>
-  word(token, ...NOT_ALIAS) ? undefined : identifierText(token);
 
 function brackets(tokens: Tokens) {
   const ends = new Map<number, number>();
@@ -156,14 +160,15 @@ class Projection {
       arms.push(arm);
     }
 
-    return { ctes: withClause.ctes, arms };
+    return { ctes: withClause.ctes, arms, recursive: withClause.recursive };
   }
 
   private ctes(lo: number, hi: number, depth: number) {
     const ctes: Cte[] = [];
 
-    if (!word(this.tokens[lo], "with")) return { at: lo, ctes };
-    let at = lo + (word(this.tokens[lo + 1], "recursive") ? 2 : 1);
+    if (!word(this.tokens[lo], "with")) return { at: lo, ctes, recursive: false };
+    const recursive = word(this.tokens[lo + 1], "recursive");
+    let at = lo + (recursive ? 2 : 1);
 
     while (at < hi) {
       const entry = this.cte(at, hi, depth);
@@ -172,7 +177,7 @@ class Projection {
       ctes.push(entry.cte);
       at = entry.end;
 
-      if (!symbol(this.tokens[at], ",")) return { at, ctes };
+      if (!symbol(this.tokens[at], ",")) return { at, ctes, recursive };
       at++;
     }
 
@@ -180,7 +185,7 @@ class Projection {
   }
 
   private cte(lo: number, hi: number, depth: number) {
-    const name = identifierText(this.tokens[lo]);
+    const name = this.tableName(lo);
     const close = this.ends.get(lo + 1);
     const columns = close === undefined ? undefined : this.columnNames(lo + 2, close);
     const as = close === undefined ? lo + 1 : close + 1;
@@ -193,7 +198,9 @@ class Projection {
     if (end === undefined || end >= hi) return undefined;
     const query = this.query(as + 2, end, depth + 1);
 
-    return query === undefined ? undefined : { cte: { name, columns, query }, end: end + 1 };
+    return query === undefined
+      ? undefined
+      : { cte: { name, span: this.span(lo, lo + 1), columns, query }, end: end + 1 };
   }
 
   private columnNames(lo: number, hi: number) {
@@ -361,7 +368,7 @@ class Projection {
     }
 
     const token = this.tokens[at];
-    const name = this.mode === "sqlite" && token?.kind === "literal" ? token.text : aliases(token);
+    const name = word(token, ...NOT_ALIAS) ? undefined : this.tableName(at);
 
     return { name, at: at + (name === undefined ? 0 : 1) };
   }
@@ -405,7 +412,7 @@ class Projection {
 
     if (table === undefined) return undefined;
 
-    if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, end);
+    if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, at, end);
     const alias = this.alias(end);
 
     if (alias === undefined) return undefined;
@@ -413,28 +420,47 @@ class Projection {
 
     return {
       at: after,
-      sources: [{ schema, table, alias: alias.name ?? table }],
+      sources: [{ schema, table, alias: alias.name ?? table, span: this.span(at, after) }],
       predicates: [],
     };
   }
 
-  private metadata(table: string, schema: string | undefined, open: number): From | undefined {
+  private span(start: number, end: number): SourceSpan {
+    return { start: this.tokens[start]!.start, end: this.tokens[end - 1]!.end };
+  }
+
+  private metadata(
+    table: string,
+    schema: string | undefined,
+    start: number,
+    open: number
+  ): From | undefined {
     if (
       this.mode !== "sqlite" ||
       schema !== undefined ||
-      table.toLowerCase() !== "pragma_table_info"
+      !table.toLowerCase().startsWith("pragma_")
     )
       return undefined;
     const close = this.ends.get(open);
 
-    if (close !== open + 2 || this.tokens[open + 1]?.kind !== "literal") return undefined;
+    const parameter = this.tokens[open + 1];
+
+    if (close !== open + 2 || parameter?.kind !== "literal" || parameter.text === undefined)
+      return undefined;
     const alias = this.alias(close + 1);
 
     return alias === undefined
       ? undefined
       : {
           at: alias.at,
-          sources: [{ alias: alias.name ?? table, metadata: true }],
+          sources: [
+            {
+              alias: alias.name ?? table,
+              metadata: table,
+              argument: parameter.text,
+              span: this.span(start, alias.at),
+            },
+          ],
           predicates: [],
         };
   }
@@ -442,7 +468,12 @@ class Projection {
   private tableName(at: number) {
     const token = this.tokens[at];
 
-    return this.mode === "sqlite" && token?.kind === "literal" ? token.text : identifierText(token);
+    if (this.mode === "sqlite" && token?.kind === "literal") return token.text;
+
+    if (this.mode === "postgres" && token?.kind === "word")
+      return identifierText(token)?.toLowerCase();
+
+    return identifierText(token);
   }
 
   private indexHints(start: number) {

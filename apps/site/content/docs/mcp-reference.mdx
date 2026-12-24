@@ -507,7 +507,8 @@ Runs one SQL statement in a read-only transaction.
 | `limit` | integer, 1–200 | no | Default 200. |
 
 - The statement timeout is 30 seconds. Polaris records each query in the Query Log.
-- MySQL `SHOW`, `DESCRIBE` and `EXPLAIN` are refused. Use `describe` for metadata.
+- Agents see only supported schema facts in catalogs. Sampled values, statement text and unapproved defaults are hidden. Use `describe` for table metadata.
+- MySQL supports basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table`. `EXPLAIN` and other `SHOW` forms are refused.
 
 ### `execute`
 

@@ -6,11 +6,18 @@ import type { DataConnection } from "./connection.ts";
 import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
 import { guardFunctions } from "./functionGuard.ts";
+import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
+import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
+import {
+  checkPostgresCatalogLocks,
+  postgresCatalogLocks,
+  postgresCatalogRead,
+} from "./postgresCatalogFacts.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
-import type { AgentStatement } from "./agentError.ts";
+import { serverFailure, type AgentStatement } from "./agentError.ts";
 import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
 import { closedNote } from "./closedViews.ts";
@@ -201,26 +208,80 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
   const checked = guardSql(input.sql, mode);
-  await guardFunctions(tx, checked.sql, mode);
+  const otherRoutines = await guardReadFunctions(tx, checked.sql, mode, input.redact === true);
 
   if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
   const params = bindValues(input.params ?? [], input.source.engine);
 
-  if (input.source.engine === "mysql") {
-    if (["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword))
-      throw invalid(
-        "Polaris can't bound this statement's output on MySQL yet.",
-        "Use describe, or SELECT from information_schema."
-      );
+  if (mode.engine === "mysql") {
+    const statement = mysqlStatement(input, mode, checked);
 
-    const raw = await mysqlRead(tx, active, checked.sql, params, input.limit + 1);
+    const sql =
+      input.redact === true
+        ? await mysqlCatalogRead(tx, statement, mode, input.source.database)
+        : statement;
 
-    return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
+    const raw = await mysqlRead(tx, active, sql, params, input.limit + 1, {
+      catalog: sql === statement ? undefined : mode,
+    });
+
+    return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
   }
 
-  const raw = await cursorRead(tx, active, checked.sql, params, input.limit + 1);
+  const redact = input.redact === true;
 
-  return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
+  const plan = redact
+    ? await postgresCatalogRead(tx, checked.sql, mode)
+    : { sql: checked.sql, ids: [] };
+
+  const before = redact ? await postgresCatalogLocks(tx) : undefined;
+
+  const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
+    catalog: plan.sql === checked.sql ? undefined : mode,
+  });
+
+  if (redact) await checkPostgresCatalogLocks(tx, before, otherRoutines ? [] : plan.ids);
+
+  return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
+}
+
+/** Don't attribute the function guard's catalog locks to the agent's query. */
+async function guardReadFunctions(
+  tx: TransactionSQL,
+  sql: string,
+  mode: LexicalMode,
+  agent: boolean
+) {
+  if (mode.engine !== "postgres" || !agent) return guardFunctions(tx, sql, mode, false, agent);
+  const release = new Error("release catalog inspection locks");
+  let otherRoutines = false;
+
+  try {
+    await tx.savepoint(async (inner) => {
+      otherRoutines = (await guardFunctions(inner, sql, mode, false, true)) === true;
+      throw release;
+    });
+  } catch (error) {
+    if (error !== release) throw error;
+  }
+
+  return otherRoutines;
+}
+
+function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType<typeof guardSql>) {
+  if (!["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword)) return checked.sql;
+
+  const catalog =
+    input.redact === true
+      ? mysqlCatalogStatement(checked.sql, mode, input.source.database)
+      : undefined;
+
+  if (catalog !== undefined) return catalog;
+
+  throw invalid(
+    "Polaris can't bound this statement's output on MySQL yet.",
+    "Use describe, or SELECT from information_schema."
+  );
 }
 
 /** Columns to hide from an agent. A catalog that can't be read leaves every table suspect. */
@@ -246,6 +307,7 @@ async function credentialColumns(
     return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
   });
 
+  if (catalog.catalogView === true) throw catalogReadRefused();
   const { columns, untraced } = resultVisibility(sql, raw.columns, mode, catalog, raw.width);
 
   if (hiddenByClosedViews(sql, raw.columns, mode, catalog))
@@ -268,14 +330,20 @@ async function originTables(tx: TransactionSQL, mode: LexicalMode, raw: RawResul
     });
 }
 
+interface ReadOptions {
+  /** A bound on the rows' total size, when not a read's own. */
+  readonly bytes?: number;
+  /** Set when the SQL was rewritten for a catalog read, whose errors name what an agent may not see. */
+  readonly catalog?: LexicalMode | undefined;
+}
+
 export async function mysqlRead(
   tx: TransactionSQL,
   active: Active,
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
   limit: number,
-  /** A bound on the rows' total size, when not a read's own. */
-  bytes?: number
+  { bytes, catalog }: ReadOptions = {}
 ) {
   const metadata =
     tx<RawResult>`${tx.unsafe(`SELECT * FROM (\n${sql}\n) AS polaris_capped LIMIT 0`, params)}`.raw();
@@ -283,6 +351,9 @@ export async function mysqlRead(
   active.query = metadata;
 
   const described = await metadata.catch((error) => {
+    if (catalog !== undefined)
+      refuseCatalogColumn(serverFailure(error), active.agent?.sql ?? "", catalog);
+
     throw queryError(error, [], {
       location: { sql, prefix: "SELECT * FROM (\n" },
       agent: active.agent,
@@ -305,12 +376,14 @@ export async function cursorRead(
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
   limit: number,
-  /** A bound on the rows' total size, when not a read's own. */
-  bytes?: number
+  { bytes, catalog }: ReadOptions = {}
 ) {
   const declare = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${sql}`, params)}`;
   active.query = declare;
   await declare.catch((error) => {
+    if (catalog !== undefined)
+      refuseCatalogColumn(serverFailure(error), active.agent?.sql ?? "", catalog);
+
     throw queryError(error, [], {
       location: { sql, prefix: "DECLARE polaris_data NO SCROLL CURSOR FOR\n" },
       agent: active.agent,

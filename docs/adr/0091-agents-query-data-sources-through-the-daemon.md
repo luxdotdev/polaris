@@ -175,14 +175,28 @@ credential to it. Statements over tables without credential columns are unaffect
   `EXISTS` wildcard don't expand values for a caller. Views get the same checks. The two checks are
   required because a database's name binding can differ from the resolver even when the resolver's
   inferred result name and position agree with the driver.
-- SQLite's catalog `sql` column can contain a credential default (V-541). The direct, single-catalog
-  read substitutes a display-safe `sql` value per row before predicates, ordering and result clipping.
-  This preserves schema browsing without making hidden defaults observable through filters. The child
-  checks the uncut definition (oversized definitions fail closed) and scrubs literals in ordinary
-  table, view, index and trigger definitions. If a definition names a credential, comments veto it;
-  only allowlisted defaults in a table, or a non-table definition without literals, can be shown.
-  Only plain projection items (including aliases and expanded stars) can show the result of this
-  substitution. Expressions, joins, and nested catalog reads still use origin masking.
+- Database catalogs are not ordinary rows (V-550 to V-552). Name-based credential masking does not
+  apply to copies of data: server statistics, activity, defaults and expressions may carry values
+  under generic names. Use a positive list of catalog relations and columns per engine. Project those
+  fields before running the query so predicates, joins, and ordering can't see the excluded fields.
+  Unsupported reads fail closed, including catalog sources the parser cannot project. A column default
+  shows only when it matches the harmless-default rule; join and filter inputs see the displayed value.
+  PostgreSQL checks called system routines and the relation locks acquired by a query that may make
+  indirect catalog reads. Unreviewed extension views are catalog reads; extension tables still use the
+  ordinary origin checks. A projected built-in catalog view can read its own backing relations, whose
+  pinned dependencies are in its rewrite rule rather than all being named in `pg_depend`.
+  The opt-in catalog inventory tests compare identifiers on real PostgreSQL 17 and MySQL 8.4 with the
+  committed policy. The inventory needs no row values, sampled data or statement text.
+- SQLite substitutes display-safe `sql` and pragma defaults per row, before predicates, ordering and
+  result clipping. The child checks bounded, uncut definitions. Comments and expressions that cannot
+  be scrubbed safely veto the definition. The same harmless-default rule is used for DDL and table
+  pragmas. Only a plain item in a single-catalog SELECT may display substituted `sql`; joins still use
+  origin masking for their results, but run against the substituted definition.
+- A generated column inherits credential status from the columns its expression names, including
+  other generated columns (V-553). A missing expression cannot prove a generated column safe.
+  PostgreSQL partitions can use different expressions for the same generated column, so a parent
+  with children does not prove the result safe. These decisions feed the same view and result origins
+  as ordinary columns.
 - MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
   is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).

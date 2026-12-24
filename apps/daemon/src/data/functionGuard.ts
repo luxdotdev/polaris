@@ -1,7 +1,9 @@
 /** Catalog checks run on the same read-only reservation as the user's statement. */
-import type { TransactionSQL } from "bun";
+import type { SQL } from "bun";
 import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { catalogReadRefused } from "./catalogRead.ts";
+import { allowedPostgresCatalogFunction } from "./postgresCatalogFacts.ts";
 import {
   attributeNames,
   deniedFunction,
@@ -18,6 +20,7 @@ export const READ_VOLATILE = [
   "array_shuffle",
   "clock_timestamp",
   "timeofday",
+  "timezone",
   "gen_random_uuid",
   "uuidv4",
   "uuidv7",
@@ -84,6 +87,7 @@ interface Proc {
   schema: string;
   unsafe: boolean;
   attribute: boolean;
+  catalog: boolean;
 }
 
 /** Extensions whose functions only compute; any other extension's functions are refused. */
@@ -111,11 +115,13 @@ export const PURE_EXTENSIONS = [
 export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];
 
 /** unsafe: flagged for a direct call; attribute: callable as `(arg).name` with one argument. */
-const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolean) =>
+const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
   tx<Proc[]>`
     SELECT p.proname AS name, n.nspname AS schema,
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
+      (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
+        AND (p.provolatile <> 'i' OR p.proretset))) AS catalog,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)
@@ -137,7 +143,7 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
  * Called names matching a loadable function, or a stored function the read path refuses, under the
  * server's own identifier collation (utf8mb3_general_ci folds accents and trailing spaces).
  */
-const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: boolean) => {
+const mysqlUnsafe = async (tx: SQL, names: string[], builtinsOnly: boolean) => {
   const [ps] = await tx<
     Array<{ enabled: number | bigint | string }>
   >`SELECT @@performance_schema AS enabled`;
@@ -167,10 +173,11 @@ const inSchema = (called: string, schema: string) =>
   called === schema || (called === "pg_temp" && schema.startsWith("pg_temp_"));
 
 export async function guardFunctions(
-  tx: TransactionSQL,
+  tx: SQL,
   sql: string,
   mode: LexicalMode,
-  builtinsOnly = false
+  builtinsOnly = false,
+  agentCatalog = false
 ) {
   guardFunctionCalls(sql, mode);
   const calls = functionCalls(sql, mode);
@@ -189,19 +196,31 @@ export async function guardFunctions(
   const names = [...new Set([...calls.map((call) => call.name), ...attributes])];
   const procs = await postgresProcs(tx, names, builtinsOnly);
 
-  const called = procs.some(
-    (fn) =>
-      fn.unsafe &&
-      calls.some(
-        (call) =>
-          call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
-      )
-  );
+  const called = (fn: Proc) =>
+    calls.some(
+      (call) =>
+        call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
+    );
+
+  const attribute = (fn: Proc) => fn.attribute && attributes.includes(fn.name);
+
+  if (
+    agentCatalog &&
+    procs.some(
+      (fn) =>
+        fn.catalog &&
+        (fn.schema !== "pg_catalog" || !allowedPostgresCatalogFunction(fn.name)) &&
+        (called(fn) || attribute(fn))
+    )
+  )
+    throw catalogReadRefused();
+  const callsUnsafe = procs.some((fn) => fn.unsafe && called(fn));
 
   const viaAttribute = procs.some(
-    (fn) =>
-      fn.attribute && attributes.includes(fn.name) && (fn.unsafe || deniedFunction(fn.name, mode))
+    (fn) => attribute(fn) && (fn.unsafe || deniedFunction(fn.name, mode))
   );
 
-  if (called || viaAttribute) refuse();
+  if (callsUnsafe || viaAttribute) refuse();
+
+  return procs.some((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
 }

@@ -126,15 +126,33 @@ credential columns hides the entire result with the untraced note. `count(*)` an
 wildcard don't read the expanded values. Both checks apply to view definitions. Unknown syntax,
 unsafe inputs and width mismatches fail closed.
 
-SQLite query plans and modeled table-info metadata don't read row values. A flat read of a single
-SQLite schema catalog can show `sql` as a plain column, under an alias or from `*`. The child process
-checks each uncut, bounded definition and scrubs literals. Ordinary tables, indexes, views and triggers
-stay visible. Definitions naming a credential stay visible only when a table has no comments and only
-harmless defaults, or when another kind of definition has no comments or literals. `WHERE` and
-`ORDER BY` in a direct catalog read see the scrubbed text, not the original. Expressions, joins and
-nested reads of catalog SQL still go through origin masking. Outside the catalog, reads that cannot
-reach a credential are unchanged. If tables can't be listed, MySQL and SQLite hide data columns,
-and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
+Agent catalog reads use positive lists in `postgresCatalogFacts.ts`, `mysqlCatalogFacts.ts` and
+`sqlite/catalogFacts.ts` (ADR 0091). Direct catalog SELECTs read a projection of approved schema
+fields, not the original relation. Filters, joins and sorting then see only those facts. An unlisted
+catalog, unsupported server version, or catalog query whose sources cannot be verified is refused
+with a note pointing to `describe`. The reviewed projections cover PostgreSQL 14–18 and MySQL
+8.0, 8.4 and 9.x. Their column defaults are projected as NULL, a harmless scalar default, or
+`[redacted]`; omitted expressions and comments are not passed to the agent. MySQL also reduces
+`EXTRA` to known flags and shows enum and set labels only for ordinary columns it can classify.
+CTEs and derived tables can read projected facts. A catalog in a predicate subquery that the parser
+cannot project is refused. The PostgreSQL reservation checks newly acquired locks for unlisted
+catalog relations and unreviewed extension views, including through routines. It allows the backing
+relations of a projected catalog view, not arbitrary reads of those relations.
+MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded
+projection; they do not run the server's unrestricted SHOW. This does not add server EXPLAIN support.
+
+In SQLite, schema names, keys and index metadata stay visible. The child checks bounded DDL and
+applies the same harmless-default rule to `pragma_table_info` and `pragma_table_xinfo`. A flat read
+of one schema catalog can display scrubbed `sql` as a plain column; in a catalog join, predicates run
+on the scrubbed text and the origin check still applies to projected expressions. SQLite's ordinary
+query plans remain available. Catalog dependencies in a view that cannot be projected are refused.
+
+Generated columns are classified with their source columns. PostgreSQL and MySQL supply the
+expression in their column metadata; SQLite supplies it in the stored table definition. A missing
+expression is hidden, and the decision propagates through other generated columns and existing
+view origins. If tables can't be listed, MySQL and SQLite hide data columns, and PostgreSQL shows
+only a plain column of a known ordinary table (not a view or a table with generated columns) under
+its own name.
 
 A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a

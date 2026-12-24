@@ -9,7 +9,8 @@ import type { ConstellationState } from "@polaris/protocol";
 
 const events: ReadonlyArray<LifecycleInput> = [
   { type: "Dispatch" },
-  { type: "Pause" },
+  { type: "Pause", by: "lead" },
+  { type: "Pause", by: "user" },
   { type: "Resume" },
   { type: "Complete" },
   { type: "Archive" },
@@ -19,17 +20,29 @@ const events: ReadonlyArray<LifecycleInput> = [
 
 const reference: Record<
   ConstellationState,
-  Partial<Record<LifecycleInput["type"], ConstellationState>>
+  Partial<
+    Record<
+      Exclude<LifecycleInput["type"], "Pause"> | "Pause:lead" | "Pause:user",
+      ConstellationState
+    >
+  >
 > = {
   planning: { Dispatch: "running", Resume: "running", Mutate: "planning", HandOver: "planning" },
   running: {
     Dispatch: "running",
-    Pause: "paused",
+    "Pause:lead": "paused",
+    "Pause:user": "paused",
     Complete: "completed",
     Mutate: "running",
     HandOver: "running",
   },
-  paused: { Resume: "running", Complete: "completed", Mutate: "paused", HandOver: "paused" },
+  paused: {
+    "Pause:user": "paused",
+    Resume: "running",
+    Complete: "completed",
+    Mutate: "paused",
+    HandOver: "paused",
+  },
   completed: { Archive: "archived" },
   archived: {},
 };
@@ -45,8 +58,11 @@ test("graph traversal reaches every lifecycle state and matches the reference tr
     // SAFETY: reference is keyed by exactly the five ConstellationState values.
     const current = state as ConstellationState;
 
-    for (const event of events)
-      expect(constellationTransition(current, event)).toBe(reference[current][event.type] ?? null);
+    for (const event of events) {
+      const key = event.type === "Pause" ? (`Pause:${event.by}` as const) : event.type;
+
+      expect(constellationTransition(current, event)).toBe(reference[current][key] ?? null);
+    }
   }
 
   expect(

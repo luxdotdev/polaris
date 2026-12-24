@@ -155,8 +155,8 @@ const readAll = (
   params: Array<Param>
 ) =>
   input.source.engine === "postgres"
-    ? cursorRead(tx, active, sql, params, MAX_IDENTITIES + 1, LOCKED_BYTES)
-    : mysqlRead(tx, active, sql, params, MAX_IDENTITIES + 1, LOCKED_BYTES);
+    ? cursorRead(tx, active, sql, params, MAX_IDENTITIES + 1, { bytes: LOCKED_BYTES })
+    : mysqlRead(tx, active, sql, params, MAX_IDENTITIES + 1, { bytes: LOCKED_BYTES });
 
 const cellText = (value: Uint8Array | null | undefined) => Buffer.from(value ?? []).toString();
 
