@@ -78,6 +78,9 @@ const openPlace = (item: PlaceItem, context: OpenContext) => {
   if (place !== null) openTarget(place.target, context);
 };
 
+/** Line 0 reveals the file itself: a deleted or only renamed file has no line 1 to scroll to. */
+const WHOLE_FILE = 0;
+
 /** Review itself: a pull request, or the open Review's file or finding brought into view. */
 const openReviewTarget = (target: ReviewTarget, { actions }: OpenContext) => {
   if (target.kind === "pull") {
@@ -92,7 +95,7 @@ const openReviewTarget = (target: ReviewTarget, { actions }: OpenContext) => {
   actions.setMode("review");
 
   if (target.kind === "file") {
-    revealInReview(key, { path: target.path, line: 1, side: "new" });
+    revealInReview(key, { path: target.path, line: WHOLE_FILE, side: "new" });
 
     return;
   }
@@ -187,7 +190,7 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
 
     case "changed-file": {
       const { hostKey, sessionId, turnId, path } = item;
-      const place = { path, line: 1, side: "new", turnId } as const;
+      const place = { path, line: WHOLE_FILE, side: "new", turnId } as const;
 
       openTurnReview(item, context);
       revealInReview(subjectKey({ kind: "session", hostKey, sessionId }), place);
