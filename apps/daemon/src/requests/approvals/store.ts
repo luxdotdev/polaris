@@ -49,18 +49,13 @@ const askedOf = (send: OriginApproval) =>
 
 export class OriginApprovalStore {
   constructor(readonly db: Database) {
+    // Older Daemons insert requests positionally; keep the signature in its own table.
     db.exec(`CREATE TABLE IF NOT EXISTS origin_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
       INSERT OR IGNORE INTO origin_approval_cursor VALUES (1,0);
       CREATE TABLE IF NOT EXISTS origin_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL, scope TEXT, reason TEXT);
       CREATE TABLE IF NOT EXISTS origin_approval_waiters (request TEXT NOT NULL, session TEXT NOT NULL, turn TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(request,session,turn));
-      CREATE TABLE IF NOT EXISTS origin_approval_rules (origin TEXT PRIMARY KEY, scope TEXT NOT NULL);`);
-
-    const columns = db
-      .query<{ name: string }, []>("PRAGMA table_info(origin_approval_requests)")
-      .all();
-
-    if (!columns.some((column) => column.name === "asked"))
-      db.exec("ALTER TABLE origin_approval_requests ADD COLUMN asked TEXT");
+      CREATE TABLE IF NOT EXISTS origin_approval_rules (origin TEXT PRIMARY KEY, scope TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS origin_approval_sends (request TEXT PRIMARY KEY, asked TEXT NOT NULL);`);
   }
 
   get cursor() {
@@ -95,17 +90,22 @@ export class OriginApprovalStore {
 
   private opened(request: ApprovalRequest) {
     if (!request.origin) return;
-    this.db
+
+    const { changes } = this.db
       .query(
-        "INSERT OR IGNORE INTO origin_approval_requests(id,session,origin,status,scope,asked) VALUES (?,?,?,'pending',?,?)"
+        "INSERT OR IGNORE INTO origin_approval_requests(id,session,origin,status,scope) VALUES (?,?,?,'pending',?)"
       )
       .run(
         request.id,
         request.sessionId,
         request.origin.origin,
-        request.origin.write ? "reads-and-writes" : "reads",
-        askedOf(request.origin)
+        request.origin.write ? "reads-and-writes" : "reads"
       );
+
+    if (changes === 1)
+      this.db
+        .query("INSERT INTO origin_approval_sends(request,asked) VALUES (?,?)")
+        .run(request.id, askedOf(request.origin));
   }
 
   /**
@@ -210,7 +210,7 @@ export class OriginApprovalStore {
   private row(id: string) {
     return this.db
       .query<RequestRow, [string]>(
-        "SELECT session,origin,status,scope,reason,asked FROM origin_approval_requests WHERE id=?"
+        "SELECT session,origin,status,scope,reason,asked FROM origin_approval_requests LEFT JOIN origin_approval_sends ON request=id WHERE id=?"
       )
       .get(id);
   }

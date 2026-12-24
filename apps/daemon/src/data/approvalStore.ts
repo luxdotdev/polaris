@@ -98,20 +98,21 @@ type RevokedEarlier = NonNullable<
   Extract<DomainEvent, { readonly _tag: "DataAccessRevoked" }>["earlier"]
 >;
 
-/** The replay cursor; `revokes_logged` is 0 until revokes older Daemons kept here are in the log. */
+/** Older Daemons insert positionally into the cursor; keep migration state in its own table. */
 const openCursor = (db: Database) => {
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, revokes_logged INTEGER NOT NULL DEFAULT 0)"
-  );
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS data_approval_migration (id INTEGER PRIMARY KEY, revokes_logged INTEGER NOT NULL);`);
 
-  const columns = db.query<{ name: string }, []>("PRAGMA table_info(data_approval_cursor)").all();
+    // A new file folds the whole log, so it holds no revoke the log lacks.
+    const created = db
+      .query("INSERT OR IGNORE INTO data_approval_cursor VALUES (1,0)")
+      .run().changes;
 
-  if (!columns.some((column) => column.name === "revokes_logged"))
-    db.exec(
-      "ALTER TABLE data_approval_cursor ADD COLUMN revokes_logged INTEGER NOT NULL DEFAULT 0"
+    db.query("INSERT OR IGNORE INTO data_approval_migration(id,revokes_logged) VALUES (1,?)").run(
+      created
     );
-  // A new file folds the whole log, so it holds no revoke the log lacks.
-  db.exec("INSERT OR IGNORE INTO data_approval_cursor(id,seq,revokes_logged) VALUES (1,0,1)");
+  })();
 };
 
 const decodeTarget = Schema.decodeUnknownSync(Schema.fromJsonString(DataSourceApproval));
@@ -251,13 +252,13 @@ export class ApprovalStore {
     return (
       this.db
         .query<{ logged: number }, []>(
-          "SELECT revokes_logged AS logged FROM data_approval_cursor WHERE id=1"
+          "SELECT revokes_logged AS logged FROM data_approval_migration WHERE id=1"
         )
         .get()!.logged === 1
     );
   }
   markRevokesLogged() {
-    this.db.exec("UPDATE data_approval_cursor SET revokes_logged=1 WHERE id=1");
+    this.db.exec("UPDATE data_approval_migration SET revokes_logged=1 WHERE id=1");
   }
   /** Rules the log (`events`, through `cut`) still folds to and this projection dropped (V-395). */
   unloggedRevokes(events: ReadonlyArray<EventEnvelope>, cut: Sequence) {

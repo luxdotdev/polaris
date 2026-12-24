@@ -11,7 +11,7 @@ import { Context, Effect, Fiber, Layer, Predicate, Schema, type Scope } from "ef
 import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "./approvalRequired.ts";
 import { DataApprovals, dataApprovalsLayer } from "./approvals.ts";
-import { targetOf } from "./approvalStore.ts";
+import { ApprovalStore, targetOf } from "./approvalStore.ts";
 import { DataDatabase } from "./database.ts";
 import { approvalLayer, seedDataSession, started, startWaiting } from "./approvals.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -126,6 +126,28 @@ test("an Allow before the revoke stands until the revoke", () =>
     })
   ));
 
+// The previous Daemon initializes this table and its cursor with positional SQL.
+const openPreviousCursor = (db: Database) => {
+  db.exec(`CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+    INSERT OR IGNORE INTO data_approval_cursor VALUES (1,0);`);
+};
+
+test("the previous Daemon can reopen the Data Approval cursor after an upgrade", () => {
+  using db = new Database(":memory:");
+  openPreviousCursor(db);
+  db.exec("UPDATE data_approval_cursor SET seq=41 WHERE id=1");
+
+  const upgraded = new ApprovalStore(db);
+  expect(upgraded.cursor).toBe(41);
+  expect(upgraded.revokesLogged).toBe(false);
+  upgraded.apply([], 42);
+  upgraded.markRevokesLogged();
+
+  openPreviousCursor(db);
+  expect(db.query("SELECT seq FROM data_approval_cursor WHERE id=1").get()).toEqual({ seq: 42 });
+  expect(new ApprovalStore(db).revokesLogged).toBe(true);
+});
+
 test("a projection rebuilt from the event log keeps the revoke (V-395)", () =>
   run(
     Effect.gen(function* () {
@@ -192,14 +214,16 @@ for (const scope of ["target", "server"] as const)
 
         // What that Daemon left: the rule gone from data.sqlite, and no sign of it in the log.
         db.exec("DELETE FROM data_approval_rules WHERE key LIKE '%db.example%'");
-        db.exec("ALTER TABLE data_approval_cursor DROP COLUMN revokes_logged");
+        db.exec("DROP TABLE data_approval_migration");
 
         const upgraded = yield* startedOn(db);
         expect((yield* upgraded.read(remote)).access).toBe("needs-approval");
         expect(yield* upgraded.read(other)).toMatchObject({ access: "approved", writes: "ask" });
 
         const { sequence } = yield* store.model;
-        yield* startedOn(db);
+        openPreviousCursor(db);
+        const reupgraded = yield* startedOn(db);
+        expect((yield* reupgraded.read(remote)).access).toBe("needs-approval");
         expect((yield* store.model).sequence).toBe(sequence);
 
         const rebuilt = yield* startedOn(new Database(":memory:"));

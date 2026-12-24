@@ -137,6 +137,10 @@ sessions that joined the same card are told to ask again (V-396). A revoke is a 
 event in the commit that withdraws the cards it covers, so a rebuilt `data.sqlite` keeps it (V-395);
 revokes made before that event existed are logged on the first start that knows it. Each approval
 keeps its event's sequence (`approvedSequence`), which Clients order against a request (V-496).
+The revoke migration marker is separate from the replay cursor so the previous Daemon can still
+initialize the cursor. This is not an event-log downgrade: the decoder rejects unknown event types,
+so once `DataAccessRevoked` is recorded, the log requires a Daemon that understands it. The one-time
+migration does not log revokes made later by a rolled-back Daemon; a subsequent rebuild can lose them.
 
 The Query Log retains the latest 10,000 entries per checkout. Remote entries contain
 SQL and attribution, but never bound parameters or result rows. Approval outcomes

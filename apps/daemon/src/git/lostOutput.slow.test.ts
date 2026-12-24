@@ -107,6 +107,23 @@ describe("lost output is an error where an empty answer means something", () => 
   });
 });
 
+test("a tree that only adds an empty subtree has no file changes", async () => {
+  const { root } = await changed();
+  const before = await gitText(root, ["rev-parse", "HEAD^{tree}"]);
+  const entries = await gitText(root, ["ls-tree", before]);
+  const empty = await gitText(root, ["mktree"], { stdin: "" });
+
+  const after = await gitText(root, ["mktree"], {
+    stdin: `${entries}\n040000 tree ${empty}\tempty\n`,
+  });
+
+  expect(after).not.toBe(before);
+  expect(await treeChanges(root, before, after, { patches: true })).toEqual({
+    changes: [],
+    more: 0,
+  });
+});
+
 test("nothing changed is still an answer, and so is a tree that is really empty", async () => {
   const { root, to } = await changed();
 

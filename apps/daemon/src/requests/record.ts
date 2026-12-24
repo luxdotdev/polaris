@@ -9,7 +9,7 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { byteText } from "../secrets/byteLists.ts";
+import { byteLists, byteListTails, byteText } from "../secrets/byteLists.ts";
 import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
@@ -40,6 +40,19 @@ export interface Masker {
 }
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** A raw mask can replace numeric bytes or JSON punctuation. Redact the original tree instead. */
+const structuredBody = (value: string, text: (value: string) => string) =>
+  parseJson(value).pipe(
+    Option.map((parsed) => {
+      const scrubbed = scrubBody(JSON.stringify(redactDeep(parsed, text)));
+
+      // A match that spans JSON syntax may not survive the walk; never restore that text.
+      return text(scrubbed) === scrubbed && Option.isSome(parseJson(scrubbed))
+        ? scrubbed
+        : JSON.stringify(MASK);
+    })
+  );
 
 /** What the text without whitespace is searched for: long secrets, and their encodings wrapped or not. */
 const compactMatchers = (secrets: ReadonlyArray<string>): ViewMatchers => {
@@ -77,7 +90,13 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
   const own = (value: string) =>
     patterns.length === 0
       ? value
-      : redactViews(maskDecoded(replaced(value), holdsSecret, MASK), views, compact, MASK);
+      : redactViews(
+          maskDecoded(replaced(value), holdsSecret, MASK),
+          views,
+          compact,
+          MASK,
+          byteLists
+        );
 
   const text = (value: string) => (live === null ? own(value) : live.text(own(value)));
 
@@ -88,10 +107,12 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
       Option.map((parsed) => {
         const deep = redactDeep(parsed, text);
 
-        return JSON.stringify(deep) === JSON.stringify(parsed) ? masked : JSON.stringify(deep);
+        return scrubBody(
+          JSON.stringify(deep) === JSON.stringify(parsed) ? masked : JSON.stringify(deep)
+        );
       }),
-      Option.getOrElse(() => masked),
-      scrubBody
+      Option.orElse(() => (masked === value ? Option.none() : structuredBody(value, text))),
+      Option.getOrElse(() => scrubBody(masked))
     );
   };
 
@@ -106,7 +127,9 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
 
   const truncatedBody = (value: string) => {
     const masked = body(value);
-    const tail = forms.length === 0 ? 0 : heldTail(masked, { forms, literals });
+
+    const tail =
+      forms.length === 0 ? 0 : heldTail(masked, { forms, literals, readByteTails: byteListTails });
 
     return tail === 0 ? masked : `${masked.slice(0, masked.length - tail)}${MASK}`;
   };

@@ -3,7 +3,7 @@
  * base64 at 76 columns), in a hex dump (`xxd`, `hexdump -C`, `od -c`), or quoted and escaped
  * (shell, repr, JSON `\uXXXX`, HTML). Each is found in a view of the text and its span replaced.
  */
-import { byteLists, byteListTails } from "./byteLists.ts";
+import type { byteLists, byteListTails } from "./byteLists.ts";
 import { decodedRanges, MAX_PERCENT_LAYERS } from "../requests/decodedRuns.ts";
 
 export interface Range {
@@ -328,10 +328,13 @@ const inSource =
   });
 
 /** Every view of a text's end in which a secret may have begun, an escape cut short left out. */
-export const tailViews = (text: string): ReadonlyArray<TailView> => {
+export const tailViews = (
+  text: string,
+  readByteTails: typeof byteListTails
+): ReadonlyArray<TailView> => {
   const controls = viewOf(text, VT);
 
-  return [...escapedTails(controls), ...byteListTails(controls.text).map(inSource(controls))].map(
+  return [...escapedTails(controls), ...readByteTails(controls.text).map(inSource(controls))].map(
     (view) => dropping(view, /\s+/g)
   );
 };
@@ -370,8 +373,8 @@ const matchRanges = (view: View, { patterns, literals, holdsSecret }: ViewMatche
   ].map(({ start, end }) => ({ start: view.at[start]!, end: view.until[end - 1]! }));
 };
 
-const byteListRanges = (view: View, bytes: ReadonlyArray<string>) =>
-  byteLists(view.text)
+const byteListRanges = (view: View, bytes: ReadonlyArray<string>, readBytes: typeof byteLists) =>
+  readBytes(view.text)
     .map(inSource(view))
     .flatMap((list) =>
       bytes
@@ -537,7 +540,8 @@ export const redactViews = (
   text: string,
   plain: ViewMatchers,
   compact: ViewMatchers,
-  marker: string
+  marker: string,
+  readBytes: typeof byteLists
 ): string => {
   const markers = [
     ...text.matchAll(new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")),
@@ -550,7 +554,7 @@ export const redactViews = (
     ...(clean ? [] : matchRanges(controls, plain)),
     ...unescapedViews(controls).flatMap((view) => matchRanges(view, plain)),
     ...matchRanges(viewOf(text, new RegExp(`${VT.source}|\\s+`, "gu")), compact),
-    ...byteListRanges(controls, compact.bytes ?? []),
+    ...byteListRanges(controls, compact.bytes ?? [], readBytes),
     ...dumpRanges(controls.text, plain.holdsSecret).map(({ start, end }) =>
       clean ? { start, end } : { start: controls.at[start]!, end: controls.at[end - 1]! + 1 }
     ),
