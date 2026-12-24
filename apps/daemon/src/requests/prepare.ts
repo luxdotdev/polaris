@@ -31,6 +31,8 @@ export interface PreparedRequest {
   readonly headers: ReadonlyArray<HttpHeader>;
   readonly variables: ReadonlyArray<ResolvedVariable>;
   readonly secrets: ReadonlyArray<string>;
+  /** The secrets that are credentials by their variable's name; never part of a host. */
+  readonly credentials: ReadonlyArray<string>;
   /** The checkout-relative file a `< ./file` body was read from. */
   readonly bodyFile?: string;
 }
@@ -215,6 +217,7 @@ export const prepare = async (
     request: { ...resolved, ...(body === undefined ? undefined : { body }) },
     headers: wireHeaders(resolved),
     variables: resolution.success.variables,
+    credentials: resolution.success.credentials,
     secrets: [
       ...allSecrets(resolution.success.secrets, sources.success),
       ...basicCredential(resolved.auth, resolution.success.secrets),

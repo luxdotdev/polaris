@@ -7,6 +7,7 @@ import {
   type ResolvedVariable,
 } from "@polaris/protocol";
 import { Match, Result } from "effect";
+import { sensitive } from "../../traces/redact.ts";
 
 /** Where values come from; `private` and `dotenv` values are secrets. */
 export interface VariableSources {
@@ -27,6 +28,8 @@ export interface Resolution {
   readonly variables: ReadonlyArray<ResolvedVariable>;
   /** Resolved secret values, for `maskSecrets`. */
   readonly secrets: ReadonlyArray<string>;
+  /** The secrets whose variable is named like a credential (`API_TOKEN`, not `API_HOST`). */
+  readonly credentials: ReadonlyArray<string>;
 }
 
 export const MASK = "••••••••";
@@ -235,13 +238,13 @@ export const resolveRequest = (
     return Result.fail(unresolvedError([...resolver.unresolved], environment));
 
   const found = resolver.order.flatMap((name) => resolver.found.get(name) ?? []);
+  const secret = found.filter((item) => item.record.masked && item.value !== "");
 
   return Result.succeed({
     request: resolved,
     variables: found.map((item) => item.record),
-    secrets: found
-      .filter((item) => item.record.masked && item.value !== "")
-      .map((item) => item.value),
+    secrets: secret.map((item) => item.value),
+    credentials: secret.filter((item) => sensitive(item.record.name)).map((item) => item.value),
   });
 };
 
