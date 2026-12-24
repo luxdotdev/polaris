@@ -389,10 +389,17 @@ const fieldText = (text: string, start: number): string => {
 // Unquoted in an object, `key: e.key` and `key: PropertyKey` are code; `DB_PASSWORD` is a name.
 const plainName = /^(?:[A-Z0-9_]+|[a-z0-9_-]+)$/;
 
+// Alone to the line's end it is a YAML scalar, where `X-Api-Key` and `adminPassword` are names too.
+const scalarName = /[\w-]{1,128}[^\S\r\n]*(?=\r?\n|(?:\\r)?\\n|$)/y;
+
 const namesSecret = (text: string, start: number): boolean => {
   const name = fieldText(text, start);
 
-  return (openLength(text, start) > 0 || plainName.test(name)) && sensitive(name);
+  if (!sensitive(name)) return false;
+
+  return (
+    openLength(text, start) > 0 || plainName.test(name) || endOf(scalarName, text, start) > start
+  );
 };
 
 /** `{"name":"DB_PASSWORD","type":"env","value":"x"}` and `{"k":"password","v":"x"}` (V-256). */

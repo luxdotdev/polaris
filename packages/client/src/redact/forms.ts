@@ -76,9 +76,9 @@ export const call = /(?<call>(?<![\w.$])[A-Za-z_$][\w$.]*)\(\s{0,64}(?=\\*["'`])
 
 const loginName = String.raw`(?:auth|log_?in|sign_?in|authenticate|(?:set|http)?_?basic_?auth|PSCredential|NetworkCredential)`;
 
-/** `login(user, "x")`: a call whose first argument is a user's name; `call` finds the quoted ones. */
+/** `login(user, "x")`: `auth` and `signIn` need a user's name first; `call` finds the quoted ones. */
 export const login = new RegExp(
-  String.raw`(?<login>(?<![\w$])${loginName})\(\s{0,64}(?=[\w$.]{0,64}(?:user|name|email|account|login)\w{0,32}\s{0,64},\s{0,64}\\*["'\x60])`
+  String.raw`(?<login>(?<![\w$])${loginName})\(\s{0,64}(?=(?:(?<!(?<![\w$])(?:auth|sign_?in)\(\s{0,64})[\w$.]{1,128}|[\w$.]{0,64}(?:user|name|email|account|login)\w{0,32})\s{0,64},\s{0,64}\\*["'\x60])`
 );
 
 // The quote's backslashes are read from the start of their run only (V-255).
@@ -585,20 +585,21 @@ const argumentsEnd = (text: string, start: number): number => {
   }
 };
 
+// `auth("basic")` and `authenticate(req, "jwt")` name a scheme (V-263).
+const schemeName = /(["'`])(?:basic|bearer|digest|jwt|oauth2?|local|none)\1/iy;
+
 /** `login(user, "x")` and `auth("bob", "x")`: the arguments after the user's name. */
 export const loginCredential = (text: string, offset: number): Range | undefined => {
   const quoted = closeOf(text, offset, false);
   const user = quoted > offset ? quoted : endOf(loginUser, text, offset);
   const start = endOf(argumentGap, text, user);
 
-  return start === user || user === offset
+  return start === user || user === offset || endOf(schemeName, text, start) > start
     ? undefined
     : credential(text, start, argumentsEnd(text, start));
 };
 
-// `auth("basic")` names a scheme, and `resetPassword("bob@x.test")` an account (V-263).
-const schemeName = /(["'`])(?:basic|bearer|digest|jwt|oauth2?|local|none)\1/iy;
-
+// `resetPassword("bob@x.test")` names an account (V-263).
 const accountVerb = /^(?:reset|forgot|recover|request)_?[A-Z]/;
 
 const quotedEmail = /(["'`])[\w.+-]{1,64}@[\w-]{1,64}(?:\.[\w-]{1,64}){1,8}\1/y;
@@ -607,7 +608,12 @@ const namesAccount = (text: string, last: string, offset: number): boolean =>
   (last === "auth" && endOf(schemeName, text, offset) > offset) ||
   (accountVerb.test(last) && sensitive(last) && endOf(quotedEmail, text, offset) > offset);
 
-/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument; for a password, any after it too. */
+// `setCookie("sid", "x")` holds the value second; `sessionKey("x", "billing")` only builds a name.
+const secretName = /pass(?:word|phrase|code)|secret|credential/i;
+
+const setter = /^(?:set|put|store|save|add|update)(?:_|[A-Z])/;
+
+/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument, and any after it for a setter or a secret's name. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
   const last = name.slice(name.lastIndexOf(".") + 1);
   const account = namesAccount(text, last, offset);
@@ -617,10 +623,8 @@ export const callCredential = (text: string, name: string, offset: number): Rang
 
   if (nameVerb.test(last) || !sensitive(last)) return;
 
-  if (/pass(?:word|phrase|code)/i.test(last)) {
+  if (secretName.test(last) || setter.test(last))
     return credential(text, offset, argumentsEnd(text, offset));
-  }
-
   const close = closeOf(text, offset, false);
 
   return credential(text, offset, close > offset ? close : lineEnd(text, offset));

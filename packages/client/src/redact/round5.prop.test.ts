@@ -349,6 +349,28 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ],
   ["V-258", "curl \\\n  -b 'a=1; b=hunter2' x.test", "curl \\\n  -b [redacted] x.test"],
   ["V-258", "sqlcmd -Q 'select 1; go' -P hunter2", "sqlcmd -Q 'select 1; go' -P [redacted]"],
+  ["V-258", String.raw`sqlcmd -Q it\'s -P hunter2`, String.raw`sqlcmd -Q it\'s -P [redacted]`],
+  ["V-258", String.raw`zip -r "a\"b" -P hunter2 x`, String.raw`zip -r "a\"b" -P [redacted] x`],
+  ["V-258", String.raw`zip -r a\;b -P hunter2 x`, String.raw`zip -r a\;b -P [redacted] x`],
+  ["V-258", 'zip a"b -P hunter2 x', 'zip a"b -P [redacted] x'],
+  ["V-258", String.raw`7z a "a\"b" -phunter2 x`, String.raw`7z a "a\"b" -p[redacted] x`],
+  ["V-257", 'setCookie("sid", "hunter2")', "setCookie([redacted])"],
+  ["V-257", 'setSecret("DB", "hunter2")', "setSecret([redacted])"],
+  ["V-257", 'setCredentials("bob", "hunter2") ok', "setCredentials([redacted]) ok"],
+  ["V-257", 'sessionKey("hunter2", "billing")', 'sessionKey([redacted], "billing")'],
+  ["V-257", 'login(u, "hunter2")', "login(u, [redacted])"],
+  ["V-257", 'basic_auth(x, "hunter2")', "basic_auth(x, [redacted])"],
+  ["V-257", 'new NetworkCredential(u, "hunter2")', "new NetworkCredential(u, [redacted])"],
+  [
+    "V-256",
+    "- name: X-Api-Key\n  in: header\n  value: hunter2\n",
+    "- name: X-Api-Key\n  in: header\n  value: [redacted]\n",
+  ],
+  [
+    "V-256",
+    "- name: adminPassword\n  type: env\n  value: hunter2\n",
+    "- name: adminPassword\n  type: env\n  value: [redacted]\n",
+  ],
   ["V-263", "pass=12345678 failed", "pass=[redacted]"],
   ["V-263", "pass: 123 hunter2", "pass: [redacted]"],
   ["V-263", "pass=12,hunter2", "pass=[redacted]"],
@@ -444,6 +466,12 @@ const visible = [
   "password:\nuser: bob",
   // Code and templates that look like a pair.
   'signIn(h, "mona")',
+  'auth(req, "admin")',
+  "matchKey([], 'b.ts')",
+  'passport.authenticate(req, "jwt")',
+  '{\n  key: PropertyKey,\n  column: 1,\n  value: "void"\n}',
+  "zip a; tool -P 8080",
+  'zip "a;b" && tool -P 8080',
   "`${uri}?code=${code}&state=1`",
   "redirects to <uri>?code=<code>&state=<state>",
   'make({ key: e.key, column: e.column, value: "void" })',
@@ -464,7 +492,6 @@ const visible = [
   "csrf: ok",
   "if (password === confirm) return",
   "if (user.password !== other.password) {",
-  "type Auth = { token: string }",
   'resetPassword("bob@example.com")',
   'auth("basic")',
   "--no-auth ./file",
@@ -483,7 +510,10 @@ propTest(
   )
 );
 
-test.each(visible)("redactText keeps %j", (input) => {
+// Kept only where a statement starts, so it takes no filler before it.
+const declarations = ["type Auth = { token: string }", "a();\ntype Auth = { token: string }"];
+
+test.each([...visible, ...declarations])("redactText keeps %j", (input) => {
   expect(redactText(input)).toBe(input);
 });
 
