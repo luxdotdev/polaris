@@ -127,14 +127,17 @@ export const awayFrom = (root: string, names: ReadonlyArray<string>, own: string
 /** Goes on with the folder's name (`app.worktrees`), so it isn't that folder. */
 const GOES_ON = /^[\w.-]/;
 
-/** A path that goes up again (`/src/../..`), so it may leave the folder it starts with. */
-const CLIMBS = /^\/(?:[^\s'"`;&|()<>]*\/)?\.\.(?![\w.-])/;
+/** The folder's name ends here, or a path in it goes on; anything less clear isn't that folder. */
+const ENDS = /^["']?(?:[/\s;&|)]|$)/;
 
-/** `text` without the paths in `inner`; one that may climb out of it stays. */
+/** A `..` step, wherever it stands: the command may leave the folder it starts in. */
+const CLIMBS = /(?<![\w.-])\.\.(?![\w.-])/;
+
+/** `text` without the paths in `inner`; all of it when a step in it, quoted or not, goes up. */
 const withoutInner = (text: string, inner: string) =>
-  text
-    .split(inner)
-    .reduce((left, rest) => left + (GOES_ON.test(rest) || CLIMBS.test(rest) ? inner : "\0") + rest);
+  CLIMBS.test(text.replace(/["'\\]/g, ""))
+    ? text
+    : text.split(inner).reduce((left, rest) => left + (ENDS.test(rest) ? "\0" : inner) + rest);
 
 /** Whether a command's text names the checkout, other than by a session's own folder in it. */
 const namesRoot = ({ names, inner }: Away, text: string) => {

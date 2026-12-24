@@ -213,6 +213,19 @@ test("a session's folder inside the root hides no other way the command names th
   expect(under(`cp a.ts ${own}/../../a.ts`)).toBe(true);
   expect(under(`cp a.ts ${own}/src/../../../a.ts`)).toBe(true);
   expect(under(`cd ${own} && make`)).toBe(false);
+  expect(under(`cd "${own}" && cp ${own}/a.ts '${own}/b.ts'`)).toBe(false);
+
+  // Quoted or escaped, a step up or a longer name still leads out of it.
+  for (const text of [
+    `cp a.ts "${own}"/../../a.ts`,
+    `cp a.ts ${own}/"src"/../../../a.ts`,
+    `cp a.ts ${own}/my\\ dir/../../../a.ts`,
+    `cp a.ts ${own}/"."./../a.ts`,
+    `cd ${own} && cp a.ts ../../a.ts`,
+    `cp a.ts "${own}"2/a.ts`,
+    `cp a.ts ${own}\\ 2/a.ts`,
+  ])
+    expect([text, under(text)]).toEqual([text, true]);
 });
 
 test("a command that ran in the root through a symlink wrote there", async () => {
