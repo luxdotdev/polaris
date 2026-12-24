@@ -265,13 +265,22 @@ const changeSweep = (
 
 // ── Merging what two records hold ───────────────────────────────────────────
 
-const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => [
-  ...new Map(items.map((item) => [key(item), item])).values(),
-];
+/** One item per key, the first held: adding it again never changes whose it is. */
+const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => {
+  const held = new Map<string, A>();
 
-/** A location, link or attachment as a key: the same content is the same entry. */
+  for (const item of items) {
+    const at = key(item);
+
+    if (!held.has(at)) held.set(at, item);
+  }
+
+  return [...held.values()];
+};
+
+/** A location, link or attachment as a key: the same content is the same entry, whoever added it. */
 const text = (value: VulnerabilityLocation | VulnerabilityLink | EvidenceAttachment) =>
-  JSON.stringify(value);
+  JSON.stringify("by" in value ? { ...value, by: undefined } : value);
 
 const withId = <A extends string>(ids: ReadonlyArray<A>, id: A): ReadonlyArray<A> =>
   ids.includes(id) ? ids : [...ids, id];

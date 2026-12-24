@@ -34,6 +34,7 @@ import {
 } from "../../vulnerabilities/service.testing.ts";
 import { legacyPairMerge } from "../../vulnerabilities/runningRound.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
+import { evidenceBy } from "../../vulnerabilities/sessionShare.ts";
 import { acceptOf, claimOf } from "../loop/loop.testing.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { ONE, SR1, SR2, TWO, sweepingEvents } from "./testing.ts";
@@ -339,6 +340,9 @@ const proved = VulnerabilityEvidence.cases.Proved.make({ attachments: [note] });
 
 const proof = update(null, proved, []);
 
+/** The same proof as the book keeps it: stamped with the pair that added it. */
+const provedByOne = evidenceBy(proved, ONE);
+
 const refindWithProof = findAgain({ ...locationDraft, evidence: proved });
 
 const sha = "abcdef12";
@@ -387,14 +391,14 @@ const contributions: Array<{
     command: proof,
     read: (r) => r?.evidence,
     before: VulnerabilityEvidence.cases.Reasoned.make({}),
-    after: proved,
+    after: provedByOne,
   },
   {
     name: "re-find proof attachment",
     command: refindWithProof,
     read: (r) => r?.evidence,
     before: VulnerabilityEvidence.cases.Reasoned.make({}),
-    after: proved,
+    after: provedByOne,
   },
   {
     name: "Commit link",
