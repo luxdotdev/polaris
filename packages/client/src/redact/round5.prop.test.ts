@@ -384,7 +384,7 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ["V-248", "GET /x bearer abc-def-ghi ok", "GET /x [redacted] ok"],
   ["V-248", "GET /x BEARER abc.def.ghi ok", "GET /x [redacted] ok"],
   ["V-249", '<password value="hunter2"', "<password value=[redacted]"],
-  ["V-249", '<password data="hunter2"></password>', "<password data=[redacted]></password>"],
+  ["V-249", '<password data="hunter2"></password>', "<password [redacted]></password>"],
   [
     "V-249",
     '<meta name="csrf-token" content="hunter2">',
@@ -416,7 +416,7 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   [
     "V-249",
     '<password content="hunter2">hunter2</password> ok',
-    "<password content=[redacted]>[redacted]</password> ok",
+    "<password [redacted]>[redacted]</password> ok",
   ],
   [
     "V-249",
@@ -439,9 +439,33 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     '&lt;property name="password"&gt;[redacted]&lt;/property&gt; ok',
   ],
   [
+    "V-249",
+    '&lt;input style="color:#3c3c3c;" type="password" value="hunter2"&gt; ok',
+    '&lt;input style="color:#3c3c3c;" type="password" value=[redacted]&gt; ok',
+  ],
+  [
+    "V-249",
+    '&lt;input title="a &gt; b &lt; c" type="password" value="hunter2"&gt; ok',
+    '&lt;input title="a &gt; b &lt; c" type="password" value=[redacted]&gt; ok',
+  ],
+  ["V-261", "https://x.test/#sk-proj-hunter2%2Dhunter2hunter2", "https://x.test/#[redacted]"],
+  ["V-261", "https://x.test/sk-proj-hunter2%2Dhunter2/a", "https://x.test/[redacted]/a"],
+  [
     "V-261",
     "https://x.test/#sk-proj-hunter2hunter2,sk%2Dproj%2Dhunter2hunter2",
     "https://x.test/#[redacted]",
+  ],
+  [
+    "V-249",
+    '<meta name="password">hunter2</meta> ok',
+    '<meta name="password">[redacted]</meta> ok',
+  ],
+  ["V-249", "<password data={hunter2}></password> ok", "<password [redacted]></password> ok"],
+  ["V-249", "<password data={hunter2}", "<password data=[redacted]"],
+  [
+    "V-249",
+    '<password data="x" plain="hunter2"></password> ok',
+    "<password [redacted]></password> ok",
   ],
   ["V-261", "https://x.test/#sk-proj-hunter2hunter2", "https://x.test/#[redacted]"],
   ["V-261", "https://x.test/?sk%2Dproj%2Dhunter2hunter2", "https://x.test/?[redacted]"],

@@ -102,7 +102,10 @@ const scrubUserinfo = (url: string): string => {
   return user === null || at < user[0].length ? url : `${user[1]}${marker}@${url.slice(at + 1)}`;
 };
 
-const pathVendor = new RegExp(vendorToken.source, "g");
+// An encoded letter, digit, `-`, `.` or `_` after a vendor's token goes on with it; `%2F` does not.
+const encodedTail = String.raw`%(?:25){0,8}(?:2[dDeE]|3\d|[46][1-9a-fA-F]|[57][0-9aA]|5[fF])[\w%.-]*`;
+
+const pathVendor = new RegExp(`(?:${vendorToken.source})(?:${encodedTail})?`, "g");
 
 // Credentials that live in a path by design: Telegram bot tokens, Slack and Discord webhooks.
 const pathSecret =

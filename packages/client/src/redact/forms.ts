@@ -7,6 +7,7 @@ import {
   isQuote,
   lineEnd,
   marker,
+  nextIndex,
   nextQuote,
   openLength,
   type Range,
@@ -296,6 +297,13 @@ const isPlaceholder = (text: string, name: string, tag: Tag, offset: number, clo
   return !hasCloser(text, name, close + 1, text.length);
 };
 
+const holdsValue = (tag: Tag): boolean =>
+  tag.attributes.some(({ local }) => valueAttribute.test(local));
+
+// `<meta name="csrf-token" content="x">` has no content: what follows it is other text.
+const isVoidMeta = (text: string, name: string, tag: Tag, close: number): boolean =>
+  /^meta$/i.test(name) && holdsValue(tag) && !hasCloser(text, name, close + 1, text.length);
+
 // A sensitive element's content; self-closing or with a `value` attribute, its attributes too.
 const contentRange = (
   text: string,
@@ -306,8 +314,7 @@ const contentRange = (
 ): Range | undefined => {
   const hasValue = tag.attributes.some(({ local }) => local === "value");
   const selfClosing = text[close - 1] === "/";
-  // A `<meta>` never has content: what follows it is other text.
-  const holdsContent = !selfClosing && !hasValue && !/^meta$/i.test(name);
+  const holdsContent = !selfClosing && !hasValue && !isVoidMeta(text, name, tag, close);
   const named = holdsContent && tag.attributes.some(isSecretName);
 
   if (!sensitive(name) && !named) return;
@@ -327,6 +334,21 @@ const contentRange = (
   return credential(text, offset + 1, end > close + 1 ? lineEnd(text, end) : close);
 };
 
+// All attributes of a tag; those of a cut one start at its first value and end with the line.
+const tagRange = (text: string, tag: Tag, offset: number): Range | undefined => {
+  if (tag.close !== undefined) return credential(text, offset + 1, tag.close);
+  const start = tag.attributes.find(({ local }) => valueAttribute.test(local))?.start ?? offset;
+
+  return credential(text, start, lineEnd(text, start));
+};
+
+const attributeRanges = (text: string, tag: Tag, named: boolean) =>
+  tag.attributes
+    .filter(
+      ({ local, name }) => isSensitiveAttribute(name) || (named && valueAttribute.test(local))
+    )
+    .map((attribute) => attributeRange(text, attribute, tag.close !== undefined));
+
 /**
  * Every credential of the element named `name` whose attributes start at `offset`, in text order: its
  * sensitive attributes, a `value` that a sibling names, and its content. `whole` is false when the
@@ -335,16 +357,16 @@ const contentRange = (
 export const elementCredentials = (text: string, name: string, offset: number) => {
   if (text[offset] === ">" && !sensitive(name)) return { ranges: [], whole: true };
   const tag = scanTag(text, name, offset);
-  const named = sensitive(name) || tag.attributes.some(namesValue);
+  const named = tag.attributes.some(namesValue);
 
   const content =
     tag.close === undefined ? undefined : contentRange(text, name, tag, offset, tag.close);
 
-  const ranges = tag.attributes
-    .filter(
-      ({ local, name: key }) => isSensitiveAttribute(key) || (named && valueAttribute.test(local))
-    )
-    .map((attribute) => attributeRange(text, attribute, tag.close !== undefined));
+  // `<password data={x} plain="y">`: any of its attributes may be the secret, and so may the content.
+  const hidesTag =
+    sensitive(name) && holdsValue(tag) && (content === undefined || content.after === tag.close);
+
+  const ranges = hidesTag ? [tagRange(text, tag, offset)] : attributeRanges(text, tag, named);
 
   return {
     ranges: [...ranges, content].filter((range) => range !== undefined),
@@ -366,12 +388,71 @@ const markupCharacter = (escape: string): string => {
 // How much of an escaped element is decoded; content that goes on is hidden to its line's end.
 const MAX_ESCAPED = 2048;
 
+const escapedOpen = /&(?:amp;){0,3}(?:lt|#0{0,4}60|#x0{0,4}3c);|\\{1,8}u003c/gi;
+
+// How many `<` a tag may hold in its quoted values, which bounds the work of tags that never close.
+const MAX_OPENS = 4;
+
 // `name="password"` and `type="password"` make another element's value a credential: worth decoding.
 const hasNamingAttribute = (text: string, offset: number): boolean => {
-  const head = text.slice(offset, offset + MAX_MARKUP);
-  const end = head.search(/[lg]t;|6[02];|3[ce];|u003[ce]/i);
+  const head = text.slice(offset, offset + MAX_ESCAPED);
+  let end = 0;
 
-  return /(?:type|name|key|id)\s{0,16}=/i.test(end < 0 ? head : head.slice(0, end));
+  for (let opens = 0; opens < MAX_OPENS && end < head.length; opens++) {
+    end = nextIndex(escapedOpen, head, end + 1);
+  }
+
+  return /(?:type|name|key|id)\s{0,16}=/i.test(head.slice(0, end));
+};
+
+type Decoded = {
+  readonly plain: string;
+  /** Where the decoding stopped in the text. */
+  readonly stop: number;
+  /** Each escape's end, decoded and in the source. */
+  readonly steps: ReadonlyArray<readonly [plain: number, raw: number]>;
+};
+
+const quotedText = /"[^"]*"|'[^']*'/g;
+
+// Whether the element is over: its closing tag ended, or another tag opens inside its own.
+const isOver = (plain: string, name: string, opens: number): boolean => {
+  if (plain.endsWith(">")) {
+    const closer = plain.lastIndexOf("</");
+
+    return (
+      closer >= 0 && plain.length - closer < 160 && hasCloser(plain, name, closer, plain.length)
+    );
+  }
+
+  if (!plain.endsWith("<") || opens > MAX_OPENS) return opens > MAX_OPENS && !plain.includes(">");
+  const markupText = plain.replace(quotedText, "");
+
+  return !/["'>]/.test(markupText);
+};
+
+const decodeElement = (text: string, name: string, offset: number): Decoded => {
+  const limit = Math.min(text.length, offset + MAX_ESCAPED);
+  const source = text.slice(offset, limit);
+  const steps: Array<readonly [number, number]> = [];
+  let plain = "";
+  let copied = 0;
+  let opens = 0;
+
+  for (const escape of source.matchAll(markupEscape)) {
+    const character = markupCharacter(escape[0]);
+
+    plain += source.slice(copied, escape.index) + character;
+    copied = escape.index + escape[0].length;
+    steps.push([plain.length, copied]);
+    opens += Number(character === "<");
+
+    if (/[<>]/.test(character) && isOver(plain, name, opens)) {
+      return { plain, stop: offset + copied, steps };
+    }
+  }
+
+  return { plain: plain + source.slice(copied), stop: limit, steps };
 };
 
 // Documentation's `&lt;password&gt; and …`: nothing glued to it.
@@ -380,25 +461,7 @@ const escapedPlaceholder = /^\s*>(?:[\s)\]>,;:.({|'"`\\]|$)/;
 /** A sensitive element written with escapes: read decoded by the same scanner, its ranges mapped back. */
 export const escapedCredentials = (text: string, name: string, offset: number) => {
   if (!sensitive(name) && !hasNamingAttribute(text, offset)) return { ranges: [], whole: false };
-  let stop = Math.min(text.length, offset + MAX_ESCAPED);
-  const source = text.slice(offset, stop);
-  const steps: Array<readonly [plain: number, raw: number]> = [];
-  let plain = "";
-  let copied = 0;
-
-  for (const escape of source.matchAll(markupEscape)) {
-    plain += source.slice(copied, escape.index) + markupCharacter(escape[0]);
-    copied = escape.index + escape[0].length;
-    steps.push([plain.length, copied]);
-
-    // Another element opens before this one's `>`: the tag was cut here.
-    if (plain.endsWith("<") && !plain.includes(">")) {
-      stop = offset + copied;
-      break;
-    }
-  }
-
-  plain += source.slice(copied, stop - offset);
+  const { plain, stop, steps } = decodeElement(text, name, offset);
 
   if (escapedPlaceholder.test(plain) && !hasCloser(plain, name, 0, plain.length)) {
     return { ranges: [], whole: true };
