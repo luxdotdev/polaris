@@ -16,15 +16,24 @@ export interface ReadToken {
 
 type Lexeme = Omit<ReadToken, "clause">;
 
-const CLAUSE = new Map<string, Clause>([
-  ["select", "select"],
-  ["from", "from"],
-  ["join", "from"],
-  ["straight_join", "from"],
-  ..."on using where group order having limit offset union intersect except window returning fetch for"
-    .split(" ")
-    .map((word) => [word, "other"] as const),
-]);
+/**
+ * Words the engine reserves that `(` may follow in a FROM clause without naming anything. Only
+ * reserved words belong here: an engine takes any other as a table's name or alias.
+ */
+const FROM_SYNTAX = {
+  postgres: new Set("from join lateral only tablesample using as".split(" ")),
+  mysql: new Set("from join straight_join lateral using as index key partition".split(" ")),
+  sqlite: new Set("from join using as".split(" ")),
+};
+
+export const fromSyntax = (mode: ReadMode): ReadonlySet<string> => FROM_SYNTAX[mode.engine];
+
+/** Words that end a FROM clause; all are reserved, or taken as a name only after `AS`. */
+const ENDS_FROM = new Set(
+  "where group order having limit offset union intersect except window returning fetch for".split(
+    " "
+  )
+);
 
 const WORD = /^[\w$\u0080-\uffff]/;
 
@@ -80,41 +89,77 @@ const sqliteLexemes = (sql: string): Lexeme[] =>
     return { lower: text.toLowerCase(), kind: WORD.test(text) ? "word" : "symbol" };
   });
 
-/** A parenthesis here holds a FROM item, `(users u JOIN …)`, not a call's arguments. */
-const opensItem = (before: Lexeme | undefined) =>
-  before !== undefined &&
-  before.kind !== "name" &&
-  ["from", "join", "straight_join", "lateral", ",", "("].includes(before.lower);
+interface Level {
+  clause: Clause;
+  /** A SELECT began here, so a `from` here opens its tables; `extract(year FROM at)` doesn't. */
+  selects: boolean;
+  /** In a join's ON or USING, which a comma or another JOIN ends. */
+  joining: boolean;
+}
 
-/** The statement's tokens, each with the clause it sits in; undefined when it can't be split. */
-export const readTokens = (sql: string, mode: ReadMode): ReadonlyArray<ReadToken> | undefined => {
-  let lexemes: Lexeme[];
+const isSymbol = (lexeme: Lexeme | undefined, text: string) =>
+  lexeme?.kind === "symbol" && lexeme.lower === text;
 
-  try {
-    lexemes = mode.engine === "sqlite" ? sqliteLexemes(sql) : serverLexemes(sql, mode);
-  } catch {
-    return undefined;
-  }
+/** Moves the level on at a word that is syntax there. */
+const enter = (level: Level, word: string, syntax: ReadonlySet<string>, compares: boolean) => {
+  if (word === "select") Object.assign(level, { clause: "select", selects: true, joining: false });
+  else if (word === "from" && level.selects && !compares)
+    Object.assign(level, { clause: "from", joining: false });
+  else if (ENDS_FROM.has(word)) Object.assign(level, { clause: "other", joining: false });
+  else if (level.clause === "from" && (word === "on" || word === "using"))
+    Object.assign(level, { clause: "other", joining: true });
+  else if (level.joining && word.endsWith("join") && syntax.has(word))
+    Object.assign(level, { clause: "from", joining: false });
+};
 
-  const levels: Array<{ clause: Clause; selects: boolean }> = [{ clause: "other", selects: false }];
+/** Each lexeme with its clause, telling keywords from the same words used as names. */
+const withClauses = (lexemes: ReadonlyArray<Lexeme>, syntax: ReadonlySet<string>): ReadToken[] => {
+  const levels: Level[] = [{ clause: "other", selects: false, joining: false }];
+  let before: Lexeme | undefined;
+  let afterAs = false;
 
   return lexemes.map((lexeme, i) => {
-    if (lexeme.lower === "(" && lexeme.kind === "symbol")
-      levels.push({
-        clause: levels.at(-1)!.clause === "from" && opensItem(lexemes[i - 1]) ? "from" : "other",
-        selects: false,
-      });
-    else if (lexeme.lower === ")" && lexeme.kind === "symbol" && levels.length > 1) levels.pop();
-    const level = levels.at(-1)!;
-    const clause = lexeme.kind === "word" ? CLAUSE.get(lexeme.lower) : undefined;
+    let level = levels.at(-1)!;
 
-    // `extract(year FROM at)` and `IS DISTINCT FROM x` name no table.
-    const names =
-      lexeme.lower !== "from" || (level.selects && lexemes[i - 1]?.lower !== "distinct");
+    // After a dot any word is a name, and after AS any but the SELECT of a view's definition.
+    const keyword =
+      lexeme.kind === "word" &&
+      !isSymbol(before, ".") &&
+      (!afterAs || (lexeme.lower === "select" && !level.selects));
 
-    if (clause !== undefined && names) level.clause = clause;
-    level.selects ||= clause === "select";
+    if (isSymbol(lexeme, "(") || isSymbol(lexeme, "[")) {
+      const item =
+        level.clause === "from" &&
+        lexeme.lower === "(" &&
+        (before?.kind === "symbol" || (before?.kind === "word" && syntax.has(before.lower)));
+
+      levels.push({ clause: item ? "from" : "other", selects: false, joining: false });
+    } else if ((isSymbol(lexeme, ")") || isSymbol(lexeme, "]")) && levels.length > 1) levels.pop();
+    else if (isSymbol(lexeme, ",") && level.joining)
+      Object.assign(level, { clause: "from", joining: false });
+    else if (keyword) {
+      const compares =
+        before?.lower === "distinct" && ["is", "not"].includes(lexemes[i - 2]?.lower ?? "");
+
+      enter(level, lexeme.lower, syntax, compares);
+    }
+
+    before = lexeme;
+    afterAs = keyword && lexeme.lower === "as";
+    level = levels.at(-1)!;
 
     return { ...lexeme, clause: level.clause };
   });
+};
+
+/** The statement's tokens, each with the clause it sits in; undefined when it can't be split. */
+export const readTokens = (sql: string, mode: ReadMode): ReadonlyArray<ReadToken> | undefined => {
+  try {
+    return withClauses(
+      mode.engine === "sqlite" ? sqliteLexemes(sql) : serverLexemes(sql, mode),
+      fromSyntax(mode)
+    );
+  } catch {
+    return undefined;
+  }
 };

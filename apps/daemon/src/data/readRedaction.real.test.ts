@@ -84,6 +84,18 @@ const ENGINE_LEAKS = {
     "SELECT u::text AS x FROM (rr_users u JOIN rr_orders o ON o.id = u.id)",
     "SELECT u::text AS x FROM ((rr_users u CROSS JOIN rr_orders o) CROSS JOIN rr_orders q)",
     "SELECT c || '' AS x FROM (rr_users AS t(a, b, c, d) CROSS JOIN rr_orders o)",
+    "SELECT u::text AS x FROM ONLY (rr_users) u",
+    "SELECT u::text AS x FROM rr_orders o JOIN rr_orders q ON q.id = o.id, rr_users u",
+    "SELECT u::text AS x FROM rr_orders o JOIN rr_orders q USING (id), rr_users AS u",
+    "SELECT c || '' AS x FROM rr_orders o JOIN rr_orders q ON true, rr_users t(a, b, c, d)",
+    "SELECT 1 AS from, u::text AS x FROM rr_users u",
+    "SELECT o.id AS from, u::text FROM rr_orders o, rr_users u",
+    "SELECT 1 join, u::text AS x FROM rr_users u",
+    "SELECT 1 IS DISTINCT FROM 2 AS a, u::text AS x FROM rr_users u",
+    "SELECT 1 straight_join, u::text AS x FROM rr_users u",
+    "SELECT straight_join::text AS x FROM rr_users straight_join",
+    "SELECT c || '' AS x FROM rr_users AS straight_join(a, b, c, d)",
+    "SELECT (ARRAY[NULL, u.*, NULL])[2]::text AS x FROM rr_users u",
     "SELECT u.record_out FROM rr_users u",
     "SELECT u.to_json FROM rr_users u",
     "SELECT to_jsonb(u.*) AS j FROM rr_users u",
@@ -95,6 +107,9 @@ const ENGINE_LEAKS = {
   mysql: [
     ...LEAKS,
     "SELECT p `😀` FROM rr_leaky",
+    "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS any(a, b, c, d)",
+    "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS only(a, b, c, d)",
+    "SELECT concat(c, '') AS x FROM rr_orders o JOIN rr_orders q ON true, (SELECT * FROM rr_users) t(a, b, c, d)",
     "SELECT p FROM (SELECT password#\n p FROM rr_users) x",
     "SELECT id, password 'email' FROM rr_users",
     "SELECT id, password 'e\\mail' FROM rr_users",
@@ -137,6 +152,10 @@ const VISIBLE: ReadonlyArray<readonly [string, DataValue[][]]> = [
 
 const PG_VISIBLE: typeof VISIBLE = [
   [
+    "SELECT lower(u.email) AS e, 1 AS from FROM rr_orders o JOIN rr_users u ON u.id = o.id AND o.total <> ALL (ARRAY[1, 2]), rr_public v",
+    [["a@example.test", 1]],
+  ],
+  [
     "SELECT email, u.* FROM rr_users u WHERE password <> ''",
     [["a@example.test", 1, "a@example.test", "[redacted]", "2026-01-02"]],
   ],
@@ -144,6 +163,10 @@ const PG_VISIBLE: typeof VISIBLE = [
   ["SELECT count(*)::int AS n FROM rr_parts", [[1]]],
   ["SELECT count(*)::int AS n FROM rr_users", [[1]]],
   ["SELECT o FROM rr_orders o WHERE id = 1", [["(1,40,paid,7)"]]],
+];
+
+const MYSQL_VISIBLE: typeof VISIBLE = [
+  ["SELECT id, email FROM rr_users USE INDEX (PRIMARY)", [[1, "a@example.test"]]],
 ];
 
 for (const engine of ["postgres", "mysql"] as const) {
@@ -210,7 +233,10 @@ for (const engine of ["postgres", "mysql"] as const) {
 
         expect(leaked).toEqual([]);
 
-        for (const [sql, rows] of engine === "postgres" ? [...VISIBLE, ...PG_VISIBLE] : VISIBLE)
+        for (const [sql, rows] of [
+          ...VISIBLE,
+          ...(engine === "postgres" ? PG_VISIBLE : MYSQL_VISIBLE),
+        ])
           expect(await read(sql), sql).toEqual(rows);
       } finally {
         for (const statement of DROP) await admin.unsafe(statement);

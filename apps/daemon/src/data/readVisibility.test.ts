@@ -125,6 +125,8 @@ test("SQLite's own identifier rules decide what a name is (V-310)", () => {
     ["WITH 😀(a, b, c) AS (SELECT * FROM users) SELECT c FROM 😀", "c"],
     ["WITH left(a, b, c) AS (SELECT * FROM users) SELECT c FROM left", "c"],
     ["SELECT p FROM vué", "p"],
+    ["SELECT p FROM \ufeffvué", "p"],
+    ["WITH c \v(a, b, c) AS (SELECT * FROM users) SELECT c FROM c", "c"],
     ["SELECT * FROM (SELECT * FROM vué x, vué y)", "p:1"],
     ["SELECT * FROM (SELECT id, CASE WHEN 1 THEN password END id FROM users)", "id:1"],
     ["SELECT mod email FROM (SELECT password AS mod FROM users)", "email"],

@@ -13,7 +13,7 @@ import {
   takesAll,
   wholeRow,
 } from "./readShape.ts";
-import { readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
+import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import { credentialColumn, credentialTable } from "./writeRedaction.ts";
 
 /** A table or view a read touches, as its database lists it. */
@@ -121,6 +121,7 @@ export class Credentials {
     const hidden = hiddenByTokens(
       readTokens(relation.definition, this.#mode),
       names,
+      this.#mode,
       this.#catalog,
       this
     );
@@ -154,7 +155,7 @@ export class Credentials {
     return (
       (this.#catalog === undefined || relations.some((relation) => this.of(relation).size > 0)) &&
       (wholeRow(tokens, fromNames(tokens), this.#catalog?.rowFunctions ?? ROW_FUNCTIONS) ||
-        renamesColumns(tokens) ||
+        renamesColumns(tokens, fromSyntax(this.#mode)) ||
         (combines(tokens) && takesAll(tokens)))
     );
   }
@@ -164,6 +165,7 @@ export class Credentials {
 function hiddenByTokens(
   tokens: Tokens | undefined,
   names: ReadonlyArray<string>,
+  mode: ReadMode,
   catalog: ReadCatalog | undefined,
   credentials: Credentials
 ): ReadonlyArray<boolean> {
@@ -171,7 +173,7 @@ function hiddenByTokens(
   const relations = credentials.named(tokens);
   const unsafe = new Set(relations.flatMap((relation) => [...credentials.of(relation)]));
   const spreads = credentials.spreads(tokens);
-  const unreadable = combines(tokens) || renamesColumns(tokens);
+  const unreadable = combines(tokens) || renamesColumns(tokens, fromSyntax(mode));
   const all = takesAll(tokens);
   const rowFunctions = catalog?.rowFunctions ?? ROW_FUNCTIONS;
 
@@ -237,6 +239,7 @@ export const hiddenColumns = (
     return hiddenByTokens(
       tokens,
       columns.map((column) => column.name),
+      mode,
       catalog,
       credentials
     );

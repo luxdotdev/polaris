@@ -31,10 +31,11 @@ function quotedEnd(sql: string, start: number): number {
 }
 
 /** SQLite's own rules: a no-break space, an accent or an emoji is part of a name. */
-const SPACE = /[ \t\n\f\r]/;
+const SPACE = /[ \t\n\v\f\r\ufeff]/;
 
 const NAME = /[\w$\u0080-\uffff]/;
 
+/** Only between tokens: inside a name, SQLite reads a byte order mark as part of it. */
 function skipTrivia(sql: string, start: number): number {
   let i = start;
 

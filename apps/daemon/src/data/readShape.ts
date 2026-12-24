@@ -14,13 +14,10 @@ const RESERVED = new Set(
     "distinct do else end except false fetch for foreign freeze from full grant group having " +
     "ilike in initially inner intersect into is isnull join lateral leading left like limit " +
     "natural not notnull null offset on only or order outer overlaps placing primary references " +
-    "returning right select similar some straight_join symmetric table tablesample then to " +
+    "returning right select similar some symmetric table tablesample then to " +
     "trailing true union unique using variadic when where window with"
   ).split(" ")
 );
-
-/** Words after which `(` opens a FROM item or a condition, not a list of new column names. */
-const FROM_WORDS = new Set("from join straight_join lateral only cross natural".split(" "));
 
 /** After one of these a name is read; after anything else (`expr name`, `AS name`) it is given. */
 const READS_NEXT = new Set([
@@ -128,16 +125,23 @@ const closing = (tokens: Tokens, open: number) => {
   return tokens.length;
 };
 
-/** A column alias list: `t(a, b)` after a FROM alias, `c(a, b) AS (…)` in a WITH or a view. */
-export const renamesColumns = (tokens: Tokens) =>
+/**
+ * A column alias list: `t(a, b)` after a FROM alias, `c(a, b) AS (…)` in a WITH or a view. `syntax`
+ * is the engine's `fromSyntax`.
+ */
+export const renamesColumns = (tokens: Tokens, syntax: ReadonlySet<string>) =>
   tokens.some((token, i) => {
     const named = tokens[i - 1];
 
     if (!symbol(token, "(") || !isIdentifier(named)) return false;
     const before = tokens[i - 2];
 
-    if (named!.clause === "from" && !word(named, ...FROM_WORDS, "as"))
-      return (isIdentifier(before) && !word(before, ...FROM_WORDS)) || symbol(before, ")");
+    if (named!.clause === "from" && !word(named, ...syntax))
+      return (
+        word(before, "as") ||
+        (isIdentifier(before) && !word(before, ...syntax)) ||
+        symbol(before, ")")
+      );
     const close = closing(tokens, i);
 
     return (
