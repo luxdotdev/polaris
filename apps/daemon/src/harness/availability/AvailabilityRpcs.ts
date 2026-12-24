@@ -7,7 +7,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Option, Stream } from "effect";
 import { type Rpc, RpcGroup } from "effect/rpc";
-import { ClientCapabilities } from "../../engine/rpc.ts";
+import { ClientCapabilities } from "../../engine/clientCapabilities.ts";
 import { holdsUserAccess } from "../../userAccess/connection.ts";
 import { Availability, HarnessSignIn } from "./Availability.ts";
 

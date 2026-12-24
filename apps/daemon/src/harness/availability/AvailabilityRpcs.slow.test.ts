@@ -20,7 +20,7 @@ import {
 } from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcMessage, RpcTest } from "effect/rpc";
-import { ClientCapabilities } from "../../engine/rpc.ts";
+import { ClientCapabilities } from "../../engine/clientCapabilities.ts";
 import { ConnectionUserAccess } from "../../userAccess/connection.ts";
 import { TestClock } from "effect/testing";
 import {
