@@ -88,6 +88,14 @@ interface Proc {
   unsafe: boolean;
   attribute: boolean;
   catalog: boolean;
+  /** Written in SQL or a procedural language, so its body can read a catalog. */
+  written: boolean;
+}
+
+/** What a checked PostgreSQL statement calls outside `pg_catalog`. */
+export interface OutsideCalls {
+  readonly any: boolean;
+  readonly written: boolean;
 }
 
 /** Extensions whose functions only compute; any other extension's functions are refused. */
@@ -122,6 +130,7 @@ const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
       (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
         AND (p.provolatile <> 'i' OR p.proretset))) AS catalog,
+      l.lanname NOT IN ('internal', 'c') AS written,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)
@@ -132,6 +141,7 @@ const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
         AND left(p.proname, 12) <> 'pg_stat_get_') AS unsafe
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+    JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
     JOIN pg_catalog.pg_roles me ON me.rolname=current_user
     LEFT JOIN LATERAL (SELECT e.extname AS name FROM pg_catalog.pg_depend d
@@ -178,7 +188,7 @@ export async function guardFunctions(
   mode: LexicalMode,
   builtinsOnly = false,
   agentCatalog = false
-) {
+): Promise<OutsideCalls | undefined> {
   guardFunctionCalls(sql, mode);
   const calls = functionCalls(sql, mode);
   const attributes = attributeNames(sql, mode);
@@ -222,5 +232,7 @@ export async function guardFunctions(
 
   if (callsUnsafe || viaAttribute) refuse();
 
-  return procs.some((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
+  const outside = procs.filter((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
+
+  return { any: outside.length > 0, written: outside.some((fn) => fn.written) };
 }

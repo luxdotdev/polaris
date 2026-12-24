@@ -5,14 +5,15 @@ import { Effect, Match, Predicate, Redacted, Schema } from "effect";
 import type { DataConnection } from "./connection.ts";
 import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
-import { guardFunctions } from "./functionGuard.ts";
+import { guardFunctions, type OutsideCalls } from "./functionGuard.ts";
 import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
 import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
 import {
   checkPostgresCatalogLocks,
   checkPostgresReadWithoutLocks,
-  postgresCatalogLocks,
   postgresCatalogRead,
+  postgresLocksReadable,
+  refuseMixedCall,
 } from "./postgresCatalogFacts.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
@@ -209,73 +210,97 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
   const checked = guardSql(input.sql, mode);
-  const otherRoutines = await guardReadFunctions(tx, checked.sql, mode, input.redact === true);
 
-  if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
-  const params = bindValues(input.params ?? [], input.source.engine);
+  if (mode.engine === "postgres")
+    return input.redact === true
+      ? agentPostgresRead(tx, input, active, checked.sql, mode)
+      : userPostgresRead(tx, input, active, checked.sql, mode);
 
-  if (mode.engine === "mysql") {
-    const statement = mysqlStatement(input, mode, checked);
+  await guardFunctions(tx, checked.sql, mode, false, input.redact === true);
+  const params = readParams(input, active);
+  const statement = mysqlStatement(input, mode, checked);
 
-    const sql =
-      input.redact === true
-        ? await mysqlCatalogRead(tx, statement, mode, input.source.database)
-        : statement;
+  const sql =
+    input.redact === true
+      ? await mysqlCatalogRead(tx, statement, mode, input.source.database)
+      : statement;
 
-    const raw = await mysqlRead(tx, active, sql, params, input.limit + 1, {
-      catalog: sql === statement ? undefined : mode,
-    });
-
-    return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
-  }
-
-  const redact = input.redact === true;
-
-  const plan = redact
-    ? await postgresCatalogRead(tx, checked.sql, mode)
-    : { sql: checked.sql, ids: [] };
-
-  const before = redact ? await postgresCatalogLocks(tx) : undefined;
-
-  if (redact && before === undefined)
-    await checkPostgresReadWithoutLocks(
-      tx,
-      checked.sql,
-      mode,
-      otherRoutines === true || plan.sql !== checked.sql
-    );
-
-  const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
-    catalog: plan.sql === checked.sql ? undefined : mode,
+  const raw = await mysqlRead(tx, active, sql, params, input.limit + 1, {
+    catalog: sql === statement ? undefined : mode,
   });
 
-  if (before !== undefined)
-    await checkPostgresCatalogLocks(tx, before, otherRoutines ? [] : plan.ids);
+  return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
+}
+
+function readParams(input: ReadInput, active: Active) {
+  if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
+
+  return bindValues(input.params ?? [], input.source.engine);
+}
+
+async function userPostgresRead(
+  tx: TransactionSQL,
+  input: ReadInput,
+  active: Active,
+  sql: string,
+  mode: LexicalMode
+) {
+  await guardFunctions(tx, sql, mode);
+  const raw = await cursorRead(tx, active, sql, readParams(input, active), input.limit + 1);
+
+  return { raw, hidden: undefined };
+}
+
+async function agentPostgresRead(
+  tx: TransactionSQL,
+  input: ReadInput,
+  active: Active,
+  sql: string,
+  mode: LexicalMode
+) {
+  const { calls, plan } = await prepareAgentRead(tx, sql, mode);
+  const params = readParams(input, active);
+  const projects = plan.sql !== sql;
+  refuseMixedCall(plan.ids, calls?.written === true);
+  const readable = await postgresLocksReadable(tx);
+
+  if (!readable)
+    await checkPostgresReadWithoutLocks(tx, sql, mode, calls?.any === true || projects);
+
+  const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
+    catalog: projects ? mode : undefined,
+  });
+
+  if (readable) await checkPostgresCatalogLocks(tx, sql, mode, plan.ids);
 
   return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
 }
 
-/** Don't attribute the function guard's catalog locks to the agent's query. */
-async function guardReadFunctions(
-  tx: TransactionSQL,
-  sql: string,
-  mode: LexicalMode,
-  agent: boolean
-) {
-  if (mode.engine !== "postgres" || !agent) return guardFunctions(tx, sql, mode, false, agent);
+interface AgentReadPlan {
+  readonly calls: OutsideCalls | undefined;
+  readonly plan: Awaited<ReturnType<typeof postgresCatalogRead>>;
+}
+
+/** Polaris's own catalog reads, rolled back so their locks can't pass for the statement's (V-567). */
+async function prepareAgentRead(tx: TransactionSQL, sql: string, mode: LexicalMode) {
   const release = new Error("release catalog inspection locks");
-  let otherRoutines = false;
+  const prepared: AgentReadPlan[] = [];
 
-  try {
-    await tx.savepoint(async (inner) => {
-      otherRoutines = (await guardFunctions(inner, sql, mode, false, true)) === true;
+  await tx
+    .savepoint(async (inner) => {
+      const calls = await guardFunctions(inner, sql, mode, false, true);
+      prepared.push({ calls, plan: await postgresCatalogRead(inner, sql, mode) });
       throw release;
+    })
+    .catch(function rolledBack(error) {
+      if (error !== release) throw error;
     });
-  } catch (error) {
-    if (error !== release) throw error;
-  }
 
-  return otherRoutines;
+  const [plan] = prepared;
+
+  if (plan === undefined) throw release;
+
+  return plan;
 }
 
 function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType<typeof guardSql>) {

@@ -193,6 +193,20 @@ credential to it. Statements over tables without credential columns are unaffect
   A CTE may still take a catalog's name, because only its definition and the sources that read it are
   exempt, by position. Names fold as the server folds them: MySQL takes `İnformation_schema` for
   the catalog, and SQLite takes a string after `IN` for a table.
+- Polaris's own catalog reads before an agent's PostgreSQL statement run in a savepoint that is rolled
+  back, which releases their locks (V-567). Every catalog lock held after the statement is then its
+  own, and the round trips are unchanged. The locks are read through `pg_lock_status()`, which doesn't
+  lock the `pg_locks` view as reading it does; the login must still be able to read the view. A catalog
+  lock is allowed only for a catalog projected in the statement and what a projected view reads. A
+  listed catalog reached any other way is refused, because a routine gets it unprojected, and columns
+  such as `pg_constraint.conbin`, `pg_class.relpartbound` and `pg_type.typdefault` hold text a person wrote.
+  A lock can't say who took it, so a statement that projects a catalog can't also run code that could
+  read the same one: a called routine written in SQL or a procedural language, a view, a table with row
+  security, an operator or cast that runs such a routine, or a domain named in the statement that does.
+  The error says to read them in two statements. A domain reached only through a composite type isn't
+  looked for; its check gives a true or false, not the text. C code is trusted here, as below.
+  Built-ins that open a catalog through the system cache, such as `pg_get_functiondef` and
+  `pg_get_indexdef`, release their locks at once, so this check can't see them inside a routine or view.
 - A PostgreSQL login may be unable to read `pg_locks`, so nothing shows which catalogs a statement
   reached (ENG-1643). An agent's read is then refused before it runs, and the error names the grant.
   One exception keeps plain table reads working for such a login: the statement names no catalog,

@@ -349,6 +349,102 @@ test.skipIf(!pg)(
   }
 );
 
+/** Text a person wrote, in a column the projection omits from a catalog it does list. */
+const OMITTED_TEXT = {
+  bound: "SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE relname = 'cf_part'",
+  check: "SELECT pg_get_expr(conbin, conrelid) FROM pg_constraint WHERE conname = 'cf_check'",
+  predicate: "SELECT pg_get_expr(indpred, indrelid) FROM pg_index WHERE indpred IS NOT NULL",
+  default: "SELECT typdefault FROM pg_type WHERE typname = 'cf_text'",
+  locks: "SELECT string_agg(l::text, ',') FROM pg_locks l",
+  depends: "SELECT count(*)::text FROM pg_depend",
+} as const;
+
+const viaRoutine = async (db: Parameters<CatalogWork>[0], name: string, body: string) => {
+  await db.unsafe(
+    `CREATE FUNCTION cf_sql_${name}() RETURNS text LANGUAGE sql STABLE AS $$ ${body} $$`
+  );
+  await db.unsafe(`CREATE FUNCTION cf_pl_${name}() RETURNS text LANGUAGE plpgsql STABLE
+    AS $$ BEGIN RETURN (${body}); END $$`);
+  await db.unsafe(`CREATE FUNCTION cf_dyn_${name}() RETURNS text LANGUAGE plpgsql STABLE
+    AS $f$ DECLARE r text; BEGIN EXECUTE $$ ${body} $$ INTO r; RETURN r; END $f$`);
+  await db.unsafe(`CREATE VIEW cf_view_${name} AS SELECT cf_pl_${name}() AS found`);
+};
+
+test.skipIf(!pg)(
+  "PostgreSQL refuses a routine that reads a listed catalog, or one Polaris read first (V-567)",
+  async () => {
+    await reader("postgres", pg!, async (db, _database, read) => {
+      await db`CREATE TABLE cf_parent (label text) PARTITION BY LIST (label)`;
+      await db`CREATE TABLE cf_part PARTITION OF cf_parent FOR VALUES IN ('zqmark')`;
+      await db`CREATE TABLE cf_notes (label text CONSTRAINT cf_check CHECK (label <> 'zqmark'))`;
+      await db`CREATE INDEX ON cf_notes (label) WHERE label <> 'zqmark'`;
+      await db`CREATE DOMAIN cf_text AS text DEFAULT 'zqmark'`;
+
+      for (const [name, body] of Object.entries(OMITTED_TEXT)) {
+        await viaRoutine(db, name, body);
+
+        for (const sql of [
+          `SELECT cf_sql_${name}()`,
+          `SELECT cf_pl_${name}()`,
+          `SELECT cf_dyn_${name}()`,
+          `SELECT found FROM cf_view_${name}`,
+        ])
+          expect((await readError(read(sql))).code, sql).toBe("E-DATA-READ-ONLY");
+      }
+    });
+  },
+  60_000
+);
+
+test.skipIf(!pg)(
+  "PostgreSQL refuses a routine beside the projected catalog it could read whole (V-567)",
+  async () => {
+    await reader("postgres", pg!, async (db, _database, read) => {
+      await db`CREATE TABLE cf_items (id int, label text DEFAULT 'zqmark')`;
+      await db`CREATE FUNCTION cf_default(int, int) RETURNS text LANGUAGE sql STABLE
+        AS 'SELECT string_agg(column_default, '','') FROM information_schema.columns'`;
+      await db`CREATE OPERATOR === (LEFTARG = int, RIGHTARG = int, FUNCTION = cf_default)`;
+      await db`CREATE FUNCTION cf_known(int) RETURNS boolean LANGUAGE sql STABLE
+        AS 'SELECT count(*) > 0 FROM pg_catalog.pg_class'`;
+      await db`CREATE DOMAIN cf_id AS int CHECK (cf_known(VALUE))`;
+      await db`CREATE VIEW cf_shown AS SELECT cf_default(1, 2) AS found`;
+
+      for (const sql of [
+        "SELECT 1 === 2 FROM information_schema.columns LIMIT 1",
+        "SELECT cf_default(1, 2) FROM information_schema.columns LIMIT 1",
+        "SELECT 1::cf_id FROM pg_catalog.pg_class LIMIT 1",
+        "SELECT v.found FROM cf_shown v, information_schema.columns c LIMIT 1",
+      ]) {
+        const error = await readError(read(sql));
+        expect(error.message, sql).toContain("can't tell which catalog columns");
+        expect(error.fix, sql).toContain("Read the catalog in one statement");
+      }
+
+      const facts =
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'cf_items'";
+
+      expect((await read(`${facts} ORDER BY 1`)).rows).toEqual([["id"], ["label"]]);
+    });
+  }
+);
+
+test.skipIf(!pg)("PostgreSQL still runs routines that read only tables (V-567)", async () => {
+  await reader("postgres", pg!, async (db, _database, read) => {
+    await db`CREATE EXTENSION pg_trgm`;
+    await db`CREATE TABLE cf_items (id int, label text)`;
+    await db`INSERT INTO cf_items VALUES (7, 'draft')`;
+    await db`CREATE FUNCTION cf_label() RETURNS text LANGUAGE plpgsql STABLE
+      AS 'BEGIN RETURN (SELECT label FROM cf_items); END'`;
+    await db`CREATE VIEW cf_shown AS SELECT id, label FROM cf_items`;
+
+    expect((await read("SELECT cf_label()")).rows).toEqual([["draft"]]);
+    expect((await read("SELECT id, label FROM cf_shown")).rows).toEqual([[7, "draft"]]);
+    // An extension's C code is trusted, so it may sit beside a catalog.
+    const named = "SELECT similarity(relname, 'cf_items') FROM pg_class WHERE relname = 'cf_items'";
+    expect((await read(named)).rows).toEqual([[1]]);
+  });
+});
+
 test.skipIf(!pg)(
   "PostgreSQL refuses an extension-owned view even with a constant body",
   async () => {
