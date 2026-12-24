@@ -105,6 +105,7 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("YAML names without a value", repeated("- name: token\n  b: c\n")),
   linearCase("short password flags", repeated("unzip -P x ")),
   linearCase("password flags after escaped quotes", repeated('zip "a\\"b" c\\\'d -P x ')),
+  linearCase("password flags after a literal backslash", repeated('zip "a;b" "c\\" -P x ')),
   linearCase("password flags after an open quote", repeated("zip a\"b 'c' -P x ")),
   linearCase("header names without a value", repeated("- name: X-Api-Key\n  b: c\n")),
   linearCase("credential calls that never close", repeated('setCookie("a", ')),

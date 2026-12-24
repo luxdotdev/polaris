@@ -56,8 +56,8 @@ const userCredential = (
 // Which tools take a password after a short flag, attached (`-phunter2`) or separate.
 type PasswordContext = { readonly attached: RegExp; readonly separate: RegExp };
 
-// Up to a separator outside quotes and escapes; with a quote left open, up to any separator.
-const sameCommand = String.raw`(?:(?:[^\r\n;|&'"\\]|\\(?:\r?\n|[^\r\n])|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\[^\r\n])*")*|(?:[^\r\n;|&]|(?<=\\)\r?\n)*)`;
+// Up to a separator outside quotes: a backslash escapes, or is literal (`"C:\out\"`), or a quote is left open.
+const sameCommand = String.raw`(?:(?:[^\r\n;|&'"\\]|\\(?:\r?\n|[^\r\n])|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\[^\r\n])*")*|(?:[^\r\n;|&'"]|'[^'\r\n]*'|"[^"\r\n]*"|(?<=\\)\r?\n)*|(?:[^\r\n;|&]|(?<=\\)\r?\n)*)`;
 
 const sqlOrZip = new RegExp(String.raw`\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n]${sameCommand}$`);
 

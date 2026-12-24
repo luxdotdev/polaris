@@ -594,9 +594,13 @@ export const loginCredential = (text: string, offset: number): Range | undefined
   const user = quoted > offset ? quoted : endOf(loginUser, text, offset);
   const start = endOf(argumentGap, text, user);
 
-  return start === user || user === offset || endOf(schemeName, text, start) > start
-    ? undefined
-    : credential(text, start, argumentsEnd(text, start));
+  if (start === user || user === offset) return;
+  const scheme = endOf(schemeName, text, start);
+
+  if (scheme === start) return credential(text, start, argumentsEnd(text, start));
+  const next = endOf(argumentGap, text, scheme);
+
+  return next === scheme ? undefined : credential(text, next, argumentsEnd(text, next));
 };
 
 // `resetPassword("bob@x.test")` names an account (V-263).
@@ -609,9 +613,9 @@ const namesAccount = (text: string, last: string, offset: number): boolean =>
   (accountVerb.test(last) && sensitive(last) && endOf(quotedEmail, text, offset) > offset);
 
 // `setCookie("sid", "x")` holds the value second; `sessionKey("x", "billing")` only builds a name.
-const secretName = /pass(?:word|phrase|code)|secret|credential/i;
+const secretName = /pass(?:word|phrase|code)|secret|credential|cookie/i;
 
-const setter = /^(?:set|put|store|save|add|update)(?:_|[A-Z])/;
+const setter = /^(?:[Ss]et|[Pp]ut|[Ss]tore|[Ss]ave|[Aa]dd|[Uu]pdate)(?:_|[A-Z])/;
 
 /** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument, and any after it for a setter or a secret's name. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
