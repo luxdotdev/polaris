@@ -162,6 +162,8 @@ export type HarnessEvent = Data.TaggedEnum<{
     readonly title: string;
     readonly detail: string | null;
     readonly commandText?: string | undefined;
+    /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+    readonly textWhole?: boolean | undefined;
     readonly options: ReadonlyArray<string>;
     /** For questions: every question asked; absent or empty for one bare prompt. */
     readonly questions?: ReadonlyArray<ApprovalQuestion>;

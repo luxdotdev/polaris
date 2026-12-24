@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import { liveRequest, needsYouBody, showsLiveRequest, showsRequest } from "@polaris/protocol/relay";
+import { redactAsked } from "../engine/session.approvals.ts";
 import type { HarnessEvent } from "./HarnessDriver.ts";
 
 /** Exercise the approval presentation with the fields the real Harness emitted. */
@@ -8,7 +9,7 @@ export const expectCommandPreview = (
   command: string
 ): void => {
   // As the Engine records it, with nothing redacted.
-  const asked = { ...emitted, textExact: true };
+  const asked = { ...emitted, ...redactAsked(emitted, (text) => text) };
   expect(asked.commandText).toBe(command);
   const body = needsYouBody(asked);
   const preview = liveRequest(asked, []);

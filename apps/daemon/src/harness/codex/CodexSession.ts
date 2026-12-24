@@ -357,6 +357,7 @@ export const openSession = (
           title: prompt.title,
           detail: prompt.detail,
           commandText: prompt.commandText,
+          textWhole: prompt.textWhole,
           options: prompt.options,
           questions: prompt.questions ?? [],
         })

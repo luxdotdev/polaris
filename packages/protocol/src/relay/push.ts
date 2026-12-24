@@ -96,7 +96,6 @@ export const needsYouBody = (request: Asked) =>
 const POLARIS_KINDS: ReadonlySet<ApprovalRequest["kind"]> = new Set([
   "app",
   "headed-input",
-  "grant",
   "computer-use",
 ]);
 
@@ -106,7 +105,8 @@ const byPolaris = ({ kind, dataSource, origin }: Asked) =>
 /**
  * Whether the request's text is all of what the answer decides (V-542, V-547, V-554). False opens
  * the app: a question or a secret, a file change or a data write, whose content only the app
- * shows, a command whose exact text isn't known, and text that redaction changed or may have.
+ * shows, a command whose exact text isn't known, a tool or a grant whose text leaves some of it out,
+ * and text that redaction changed or may have.
  */
 export const statesRequest = (request: Asked): boolean => {
   if (request.dataWrite !== undefined) return false;
@@ -115,6 +115,7 @@ export const statesRequest = (request: Asked): boolean => {
 
   return (
     (request.kind === "tool" ||
+      request.kind === "grant" ||
       (request.kind === "command" && request.commandText !== undefined)) &&
     request.textExact === true
   );

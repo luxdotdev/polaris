@@ -55,6 +55,8 @@ export interface ApprovalText {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string;
+  /** The detail is the tool's whole input: not only its paths, and not cut. */
+  readonly textWhole?: boolean;
 }
 
 /** The least each batched call shows, however many there are. */
@@ -62,8 +64,14 @@ const MIN_CALL_DETAIL = 200;
 
 const cut = (raw: string, limit: number) => (raw.length > limit ? `${raw.slice(0, limit)}…` : raw);
 
-const inputDetail = (input: P.ToolCallFields["rawInput"]) =>
-  input === undefined || input === null ? null : cut(JSON.stringify(input) ?? "", MAX_DETAIL);
+const inputDetail = (
+  input: P.ToolCallFields["rawInput"]
+): Pick<ApprovalText, "detail" | "textWhole"> => {
+  if (input === undefined || input === null) return { detail: null, textWhole: false };
+  const whole = JSON.stringify(input) ?? "";
+
+  return { detail: cut(whole, MAX_DETAIL), textWhole: whole.length <= MAX_DETAIL };
+};
 
 /** The longest cut that fits every input in `total`: what the short ones leave goes to the rest. */
 const fairShare = (lengths: ReadonlyArray<number>, total: number) => {
@@ -120,7 +128,7 @@ export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   if (paths.length > 0 || locations.length > 0)
     return { title, detail: [...new Set([...paths, ...locations])].join("\n") };
 
-  return { title, detail: inputDetail(toolCall.rawInput) };
+  return { title, ...inputDetail(toolCall.rawInput) };
 };
 
 const selected = (option: P.PermissionOption | undefined): P.PermissionResponse =>
@@ -219,10 +227,15 @@ const agyGatewayRequest = (
   const tools = calls.filter((call) => !agyPreApprovedTarget(call.target));
 
   if (calls.length === 1)
-    return { gateway: true, tools, shown: { title, detail: inputDetail(calls[0].input) } };
+    return { gateway: true, tools, shown: { title, ...inputDetail(calls[0].input) } };
   const { detail, cutTools } = batchDetail(calls);
 
-  return { gateway: true, tools, cutTools, shown: { title, detail } };
+  return {
+    gateway: true,
+    tools,
+    cutTools,
+    shown: { title, detail, textWhole: cutTools.size === 0 },
+  };
 };
 
 const gatewayRequest = (
@@ -237,7 +250,7 @@ const gatewayRequest = (
   return {
     gateway,
     tools: identity === null ? null : [identity],
-    shown: identity === null ? null : { title: identity.name, detail: inputDetail(identity.input) },
+    shown: identity === null ? null : { title: identity.name, ...inputDetail(identity.input) },
   };
 };
 

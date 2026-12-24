@@ -2,10 +2,23 @@
 import { expect, test } from "bun:test";
 import { liveRequest, needsYouBody, showsRequest } from "@polaris/protocol/relay";
 import { BrowserApprovals } from "../cli/mcpGateway/browserIdentity.ts";
+import { redactAsked } from "../engine/session.approvals.ts";
 import { CURSOR } from "./acp/harnesses.ts";
-import { permissionPolicy } from "./acp/permissions.ts";
+import { describe as describeAcp, permissionPolicy } from "./acp/permissions.ts";
+import { approvalKind, describeToolCall } from "./claude/permissions.ts";
 import { approvalPrompts } from "./codex/approvalPrompts.ts";
 import { permissionPrompt } from "./opencode/mapping.ts";
+
+type Prompt = Pick<
+  Parameters<typeof redactAsked>[0],
+  "kind" | "title" | "detail" | "commandText" | "textWhole"
+>;
+
+/** As the Engine records it, with nothing redacted. */
+const recorded = (prompt: Prompt) => ({
+  kind: prompt.kind,
+  ...redactAsked({ ...prompt, options: [] }, (text) => text),
+});
 
 const codex = (command: string | null) => {
   const asked = approvalPrompts.get("item/commandExecution/requestApproval")?.({
@@ -52,7 +65,7 @@ test.each([
   ["OpenCode, giving several resources", opencode("echo a", "echo b")],
   ["OpenCode, giving any command", opencode("*")],
 ])("%s: the phone opens the app instead of offering Approve", (_, prompt) => {
-  const request = { ...prompt, textExact: true };
+  const request = recorded(prompt);
 
   expect(prompt.kind).toBe("command");
   expect(showsRequest(needsYouBody(request), request)).toBe(false);
@@ -64,9 +77,58 @@ test.each([
   ["an ACP agent", acp({ command: "git push" })],
   ["OpenCode", opencode("git push")],
 ])("%s: a whole command is answered from the phone", (_, prompt) => {
-  const request = { ...prompt, textExact: true };
+  const request = recorded(prompt);
 
   expect(needsYouBody(request)).toBe("git push");
   expect(showsRequest("git push", request)).toBe(true);
   expect(liveRequest(request, [])).toEqual({ line: "git push", whole: true });
+});
+
+const claude = (name: string, input: Parameters<typeof describeToolCall>[1]) => ({
+  kind: approvalKind(name),
+  ...describeToolCall(name, input),
+});
+
+const acpTool = (call: Parameters<typeof describeAcp>[0]) => ({
+  kind: "tool" as const,
+  ...describeAcp(call),
+});
+
+const asked = { toolCallId: "c", title: "Post a message" };
+
+test.each<[string, Prompt, boolean]>([
+  ["Claude Code, showing the input", claude("mcp__chat__post", { text: "hi" }), true],
+  [
+    "Claude Code, showing a page's address but not its prompt",
+    claude("WebFetch", { url: "https://a.test" }),
+    false,
+  ],
+  ["an ACP agent, showing the input", acpTool({ ...asked, rawInput: { text: "hi" } }), true],
+  [
+    "an ACP agent, with the input cut",
+    acpTool({ ...asked, rawInput: { text: "x".repeat(3000) } }),
+    false,
+  ],
+  [
+    "an ACP agent, showing only the paths",
+    acpTool({ ...asked, rawInput: { mode: "0777" }, locations: [{ path: "/etc" }] }),
+    false,
+  ],
+  [
+    "OpenCode, naming the tool but not its input",
+    permissionPrompt({
+      id: "p",
+      sessionID: "s",
+      action: "chat_post",
+      resources: ["*"],
+      metadata: {},
+    }),
+    false,
+  ],
+])("a tool from %s: quick Approve only for the whole input", (_, prompt, whole) => {
+  const request = recorded(prompt);
+
+  expect(request.kind).toBe("tool");
+  expect(request.textExact).toBe(whole ? true : undefined);
+  expect(showsRequest(needsYouBody(request), request)).toBe(whole);
 });

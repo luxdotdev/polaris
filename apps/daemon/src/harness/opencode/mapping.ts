@@ -251,6 +251,8 @@ export interface ApprovalPrompt {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
+  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  readonly textWhole?: boolean | undefined;
 }
 
 /** How a `permission.asked` request is shown. */
@@ -284,6 +286,7 @@ export const permissionPrompt = (request: P.PermissionRequest): ApprovalPrompt =
       kind: "tool" as const,
       title: `Access ${resources} outside the Workspace`,
       detail: null,
+      textWhole: true,
     })),
     Match.orElse((action) => ({
       kind: "tool" as const,

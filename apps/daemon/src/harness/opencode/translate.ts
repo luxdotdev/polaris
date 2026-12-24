@@ -502,6 +502,7 @@ export const translatorFor = (
         title: prompt.title,
         detail: prompt.detail,
         commandText: "commandText" in prompt ? prompt.commandText : undefined,
+        textWhole: "textWhole" in prompt ? prompt.textWhole : undefined,
         options: "options" in prompt ? prompt.options : [],
         questions: "questions" in prompt ? prompt.questions : [],
         ...asking(scope),
@@ -549,6 +550,7 @@ export const translatorFor = (
               kind: "tool",
               title: target.name,
               detail: JSON.stringify(target.input),
+              textWhole: true,
             }
     );
 

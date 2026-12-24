@@ -6,10 +6,14 @@ import type { SessionAction } from "./sessionGrantPolicy.ts";
 const sessionName = (model: ReadModel, id: SessionId) =>
   model.sessions.get(id)?.session.title || id;
 
-const promptPreview = (prompt: string) =>
-  prompt.length > 600 ? `${prompt.slice(0, 600)}…` : prompt;
+const MAX_PROMPT = 600;
 
-export const grantActionDescription = (model: ReadModel, action: SessionAction): string => {
+const promptShown = (prompt: string) => prompt.length <= MAX_PROMPT;
+
+const promptPreview = (prompt: string) =>
+  promptShown(prompt) ? prompt : `${prompt.slice(0, MAX_PROMPT)}…`;
+
+const grantActionDescription = (model: ReadModel, action: SessionAction): string => {
   const fallback = `${action.rpc}${action.settingKey === undefined ? "" : ` · ${action.settingKey}`}`;
 
   if (action.command === undefined) return fallback;
@@ -28,4 +32,34 @@ export const grantActionDescription = (model: ReadModel, action: SessionAction):
     },
     () => fallback
   );
+};
+
+/** Whether the description says all the action does, so it may be answered from it alone. */
+const describesAll = ({ command }: SessionAction): boolean =>
+  command !== undefined &&
+  Command.matchOrElse(
+    command,
+    {
+      SendTurn: (c) => promptShown(c.prompt) && c.attachments.length === 0,
+      Interrupt: () => true,
+      SetModel: (c) => c.effort === null && c.serviceTier == null && c.daybreak === undefined,
+      SetPermissionMode: () => true,
+    },
+    // A new session's placement and effort aren't in its description.
+    () => false
+  );
+
+interface GrantText {
+  readonly detail: string;
+  /** Absent where the detail doesn't say all the action does. */
+  readonly textExact?: true;
+}
+
+/** What a Grant Approval says its action does. */
+export const grantText = (model: ReadModel, action: SessionAction): GrantText => {
+  // A caller's own detail (a Schedule's) is written whole.
+  if (action.detail !== undefined) return { detail: action.detail, textExact: true };
+  const detail = grantActionDescription(model, action);
+
+  return describesAll(action) ? { detail, textExact: true } : { detail };
 };

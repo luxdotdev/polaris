@@ -23,6 +23,8 @@ export interface ApprovalPrompt {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
+  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  readonly textWhole?: boolean | undefined;
   readonly options: ReadonlyArray<string>;
   readonly questions?: ReadonlyArray<ApprovalQuestion>;
   readonly respond: (decision: ApprovalDecision) => P.ServerRequestResponse;
@@ -108,6 +110,7 @@ export const approvalPrompts = new Map<
               kind: "tool",
               title: "Grant additional permissions",
               detail: [p.reason, JSON.stringify(p.permissions)].filter(Boolean).join("\n"),
+              textWhole: true,
               options: [],
               respond: (decision) => permissionsDecision(p.permissions, decision),
             },

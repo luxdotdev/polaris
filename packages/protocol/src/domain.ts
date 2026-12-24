@@ -720,7 +720,10 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   detail: Schema.NullOr(Schema.String),
   /** The Harness’s exact command, after redaction. Absent if unknown or from an older Daemon. */
   commandText: Schema.optional(Schema.String),
-  /** Whether redaction left the title, detail and command as asked. Absent: the Daemon doesn't say. */
+  /**
+   * True: the title, detail and command are all that was asked, as asked. False: redaction changed
+   * them. Absent: they leave something out, or the Daemon doesn't say.
+   */
   textExact: Schema.optional(Schema.Boolean),
   /** For questions: the first question's choices, if any. */
   options: Schema.Array(Schema.String),

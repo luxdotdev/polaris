@@ -80,6 +80,8 @@ export interface ToolDescription {
   readonly title: string;
   readonly detail: string | null;
   readonly commandText?: string | undefined;
+  /** For a tool: the title and detail are all of its input, so it may be answered from them alone. */
+  readonly textWhole?: boolean | undefined;
 }
 
 export const describeToolCall = (toolName: string, input: ToolPayload): ToolDescription => {
@@ -104,7 +106,7 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     case "WebSearch":
       return { title: "Search the web", detail: i.query };
     case "ExitPlanMode":
-      return { title: "Approve the plan", detail: i.plan };
+      return { title: "Approve the plan", detail: i.plan, textWhole: true };
     case "AskUserQuestion": {
       const questions = parseQuestions(input);
 
@@ -115,7 +117,7 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     }
 
     default:
-      return { title: `Use ${toolName}`, detail: JSON.stringify(input) };
+      return { title: `Use ${toolName}`, detail: JSON.stringify(input), textWhole: true };
   }
 };
 

@@ -450,9 +450,13 @@ export const resolvedApproval = (
     resolvedBy: event.resolvedBy,
   });
 
-/** A Harness's request as recorded, without live secrets, and whether that left its text as asked. */
+/**
+ * A Harness's request as recorded, without live secrets. `textExact` says whether that left its
+ * text as asked, and is absent for a tool whose text isn't all of its input.
+ */
 export const redactAsked = (
-  asked: Pick<ApprovalRequest, "title" | "detail" | "commandText" | "options"> & {
+  asked: Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText" | "options"> & {
+    readonly textWhole?: boolean | undefined;
     readonly questions?: ApprovalRequest["questions"] | undefined;
   },
   redact: (text: string) => string
@@ -466,12 +470,16 @@ export const redactAsked = (
   const detail = asked.detail === null ? null : redact(asked.detail);
   const commandText = asked.commandText === undefined ? undefined : redact(asked.commandText);
 
+  const unchanged =
+    title === asked.title && detail === asked.detail && commandText === asked.commandText;
+
+  const partial = asked.kind === "tool" && asked.textWhole !== true;
+
   return {
     title,
     detail,
     commandText,
-    textExact:
-      title === asked.title && detail === asked.detail && commandText === asked.commandText,
+    textExact: unchanged && partial ? undefined : unchanged,
     options,
     questions,
     exact,

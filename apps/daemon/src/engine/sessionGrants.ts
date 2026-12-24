@@ -9,7 +9,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Match, Predicate, Stream } from "effect";
 import { ServiceError } from "../services.ts";
-import { grantActionDescription } from "./grantAction.ts";
+import { grantText } from "./grantAction.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
@@ -113,7 +113,7 @@ export class SessionGrants extends Context.Service<
                 ),
                 Match.orElse(() => "send or stop a turn")
               )}?`,
-              detail: input.detail ?? grantActionDescription(model, input),
+              ...grantText(model, input),
               options: [],
               questions: [],
               openedAt: yield* rt.now,

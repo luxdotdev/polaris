@@ -113,9 +113,10 @@ socket; only Schedule trouble waits for it while it is down.
   The app therefore reads the request from the Host the push names and answers only when the body
   it showed contains the whole request (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
   V-531, V-542). `statesRequest` says whether a request's text is all of what the answer decides:
-  a command needs its Harness's exact `commandText`, a command or a tool needs `textExact` (the
-  Engine's word that redaction changed nothing), and a file change or a data write never does, as
-  only the app shows its content (V-547, V-554). A Daemon that sends no `textExact` opens the app.
+  a command needs its Harness's exact `commandText`; a command, a tool or a grant needs `textExact`
+  (the Engine's word that the text is all of the request and redaction changed nothing); and a file
+  change or a data write never offers approval, as only the app shows its content (V-547, V-554).
+  A Daemon that sends no `textExact` opens the app.
   An expanded notification offers approval only with the whole body, a command's in at most 300
   characters and six lines, and no control or format characters except newlines in any body.
   Everything else opens the app without approval buttons.

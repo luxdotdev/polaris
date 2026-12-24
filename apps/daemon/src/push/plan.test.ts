@@ -592,6 +592,7 @@ test.each<[string, Partial<ApprovalRequest>]>([
   ["a command from an older Daemon", { commandText: "git push", textExact: undefined }],
   ["a tool with part of its input hidden", { kind: "tool", title: "Use x", textExact: false }],
   ["a tool from an older Daemon", { kind: "tool", title: "Use x", textExact: undefined }],
+  ["a grant that leaves out some of what it allows", { kind: "grant", textExact: undefined }],
   ["a file change, without its content (V-554)", { kind: "file-change", title: "Edit a.ts" }],
   ["a data write", { kind: "tool", title: "Run 1-row write", dataWrite: WRITE }],
   ["a tool with a text-direction mark (V-554)", { kind: "tool", title: "Read \u202Egnp.a" }],
