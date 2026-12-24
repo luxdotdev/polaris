@@ -468,3 +468,25 @@ test("record-oauth-token-request-hides-its-code", () => {
   });
   expect(mask.body('{"code":"ENOENT","message":"x"}')).toBe('{"code":"ENOENT","message":"x"}');
 });
+
+// V-263 (ENG-1643): the value of a named pair was hidden as text, which left the body no JSON.
+test("record-named-secret-pairs-stay-json", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body('[{"name":"password","value":"x"},{"value":"y","name":"page"},{"token":true}]')
+    )
+  ).toEqual([
+    { name: "password", value: "[redacted]" },
+    { value: "y", name: "page" },
+    { token: true },
+  ]);
+  expect(JSON.parse(mask.body('{"value":{"a":"hunter2"},"type":"env","key":"api_token"}'))).toEqual(
+    {
+      value: "[redacted]",
+      type: "env",
+      key: "api_token",
+    }
+  );
+});

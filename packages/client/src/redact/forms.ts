@@ -566,12 +566,24 @@ export const loginCredential = (text: string, offset: number): Range | undefined
     : credential(text, start, argumentsEnd(text, start));
 };
 
+// `auth("basic")` names a scheme, and `resetPassword("bob@x.test")` an account (V-263).
+const schemeName = /(["'`])(?:basic|bearer|digest|jwt|oauth2?|local|none)\1/iy;
+
+const accountVerb = /^(?:reset|forgot|recover|request)_?[A-Z]/;
+
+const quotedEmail = /(["'`])[\w.+-]{1,64}@[\w-]{1,64}(?:\.[\w-]{1,64}){1,8}\1/y;
+
+const namesAccount = (text: string, last: string, offset: number): boolean =>
+  (last === "auth" && endOf(schemeName, text, offset) > offset) ||
+  (accountVerb.test(last) && endOf(quotedEmail, text, offset) > offset);
+
 /** `setPassword("x")`, `password('x')`, `.withToken("x")`: the quoted arguments it starts with. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
   const last = name.slice(name.lastIndexOf(".") + 1);
-  const second = isLogin.test(last) ? loginCredential(text, offset) : undefined;
+  const account = namesAccount(text, last, offset);
+  const second = account || isLogin.test(last) ? loginCredential(text, offset) : undefined;
 
-  if (second !== undefined) return second;
+  if (account || second !== undefined) return second;
 
   if (nameVerb.test(last) || !sensitive(last)) return;
 

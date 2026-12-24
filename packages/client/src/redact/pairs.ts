@@ -505,6 +505,65 @@ const puttyKey = (text: string, start: number): Range | undefined => {
   return end === start || from < 0 ? undefined : credential(text, from, to);
 };
 
+// What a literal may be followed by: the end of its line or a code or JSON delimiter.
+const literalTail = String.raw`(?=[^\S\r\n]{0,64}(?:$|[\r\n;)}\]|]|,(?:\s|$|["'])|\\[nr]))`;
+
+// No value, a switch, or a type in code: `token: null`, `pass: true`, `{ token: string }`.
+const emptyLiteral = new RegExp(
+  `(?:null|undefined|nil|true|false|string|number|boolean|unknown|any|never|str|bool|int)${literalTail}`,
+  "y"
+);
+
+// A state, for the names that are also nouns of a flow: `session: started`, `credentials: include`.
+const stateWord = new RegExp(
+  `(?:ok|on|off|yes|no|none|started|ended|closed|active|enabled|disabled|required|optional|accepted|rejected|include|omit|same-origin|sent|expired|missing|invalid|valid|failed)${literalTail}`,
+  "iy"
+);
+
+const stateful =
+  /(?:^|[_.-])(?:sessions?|auth|authentication|cookies?|credentials?|otp|csrf|xsrf|token)$/i;
+
+const signalName = new RegExp(`SIG[A-Z]{2,8}\\d?${literalTail}`, "y");
+
+// A test runner's count: up to three digits, or any before its `fail` or `skip`.
+const testCount =
+  /\d{1,3}(?![\w.@:/+=$!#%&*~^-])|\d{1,9}(?=[^\S\r\n]*[,;|]?[^\S\r\n]*(?:fail|skip|todo|total)\w{0,3}\b)/y;
+
+// `ssl_key=/etc/ssl/x.key`: where a key is, not the key.
+const keyFile = new RegExp(
+  String.raw`(?:~|\.{1,2})?(?:/[\w.@%+-]{1,128}){1,32}\.(?:key|pem|pub|crt|cer|p12|pfx|jks)(?=[\s"',;)]|$)`,
+  "y"
+);
+
+// `password === confirm)`: compared with another name, not with a literal.
+const comparison =
+  /={1,2}[^\S\r\n]{1,16}[A-Za-z_$][A-Za-z_$.]{0,128}[^\S\r\n]{0,16}(?=\)|&&|\|\||[;?:])/y;
+
+const declaration = /\b(?:type|interface|class|enum|struct|namespace)[^\S\r\n]+$/;
+
+const matches = (pattern: RegExp, text: string, at: number): boolean =>
+  endOf(pattern, text, at) > at;
+
+/** A value that is no credential whatever its key says: nothing, a state, a count or a place (V-263). */
+const isHarmless = ({ text, before, offset, separator }: Pair, name: string, start: number) => {
+  if (matches(emptyLiteral, text, start)) return true;
+
+  if (/^pass$/i.test(name)) return matches(testCount, text, start);
+
+  if (/^sig$/i.test(name)) return matches(signalName, text, start);
+
+  if (/key$/i.test(name)) return matches(keyFile, text, start);
+
+  if (stateful.test(name) && separator === ":" && matches(stateWord, text, start)) return true;
+
+  if (separator !== "=") return false;
+
+  return (
+    (/\s/.test(text[offset - 2] ?? "") && matches(comparison, text, offset)) ||
+    (/^[A-Z]\w*[a-z]/.test(name) && declaration.test(text.slice(Math.max(0, before - 24), before)))
+  );
+};
+
 /** The range of a credential under the key that `pair` names, if it names one. */
 export const pairCredential = (found: Pair): Range | undefined => {
   const { text, label, before } = found;
@@ -530,6 +589,8 @@ export const pairCredential = (found: Pair): Range | undefined => {
   if (sourceFile.test(label) && endOf(location, text, pair.offset) > pair.offset) return keyRange;
 
   if (pathVariable.test(name) && endOf(workingDirectory, text, start) > start) return keyRange;
+
+  if (isHarmless(pair, name, start)) return keyRange;
   const value = pairValue(pair, start);
 
   if (keyRange === undefined || value === undefined) return value ?? keyRange;

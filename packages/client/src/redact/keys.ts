@@ -18,7 +18,11 @@ const codeQualifier =
 
 // `password_policy` and `secret_name` describe a credential without holding one.
 const metadataWord =
-  /^(?:policy|policies|consent|name|names|length|rules?|required|hint|expiry|expires|expiration|ttl|reset|enabled|count|path|file|type|ref|arn|prompt|strength|age|label|field|format)$/;
+  /^(?:policy|policies|consent|name|names|length|rules?|required|hint|expiry|expires|expiration|ttl|reset|enabled|count|path|file|type|ref|arn|prompt|strength|age|label|field|format|stdin|manager)$/;
+
+// `pageToken`, `cancellationToken`, `eos_token`: a cursor, a signal or a vocabulary entry.
+const harmlessToken =
+  /^(?:page|next|prev|previous|continuation|cancel|cancellation|cursor|pagination|bos|eos|pad|unk)$/;
 
 const valueSuffix = /^(?:value|header|string|b64|base64|raw|hash|data|pem)$/;
 
@@ -54,6 +58,8 @@ export const sensitive = (key: string): boolean => {
   if (sessionHeader.test(key) || parts.some((part) => strongWord.test(part))) return true;
   const head = valueSuffix.test(parts[last] ?? "") ? last - 1 : last;
   const word = parts[head] ?? "";
+
+  if (word === "token" && harmlessToken.test(parts[head - 1] ?? "")) return false;
 
   return weakWord.test(word) || qualifiedWord(word, parts[head - 1]);
 };

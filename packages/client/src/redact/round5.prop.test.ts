@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { redactText, redactUrls } from "./index.ts";
+import { redactText, redactUrls, sensitive } from "./index.ts";
 
 const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x2eda_0005n };
 
@@ -281,6 +281,32 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     'key: "-----BEGIN PRIVATE KEY-----\n-----END CERTIFICATE-----\nhunter2\n-----END PRIVATE KEY-----" ok',
     'key: "[redacted]" ok',
   ],
+  // Beside the values V-252 and V-263 keep, the credential forms still go.
+  ["V-263", "password: null and hunter2", "password: [redacted]"],
+  ["V-263", "password=truehunter2", "password=[redacted]"],
+  ["V-263", "token: invalid hunter2", "token: [redacted]"],
+  ["V-263", "password: ok hunter2", "password: [redacted]"],
+  ["V-263", "pass=123456", "pass=[redacted]"],
+  ["V-263", "pass=12hunter2", "pass=[redacted]"],
+  ["V-263", "sig: SIGTERMhunter2", "sig: [redacted]"],
+  ["V-263", "ssl_key=hunter2/x.key", "ssl_key=[redacted]"],
+  ["V-263", 'if (password === "hunter2") x', "if (password =[redacted]"],
+  ["V-263", "type password = hunter2", "type password = [redacted]"],
+  ["V-263", 'type Auth = { token: "hunter2" }', "type Auth = { token: [redacted]"],
+  [
+    "V-263",
+    'resetPassword("bob@example.com", "hunter2")',
+    'resetPassword("bob@example.com", [redacted])',
+  ],
+  ["V-263", 'setPassword("hunter2@example.com")', "setPassword([redacted])"],
+  ["V-263", 'auth("basic", "hunter2")', 'auth("basic", [redacted])'],
+  ["V-263", "app --no-auth=hunter2", "app --no-auth=[redacted]"],
+  ["V-263", "next_token=abc refresh_token=hunter2", "next_token=abc refresh_token=[redacted]"],
+  [
+    "V-252",
+    "docker login --password hunter2 --password-stdin",
+    "docker login --password [redacted] --password-stdin",
+  ],
 ];
 
 test.each(proofs)("%s: %j keeps only the text around its credential", (_id, input, expected) => {
@@ -365,6 +391,31 @@ const visible = [
   "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
   "Public-Lines: 1\nAAAA",
   "password:\nuser: bob",
+  // V-252, V-263: no value, a state, a count, a type, a place or a switch.
+  "pass=3 fail=0",
+  "pass: 1204 fail: 3",
+  "pass: true",
+  "next_page_token: null, a",
+  "pageToken=abc continuation_token=abc cancellationToken=x",
+  "token: undefined",
+  "sig: SIGTERM",
+  "session: started",
+  "auth: required",
+  "cookie: accepted",
+  "credentials: include",
+  "otp: sent",
+  "csrf: ok",
+  "if (password === confirm) return",
+  "if (user.password !== other.password) {",
+  "type Auth = { token: string }",
+  'resetPassword("bob@example.com")',
+  'auth("basic")',
+  "--no-auth ./file",
+  "docker login --password-stdin -u bob registry.example",
+  "app --password-stdin < f",
+  "ssl_key=/etc/ssl/private/x.key",
+  "Secret Manager: 3 secrets listed",
+  '{"pass":true,"token":null,"n":1}',
 ];
 
 propTest(
@@ -386,4 +437,17 @@ test("redactUrls reads encoded separators and nested logins", () => {
   expect(redactUrls("https://x/?next=https%253A%252F%252Fbob%253Ahunter2%2540h")).toBe(
     "https://x/?next=[redacted]"
   );
+});
+
+test.each<readonly [string, boolean]>([
+  ["pageToken", false],
+  ["next_page_token", false],
+  ["cancellationToken", false],
+  ["password-stdin", false],
+  ["page_access_token", true],
+  ["tokenPage", false],
+  ["x-session-id", true],
+  ["srcstorepass", true],
+])("sensitive names ENG-1643 key %s -> %p", (name, expected) => {
+  expect(sensitive(name)).toBe(expected);
 });

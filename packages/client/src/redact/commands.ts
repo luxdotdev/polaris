@@ -146,8 +146,9 @@ const flagValue = (text: string, name: string, offset: number): Range | undefine
   return switchValue.test(text.slice(start, end)) ? undefined : credential(text, start, end);
 };
 
-const namesCredential = (name: string): boolean =>
-  sensitive(name) ||
+// `--no-auth ./file` is a switch: it takes no value.
+const namesCredential = (name: string, next: string | undefined): boolean =>
+  (sensitive(name) && !(name.startsWith("--no-") && next !== "=")) ||
   /^-pass(?:in|out)$/.test(name) ||
   (/^-D./.test(name) && sensitive(name.slice(2)));
 
@@ -174,7 +175,7 @@ export const flagCredential = (
     return userCredential(text, start, tokens, name);
   }
 
-  if (namesCredential(name)) {
+  if (namesCredential(name, text[offset])) {
     const range = flagValue(text, name, offset);
 
     if (range !== undefined) return range;
@@ -186,7 +187,7 @@ export const flagCredential = (
 
 /** PowerShell's `ConvertTo-SecureString "x" -AsPlainText`; the match ends before the value. */
 export const secureString =
-  /\bConvertTo-SecureString[^\S\r\n]+(?:-String[^\S\r\n]+)?(?=["']|[^\s$(@-]{1,256}[^\S\r\n]+-(?:AsPlainText|Force)\b)/;
+  /\bConvertTo-SecureString[^\S\r\n]+(?:-String[^\S\r\n]+)?(?=["']|[^\s$(@-]{1,256}[^\S\r\n]+-(?:AsPlainText|Force))/;
 
 export const secureStringCredential = (text: string, offset: number): Range | undefined =>
   credential(text, offset, valueEnd(text, offset, "word"));

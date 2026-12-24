@@ -17,6 +17,19 @@ const grantSecret = /^(?:code|code_?verifier|device_?code|assertion|client_?asse
 const isGrant = (value: { readonly [key: string]: Json }): boolean =>
   Object.hasOwn(value, "grant_type") || Object.hasOwn(value, "grantType");
 
+const nameField = /^(?:name|key|header|header_?name|field|param|parameter|variable|env|k)$/i;
+
+const valueField = /^(?:value|val|v|header_?value)$/i;
+
+// `{"name":"password","value":"x"}`: the redactor would hide the value as text, and break the JSON.
+const namesSecret = (value: { readonly [key: string]: Json }): boolean =>
+  Object.entries(value).some(
+    ([key, child]) => nameField.test(key) && Predicate.isString(child) && sensitive(child)
+  );
+
+const isEmpty = (value: Json): boolean =>
+  value === null || value === "" || Predicate.isBoolean(value);
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
@@ -26,12 +39,15 @@ const scrubJson = (value: Json): Json => {
   if (!isObject(value)) return value;
 
   const grant = isGrant(value);
-  const secret = (key: string) => sensitive(key) || (grant && grantSecret.test(key));
+  const named = namesSecret(value);
+
+  const secret = (key: string) =>
+    sensitive(key) || (grant && grantSecret.test(key)) || (named && valueField.test(key));
 
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       key,
-      secret(key) && child !== null && child !== "" ? REDACTED : scrubJson(child),
+      secret(key) && !isEmpty(child) ? REDACTED : scrubJson(child),
     ])
   );
 };

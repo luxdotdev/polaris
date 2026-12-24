@@ -131,6 +131,10 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
     "private keys with a foreign END",
     repeated("-----BEGIN PRIVATE KEY-----\n-----END-----\n")
   ),
+  linearCase("harmless literals", repeated("token: null, pass=3 ")),
+  linearCase("comparisons", repeated("password === a ")),
+  linearCase("key file paths", (n) => `ssl_key=${repeated("/a")(n)}`),
+  linearCase("many key file paths", repeated("ssl_key=/a/b ")),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
 
