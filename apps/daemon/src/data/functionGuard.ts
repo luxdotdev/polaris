@@ -3,6 +3,7 @@ import type { SQL } from "bun";
 import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { catalogReadRefused } from "./catalogRead.ts";
+import { PURE_EXTENSIONS } from "./postgresMixedRead.ts";
 import { allowedPostgresCatalogFunction } from "./postgresCatalogFacts.ts";
 import {
   attributeNames,
@@ -97,27 +98,6 @@ export interface OutsideCalls {
   readonly any: boolean;
   readonly written: boolean;
 }
-
-/** Extensions whose functions only compute; any other extension's functions are refused. */
-export const PURE_EXTENSIONS = [
-  "pgcrypto",
-  "uuid-ossp",
-  "citext",
-  "hstore",
-  "ltree",
-  "pg_trgm",
-  "unaccent",
-  "fuzzystrmatch",
-  "intarray",
-  "cube",
-  "earthdistance",
-  "isn",
-  "seg",
-  "btree_gin",
-  "btree_gist",
-  "postgis",
-  "vector",
-];
 
 /** Volatile built-ins a write may also call; setval is refused since a dry run can't undo it. */
 export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];

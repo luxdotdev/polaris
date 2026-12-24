@@ -207,12 +207,14 @@ credential to it. Statements over tables without credential columns are unaffect
   A lock can't say who took it, so a statement that projects a catalog can't also run code that could
   read the same one whole. That code is a SQL or procedural function the user wrote, reached by:
   - a call, or an aggregate with such a step. What the body reads isn't known, so any such call counts.
-  - a view, or a table with a row policy, whose definition uses one or reads a catalog itself.
+  - a view, or a table with a row policy, whose definition uses one, reads a catalog itself, or calls
+    what an agent couldn't: an unreviewed built-in such as `query_to_xml`, or an unreviewed extension's.
   - a cast, when the statement brings in its source type and, unless the cast is implicit, names its
     target. A user type is brought in by its name, or by a table, function or operator that has it.
   - an operator the statement writes, or that a word such as IN or LIKE stands for, when its operands'
     types could be there. A one-character operator on a type the statement doesn't have doesn't count.
-  - a domain whose check runs one, named as a type, alone or inside another type.
+  - a domain whose check runs one, named as a type, alone or inside another type, or in a row that
+    `json_populate_record` and its like build from a table's. Reading a stored value runs no check.
 
   Some cases can't be told apart cheaply and are refused: such an operator on two built-in types,
   when the statement uses its symbol at all; such an implicit cast between two built-in types, which

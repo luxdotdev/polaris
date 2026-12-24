@@ -55,6 +55,8 @@ const TYPE_WORDS = new Map(
 const isText = (token: ReadToken | undefined, ...texts: string[]) =>
   token !== undefined && token.kind !== "literal" && texts.includes(token.lower);
 
+const BEFORE_RELATION = ["from", "join", "only", ",", "("];
+
 /** Names that could be a type's: not a relation in a FROM list, nor the front of a dotted name. */
 function typeNames(tokens: Tokens) {
   const names = spell(
@@ -64,7 +66,8 @@ function typeNames(tokens: Tokens) {
 
       while (isText(tokens[first - 1], ".")) first -= 2;
 
-      return token.clause !== "from" || isText(tokens[first - 1], ":", "as");
+      // A column definition list, `AS (id dom)`, counts as the FROM clause too.
+      return token.clause !== "from" || !isText(tokens[first - 1], ...BEFORE_RELATION);
     })
   );
 
@@ -122,30 +125,64 @@ function operators(tokens: Tokens) {
   return [...found];
 }
 
+/** Extensions whose functions only compute; any other extension's functions are refused. */
+export const PURE_EXTENSIONS = [
+  "pgcrypto",
+  "uuid-ossp",
+  "citext",
+  "hstore",
+  "ltree",
+  "pg_trgm",
+  "unaccent",
+  "fuzzystrmatch",
+  "intarray",
+  "cube",
+  "earthdistance",
+  "isn",
+  "seg",
+  "btree_gin",
+  "btree_gist",
+  "postgis",
+  "vector",
+];
+
 /** Objects from here on were created after the server was set up. */
 const FIRST_USER_OID = 16_384;
 
+interface MixedStatement {
+  readonly sql: string;
+  /** The statement as it runs, whose projections compare values too. */
+  readonly projected: string;
+  readonly mode: ReadMode;
+  /** The relations it locked. */
+  readonly held: ReadonlyArray<string>;
+  /** Built-ins known not to run SQL text or show a catalog. */
+  readonly reviewed: ReadonlyArray<string>;
+}
+
 /**
  * An SQL condition: a SQL or procedural function behind an operator, a cast, a domain, or a view or
- * row policy among the relations `held`, could run in this statement. An unrelated one doesn't count; the undecided cases do (ADR 0091). `projected` is
- * the statement as it runs, whose projections compare values too.
+ * row policy among the relations `held`, could run in this statement. An unrelated one doesn't count; the undecided cases do (ADR 0091). So
+ * does a function of an unreviewed extension, or a built-in the agent couldn't call itself.
  */
-export function mixedCode(
-  tx: SQL,
-  sql: string,
-  projected: string,
-  mode: ReadMode,
-  held: ReadonlyArray<string>
-) {
+export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: MixedStatement) {
   const tokens = readTokens(sql, mode) ?? [];
   const names = [...new Set(spell(tokens))];
   const types = typeNames(tokens);
   const symbols = operators(readTokens(projected, mode) ?? []);
 
+  // These build a row of whatever type they are given, checking its domains without naming one.
+  const fills = names.some((name) => name.includes("populate_record")) || symbols.includes("#=");
+
   return tx`EXISTS (
     WITH RECURSIVE bodies AS MATERIALIZED (
       SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
-      WHERE p.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND l.lanname NOT IN ('internal', 'c')
+      WHERE CASE WHEN p.oid >= ${FIRST_USER_OID}::pg_catalog.int8
+        THEN l.lanname NOT IN ('internal', 'c') OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+          JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+          WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
+            AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[]))
+        ELSE (p.provolatile <> 'i' OR p.proretset) AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[]) END
     ), written AS MATERIALIZED (
       SELECT oid FROM bodies UNION ALL
       SELECT a.aggfnoid FROM pg_catalog.pg_aggregate a WHERE EXISTS (SELECT 1 FROM bodies b
@@ -153,17 +190,19 @@ export function mixedCode(
           a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn))
     ), casts AS MATERIALIZED (
       SELECT c.castsource, c.casttarget, c.castcontext FROM pg_catalog.pg_cast c
-      WHERE c.castfunc IN (SELECT oid FROM written)
+      WHERE c.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND c.castfunc IN (SELECT oid FROM written)
     ), operators AS MATERIALIZED (
       SELECT o.oprname, o.oprleft, o.oprright FROM pg_catalog.pg_operator o
-      WHERE o.oprname = ANY(${symbols}::pg_catalog.text[]) AND o.oprcode IN (SELECT oid FROM written)
+      WHERE o.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND o.oprname = ANY(${symbols}::pg_catalog.text[])
+        AND o.oprcode IN (SELECT oid FROM written)
     ), checked AS MATERIALIZED (
       SELECT DISTINCT k.contypid AS typ FROM pg_catalog.pg_constraint k
       JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND d.objid = k.oid
       WHERE k.contypid <> 0 AND (
         (d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.refobjid IN (SELECT oid FROM written))
         OR (d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass AND EXISTS (
-          SELECT 1 FROM pg_catalog.pg_operator o WHERE o.oid = d.refobjid AND o.oprcode IN (SELECT oid FROM written))))
+          SELECT 1 FROM pg_catalog.pg_operator o WHERE o.oid = d.refobjid AND o.oid >= ${FIRST_USER_OID}::pg_catalog.int8
+            AND o.oprcode IN (SELECT oid FROM written))))
     ), ends AS MATERIALIZED (
       SELECT t.oid AS typ, t.typname AS name, e.oid AS root, e.typname AS element,
         e.oid < ${FIRST_USER_OID}::pg_catalog.int8 AS builtin
@@ -209,15 +248,18 @@ export function mixedCode(
     SELECT 1 FROM rules w WHERE EXISTS (
         SELECT 1 FROM pg_catalog.regexp_matches(w.tree, ':relid ([0-9]+)[[:space:]]', 'g') AS reads(parts)
         WHERE reads.parts[1]::pg_catalog.int8 BETWEEN 1 AND ${FIRST_USER_OID - 1}::pg_catalog.int8)
+      OR EXISTS (SELECT 1 FROM pg_catalog.regexp_matches(w.tree, ':(?:funcid|aggfnoid|winfnoid) ([0-9]+)[[:space:]]', 'g') AS calls(parts)
+        WHERE calls.parts[1]::pg_catalog.oid IN (SELECT oid FROM written))
       OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
         LEFT JOIN pg_catalog.pg_operator o
           ON d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass AND o.oid = d.refobjid
-        WHERE d.classid = w.kind AND d.objid = w.oid AND (o.oprcode IN (SELECT oid FROM written)
+        WHERE d.classid = w.kind AND d.objid = w.oid
+          AND ((o.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND o.oprcode IN (SELECT oid FROM written))
           OR (d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.refobjid IN (SELECT oid FROM written))
           OR (d.refclassid = 'pg_catalog.pg_type'::pg_catalog.regclass
             AND d.refobjid IN (SELECT h.typ FROM holds h JOIN checked ON checked.typ = h.root))))
     UNION ALL
-    SELECT 1 FROM checked JOIN roots r ON r.root = checked.typ WHERE r.typed OR r.called
+    SELECT 1 FROM checked JOIN roots r ON r.root = checked.typ WHERE r.typed OR r.called OR (r.present AND ${fills})
     UNION ALL
     SELECT 1 FROM casts c JOIN ends s ON s.typ = c.castsource JOIN ends t ON t.typ = c.casttarget
     LEFT JOIN roots sr ON sr.root = s.root LEFT JOIN roots tr ON tr.root = t.root

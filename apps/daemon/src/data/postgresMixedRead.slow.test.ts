@@ -81,6 +81,15 @@ const CODE = [
   "CREATE TYPE mr_wrap AS (id mr_id)",
 ];
 
+/** What ordinary views compute, none of it able to read a catalog. */
+const COMPUTED = `CREATE VIEW mr_summary AS SELECT u.id, count(*) OVER () AS n, now()::date AS day,
+  to_char(now(), 'YYYY') AS year, date_trunc('day', now()) AS start, coalesce(u.email, '-') AS email,
+  age(now()) AS age, (now() + interval '1 day')::timestamp AS next, current_date - 1 AS before,
+  jsonb_build_object('id', u.id) AS doc, row_number() OVER (ORDER BY u.id) AS place,
+  (SELECT string_agg(o.id::text, ',') FROM mr_orders o WHERE o.buyer = u.id) AS orders,
+  extract(year FROM now())::int AS y, md5(u.email) AS hash, array_length(ARRAY[u.id], 1) AS size
+  FROM mr_users u`;
+
 const EVERYDAY = [
   "SELECT * FROM information_schema.columns WHERE table_name = 'mr_users'",
   "SELECT * FROM information_schema.key_column_usage WHERE table_name = 'mr_orders'",
@@ -138,6 +147,10 @@ test.skipIf(!pg)(
 
       const beside = "pg_class c WHERE c.relname = 'mr_users'";
       expect(await outcome(read(`SELECT v.email FROM mr_active v, ${beside}`))).toEqual([["a"]]);
+      await db.unsafe(COMPUTED);
+      expect(await outcome(read(`SELECT s.id, s.size FROM mr_summary s, ${beside}`))).toEqual([
+        [1, 1],
+      ]);
       expect(await outcome(read(`SELECT o.id FROM mr_owned o, ${beside}`))).toEqual([[4]]);
     });
   },
@@ -152,6 +165,8 @@ test.skipIf(!pg)(
 
       for (const sql of [
         "CREATE TABLE mr_holds (d mr_duo)",
+        "CREATE TABLE mr_checked (id mr_id)",
+        "INSERT INTO mr_checked VALUES (1)",
         "CREATE TYPE mr_solo AS (a int)",
         "CREATE FUNCTION mr_less(mr_solo, mr_solo) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT mr_leak() IS NULL'",
         "CREATE OPERATOR < (LEFTARG = mr_solo, RIGHTARG = mr_solo, FUNCTION = mr_less)",
@@ -164,6 +179,9 @@ test.skipIf(!pg)(
         "CREATE VIEW mr_gathers AS SELECT mr_gather(id) AS x FROM mr_users",
         "CREATE VIEW mr_operates AS SELECT 1 @ 2 AS x",
         "CREATE VIEW mr_checks AS SELECT id::mr_id AS x FROM mr_users",
+        "CREATE VIEW mr_runs AS SELECT query_to_xml('SELECT relacl FROM pg_class', true, true, '')::text AS x",
+        "CREATE EXTENSION tablefunc",
+        "CREATE VIEW mr_extends AS SELECT a AS x FROM crosstab('SELECT 1, 1, relacl::text FROM pg_class') AS t(n int, a text)",
         "CREATE VIEW mr_reads AS SELECT relacl::text AS x FROM pg_class",
         ...[
           "mr_leak() IS NOT NULL",
@@ -191,16 +209,26 @@ test.skipIf(!pg)(
         "1::mr_id",
         "ROW(1)::mr_wrap",
         "mr_gather(1)",
+        `(SELECT d FROM json_to_record('{"d":1}') AS (d mr_id))`,
+        `(SELECT d FROM json_to_record('{"d":1}') AS t(d public.mr_id))`,
       ])
         expect(await outcome(read(`SELECT ${used} FROM pg_class c LIMIT 1`)), used).toContain(
           MIXED
         );
 
-      expect(
-        await outcome(read("SELECT 1 FROM mr_holds h, pg_class c WHERE lower(h.d) = 'a' LIMIT 1"))
-      ).toContain(MIXED);
+      for (const sql of [
+        "SELECT 1 FROM mr_holds h, pg_class c WHERE lower(h.d) = 'a'",
+        `SELECT (json_populate_record(h, '{"id":2}')).id FROM mr_checked h, pg_class c`,
+      ])
+        expect(await outcome(read(`${sql} LIMIT 1`)), sql).toContain(MIXED);
 
-      for (const from of "calls nested gathers operates checks reads policy0 policy1".split(" "))
+      // Reading a stored value doesn't run its domain's check.
+      const stored = "SELECT h.id FROM mr_checked h, pg_class c WHERE c.relname = 'mr_users'";
+      expect(await outcome(read(stored))).toEqual([[1]]);
+
+      for (const from of "calls nested gathers operates checks runs extends reads policy0 policy1".split(
+        " "
+      ))
         expect(
           await outcome(read(`SELECT v.x FROM mr_${from} v, pg_class c LIMIT 1`)),
           from
