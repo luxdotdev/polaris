@@ -69,9 +69,13 @@ const hidesValues = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =
  * this isn't null, only the request's own card offers Approve (V-547).
  */
 export const hiddenNote = (
-  request: Pick<ApprovalRequest, "kind" | "commandText" | "textExact" | "dataWrite">
+  request: Pick<
+    ApprovalRequest,
+    "kind" | "commandText" | "textExact" | "dataWrite" | "dataSource" | "origin" | "profileAttach"
+  >
 ): string | null => {
   const { kind, commandText, textExact, dataWrite } = request;
+  const { dataSource, origin, profileAttach } = request;
 
   if (dataWrite !== undefined) {
     if (mayHide(dataWrite))
@@ -86,6 +90,12 @@ export const hiddenNote = (
     return kind === "command"
       ? "Part of this command is hidden because it holds a secret."
       : "Part of this request is hidden because it holds a secret.";
+
+  // Polaris words these itself; any other tool or grant says when its text is all of it.
+  const byPolaris = (dataSource ?? origin ?? profileAttach) !== undefined;
+
+  if (kind === "grant" || (kind === "tool" && !byPolaris))
+    return textExact === true ? null : "Some of this request isn't shown.";
 
   // An older Daemon says neither, so a missing command there isn't known to be missing.
   return kind === "command" && commandText === undefined && textExact !== undefined

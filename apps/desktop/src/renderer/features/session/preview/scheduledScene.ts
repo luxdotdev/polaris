@@ -131,6 +131,7 @@ export const scheduleGrant = (): SessionModel => {
         kind: "grant",
         title: "Allow this session to make or change a schedule?",
         detail: "Make a schedule: every day at 2:00, “Check for dependency updates”",
+        textExact: true,
         options: [],
         openedAt: new Date(Date.now() - 40_000).toISOString(),
         grant: {

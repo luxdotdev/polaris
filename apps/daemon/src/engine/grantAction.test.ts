@@ -15,10 +15,10 @@ const turn = (prompt: string) => ({
 test.each<[string, SessionAction, string, boolean]>([
   ["a turn's whole prompt", turn("Run the tests"), "Send a turn to other\nRun the tests", true],
   [
-    "a Schedule's own words, which leave out its end",
+    "a Schedule's own words",
     { rpc: "schedules.create", detail: "Daily at 2:00" },
     "Daily at 2:00",
-    false,
+    true,
   ],
   [
     "a setting without its value",
@@ -27,23 +27,27 @@ test.each<[string, SessionAction, string, boolean]>([
     false,
   ],
   [
-    "a new session without its placement",
+    "a new session, its worktree and effort",
     {
       rpc: "dispatch",
       command: Command.cases.StartSession.make({
         sessionId,
         workspaceId: WorkspaceId.make("w"),
         harness: "codex",
-        placement: SessionPlacement.cases.InPlace.make({}),
+        placement: SessionPlacement.cases.NewWorktree.make({
+          branch: "fix/tides",
+          baseRef: "main",
+        }),
         permissionMode: "supervised",
         model: null,
-        effort: null,
+        effort: "high",
+        daybreak: true,
         prompt: "Go",
         attachments: [],
       }),
     },
-    "Start codex in w · supervised\nModel: Harness default\nGo",
-    false,
+    "Start codex in w · supervised\nIn a new worktree: fix/tides from main\nModel: Harness default\nEffort: high\nDaybreak: on\nGo",
+    true,
   ],
   [
     "a plain stop",
@@ -54,18 +58,18 @@ test.each<[string, SessionAction, string, boolean]>([
   [
     "a forced stop, which ends other sessions' turns too",
     { rpc: "dispatch", command: Command.cases.Interrupt.make({ sessionId, force: true }) },
-    "Stop the turn in other",
-    false,
+    "Stop the turn in other\nRestarts its server, which ends other sessions' turns too",
+    true,
   ],
   ["a cut prompt", turn("x".repeat(601)), `Send a turn to other\n${"x".repeat(600)}…`, false],
   [
-    "a model without its effort",
+    "a model and its effort",
     {
       rpc: "dispatch",
       command: Command.cases.SetModel.make({ sessionId, model: null, effort: "max" }),
     },
-    "Set other to the Harness default model",
-    false,
+    "Set other to the Harness default model\nEffort: max",
+    true,
   ],
 ])("a grant showing %s", (_, action, detail, whole) => {
   expect(grantText(emptyModel, action)).toEqual(whole ? { detail, textExact: true } : { detail });

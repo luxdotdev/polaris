@@ -17,7 +17,6 @@ import {
   ScheduleShortId,
   type ScheduleTimeInvalid,
   ScheduleUnknown,
-  SCHEDULE_RECURRING_GRACE_SECONDS,
   Sequence,
 } from "@polaris/protocol";
 import {
@@ -60,7 +59,14 @@ import {
   ScheduleAuthorityPolicy,
 } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
-import { graceRefusal, iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
+import {
+  defaultGrace,
+  graceRefusal,
+  iso,
+  noTimeAfterFloor,
+  noTimeLeft,
+  ruleRefusal,
+} from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
@@ -112,12 +118,8 @@ const lookup = (model: ReadModel, ref: ScheduleRef) => {
     : schedules.get(ScheduleId.make(ref));
 };
 
-/** Left out: an hour for a repeating rule, unlimited for a one-off. */
-const graceOf = (input: ScheduleCreateInput) => {
-  if (input.graceSeconds !== undefined) return input.graceSeconds;
-
-  return Predicate.isTagged(input.rule, "Once") ? null : SCHEDULE_RECURRING_GRACE_SECONDS;
-};
+const graceOf = ({ graceSeconds, rule }: ScheduleCreateInput) =>
+  graceSeconds === undefined ? defaultGrace(rule) : graceSeconds;
 
 /** An agent may send a Schedule only into its own session; Daybreak only to a Model that has it. */
 const targetRefusal = (target: Schedule["target"], by: Actor, what: string) =>

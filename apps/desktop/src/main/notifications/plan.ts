@@ -46,6 +46,12 @@ export const notificationKey = (hostKey: string, sessionId: string) =>
 
 /** A Secret Request shows its label alone: never its reason, and no quick action (ADR 0089). */
 const bodyOf = (request: NeedsYouRequest) =>
+  // The command alone is what was checked to be whole; the agent's own title could reword it.
+  request.kind === "command" && request.whole === true && request.detail !== null
+    ? request.detail
+    : withTitle(request);
+
+const withTitle = (request: NeedsYouRequest) =>
   request.kind === "secret" || request.detail === null || request.detail === request.title
     ? request.title
     : `${request.title}\n${request.detail}`;

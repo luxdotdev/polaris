@@ -1,5 +1,5 @@
 /** The user sees the concrete action before granting session authority. */
-import { Command, type SessionId } from "@polaris/protocol";
+import { Command, type SessionId, SessionPlacement } from "@polaris/protocol";
 import type { ReadModel } from "../store/model.ts";
 import type { SessionAction } from "./sessionGrantPolicy.ts";
 
@@ -13,6 +13,28 @@ const promptShown = (prompt: string) => prompt.length <= MAX_PROMPT;
 const promptPreview = (prompt: string) =>
   promptShown(prompt) ? prompt : `${prompt.slice(0, MAX_PROMPT)}…`;
 
+const placed = SessionPlacement.match({
+  InPlace: () => [],
+  NewWorktree: ({ branch, baseRef }) => [
+    `In a new worktree: ${branch}${baseRef === null ? "" : ` from ${baseRef}`}`,
+  ],
+  ExistingWorktree: ({ path }) => [`In ${path}`],
+  ReviewCheckout: ({ checkoutId }) => [`In review checkout ${checkoutId}`],
+});
+
+/** What was chosen besides the model; a default isn't named. */
+const chosen = ({
+  effort,
+  serviceTier,
+  daybreak,
+}: Pick<typeof Command.cases.SetModel.Type, "effort" | "serviceTier" | "daybreak">) => [
+  ...(effort === null ? [] : [`Effort: ${effort}`]),
+  ...(serviceTier == null ? [] : [`Service tier: ${serviceTier}`]),
+  ...(daybreak === undefined ? [] : [`Daybreak: ${daybreak ? "on" : "off"}`]),
+];
+
+const lines = (...parts: ReadonlyArray<string>) => parts.join("\n");
+
 const grantActionDescription = (model: ReadModel, action: SessionAction): string => {
   const fallback = `${action.rpc}${action.settingKey === undefined ? "" : ` · ${action.settingKey}`}`;
 
@@ -22,12 +44,25 @@ const grantActionDescription = (model: ReadModel, action: SessionAction): string
     action.command,
     {
       StartSession: (c) =>
-        `Start ${c.harness} in ${model.workspaces.get(c.workspaceId)?.name ?? c.workspaceId} · ${c.permissionMode}\nModel: ${c.model ?? "Harness default"}\n${promptPreview(c.prompt)}`,
+        lines(
+          `Start ${c.harness} in ${model.workspaces.get(c.workspaceId)?.name ?? c.workspaceId} · ${c.permissionMode}`,
+          ...placed(c.placement),
+          `Model: ${c.model ?? "Harness default"}`,
+          ...chosen(c),
+          promptPreview(c.prompt)
+        ),
       SendTurn: (c) =>
         `Send a turn to ${sessionName(model, c.sessionId)}\n${promptPreview(c.prompt)}`,
-      Interrupt: (c) => `Stop the turn in ${sessionName(model, c.sessionId)}`,
+      Interrupt: (c) =>
+        lines(
+          `Stop the turn in ${sessionName(model, c.sessionId)}`,
+          ...(c.force === true ? ["Restarts its server, which ends other sessions' turns too"] : [])
+        ),
       SetModel: (c) =>
-        `Set ${sessionName(model, c.sessionId)} to ${c.model ?? "the Harness default model"}`,
+        lines(
+          `Set ${sessionName(model, c.sessionId)} to ${c.model ?? "the Harness default model"}`,
+          ...chosen(c)
+        ),
       SetPermissionMode: (c) => `Set ${sessionName(model, c.sessionId)} to ${c.permissionMode}`,
     },
     () => fallback
@@ -40,13 +75,12 @@ const describesAll = ({ command }: SessionAction): boolean =>
   Command.matchOrElse(
     command,
     {
+      StartSession: (c) => promptShown(c.prompt) && c.attachments.length === 0,
       SendTurn: (c) => promptShown(c.prompt) && c.attachments.length === 0 && c.queue !== true,
-      // A forced stop also ends other sessions' Turns.
-      Interrupt: (c) => c.force !== true,
-      SetModel: (c) => c.effort === null && c.serviceTier == null && c.daybreak === undefined,
+      Interrupt: () => true,
+      SetModel: () => true,
       SetPermissionMode: () => true,
     },
-    // A new session's placement and effort aren't in its description.
     () => false
   );
 
@@ -58,8 +92,8 @@ interface GrantText {
 
 /** What a Grant Approval says its action does. */
 export const grantText = (model: ReadModel, action: SessionAction): GrantText => {
-  // A caller's own detail (a Schedule's) leaves out where it starts, its effort and its end.
-  if (action.detail !== undefined) return { detail: action.detail };
+  // A caller's own detail (`scheduleDescription`) says all of what it does.
+  if (action.detail !== undefined) return { detail: action.detail, textExact: true };
   const detail = grantActionDescription(model, action);
 
   return describesAll(action) ? { detail, textExact: true } : { detail };

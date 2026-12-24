@@ -62,13 +62,23 @@ describe("notification plan", () => {
     const first = plan(summary([session("a", [req("r1")])]));
 
     expect(first.show.map((n) => [n.title, n.subtitle, n.body, n.actions])).toEqual([
-      ["Codex needs you", "Session a · Mac Studio", "Run bun test\nbun test --coverage", true],
+      ["Codex needs you", "Session a · Mac Studio", "bun test --coverage", true],
     ]);
 
     const again = plan(summary([session("a", [req("r1")])]), first.state);
 
     expect(again.show).toEqual([]);
     expect(again.close).toEqual([]);
+  });
+
+  test("a whole command is shown alone: the agent's title could reword it (V-542)", () => {
+    const asked = { ...req("r1"), title: "Read a file\n\n\n\n", detail: "rm -rf build" };
+
+    const bodies = (whole: boolean) =>
+      plan(summary([session("a", [{ ...asked, whole }])])).show.map((n) => n.body);
+
+    expect(bodies(true)).toEqual(["rm -rf build"]);
+    expect(bodies(false)).toEqual(["Read a file\n\n\n\n\nrm -rf build"]);
   });
 
   test.each([

@@ -14,7 +14,7 @@ import {
   type PermissionMode,
   QuestionOption,
 } from "@polaris/protocol";
-import { Option } from "effect";
+import { Option, Predicate } from "effect";
 import { decodeQuestions, present, type ToolPayload, toolFields } from "./payloads.ts";
 
 /** A tool call's input as `canUseTool` receives it. */
@@ -84,6 +84,9 @@ export interface ToolDescription {
   readonly textWhole?: boolean | undefined;
 }
 
+const holdsOnly = (input: ToolPayload, fields: ReadonlyArray<string>) =>
+  Predicate.isObject(input) && Object.keys(input).every((key) => fields.includes(key));
+
 export const describeToolCall = (toolName: string, input: ToolPayload): ToolDescription => {
   const i = toolFields(input);
 
@@ -102,9 +105,17 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     case "NotebookEdit":
       return { title: "Edit a notebook", detail: i.notebook_path };
     case "WebFetch":
-      return { title: "Fetch a web page", detail: i.url };
+      return {
+        title: "Fetch a web page",
+        detail: present([i.url, i.prompt]).join("\n") || null,
+        textWhole: i.url !== null && i.prompt !== null && holdsOnly(input, ["url", "prompt"]),
+      };
     case "WebSearch":
-      return { title: "Search the web", detail: i.query };
+      return {
+        title: "Search the web",
+        detail: i.query,
+        textWhole: i.query !== null && holdsOnly(input, ["query"]),
+      };
     case "ExitPlanMode":
       return { title: "Approve the plan", detail: i.plan };
     case "AskUserQuestion": {
@@ -126,7 +137,7 @@ interface PromptWords {
   readonly description?: string | undefined;
 }
 
-/** What an Approval says of a tool call: Claude Code's own title, where it gives one, may not name the tool. */
+/** What an Approval says of a tool call. Claude Code's own title may not name the tool, so the detail then does. */
 export const askedToolCall = (
   toolName: string,
   input: ToolPayload,
@@ -134,13 +145,10 @@ export const askedToolCall = (
 ): ToolDescription => {
   const described = describeToolCall(toolName, input);
   const title = isQuestionTool(toolName) ? described.title : (words.title ?? described.title);
+  const detail = described.detail ?? words.description ?? null;
+  const reworded = described.textWhole === true && title !== described.title;
 
-  return {
-    ...described,
-    title,
-    detail: described.detail ?? words.description ?? null,
-    textWhole: described.textWhole === true && title === described.title,
-  };
+  return { ...described, title, detail: reworded ? `${described.title}\n${detail}` : detail };
 };
 
 /**

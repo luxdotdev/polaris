@@ -74,16 +74,21 @@ export type Asked = Pick<
   "kind" | "title" | "detail" | "commandText" | "textExact" | "dataSource" | "dataWrite" | "origin"
 >;
 
-/** Without an exact command, the request includes both pieces of its legacy display text. */
+/**
+ * Without an exact command, the request includes both pieces of its legacy display text. A data
+ * write's SQL and values stay in the app: a lock screen shows this, and only the app answers one.
+ */
 export const approvalText = ({
   kind,
   title,
   detail,
   commandText,
-}: Pick<Asked, "kind" | "title" | "detail" | "commandText">): string => {
+  dataWrite,
+}: Pick<Asked, "kind" | "title" | "detail" | "commandText" | "dataWrite">): string => {
   if (kind === "command" && commandText !== undefined) return commandText;
 
-  if (kind === "secret" || detail === null || detail === title) return title;
+  if (kind === "secret" || dataWrite !== undefined || detail === null || detail === title)
+    return title;
 
   return `${title}\n${detail}`;
 };

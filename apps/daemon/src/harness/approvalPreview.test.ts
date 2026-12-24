@@ -99,9 +99,9 @@ const asked = { toolCallId: "c", title: "Post a message" };
 test.each<[string, Prompt, boolean]>([
   ["Claude Code, showing the input", claude("mcp__chat__post", { text: "hi" }), true],
   [
-    "Claude Code, under a title that may not name the tool",
+    "Claude Code, naming the tool under Claude Code's own title",
     claude("mcp__chat__post", { text: "hi" }, "Claude wants to say hi"),
-    false,
+    true,
   ],
   [
     "Claude Code, showing a plan but not what else it allows",
@@ -109,8 +109,13 @@ test.each<[string, Prompt, boolean]>([
     false,
   ],
   [
-    "Claude Code, showing a page's address but not its prompt",
-    claude("WebFetch", { url: "https://a.test" }),
+    "Claude Code, showing a page's address and prompt",
+    claude("WebFetch", { url: "https://a.test", prompt: "Sum it up" }),
+    true,
+  ],
+  [
+    "Claude Code, showing a search but not where it looks",
+    claude("WebSearch", { query: "tides", allowed_domains: ["a.test"] }),
     false,
   ],
   ["an ACP agent, showing the input", acpTool({ ...asked, rawInput: { text: "hi" } }), true],
