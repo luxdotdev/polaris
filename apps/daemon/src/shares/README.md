@@ -34,6 +34,10 @@ and `notificationsLive.ts`, and creates the store. A start that finds the store 
 once, so polls and expiries resume without a request. `rpc.ts`, what a Teammate's feed and history
 leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the same way.
 
+Device refusals are kept beside the legacy share log so a previous Daemon can still read its
+history after a rollback. The current Daemon reads both tables in append order, even for entries
+with equal timestamps.
+
 ## Lifecycle
 
 1. The owner's Client (the Desktop App or a Linked Device) makes an Invite on the Account Server

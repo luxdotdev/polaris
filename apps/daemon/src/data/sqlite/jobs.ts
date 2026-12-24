@@ -2,7 +2,7 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { guardSqliteRead, sqliteTokens } from "./guard.ts";
+import { guardSqliteRead, sqliteSourceNames } from "./guard.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -44,7 +44,8 @@ export interface ReadOutput {
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
-  readonly relations?: ReadonlyArray<NamedRelation>;
+  /** Null when relation visibility could not be determined; absent when not requested. */
+  readonly relations?: ReadonlyArray<NamedRelation> | null;
 }
 
 export interface CatalogRelation {
@@ -126,35 +127,43 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
   return over ? { ...output, truncated: true } : output;
 }
 
-const withRelations = (db: Database, job: ReadJob, output: ReadOutput): ReadOutput =>
-  job.relations === true ? { ...output, relations: namedRelations(db, job.sql) } : output;
+function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutput {
+  if (job.relations !== true) return output;
 
-/** Every table and view the SQL names, and those its views name; any token may be a name. */
-function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation> {
+  try {
+    return { ...output, relations: namedRelations(db, job.sql) };
+  } catch {
+    return { ...output, relations: null };
+  }
+}
+
+/** Possible source tables and views, including those the view definitions read. */
+function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation> | null {
   const find = db.query(
     "SELECT name,sql,type FROM sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE"
   );
 
   const found = new Map<string, NamedRelation>();
-  const texts = [sql];
+  const candidates = [...sqliteSourceNames(sql)];
 
-  for (const source of texts)
-    for (const { text: token } of sqliteTokens(source)) {
-      const [row] = find.values(token.replace(/^["'`[](.*)["'`\]]$/s, "$1"));
-      const name = text(row?.[0]);
+  for (const candidate of candidates) {
+    const [row] = find.values(candidate);
+    const name = text(row?.[0]);
 
-      if (name === null || found.has(name)) continue;
-      const definition = row?.[2] === "view" ? text(row[1]) : null;
+    if (name === null || found.has(name)) continue;
+    const definition = row?.[2] === "view" ? text(row[1]) : null;
 
-      const columns = db
-        .query("SELECT name FROM pragma_table_xinfo(?)")
-        .values(name)
-        .map(([column]) => ({ name: String(column) }));
+    const columns = db
+      .query("SELECT name FROM pragma_table_xinfo(?)")
+      .values(name)
+      .map(([column]) => ({ name: String(column) }));
 
-      found.set(name, { name, columns, ...(definition === null ? undefined : { definition }) });
+    if (columns.length === 0) return null;
+    found.set(name, { name, columns, ...(definition === null ? undefined : { definition }) });
 
-      if (definition !== null) texts.push(definition);
-    }
+    if (definition !== null)
+      for (const dependency of sqliteSourceNames(definition)) candidates.push(dependency);
+  }
 
   return [...found.values()];
 }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { RequestAuth, type AdHocRequest } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 import { MASK, maskSecrets, resolveRequest, type VariableSources } from "./format/variables.ts";
 import { basicCredential } from "./prepare.ts";
 import { masker, sendRecord, type SendFacts } from "./record.ts";
@@ -271,6 +271,34 @@ test("record-json-escaped-secret-masked", () => {
     false
   );
   expect(record.responseBody, "json-body-still-json").toBe(`{"k":"${MASK}"}`);
+});
+
+test("a Send Log response stays JSON when a byte list spells a known secret", () => {
+  const secret = "planet42";
+  const bytes = [...Buffer.from(secret)];
+  const body = JSON.stringify({ offset: 23, bytes, access_token: "opaque-credential" });
+  const facts = baseFacts();
+
+  const record = sendRecord(
+    { ...facts, response: { ...facts.response!, body, bytes: Buffer.byteLength(body) } },
+    masker([secret])
+  );
+
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        offset: Schema.Number,
+        bytes: Schema.Array(Schema.Literals(["[secret]", "[redacted]"])),
+        access_token: Schema.String,
+      })
+    )
+  );
+
+  const parsed = decode(record.responseBody);
+
+  expect(parsed.offset).toBe(23);
+  expect(parsed.bytes).toHaveLength(bytes.length);
+  expect(parsed.access_token).toBe("[redacted]");
 });
 
 test("record-masks-nothing-ordinary", () => {

@@ -13,8 +13,15 @@ import { Effect, Layer, Predicate, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { EventStore } from "../store/EventStore.ts";
 import { DataApprovalRequired } from "./approvalRequired.ts";
-import { TEAMMATE_ANSWERED } from "./approvalStore.ts";
+import {
+  ACCESS_REVOKED,
+  ApprovalStore,
+  TEAMMATE_ANSWERED,
+  targetKey,
+  targetOf,
+} from "./approvalStore.ts";
 import { DataApprovals } from "./approvals.ts";
+import { DataDatabase } from "./database.ts";
 import {
   approvalLayer,
   second,
@@ -49,7 +56,9 @@ const teammate = Actor.cases.Teammate.make({
 
 const owner = Actor.cases.Client.make({});
 
-const run = <A, E>(program: Effect.Effect<A, E, DataApprovals | EventStore | Scope.Scope>) =>
+const run = <A, E>(
+  program: Effect.Effect<A, E, DataApprovals | DataDatabase | EventStore | Scope.Scope>
+) =>
   Effect.runPromise(
     Effect.scoped(Effect.andThen(Effect.andThen(seedDataSession, seedSecondSession), program)).pipe(
       Effect.provide(Layer.merge(approvalLayer(), TestClock.layer()))
@@ -128,6 +137,37 @@ test("a Teammate's Deny answers their session and leaves no rule on the Host", (
         status: "expired",
       });
       expect(yield* ask(second.sessionId)).not.toBe(id);
+    })
+  ));
+
+test("the previous Daemon cannot spend a projected Teammate Allow for another Agent Session", () =>
+  run(
+    Effect.gen(function* () {
+      const approvals = yield* DataApprovals;
+      const { db } = yield* DataDatabase;
+      const id = yield* ask();
+      expect(yield* ask(second.sessionId)).toBe(id);
+      yield* answer(id, once, teammate);
+      expect(yield* approvals.awaitApproval(id, 0, shared)).toEqual({ status: "approved" });
+
+      // The previous Daemon checked the waiter and target, but did not scope the answer.
+      const consumeOnPrevious = db.query(`UPDATE data_approval_waiters SET used=1
+        WHERE request=? AND session=? AND turn=? AND used=0 AND EXISTS (
+          SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`);
+
+      const consume = (session: string, turn: string) =>
+        consumeOnPrevious.run(id, session, turn, id, targetKey(targetOf(remote))).changes;
+
+      expect(consume(second.sessionId, second.turnId)).toBe(0);
+      new ApprovalStore(db).join(id, second.sessionId, second.turnId);
+      expect(consume(second.sessionId, second.turnId)).toBe(0);
+      expect(consume(shared, started.turns[0]!.id)).toBe(1);
+
+      yield* approvals.change(remote, undefined, true);
+      expect(yield* approvals.awaitApproval(id, 0, second.sessionId)).toEqual({
+        status: "denied",
+        reason: ACCESS_REVOKED,
+      });
     })
   ));
 

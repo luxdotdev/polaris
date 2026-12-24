@@ -254,6 +254,48 @@ test(
   60_000
 );
 
+test("a stale SQLite view does not break unrelated aliases (ENG-1643)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        db.exec(`CREATE VIEW retired AS SELECT id FROM removed_table;
+          CREATE VIEW active_items AS SELECT id AS retired FROM items;`);
+      }
+
+      for (const sql of [
+        "SELECT id AS retired FROM items WHERE id = 7",
+        "SELECT id 'retired' FROM items WHERE id = 7",
+        "SELECT retired.id FROM items AS retired WHERE id = 7",
+        "SELECT retired FROM active_items WHERE retired = 7",
+      ]) {
+        const result = yield* queries.query({ ...agent, sql });
+        expect(result.rows, sql).toEqual([[7]]);
+      }
+
+      const stale = yield* Effect.flip(queries.query({ ...agent, sql: "SELECT * FROM retired" }));
+      expect(stale).toMatchObject({ code: "E-DATA-SQL" });
+    })
+  ));
+
+test("a SQLite read with unavailable source columns hides even plain agent results (ENG-1643)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        // A table with this name shadows the table-valued metadata pragma, not the actual read.
+        db.exec("CREATE TABLE pragma_table_xinfo(name)");
+      }
+
+      const sql = "SELECT id FROM main.items WHERE id = 7";
+      const own = yield* queries.query({ sessionId, source: "app", sql });
+      expect(own.rows).toEqual([[7]]);
+
+      const result = yield* queries.query({ ...agent, sql });
+      expect(result.rows).toEqual([["[redacted]"]]);
+    })
+  ));
+
 test("an agent's read hides a credential behind a union, an alias or a view; the user's own doesn't (V-310)", () =>
   withApp((queries, file) =>
     Effect.gen(function* () {
@@ -270,6 +312,10 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
         "SELECT x.p FROM (SELECT password/**/p FROM users) x",
         "SELECT CASE WHEN 1 THEN password END id FROM users",
         "SELECT p FROM leaky",
+        `SELECT p FROM "main".'leaky'`,
+        "SELECT p FROM ((leaky))",
+        "SELECT p FROM items i, [leaky] AS l WHERE i.id = 1",
+        "SELECT p FROM items i JOIN `leaky` ON i.id = 1",
         "SELECT p || '' AS id FROM leaky",
         "SELECT '' AS a, '' AS b, '' AS c WHERE 0 UNION ALL SELECT * FROM 'users'",
       ])

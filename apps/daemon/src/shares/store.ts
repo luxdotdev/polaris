@@ -157,6 +157,9 @@ export class ShareStore extends Context.Service<
         db.exec(`CREATE TABLE IF NOT EXISTS share_log (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, share_id TEXT NOT NULL, entry TEXT NOT NULL
         )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS share_refusal_log (
+          seq INTEGER PRIMARY KEY, share_id TEXT NOT NULL, entry TEXT NOT NULL, after_seq INTEGER NOT NULL
+        )`);
         db.exec(`CREATE TABLE IF NOT EXISTS share_devices (
           share_id TEXT NOT NULL, device_key TEXT NOT NULL, PRIMARY KEY (share_id, device_key)
         )`);
@@ -179,10 +182,15 @@ export class ShareStore extends Context.Service<
             catch: () => new ShareStoreError({ message: "Could not access the Share store" }),
           });
 
-        const append = (entry: ShareLogEntry) =>
-          db
-            .query("INSERT INTO share_log (share_id, entry) VALUES (?, ?)")
-            .run(entry.shareId, encodeEntry(entry));
+        const append = (entry: ShareLogEntry) => {
+          // Anchor refusals after the latest legacy row, even across writes by the previous Daemon.
+          const insert = ShareLogEntry.guards.DeviceRefused(entry)
+            ? `INSERT INTO share_refusal_log (share_id, entry, after_seq) VALUES (?, ?,
+                COALESCE((SELECT max(seq) FROM share_log), 0))`
+            : "INSERT INTO share_log (share_id, entry) VALUES (?, ?)";
+
+          db.query(insert).run(entry.shareId, encodeEntry(entry));
+        };
 
         const put = ({ share, inviteId, accepted, expiredLogged }: StoredShare) =>
           db
@@ -225,7 +233,10 @@ export class ShareStore extends Context.Service<
             run(() =>
               // An entry a newer Daemon wrote is left out; the rest of the log stands.
               db
-                .query("SELECT entry FROM share_log WHERE share_id = ? ORDER BY seq")
+                .query(`SELECT entry, seq AS after_seq, 0 AS seq FROM share_log WHERE share_id = ?1
+                        UNION ALL
+                        SELECT entry, after_seq, seq FROM share_refusal_log WHERE share_id = ?1
+                        ORDER BY after_seq, seq`)
                 .all(id)
                 .flatMap((row) => Option.toArray(decodeLogRow(row)))
                 .map((row) => row.entry)

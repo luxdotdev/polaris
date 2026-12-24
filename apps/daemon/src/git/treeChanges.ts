@@ -4,7 +4,7 @@
  */
 import { join } from "node:path";
 import { filePatch, type ItemFileChange } from "@polaris/protocol";
-import { GitOutputLost, GitOutputTooLarge, gitText, nativePath, runGitRaw } from "./git.ts";
+import { GitOutputTooLarge, gitText, nativePath, runDiff, runGitRaw } from "./git.ts";
 
 export interface TreeChanges {
   readonly changes: ReadonlyArray<ItemFileChange>;
@@ -196,17 +196,13 @@ export const treeChanges = async (
 ): Promise<TreeChanges> => {
   if (before === after) return { changes: [], more: 0 };
 
-  const raw = await runGitRaw(
+  const { stdout } = await runDiff(
     root,
     ["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", before, after],
     { timeoutMs: GIT_TIMEOUT_MS }
   );
 
-  // The trees differ, so git names a file.
-  if (raw.code === 0 && raw.stdout.length === 0) throw new GitOutputLost(["diff-tree"]);
-
-  if (raw.code !== 0) throw new Error(`git diff-tree failed (${raw.code}): ${raw.stderr.trim()}`);
-  const all = parseRaw(raw.stdout);
+  const all = parseRaw(stdout);
   const listed = all.slice(0, MAX_LISTED_FILES);
   const picked = options.patches ? await patchBlobs(root, listed) : null;
 

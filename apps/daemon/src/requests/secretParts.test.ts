@@ -34,8 +34,12 @@ test("the credential inside a connection URL is redacted when used alone (V-282)
     ["https://maps.example/js?v=platform&key=mk-9fQ2xLmT", "mk-9fQ2xLmT"],
     ["postgres://app:raw/pw?9Zq#x@db.test/app?mail=a@b.test", "raw/pw?9Zq#x"],
   ] as const)
-    for (const redact of both(secret))
-      expect(redact(`use ${part} platform`)).toEndWith(" platform");
+    for (const redact of both(secret)) {
+      const redacted = redact(`use ${part} platform`);
+
+      expect(redacted).not.toContain(part);
+      expect(redacted).toEndWith(" platform");
+    }
 });
 
 test("the keys inside a JSON credential are redacted, escaped or not (V-282)", () => {
