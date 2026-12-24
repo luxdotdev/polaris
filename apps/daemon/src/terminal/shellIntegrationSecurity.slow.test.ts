@@ -345,15 +345,23 @@ const legacyBashPrompts = async (program: string, rc: string) => {
       const modern = "elif (( BASH_VERSINFO[0] > 4 ||";
       const source = readFileSync(script, "utf8");
 
-      // This Host has no Bash 4.0-4.3, so a newer one is sent down their branch.
+      // This Host has no Bash 4.0-4.3, so a newer one is sent down their branch. They run only the
+      // first PROMPT_COMMAND entry; a Linux Host's systemd adds a second.
+      const legacy = "\n  _polaris_trap=idle\n";
       expect(source).toContain(modern);
-      writeFileSync(script, source.replace(modern, "elif (( BASH_VERSINFO[0] > 99 ||"));
+      expect(source).toContain(legacy);
+      writeFileSync(
+        script,
+        source
+          .replace(modern, "elif (( BASH_VERSINFO[0] > 99 ||")
+          .replace(legacy, `\n  PROMPT_COMMAND=("\${PROMPT_COMMAND[0]-}")${legacy}`)
+      );
 
       const pty = yield* interact(terminals, realpathSync(root));
       const announce = `accept;1;polaris-nonce=`;
       const first = yield* pty.waitForPrompt();
 
-      // Bash may draw a prompt twice, so the next one is the first after the command's own output.
+      // The next prompt is the first after the command's own output.
       const ran = Effect.fnUntraced(function* (line: string, shown: string) {
         const start = pty.length();
         yield* pty.send(`${line}\r`);
