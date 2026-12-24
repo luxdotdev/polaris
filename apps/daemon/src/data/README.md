@@ -139,7 +139,8 @@ cannot project is refused. After an agent's PostgreSQL statement, its transactio
 the catalogs it projected and the backing relations of a projected view. Any other catalog, listed or
 not, or an unreviewed extension view is refused, including through routines. Polaris's own reads before
 the statement are rolled back so they leave no locks (V-567). A statement can't mix a projected catalog
-with a view, row security, or a routine, operator, cast or domain that runs SQL or procedural code. The
+with SQL or procedural code that could read one whole: a function call, or a view, row policy, cast,
+operator or domain that runs one. `postgresMixedRead.ts` counts only those the statement could use. The
 lock check can't see `pg_get_functiondef` and its like inside a routine (ADR 0091). When the login can't read
 `pg_locks`, an agent's read runs only over plain tables; anything that could reach a catalog is refused.
 An alias that is also a catalog's name is refused. A catalog's own name may qualify its columns, not

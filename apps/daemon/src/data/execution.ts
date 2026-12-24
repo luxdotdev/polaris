@@ -13,8 +13,8 @@ import {
   checkPostgresReadWithoutLocks,
   postgresCatalogRead,
   postgresLocksReadable,
-  refuseMixedCall,
 } from "./postgresCatalogFacts.ts";
+import { refuseMixedCall } from "./postgresMixedRead.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
@@ -271,7 +271,7 @@ async function agentPostgresRead(
     catalog: projects ? mode : undefined,
   });
 
-  if (readable) await checkPostgresCatalogLocks(tx, sql, mode, plan.ids);
+  if (readable) await checkPostgresCatalogLocks(tx, sql, mode, plan);
 
   return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
 }

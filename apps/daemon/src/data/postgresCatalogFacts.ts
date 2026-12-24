@@ -1,6 +1,7 @@
 import { catalogDefault } from "./catalogDefaults.ts";
 import type { SQL, TransactionSQL } from "bun";
 import { catalogReadRefused, postgresQuote, projectCatalog } from "./catalogRead.ts";
+import { mixedCode, mixedRead, spellings } from "./postgresMixedRead.ts";
 import { isIdentifier } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 
@@ -396,6 +397,10 @@ const PURE = new Set([
   "xml_send",
 ]);
 
+const PG_DATABASE = "1262";
+
+const PG_INDEX = "2610";
+
 export const allowedPostgresCatalogFunction = (name: string) => PURE.has(name);
 
 export const postgresSystemSchema = (schema: string) =>
@@ -408,6 +413,14 @@ export function postgresCatalogColumns(schema: string, table: string) {
 
   return schema === "information_schema" ? INFORMATION.get(table) : undefined;
 }
+
+/**
+ * Catalogs these views read inside a function of PostgreSQL's own, which their rewrite rules don't
+ * name: `_pg_char_octet_length` and `_pg_index_position`. The oids are the same on every server.
+ */
+const READ_BY_FUNCTION = new Map(
+  Object.entries({ columns: [PG_DATABASE], key_column_usage: [PG_INDEX] })
+);
 
 function postgresFacts(schema: string, name: string) {
   const columns = postgresCatalogColumns(schema, name);
@@ -473,7 +486,13 @@ export async function postgresCatalogRead(tx: SQL, sql: string, mode: ReadMode) 
     },
   });
 
-  return { sql: statement, ids };
+  const reads = ids.flatMap((id) => {
+    const source = candidates.find((item) => item.id === id);
+
+    return source?.schema === "information_schema" ? (READ_BY_FUNCTION.get(source.name) ?? []) : [];
+  });
+
+  return { sql: statement, ids, reads };
 }
 
 /** Whether this login can read `pg_locks`; the savepoint rolls back so the question leaves no lock. */
@@ -511,17 +530,6 @@ const locksUnreadable = () =>
     "Ask a database admin to grant this user SELECT on pg_catalog.pg_locks, or read tables directly, without a catalog, a view, a table with row security, or a function outside pg_catalog."
   );
 
-/** A name as written, and as PostgreSQL folds it: a word's ASCII letters only. */
-const spellings = (sql: string, mode: ReadMode) => [
-  ...new Set(
-    (readTokens(sql, mode) ?? []).filter(isIdentifier).flatMap(({ text, lower }) => {
-      const written = text ?? lower;
-
-      return [written, lower, written.replace(/[A-Z]/g, (letter) => letter.toLowerCase())];
-    })
-  ),
-];
-
 /**
  * Without `pg_locks`, a read runs only when nothing in it could reach a catalog out of sight: no
  * catalog, routine, view or row policy, and no operator, cast or domain that runs a routine (ADR 0091).
@@ -554,15 +562,6 @@ export async function checkPostgresReadWithoutLocks(
   if (found?.unseen !== false) throw locksUnreadable();
 }
 
-const mixedRead = () =>
-  catalogReadRefused(
-    "Polaris can't tell which catalog columns this statement's function, operator, cast, domain, view or row policy reads.",
-    "Read the catalog in one statement, and the rest in another."
-  );
-
-/** Operators a statement can use without writing them: IN, USING, CASE, IS DISTINCT FROM, LIKE. */
-const UNWRITTEN = ["=", "<>", "<", ">", "<=", ">=", "~~", "!~~", "~~*", "!~~*"];
-
 /**
  * Nothing of Polaris's own is locked when the statement starts, so every catalog lock after it is
  * the statement's. Only a projected catalog, and what a projected view reads, may be there; and a
@@ -572,18 +571,21 @@ export async function checkPostgresCatalogLocks(
   tx: TransactionSQL,
   sql: string,
   mode: ReadMode,
-  projected: ReadonlyArray<string>
+  plan: {
+    readonly sql: string;
+    readonly ids: ReadonlyArray<string>;
+    readonly reads: ReadonlyArray<string>;
+  }
 ) {
   const held = await heldLocks(tx);
 
   if (held === undefined) throw locksUnreadable();
 
   if (held.length === 0) return;
-  const names = spellings(sql, mode);
 
   const [found] = await tx<Array<{ blocked: boolean; mixed: boolean }>>`
     WITH RECURSIVE approved(oid) AS (
-      SELECT c.oid FROM pg_catalog.pg_class c WHERE c.oid::pg_catalog.text = ANY(${[...projected]}::pg_catalog.text[])
+      SELECT c.oid FROM pg_catalog.pg_class c WHERE c.oid::pg_catalog.text = ANY(${[...plan.ids, ...plan.reads]}::pg_catalog.text[])
       UNION
       SELECT reference.parts[1]::pg_catalog.oid FROM approved a
       JOIN pg_catalog.pg_rewrite r ON r.ev_class = a.oid AND r.rulename = '_RETURN'
@@ -598,33 +600,9 @@ export async function checkPostgresCatalogLocks(
           OR (c.relkind IN ('v', 'm') AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
             WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')))
         AND NOT EXISTS (SELECT 1 FROM approved a WHERE a.oid = c.oid)) AS blocked,
-    ${projected.length > 0} AND (
-      EXISTS (SELECT 1 FROM pg_catalog.pg_class c
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.oid::pg_catalog.text = ANY(${held}::pg_catalog.text[])
-          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND (c.relkind IN ('v', 'm') OR c.relrowsecurity))
-      OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-        JOIN pg_catalog.pg_proc p ON p.oid = d.refobjid
-        JOIN pg_catalog.pg_language l ON l.oid = p.prolang
-        LEFT JOIN pg_catalog.pg_operator o
-          ON d.classid = 'pg_catalog.pg_operator'::pg_catalog.regclass AND o.oid = d.objid
-        LEFT JOIN pg_catalog.pg_constraint k
-          ON d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND k.oid = d.objid
-        LEFT JOIN pg_catalog.pg_type t ON t.oid = k.contypid
-        WHERE d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass
-          AND l.lanname NOT IN ('internal', 'c')
-          AND (d.classid = 'pg_catalog.pg_cast'::pg_catalog.regclass
-            OR o.oprname = ANY(${UNWRITTEN}::pg_catalog.text[])
-            OR pg_catalog.strpos(${sql}, o.oprname::pg_catalog.text) > 0
-            OR t.typname = ANY(${names}::pg_catalog.text[]::pg_catalog.name[])))) AS mixed`;
+    ${plan.ids.length > 0} AND ${mixedCode(tx, sql, plan.sql, mode, held)} AS mixed`;
 
   if (found?.blocked !== false) throw catalogReadRefused();
 
   if (found.mixed !== false) throw mixedRead();
-}
-
-/** Refused before the statement runs: its own call could read the catalog it also projects. */
-export function refuseMixedCall(projected: ReadonlyArray<string>, written: boolean) {
-  if (projected.length > 0 && written) throw mixedRead();
 }
