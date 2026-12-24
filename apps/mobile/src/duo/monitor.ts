@@ -3,12 +3,20 @@
  * celestials standing on the horizon above the fold, needs you items below it. Pure; `Monitor`
  * draws it.
  */
-import type { ApprovalRequest, CelestialBody, HarnessKind } from "@polaris/protocol";
+import {
+  type ApprovalRequest,
+  approveLabel,
+  type CelestialBody,
+  type HarnessKind,
+} from "@polaris/protocol";
 import { leadStar, sessionCelestial } from "@polaris/ui/celestial";
 import { Data, Match } from "effect";
 import { answerKeyOf } from "../home/model/answer.ts";
 import { grouped } from "../home/model/format.ts";
 import type { Home, HomeRow, SessionRow } from "../home/model/home.ts";
+import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
+import type { Reply } from "../home/model/respond.ts";
+import { offersAlwaysAllow } from "../thread/requests.ts";
 
 export type StarTone = "needs-you" | "working";
 
@@ -151,3 +159,25 @@ export const wantsLine = (kind: Exclude<ApprovalRequest["kind"], "question" | "s
 
 /** The detail after "Wants to run": the verb already says it's a command, so no "$ ". */
 export const wantsDetail = (text: string): string => text.replace(/^\$ /, "");
+
+export interface Choice {
+  readonly label: string;
+  readonly reply: Reply;
+}
+
+/** What the hero offers in place: a question's first choices, or once and, where it may, always. */
+export const choicesOf = (approval: ApprovalRequest): ReadonlyArray<Choice> => {
+  if (approval.kind === "question")
+    return (quickQuestion(approval)?.choices ?? [])
+      .slice(0, 2)
+      .map((text) => ({ label: text, reply: { kind: "answer", text } }));
+
+  return approvalDetail(approval)?.tooLong === true
+    ? []
+    : [
+        { label: approveLabel(approval), reply: { kind: "approve" } },
+        ...(offersAlwaysAllow(approval)
+          ? [{ label: "Always here", reply: { kind: "always" } } as const]
+          : []),
+      ];
+};

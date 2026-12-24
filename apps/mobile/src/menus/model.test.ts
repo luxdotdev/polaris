@@ -12,6 +12,7 @@ import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import {
   commandApproval,
   constellation,
+  originApproval,
   question,
   secretRequest,
   session,
@@ -124,6 +125,14 @@ describe("an agent session's menu", () => {
       ["Always here", respond(ApprovalDecision.cases.Allow.make({ remember: true }))],
       ["Deny", respond(ApprovalDecision.cases.Deny.make({ reason: null }))],
     ]);
+  });
+
+  test("an origin's approval is allowed once from the menu, never always (ENG-1628)", () => {
+    const menu = sessionMenu(
+      row({ id: "s1", state: "needs-you" }, originApproval("s1", "r1", "POST"))
+    );
+
+    expect(titles(menu)[1]).toEqual(["Allow once", "Deny"]);
   });
 
   test.each([

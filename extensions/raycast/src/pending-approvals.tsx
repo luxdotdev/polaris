@@ -1,5 +1,6 @@
 /** Every approval waiting on you, oldest first, with what the agent wants to do. */
 import { Action, ActionPanel, Icon, List } from "@raycast/api";
+import { approveLabel } from "@polaris/sdk";
 import { useState } from "react";
 import { AnswerForm } from "./components/AnswerForm.tsx";
 import { HostDropdown, hostFilterOf } from "./components/HostDropdown.tsx";
@@ -50,7 +51,7 @@ const Actions = (props: { readonly row: ApprovalRow }) => {
             hostName: session.hostName,
           }
         : { progress: "Denying…", done: "Denied", action: "deny", hostName: session.hostName },
-      () => client.respondToApproval(session.hostId, sessionId, approval.id, response)
+      () => client.respondToApproval(session.hostId, sessionId, approval, response)
     );
 
   return (
@@ -70,7 +71,7 @@ const Actions = (props: { readonly row: ApprovalRow }) => {
       ) : (
         <>
           <Action
-            title="Approve"
+            title={approveLabel(approval)}
             icon={Icon.Check}
             shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
             onAction={() => void respond({ kind: "allow", remember: false })}

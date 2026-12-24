@@ -1,97 +1,25 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { Children, isValidElement, type ReactElement, type ReactNode, useState } from "react";
 import { Predicate } from "effect";
 import type { ModelSheetContext } from "../composer/useModelSheet.ts";
-import type { HostConnection } from "../runtime/hostConnection.ts";
-import * as celestialCells from "@polaris/ui/celestial";
-import * as appearance from "../theme/appearance.ts";
-import { type MobileColours, themes } from "../theme/appearance.ts";
 import { mount } from "../hookHarness.testing.ts";
-import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
+import { native, resetNative } from "../runtime/native.testing.ts";
 import { session } from "./daemon.testing.ts";
 import type { Suggestion } from "./suggestions.ts";
 
-const leaf = (): null => null;
+// Folded and in landscape, where the composer rests on one line.
+native.window = { width: 700, height: 390, fontScale: 1, scale: 3 };
 
-/** What VoiceOver was told, oldest first. */
-const announced: Array<string> = [];
-
-// A mock.module of an already-mocked module keeps its first export set, so list every host.
-void mock.module("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: (text: string) => announced.push(text) },
-  Settings: { get: () => undefined },
-  ActivityIndicator: "ActivityIndicator",
-  Keyboard: { dismiss: () => undefined },
-  Linking: { openURL: async () => undefined },
-  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
-  Pressable: "Pressable",
-  ScrollView: "ScrollView",
-  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-  Switch: "Switch",
-  Text: "Text",
-  TextInput: "TextInput",
-  View: "View",
-  useWindowDimensions: () => ({ width: 700, height: 390, fontScale: 1, scale: 3 }),
-}));
-
-// Module mocks outlive this file in a single-process run: each one names every export.
-void mock.module("../composer/ControlRow.tsx", () => ({
-  Chevron: leaf,
-  ContextRing: leaf,
-  ModelChip: "ModelChip",
-  QuietChip: leaf,
-  SendButton: leaf,
-  SubagentMoons: leaf,
-}));
-
-void mock.module("../composer/controls.tsx", () => ({
-  AttachButton: leaf,
-  AttachmentChips: leaf,
-  MicButton: leaf,
-}));
-
-void mock.module("../sheet", () => sheetStubs);
-
-void mock.module("../composer/usePastedImages.ts", () => ({ usePastedImages: () => "field" }));
-
-void mock.module("../celestial", () => ({ ...celestialCells, Celestial: leaf }));
-
-void mock.module("../motion", () => ({ haptics: { send: leaf, stop: leaf } }));
-
-void mock.module("./PendingRequests.tsx", () => ({ PendingRequests: leaf }));
-
-void mock.module("./Row.tsx", () => ({ Diamond: leaf, Row: leaf }));
-
-void mock.module("../theme", () => ({
-  ...appearance,
-  ThemeProvider: leaf,
-  themedStyles:
-    <T>(factory: (colours: MobileColours) => T) =>
-    () =>
-      factory(themes.midnight),
-  useMotionPreference: () => "system",
-  useReducedMotion: () => false,
-  useTheme: () => ({ colours: themes.midnight }),
-}));
-
-void mock.module("../composer/useModelSheet.ts", () => ({
-  sheetContextOf: () => {
-    throw new Error("sheetContextOf is mocked by modelSheetOwner.test.ts");
-  },
-  // The sheet's own state, where the composer keeps it: its open flag.
-  useModelSheet: () => {
-    const [open, setOpen] = useState(false);
-
-    return { open, setOpen, harness: "claude", label: "Opus 5.5" };
-  },
-}));
+afterAll(resetNative);
 
 const { Composer, Suggestions } = await import("./Composer.tsx");
 
-// The real one, never rendered: a mock of it would outlive this file and empty later sheets.
 const { ModelSheet } = await import("../composer/ModelSheet.tsx");
 
-const LEAVES = new Set<unknown>([leaf, ModelSheet]);
+const { ModelChip } = await import("../composer/ControlRow.tsx");
+
+// Left as elements: the test reads their props.
+const LEAVES = new Set<unknown>([ModelChip, ModelSheet]);
 
 interface Props {
   readonly children?: ReactNode;
@@ -102,7 +30,7 @@ interface Props {
   readonly onBlur?: () => void;
 }
 
-/** What one component renders, its children left as elements; mocks stay as they are. */
+/** What one component renders, its children left as elements; `LEAVES` stay as they are. */
 const render = (node: ReactNode): ReactNode => {
   if (!isValidElement<Props>(node) || !Predicate.isFunction(node.type) || LEAVES.has(node.type))
     return node;
@@ -139,8 +67,8 @@ const childrenOf = (node: ReactNode): ReadonlyArray<ReactNode> =>
 
 const context: ModelSheetContext = {
   hostId: "h-1",
-  // SAFETY: the composer reads only whether there is a connection; useModelSheet is mocked.
-  connection: {} as HostConnection,
+  // SAFETY: the model sheet only calls `run`, and this Host never answers.
+  connection: { run: () => new Promise(() => undefined) } as never,
   epoch: 1,
   capabilities: [],
   session: session(),
@@ -195,7 +123,7 @@ describe("the model sheet across the composer's layouts (MR-1c)", () => {
 
     const chip = composer
       .current()
-      .layout.find((element) => element.type === "ModelChip" && element.props.onPress != null);
+      .layout.find((element) => element.type === ModelChip && element.props.onPress != null);
 
     chip?.props.onPress?.();
     expect(composer.current().sheets.map((sheet) => sheet.props.input?.open)).toEqual([true]);
@@ -205,7 +133,7 @@ describe("the model sheet across the composer's layouts (MR-1c)", () => {
 
     const rested = composer.current();
 
-    expect(rested.layout.some((element) => element.type === "ModelChip")).toBe(false);
+    expect(rested.layout.some((element) => element.type === ModelChip)).toBe(false);
     expect(rested.layout.filter(isSheet)).toEqual([]);
     expect(rested.sheets.map((sheet) => sheet.props.input?.open)).toEqual([true]);
   });
@@ -241,6 +169,6 @@ describe("the Suggested Reply's chip (ENG-888)", () => {
       ?.props.onPress?.();
 
     expect(picked).toEqual([{ kind: "reply", label: "Go with B." }]);
-    expect(announced).toEqual(["Suggested reply: Go with B."]);
+    expect(native.announced).toEqual(["Suggested reply: Go with B."]);
   });
 });

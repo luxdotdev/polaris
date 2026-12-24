@@ -347,7 +347,8 @@ describe("sessions under a pair's Starter chain (V-423)", () => {
 
     expect(sides).toEqual([SR]);
     expect(helperReads).toBe(`NotFound:${TWO}`);
-    expect(errandReads).toBe("ok");
+    // Outside the review too, a running pair's Turns are held (V-403).
+    expect(errandReads).toBe(`NotFound:${TWO}`);
   });
 
   test("a session the pair started can't start a session or comment on the sibling", async () => {

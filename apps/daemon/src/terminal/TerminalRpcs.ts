@@ -6,7 +6,7 @@ import {
   type TerminalId,
   TerminalRpcs,
 } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Stream } from "effect";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { cacheDaemonBuild } from "../transport/lazyBuild.ts";
@@ -92,6 +92,11 @@ export const attachBinary = (
     })
   );
 
+/** Loads terminal completion on first use; a test provides a load that fails. */
+export const TerminalCompletionModule = Context.Reference("polaris/TerminalCompletionModule", {
+  defaultValue: () => () => import("./completion/index.ts"),
+});
+
 /**
  * Requires `Terminals` (from `TerminalsLive`) and `EventStore` (which Review Checkouts
  * exist), and `BlobChannel` per request.
@@ -100,11 +105,12 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
+    const loadCompletion = yield* TerminalCompletionModule;
 
     const completion = yield* cacheDaemonBuild(
       Effect.tryPromise({
         try: async () => {
-          const { terminalCompletion } = await import("./completion/index.ts");
+          const { terminalCompletion } = await loadCompletion();
 
           return terminalCompletion(terminals, store.model);
         },

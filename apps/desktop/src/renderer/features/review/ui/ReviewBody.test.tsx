@@ -75,6 +75,7 @@ const mount = (props: Partial<Pick<ReviewBodyProps, "diff" | "placeholder" | "sc
       pullViewed={null}
       placeholder={props.placeholder ?? null}
       session={null}
+      shownTurn={null}
       mergeBase={null}
       place={null}
       header={null}

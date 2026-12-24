@@ -9,7 +9,9 @@ import {
   Sequence,
   SessionId,
   TurnId,
+  UsageBucket,
   UsageReport,
+  UsageStreamItem,
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Predicate, Schema, type Scope, Stream } from "effect";
 import { Headers } from "effect/http";
@@ -25,6 +27,7 @@ import { type Actor, ConnectionActor } from "../../transport/actor.ts";
 import { type SessionLink, UsageSessions } from "../../usage/sessions.ts";
 import { claudeLine, fixtureHost } from "../../usage/testing.ts";
 import { UsageIndexLive } from "../../usage/UsageIndex.ts";
+import { UsageIndex } from "../../usage/service.ts";
 import { UsageRpcs, UsageRpcsLive } from "../../usage/UsageRpcs.ts";
 import { ConnectionUserAccess } from "../../userAccess/connection.ts";
 import { ONE, sweepingEvents, TWO } from "./testing.ts";
@@ -227,7 +230,7 @@ describe("subscribeSession and session.turns while SR's pairs sweep", () => {
     ["user", "read"],
     ["pair", "NotFound"],
     ["pair's Subagent", "NotFound"],
-    ["session outside the review", "read"],
+    ["session outside the review", "NotFound"],
     ["unattributed", "NotFound"],
   ] as const)("the %s reading the sibling pair: %s", async (who, answer) => {
     expect(await run(reads(who, TWO))).toEqual({
@@ -262,6 +265,8 @@ describe("usage.query while SR's pairs sweep", () => {
     for (const [native, msg] of [
       ["one-native", "a"],
       ["two-native", "b"],
+      // No session is linked to it: a sibling's own Subagent, say (V-426).
+      ["loose-native", "c"],
     ] as const)
       host.append(
         transcript(native),
@@ -320,12 +325,56 @@ describe("usage.query while SR's pairs sweep", () => {
   };
 
   test.each([
-    ["user", [ONE, TWO]],
+    ["user", [ONE, TWO, null]],
     ["pair", [ONE]],
+    ["session outside the review", [ONE, TWO, null]],
     ["pair's Subagent", [ONE]],
     ["unattributed", []],
   ] as const)("the %s is shown the buckets of %p", async (who, expected) => {
     expect(sorted(await usageOf(who))).toEqual(sorted(expected));
+  });
+});
+
+describe("usage.watch while SR's pairs sweep", () => {
+  const changed = (sessions: ReadonlyArray<SessionId | null>, indexing = false) =>
+    UsageStreamItem.cases.UsageChanged.make({
+      indexedAt: "2026-09-01T10:10:00Z",
+      indexing,
+      buckets: sessions.map((sessionId) =>
+        Schema.decodeSync(UsageBucket)({
+          hour: "2026-09-01T10:00:00Z",
+          harness: "claude",
+          model: "claude-mythos-5-2",
+          sessionId,
+          tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+          reportedCost: null,
+        })
+      ),
+    });
+
+  const items = [changed([TWO]), changed([null]), changed([], true), changed([ONE, TWO, null])];
+
+  const index = Layer.mock(UsageIndex)({ changes: () => Stream.fromIterable(items) });
+
+  const watched = (who: Reader) =>
+    run(
+      Effect.gen(function* () {
+        const watch = yield* UsageRpcs.accessHandler("usage.watch");
+
+        const stream = watch(
+          {},
+          { client: READERS[who], requestId: RpcMessage.RequestId(1), headers: Headers.empty }
+        );
+
+        if (!Stream.isStream(stream)) throw new Error("Expected usage.watch to return a Stream");
+
+        return yield* Stream.runCollect(stream);
+      }).pipe(Effect.provide(UsageRpcsLive.pipe(Layer.provide(index))))
+    );
+
+  test("a pair isn't told that a hidden session used tokens, and still hears indexing", async () => {
+    expect(await watched("pair")).toEqual([changed([], true), changed([ONE])]);
+    expect(await watched("user")).toEqual(items);
   });
 });
 

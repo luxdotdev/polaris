@@ -141,7 +141,9 @@ status tools keep the independent-review rules of ADR 0123.
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
 reviews). An unpaired Sweep stamps its Constellation, Loop and Round while the journal decides the
 start or import. It can stamp the original Worktree after the Attempt ends, and
-after the Worktree was removed: the stamp follows the Attempt, not the checkout generation (V-106). The Count uses this
+after the Worktree was removed: the stamp follows the Attempt, not the checkout generation (V-106). A Loop worker outside its
+Attempt's checkout, whose Sweep could carry no stamp, is refused `E-CHECKOUT-UNSUPPORTED` instead of
+being recorded uncounted; the Lead carrying a Gate from its own checkout is not. The Count uses this
 stamp even after the Worktree is cleaned up, without publishing the Sweep to sibling pairs. Older
 Sweeps use the checkout generation at the Attempt's dispatch, not its current generation. The
 Loop counts Open Vulnerabilities

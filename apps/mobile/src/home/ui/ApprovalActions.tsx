@@ -4,7 +4,7 @@ import { offersAlwaysAllow } from "../../thread/requests.ts";
  * file change or tool; choice chips and Reply… for a question; a secret opens its agent session.
  * Approve is filled white.
  */
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, approveLabel } from "@polaris/protocol";
 import { mobileFont } from "@polaris/ui/tokens";
 import { Match, Option } from "effect";
 import { ComputerUseApproval } from "../../computerUse/index.ts";
@@ -139,7 +139,7 @@ const Permission = (props: ApprovalActionsProps) => {
       ) : (
         <View style={[styles.buttons, styles.wrap]}>
           <Button
-            label="Approve"
+            label={approveLabel(approval)}
             kind="filled"
             disabled={!live}
             onPress={() => void send({ kind: "approve" })}

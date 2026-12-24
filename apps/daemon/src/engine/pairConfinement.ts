@@ -12,19 +12,30 @@ export interface Confined {
   readonly hidesSession: (sessionId: SessionId) => boolean;
 }
 
-/** Null when `caller` is no pair of a running review Task and works under none. */
-export type PairConfinement = (model: ReadModel, caller: SessionId) => Confined | null;
+export interface PairConfinement {
+  /** Null when `caller` is no pair of a running review Task and works under none. */
+  readonly confined: (model: ReadModel, caller: SessionId) => Confined | null;
+  /** The running reviews that keep `target`'s Turns from `caller`, a pair or not (V-403). */
+  readonly holds: (model: ReadModel, caller: SessionId, target: SessionId) => string | null;
+}
 
 /** Imported on the first agent dispatch, so Daemon startup stays free of paired Sweeps. */
 export const loadPairConfinement = Effect.promise(async (): Promise<PairConfinement> => {
-  const { pairingVisibility } = await import("../constellation/sweeps/visibility.ts");
+  const [{ pairingVisibility }, { transcriptHold }] = await Promise.all([
+    import("../constellation/sweeps/visibility.ts"),
+    import("../constellation/sweeps/transcripts.ts"),
+  ]);
 
-  return (model, caller) => {
-    const { sides, hidesSession } = pairingVisibility(model, caller);
+  return {
+    confined: (model, caller) => {
+      const { sides, hidesSession } = pairingVisibility(model, caller);
 
-    return sides.length === 0
-      ? null
-      : { reviews: sides.map((side) => side.review).join(", "), hidesSession };
+      return sides.length === 0
+        ? null
+        : { reviews: sides.map((side) => side.review).join(", "), hidesSession };
+    },
+    holds: (model, caller, target) =>
+      transcriptHold(model, pairingVisibility(model, caller), caller)(target),
   };
 });
 
@@ -40,6 +51,33 @@ export const commandTargets = (command: Command): ReadonlyArray<SessionId> => {
   return "sessionId" in command ? [command.sessionId] : [];
 };
 
+/** Why an agent that is no pair may not copy a held session's work into a Fork or a checkout. */
+const copyRefusal = (
+  model: ReadModel,
+  caller: SessionId,
+  command: Command,
+  { holds }: PairConfinement
+) => {
+  if (
+    !Predicate.isTagged(command, "ForkSession") &&
+    !Predicate.isTagged(command, "OpenReviewCheckout")
+  )
+    return null;
+
+  for (const target of commandTargets(command)) {
+    const reviews = holds(model, caller, target);
+
+    if (reviews !== null)
+      return new NotGranted({
+        what: `dispatch:${command._tag}`,
+        needed: null,
+        reason: `That session sweeps for ${reviews}: no agent can fork it or open its changes until ${reviews} settles.`,
+      });
+  }
+
+  return null;
+};
+
 /**
  * Why a confined `caller` may not dispatch `command`: a hidden target answers as an absent
  * session does, and it starts or forks no session. Null when it may.
@@ -50,9 +88,9 @@ export const pairConfinementRefusal = (
   command: Command,
   confinement: PairConfinement
 ): NotFound | NotGranted | null => {
-  const confined = confinement(model, caller);
+  const confined = confinement.confined(model, caller);
 
-  if (confined === null) return null;
+  if (confined === null) return copyRefusal(model, caller, command, confinement);
   const hidden = commandTargets(command).find(confined.hidesSession);
 
   if (hidden !== undefined) return new NotFound({ what: "session", id: hidden });

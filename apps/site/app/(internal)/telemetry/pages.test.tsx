@@ -1,18 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { ReactElement } from "react";
 import { Option, Schema } from "effect";
 import { renderToStaticMarkup } from "react-dom/server";
-
-let sessionCookie: string | undefined;
-
-void mock.module("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) =>
-      name === "polaris_telemetry_session" && sessionCookie !== undefined
-        ? { name, value: sessionCookie }
-        : undefined,
-  }),
-}));
+import { request } from "../../../lib/telemetry/nextHeaders.testing";
 
 const { issueSession } = await import("../../../lib/telemetry/adminSession");
 
@@ -75,7 +65,7 @@ beforeEach(() => {
   delete process.env.TELEMETRY_DEV_ADMIN;
   delete process.env.TELEMETRY_AXIOM_QUERY_TOKEN;
   globalThis.fetch = Object.assign(noNetwork, { preconnect: realFetch.preconnect });
-  sessionCookie = undefined;
+  request.sessionCookie = undefined;
 });
 
 afterEach(() => {
@@ -104,10 +94,10 @@ describe("the admin gate", () => {
     async (_, page) => {
       expect(await digestOf(render(page))).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-      sessionCookie = sessionFor("p_member");
+      request.sessionCookie = sessionFor("p_member");
       expect(await digestOf(render(page))).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-      sessionCookie = sessionFor("p_admin");
+      request.sessionCookie = sessionFor("p_admin");
       expect(await digestOf(render(page))).toBe("rendered");
     }
   );
@@ -115,7 +105,7 @@ describe("the admin gate", () => {
   test("a page's title is gated too, so a 404 never names the dashboard", async () => {
     expect(await digestOf(latencyMetadata())).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     expect((await latencyMetadata()).title).toBe("Latency · Product telemetry");
   });
 
@@ -124,14 +114,14 @@ describe("the admin gate", () => {
 
     expect(await digestOf(index())).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     expect(await digestOf(index())).toContain("/telemetry/latency");
   });
 });
 
 describe("pages on the seeded fixtures", () => {
   beforeEach(() => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
   });
 
   test("every page shows its own metric family and the origin filter", async () => {
@@ -239,7 +229,7 @@ describe("pages on the seeded fixtures", () => {
 
 describe("without a source", () => {
   test("production with no Axiom token says what to set rather than showing fixtures", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const redis = "https://redis.example.test";
 
     process.env = {
@@ -277,7 +267,7 @@ test.each([
   async (slug, page, text) => {
     let queries = 0;
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     // Its own token, so no other page's cached aggregates answer for this one.
     process.env.TELEMETRY_AXIOM_QUERY_TOKEN = `test-empty-token-${slug}`;
     process.env.TELEMETRY_AXIOM_DATASET = "empty-reports";
@@ -321,7 +311,7 @@ test("Axiom aggregates are reused only for the same normalized filters and windo
   try {
     const selection = { appVersion: " 1.2.3 ", performanceClass: "mid" };
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
 
     const [first, cached] = await Promise.all([
       render(LatencyPage, selection),
@@ -336,13 +326,13 @@ test("Axiom aggregates are reused only for the same normalized filters and windo
       'column_ifexists("environment.performanceClass", "") == "mid"'
     );
 
-    sessionCookie = undefined;
+    request.sessionCookie = undefined;
     expect(await digestOf(render(LatencyPage, selection))).toContain(
       "NEXT_HTTP_ERROR_FALLBACK;404"
     );
     expect(windows).toHaveLength(1);
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     await render(LatencyPage, { ...selection, by: "harness" });
     await render(LatencyPage, { ...selection, performanceClass: "low" });
     expect(windows).toHaveLength(3);

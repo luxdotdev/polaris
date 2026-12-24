@@ -223,12 +223,12 @@ export const hostFeed = (
     reader.kind === "user"
       ? items
       : Stream.unwrap(
-          Effect.map(sweepFeeds, ({ confinedHostItem, feedVisibility }) => {
-            const visibility = feedVisibility(reader);
+          Effect.map(sweepFeeds, ({ confinedHostItem, feedAccess }) => {
+            const access = feedAccess(reader);
 
             return Stream.filterMapEffect(items, (item) =>
               Effect.map(models, (model) => {
-                const kept = confinedHostItem(item, visibility(model));
+                const kept = confinedHostItem(item, access(model));
 
                 return kept === null ? Result.failVoid : Result.succeed(kept);
               })
@@ -337,11 +337,11 @@ const readerSees = <A, E>(
   if (reader.kind === "user") return items;
 
   return Stream.unwrap(
-    Effect.flatMap(sweepFeeds, ({ feedVisibility }) => {
-      const visibility = feedVisibility(reader);
+    Effect.flatMap(sweepFeeds, ({ feedAccess }) => {
+      const access = feedAccess(reader);
 
       const check = Effect.flatMap(models, (model) =>
-        visibility(model).hidesSession(sessionId)
+        access(model).holds(sessionId) !== null
           ? Effect.fail(new NotFound({ what: "session", id: sessionId }))
           : Effect.void
       );
@@ -391,11 +391,10 @@ export const turnPage = (
     const reader = connectionActorOf(client);
 
     if (reader.kind !== "user") {
-      const { feedVisibility } = yield* sweepFeeds;
-      const visibility = feedVisibility(reader)(yield* store.model);
+      const { feedAccess } = yield* sweepFeeds;
+      const { holds } = feedAccess(reader)(yield* store.model);
 
-      if (visibility.hidesSession(sessionId))
-        return yield* new NotFound({ what: "session", id: sessionId });
+      if (holds(sessionId) !== null) return yield* new NotFound({ what: "session", id: sessionId });
     }
 
     const capabilities = announcedAll(client.annotations);

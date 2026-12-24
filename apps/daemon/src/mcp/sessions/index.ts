@@ -15,7 +15,7 @@ import {
   type ReadOptions,
   type SearchOptions,
 } from "./history.ts";
-import { pairingVisibility } from "../../constellation/sweeps/index.ts";
+import { pairingVisibility, transcriptHold } from "../../constellation/sweeps/index.ts";
 import { readUserTranscript } from "./read.ts";
 import { readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 import { WaitOutcome, waitForCommand } from "./wait.ts";
@@ -111,8 +111,9 @@ export interface SessionTools {
   /** `schedules` and `schedule`, where the Daemon runs `Schedules` (ADR 0145). */
   readonly schedules?: ScheduleSessionTools;
   /**
-   * The session's user Turns as `Text`, numbered as the conversation shows them; `NotFound` when this Daemon doesn't hold the session or the
-   * caller may not read it, `Withheld` when `pairingVisibility` hides it (V-408).
+   * The session's user Turns as `Text`, numbered as the conversation shows them; `NotFound` when
+   * this Daemon doesn't hold the session or the caller may not read it, `Withheld` when
+   * `transcriptHold` keeps it (V-403, V-408).
    */
   readonly transcript: (
     caller: SessionId,
@@ -172,15 +173,10 @@ export const sessionTools = (
   transcript: (caller, sessionId, options) =>
     Effect.flatMap(store.model, (model): Effect.Effect<HistoryOutcome, ServiceError> => {
       // V-408: the same paired-Sweep rule as read_history, before anything is read.
-      const visibility = pairingVisibility(model, caller);
+      const review = transcriptHold(model, pairingVisibility(model, caller), caller)(sessionId);
 
-      if (visibility.hidesSession(sessionId))
-        return Effect.succeed(
-          HistoryOutcome.Withheld({
-            reference: sessionId,
-            review: visibility.sides.map((side) => side.review).join(", "),
-          })
-        );
+      if (review !== null)
+        return Effect.succeed(HistoryOutcome.Withheld({ reference: sessionId, review }));
 
       return readWithSessionPrivacy(store, caller, ({ hides, copies }) => {
         if (hides(sessionId))

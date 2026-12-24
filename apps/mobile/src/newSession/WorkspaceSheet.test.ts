@@ -1,9 +1,8 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Predicate } from "effect";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { MobileColours } from "../theme/appearance.ts";
 import { withWorkspace, Workspace, WorkspaceId } from "@polaris/protocol";
-import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
+import { rendered } from "../hookHarness.testing.ts";
 import type { SheetHost } from "./model.ts";
 
 interface HeaderProps {
@@ -12,43 +11,6 @@ interface HeaderProps {
   readonly ellipsizeMode?: string;
   readonly disabled?: boolean;
 }
-
-const Stub = (): null => null;
-
-const Pressable = (): null => null;
-
-// SAFETY: the styles only read colour names off it, and each one answers with a string.
-const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
-
-// A mock.module of an already-mocked module keeps its first export set, so list every host.
-void mock.module("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => undefined },
-  Settings: { get: () => undefined },
-  ActivityIndicator: Stub,
-  Linking: { openURL: async () => undefined },
-  ScrollView: Stub,
-  Keyboard: { dismiss: () => undefined },
-  Pressable,
-  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
-  Switch: Stub,
-  Text: Stub,
-  TextInput: Stub,
-  View: Stub,
-  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-}));
-
-void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColour: () => "" }));
-
-void mock.module("../sheet", () => sheetStubs);
-
-void mock.module("../theme/index.ts", () => ({
-  themedStyles:
-    <T>(factory: (c: MobileColours) => T) =>
-    () =>
-      factory(colours),
-  useTheme: () => ({ colours }),
-}));
 
 const { HostGroup, RecentGroup } = await import("./WorkspaceSheet.tsx");
 
@@ -83,7 +45,9 @@ const host: SheetHost = {
 };
 
 test("a long host name truncates in the middle so its distinguishing tail survives", () => {
-  const header = findHeader(HostGroup({ host, target: null, onPick: () => undefined }));
+  const header = findHeader(
+    rendered(() => HostGroup({ host, target: null, onPick: () => undefined }))
+  );
 
   expect(header).not.toBeNull();
   expect(header?.props.numberOfLines).toBe(1);
@@ -114,7 +78,7 @@ const words = (node: ReactNode): string => {
 const rows = (node: ReactNode): ReadonlyArray<readonly [string, boolean]> => {
   if (!isValidElement<HeaderProps>(node)) return [];
 
-  if (node.type === Pressable) return [[words(node), node.props.disabled !== true]];
+  if (node.type === "Pressable") return [[words(node), node.props.disabled !== true]];
 
   return Children.toArray(node.props.children).flatMap(rows);
 };
@@ -124,7 +88,9 @@ test("a Host lists its pinned workspaces in the user's order, and says when none
     withWorkspace(workspace(id, false), { position, hidden });
 
   const group = (...workspaces: ReadonlyArray<Workspace>) =>
-    HostGroup({ host: { ...host, workspaces }, target: null, onPick: () => undefined });
+    rendered(() =>
+      HostGroup({ host: { ...host, workspaces }, target: null, onPick: () => undefined })
+    );
 
   const names = rows(group(placed("beta", 1), placed("off", 2, true), placed("alpha", 0)));
 
@@ -145,8 +111,8 @@ test("a workspace whose folder is gone says so and can't be picked, in Recent an
   const onPick = () => undefined;
 
   for (const group of [
-    HostGroup({ host: on, target: null, onPick }),
-    RecentGroup({ recents, hosts: [on], onPick }),
+    rendered(() => HostGroup({ host: on, target: null, onPick })),
+    rendered(() => RecentGroup({ recents, hosts: [on], onPick })),
   ]) {
     const [gone, here] = rows(group);
 

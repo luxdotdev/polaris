@@ -1,5 +1,5 @@
 /** Terminal completion's first load fails: its cause is logged, and the next request loads it again. */
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { TerminalCompletionError } from "@polaris/protocol";
 import { Effect, Layer, Logger } from "effect";
 import { RpcTest } from "effect/rpc";
@@ -7,20 +7,16 @@ import { makeFakeBlobChannel } from "../files/testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { terminalCompletion } from "./completion/index.ts";
-import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
+import { TerminalCompletionModule, TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
 import { TerminalsLive } from "./Terminals.ts";
-
-const live = terminalCompletion;
 
 let failures = 0;
 
-await mock.module("./completion/index.ts", () => ({
-  terminalCompletion: (...args: Parameters<typeof live>) => {
-    if (failures-- > 0) throw new Error("EMFILE: too many open files");
+const loadCompletion = async () => {
+  if (failures-- > 0) throw new Error("EMFILE: too many open files");
 
-    return live(...args);
-  },
-}));
+  return { terminalCompletion };
+};
 
 const root = tempDir("polaris-completion-load-");
 
@@ -67,6 +63,7 @@ test("a failed load of terminal completion logs its cause, and the next request 
           )
         )
       ),
+      Effect.provideService(TerminalCompletionModule, loadCompletion),
       Effect.provideService(Logger.CurrentLoggers, new Set([logger]))
     )
   );

@@ -761,7 +761,7 @@ export const ApprovalDecision = Schema.TaggedUnion({
     remember: Schema.Boolean,
     grantScope: Schema.optionalKey(GrantScope),
     dataScope: Schema.optionalKey(Schema.Literals(["target", "server"])),
-    /** For an Origin Approval: absent means `reads`. */
+    /** For an Origin Approval: absent, an older Daemon reads `reads`; `allowOnce` names it. */
     originScope: Schema.optionalKey(OriginScope),
   },
   Deny: { reason: Schema.NullOr(Schema.String) },

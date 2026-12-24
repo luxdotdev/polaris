@@ -1,18 +1,6 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createElement } from "react";
-import { expand, mockNative, texts } from "./render.testing.ts";
-import { sheetStubs } from "../../sheet/sheetStubs.testing.ts";
-
-mockNative();
-
-void mock.module("../../sheet/index.tsx", () => sheetStubs);
-
-// Outlives this file in a single-process run, so it names every export; the real one needs Metro.
-void mock.module("./dev.ts", () => ({
-  devTelemetry: { act: async () => {} },
-  useDevTelemetry: () => null,
-  devLastReport: () => null,
-}));
+import { expand, texts } from "./render.testing.ts";
 
 const { LastReportSheet } = await import("./LastReportSheet.tsx");
 

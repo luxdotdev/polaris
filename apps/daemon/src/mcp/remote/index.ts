@@ -19,7 +19,14 @@ import { Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import { delegate } from "./delegate.ts";
 import { moreWork } from "./moreWork.ts";
-import { mayStart, type RemoteCaller, type RemotePorts, sessionRef, startedBy } from "./ports.ts";
+import {
+  mayStart,
+  type RemoteCaller,
+  remoteHold,
+  type RemotePorts,
+  sessionRef,
+  startedBy,
+} from "./ports.ts";
 import { fail, outdated, USER_ONLY } from "./results.ts";
 import { sessionTool } from "./session.ts";
 
@@ -196,6 +203,8 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
         b.updatedAt.localeCompare(a.updatedAt)
     );
 
+  const held = yield* remoteHold(model);
+
   return new RemoteHostSummary({
     version: ports.version,
     tools: [...REMOTE_TOOLS],
@@ -209,7 +218,11 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
     sessions: listed
       .slice(0, REMOTE_SUMMARY_MAX_SESSIONS)
       .map((session) =>
-        sessionRef(session, model.workspaces.get(session.workspaceId)?.name ?? "", caller.agent)
+        sessionRef(
+          held(session).shown,
+          model.workspaces.get(session.workspaceId)?.name ?? "",
+          caller.agent
+        )
       ),
     sessionsOmitted: Math.max(0, listed.length - REMOTE_SUMMARY_MAX_SESSIONS),
   });

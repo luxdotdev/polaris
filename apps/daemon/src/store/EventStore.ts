@@ -48,8 +48,8 @@ import {
 import { SqlClient, type SqlError } from "effect/sql";
 import { paths } from "../paths.ts";
 import type { ServiceError } from "../services.ts";
-import { StartupGraphIndex, startupSessions } from "./startupSessions.ts";
-import { type EphemeralItem, type InFlight, LiveHub, LiveItem } from "./hub.ts";
+import { StartupGraphIndex } from "./startupSessions.ts";
+import { type EphemeralItem, type InFlight, LiveHub, LiveItem, publishCommitted } from "./hub.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import {
   memoryPrivacyStore,
@@ -64,7 +64,7 @@ import {
   worktreeFences,
 } from "./commitFences.ts";
 import { CommitResult, type CommitOptions, DrainFixture, type Rejection } from "./commitOptions.ts";
-import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
+import { hostOmittedEventTypes, project, type ReadModel, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
@@ -530,8 +530,6 @@ interface Batch {
   readonly fences: Set<SessionId>;
 }
 
-const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
-
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
 const groupCommit = ({
   sql,
@@ -659,13 +657,8 @@ const groupCommit = ({
 
         if (reserved !== undefined && options.internalReceipt !== reserved)
           return Exit.fail(storeError("commit command with a reserved id")(commandId));
-        const receipt = yield* receipts.find(batch, commandId);
 
-        if (receipt === undefined) return undefined;
-
-        return receipt.rejection === null
-          ? Exit.succeed(CommitResult.Duplicate({ sequence: sequenceOf(receipt.sequence) }))
-          : Exit.fail(receipt.rejection);
+        return yield* receipts.replay(batch, commandId);
       });
 
     const decideCommand = (batch: Batch, options: CommitOptions<Rejection>) =>
@@ -748,27 +741,7 @@ const groupCommit = ({
           return batch.next;
         });
 
-        for (const envelope of batch.published) {
-          const event = envelope.event;
-          const related = startupSessions(event, batch.next);
-
-          const sessionId = sessionOf(event);
-
-          const polarisParent = Predicate.isTagged(event, "SessionCreated")
-            ? event.session.subagent?.parentSessionId
-            : sessionId === null
-              ? undefined
-              : batch.next.sessions.get(sessionId)?.session.subagent?.parentSessionId;
-
-          hub.publish(
-            LiveItem.Event(
-              polarisParent === undefined
-                ? { envelope, sessionId }
-                : { envelope, sessionId, polarisParent }
-            ),
-            related
-          );
-        }
+        for (const envelope of batch.published) publishCommitted(hub, envelope, batch.next);
 
         return outcomes;
       }).pipe(memoryPrivacy.serialize);

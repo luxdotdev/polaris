@@ -92,13 +92,13 @@ const openReviewTarget = (target: ReviewTarget, { actions }: OpenContext) => {
   actions.setMode("review");
 
   if (target.kind === "file") {
-    revealInReview(key, target.path, 1);
+    revealInReview(key, { path: target.path, line: 1, side: "new" });
 
     return;
   }
 
   updateSurface(key, { selectedFinding: target.findingId });
-  revealInReview(key, target.path, target.end, target.side);
+  revealInReview(key, { path: target.path, line: target.end, side: target.side });
 };
 
 interface TurnPlace {
@@ -186,10 +186,11 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
     }
 
     case "changed-file": {
-      const { hostKey, sessionId } = item;
+      const { hostKey, sessionId, turnId, path } = item;
+      const place = { path, line: 1, side: "new", turnId } as const;
 
       openTurnReview(item, context);
-      revealInReview(subjectKey({ kind: "session", hostKey, sessionId }), item.path, 1);
+      revealInReview(subjectKey({ kind: "session", hostKey, sessionId }), place);
 
       return;
     }

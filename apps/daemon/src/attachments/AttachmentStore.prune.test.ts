@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { existsSync, type PathLike } from "node:fs";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -20,21 +20,18 @@ const takePause = (path: PathLike) => {
   return whilePaused;
 };
 
-const real = { ...fs };
-
 /** Every directory the store has asked for, settled or not. */
 const made: Array<Promise<unknown>> = [];
 
-await mock.module("node:fs/promises", () => ({
-  ...real,
+const directories = {
   mkdir: (...args: Parameters<typeof fs.mkdir>) => {
-    const making = real.mkdir(...args);
+    const making = fs.mkdir(...args);
     made.push(making);
 
     return making;
   },
   readdir: async (...args: Parameters<typeof fs.readdir>) => {
-    const entries = await real.readdir(...args);
+    const entries = await fs.readdir(...args);
     const whilePaused = entries.length === 0 ? takePause(args[0]) : null;
 
     if (whilePaused !== null) await whilePaused();
@@ -46,9 +43,9 @@ await mock.module("node:fs/promises", () => ({
 
     if (whilePaused !== null) await whilePaused();
 
-    return real.rmdir(...args);
+    return fs.rmdir(...args);
   },
-}));
+};
 
 const cleanup: Array<string> = [];
 
@@ -78,7 +75,12 @@ test("a stage into a folder survives the removal of that folder's last attachmen
   try {
     const context = await Effect.runPromise(
       Layer.buildWithScope(
-        AttachmentStoreLive({ root, settingsPath: join(home, "attachment-settings.json") }),
+        AttachmentStoreLive({
+          root,
+          settingsPath: join(home, "attachment-settings.json"),
+          // SAFETY: the store calls these with the arguments the wrappers pass through.
+          directories: directories as never,
+        }),
         scope
       )
     );

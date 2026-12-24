@@ -2,8 +2,6 @@
  * A mounted new session for tests: the real `useNewSession`, start sheet, ModelSheet, cards, Blocker
  * and PermissionChip over a fake Host API, with only the native boundaries stubbed.
  */
-import { mock } from "bun:test";
-import * as celestialCells from "@polaris/ui/celestial";
 import {
   type Command,
   type CommandId,
@@ -24,91 +22,14 @@ import {
 import { Predicate } from "effect";
 import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { MobileColours } from "../theme/appearance.ts";
-import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { NewSessionApi } from "./api.ts";
-import { mount } from "../hookHarness.testing.ts";
+import { mount, rendered } from "../hookHarness.testing.ts";
 import type { ForkableSession, ForkTurn } from "./forkSource.ts";
 import type { Loaded } from "../review/followSession.ts";
 import type { SessionUse, SheetHost } from "./model.ts";
 import type { Unsent } from "./sendFork.ts";
 
-const Stub = (): null => null;
-
-// SAFETY: the styles only read colour names off it, and each one answers with a string.
-const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
-
-void mock.module("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => undefined },
-  Settings: { get: () => undefined },
-  ActivityIndicator: Stub,
-  Linking: { openURL: async () => undefined },
-  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
-  ScrollView: Stub,
-  Switch: Stub,
-  Keyboard: { dismiss: () => undefined },
-  Pressable: Stub,
-  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-  Text: Stub,
-  TextInput: Stub,
-  View: Stub,
-  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-}));
-
-void mock.module("react-native-svg", () => ({
-  default: Stub,
-  Path: Stub,
-  Circle: Stub,
-  Rect: Stub,
-  LinearGradient: Stub,
-  Defs: Stub,
-  Stop: Stub,
-}));
-
-void mock.module("expo-secure-store", () => ({
-  getItemAsync: async () => null,
-  setItemAsync: async () => undefined,
-  deleteItemAsync: async () => undefined,
-}));
-
-void mock.module("../composer/useAttachments.ts", () => ({
-  useAttachments: () => ({
-    staging: false,
-    ids: [],
-    input: null,
-    submission: () => ({ ids: [], attachments: [], done: () => undefined }),
-    clear: () => undefined,
-  }),
-}));
-
-void mock.module("../composer/useVoiceInput.ts", () => ({ useVoiceInput: () => null }));
-
-// Every export: a later file in the same run links against this set.
-void mock.module("../composer/ControlRow.tsx", () => ({
-  Chevron: Stub,
-  ContextRing: Stub,
-  ModelChip: Stub,
-  QuietChip: Stub,
-  SendButton: Stub,
-  SubagentMoons: Stub,
-}));
-
-void mock.module("../sheet", () => sheetStubs);
-
-// The real cells, so later files in the same run still find every export; only the drawing is stubbed.
-void mock.module("../celestial", () => ({
-  ...celestialCells,
-  Celestial: Stub,
-  sessionCelestial: () => null,
-}));
-
-void mock.module("../theme/index.ts", () => ({
-  themedStyles:
-    <T>(factory: (c: MobileColours) => T) =>
-    () =>
-      factory(colours),
-  useTheme: () => ({ colours }),
-}));
+const { FormSheet } = await import("../sheet/index.tsx");
 
 const { useNewSession } = await import("./useNewSession.ts");
 
@@ -124,7 +45,11 @@ const { ModelSheet } = await import("../composer/ModelSheet.tsx");
 
 const { permissionChipProps } = await import("./permissionChoice.ts");
 
-export const { Blocker } = await import("./Blocker.tsx");
+const blocker = await import("./Blocker.tsx");
+
+/** `Blocker`'s own render, its theme read where hooks work. */
+export const Blocker = (props: Parameters<typeof blocker.Blocker>[0]) =>
+  rendered(() => blocker.Blocker(props));
 
 /** The props the tests read off rendered elements. */
 interface Props {
@@ -152,7 +77,7 @@ interface Props {
 export const visible = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
   if (!isValidElement<Props>(node)) return [];
 
-  if (node.type === sheetStubs.FormSheet && node.props.open !== true) return [];
+  if (node.type === FormSheet && node.props.open !== true) return [];
 
   return [node, ...Children.toArray(node.props.children).flatMap(visible)];
 };
@@ -405,7 +330,9 @@ export const cardsOf = (session: Session) => {
 
   if (!isValidElement<Parameters<typeof HarnessCards>[0]>(cards)) return [];
 
-  return visible(HarnessCards(cards.props)).filter((e) => e.props.caption !== undefined);
+  return visible(rendered(() => HarnessCards(cards.props))).filter(
+    (e) => e.props.caption !== undefined
+  );
 };
 
 /** Each card's caption by Harness. */
@@ -429,7 +356,7 @@ export const effortPills = (screen: Mounted) => {
   // SAFETY: the sheet's Efforts is a function component, called with the props it was given.
   const render = section.type as (props: Props) => ReactNode;
 
-  return visible(render(section.props))
+  return visible(rendered(() => render(section.props)))
     .filter((e) => e.props.accessibilityState !== undefined && e.props.onPress !== undefined)
     .map((e) => ({
       effort: wordsIn(e),

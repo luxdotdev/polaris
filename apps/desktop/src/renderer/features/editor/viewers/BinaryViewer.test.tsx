@@ -1,16 +1,8 @@
 import "../../../test/dom.testing.ts";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, test, mock } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { standInBridge } from "../../bridge.ts";
 import { BinaryViewer } from "./BinaryViewer.tsx";
-
-await mock.module("./pdf/document.ts", () => ({
-  openPdf: () => ({
-    task: { promise: new Promise<never>(() => {}), onPassword: null },
-    close: () => {},
-  }),
-  TextLayer: class {},
-}));
 
 // Each viewer's first import is slow on a cold machine; findBy waits on the lazy render alone.
 await Promise.all([

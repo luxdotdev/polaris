@@ -4,7 +4,6 @@
  * Promise API (`promise.ts`) wraps this one.
  */
 import {
-  ApprovalDecision,
   Command,
   CommandId,
   type CommandRejected,
@@ -15,13 +14,13 @@ import {
   type HostInfo,
   type PermissionMode,
   permissionModeFor,
-  RequestId,
   SessionId,
   SessionPlacement,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Duration, Effect, Match, Predicate, type Scope, Stream } from "effect";
+import { Duration, Effect, Predicate, type Scope, Stream } from "effect";
+import { approvalCommand, type ApprovalRef, type ApprovalResponse } from "./approvals.ts";
 import type { ConnectError, OpenTransport } from "./connection.ts";
 import { UnknownHost } from "./errors.ts";
 import { applyHostItem, emptyHostState, hostView, type HostView } from "./hostView.ts";
@@ -54,12 +53,6 @@ export interface PolarisOptions {
    */
   readonly computerUse?: boolean;
 }
-
-/** How to answer an approval. */
-export type ApprovalResponse =
-  | { readonly kind: "allow"; readonly remember?: boolean }
-  | { readonly kind: "deny"; readonly reason?: string }
-  | { readonly kind: "answer"; readonly text: string };
 
 export interface StartSessionInput {
   readonly workspaceId: string;
@@ -125,10 +118,14 @@ export interface Polaris {
     prompt: string,
     options?: SendTurnOptions
   ) => Effect.Effect<void, DispatchError>;
+  /**
+   * Pass the approval itself, as a feed gave it, not only its id: a Daemon from before 2026-12
+   * denies an approved write to an origin unless the answer names what the request asked.
+   */
   readonly respondToApproval: (
     hostId: string,
     sessionId: string,
-    requestId: string,
+    approval: ApprovalRef,
     response: ApprovalResponse
   ) => Effect.Effect<void, DispatchError>;
   /** Stops the Turn in flight; with `turnId`, only if that is the one. */
@@ -177,15 +174,6 @@ export const mergeHosts = (pairings: ReadonlyArray<ParsedPairing>): ReadonlyArra
 
   return [...byHost.values()];
 };
-
-const decisionOf = (response: ApprovalResponse): ApprovalDecision =>
-  Match.value(response).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      allow: ({ remember }) => ApprovalDecision.cases.Allow.make({ remember: remember ?? false }),
-      deny: ({ reason }) => ApprovalDecision.cases.Deny.make({ reason: reason ?? null }),
-      answer: ({ text }) => ApprovalDecision.cases.Answer.make({ text }),
-    })
-  );
 
 const disconnected = (entry: HostEntry, error: Error): HostView => ({
   hostId: entry.hostId,
@@ -348,14 +336,8 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
         (id) => Command.cases.SendTurn.make({ sessionId: id, prompt, attachments: [] }),
         options?.commandId
       ),
-    respondToApproval: (hostId, sessionId, requestId, response) =>
-      onSession(hostId, sessionId, (id) =>
-        Command.cases.RespondToApproval.make({
-          sessionId: id,
-          requestId: RequestId.make(requestId),
-          decision: decisionOf(response),
-        })
-      ),
+    respondToApproval: (hostId, sessionId, approval, response) =>
+      onSession(hostId, sessionId, (id) => approvalCommand(id, approval, response)),
     interrupt: (hostId, sessionId, options) =>
       onSession(hostId, sessionId, (id) =>
         Command.cases.Interrupt.make(

@@ -32,7 +32,7 @@ import { fingerprintsOf } from "./fingerprint.ts";
 import { LIST_BUDGET_BYTES, measureList } from "./listSize.ts";
 import { projectPairBook } from "./pairBook.ts";
 import { commit, run, seeded } from "./runningRound.testing.ts";
-import { as, AT, finish, fixtureSession, record, start } from "./service.testing.ts";
+import { as, AT, ballast, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
 const OUTSIDER = SessionId.make("outsider");
@@ -176,6 +176,8 @@ test("V-360: sweep_start and sweep_finish are checked against the 8 MiB book bud
       // Start outsider's Sweep while there is room, then fill the book right up to 8 MiB.
       expect((yield* outsider("sweep_start", { scope: "initial pass" })).isError).toBe(false);
       yield* start(filler);
+
+      yield* ballast(WS, "/code");
 
       let n = 0;
 
@@ -499,6 +501,8 @@ test("V-360: FinishSweep confirming a record in an over-budget alsoIn book refus
           links: [],
         })
       );
+
+      yield* ballast(WS, "/code");
 
       let n = 0;
 
