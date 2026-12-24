@@ -171,7 +171,7 @@ test("a pending or revoked Desktop App cannot read or change memory on its open 
     )
   ));
 
-test("owner RPC decodes capacity but can still forget and replay at the limit", () =>
+test("owner RPC can still edit, forget and replay once the budget is spent", () =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -195,13 +195,24 @@ test("owner RPC decodes capacity but can still forget and replay at the limit", 
         );
 
         if (saved.kind !== "applied") return yield* Effect.die("fixture lesson did not apply");
-        const { id, revision: expectedRevision } = saved.value;
-        const edit = { id, expectedRevision, title: "Reviewed", body: "Use the new checklist." };
-        expect(yield* Effect.flip(owner["memory.revise"](edit))).toMatchObject({
-          reason: "capacity",
+        const { id, revision } = saved.value;
+        const content = { title: "Reviewed", body: "Use the new checklist." };
+
+        const edited = yield* owner["memory.revise"]({
+          id,
+          expectedRevision: revision,
+          ...content,
+          requestId: RequestId.make("edit-draft"),
         });
-        expect(yield* owner["memory.read"]({ workspaceId, id })).toEqual(saved.value);
-        const forget = { id, expectedRevision, requestId: RequestId.make("forget-draft") };
+
+        expect(yield* owner["memory.read"]({ workspaceId, id })).toMatchObject(content);
+
+        const forget = {
+          id,
+          expectedRevision: edited.revision,
+          requestId: RequestId.make("forget-draft"),
+        };
+
         const receipt = yield* owner["memory.forget"](forget);
         expect(yield* owner["memory.forget"](forget)).toEqual(receipt);
         expect(yield* Effect.flip(owner["memory.read"]({ workspaceId, id }))).toMatchObject({

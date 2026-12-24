@@ -124,7 +124,7 @@ export const memoryRefusal = ({ reason }: SharedMemoryError) =>
       rejection(
         "E-MEMORY-CAPACITY",
         "Shared memory has reached a pilot limit",
-        "Leave the lesson unchanged. The user can still read or forget lessons in Settings."
+        "Leave the lesson unchanged. The user can still read, edit or forget lessons in Settings."
       )
     ),
     Match.when("storage", () =>

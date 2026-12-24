@@ -101,9 +101,11 @@ const applied = <A extends MemoryMutationReceipt>(
   return { kind: "applied", value };
 };
 
-const withinBudget = <A>(store: MutationStore, apply: () => A): A => {
+/** The owner's own corrections always go through, even after agents spent the budget. */
+const withinBudget = <A>(store: MutationStore, actor: MemoryActor, apply: () => A): A => {
   const result = apply();
-  checkRetainedBudget(store);
+
+  if (actor.kind === "agent") checkRetainedBudget(store);
 
   return result;
 };
@@ -168,7 +170,7 @@ export const create = (
       fingerprint
     );
 
-  return withinBudget(store, () =>
+  return withinBudget(store, actor, () =>
     applied(
       db,
       request,
@@ -184,7 +186,7 @@ const applyRevision = (
   after: LessonContent,
   now: string
 ): Lesson => {
-  checkRevisionSlot(store, before.revision);
+  if (actor.kind === "agent") checkRevisionSlot(store, before.revision);
   const { db } = store;
   const workspaceId = scopeWorkspace(before.scope);
   const revised = reviseLesson(db, before, workspaceId, after, actor, now);
@@ -242,7 +244,7 @@ export const revise = (
 
   checkGuard(db, actor, after);
 
-  return withinBudget(store, () =>
+  return withinBudget(store, actor, () =>
     applied(db, request, applyRevision(store, actor, before, after, now))
   );
 };
@@ -330,7 +332,7 @@ export const applyApproved = (
 
   if (reserved.kind === "replayed") return reserved.receipt;
 
-  return withinBudget(store, () => {
+  return withinBudget(store, actor, () => {
     const result = applyChange(store, actor, change, now);
     completeApproval(db, reserved, result);
 
