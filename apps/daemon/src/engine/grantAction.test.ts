@@ -21,6 +21,21 @@ test.each<[string, SessionAction, string, boolean]>([
     true,
   ],
   [
+    "a Schedule with a character replaced",
+    { rpc: "schedules.create", detail: "In /tides\uFFFDModel: x" },
+    "In /tides\uFFFDModel: x",
+    false,
+  ],
+  [
+    "a model with a line break in it",
+    {
+      rpc: "dispatch",
+      command: Command.cases.SetModel.make({ sessionId, model: "gpt\nEffort: low", effort: null }),
+    },
+    "Set other to gpt\uFFFDEffort: low",
+    false,
+  ],
+  [
     "a setting without its value",
     { rpc: "settings.set", settingKey: "visuals.level" },
     "settings.set · visuals.level",

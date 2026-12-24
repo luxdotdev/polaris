@@ -126,8 +126,8 @@ export const statesRequest = (request: Asked): boolean => {
   );
 };
 
-/** Control, format and separator characters, which can hide or reorder what the text says. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/** Characters that can hide or reorder what the text says, and U+FFFD, which stands for a lost one. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
 
 export const hasUnseen = (text: string) => UNSEEN.test(text);
 

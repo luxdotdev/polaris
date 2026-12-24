@@ -557,6 +557,7 @@ test.each([
   ["7 lines", "echo ok\n".repeat(6) + "echo done", false],
   ["a control character", "echo\tok", false],
   ["a format character", "echo \u202Eok", false],
+  ["a character that was replaced", "echo \uFFFDok", false],
 ] as const)("a command push leaves %s without changing the body (V-542)", (_, command, allowed) => {
   const { request, body, category } = shownFor({ title: "Run a command", commandText: command });
 

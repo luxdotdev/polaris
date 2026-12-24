@@ -296,6 +296,7 @@ describe("allowing a request from its notification", () => {
     ["7 lines", "echo ok\n".repeat(6) + "echo done", false],
     ["a control character", "echo\tok", false],
     ["a format character", "echo \u202Eok", false],
+    ["a character that was replaced", "echo \uFFFDok", false],
   ] as const)(
     "the phone enforces the command push limit: %s (V-542)",
     async (_, command, allowed) => {

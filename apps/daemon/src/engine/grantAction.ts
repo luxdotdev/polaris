@@ -3,8 +3,11 @@ import { Command, type SessionId, SessionPlacement } from "@polaris/protocol";
 import type { ReadModel } from "../store/model.ts";
 import type { SessionAction } from "./sessionGrantPolicy.ts";
 
+/** Stands where `oneLine` took a character out, so text holding one isn't exact. */
+const REPLACED = "\uFFFD";
+
 /** A name or path an agent may have chosen, on one line: a break in it can't pass for another line. */
-export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
+export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, REPLACED);
 
 const sessionName = (model: ReadModel, id: SessionId) =>
   oneLine(model.sessions.get(id)?.session.title || id);
@@ -93,15 +96,15 @@ const describesAll = ({ command }: SessionAction): boolean =>
 
 interface GrantText {
   readonly detail: string;
-  /** Absent where the detail doesn't say all the action does. */
+  /** Absent where the detail doesn't say all the action does, or not exactly. */
   readonly textExact?: true;
 }
 
 /** What a Grant Approval says its action does. */
 export const grantText = (model: ReadModel, action: SessionAction): GrantText => {
+  const detail = action.detail ?? grantActionDescription(model, action);
   // A caller's own detail (`scheduleDescription`) says all of what it does.
-  if (action.detail !== undefined) return { detail: action.detail, textExact: true };
-  const detail = grantActionDescription(model, action);
+  const whole = action.detail !== undefined || describesAll(action);
 
-  return describesAll(action) ? { detail, textExact: true } : { detail };
+  return whole && !detail.includes(REPLACED) ? { detail, textExact: true } : { detail };
 };
