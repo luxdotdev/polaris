@@ -111,6 +111,17 @@ and row count. This bounds returned rows, not the amount of database work needed
 to produce them. A large individual value is received from the driver before it is
 clipped. The stream sends bounded chunks after the capped database read completes.
 
+An agent's read hides the columns that may show a credential under another name
+(`readVisibility.ts`, ADR 0091, "Read redaction"); a user's own read doesn't. On its own transaction the read
+lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which cover views and
+functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
+tables and views the statement names, since neither driver gives a column's original name. A column
+traced to a table is judged by that table's column. One without an origin is hidden when the
+statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
+or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
+every table counts as having one. A MySQL view whose definition the user may not read counts by its
+own column names.
+
 Remote agent reads use the Agent Session machine's Data Source Approval. The
 request records only target metadata, and `RespondToApproval` records the decision.
 `ApprovalStore` replays those durable events into `data.sqlite`, with an atomic replay

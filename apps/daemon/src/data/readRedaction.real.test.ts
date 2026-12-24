@@ -1,0 +1,275 @@
+/** Opt-in: what an agent's read hides, against disposable PostgreSQL and MySQL databases (V-310). */
+import { expect, test } from "bun:test";
+import { SQL } from "bun";
+import { DataSource, type DataValue } from "@polaris/protocol";
+import { Redacted } from "effect";
+import { parseConnection } from "./connection.ts";
+import { executeRead } from "./execution.ts";
+import { DataPools, sqlOptions } from "./pools.ts";
+
+const SECRET = "hunter2-S3CRET";
+
+const SETUP = [
+  "CREATE TABLE rr_users (id int PRIMARY KEY, email varchar(50), password varchar(50), created_at date)",
+  `INSERT INTO rr_users VALUES (1, 'a@example.test', '${SECRET}', '2026-01-02')`,
+  "CREATE TABLE rr_api_tokens (id int, value varchar(50))",
+  `INSERT INTO rr_api_tokens VALUES (1, '${SECRET}')`,
+  "CREATE TABLE rr_orders (id int, total int, status varchar(20), input_tokens int)",
+  "INSERT INTO rr_orders VALUES (1, 40, 'paid', 7), (2, 2, 'open', 8)",
+  "CREATE VIEW rr_leaky AS SELECT id, password AS p FROM rr_users",
+  "CREATE VIEW rr_outer AS SELECT id, p AS q FROM rr_leaky",
+  "CREATE VIEW rr_public AS SELECT id, email FROM rr_users",
+];
+
+const ENGINE_SETUP = {
+  postgres: [
+    ...SETUP,
+    `CREATE FUNCTION rr_reads() RETURNS text LANGUAGE plpgsql AS
+      'BEGIN RETURN (SELECT password FROM rr_users LIMIT 1); END'`,
+    "CREATE TABLE rr_parts (id int, password text) PARTITION BY RANGE (id)",
+    "CREATE TABLE rr_parts_1 PARTITION OF rr_parts FOR VALUES FROM (0) TO (10)",
+    `INSERT INTO rr_parts VALUES (1, '${SECRET}')`,
+  ],
+  mysql: [
+    ...SETUP,
+    `CREATE FUNCTION rr_reads() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
+      SQL SECURITY INVOKER RETURN (SELECT password FROM rr_users LIMIT 1)`,
+  ],
+};
+
+const DROP = [
+  "DROP VIEW IF EXISTS rr_public",
+  "DROP VIEW IF EXISTS rr_outer",
+  "DROP VIEW IF EXISTS rr_leaky",
+  "DROP FUNCTION IF EXISTS rr_reads",
+  "DROP TABLE IF EXISTS rr_users",
+  "DROP TABLE IF EXISTS rr_api_tokens",
+  "DROP TABLE IF EXISTS rr_orders",
+  "DROP TABLE IF EXISTS rr_parts",
+];
+
+const LEAKS = [
+  "SELECT email FROM rr_users UNION ALL SELECT password FROM rr_users",
+  "SELECT x.email FROM (SELECT email FROM rr_users UNION ALL SELECT password FROM rr_users) x",
+  "SELECT 0 AS a, '' AS b, '' AS c, NULL AS d FROM rr_users WHERE 1=0 UNION ALL SELECT * FROM rr_users",
+  "SELECT 0 AS a, '' AS b, '' AS c, NULL AS d FROM rr_orders WHERE 1=0 UNION ALL TABLE rr_users",
+  "SELECT x.p FROM (SELECT password/**/p FROM rr_users) x",
+  "SELECT email FROM (SELECT password/**/email FROM rr_users) x",
+  "WITH c AS (SELECT password/**/p FROM rr_users) SELECT c.p FROM c",
+  "WITH c(a, b, c, d) AS (SELECT * FROM rr_users) SELECT c FROM c",
+  "SELECT /* , email, */ CASE WHEN 1=1 THEN password END email FROM rr_users",
+  "SELECT max(password) FROM rr_users",
+  "SELECT value FROM rr_api_tokens",
+  "SELECT value AS v FROM rr_api_tokens",
+  "SELECT p FROM rr_leaky",
+  "SELECT * FROM rr_leaky",
+  "SELECT concat(p, '') AS email FROM rr_leaky",
+  "SELECT q FROM rr_outer",
+  "SELECT rr_reads() AS note",
+];
+
+const ENGINE_LEAKS = {
+  postgres: [
+    ...LEAKS,
+    "SELECT id, password/**/id FROM rr_users",
+    "SELECT id, CASE WHEN 1=1 THEN password END id FROM rr_users",
+    "SELECT u FROM rr_users u",
+    "SELECT u.record_out FROM rr_users u",
+    "SELECT u.to_json FROM rr_users u",
+    "SELECT to_jsonb(u.*) AS j FROM rr_users u",
+    "SELECT x FROM (SELECT * FROM rr_users) x",
+    "SELECT id, password||$$$$id FROM rr_users",
+    "SELECT t.c FROM rr_users AS t(a, b, c, d)",
+    "SELECT * FROM (VALUES (0,'','',NULL::date)) v WHERE false UNION ALL TABLE rr_users",
+  ],
+  mysql: [
+    ...LEAKS,
+    "SELECT p FROM (SELECT password#\n p FROM rr_users) x",
+    "SELECT id, password 'email' FROM rr_users",
+    "SELECT id, password 'e\\mail' FROM rr_users",
+  ],
+};
+
+/** Each read and the rows it must still show; [redacted] marks the only cells to hide. */
+const VISIBLE: ReadonlyArray<readonly [string, DataValue[][]]> = [
+  ["SELECT id, email FROM rr_users", [[1, "a@example.test"]]],
+  ["SELECT email AS e FROM rr_users", [["a@example.test"]]],
+  ["SELECT id, email FROM rr_users WHERE password IS NOT NULL", [[1, "a@example.test"]]],
+  ["SELECT * FROM rr_users", [[1, "a@example.test", "[redacted]", "2026-01-02"]]],
+  ["SELECT u.* FROM rr_users u", [[1, "a@example.test", "[redacted]", "2026-01-02"]]],
+  [
+    "SELECT u.email, o.total FROM rr_users u JOIN rr_orders o ON o.id = u.id",
+    [["a@example.test", 40]],
+  ],
+  ["SELECT upper(email) AS e FROM rr_users", [["A@EXAMPLE.TEST"]]],
+  ["SELECT id, email FROM rr_public", [[1, "a@example.test"]]],
+  [
+    "SELECT * FROM rr_public UNION ALL SELECT * FROM rr_public",
+    [
+      [1, "a@example.test"],
+      [1, "a@example.test"],
+    ],
+  ],
+  ["SELECT id FROM rr_api_tokens", [[1]]],
+  ["SELECT total FROM rr_orders UNION ALL SELECT id FROM rr_orders WHERE id = 1", [[40], [2], [1]]],
+  [
+    "SELECT * FROM rr_orders UNION ALL SELECT * FROM rr_orders WHERE id = 9",
+    [
+      [1, 40, "paid", 7],
+      [2, 2, "open", 8],
+    ],
+  ],
+  ["SELECT CASE WHEN total > 9 THEN 'big' END size FROM rr_orders WHERE id = 1", [["big"]]],
+  ["SELECT total/**/t FROM rr_orders WHERE id = 1", [[40]]],
+  ["WITH c(a, b) AS (SELECT id, status FROM rr_orders WHERE id = 1) SELECT b FROM c", [["paid"]]],
+];
+
+const PG_VISIBLE: typeof VISIBLE = [
+  [
+    "SELECT email, u.* FROM rr_users u WHERE password <> ''",
+    [["a@example.test", 1, "a@example.test", "[redacted]", "2026-01-02"]],
+  ],
+  ["SELECT id FROM rr_parts", [[1]]],
+  ["SELECT count(*)::int AS n FROM rr_parts", [[1]]],
+  ["SELECT count(*)::int AS n FROM rr_users", [[1]]],
+  ["SELECT o FROM rr_orders o WHERE id = 1", [["(1,40,paid,7)"]]],
+];
+
+for (const engine of ["postgres", "mysql"] as const) {
+  const url = process.env[engine === "postgres" ? "POLARIS_TEST_PG_URL" : "POLARIS_TEST_MYSQL_URL"];
+
+  test.skipIf(!url)(
+    `${engine}: an agent's read hides credentials under any name and shows the rest (V-310)`,
+    async () => {
+      const { connection } = parseConnection({
+        name: "rr",
+        url: Redacted.make(url!),
+        foundIn: { kind: "manual" },
+      })!;
+
+      const source = new DataSource({
+        id: `rr-${engine}`,
+        name: "rr",
+        engine,
+        host: connection.hostname,
+        port: connection.port,
+        database: connection.database,
+        user: connection.username,
+        locality: "local",
+        foundIn: { kind: "manual" },
+        access: "read",
+        writes: "ask",
+        label: { text: "", colour: "none" },
+      });
+
+      const pools = new DataPools();
+
+      const admin = new SQL({
+        ...sqlOptions(source, connection),
+        allowPublicKeyRetrieval: engine === "mysql",
+      });
+
+      /** The rows with their hidden columns masked, as the queries service masks them. */
+      const read = async (sql: string) => {
+        const { rows, columns, hidden } = await executeRead(
+          pools,
+          { source, connection, sql, limit: 200, redact: true },
+          new AbortController().signal
+        );
+
+        expect(hidden?.length, sql).toBe(columns.length);
+
+        return rows.map((row) =>
+          row.map((cell, i) =>
+            hidden![i] || columns[i]!.name === "password" ? "[redacted]" : cell
+          )
+        );
+      };
+
+      try {
+        for (const statement of [...DROP, ...ENGINE_SETUP[engine]]) await admin.unsafe(statement);
+        const leaked: string[] = [];
+
+        for (const sql of ENGINE_LEAKS[engine]) {
+          const rows = await read(sql);
+          expect(rows.length, sql).toBeGreaterThan(0);
+
+          if (JSON.stringify(rows).includes(SECRET)) leaked.push(sql);
+        }
+
+        expect(leaked).toEqual([]);
+
+        for (const [sql, rows] of engine === "postgres" ? [...VISIBLE, ...PG_VISIBLE] : VISIBLE)
+          expect(await read(sql), sql).toEqual(rows);
+      } finally {
+        for (const statement of DROP) await admin.unsafe(statement);
+        await pools.close();
+        await admin.close({ timeout: 0 });
+      }
+    },
+    60_000
+  );
+}
+
+const pgUrl = process.env.POLARIS_TEST_PG_URL;
+
+test.skipIf(!pgUrl)(
+  "postgres: a read whose tables can't be listed still answers, and hides more",
+  async () => {
+    const user = `rr_reader_${crypto.randomUUID().slice(0, 8)}`;
+    const admin = new SQL(pgUrl!);
+    const target = new URL(pgUrl!);
+    [target.username, target.password] = [user, "rr-pass"];
+
+    const { connection } = parseConnection({
+      name: "rr",
+      url: Redacted.make(target.toString()),
+      foundIn: { kind: "manual" },
+    })!;
+
+    const source = new DataSource({
+      id: "rr-reader",
+      name: "rr",
+      engine: "postgres",
+      host: connection.hostname,
+      port: connection.port,
+      database: connection.database,
+      user,
+      locality: "local",
+      foundIn: { kind: "manual" },
+      access: "read",
+      writes: "ask",
+      label: { text: "", colour: "none" },
+    });
+
+    const pools = new DataPools();
+
+    const hidden = async (sql: string) =>
+      (
+        await executeRead(
+          pools,
+          { source, connection, sql, limit: 5, redact: true },
+          new AbortController().signal
+        )
+      ).hidden;
+
+    try {
+      await admin.unsafe(`CREATE ROLE ${user} LOGIN PASSWORD 'rr-pass'`);
+      await admin.unsafe(`CREATE TABLE ${user}_t (id int, note text)`);
+      await admin.unsafe(`GRANT SELECT ON ${user}_t TO ${user}`);
+      const union = `SELECT * FROM ${user}_t UNION ALL SELECT * FROM ${user}_t`;
+      expect(await hidden(union)).toEqual([false, false]);
+
+      await admin.unsafe("REVOKE SELECT ON pg_catalog.pg_locks FROM PUBLIC");
+      expect(await hidden(`SELECT id, note FROM ${user}_t`)).toEqual([false, false]);
+      expect(await hidden(union)).toEqual([true, true]);
+    } finally {
+      await admin.unsafe("GRANT SELECT ON pg_catalog.pg_locks TO PUBLIC");
+      await pools.close();
+      await admin.unsafe(`DROP TABLE IF EXISTS ${user}_t`);
+      await admin.unsafe(`DROP ROLE IF EXISTS ${user}`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60_000
+);

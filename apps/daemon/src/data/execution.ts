@@ -3,7 +3,7 @@ import { type SQL, type ReservedSQL, type TransactionSQL } from "bun";
 import { DataError, scrubCredentials, type DataSource, type DataValue } from "@polaris/protocol";
 import { Effect, Match, Option, Predicate, Redacted, Schema } from "effect";
 import type { DataConnection } from "./connection.ts";
-import { guardSql } from "./guard.ts";
+import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
 import { guardFunctions } from "./functionGuard.ts";
 import { commitWindow } from "./writeCommit.ts";
@@ -11,6 +11,8 @@ import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
 import { sqliteRead } from "./sqlite/client.ts";
+import { mysqlRelations, postgresRelations } from "./readRelations.ts";
+import { hiddenColumns } from "./readVisibility.ts";
 
 const DriverError = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
@@ -184,6 +186,8 @@ export interface ReadInput {
   timeoutMs?: number;
   /** Only Daemon-authored catalog SQL can interpret binary-collated metadata as text. */
   catalogText?: boolean;
+  /** Say which columns may show a credential; an agent's read asks, the user's own doesn't. */
+  redact?: boolean;
 }
 
 export const knownCredentials = (connection: DataConnection) => [
@@ -257,10 +261,40 @@ async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active)
         "Use describe, or SELECT from information_schema."
       );
 
-    return mysqlRead(tx, active, checked.sql, params, input.limit + 1);
+    const raw = await mysqlRead(tx, active, checked.sql, params, input.limit + 1);
+
+    return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
   }
 
-  return cursorRead(tx, active, checked.sql, params, input.limit + 1);
+  const raw = await cursorRead(tx, active, checked.sql, params, input.limit + 1);
+
+  return { raw, hidden: await credentialColumns(tx, active, input, checked.sql, mode, raw) };
+}
+
+/** Columns to hide from an agent. A catalog that can't be read leaves every table suspect. */
+async function credentialColumns(
+  tx: TransactionSQL,
+  active: Active,
+  input: ReadInput,
+  sql: string,
+  mode: LexicalMode,
+  raw: RawResult
+) {
+  if (input.redact !== true || active.stopped) return undefined;
+
+  // PostgreSQL aborts the transaction on an error, so its catalog read rolls back alone.
+  const listed =
+    mode.engine === "postgres"
+      ? tx.savepoint(function listRelations(inner) {
+          return postgresRelations(inner, sql, mode);
+        })
+      : mysqlRelations(tx, sql, mode);
+
+  const catalog = await listed.catch(function unlisted() {
+    return undefined;
+  });
+
+  return hiddenColumns(sql, raw.columns, mode, catalog);
 }
 
 export async function mysqlRead(
@@ -447,8 +481,12 @@ async function releaseConnection(reserved: ReservedSQL | undefined, engine: "pos
 }
 
 export async function executeRead(pools: DataPools, input: ReadInput, signal: AbortSignal) {
-  const raw = await executeTransaction(pools, input, signal, "read only", (tx, active) =>
-    boundedRead(tx, input, active)
+  const { raw, hidden } = await executeTransaction(
+    pools,
+    input,
+    signal,
+    "read only",
+    (tx, active) => boundedRead(tx, input, active)
   );
 
   const decoded = decodeResult(
@@ -468,6 +506,7 @@ export async function executeRead(pools: DataPools, input: ReadInput, signal: Ab
     rows: decoded.rows.slice(0, input.limit).map((row) => row.slice(0, 256)),
     truncated:
       raw.truncated === true || decoded.rows.length > input.limit || decoded.columns.length > 256,
+    ...(hidden === undefined ? undefined : { hidden }),
   };
 }
 
