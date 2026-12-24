@@ -90,6 +90,10 @@ export const navigatorHandlesQuestion = (
 // A Navigator in one of these has no Turn to answer in: its questions fall back to the user.
 const AWAY = new Set<SessionState>(["dormant", "failed", "limited", "archived"]);
 
+/** Whether an attached Navigator in this state, or with no session known, can't take a question. */
+export const navigatorAway = (state: SessionState | undefined) =>
+  state === undefined || AWAY.has(state);
+
 /** The Navigator's Session State for `ConstellationContext`; undefined without one or its session. */
 export const navigatorStateOf = (
   sessions: ReadonlyMap<SessionId, { readonly session: { readonly state: SessionState } }>,
@@ -110,7 +114,7 @@ export const routeOf = (
 ): QuestionRoute | null => {
   if (question.to !== "user" || graph.navigatorSessionId == null) return null;
 
-  return navigatorState !== undefined && !AWAY.has(navigatorState) ? "navigator" : "user";
+  return navigatorAway(navigatorState) ? "user" : "navigator";
 };
 
 const MINTED = /^q(\d+)$/;
