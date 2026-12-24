@@ -21,14 +21,16 @@
     ]
   },
   "resting-states-no-turn-runs": {
-    "hash": "0e392cc5f84b55d9",
+    "hash": "b8ab806fa46b2dfe",
     "questions": [
-      "what does dormant mean",
-      "difference between idle and dormant",
-      "where did my archived chat go",
-      "unarchive a session",
-      "in terminal status meaning",
-      "is anything lost when a session goes to sleep"
+      "is my chat lost if the agent process isn't running anymore",
+      "what's the difference between idle and dormant",
+      "old conversation disappeared from my list, how do I get it back",
+      "why did my thread get put away on its own",
+      "can't send a message while I have claude code open in the command line",
+      "hand a chat back to the app after using the cli",
+      "agent finished but does it keep running in the background",
+      "claude crashed while it wasn't doing anything"
     ]
   },
   "idle-with-background-work-waiting-on-2-subagents": {
@@ -51,13 +53,15 @@
     ]
   },
   "states-that-stop-a-turn-failed-and-limited": {
-    "hash": "64faff7b1d5ecc43",
+    "hash": "f731d9e3f432f408",
     "questions": [
-      "agent crashed what now",
-      "session shows failed",
-      "usage limit resets at",
-      "retry after an error",
-      "out of credits status"
+      "agent died halfway through my request",
+      "where do I see why my chat errored out",
+      "try again after an error",
+      "ran out of claude quota in the middle of a task",
+      "when can I use the agent again after hitting my cap",
+      "it says reset time unknown",
+      "why did the agent stop before it was done"
     ]
   },
   "limited-is-a-wait-not-an-error": {
@@ -72,14 +76,16 @@
     ]
   },
   "how-a-session-moves-between-states": {
-    "hash": "79d8804239cdf728",
+    "hash": "73e906f5f9de577e",
     "questions": [
-      "what makes a session go dormant",
-      "state transitions table",
-      "why did my session go back to starting",
-      "what happens when I answer an approval",
-      "when does a session go idle",
-      "harness exited mid turn"
+      "what do all the chat statuses mean and what triggers them",
+      "why did my chat go from idle to dormant",
+      "what happens to the status when I answer the agent's question",
+      "if I stop the agent while it's asking for permission, what then",
+      "why does it say starting again after I sent a message",
+      "which chats can I archive",
+      "status changed by itself and I didn't touch anything",
+      "lifecycle of an agent thread"
     ]
   },
   "what-happens-to-sessions-when-the-daemon-restarts": {
