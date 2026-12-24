@@ -408,10 +408,15 @@ test.skipIf(!pg)(
         AS 'SELECT count(*) > 0 FROM pg_catalog.pg_class'`;
       await db`CREATE DOMAIN cf_id AS int CHECK (cf_known(VALUE))`;
       await db`CREATE VIEW cf_shown AS SELECT cf_default(1, 2) AS found`;
+      await db`CREATE FUNCTION cf_step(text, int) RETURNS text LANGUAGE plpgsql STABLE
+        AS 'BEGIN RETURN cf_default(1, 2); END'`;
+      // PostgreSQL lists every aggregate's language as internal, whatever its steps are written in.
+      await db`CREATE AGGREGATE cf_gather(int) (SFUNC = cf_step, STYPE = text)`;
 
       for (const sql of [
         "SELECT 1 === 2 FROM information_schema.columns LIMIT 1",
         "SELECT cf_default(1, 2) FROM information_schema.columns LIMIT 1",
+        "SELECT cf_gather(ordinal_position) FROM information_schema.columns",
         "SELECT 1::cf_id FROM pg_catalog.pg_class LIMIT 1",
         "SELECT v.found FROM cf_shown v, information_schema.columns c LIMIT 1",
       ]) {

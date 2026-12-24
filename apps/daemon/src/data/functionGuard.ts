@@ -88,7 +88,7 @@ interface Proc {
   unsafe: boolean;
   attribute: boolean;
   catalog: boolean;
-  /** Written in SQL or a procedural language, so its body can read a catalog. */
+  /** It, or a function its aggregate runs, is SQL or procedural code that could read a catalog. */
   written: boolean;
 }
 
@@ -130,7 +130,11 @@ const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
       (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
         AND (p.provolatile <> 'i' OR p.proretset))) AS catalog,
-      l.lanname NOT IN ('internal', 'c') AS written,
+      (l.lanname NOT IN ('internal', 'c') OR EXISTS (SELECT 1 FROM pg_catalog.pg_aggregate a
+        JOIN pg_catalog.pg_proc s ON s.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn,
+          a.aggserialfn, a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn)
+        JOIN pg_catalog.pg_language sl ON sl.oid = s.prolang
+        WHERE a.aggfnoid = p.oid AND sl.lanname NOT IN ('internal', 'c'))) AS written,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)

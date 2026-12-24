@@ -201,8 +201,8 @@ credential to it. Statements over tables without credential columns are unaffect
   listed catalog reached any other way is refused, because a routine gets it unprojected, and columns
   such as `pg_constraint.conbin`, `pg_class.relpartbound` and `pg_type.typdefault` hold text a person wrote.
   A lock can't say who took it, so a statement that projects a catalog can't also run code that could
-  read the same one: a called routine written in SQL or a procedural language, a view, a table with row
-  security, an operator or cast that runs such a routine, or a domain named in the statement that does.
+  read the same one: a called routine written in SQL or a procedural language, an aggregate with a step
+  that is, a view, a table with row security, an operator or cast that runs such a routine, or a domain named in the statement that does.
   The error says to read them in two statements. A domain reached only through a composite type isn't
   looked for; its check gives a true or false, not the text. C code is trusted here, as below.
   Built-ins that open a catalog through the system cache, such as `pg_get_functiondef` and
