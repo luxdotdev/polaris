@@ -10,6 +10,7 @@ import {
   constellationListings,
   foldConstellationListings,
   navigatedLeads,
+  orderWorkspaces,
   sessionNeedsYou,
   type Capability,
   type DomainEvent,
@@ -44,6 +45,7 @@ export interface HostView {
   readonly error: Error | null;
   /** What the Host's Daemon announced in `hello`, e.g. `session.plan-mode`; empty until reached. */
   readonly capabilities: ReadonlyArray<Capability>;
+  /** The pinned Workspaces, in the user's order on that Host (`Workspace.position`). */
   readonly workspaces: ReadonlyArray<Workspace>;
   /**
    * Most recently updated first; archived sessions are left out, and so are Constellation
@@ -235,7 +237,7 @@ export const hostView = (
     connected,
     error: null,
     capabilities,
-    workspaces: [...state.workspaces.values()].filter((workspace) => !workspace.hidden),
+    workspaces: orderWorkspaces(state.workspaces.values()).filter((workspace) => !workspace.hidden),
     sessions: active.filter((entry) => !isWorkerSession(entry.session) || sessionNeedsYou(entry)),
     archived: newestFirst.filter(
       (entry) => entry.session.state === "archived" && !isWorkerSession(entry.session)
