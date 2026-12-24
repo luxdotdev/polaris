@@ -225,6 +225,7 @@ const shellUnits: ReadonlyArray<string> = [
   "it's TOKEN=a;ls -l \n",
   "('$(ls)','a'),",
   '\'"PASSWORD="<',
+  "node -e 'TOKEN=a;b' ",
   "TOKEN=$(echo a ",
   "TOKEN=$(echo a <<<b) ",
   "TOKEN=$(cat <<E\na\nE\n) ",

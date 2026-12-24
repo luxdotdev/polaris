@@ -202,6 +202,9 @@ const codeOption = /^(?:-[A-Za-z]*[cerpE]|--(?:eval|print)|-Command)$/;
 
 const codeInOption = /^(?:-[A-Za-z]*[cerpE](?=["'])|["']?--(?:eval|print)=)/;
 
+/** How many words before a quoted one are read; past them, a runtime's argument is taken for code. */
+export const MAX_OPTIONS = 64;
+
 /** Whether a quoted word is that code: only the runtime's own options, and their operands, stand before. */
 export const opensProgram = (before: ReadonlyArray<string>, word: string): boolean => {
   const plain = before.map((text) => text.replace(/["']/g, ""));
@@ -209,6 +212,8 @@ export const opensProgram = (before: ReadonlyArray<string>, word: string): boole
   const own = options.every((text, at) => text.startsWith("-") || options[at - 1]?.startsWith("-"));
 
   if (options.length === plain.length || !own) return false;
+
+  if (before.length === MAX_OPTIONS) return true;
 
   return codeOption.test(options.at(-1) ?? "") || codeInOption.test(word);
 };

@@ -216,6 +216,11 @@ test.each<Case>([
   ["evil -e 'TOKEN=abc\nevil(1)'", "evil -e 'TOKEN=[redacted]\nevil(1)'"],
   ["node -r ./x.js -e 'TOKEN=abc;evil(1)'", "node -r ./x.js -e 'TOKEN=[redacted];evil(1)'"],
   ["python3 -c'TOKEN=abc;evil(1)'", "python3 -c'TOKEN=[redacted];evil(1)'"],
+  ...[20, 100].map((options): Case => {
+    const node = `node ${"--no-warnings ".repeat(options)}-e`;
+
+    return [`${node} 'TOKEN=abc;evil(1)'`, `${node} 'TOKEN=[redacted];evil(1)'`];
+  }),
   // The option is the script's, or Docker's.
   ["node s.js -e 'DB_PASSWORD=correct horse;b'", "node s.js -e 'DB_PASSWORD=[redacted]'"],
   [
