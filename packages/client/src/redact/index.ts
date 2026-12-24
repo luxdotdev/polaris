@@ -35,9 +35,17 @@ import {
   xml,
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
-import { spacedCredential, spacedLabel } from "./opaque.ts";
 import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./pairs.ts";
-import { credential, forgetText, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
+import {
+  credential,
+  forgetText,
+  marker,
+  numbered,
+  pemEnd,
+  type Range,
+  spacedCredential,
+  valueEnd,
+} from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -46,6 +54,9 @@ export { redactUrls } from "./urls.ts";
 
 // PEM, and SSH2's `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`.
 const pem = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/;
+
+const spacedLabel =
+  /(?:token|secret|auth_token|passwd|vault[ \t]{1,32}login|ENV[ \t]{1,32}NPM_TOKEN)(?=[ \t])/;
 
 // Rules that all start a word, so most characters are passed over with one test.
 const word = (...sources: ReadonlyArray<string>): string => String.raw`\b(?:${sources.join("|")})`;

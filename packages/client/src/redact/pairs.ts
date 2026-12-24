@@ -1,7 +1,6 @@
 /** Credentials under a key: `key=value`, `key: value`, headers, YAML blocks and name/value pairs. */
 import { bearerValue } from "./commands.ts";
 import { sensitive, sentryOrgToken, vendorToken } from "./keys.ts";
-import { opaqueCredential, pinCredential } from "./opaque.ts";
 import {
   bracketEnd,
   closeOf,
@@ -14,11 +13,14 @@ import {
   isBracketValue,
   isBreak,
   isQuote,
+  keyTailSource,
   lineBreak,
   lineEnd,
   marker,
   nextIndex,
+  opaqueCredential,
   openLength,
+  pinCredential,
   type Range,
   separatorSource,
   spaces,
@@ -48,9 +50,7 @@ const labelWith = (escape: string, repeat: string): string =>
 const separator = `(?<sep>${separatorSource})`;
 
 const keyWith = (escape: string, repeat: string): RegExp =>
-  new RegExp(
-    String.raw`${labelStart}${labelWith(escape, repeat)}(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*${separator}`
-  );
+  new RegExp(String.raw`${labelStart}${labelWith(escape, repeat)}${keyTailSource}${separator}`);
 
 export const key = keyWith(unicodeEscape, "*");
 

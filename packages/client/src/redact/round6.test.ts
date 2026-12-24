@@ -29,6 +29,25 @@ test("redacts a numeric PIN under an explicit label (V-529)", () => {
   expect(redactText("pin: 392761")).toBe("pin: [redacted]");
 });
 
+const nearbyPairs = [
+  ["secret DbPassword2024Prod = ", "hunter2pass"],
+  ["const secret dbPassword2Prod = ", '"hunter2pass"'],
+  [`pin: ${value}--passwd := `, "$ecr3t!v"],
+  ["bearer= DbPassword2024Prod => ", "'hunter2pass'"],
+  ['token "DbPassword2024Prod" &#58; ', "hunter2pass"],
+  ["auth_token DbPassword2024Prod \\u003d ", "hunter2pass"],
+] as const;
+
+test.each(nearbyPairs)("leaves the key for the pair scanner: %s (V-529)", (prefix, secret) => {
+  expect(redactText(prefix + secret)).toBe(`${prefix}[redacted]`);
+});
+
+test("redacts a vendor token even when it looks like a key (V-529)", () => {
+  const token = ["dckr", "_pat_", value.repeat(2)].join("");
+
+  expect(redactText(`secret ${token} = ordinary`)).toBe("secret [redacted] = ordinary");
+});
+
 const visible = [
   "token expired",
   "secret santa",

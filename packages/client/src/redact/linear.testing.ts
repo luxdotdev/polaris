@@ -143,6 +143,11 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
     "long blanks after a spaced credential label",
     (n) => `auth_token${"\t".repeat(n)}expired`
   ),
+  linearCase("ambiguous labels before keys", repeated('token "DbPassword2024Prod" &#58; demo\n')),
+  linearCase(
+    "long blanks between an opaque candidate and its separator",
+    (n) => `pin: DbPassword2024Prod${" ".repeat(n)}:= demo`
+  ),
   linearCase(
     "oversized words after ambiguous labels",
     repeated(`token ${"Zx9".repeat(120)}.json `)

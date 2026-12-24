@@ -1,6 +1,5 @@
 /** Credentials in fixed forms: userinfo, XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
 import { sensitive } from "./keys.ts";
-import { singleAuthCredential } from "./opaque.ts";
 import {
   closeOf,
   credential,
@@ -14,6 +13,7 @@ import {
   type Range,
   recent,
   scanApart,
+  singleAuthCredential,
   spaces,
   valueEnd,
 } from "./scan.ts";

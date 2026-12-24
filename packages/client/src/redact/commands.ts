@@ -1,6 +1,5 @@
 /** Credentials in command lines: flags, `-u user:pass`, short password flags and `net use`. */
 import { sensitive, vendorToken } from "./keys.ts";
-import { spacedCredential } from "./opaque.ts";
 import {
   blockBegin,
   credential,
@@ -11,6 +10,7 @@ import {
   quotedEnd,
   type Range,
   recent,
+  spacedCredential,
   spaces,
   valueEnd,
 } from "./scan.ts";
