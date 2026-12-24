@@ -28,6 +28,10 @@ const within = (element: Element, x: number, y: number) => {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 };
 
+/** As Chromium hit-tests: not an inert element, nor one an important rule takes events from. */
+const hittable = () =>
+  cover.closest("[inert]") === null && cover.style.getPropertyPriority("pointer-events") === "";
+
 beforeEach(() => {
   const viewport = document.createElement("div");
 
@@ -63,7 +67,7 @@ beforeEach(() => {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
     value: (x: number, y: number) => {
-      const over = within(cover, x, y) ? [cover] : [];
+      const over = hittable() && within(cover, x, y) ? [cover] : [];
 
       return behind ? [card, ...over] : [...over, card];
     },
@@ -97,6 +101,30 @@ const small = () => {
 test("anything drawn over the statement hides it, however small and whatever it is", () => {
   small();
   cover.style.backgroundColor = "rgb(20, 20, 20)";
+
+  expect(writeSeen(card)).toBe(false);
+});
+
+test.each([
+  ["is inert", () => cover.setAttribute("inert", "")],
+  [
+    "sits in an inert part",
+    () => {
+      const leaving = document.createElement("div");
+
+      leaving.setAttribute("inert", "");
+      cover.replaceWith(leaving);
+      leaving.append(cover);
+    },
+  ],
+  [
+    "has pointer events off, important",
+    () => cover.style.setProperty("pointer-events", "none", "important"),
+  ],
+] as const)("a cover that %s hides the statement (V-533)", (_case, dress) => {
+  cover.getBoundingClientRect = box(45, 145, 6, 6);
+  cover.style.backgroundColor = "rgb(20, 20, 20)";
+  dress();
 
   expect(writeSeen(card)).toBe(false);
 });

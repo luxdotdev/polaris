@@ -10,6 +10,7 @@ import {
   quotedEnd,
   type Range,
   recent,
+  spacedCredential,
   spaces,
   valueEnd,
 } from "./scan.ts";
@@ -54,12 +55,21 @@ const userCredential = (
 };
 
 // Which tools take a password after a short flag, attached (`-phunter2`) or separate.
-type PasswordContext = { readonly attached: RegExp; readonly separate: RegExp };
+type PasswordContext = {
+  readonly attached?: RegExp;
+  readonly separate: RegExp;
+};
 
 // Up to a separator outside quotes: a backslash escapes, or is literal (`"C:\out\"`), or a quote is left open.
 const sameCommand = String.raw`(?:(?:[^\r\n;|&'"\\]|\\(?:\r?\n|[^\r\n])|'[^'\r\n]*'|"(?:[^"\\\r\n]|\\[^\r\n])*")*|(?:[^\r\n;|&'"]|'[^'\r\n]*'|"[^"\r\n]*"|(?<=\\)\r?\n)*|(?:[^\r\n;|&]|(?<=\\)\r?\n)*)`;
 
 const sqlOrZip = new RegExp(String.raw`\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n]${sameCommand}$`);
+
+const sqlZipOrMosquitto = new RegExp(
+  String.raw`${sqlOrZip.source}|\bmosquitto_(?:pub|sub|rr)[^\S\r\n][^\r\n;|&]*$`
+);
+
+const opensslEnc = /\bopenssl[^\S\r\n]+enc[^\S\r\n][^\r\n;|&]*$/;
 
 const passwordContext = new Map<string, PasswordContext>([
   [
@@ -76,9 +86,10 @@ const passwordContext = new Map<string, PasswordContext>([
     "-P",
     {
       attached: sqlOrZip,
-      separate: sqlOrZip,
+      separate: sqlZipOrMosquitto,
     },
   ],
+  ["-k", { separate: opensslEnc }],
   ["-a", { attached: /\bredis-cli\b[^\r\n]*$/, separate: /\bredis-cli\b[^\r\n]*$/ }],
   ["-w", { attached: /\bldap\w*\b[^\r\n]*$/, separate: /\bldap\w*\b[^\r\n]*$/ }],
 ]);
@@ -109,7 +120,7 @@ const passwordFlag = (
   if (context === undefined) return;
   const before = recent(text, index);
 
-  if (!(attached ? context.attached : context.separate).test(before)) return;
+  if (!(attached ? context.attached : context.separate)?.test(before)) return;
 
   return credential(text, start, valueEnd(text, start, "word"));
 };
@@ -177,6 +188,8 @@ export const flagCredential = (
   }
 
   if (name.length === 2) return shortFlag(text, name, index, offset, tokens);
+
+  if (name === "--pat") return spacedCredential(text, offset + Number(text[offset] === "="));
 
   if (/^(?:--user|--proxy-user)$/.test(name)) {
     const start = endOf(spaces, text, offset + Number(text[offset] === "="));

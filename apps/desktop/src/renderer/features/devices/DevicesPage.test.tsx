@@ -214,6 +214,47 @@ test("a Retry's confirmation closes when the hosts it names change (V-342)", asy
   expect(fake.sent("devices.share")).toEqual([]);
 });
 
+test("Retry shows the key it shares, and marks a name another key has (V-534)", async () => {
+  const real = await phone({ noiseKey: noiseKey() });
+  // A right-to-left override, a zero-width space and a bell: it draws as the real one's name.
+  const other = await phone({ noiseKey: noiseKey(), name: "\u202ELucas's\u200B iPhone\u0007" });
+  const ipad = await phone({ noiseKey: noiseKey(), name: "Studio iPad" });
+  fake.answerOk("relayRoute.status", await route("on"));
+  fake.answer("devices.list", ({ hostKey }) => ({
+    ok: true,
+    value: hostKey === "studio" ? [real, other, ipad] : [real],
+  }));
+  const view = page();
+
+  await waitFor(() => expect(view.getAllByTestId("device-row")).toHaveLength(3));
+  const rows = view.getAllByTestId("device-row").map((row) => within(row));
+
+  expect(rows.map((r) => r.queryByText(/same name as another device/) !== null)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+
+  const [, forged] = rows;
+
+  if (forged === undefined) throw new Error("the second phone has a row");
+  fireEvent.click(forged.getByRole("button", { name: "Retry" }));
+
+  expect(
+    forged.getByText(/Another linked device is also named Lucas's iPhone, with a different key\./)
+  ).toBeTruthy();
+  expect(forged.getByText(/^Key /).textContent?.replace("Key ", "").replaceAll(" ", "")).toBe(
+    other.noiseKey
+  );
+
+  fireEvent.click(forged.getByRole("button", { name: "Share Lucas's iPhone" }));
+  await waitFor(() =>
+    expect(fake.sent("devices.share")).toMatchObject([
+      { hostKey: "pi", name: "Lucas's iPhone", noiseKey: other.noiseKey },
+    ])
+  );
+});
+
 test("with the relay off everywhere, linking points to Hosts instead", async () => {
   fake.answerOk("relayRoute.status", await route("off"));
   fake.answerOk("devices.list", []);

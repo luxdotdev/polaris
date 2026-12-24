@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApprovalDecision, Command, LinkedDeviceId, RequestId, SessionId } from "@polaris/protocol";
+import { Result } from "effect";
 import { commandApproval, originApproval } from "../home/fixtures.testing.ts";
 import {
   answerTo,
@@ -18,14 +19,15 @@ const approval = {
 const respond = (
   actionIdentifier: string,
   userInfo: ReadonlyArray<unknown> = [approval],
-  category: string | null = "approval"
-) => askedOf({ actionIdentifier, category, userInfo });
+  category: string | null = "approval",
+  body: string | null = "git push"
+) => askedOf({ actionIdentifier, category, body, userInfo });
 
 /** What an action sends once its Host says the request is a command. */
 const sent = (actionIdentifier: string, category = "approval") => {
   const asked = respond(actionIdentifier, [approval], category);
 
-  return asked === null ? null : answerTo(asked, commandApproval("s1", "r1", "git push"));
+  return asked && Result.getOrThrow(answerTo(asked, commandApproval("s1", "r1", "git push")));
 };
 
 describe("the approval category", () => {
@@ -77,20 +79,24 @@ describe("answers from a notification", () => {
   ] as const)(
     "Approve of a %s names %s and remembers nothing (ENG-1628)",
     (method, originScope) => {
-      const asked = respond(PushAction.approve);
+      const asked = respond(PushAction.approve, [approval], "approval-once", `${method} /v1/items`);
 
       if (asked === null) throw new Error("Approve answers");
-      expect(answerTo(asked, originApproval("s1", "r1", method))?.dispatch.command).toMatchObject({
-        decision: ApprovalDecision.cases.Allow.make({ remember: false, originScope }),
+      expect(Result.getOrThrow(answerTo(asked, originApproval("s1", "r1", method)))).toMatchObject({
+        dispatch: {
+          command: {
+            decision: ApprovalDecision.cases.Allow.make({ remember: false, originScope }),
+          },
+        },
       });
     }
   );
 
   test("Always here on an origin, from an older Daemon's push, is left to the app", () => {
-    const asked = respond(PushAction.always);
+    const asked = respond(PushAction.always, [approval], "approval", "GET /v1/items");
 
     if (asked === null) throw new Error("Always here asks");
-    expect(answerTo(asked, originApproval("s1", "r1", "GET"))).toBeNull();
+    expect(answerTo(asked, originApproval("s1", "r1", "GET"))).toEqual(Result.fail("in-app"));
   });
 
   test("the target is found in the push payload when data doesn't carry it", () => {
@@ -120,6 +126,7 @@ describe("opening a notification", () => {
     routeOf({
       actionIdentifier: action,
       category: "question",
+      body: "Which base?",
       userInfo: [{ polaris: { ...approval.polaris, ...polaris } }],
     });
 
@@ -152,7 +159,7 @@ describe("opening a notification", () => {
   });
 });
 
-test("P9-10: attach notification offers and accepts only one-time approval or denial", () => {
+test("P9-10: the approval-once category offers and accepts only one-time approval or denial", () => {
   expect(
     PUSH_CATEGORIES.find((c) => c.identifier === "approval-once")?.actions.map((a) => a.identifier)
   ).toEqual([PushAction.approve, PushAction.deny]);
@@ -177,6 +184,7 @@ describe("a new Web App browser", () => {
   const response = {
     actionIdentifier: PushAction.unlink,
     category: "web-app-access",
+    body: "Safari signed in",
     userInfo: [{}, { polaris: target }],
   };
 

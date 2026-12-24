@@ -13,6 +13,7 @@ test("a browser response reaches devices.unlink and the Devices row sees its ref
   const target = browserUnlinkOf({
     actionIdentifier: PushAction.unlink,
     category: polaris.kind,
+    body: "Safari signed in",
     userInfo: [{ polaris }],
   });
 
