@@ -64,7 +64,7 @@ export const DataSourceApprovalCard = ({
   const scope = useApprovalScope(key);
   const snapshot = useApprovalAnswer(key);
   const shownRef = useShownApproval(key);
-  const listed = useListedApproval(sources, target, revokeWins);
+  const listed = useListedApproval(sources, target, request.afterSequence, revokeWins);
   const { forUser } = listed;
   const view = approvalCardViewOf(approvalCardInput(snapshot, listed));
   const open = snapshot.value === "open";
