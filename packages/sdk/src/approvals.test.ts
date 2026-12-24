@@ -11,8 +11,21 @@ describe("alwaysAllowable", () => {
     ["secret", false],
     ["app", false],
     ["headed-input", false],
+    ["computer-use", false],
+    ["grant", false],
   ] as const)("%s → %p", (kind, expected) => {
     expect(alwaysAllowable({ kind })).toBe(expected);
+  });
+
+  test("a Grant is the user's alone, even one they may remember (ENG-1793)", () => {
+    const grant = {
+      kind: "start",
+      action: "dispatch:StartSession",
+      targetSessionId: null,
+      rememberable: true,
+    } as const;
+
+    expect(alwaysAllowable({ kind: "grant", grant })).toBe(false);
   });
 });
 

@@ -3,12 +3,13 @@
  * decision Approve sends from any path, and what this device already decided, so each view agrees.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  DataSource,
-  OriginScope,
-  SessionId,
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type DataSource,
+  type OriginScope,
+  plainAlwaysAllowed,
+  type SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useStore } from "zustand";
@@ -124,14 +125,12 @@ export const offersRemember = (request: ApprovalRequest, theirs: boolean) =>
   !theirs && request.profileAttach === undefined;
 
 /**
- * No path offers "Always allow" for a Data Source or Origin Approval (its card chooses), write
- * or profile, nor for headed input, which the Daemon never always-allows; nor to a Teammate.
+ * "Always allow" is offered only where the Daemon takes it with no scope: never for a Data Source
+ * or Origin Approval (its card chooses), a write, a profile, headed input or a Grant asked each
+ * time; nor to a Teammate.
  */
 export const offersAlwaysAllow = (request: ApprovalRequest, theirs: boolean) =>
-  offersRemember(request, theirs) &&
-  !hasCard(request) &&
-  request.dataWrite === undefined &&
-  request.kind !== "headed-input";
+  offersRemember(request, theirs) && plainAlwaysAllowed(request);
 
 /** The same server, database, user and provider branch, as the Daemon keys an approval (V-390). */
 export const sameTarget = (
