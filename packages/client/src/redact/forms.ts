@@ -334,12 +334,14 @@ const contentRange = (
   return credential(text, offset + 1, end > close + 1 ? lineEnd(text, end) : close);
 };
 
-// All attributes of a tag; those of a cut one start at its first value and end with the line.
+// All attributes of a tag; those of a cut one run from its first value to the end of its last one's line.
 const tagRange = (text: string, tag: Tag, offset: number): Range | undefined => {
   if (tag.close !== undefined) return credential(text, offset + 1, tag.close);
   const start = tag.attributes.find(({ local }) => valueAttribute.test(local))?.start ?? offset;
 
-  return credential(text, start, lineEnd(text, start));
+  const last = tag.attributes.at(-1)?.end ?? start;
+
+  return credential(text, start, lineEnd(text, Math.max(start, last)));
 };
 
 const attributeRanges = (text: string, tag: Tag, named: boolean) =>

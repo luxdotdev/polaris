@@ -462,6 +462,8 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ],
   ["V-249", "<password data={hunter2}></password> ok", "<password [redacted]></password> ok"],
   ["V-249", "<password data={hunter2}", "<password data=[redacted]"],
+  ["V-249", '<password data="a"\n  value="hunter2"\nok', "<password data=[redacted]\nok"],
+  ["V-249", '<password data="a\nhunter2\nb"\nok', "<password data=[redacted]\nok"],
   [
     "V-249",
     '<password data="x" plain="hunter2"></password> ok',
