@@ -16,7 +16,7 @@ One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMe
 
 - Creating or revising a lesson refuses a title or body with characters a reader cannot see or that change the reading direction: controls, zero-width and bidirectional characters, tag characters, invisible fillers and noncharacters. The refusal names the reason and never repeats the text. `visibleText` in `@polaris/protocol` is the one rule. It keeps such a character only where writing needs it: one joiner or word break beside a letter of a script that uses them, emoji sequences, the England, Scotland and Wales flags, Mongolian and old Korean spelling, and up to 32 glyph variants (Han, mathematics and a few other scripts) in a field.
 - A lesson saved before this rule still loads. Every read (`read`, `search`, `brief`, and the saved lesson in an Approval) returns it without those characters; the stored row changes only when someone revises it. A title or body with nothing else reads "(only hidden characters)".
-- What remains: an allowed joiner beside each Arabic or Indic letter can still carry about a bit of data, and look-alike letters are not detected. The Lesson stays data for an Agent Session, never an instruction.
+- What remains: allowed characters are not counted, except glyph variants, because ordinary Persian or Khmer uses many. A joiner or a selector beside each Arabic or Indic letter, or each emoji, can still carry a bit or two of data that a reviewer does not see. It cannot spell readable text, as tag characters could. Look-alike letters are not detected. The Lesson stays data for an Agent Session, never an instruction.
 
 ## Owner Approval and session privacy
 

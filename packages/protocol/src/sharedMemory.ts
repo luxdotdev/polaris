@@ -28,14 +28,19 @@ const text = (max: number) => Schema.String.check(Schema.isPattern(/\S/u), Schem
 const HIDDEN =
   /(?![\t\n\r])[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\uFFF9-\uFFFB]/u;
 
-/** Scripts whose spelling uses joiners, or zero-width spaces between words. */
+/** Scripts whose spelling uses joiners. */
 const JOINING =
   "[\\u0600-\\u061B\\u061D-\\u109F\\u1780-\\u18AF\\u1950-\\u1CFF\\uA800-\\uABFF\\uFB50-\\uFDCF\\uFDF0-\\uFDFF\\uFE70-\\uFEFC\\u{10A00}-\\u{11FFF}\\u{1E900}-\\u{1E95F}]";
 
+/** Scripts written without spaces, where a zero-width space may part words. */
+const UNSPACED =
+  "[\\u0E00-\\u0EFF\\u1000-\\u109F\\u1780-\\u17FF\\u1950-\\u19FF\\u1A20-\\u1AAF\\u1B00-\\u1B7F\\uA980-\\uA9FF\\uAA60-\\uAADF]";
+
 /** Where real writing needs a hidden character: each match is kept. */
 const WRITTEN = [
-  // One joiner or word break beside a letter of a joining script.
-  `(?<=${JOINING})[\\u200B-\\u200D]|(?<![\\u200B-\\u200D])[\\u200B-\\u200D](?=${JOINING})`,
+  // One joiner, or one word break, beside a letter of a script that uses it.
+  `(?<=${JOINING})[\\u200C\\u200D]|(?<![\\u200B-\\u200D])[\\u200C\\u200D](?=${JOINING})`,
+  `(?<=${UNSPACED})\\u200B|(?<![\\u200B-\\u200D])\\u200B(?=${UNSPACED})`,
   // Emoji: joined sequences, presentation selectors, keycaps, and the three subdivision flags.
   /(?<=\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})/u
     .source,

@@ -119,6 +119,11 @@ test.each([
   ["bidirectional overrides", "a\u202Eb\u202C\u2066c\u2069", "abc"],
   ["direction marks", "a\u200E\u200F\u061Cb", "ab"],
   ["a run of joiners in Persian", "\u06CC\u200C\u200D\u200C\u200C\u062E", "\u06CC\u200C\u062E"],
+  [
+    "word breaks in Arabic and Hindi",
+    "\u0628\u200B\u0628 \u0915\u200B\u0915",
+    "\u0628\u0628 \u0915\u0915",
+  ],
   ["variation selectors as bytes", "a\uFE00\uFE01\u{E0100}\u{E01EF}\uFE0F", "a"],
   ["a selector on a plain digit", "1\uFE0F2", "12"],
   ["too many glyph variants", variants(33), `${variants(32)}\u845B`],
