@@ -154,3 +154,26 @@ test("clipped or omitted primary keys refuse write targeting before mutation", (
 
   expect(() => checkPreviewKeys(clipped, ["id"])).toThrow("primary key");
 });
+
+test("a comma join is refused at any bracket depth, and commas elsewhere aren't (V-521)", () => {
+  const mode = { engine: "mysql", sqlMode: "" } as const;
+  const plan = (read: string) => writePlan(`INSERT INTO t ${read}`, source("mysql"), mode);
+
+  for (const read of [
+    "SELECT v.* FROM a, v",
+    "SELECT v.* FROM (a x, v)",
+    "SELECT v.* FROM ((a x, v))",
+    "SELECT v.* FROM ((a), v)",
+    "SELECT v.* FROM ((SELECT 1, 2) x, v)",
+    "SELECT * FROM (SELECT v.* FROM (a, v)) x",
+  ])
+    expect(() => plan(read), read).toThrow("Comma-separated joins cannot be previewed.");
+
+  for (const read of [
+    "SELECT a, b FROM (a)",
+    "SELECT * FROM (SELECT a, b FROM a) x",
+    "SELECT * FROM ((SELECT a, b FROM a)) x",
+    "SELECT * FROM a WHERE id IN (1, 2) AND coalesce(b, 1) = 1",
+  ])
+    expect(plan(read).keyword, read).toBe("INSERT");
+});

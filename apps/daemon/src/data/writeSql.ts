@@ -118,12 +118,31 @@ export function topLevel(tokens: ReturnType<typeof sqlTokens>) {
   });
 }
 
+const QUERY = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
+
+/** Whether the bracket at `i` holds tables: `FROM (a, b)`, `JOIN ((a, b))`; not `FROM (SELECT …)`. */
+function opensTables(tokens: ReturnType<typeof sqlTokens>, i: number, inTables: boolean) {
+  const before = tokens[i - 1]?.word ?? "";
+
+  return (
+    !QUERY.has(tokens[i + 1]?.word ?? "") &&
+    (["FROM", "JOIN", "STRAIGHT_JOIN"].includes(before) || (before === "(" && inTables))
+  );
+}
+
 export function refuseCommaJoins(sql: string, mode: LexicalMode) {
   let depth = 0;
   const from = new Set<number>();
 
-  for (const token of sqlTokens(sql, mode)) {
-    if (token.word === "(") depth++;
+  const tokens = sqlTokens(sql, mode);
+
+  for (const [i, token] of tokens.entries()) {
+    if (token.word === "(") {
+      const tables = opensTables(tokens, i, from.has(depth));
+      depth++;
+
+      if (tables) from.add(depth);
+    }
 
     if (token.word === ")") {
       from.delete(depth);

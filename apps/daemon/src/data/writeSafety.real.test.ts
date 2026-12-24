@@ -246,6 +246,10 @@ test.skipIf(!databaseUrl("mysql"))(
       for (const read of [
         `SELECT v.* FROM ${t}_from f STRAIGHT_JOIN ${t}_view v`,
         `SELECT * FROM {oj ${t}_view}`,
+        `SELECT v.* FROM (${t}_from f, ${t}_view v)`,
+        `SELECT v.* FROM ((${t}_from f, ${t}_view v))`,
+        `SELECT v.* FROM ((SELECT 1) x, ${t}_view v)`,
+        `SELECT v.* FROM ((${t}_from f), ${t}_view v)`,
       ])
         await Promise.resolve(
           expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toThrow("cannot be")
