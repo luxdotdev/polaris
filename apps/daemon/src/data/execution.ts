@@ -11,8 +11,9 @@ import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
 import { sqliteRead } from "./sqlite/client.ts";
-import { mysqlRelations, postgresRelations } from "./readRelations.ts";
-import { hiddenColumns, type ReadCatalog } from "./readVisibility.ts";
+import { closedNote } from "./closedViews.ts";
+import { mysqlRelations, postgresRelations, postgresTables } from "./readRelations.ts";
+import { hiddenByClosedViews, hiddenColumns, type ReadCatalog } from "./readVisibility.ts";
 
 const DriverError = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
@@ -290,11 +291,30 @@ async function credentialColumns(
         })
       : mysqlRelations(tx, sql, mode);
 
-  const catalog = await listed.catch(function unlisted(): ReadCatalog {
-    return { relations: [], unlisted: true };
+  const catalog = await listed.catch(async function unlisted(): Promise<ReadCatalog> {
+    return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
   });
 
-  return hiddenColumns(sql, raw.columns, mode, catalog);
+  return {
+    columns: hiddenColumns(sql, raw.columns, mode, catalog),
+    ...(hiddenByClosedViews(sql, raw.columns, mode, catalog)
+      ? { note: closedNote(catalog.closed ?? []) }
+      : undefined),
+  };
+}
+
+/** The result columns' origins that are tables; none when that can't be read either. */
+async function originTables(tx: TransactionSQL, mode: LexicalMode, raw: RawResult) {
+  if (mode.engine !== "postgres") return [];
+  const ids = raw.columns.flatMap(({ table }) => (Predicate.isNumber(table) ? [table] : []));
+
+  return tx
+    .savepoint(function listTables(inner) {
+      return postgresTables(inner, ids);
+    })
+    .catch(function unlisted() {
+      return [];
+    });
 }
 
 export async function mysqlRead(
@@ -506,11 +526,26 @@ export async function executeRead(pools: DataPools, input: ReadInput, signal: Ab
     rows: decoded.rows.slice(0, input.limit).map((row) => row.slice(0, 256)),
     truncated:
       raw.truncated === true || decoded.rows.length > input.limit || decoded.columns.length > 256,
-    ...(hidden === undefined ? undefined : { hidden }),
+    ...(hidden === undefined ? undefined : { hidden: hidden.columns }),
+    ...(hidden?.note === undefined ? undefined : { hiddenNote: hidden.note }),
   };
 }
 
-export function readEffect(pools: DataPools, input: ReadInput) {
+/** A bounded read of any engine. */
+export interface ReadResult {
+  readonly columns: ReadonlyArray<{ readonly name: string; readonly type: string }>;
+  readonly rows: DataValue[][];
+  readonly truncated: boolean;
+  /** For each column, whether to hide its values; absent unless `redact` was asked for. */
+  readonly hidden?: ReadonlyArray<boolean>;
+  /** Why some are hidden that the database user could have shown to be safe. */
+  readonly hiddenNote?: string;
+}
+
+export function readEffect(
+  pools: DataPools,
+  input: ReadInput
+): Effect.Effect<ReadResult, DataError> {
   if (input.source.engine === "sqlite") {
     const file = input.connection.file;
 

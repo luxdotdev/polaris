@@ -216,3 +216,35 @@ test.skipIf(!databaseUrl("postgres"))(
   },
   60_000
 );
+
+test.skipIf(!databaseUrl("mysql"))(
+  "mysql: a write can't copy a view's columns under other names, however it reads the view (V-521)",
+  async () => {
+    const { admin, name: t, write, close } = writeFixture("mysql");
+
+    try {
+      await admin.unsafe(`CREATE TABLE ${t}(id int PRIMARY KEY, v int) ENGINE=InnoDB`);
+      await admin.unsafe(`CREATE TABLE ${t}_from(id int PRIMARY KEY, v int) ENGINE=InnoDB`);
+      await admin.unsafe(`INSERT INTO ${t}_from VALUES (1, 2)`);
+      await admin.unsafe(`CREATE VIEW ${t}_view AS SELECT id, v FROM ${t}_from`);
+
+      for (const read of [
+        `SELECT * FROM ${t}_view`,
+        `TABLE ${t}_view`,
+        `(TABLE ${t}_view)`,
+        `SELECT 1, (TABLE ${t}_view)`,
+      ])
+        await Promise.resolve(
+          expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toMatchObject({
+            message: "Every table touched by a write or its triggers must use InnoDB.",
+          })
+        );
+
+      expect(await write(`INSERT INTO ${t} TABLE ${t}_from`)).toMatchObject({ affected: 1 });
+    } finally {
+      await admin.unsafe(`DROP VIEW IF EXISTS ${t}_view`);
+      await admin.unsafe(`DROP TABLE IF EXISTS ${t}, ${t}_from`);
+      await close();
+    }
+  }
+);

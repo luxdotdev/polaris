@@ -1,6 +1,7 @@
 /** The tables and views an agent's read touched, listed on its own transaction for redaction. */
 import type { SQL } from "bun";
 import { Array as Arrays, Schema } from "effect";
+import { markClosed, unlistedIn, type Closed } from "./closedViews.ts";
 import { functionCalls, type LexicalMode } from "./guard.ts";
 import { isIdentifier } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
@@ -111,6 +112,19 @@ export async function postgresRelations(
   return { relations, hiddenReads, rowFunctions: await rowFunctions(tx, dotted) };
 }
 
+const Ids = Schema.Array(Schema.Struct({ id: Schema.NumberFromString }));
+
+/** Which of these OIDs are tables and not views, for a read whose tables couldn't be listed. */
+export async function postgresTables(tx: SQL, ids: ReadonlyArray<number>) {
+  const rows = Schema.decodeUnknownSync(Ids)(
+    await tx`
+      SELECT c.oid::pg_catalog.text AS id FROM pg_catalog.pg_class c
+      WHERE c.relkind IN ('r', 'p') AND c.oid::pg_catalog.text = ANY(${ids.map(String)}::pg_catalog.text[])`
+  );
+
+  return rows.map((row) => row.id);
+}
+
 const Names = Schema.Array(Schema.Struct({ name: Schema.String }));
 
 /** Whether a name is a function that neither PostgreSQL nor an extension supplies. */
@@ -147,11 +161,20 @@ async function rowFunctions(tx: SQL, names: ReadonlyArray<string>) {
   return rows.map((row) => row.name);
 }
 
+/** What the MySQL catalog reads need of a connection. */
+export interface CatalogReader {
+  readonly unsafe: (
+    sql: string,
+    params: string[]
+  ) => PromiseLike<ReadonlyArray<Readonly<Record<string, string | null>>>>;
+}
+
 const MysqlColumns = Schema.Array(
   Schema.Struct({
     schema_name: Schema.String,
     table_name: Schema.String,
     column_name: Schema.String,
+    table_type: Schema.NullOr(Schema.String),
     definition: Schema.NullOr(Schema.String),
   })
 );
@@ -166,17 +189,22 @@ const Routines = Schema.Array(
 
 const marks = (values: ReadonlyArray<string>) => values.map(() => "?").join(",");
 
-/** One relation per table from its column rows; a definition the user may not read is empty. */
+/**
+ * One relation per table from its column rows. A view whose definition the user may not read has an
+ * empty one, in MySQL and MariaDB; a table has none, and only its type tells the two apart.
+ */
 const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
   Object.entries(Arrays.groupBy(rows, (row) => `${row.schema_name}\0${row.table_name}`)).map(
     ([key, columns]) => {
-      const { schema_name: schema, table_name: name, definition } = columns[0];
+      const { schema_name: schema, table_name: name, table_type: type, definition } = columns[0];
+      const unread = definition === null || definition === "";
 
       const relation: ReadRelation = {
         schema,
         name,
         columns: columns.map((column) => ({ name: column.column_name })),
-        ...(definition === null || definition === "" ? undefined : { definition }),
+        ...(unread ? undefined : { definition }),
+        ...(unread && (type === null || type === "VIEW") ? { closed: true } : undefined),
       };
 
       return [key, relation] as const;
@@ -200,7 +228,7 @@ interface Reached {
 
 /** The tables and views some SQL names, and those the views are made of. */
 async function reach(
-  tx: SQL,
+  tx: CatalogReader,
   sql: ReadonlyArray<string>,
   schemas: ReadonlyArray<string>,
   mode: LexicalMode
@@ -229,8 +257,11 @@ async function reach(
     const rows = Schema.decodeUnknownSync(MysqlColumns)(
       await tx.unsafe(
         `SELECT CAST(c.TABLE_SCHEMA AS CHAR) AS schema_name, CAST(c.TABLE_NAME AS CHAR) AS table_name,
-          CAST(c.COLUMN_NAME AS CHAR) AS column_name, CAST(v.VIEW_DEFINITION AS CHAR) AS definition
+          CAST(c.COLUMN_NAME AS CHAR) AS column_name, CAST(t.TABLE_TYPE AS CHAR) AS table_type,
+          CAST(v.VIEW_DEFINITION AS CHAR) AS definition
         FROM information_schema.COLUMNS c
+        LEFT JOIN information_schema.TABLES t
+          ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
         LEFT JOIN information_schema.VIEWS v
           ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME
         WHERE LOWER(c.TABLE_NAME) IN (${marks(names)})
@@ -253,20 +284,24 @@ async function reach(
 
 /** MySQL lists no locks to a reader, so tables are found by name, a view's from its definition. */
 export async function mysqlRelations(
-  tx: SQL,
+  tx: CatalogReader,
   sql: string,
   mode: LexicalMode
 ): Promise<ReadCatalog> {
   const { relations, views, cut } = await reach(tx, [sql], [], mode);
+  const marked = markClosed([...relations.values()], mode);
+  const calls = cut ? READS_CREDENTIAL : await routineReads(tx, sql, views, mode);
 
   return {
-    relations: [...relations.values()],
-    hiddenReads: cut || (await routineReads(tx, sql, views, mode)),
+    relations: marked.relations,
+    hiddenReads: calls.credential,
+    closedReads: calls.closed.length > 0,
+    closed: [...marked.closed, ...calls.closed],
   };
 }
 
 /** The stored functions with these names that the user may see. */
-const routinesNamed = async (tx: SQL, names: ReadonlyArray<string>) =>
+const routinesNamed = async (tx: CatalogReader, names: ReadonlyArray<string>) =>
   Schema.decodeUnknownSync(Routines)(
     await tx.unsafe(
       `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
@@ -291,18 +326,54 @@ const storedCalls = ({ schema, text }: ViewText, mode: LexicalMode) =>
     return [routineKey(within, token.lower)];
   });
 
+interface RoutineReads {
+  readonly credential: boolean;
+  /** What the functions read that can't be traced. */
+  readonly closed: ReadonlyArray<Closed>;
+}
+
+const READS_CREDENTIAL: RoutineReads = { credential: true, closed: [] };
+
+/** The functions' reads of tables: a credential column, or a view that can't be traced. */
+const bodyReads = (
+  rows: ReadonlyArray<{ readonly schema: string; readonly body: string }>,
+  reached: Reached,
+  mode: LexicalMode
+): RoutineReads => {
+  const { relations, closed } = markClosed([...reached.relations.values()], mode);
+  const credentials = new Credentials({ relations }, mode);
+
+  return {
+    credential:
+      reached.cut ||
+      relations.some(
+        (relation) =>
+          relation.closed !== true &&
+          (credentials.of(relation).size > 0 ||
+            // The user may see only some of a view's columns, and a function takes any.
+            (relation.definition !== undefined &&
+              credentials.spreads(readTokens(relation.definition, mode) ?? [])))
+      ),
+    closed: [
+      ...closed,
+      ...rows.flatMap(({ schema, body }) => unlistedIn(body, schema, relations, mode)),
+    ],
+  };
+};
+
 /**
  * Whether a stored function the SQL calls, or one that calls, reads a credential or can't be read.
  * What a function declares (`NO SQL`) isn't checked by MySQL, so it isn't trusted here.
  */
 async function routineReads(
-  tx: SQL,
+  tx: CatalogReader,
   sql: string,
   used: ReadonlyArray<ViewText>,
   mode: LexicalMode
-) {
+): Promise<RoutineReads> {
   const asked = new Set<string>();
   const listed = new Set<string>();
+  const closed: Closed[] = [];
   let texts: ReadonlyArray<string> = [sql];
   let views = used;
 
@@ -321,28 +392,37 @@ async function routineReads(
     for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
 
     if (views.some((view) => storedCalls(view, mode).some((call) => !listed.has(call))))
-      return true;
+      return READS_CREDENTIAL;
 
-    if (rows.length === 0) return false;
-    const bodies = rows.flatMap(({ definition }) => (definition === null ? [] : [definition]));
+    if (rows.length === 0) return { credential: false, closed };
 
-    if (bodies.length < rows.length || bodies.some((body) => opaque(body, mode))) return true;
+    const read = rows.flatMap(({ schema_name: schema, definition: body }) =>
+      body === null ? [] : [{ schema, body }]
+    );
+
+    const bodies = read.map(({ body }) => body);
+
+    if (bodies.length < rows.length || bodies.some((body) => opaque(body, mode)))
+      return READS_CREDENTIAL;
 
     const schemas = rows.map((row) => row.schema_name);
     const reached = await reach(tx, bodies, schemas, mode);
-    const behind = [...reached.relations.values()];
-    const credentials = new Credentials({ relations: behind }, mode);
+    const reads = bodyReads(read, reached, mode);
 
-    if (reached.cut || behind.some((relation) => credentials.of(relation).size > 0)) return true;
+    if (reads.credential) return READS_CREDENTIAL;
+    closed.push(...reads.closed);
     texts = bodies;
     views = reached.views;
   }
 
-  return true;
+  return READS_CREDENTIAL;
 }
 
-/** A function body that names a credential column, calls a procedure or can't be split. */
+/** A function body that names a credential column, calls a procedure, has an ODBC `{oj …}` or can't be split. */
 const opaque = (sql: string, mode: LexicalMode) =>
   readTokens(sql, mode)?.some(
-    (token) => credentialColumn(token.lower) || (token.kind === "word" && token.lower === "call")
+    (token) =>
+      credentialColumn(token.lower) ||
+      (token.kind === "word" && token.lower === "call") ||
+      (token.kind === "symbol" && token.lower === "{")
   ) ?? true;

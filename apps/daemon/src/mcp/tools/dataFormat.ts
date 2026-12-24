@@ -207,9 +207,11 @@ export const queryView = (result: AgentQueryResult, known: Known = [], sql?: str
         ? `${countRows(kept)} shown`
         : `${kept} of ${countRows(result.total)}`;
 
-    const summary = [header, ...(widthDrop || result.truncated ? [`${shown}; ${hint}`] : [])].join(
-      "\n"
-    );
+    const summary = [
+      header,
+      ...(widthDrop || result.truncated ? [`${shown}; ${hint}`] : []),
+      ...(result.hiddenNote === undefined ? [] : [safeDataText(result.hiddenNote, known)]),
+    ].join("\n");
 
     const keptRows = rows.slice(0, kept).map((row) => row.slice(0, keptColumns));
     const keptHeaders = columns.slice(0, keptColumns);

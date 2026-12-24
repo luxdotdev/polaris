@@ -13,13 +13,20 @@ const Names = Schema.Array(Schema.Struct({ name: Schema.String }));
 
 const unquote = (s: string) => (s.startsWith("`") ? s.slice(1, -1).replaceAll("``", "`") : s);
 
+const READS = new Set(["UPDATE", "INTO", "FROM", "JOIN"]);
+
+const DDL = new Set(["CREATE", "TEMPORARY", "ALTER", "DROP", "TRUNCATE", "RENAME", "LOCK"]);
+
 function mysqlReferences(sql: string, source: DataSource, mode: LexicalMode) {
   refuseCommaJoins(sql, mode);
   const tokens = sqlTokens(sql, mode);
   const references: string[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
-    if (!["UPDATE", "INTO", "FROM", "JOIN"].includes(tokens[i]!.word)) continue;
+    const { word } = tokens[i]!;
+
+    // `INSERT … TABLE t` reads t; `ALTER TABLE t` names the table it changes.
+    if (word === "TABLE" ? DDL.has(tokens[i - 1]?.word ?? "") : !READS.has(word)) continue;
     const raw = tokens[i + 1]?.raw;
 
     if (!raw || raw === "(") continue;

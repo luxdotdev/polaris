@@ -135,3 +135,24 @@ test("a column named for a credential with a qualifier after it is hidden (V-233
   ))
     expect(dataValue("visible", name, []), name).toBe("visible");
 });
+
+test("a read says why a view's values are hidden, in its text and its data (V-521)", () => {
+  const hiddenNote = "Some values are [redacted] because of a view.";
+
+  const result = Object.assign(
+    new QueryResult({
+      queryId: "q",
+      columns: [{ name: "p", type: "text" }],
+      rows: [["[redacted]"]],
+      returned: 1,
+      rowCount: 1,
+      truncated: false,
+      elapsedMs: 1,
+    }),
+    { credentialsHidden: true, hiddenNote }
+  );
+
+  const view = queryView(result);
+  expect(view.text).toEndWith(`\n${hiddenNote}`);
+  expect(view.data.summary).toEndWith(`\n${hiddenNote}`);
+});

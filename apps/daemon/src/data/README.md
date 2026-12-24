@@ -119,8 +119,16 @@ tables and views the statement names, since neither driver gives a column's orig
 traced to a table is judged by that table's column. One without an origin is hidden when the
 statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
 or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
-only a plain column under its own name is shown. A MySQL view whose definition the user may not read counts by its
-own column names. A stored function of the user's own may have read anything behind it: PostgreSQL's
+MySQL and SQLite reads hide everything, and PostgreSQL shows only a plain column of a table (not of a view)
+under its own name.
+
+A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
+hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a
+closed view, or a table or column the user's catalog doesn't list. Tables are told from views by `TABLE_TYPE`, so
+they are unaffected. The agent's result says which grant lets Polaris check the view. PostgreSQL and SQLite show a
+view's definition to every user, so they have no closed views.
+
+A stored function of the user's own may have read anything behind it: PostgreSQL's
 locks show which tables, and MySQL's function bodies are followed, whatever they declare.
 
 Remote agent reads use the Agent Session machine's Data Source Approval. The
