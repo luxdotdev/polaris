@@ -4,14 +4,20 @@ import { getDocument, PDFWorker, PDFDataRangeTransport } from "pdfjs-dist";
 import { pdfError } from "./model.ts";
 import type { BinaryFile } from "../index.ts";
 
-const assets = import.meta.glob<string>(
-  "../../../../../../node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}/*",
-  { eager: true, query: "?url&no-inline", import: "default" }
-);
+// Read on the first fetch: Vite replaces the glob, and a test importing this module never calls it.
+const assets = () =>
+  import.meta.glob<string>(
+    "../../../../../../node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}/*",
+    {
+      eager: true,
+      query: "?url&no-inline",
+      import: "default",
+    }
+  );
 
 class BundledData {
   async fetch({ filename }: { filename: string }) {
-    const asset = Object.entries(assets).find(([path]) => path.endsWith(`/${filename}`))?.[1];
+    const asset = Object.entries(assets()).find(([path]) => path.endsWith(`/${filename}`))?.[1];
 
     if (!asset) throw new Error(`Missing bundled PDF asset: ${filename}`);
     const response = await fetch(asset);

@@ -1,4 +1,8 @@
-# `bun test` from apps/mobile (the package's test script): the root's temp-root preload, and
-# Bun without the builtins the app's Hermes lacks (src/runtime/hermesBuiltins.preload.ts).
+# `bun test` from apps/mobile (the package's test script): the root's temp-root preload, Bun
+# without the builtins the app's Hermes lacks, and the native packages' one stand-in.
 [test]
-preload = ["../../tooling/test/tmpdir.ts", "./src/runtime/hermesBuiltins.preload.ts"]
+preload = [
+  "../../tooling/test/tmpdir.ts",
+  "./src/runtime/hermesBuiltins.preload.ts",
+  "./src/runtime/native.preload.ts",
+]

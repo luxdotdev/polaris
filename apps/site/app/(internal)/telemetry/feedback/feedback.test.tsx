@@ -1,20 +1,10 @@
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { FeedbackId, decodeFeedbackRecord, type FeedbackRecord } from "@polaris/feedback";
 import { Option, Schema } from "effect";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
-
-let sessionCookie: string | undefined;
-
-void mock.module("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) =>
-      name === "polaris_telemetry_session" && sessionCookie !== undefined
-        ? { name, value: sessionCookie }
-        : undefined,
-  }),
-}));
+import { request } from "../../../../lib/telemetry/nextHeaders.testing";
 
 const { issueSession, SESSION_TTL_S } = await import("../../../../lib/telemetry/adminSession");
 
@@ -179,7 +169,7 @@ beforeEach(() => {
   objects = new Map();
   reads = [];
   listingFails = false;
-  sessionCookie = undefined;
+  request.sessionCookie = undefined;
 });
 
 afterEach(() => {
@@ -224,12 +214,12 @@ describe("the Feedback page's gate", () => {
 
     expect(await digestOf(render(record.id))).toContain(NOT_FOUND);
 
-    sessionCookie = sessionFor("p_member");
+    request.sessionCookie = sessionFor("p_member");
     expect(await digestOf(render(record.id))).toContain(NOT_FOUND);
     expect(await digestOf(generateMetadata())).toContain(NOT_FOUND);
     expect(reads).toEqual([]);
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const html = await render(record.id);
     expect(html).toContain("The Review pane jumps to the top whenever a new Turn arrives.");
     expect(html).toContain("https://linear.app/example/issue/ENG-9001");
@@ -282,7 +272,7 @@ describe("the Feedback page's gate", () => {
   });
 
   test("an unknown, malformed or past-180-days id is a 404 for an admin too", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const old = seed(181, false);
 
     for (const id of [old.id, "2026-12-15_unknown-record", "../../etc", "not-a-dated-id"]) {
@@ -306,7 +296,7 @@ describe("the Feedback index", () => {
     const lapsed = sessionFor("p_admin", Date.now() - (SESSION_TTL_S + 60) * 1000);
 
     for (const cookie of [undefined, sessionFor("p_member"), lapsed]) {
-      sessionCookie = cookie;
+      request.sessionCookie = cookie;
       expect(await digestOf(renderIndex())).toContain(NOT_FOUND);
       expect(await digestOf(indexMetadata())).toContain(NOT_FOUND);
     }
@@ -315,7 +305,7 @@ describe("the Feedback index", () => {
   });
 
   test("lists the last 30 days newest first with kind, area, Linear issue and age", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     seed(31, false, { text: "Too old to list" });
 
     seed(12, false, {
@@ -356,7 +346,7 @@ describe("the Feedback index", () => {
   });
 
   test("one unreadable record is counted and doesn't hide the rest", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     seed(2, false);
     const broken = seed(1, false);
     const brokenKey = [...objects.keys()].find((name) => name.includes(broken.id)) ?? "";
@@ -368,7 +358,7 @@ describe("the Feedback index", () => {
   });
 
   test("a long month shows the newest 100 and says how many there are", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
 
     for (let i = 0; i < 101; i++) seed(5, false, { id: `${dayOf(5)}_extra-${i}` });
     seed(1, false, { text: "Newest" });
@@ -380,7 +370,7 @@ describe("the Feedback index", () => {
   });
 
   test("no Feedback, a failed read and missing storage each say which it is", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     expect(await renderIndex()).toContain("No feedback in the last 30 days.");
 
     listingFails = true;
@@ -400,7 +390,7 @@ describe("the sender", () => {
     );
 
   test("a crafted Account name can't pass for another sender's login or email (ENG-1697)", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
 
     const { id } = seed(1, false, {
       sender: {
@@ -417,7 +407,7 @@ describe("the sender", () => {
   });
 
   test("a name of only direction controls is no name, and an anonymous sender has neither row", async () => {
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const blank = seed(1, false, { sender: { ...SENDER, name: "\u202E \u2069" } });
     expect(rows(await render(blank.id)).get("Display name")).toBe("None");
 
@@ -432,7 +422,7 @@ describe("the sender", () => {
 describe("the diagnostics bundle", () => {
   test("a fresh bundle offers a short-lived link that downloads it for that admin", async () => {
     const record = seed(2, true);
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const link = linkFrom(await render(record.id));
 
     if (link === null) throw new Error("no download link rendered");
@@ -450,16 +440,16 @@ describe("the diagnostics bundle", () => {
     const other = seed(3, true);
     const token = bundleToken(key, record.id, "p_admin", Date.now());
 
-    sessionCookie = undefined;
+    request.sessionCookie = undefined;
     expect((await download(record.id, token)).status).toBe(404);
-    sessionCookie = sessionFor("p_member");
+    request.sessionCookie = sessionFor("p_member");
     expect((await download(record.id, token)).status).toBe(404);
     expect(reads).toEqual([]);
 
-    sessionCookie = sessionFor("p_admin2");
+    request.sessionCookie = sessionFor("p_admin2");
     expect((await download(record.id, token)).status).toBe(404);
 
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const [expires] = token.split(".");
 
     for (const [id, given] of [
@@ -476,7 +466,7 @@ describe("the diagnostics bundle", () => {
 
   test("a link older than five minutes asks for a reload", async () => {
     const record = seed(2, true);
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const stale = bundleToken(key, record.id, "p_admin", Date.now() - BUNDLE_LINK_TTL_S * 1000);
     const response = await download(record.id, stale);
 
@@ -486,7 +476,7 @@ describe("the diagnostics bundle", () => {
 
   test("a bundle past 30 days shows as expired and no longer downloads", async () => {
     const record = seed(31, true);
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const html = await render(record.id);
 
     expect(html).toContain("Diagnostics bundles are kept for 30 days.");
@@ -499,7 +489,7 @@ describe("the diagnostics bundle", () => {
 
   test("a bundle R2 has already deleted is expired, and a changed one is not served", async () => {
     const record = seed(4, true);
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
     const token = bundleToken(key, record.id, "p_admin", Date.now());
     const r2Key = record.diagnostics?.r2Key ?? "";
 
@@ -512,7 +502,7 @@ describe("the diagnostics bundle", () => {
 
   test("Feedback without a bundle says so", async () => {
     const record = seed(1, false);
-    sessionCookie = sessionFor("p_admin");
+    request.sessionCookie = sessionFor("p_admin");
 
     expect(await render(record.id)).toContain("No diagnostics bundle was sent.");
   });

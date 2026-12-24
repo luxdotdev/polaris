@@ -1,29 +1,11 @@
-import { afterEach, expect, jest, mock, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
 import { asideSheetOf } from "../aside/sheetView.ts";
 import { snapshot, turn } from "./daemon.testing.ts";
 import { applySessionItem } from "./fold.ts";
 import { STOPPED_COMPOSER, ThreadLine } from "./threadView.ts";
 import { mount } from "../hookHarness.testing.ts";
-import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
-import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
-
-mockNative();
-
-void mock.module("../composer/ControlRow.tsx", () => ({
-  SendButton: "SendButton",
-  Chevron: "Chevron",
-  ContextRing: "ContextRing",
-  ModelChip: "ModelChip",
-  QuietChip: "QuietChip",
-  SubagentMoons: "SubagentMoons",
-}));
-
-void mock.module("../motion/index.ts", () => ({ haptics: {} }));
-
-void mock.module("../sheet/index.tsx", () => sheetStubs);
-
-void mock.module("../aside/Exchange.tsx", () => ({ Exchange: "Exchange", Pending: "Pending" }));
+import { expand, texts } from "../settings/telemetry/render.testing.ts";
 
 const { AsideSheet } = await import("../aside/AsideSheet.tsx");
 

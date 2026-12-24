@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
 import { createElement } from "react";
-import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
-
-mockNative();
+import { expand, texts } from "../settings/telemetry/render.testing.ts";
 
 const { ContextGate } = await import("./ContextGate.tsx");
 

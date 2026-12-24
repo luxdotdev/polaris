@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { Predicate } from "effect";
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
-
-mockNative();
+import { expand, texts } from "../settings/telemetry/render.testing.ts";
 
 const { StatusFooter, StatusItem } = await import("./parts.tsx");
 

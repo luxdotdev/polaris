@@ -1,60 +1,16 @@
-import { describe, expect, mock, test } from "bun:test";
-import * as celestialCells from "@polaris/ui/celestial";
+import { describe, expect, test } from "bun:test";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { SessionId } from "@polaris/protocol";
 import { rememberStopsSubagents } from "../composer/modelNames.ts";
 import { mount } from "../hookHarness.testing.ts";
-import { type MobileColours, themes } from "../theme/appearance.ts";
+import { themes } from "../theme/appearance.ts";
 import type { MenuAction } from "../menus/model.ts";
 import type { SubagentLine } from "./subagents.ts";
 import { subagentRowStyles } from "./subagentRowStyles.ts";
 
-const Pressable = (): null => null;
+const { Celestial } = await import("../celestial");
 
-const Text = (): null => null;
-
-const View = (): null => null;
-
-const Celestial = (): null => null;
-
-const Markdown = (): null => null;
-
-const MarkdownLine = (): null => null;
-
-// A mock.module of an already-mocked module keeps its first export set, so list every host.
-void mock.module("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => undefined },
-  Settings: { get: () => undefined },
-  ActivityIndicator: View,
-  Keyboard: { dismiss: () => undefined },
-  Linking: { openURL: async () => undefined },
-  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
-  Pressable,
-  ScrollView: View,
-  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-  Switch: View,
-  Text,
-  TextInput: Text,
-  View,
-  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-}));
-
-// The real cells, so later files in the same run still find every export; only the drawing is stubbed.
-void mock.module("../celestial", () => ({
-  ...celestialCells,
-  Celestial,
-  subagentMoon: (index: number) => index,
-}));
-
-void mock.module("../markdown/index.ts", () => ({ Markdown, MarkdownLine }));
-
-void mock.module("../theme/index.ts", () => ({
-  themedStyles:
-    <T>(factory: (c: MobileColours) => T) =>
-    () =>
-      factory(themes.midnight),
-  useTheme: () => ({ colours: themes.midnight }),
-}));
+const { Markdown, MarkdownLine } = await import("../markdown/index.ts");
 
 const { SubagentActions, SubagentRow } = await import("./SubagentRow.tsx");
 
@@ -79,7 +35,7 @@ const elements = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
 /** The words of every Text under `node`. */
 const textOf = (node: ReactNode): string =>
   elements(node)
-    .filter((element) => element.type === Text)
+    .filter((element) => element.type === "Text")
     .map((element) => {
       // SAFETY: the row's Text elements each hold one string.
       const words = element.props.children as string;
@@ -111,7 +67,7 @@ const render = (subagent: SubagentLine, away = false, open = false) => {
   if (open)
     row
       .current()
-      .find((element) => element.type === Pressable)
+      .find((element) => element.type === "Pressable")
       ?.props.onPress?.();
 
   return row.current();
@@ -136,7 +92,7 @@ describe("a Subagent's row", () => {
     "open %p: its own button says %p, apart from the report's links",
     (open, label, shown) => {
       const tree = render(line(), false, open);
-      const buttons = tree.filter((element) => element.type === Pressable);
+      const buttons = tree.filter((element) => element.type === "Pressable");
 
       expect(buttons.map((button) => textOf(button))).toEqual([label]);
       expect(buttons[0]?.props.accessibilityState).toEqual({ expanded: open });
