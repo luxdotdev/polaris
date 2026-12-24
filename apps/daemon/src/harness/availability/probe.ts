@@ -649,9 +649,9 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
   if (entry.kind === "muse" && platform === "win32")
     return {
       report: availability(entry, {
-        status: "not-installed",
+        status: "unsupported",
         version: null,
-        detail: "Muse Code isn't supported on Windows Hosts.",
+        detail: "Muse Code isn't supported on Windows hosts.",
         signInArgv: null,
       }),
     };

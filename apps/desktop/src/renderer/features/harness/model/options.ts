@@ -69,6 +69,7 @@ export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
   ready: "Ready",
   unknown: "Status unknown",
   "not-installed": "Not installed",
+  unsupported: "Not supported",
   "needs-sign-in": "Needs sign-in",
   outdated: "Needs a newer version",
 };
@@ -113,6 +114,7 @@ const setupLine = (probe: Probe): string | null => {
 
     case "ready":
     case "unknown":
+    case "unsupported":
       return null;
   }
 };
@@ -130,7 +132,7 @@ const option = (probe: Probe, listed = isListed(probe)): HarnessOption => {
     minVersion: probe.minVersion,
     setupLine: setupLine(probe),
     detail: probe.status === "ready" ? null : probe.detail,
-    docsUrl: entry?.setup.docsUrl ?? null,
+    docsUrl: probe.status === "unsupported" ? null : (entry?.setup.docsUrl ?? null),
     signInArgv: probe.status === "needs-sign-in" ? probe.signInArgv : null,
     signInKind: probe.status === "ready" ? (probe.signInKind ?? null) : null,
     note: olderThanTestedNote(probe.olderThanTested),
@@ -252,6 +254,8 @@ export const reasonLine = (option: HarnessOption): string => {
       return `${named} · needs ${option.minVersion} or newer`;
     case "not-installed":
       return `${option.name} · not installed`;
+    case "unsupported":
+      return `${option.name} · not supported on this host`;
     case "needs-sign-in":
       return `${named} · needs sign-in`;
     case "unknown":

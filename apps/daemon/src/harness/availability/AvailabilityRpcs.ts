@@ -5,8 +5,9 @@ import {
   HostHarnesses,
   WatchHarnessAvailability,
 } from "@polaris/protocol";
-import { Effect, Option, Stream } from "effect";
+import { Context, Effect, Option, Stream } from "effect";
 import { type Rpc, RpcGroup } from "effect/rpc";
+import { ClientCapabilities } from "../../engine/rpc.ts";
 import { holdsUserAccess } from "../../userAccess/connection.ts";
 import { Availability, HarnessSignIn } from "./Availability.ts";
 
@@ -15,29 +16,38 @@ export class AvailabilityRpcs extends RpcGroup.make(
   WatchHarnessAvailability
 ) {}
 
-const withoutSignInCommands = (report: HostHarnesses) =>
-  new HostHarnesses({
-    checkedAt: report.checkedAt,
-    harnesses: report.harnesses.map((row) =>
-      row.signInArgv === null
-        ? row
-        : new HarnessAvailability({
-            harness: row.harness,
-            status: row.status,
-            version: row.version,
-            minVersion: row.minVersion,
-            signInKind: row.signInKind,
-            connectedProviders: row.connectedProviders ?? null,
-            olderThanTested: row.olderThanTested,
-            detail: row.detail,
-            signInArgv: null,
-            permissionModes: row.permissionModes,
-          })
-    ),
-  });
+const knowsUnsupported = (client: Rpc.ServerClient) =>
+  (Context.getOrUndefined(client.annotations, ClientCapabilities) ?? []).includes(
+    "harness.unsupported-status"
+  );
 
-const visibleTo = (client: Rpc.ServerClient, report: HostHarnesses) =>
-  holdsUserAccess(client.annotations) ? report : withoutSignInCommands(report);
+/** `report` as `client` may see it: sign-in commands need user access, `unsupported` a new Client. */
+const visibleTo = (client: Rpc.ServerClient, report: HostHarnesses) => {
+  const hidesSignIn = !holdsUserAccess(client.annotations);
+  const hidesUnsupported = !knowsUnsupported(client);
+
+  return new HostHarnesses({
+    checkedAt: report.checkedAt,
+    harnesses: report.harnesses.map((row) => {
+      const older = hidesUnsupported && row.status === "unsupported";
+
+      if (!older && !(hidesSignIn && row.signInArgv !== null)) return row;
+
+      return new HarnessAvailability({
+        harness: row.harness,
+        status: older ? "not-installed" : row.status,
+        version: row.version,
+        minVersion: row.minVersion,
+        signInKind: row.signInKind,
+        connectedProviders: row.connectedProviders ?? null,
+        olderThanTested: row.olderThanTested,
+        detail: row.detail,
+        signInArgv: hidesSignIn ? null : row.signInArgv,
+        permissionModes: row.permissionModes,
+      });
+    }),
+  });
+};
 
 /** Requires `Availability`; with `HarnessSignIn`, a refresh also forgets refused sign-ins. */
 export const AvailabilityRpcsLive = AvailabilityRpcs.toLayer(

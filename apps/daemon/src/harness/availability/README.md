@@ -15,10 +15,11 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 
 Checked in this order, stopping at the first that applies:
 
-1. **`not-installed`**: no binary. `signInArgv` is null; Clients can show the catalogue's `setup.install` line and link `setup.docsUrl` when there is a guide. Polaris never installs a Harness.
-2. **`unknown`**: `<binary> --version` failed or did not report a recognized version. `detail` gives a fixed reason, such as a timeout, an exit code, or unrecognized version output. It never includes the CLI’s stderr.
-3. **`outdated`**: the version is below the catalogue entry's `minVersion`. Each Harness accepts only its known, bounded version format; Cursor CLI reports the date without its build hash. Sign-in isn't checked: an old binary may not have the status command.
-4. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below). Claude Code and Codex may also report a known plan or provider classification; raw sign-in labels never leave the probe.
+1. **`unsupported`**: the Harness has no build for this Host's platform, so nothing is run and no install is offered; `detail` says so. Only a Client that announces `harness.unsupported-status` gets it. `AvailabilityRpcs.ts` answers the others with `not-installed` and the same `detail` (ENG-1787).
+2. **`not-installed`**: no binary. `signInArgv` is null; Clients can show the catalogue's `setup.install` line and link `setup.docsUrl` when there is a guide. Polaris never installs a Harness.
+3. **`unknown`**: `<binary> --version` failed or did not report a recognized version. `detail` gives a fixed reason, such as a timeout, an exit code, or unrecognized version output. It never includes the CLI’s stderr.
+4. **`outdated`**: the version is below the catalogue entry's `minVersion`. Each Harness accepts only its known, bounded version format; Cursor CLI reports the date without its build hash. Sign-in isn't checked: an old binary may not have the status command.
+5. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below). Claude Code and Codex may also report a known plan or provider classification; raw sign-in labels never leave the probe.
 
 `signInArgv` is the catalogue's `setup.signInCommand` with the binary the Daemon found as `argv[0]`, for `terminal.open` on the Host. That matters under launchd / systemd, whose PATH often lacks nvm or Homebrew. Polaris never signs in for the user; the Harness does, in its own terminal. Once that terminal exits, a Client asks `harness.availability` with `refresh: true`.
 
@@ -71,7 +72,7 @@ Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 - **Antigravity CLI:** `agy --version` writes nothing, even in an empty home (1.5.21). On macOS, `agy usage --json` (1.5.25) took 2.61 s signed in and exceeded 5 s with outbound networking denied by `sandbox-exec`. Before/after metadata under `~/.gemini/antigravity-cli` showed one file added and 12 changed, including cache, logs, SQLite, and updater metadata. In an empty temporary home it exited in 276 ms with `Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.` on stderr and created 62 files under `.gemini`. The config-directory guard avoids creating those files on a fresh Host.
 - **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does (1.0.89).
 - **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. On macOS, `fx status --json` (0.0.18) took 111 ms signed in; it still reported the same provider count with outbound networking denied (77 ms). The plain run changed metadata on `auth.lock` only. With a temporary home it reported `auth: "missing"` in 68–73 ms, creating `auth.lock` only if `$FX_HOME` already existed.
-- **Muse Code on Windows:** Muse ships only macOS and Linux builds, so a Windows Host reports `not-installed` with "Muse Code isn't supported on Windows Hosts." and runs nothing (ENG-1422).
+- **Muse Code on Windows:** Muse ships only macOS and Linux builds, so a Windows Host reports `unsupported` with "Muse Code isn't supported on Windows hosts." and runs nothing (ENG-1422, ENG-1787).
 - **Muse Code:** `--version` leaves `$XDG_CONFIG_HOME/muse` (default `~/.config/muse`) untouched. The probe disables the launcher’s background updates and automatic login.
 - **Cursor CLI:** `--version` writes `~/.cursor/cli-config.json`, so it runs with `CURSOR_CONFIG_DIR` on an empty scratch directory; both commands also write its compile cache under `~/Library/Caches/cursor-compile-cache`, as every start does. `status` leaves `cli-config.json` unchanged. Measured with 2026.12.01-2cce722.
 
