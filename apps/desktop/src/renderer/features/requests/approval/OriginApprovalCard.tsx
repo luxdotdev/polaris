@@ -84,7 +84,7 @@ export const OriginApprovalCard = ({
           onChange={(s) => setOriginApprovalScope(key, s)}
         />
       )}
-      <ApprovalNote>{originNote(target)}</ApprovalNote>
+      <ApprovalNote underWell={theirs}>{originNote(target, theirs)}</ApprovalNote>
     </ApprovalFrame>
   );
 };

@@ -192,6 +192,15 @@ export const ApprovalFrame = ({
 );
 
 /** The quiet line under the scope. */
-export const ApprovalNote = ({ children }: { readonly children: string }) => (
-  <p className="text-caption text-text-subtle px-[18px] pt-1 pb-3.5">{children}</p>
+/** `underWell`: no scope sits between the target's well and the note. */
+export const ApprovalNote = ({
+  children,
+  underWell,
+}: {
+  readonly children: string;
+  readonly underWell: boolean;
+}) => (
+  <p className={cn("text-caption text-text-subtle px-[18px] pb-3.5", underWell ? "pt-3" : "pt-1")}>
+    {children}
+  </p>
 );

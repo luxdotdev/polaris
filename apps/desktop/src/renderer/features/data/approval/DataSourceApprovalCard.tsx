@@ -115,7 +115,7 @@ export const DataSourceApprovalCard = ({
           onChange={(s) => setApprovalScope(key, s)}
         />
       )}
-      <ApprovalNote>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>
+      <ApprovalNote underWell={theirs}>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>
     </ApprovalFrame>
   );
 };

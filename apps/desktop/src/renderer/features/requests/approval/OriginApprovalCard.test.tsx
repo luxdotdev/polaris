@@ -155,6 +155,8 @@ test("on a Host shared with you it allows this send once, with no scope to pick"
   render(card(fresh(), true));
 
   expect(screen.queryAllByRole("radio")).toEqual([]);
+  expect(screen.getByTestId("origin-approval").textContent).toContain("For this send only.");
+  expect(screen.getByTestId("origin-approval").textContent).not.toContain("Reads only");
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   await waitFor(() =>
     expect(decisions()).toEqual([
