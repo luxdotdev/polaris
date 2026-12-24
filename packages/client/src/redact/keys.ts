@@ -4,7 +4,10 @@ const strongWord =
 
 // A key part that names a credential only as the key's last part (`max_tokens` is a count).
 const weakWord =
-  /token$|^o?auth$|^authentication$|session$|sessid$|^(?:sessionid|signature|sig|pass|pw|sid|jsessionid|jwt|otp|csrf|xsrf|(?:store|key|src|dest|new|old)pass)$/;
+  /token$|^o?auth$|^authentication$|session$|sessid$|^(?:sessionid|signature|sig|pass|pw|sid|jsessionid|jwt|otp|csrf|xsrf|(?:src|dest)?(?:store|key)pass|(?:src|dest|new|old)pass)$/;
+
+// The header a web server sends a session's id in; a bare `sessionId` names a record (V-258).
+const sessionHeader = /(?:^|[.\s])x[-_]session[-_](?:id|token)$/i;
 
 // `key` names a credential after any qualifier but these, which name lookups and orderings.
 const harmlessQualifier =
@@ -15,7 +18,11 @@ const codeQualifier =
 
 // `password_policy` and `secret_name` describe a credential without holding one.
 const metadataWord =
-  /^(?:policy|policies|consent|name|names|length|rules?|required|hint|expiry|expires|expiration|ttl|reset|enabled|count|path|file|type|ref|arn|prompt|strength|age|label|field|format)$/;
+  /^(?:policy|policies|consent|name|names|length|rules?|required|hint|expiry|expires|expiration|ttl|reset|enabled|count|path|file|type|ref|arn|prompt|strength|age|label|field|format|stdin|manager)$/;
+
+// `pageToken`, `cancellationToken`, `eos_token`: a cursor, a signal or a vocabulary entry.
+const harmlessToken =
+  /^(?:page|next|continuation|cancel|cancellation|cursor|pagination|bos|eos|pad|unk)$/;
 
 const valueSuffix = /^(?:value|header|string|b64|base64|raw|hash|data|pem)$/;
 
@@ -48,9 +55,13 @@ export const sensitive = (key: string): boolean => {
 
   if (last > 0 && metadataWord.test(parts[last] ?? "")) return false;
 
-  if (parts.some((part) => strongWord.test(part))) return true;
+  if (sessionHeader.test(key) || parts.some((part) => strongWord.test(part))) return true;
   const head = valueSuffix.test(parts[last] ?? "") ? last - 1 : last;
   const word = parts[head] ?? "";
+
+  // `PAGE_TOKEN` in an environment is a credential for a page.
+  if (word === "token" && /[a-z]/.test(key) && harmlessToken.test(parts[head - 1] ?? ""))
+    return false;
 
   return weakWord.test(word) || qualifiedWord(word, parts[head - 1]);
 };
@@ -58,5 +69,31 @@ export const sensitive = (key: string): boolean => {
 export const querySecret = (key: string) =>
   sensitive(key) || /^(sig|code|key|x-amz-.*)$/i.test(key);
 
-export const vendorToken =
-  /\b(?:sk-[\w-]+|[sr]k_(?:live|test)_\w+|github_pat_\w+|gh[pousr]_\w+|glpat-[\w-]+|xox[a-z]-[\w-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{20,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{0,256}\.[\w-]+\.[\w-]+)\b/;
+// Vendors' own prefixes. A bare `sk-` needs a digit or a known second word: `sk-learn` is a library.
+const vendorTokens = [
+  String.raw`sk-(?:(?:ant|proj|live|test|svcacct|admin|or)-[\w-]+|(?=[\w-]{0,64}\d)[\w-]{16,}|\w{32,})`,
+  String.raw`[sr]k_(?:live|test)_\w+`,
+  String.raw`github_pat_\w+`,
+  String.raw`gh[pousr]_\w+`,
+  String.raw`glpat-[\w-]+`,
+  String.raw`xox[a-z]-[\w-]+`,
+  String.raw`xapp-\d[\w-]{8,}`,
+  "(?:AKIA|ASIA)[A-Z0-9]{16}",
+  String.raw`AIza[\w-]{20,}`,
+  String.raw`ya29\.[\w-]{16,}`,
+  "npm_[A-Za-z0-9]{20,}",
+  "hf_[A-Za-z0-9]{20,}",
+  "whsec_[A-Za-z0-9+/]{20,}",
+  String.raw`SG\.[\w-]{16,}\.[\w-]{16,}`,
+  "SK[0-9a-f]{32}",
+  "do[opr]_v1_[0-9a-f]{32,}",
+  String.raw`pypi-AgE[\w-]{16,}`,
+  "lin_(?:api|oauth)_[A-Za-z0-9]{20,}",
+  "AGE-SECRET-KEY-1[A-Z0-9]{40,}",
+  String.raw`vercel_blob_rw_\w{16,}`,
+].join("|");
+
+// A header that carries a certificate (`x5c`) is long; the cap keeps a run of `eyJ-` linear.
+const jwt = String.raw`(?<![A-Za-z0-9])eyJ[\w-]{0,4096}\.[\w-]+\.[\w-]+`;
+
+export const vendorToken = new RegExp(String.raw`(?:\b(?:${vendorTokens})|${jwt})\b`);

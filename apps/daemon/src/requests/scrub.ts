@@ -11,18 +11,57 @@ const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 const isObject = (value: Json): value is { readonly [key: string]: Json } =>
   Predicate.isObject(value) && !Array.isArray(value);
 
+// An OAuth token request: its `code` buys a token, and `code_verifier` proves who asked.
+const grantSecret = /^(?:code|code_?verifier|device_?code|assertion|client_?assertion)$/i;
+
+const isGrant = (value: { readonly [key: string]: Json }): boolean =>
+  Object.hasOwn(value, "grant_type") || Object.hasOwn(value, "grantType");
+
+const nameField = /^(?:name|key|header|header_?name|field|param|parameter|variable|env|k)$/i;
+
+const valueField = /^(?:value|val|v|header_?value)$/i;
+
+// `{"name":"password","value":"x"}`: the redactor would hide the value as text, and break the JSON.
+const namesSecret = (value: { readonly [key: string]: Json }): boolean =>
+  Object.entries(value).some(
+    ([key, child]) => nameField.test(key) && Predicate.isString(child) && sensitive(child)
+  );
+
+const isEmpty = (value: Json): boolean =>
+  value === null || value === "" || Predicate.isBoolean(value);
+
+// `["password", "x"]` and argv's `"--password", "x"`, as `redactText` reads them.
+const scrubItem = (child: Json, items: ReadonlyArray<Json>, index: number): Json => {
+  const name = items[index - 1];
+
+  const named =
+    Predicate.isString(name) && (index === 1 || name.startsWith("-")) && sensitive(name);
+
+  return named && Predicate.isString(child) && child !== "" ? REDACTED : scrubJson(child);
+};
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
 
-  if (Array.isArray(value)) return value.map(scrubJson);
+  if (Array.isArray(value)) {
+    const items: ReadonlyArray<Json> = value;
+
+    return items.map((child, index) => scrubItem(child, items, index));
+  }
 
   if (!isObject(value)) return value;
+
+  const grant = isGrant(value);
+  const named = namesSecret(value);
+
+  const secret = (key: string) =>
+    sensitive(key) || (grant && grantSecret.test(key)) || (named && valueField.test(key));
 
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       key,
-      sensitive(key) && child !== null && child !== "" ? REDACTED : scrubJson(child),
+      secret(key) && !isEmpty(child) ? REDACTED : scrubJson(child),
     ])
   );
 };

@@ -4,7 +4,8 @@ export const marker = "[redacted]";
 /**
  * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
  * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
- * attribute's value that is only the marker: what follows it is the rest of the tag.
+ * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
+ * value past other fields, which are scanned on their own.
  */
 export type Range = {
   readonly start: number;
@@ -12,6 +13,7 @@ export type Range = {
   readonly keep?: boolean;
   readonly after?: number;
   readonly whole?: boolean;
+  readonly later?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -93,7 +95,7 @@ const noLine = { text: "", from: 0, end: 0 };
 let lineCache = noLine;
 
 // Where a far-off closing quote is, by where its value starts; -1 when there is none.
-const farQuotes = new Map<number, number>();
+let farQuotes = new Map<number, number>();
 
 /**
  * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
@@ -103,6 +105,22 @@ export const forgetText = () => {
   lineCache = noLine;
 
   if (farQuotes.size > 0) farQuotes.clear();
+};
+
+/** Run `scan` over another text, such as a decoded copy, without touching what is remembered of this one. */
+export const scanApart = <A>(scan: () => A): A => {
+  const line = lineCache;
+  const quotes = farQuotes;
+
+  lineCache = noLine;
+  farQuotes = new Map();
+
+  try {
+    return scan();
+  } finally {
+    lineCache = line;
+    farQuotes = quotes;
+  }
 };
 
 /** The next `quote` (as spelled: `"` or `\\"`) from `from` on, across lines; -1 when there is none. */
@@ -230,7 +248,23 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   return end;
 };
 
+/** The first line of a private key, or of any other PEM block. */
+export const blockBegin = /-----BEGIN|---- BEGIN/i;
+
+const privateBegin = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/iy;
+
+const privateEnd = /----[- ]END[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/gi;
+
+/** Past the block that begins at `from`. A private key ends at its own END line only, or with the text. */
 export const pemEnd = (text: string, from: number): number => {
+  const body = endOf(privateBegin, text, from);
+
+  if (body > from) {
+    privateEnd.lastIndex = body;
+
+    return privateEnd.test(text) ? privateEnd.lastIndex : text.length;
+  }
+
   const end = text.indexOf("-----END", from);
 
   if (end < 0) return text.length;
@@ -239,11 +273,30 @@ export const pemEnd = (text: string, from: number): number => {
   return close < 0 ? text.length : close + 5;
 };
 
+// `"""`, `'''` and the same escaped: a TOML or Python string that runs over lines.
+const tripleQuote = /(\\{0,7}["'])\1\1/y;
+
+// Past a triple-quoted string; `start` when none opens there or it never closes.
+const tripleEnd = (text: string, start: number): number => {
+  const open = endOf(tripleQuote, text, start);
+
+  if (open === start) return start;
+  const quote = text.slice(start, open);
+  const close = nextQuote(text, quote, open);
+
+  return close < 0 ? start : close + quote.length;
+};
+
 export const valueEnd = (text: string, start: number, stop: Stop): number => {
+  const triple = tripleEnd(text, start);
+
+  if (triple > start) return triple;
   const open = openLength(text, start);
 
-  if (text.startsWith("-----BEGIN", start + open)) {
-    const pemClose = pemEnd(text, start);
+  const block = text.slice(start + open, start + open + 10);
+
+  if (blockBegin.test(block)) {
+    const pemClose = pemEnd(text, start + open);
 
     const end = text.startsWith(text.slice(start, start + open), pemClose)
       ? pemClose + open
