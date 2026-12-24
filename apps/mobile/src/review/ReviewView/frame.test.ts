@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { mount } from "../../hookHarness.testing.ts";
-import { expand, mockNative, texts } from "../../settings/telemetry/render.testing.ts";
+import { expand, texts } from "../../settings/telemetry/render.testing.ts";
 import type { ReviewFrameProps } from "./Frame.tsx";
 import type { AcceptState } from "../model.ts";
 import { ReplyView } from "../reply.ts";
-
-mockNative();
 
 const { ReviewFrame } = await import("./Frame.tsx");
 

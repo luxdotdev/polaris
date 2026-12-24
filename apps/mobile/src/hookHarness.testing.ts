@@ -152,9 +152,20 @@ const useSyncExternalStore = <T>(
   return snapshot();
 };
 
+/** A context's value as its Provider last set it, else its default, as a renderer reads it. */
+const useContext = <T>(context: React.Context<T>): T =>
+  // SAFETY: react 19.3.0 (pinned) keeps a context's current value in `_currentValue`.
+  (context as React.Context<T> & { readonly _currentValue: T })._currentValue;
+
+let ids = 0;
+
+const useId = () => slot(() => ({ id: `test-id-${(ids += 1)}` })).id;
+
 /** What React's hooks call while a mounted function renders; a hook left out here throws. */
 const dispatcher = {
   useState,
+  useContext,
+  useId,
   useEffect,
   useLayoutEffect: useEffect,
   useMemo: memo,
@@ -180,6 +191,9 @@ export interface Mounted<T> {
   /** Lets pending promises settle, and the renders they cause run. */
   readonly settle: () => Promise<void>;
 }
+
+/** What `fn` returns, run once where hooks work: a component's own render, unmounted. */
+export const rendered = <T>(fn: () => T): T => mount(fn).current();
 
 /** Renders `fn` now and again whenever its state changes. */
 export const mount = <T>(fn: () => T): Mounted<T> => {

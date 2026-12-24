@@ -226,18 +226,22 @@ const sizeOf = (path: string) =>
     return head === null ? null : imageSize(head);
   });
 
+const nodeDirectories = { mkdir, readdir, rmdir };
+
 const isEnoent = (cause: unknown) => hasErrnoCode(cause) && cause.code === "ENOENT";
 
-const listDirs = async (dir: string): Promise<Array<string>> => {
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
+const listDirsVia =
+  (read: typeof readdir) =>
+  async (dir: string): Promise<Array<string>> => {
+    try {
+      const entries = await read(dir, { withFileTypes: true });
 
-    return entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
-  } catch (cause) {
-    if (isEnoent(cause)) return [];
-    throw cause;
-  }
-};
+      return entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
+    } catch (cause) {
+      if (isEnoent(cause)) return [];
+      throw cause;
+    }
+  };
 
 export interface AttachmentStoreOptions {
   /** Staging root; defaults to `paths().staging`. */
@@ -250,6 +254,8 @@ export interface AttachmentStoreOptions {
   readonly maxBytes?: number;
   /** Clock, for tests. */
   readonly now?: () => number;
+  /** The directory calls a removal can race, which a test pauses between. */
+  readonly directories?: Pick<typeof import("node:fs/promises"), "mkdir" | "readdir" | "rmdir">;
 }
 
 export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
@@ -257,6 +263,8 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
     const root = options.root ?? paths().staging;
     const settingsPath = options.settingsPath ?? join(paths().root, "attachment-settings.json");
     const now = options.now ?? Date.now;
+    const { mkdir, readdir, rmdir } = options.directories ?? nodeDirectories;
+    const listDirs = listDirsVia(readdir);
     const maxBytes = options.maxBytes ?? MAX_ATTACHMENT_BYTES;
 
     const tooLarge = (name: string) =>

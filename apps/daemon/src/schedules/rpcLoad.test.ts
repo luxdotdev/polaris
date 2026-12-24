@@ -1,25 +1,20 @@
 /** The time reader's first load fails: its cause is logged, and the next words load it again. */
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ScheduleRpcs, ScheduleTimeReaderUnavailable } from "@polaris/protocol";
 import { Effect, Layer, Logger, Predicate, Stream } from "effect";
 import { RpcMiddleware, RpcTest } from "effect/rpc";
 import { Availability } from "../harness/availability/Availability.ts";
 import { ConnectionActor, userActor } from "../transport/actor.ts";
-import { scheduleHandlersLive } from "./rpc.ts";
+import { scheduleHandlersLive, TimeReaderModule } from "./rpc.ts";
 import { schedulesTest } from "./testing.ts";
-import { scheduleTimeReaderLive } from "./timeReader/service.ts";
-
-const live = scheduleTimeReaderLive;
 
 let failures = 0;
 
-await mock.module("./timeReader/service.ts", () => ({
-  scheduleTimeReaderLive: (...args: Parameters<typeof live>) => {
-    if (failures-- > 0) throw new Error("EMFILE: too many open files");
+const loadTimeReader = async () => {
+  if (failures-- > 0) throw new Error("EMFILE: too many open files");
 
-    return live(...args);
-  },
-}));
+  return import("./timeReader/service.ts");
+};
 
 class Caller extends RpcMiddleware.Service<Caller>()("test/ScheduleLoadCaller") {}
 
@@ -60,6 +55,7 @@ test("a failed load of the time reader logs its cause, and the next words are re
           asUser
         )
       ),
+      Effect.provideService(TimeReaderModule, loadTimeReader),
       Effect.provideService(Logger.CurrentLoggers, new Set([logger]))
     )
   );

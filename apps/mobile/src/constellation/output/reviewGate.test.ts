@@ -2,10 +2,8 @@ import { expect, test } from "bun:test";
 import { RiskSummaryId } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { createElement } from "react";
-import { expand, mockNative, press, texts } from "../../settings/telemetry/render.testing.ts";
+import { expand, press, texts } from "../../settings/telemetry/render.testing.ts";
 import { ReviewShown, type ReviewShownInput, reviewShownOf } from "./reviewShown.ts";
-
-mockNative();
 
 const { ReviewGate } = await import("./ReviewGate.tsx");
 
