@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CrashSignature } from "@polaris/feedback";
-import { TelemetryQueryError } from "@polaris/telemetry/query";
+import { aplColumn, TelemetryQueryError } from "@polaris/telemetry/query";
 import { Schema } from "effect";
 import { createAxiomCrashSource, queryInBatches, SUMMARY_LIMIT, TRUNCATED_LIMIT } from "./axiom";
 import { crashIssueUuid } from "./format";
@@ -65,6 +65,76 @@ function table(fields: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<
   });
 }
 
+/** An installation's live Reports, one a day on `activeDays` days up to `DAY`. */
+interface Installation {
+  /** Days before `DAY` it registered. */
+  readonly age: number;
+  readonly activeDays: number;
+}
+
+const dayBefore = (days: number) => Date.parse(`${DAY}T00:00:00Z`) - days * 86_400_000;
+
+const COMPARE = new Map<string, (a: number | string, b: number | string) => boolean>([
+  ["==", (a, b) => a === b],
+  ["<=", (a, b) => a <= b],
+  [">=", (a, b) => a >= b],
+]);
+
+/** Whether `row` meets every condition of one APL `where` line; an unknown one throws. */
+function meets(line: string, row: ReadonlyMap<string, number | string>) {
+  const valueOf = (term: string) => {
+    const time = /^datetime\((.+)\)$/.exec(term)?.[1];
+    const text = /^"(.*)"$/.exec(term)?.[1];
+    const literal = time === undefined ? text : Date.parse(time);
+    const value = row.get(term) ?? literal ?? (/^\d+$/.test(term) ? Number(term) : undefined);
+
+    if (value === undefined) throw new Error(`the fake Axiom can't read ${term} in: ${line}`);
+
+    return value;
+  };
+
+  return line
+    .replace("| where ", "")
+    .split(" and ")
+    .every((condition) => {
+      const [left = "", operator = "", right = ""] = condition.split(/ (==|<=|>=) /);
+
+      if (operator === "") return condition === "isnotnull(registeredDay)";
+      const compare = COMPARE.get(operator);
+
+      if (compare === undefined) throw new Error(`the fake Axiom can't read ${condition}`);
+
+      return compare(valueOf(left), valueOf(right));
+    });
+}
+
+/** The installations the query's own `Established` table keeps. */
+function establishedIn(apl: string, installations: ReadonlyArray<Installation>) {
+  const table = apl.slice(0, apl.indexOf("| project")).split("\n");
+  const grouped = table.findIndex((line) => line.startsWith("| summarize"));
+  const wheres = (lines: ReadonlyArray<string>) => lines.filter((l) => l.startsWith("| where"));
+
+  return installations.filter(({ age, activeDays }) => {
+    const receiptDays = Array.from({ length: activeDays }, (_, i) => dayBefore(i)).filter((day) =>
+      wheres(table.slice(0, grouped)).every((line) =>
+        meets(
+          line,
+          new Map<string, number | string>([
+            [aplColumn("origin"), "live"],
+            ["registeredDay", dayBefore(age)],
+            ["todatetime(receiptDay)", day],
+          ])
+        )
+      )
+    ).length;
+
+    return (
+      receiptDays > 0 &&
+      wheres(table.slice(grouped)).every((l) => meets(l, new Map([["receiptDays", receiptDays]])))
+    );
+  });
+}
+
 interface Crash {
   readonly signature: CrashSignature;
   readonly establishedHosts: number;
@@ -72,6 +142,8 @@ interface Crash {
   readonly combinations?: number;
   /** Rows of registration days, most Hosts first. */
   readonly registeredDays?: number;
+  /** The installations behind it: the query's own conditions then decide the two counts above. */
+  readonly installations?: ReadonlyArray<Installation>;
   /** Signatures each of its Hosts reported in the window, this one included. */
   readonly reported?: number;
 }
@@ -81,8 +153,19 @@ const DAYS = ["2026-12-14", DAY];
 const numberIn = (apl: string, pattern: RegExp) => Number(pattern.exec(apl)?.[1]);
 
 /** Answers the cron's queries over `crashes`, honouring their signature filter, floor and limit. */
-function fakeAxiom(crashes: ReadonlyArray<Crash>) {
+function fakeAxiom(reported: ReadonlyArray<Crash>) {
   const answer = (apl: string) => {
+    const crashes = reported.map((crash) => {
+      if (crash.installations === undefined || !apl.startsWith("let Established")) return crash;
+      const established = establishedIn(apl, crash.installations);
+
+      return {
+        ...crash,
+        establishedHosts: established.length,
+        registeredDays: new Set(established.map(({ age }) => age)).size,
+      };
+    });
+
     const filter = /\| where signature in \((.*)\)/.exec(apl)?.[1];
     const matching = crashes.filter((crash) => !filter || filter.includes(crash.signature));
     const limit = numberIn(apl, /\| limit (\d+)$/);
@@ -298,4 +381,29 @@ test("V-489: Hosts that spread their reports over junk signatures can't keep a r
   });
 
   expect(created[0]?.id).toBe(crashIssueUuid(real));
+});
+
+test("V-459/V-484: an issue opens only for installations 7 days old that reported on 3 days", async () => {
+  const [settled, young, quiet] = [sig(9_010), sig(9_011), sig(9_012)];
+  const { tracker, created } = fakeTracker();
+
+  const crash = (signature: CrashSignature, ages: ReadonlyArray<number>, activeDays: number) => ({
+    signature,
+    establishedHosts: 0,
+    installations: ages.map((age) => ({ age, activeDays })),
+  });
+
+  await syncDailyCrashes({
+    day: DAY,
+    // Each has 3 installations registered on 3 days, so only its age or activity can stop it.
+    crashes: fakeAxiom([
+      crash(settled, [7, 8, 9], 3),
+      crash(young, [4, 5, 6], 3),
+      crash(quiet, [7, 8, 9], 2),
+    ]),
+    isReleased: async () => true,
+    tracker,
+  });
+
+  expect(created.map((issue) => issue.id)).toEqual([crashIssueUuid(settled)]);
 });
