@@ -10,6 +10,7 @@ import {
   event,
   minutesAgo,
   originApproval,
+  question,
   secretRequest,
   session,
   snapshot,
@@ -212,6 +213,22 @@ test("the takeover leaves an attach to the app, even when its line matches", () 
     emptyHostFeed,
     snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [attach])] })
   );
+
+  for (const decision of ["approve", "deny"] as const)
+    expect(
+      confirmedBy(feed, Option.getOrThrow(decodeLiveAnswer({ ...target, decision })))
+    ).toBeNull();
+});
+
+test("the takeover never decides a question, even when its line matches (V-531)", () => {
+  const asked = question("s1", "r1", "git push", ["main"], minutesAgo(1));
+
+  const feed = applyHostItem(
+    emptyHostFeed,
+    snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [asked])] })
+  );
+
+  expect(asked).toMatchObject({ kind: "question", title: target.line });
 
   for (const decision of ["approve", "deny"] as const)
     expect(

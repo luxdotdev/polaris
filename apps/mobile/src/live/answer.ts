@@ -43,8 +43,8 @@ export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): ApprovalRe
           request,
           answer.decision,
           (r) => r.title === answer.line,
-          // The takeover shows the title alone, not the process an attach reads.
-          (r) => r.profileAttach !== undefined
+          // The takeover shows the title alone: no choices, nor the process an attach reads.
+          (r) => r.kind === "question" || r.profileAttach !== undefined
         )
       )
     );
