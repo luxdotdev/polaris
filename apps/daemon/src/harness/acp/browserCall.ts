@@ -42,9 +42,9 @@ const discovery = (harness: AcpKind, call: P.ToolCallFields) => {
 /** Kinds of a built-in file tool, which names the files it touches. */
 const FILE_KINDS: ReadonlySet<P.ToolKind> = new Set(["read", "edit", "delete", "move", "search"]);
 
-/** A shell command, or a file tool that names its files: what no gateway call carries. */
+/** A shell command, or a file tool that names its files; the kind must agree with the input. */
 const nativeCall = (call: P.ToolCallFields) =>
-  P.shellCommand(call) !== null ||
+  (call.kind === "execute" && P.shellCommand(call) !== null) ||
   (call.kind != null &&
     FILE_KINDS.has(call.kind) &&
     ((call.locations ?? []).length > 0 || (call.content ?? []).some((c) => c.type === "diff")));

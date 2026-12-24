@@ -265,6 +265,8 @@ test.each([
   [COPILOT, { name: "call" }],
   [COPILOT, { kind: "read", name: "browser_call" }],
   [COPILOT, { name: "tool_use" }],
+  [COPILOT, { name: "tool_use", rawInput: { command: "bun test" } }],
+  [COPILOT, { kind: "other", name: "tool_use", rawInput: { command: "bun test" } }],
   [COPILOT, { kind: "fetch", name: "tool_use", rawInput: { url: "https://example.test" } }],
 ] as const)("%s limits an ambiguous Browser request %j to one use", (harness, fields) => {
   const policy = permissionPolicy(
