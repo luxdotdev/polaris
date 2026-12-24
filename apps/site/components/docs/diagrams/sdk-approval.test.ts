@@ -14,7 +14,7 @@ test("every documented approval passes the request, so an older Daemon allows a 
     if (path.endsWith(".test.ts")) continue;
     const found = answered(await Bun.file(`${SITE}/${path}`).text());
 
-    if (found.length > 0) shown.set(path, found);
+    if (found.length > 0) shown.set(path.replaceAll("\\", "/"), found);
   }
 
   expect([...shown.keys()].toSorted()).toEqual([
