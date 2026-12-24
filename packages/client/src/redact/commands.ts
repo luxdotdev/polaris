@@ -5,7 +5,6 @@ import {
   endOf,
   isQuote,
   lineEnd,
-  nextIndex,
   quotedEnd,
   type Range,
   recent,
@@ -143,14 +142,12 @@ export const configSet = /\bconfig(?:ure)?[^\S\r\n]+set(?=[^\S\r\n])/;
 const configWord =
   /[^\S\r\n]*(?:"[^"\r\n]{0,256}"|'[^'\r\n]{0,256}'|[^\s=]{1,256})(?=[^\S\r\n]|=)=?/y;
 
-const commandEnd = /[\r\n;&|]/g;
-
-// With a flag between the name and the value, which word is the value is unknown: all of them go.
-const configValue = (text: string, start: number): Range | undefined =>
+// Beside a flag, which word is the name and which the value is unknown: the rest of the line goes.
+const configValue = (text: string, start: number, afterFlag: boolean): Range | undefined =>
   credential(
     text,
     start,
-    text[start] === "-" ? nextIndex(commandEnd, text, start) : valueEnd(text, start, "word")
+    afterFlag || text[start] === "-" ? lineEnd(text, start) : valueEnd(text, start, "word")
   );
 
 /**
@@ -166,7 +163,7 @@ export const configSetCredential = (text: string, offset: number): Range | undef
 
     if (word === "") return;
 
-    if (sensitive(word)) return configValue(text, endOf(spaces, text, end));
+    if (sensitive(word)) return configValue(text, endOf(spaces, text, end), afterFlag);
     const isFlag = word.startsWith("-");
 
     if (!isFlag && !afterFlag) return;

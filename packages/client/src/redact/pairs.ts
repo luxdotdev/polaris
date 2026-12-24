@@ -53,14 +53,11 @@ const keyWith = (escape: string, repeat: string): RegExp =>
 
 export const key = keyWith(unicodeEscape, "*");
 
-// A key can't start inside or after an escape it could hold, or a run of them is read once per escape.
-const inEscape = String.raw`(?<!${entity})(?<!\\(?=x(?!${endingHex})[0-9a-fA-F]{2}))`;
-
 /**
- * `key` that also reads `\xXX` and character entities in a key, up to 1024 of them: more drop the
- * pattern out of the regex JIT. It scans any text a fifth slower.
+ * `key` that also reads `\xXX` and character entities in a key; it scans any text a fifth slower. A
+ * key starts at any of them, so the cap on how many it holds bounds the work and hides nothing.
  */
-export const escapedKey = new RegExp(`${inEscape}${keyWith(anyEscape, "{0,1024}").source}`);
+export const escapedKey = keyWith(anyEscape, "{0,32}");
 
 /** Whether a text holds an escape that only `escapedKey` reads. */
 export const hasRareEscape = (text: string): boolean => text.includes("&#") || text.includes("\\x");

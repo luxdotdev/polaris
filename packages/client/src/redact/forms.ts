@@ -209,7 +209,7 @@ const namesValue = (attribute: Attribute): boolean =>
 
 const attributeRange = (text: string, { start, end, text: inner }: Attribute, inTag: boolean) => {
   // An empty value holds nothing, and a bracketed one (`{password}`) is the key rule's.
-  if (inner === "" || (/^[{[]/.test(inner) && !inner.startsWith(marker))) return;
+  if (inner === "" || (/[{[]/.test(text[start] ?? "") && !inner.startsWith(marker))) return;
 
   if (inTag && inner === marker) return { start, end, keep: true, whole: true };
   const escaped = text[end - 2] === "\\" && text[start] !== "\\";

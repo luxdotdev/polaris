@@ -75,8 +75,13 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ],
   [
     "V-499",
-    "aws configure set aws_secret_access_key --profile p abc123; ls",
-    "aws configure set aws_secret_access_key [redacted]; ls",
+    "aws configure set aws_secret_access_key --profile p 'a;b' abc123",
+    "aws configure set aws_secret_access_key [redacted]",
+  ],
+  [
+    "V-499",
+    "aws configure set --profile token aws_secret_access_key abc123",
+    "aws configure set --profile token [redacted]",
   ],
   ["V-500", "password&#x003D;hunter2", "password&#x003D;[redacted]"],
   ["V-500", "password&#0061;hunter2", "password&#0061;[redacted]"],
@@ -202,6 +207,8 @@ test.each<readonly [string, ReadonlyArray<string>]>([
   ['<login note="a>b" password="hun\nter2"', ["hun", "ter2"]],
   ["<div title=\"<input type='password' value='hunter2'>\">", ["hunter2"]],
   ['<input type="password" value="hun\\"ter2">', ["hun", "ter2"]],
+  ['<input type="password" value="{hunter2">', ["hunter2"]],
+  ['<login password="[hun\nter2">', ["hun", "ter2"]],
   ['<login password="C:\\" token="hun\nter2">', ["ter2"]],
 ])("redactText hides the credential of a malformed or nested tag: %j", (input, secrets) => {
   const once = redactText(input);
@@ -216,6 +223,12 @@ test("a tag with a long quoted value is still read to its end", () => {
   expect(redactText(`<input src="${icon}" value="hunter2" type="password">`)).toBe(
     `<input src="${icon}" value=[redacted] type="password">`
   );
+});
+
+test.each(["&#119;", "\\x70", "a&#x77;"])("a key glued to a long run of %s is read", (unit) => {
+  const run = unit.repeat(5000);
+
+  expect(redactText(`${run}password=hunter2`)).toBe(`${run}password=[redacted]`);
 });
 
 propTest(
