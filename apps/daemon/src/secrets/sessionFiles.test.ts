@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
-import { SessionId, TurnItem } from "@polaris/protocol";
+import { SECRET_MAX_BYTES, SessionId, TurnItem } from "@polaris/protocol";
 import { Effect, Predicate, Redacted, type Scope } from "effect";
 import { callHeading, framedCallTexts, outputTexts } from "../cli/mcpGateway/callFrames.ts";
 import { waitUntil } from "../engine/testing.ts";
@@ -70,8 +79,8 @@ test("on start, an expired secret is deleted and a live one is kept and still re
   const dir = root();
   const segment = Buffer.from(S).toString("hex");
   mkdirSync(join(dir, segment), { recursive: true });
-  const expired = join(dir, segment, "old");
-  const live = join(dir, segment, "new");
+  const expired = join(dir, segment, "0".repeat(32));
+  const live = join(dir, segment, "1".repeat(32));
   writeFileSync(expired, "expired-value", { mode: 0o600 });
   writeFileSync(live, VALUE, { mode: 0o600 });
   const dayAgo = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
@@ -381,9 +390,9 @@ test.skipIf(!posixWritable)(
     const dir = root();
     const segment = join(dir, Buffer.from(S).toString("hex"));
     mkdirSync(segment, { recursive: true });
-    writeFileSync(join(segment, "old"), VALUE, { mode: 0o600 });
+    writeFileSync(join(segment, "0".repeat(32)), VALUE, { mode: 0o600 });
     const dayAgo = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
-    utimesSync(join(segment, "old"), dayAgo, dayAgo);
+    utimesSync(join(segment, "0".repeat(32)), dayAgo, dayAgo);
     chmodSync(segment, 0o500);
 
     // Start-up returns after the first delete failed, with the retry armed.
@@ -391,7 +400,7 @@ test.skipIf(!posixWritable)(
       Effect.gen(function* () {
         const files = yield* sessionSecretFiles(dir, { retryMs: 60_000 });
 
-        return [existsSync(join(segment, "old")), files.redactText(VALUE)] as const;
+        return [existsSync(join(segment, "0".repeat(32))), files.redactText(VALUE)] as const;
       })
     );
 
@@ -418,4 +427,74 @@ test("live secrets that join to the same text still get their own redaction", as
   );
 
   expect(redacted).toBe("[secret] [secret]");
+});
+
+/** A store holding, under a session's directory, each given file. */
+const plant = (dir: string, files: Readonly<Record<string, string>>) => {
+  const session = join(dir, Buffer.from("s9").toString("hex"));
+  mkdirSync(session, { recursive: true });
+
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(session, name), content);
+
+  return session;
+};
+
+const sweepThenRedact = (dir: string, text: string) =>
+  run(Effect.map(sessionSecretFiles(dir), (files) => files.redactText(text)));
+
+test("on start, a planted link is removed and nothing behind it is read or deleted (V-273)", async () => {
+  const parent = root();
+  const dir = join(parent, "store");
+  const victim = join(parent, "victim");
+  mkdirSync(join(victim, "sub"), { recursive: true });
+  writeFileSync(join(victim, "sub", "deep.txt"), "deep");
+  const notes = join(victim, "0".repeat(32));
+  writeFileSync(notes, "broken");
+  const old = (Date.now() - 72 * 60 * 60 * 1000) / 1000;
+  const session = plant(dir, {});
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(victim, join(dir, "61"), kind);
+  symlinkSync(join(victim, "sub"), join(session, "1".repeat(32)), kind);
+
+  expect(await sweepThenRedact(dir, "the build is broken")).toBe("the build is broken");
+  utimesSync(notes, old, old);
+  await sweepThenRedact(dir, "");
+
+  expect(readFileSync(notes, "utf8")).toBe("broken");
+  expect(readFileSync(join(victim, "sub", "deep.txt"), "utf8")).toBe("deep");
+  expect(readdirSync(dir)).toEqual([Buffer.from("s9").toString("hex")]);
+  expect(readdirSync(session)).toEqual([]);
+});
+
+test("on start, only a file the store could have written becomes a live secret (V-273)", async () => {
+  const dir = root();
+
+  const session = plant(dir, {
+    planted: "error-word",
+    [`${"2".repeat(32)}.txt`]: "error-word",
+    ["3".repeat(32)]: `error-word${"x".repeat(SECRET_MAX_BYTES)}`,
+    ["4".repeat(32)]: VALUE,
+  });
+
+  mkdirSync(join(session, "folder"));
+  writeFileSync(join(session, "folder", "kept.txt"), "kept");
+
+  expect(await sweepThenRedact(dir, `an error-word, ${VALUE}`)).toBe("an error-word, [secret]");
+  expect(readFileSync(join(session, "folder", "kept.txt"), "utf8")).toBe("kept");
+});
+
+test("on start, a file dated in the future lives no longer than a new secret (V-273)", async () => {
+  const dir = root();
+  const session = plant(dir, { ["5".repeat(32)]: VALUE });
+  const ahead = Date.now() / 1000 + 365 * 24 * 60 * 60;
+  utimesSync(join(session, "5".repeat(32)), ahead, ahead);
+
+  await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir, { ttlMs: 20 });
+      yield* waitUntil(() => files.redactText(VALUE) === VALUE, undefined, "the secret to expire");
+    })
+  );
+
+  expect(readdirSync(session)).toEqual([]);
 });

@@ -4,14 +4,24 @@
  * by one timer per live secret (and a sweep on start), so an idle Daemon never wakes.
  */
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import {
   createPrivateDirectory,
   setPrivateDacl,
   writePrivateFile,
 } from "../platform/windowsNative.ts";
-import { SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
+import { SECRET_MAX_BYTES, SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
 import { Duration, Effect, Exit, Option, Redacted, Schema, Semaphore } from "effect";
 import { rewriteCallOutput } from "../cli/mcpGateway/callFrames.ts";
 import {
@@ -100,19 +110,36 @@ const sessionOf = (segment: string): SessionId | null =>
     ? SessionId.make(Buffer.from(segment, "hex").toString("utf8"))
     : null;
 
-const remove = (path: string) =>
-  Effect.tryPromise({
-    try: () => rm(path, { force: true, recursive: true, maxRetries: 3 }),
-    catch: failed("could not delete the secret"),
-  });
+const sessionDirectory = (path: string) =>
+  rm(path, { force: true, recursive: true, maxRetries: 3 });
+
+/** Deletes one secret file, or a link in its place; a directory put there isn't ours to empty. */
+const secretFile = async (path: string) => {
+  const info = await lstat(path).catch(() => null);
+
+  if (info?.isDirectory() !== true) await rm(path, { force: true, maxRetries: 3 });
+};
+
+const remove = (path: string, how: (path: string) => Promise<void>) =>
+  Effect.tryPromise({ try: () => how(path), catch: failed("could not delete the secret") });
+
+/** The names `reserve` makes, and the temporary file `write` renames. */
+const SECRET_FILE = /^[0-9a-f]{32}(?:\.tmp)?$/;
 
 /** The longest wait between retries of a failed delete. */
 const MAX_RETRY_MS = 10 * 60 * 1000;
 
-const removeQuietly = (path: string) =>
-  Effect.promise(() =>
-    rm(path, { force: true, recursive: true, maxRetries: 3 }).catch(() => undefined)
-  );
+const lstatOrNull = (path: string) => Effect.promise(() => lstat(path).catch(() => null));
+
+const namesIn = (dir: string) => Effect.promise(() => readdir(dir).catch(() => []));
+
+/** Something in the store Polaris didn't put there: a link is removed, never followed; the rest stays. */
+const leaveUnknown = (path: string, isLink: boolean) =>
+  isLink
+    ? Effect.promise(() => unlink(path).catch(() => undefined))
+    : Effect.logWarning("The secret store holds something Polaris didn't write; it is left alone", {
+        path,
+      });
 
 /** The store, swept and with its timers armed; timers end with the scope. */
 export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
@@ -147,11 +174,12 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
    */
   const removeThen = (
     path: string,
+    how: (path: string) => Promise<void>,
     forget: () => void,
     again: (attempt: number) => Effect.Effect<void>,
     attempt: number
   ): Effect.Effect<void> =>
-    remove(path).pipe(
+    remove(path, how).pipe(
       Effect.andThen(Effect.sync(forget)),
       Effect.catchTag("SessionSecretError", (error) =>
         Effect.logError("A secret file couldn't be deleted; it stays redacted until it is", {
@@ -174,6 +202,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       Effect.suspend(() =>
         removeThen(
           path,
+          secretFile,
           () => {
             for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
           },
@@ -190,6 +219,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       Effect.suspend(() =>
         removeThen(
           join(root, segmentOf(sessionId)),
+          sessionDirectory,
           () => live.delete(sessionId),
           (next) => forgetAttempt(sessionId, next),
           attempt
@@ -221,14 +251,18 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   const sweepFile = (sessionId: SessionId, dir: string, file: string) =>
     Effect.gen(function* () {
       const path = join(dir, file);
-      const info = yield* Effect.promise(() => stat(path).catch(() => null));
+      const info = yield* lstatOrNull(path);
 
-      if (info === null || !info.isFile()) return yield* removeQuietly(path);
+      if (info === null) return;
 
-      const remaining = file.endsWith(".tmp") ? 0 : info.mtimeMs + ttlMs - now();
+      // Any agent can write here, so only a file `write` could have made is read or deleted.
+      if (!info.isFile() || !SECRET_FILE.test(file) || info.size > SECRET_MAX_BYTES)
+        return yield* leaveUnknown(path, info.isSymbolicLink());
+
+      const remaining = file.endsWith(".tmp") ? 0 : Math.min(ttlMs, info.mtimeMs + ttlMs - now());
       const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
 
-      if (value === null) return yield* removeQuietly(path);
+      if (value === null) return yield* discard(path);
 
       if (remaining > 0) return yield* arm(sessionId, path, value, remaining);
       track(sessionId, path, value);
@@ -236,20 +270,19 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     });
 
   // Sweep: delete what expired while the Daemon was down; re-arm the rest.
-  const sessions = yield* Effect.promise(() => readdir(root).catch(() => []));
-
-  for (const name of sessions) {
+  for (const name of yield* namesIn(root)) {
     const sessionId = sessionOf(name);
     const dir = join(root, name);
+    const info = yield* lstatOrNull(dir);
 
-    if (sessionId === null) {
-      yield* removeQuietly(dir);
+    if (info === null) continue;
+
+    if (sessionId === null || !info.isDirectory()) {
+      yield* leaveUnknown(dir, info.isSymbolicLink());
       continue;
     }
 
-    const files = yield* Effect.promise(() => readdir(dir).catch(() => []));
-
-    for (const file of files) yield* sweepFile(sessionId, dir, file);
+    for (const file of yield* namesIn(dir)) yield* sweepFile(sessionId, dir, file);
   }
 
   /** The redaction for the live secrets, rebuilt only when they change. */
