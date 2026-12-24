@@ -263,7 +263,7 @@ test.each([
             constellationId: CID,
             attemptId,
             question: new ConstellationQuestion({
-              id: "base",
+              id: "q1",
               text: "Which branch?",
               to: "user",
               blocking: true,

@@ -10,10 +10,15 @@ import { canonicalPath, samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { CleanupLimits, gitWithin } from "../cleanup/deadline.ts";
 import type { CleanupCandidate } from "../cleanup/inspect.ts";
-import { mirrorsIn, occupancyOf, pathResolver } from "../cleanup/occupancy.ts";
+import {
+  mirrorsIn,
+  occupancyOf,
+  type OccupancySource,
+  pathResolver,
+} from "../cleanup/occupancy.ts";
 import { CleanupReports } from "../cleanup/reports.ts";
 import { finalTask } from "../final.ts";
-import { ConstellationWorktrees } from "../worktrees.ts";
+import { ConstellationWorktrees, transferError } from "../worktrees.ts";
 import { leadRef, ownLeadPath } from "../leadCheckout.ts";
 import { accepted } from "../projections.ts";
 import { placedFor, placementOwner } from "./ownPlacement.ts";
@@ -107,11 +112,23 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
   // Read afresh for each check: occupancy spans every Constellation and session on this Host.
   const real = pathResolver();
 
-  const occupancy = Effect.gen(function* () {
-    const model = yield* store.model;
+  const occupancy: OccupancySource = {
+    read: Effect.gen(function* () {
+      const model = yield* store.model;
 
-    return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), real);
-  });
+      return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), real);
+    }),
+    whileRemoving: (worktree, removal) =>
+      store
+        .whileRemoving(worktree, removal)
+        .pipe(
+          Effect.mapError((error) =>
+            Predicate.isTagged(error, "ServiceError")
+              ? transferError("E-STORE", error.message, true)
+              : error
+          )
+        ),
+  };
 
   const results = yield* worktrees.cleanup(
     graph,

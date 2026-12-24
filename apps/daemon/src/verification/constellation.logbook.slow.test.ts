@@ -278,14 +278,14 @@ const ask = (ref: Reference, taskId: TaskId, index: number): Step =>
         constellationId: CID,
         attemptId: id,
         question: new ConstellationQuestion({
-          id: `q-${index}`,
+          id: `q${index}`,
           to: "lead",
           text: "Which base?",
           blocking: false,
         }),
       }),
     (attempt) => {
-      attempt.open.push(`q-${index}`);
+      attempt.open.push(`q${index}`);
       ref.rows.push(row(taskId, "Question", "worker", attempt.number));
     }
   );

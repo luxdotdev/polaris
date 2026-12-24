@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { WriteApprovalStore } from "./writeApprovalStore.ts";
 import {
   DataSourceApproval,
+  DomainEvent,
+  type Sequence,
   type ApprovalRequest,
   type EventEnvelope,
   type DataSource,
@@ -89,17 +91,43 @@ const upgradeBranchlessRules = (db: Database) => {
 interface SourcePolicy {
   access: DataSource["access"];
   writes: DataSource["writes"];
+  approvedSequence?: number;
 }
 
+type RevokedEarlier = NonNullable<
+  Extract<DomainEvent, { readonly _tag: "DataAccessRevoked" }>["earlier"]
+>;
+
+/** Older Daemons insert positionally into the cursor; keep migration state in its own table. */
+const openCursor = (db: Database) => {
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS data_approval_migration (id INTEGER PRIMARY KEY, revokes_logged INTEGER NOT NULL);`);
+
+    // A new file folds the whole log, so it holds no revoke the log lacks.
+    const created = db
+      .query("INSERT OR IGNORE INTO data_approval_cursor VALUES (1,0)")
+      .run().changes;
+
+    db.query("INSERT OR IGNORE INTO data_approval_migration(id,revokes_logged) VALUES (1,?)").run(
+      created
+    );
+  })();
+};
+
 const decodeTarget = Schema.decodeUnknownSync(Schema.fromJsonString(DataSourceApproval));
+
+const requestServer =
+  "json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?";
 
 export class ApprovalStore {
   readonly writes: WriteApprovalStore;
   constructor(readonly db: Database) {
     this.writes = new WriteApprovalStore(db);
-    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
-      INSERT OR IGNORE INTO data_approval_cursor VALUES (1,0);
-      CREATE TABLE IF NOT EXISTS data_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, reason TEXT);
+    openCursor(db);
+    // The previous Daemon inserts requests positionally.
+    db.exec(`CREATE TABLE IF NOT EXISTS data_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, reason TEXT);
+      CREATE TABLE IF NOT EXISTS data_approval_own_sessions (request TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS data_approval_waiters (request TEXT NOT NULL, session TEXT NOT NULL, turn TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(request,session,turn));
       CREATE TABLE IF NOT EXISTS data_approval_rules (key TEXT PRIMARY KEY, access TEXT NOT NULL, writes TEXT NOT NULL DEFAULT 'off');`);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(data_approval_rules)").all();
@@ -114,16 +142,10 @@ export class ApprovalStore {
 
     if (!columns.some((column) => column.name === "write_locality"))
       db.exec("ALTER TABLE data_approval_rules ADD COLUMN write_locality TEXT");
+
+    if (!columns.some((column) => column.name === "decided_sequence"))
+      db.exec("ALTER TABLE data_approval_rules ADD COLUMN decided_sequence INTEGER");
     upgradeBranchlessRules(db);
-
-    const requests = db
-      .query<{ name: string }, []>("PRAGMA table_info(data_approval_requests)")
-      .all();
-
-    if (!requests.some((column) => column.name === "own_session"))
-      db.exec(
-        "ALTER TABLE data_approval_requests ADD COLUMN own_session INTEGER NOT NULL DEFAULT 0"
-      );
   }
   get cursor() {
     return this.db
@@ -134,7 +156,7 @@ export class ApprovalStore {
     this.db.transaction(() => {
       for (const envelope of events) {
         this.writes.apply(envelope);
-        const { event } = envelope;
+        const { event, sequence } = envelope;
         Match.value(event).pipe(
           Match.tag("ApprovalRequested", ({ request }) => this.opened(request)),
           Match.tag("ApprovalResolved", ({ requestId, decision, actor }) => {
@@ -149,10 +171,7 @@ export class ApprovalStore {
             // A Teammate answers for the session shared with them, never for the Host.
             const teammate = Predicate.isTagged(actor, "Teammate");
 
-            if (teammate)
-              this.db
-                .query("UPDATE data_approval_requests SET own_session=1 WHERE id=?")
-                .run(requestId);
+            if (teammate) this.keepForOwnSession(requestId);
             Match.value(decision).pipe(
               Match.tag("Allow", (choice) => {
                 // A revoke denied it while it waited: the revoke stands, and no rule follows.
@@ -165,7 +184,8 @@ export class ApprovalStore {
                 if (allowed === 1 && choice.remember && !teammate) {
                   this.set(
                     choice.dataScope === "server" ? serverKey(target) : targetKey(target),
-                    "approved"
+                    "approved",
+                    sequence
                   );
                 }
               }),
@@ -174,12 +194,14 @@ export class ApprovalStore {
                   .query("UPDATE data_approval_requests SET status='denied',reason=? WHERE id=?")
                   .run(reason, requestId);
 
-                if (!teammate) this.set(targetKey(target), "denied");
+                if (!teammate) this.set(targetKey(target), "denied", sequence);
               }),
               Match.orElse(() => {})
             );
           }),
-          Match.tag("DataAccessRevoked", ({ target }) => this.revoked(target)),
+          Match.tag("DataAccessRevoked", ({ target, earlier }) =>
+            earlier === undefined ? this.revoked(target) : this.revokedEarlier(target, earlier)
+          ),
           Match.tag("ApprovalWithdrawn", ({ requestId, reason }) => {
             this.db
               .query(
@@ -202,22 +224,92 @@ export class ApprovalStore {
       )
       .run(request.id, request.sessionId, JSON.stringify(request.dataSource));
   }
+  private keepForOwnSession(id: string) {
+    this.db.query("INSERT OR IGNORE INTO data_approval_own_sessions(request) VALUES (?)").run(id);
+    // An old Daemon ignores the scope marker, so it must not find another session's waiter.
+    this.db
+      .query(
+        "DELETE FROM data_approval_waiters WHERE request=?1 AND session<>(SELECT session FROM data_approval_requests WHERE id=?1)"
+      )
+      .run(id);
+  }
   private revoked(target: DataSourceApproval) {
+    const server = [target.engine, target.host, target.port, target.user] as const;
     this.db
       .query("DELETE FROM data_approval_rules WHERE key IN (?,?)")
       .run(targetKey(target), serverKey(target));
     this.db
       .query(
-        "UPDATE data_approval_requests SET status='denied',own_session=0,reason=? WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
+        `DELETE FROM data_approval_own_sessions WHERE EXISTS (
+          SELECT 1 FROM data_approval_requests WHERE id=data_approval_own_sessions.request AND ${requestServer})`
       )
-      .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
+      .run(...server);
+    this.db
+      .query(`UPDATE data_approval_requests SET status='denied',reason=? WHERE ${requestServer}`)
+      .run(ACCESS_REVOKED, ...server);
   }
-  private set(key: string, access: string) {
+  private revokedEarlier(target: DataSourceApproval, { rule, through }: RevokedEarlier) {
     this.db
       .query(
-        "INSERT INTO data_approval_rules(key,access,origin) VALUES (?,?,'decision') ON CONFLICT(key) DO UPDATE SET access=excluded.access,origin='decision'"
+        "DELETE FROM data_approval_rules WHERE key=? AND origin='decision' AND decided_sequence<=?"
       )
-      .run(key, access);
+      .run(rule === "server" ? serverKey(target) : targetKey(target), through);
+  }
+  get revokesLogged() {
+    return (
+      this.db
+        .query<{ logged: number }, []>(
+          "SELECT revokes_logged AS logged FROM data_approval_migration WHERE id=1"
+        )
+        .get()!.logged === 1
+    );
+  }
+  markRevokesLogged() {
+    this.db.exec("UPDATE data_approval_migration SET revokes_logged=1 WHERE id=1");
+  }
+  /** Rules the log (`events`, through `cut`) still folds to and this projection dropped (V-395). */
+  unloggedRevokes(events: ReadonlyArray<EventEnvelope>, cut: Sequence) {
+    const db = new Database(":memory:");
+
+    try {
+      new ApprovalStore(db).apply(events, cut);
+
+      const decided = (from: Database) =>
+        from
+          .query<{ key: string }, []>("SELECT key FROM data_approval_rules WHERE origin='decision'")
+          .all()
+          .map(({ key }) => key);
+
+      const held = new Set(decided(this.db));
+      const dropped = new Set(decided(db).filter((key) => !held.has(key)));
+
+      const targets = db
+        .query<{ target: string }, []>("SELECT target FROM data_approval_requests")
+        .all()
+        .map((row) => decodeTarget(row.target));
+
+      return targets.flatMap((target) =>
+        (["target", "server"] as const).flatMap((rule) =>
+          dropped.delete(rule === "server" ? serverKey(target) : targetKey(target))
+            ? [
+                DomainEvent.cases.DataAccessRevoked.make({
+                  target,
+                  earlier: { rule, through: cut },
+                }),
+              ]
+            : []
+        )
+      );
+    } finally {
+      db.close();
+    }
+  }
+  private set(key: string, access: string, sequence: Sequence) {
+    this.db
+      .query(
+        "INSERT INTO data_approval_rules(key,access,origin,decided_sequence) VALUES (?,?,'decision',?) ON CONFLICT(key) DO UPDATE SET access=excluded.access,origin='decision',decided_sequence=excluded.decided_sequence"
+      )
+      .run(key, access, sequence);
   }
   read(source: DataSource): SourcePolicy {
     if (source.engine === "sqlite") return filePolicy(source);
@@ -229,9 +321,12 @@ export class ApprovalStore {
         writes: DataSource["writes"];
         origin: string;
         write_locality: string | null;
+        decided_sequence: number | null;
       },
       [string]
-    >("SELECT access,writes,origin,write_locality FROM data_approval_rules WHERE key=?");
+    >(
+      "SELECT access,writes,origin,write_locality,decided_sequence FROM data_approval_rules WHERE key=?"
+    );
 
     const exact = query.get(targetKey(target));
     const server = query.get(serverKey(target));
@@ -241,6 +336,9 @@ export class ApprovalStore {
     return {
       access: decision?.origin === "decision" ? decision.access : local ? "read" : "needs-approval",
       writes: exact?.write_locality === source.locality ? exact.writes : local ? "ask" : "off",
+      ...(decision?.access === "approved" && decision.decided_sequence !== null
+        ? { approvedSequence: decision.decided_sequence }
+        : undefined),
     };
   }
   /** The writes policy is this Host's setting, kept here; access is folded from the event log. */
@@ -253,7 +351,10 @@ export class ApprovalStore {
   }
   join(id: string, session: string, turn: string) {
     this.db
-      .query("INSERT OR IGNORE INTO data_approval_waiters(request,session,turn) VALUES (?,?,?)")
+      .query(`INSERT OR IGNORE INTO data_approval_waiters(request,session,turn)
+        SELECT ?1,?2,?3 WHERE NOT EXISTS (
+          SELECT 1 FROM data_approval_own_sessions JOIN data_approval_requests ON id=request
+          WHERE request=?1 AND session<>?2)`)
       .run(id, session, turn);
   }
   consume(id: string, session: string, turn: string, source: DataSource) {
@@ -261,7 +362,9 @@ export class ApprovalStore {
       this.db
         .query(`UPDATE data_approval_waiters SET used=1
       WHERE request=? AND session=? AND turn=? AND used=0 AND EXISTS (
-        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND (own_session=0 OR session=data_approval_waiters.session) AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`)
+        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved'
+        AND (session=data_approval_waiters.session OR NOT EXISTS (SELECT 1 FROM data_approval_own_sessions WHERE request=data_approval_requests.id))
+        AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`)
         .run(id, session, turn, id, targetKey(targetOf(source))).changes === 1
     );
   }
@@ -276,7 +379,9 @@ export class ApprovalStore {
           own_session: number;
         },
         [string]
-      >("SELECT status,reason,session,own_session FROM data_approval_requests WHERE id=?")
+      >(`SELECT status,reason,session,
+        EXISTS (SELECT 1 FROM data_approval_own_sessions WHERE request=id) AS own_session
+        FROM data_approval_requests WHERE id=?`)
       .get(id);
 
     if (!row) return null;

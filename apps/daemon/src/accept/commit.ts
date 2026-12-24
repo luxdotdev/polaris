@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attribution } from "../git/attribution/index.ts";
-import { GitCommandError, gitText, resolveHead, runGit, runGitRaw } from "../git/git.ts";
+import { GitCommandError, gitText, resolveHead, runDiff, runGit, runGitRaw } from "../git/git.ts";
 import { uninterrupted } from "../git/interrupt.ts";
 
 export const COMMITTED_PREFIX = "refs/polaris/committed/";
@@ -93,12 +93,15 @@ export interface CommitOptions {
   readonly createBranch: string | null;
 }
 
+const decoder = new TextDecoder();
+
 const changedPaths = async (root: string, from: string, to: string) =>
-  (await gitText(root, ["diff", "--name-only", "-z", "--no-renames", from, to, "--"]))
+  decoder
+    .decode(
+      (await runDiff(root, ["diff", "--name-only", "-z", "--no-renames", from, to, "--"])).stdout
+    )
     .split("\0")
     .filter((path) => path !== "");
-
-const decoder = new TextDecoder();
 
 /** Sets the scratch index's entry for `path` to what `commit` has there, or removes it. */
 const takeWhole = async (

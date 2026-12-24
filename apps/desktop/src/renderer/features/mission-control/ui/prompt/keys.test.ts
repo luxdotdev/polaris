@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lead, session } from "../../model/fixtures.testing.ts";
+import { lead, place, session } from "../../model/fixtures.testing.ts";
 import { resultRows, type Row } from "../rows.ts";
 import { escapeGoesBack, numberOf, type PromptKey, promptKey } from "./keys.ts";
 import { INITIAL_PROMPT, nextPrompt, type PromptState } from "./state.ts";
@@ -16,7 +16,9 @@ const key = (k: string, patch: Partial<PromptKey> = {}): PromptKey => ({
 
 const leadItem = lead("rollout", 1);
 
-const rows = resultRows([leadItem, session("s1")]);
+const workspace = { ...place("workspace:orchard", "orchard"), hostKey: "studio" };
+
+const rows = resultRows([leadItem, session("s1"), workspace, place("view.review")]);
 
 const rowAt = (n: number): Row => {
   const row = rows[n];
@@ -31,6 +33,7 @@ const [leadRow, workerRow, sessionRow] = [rowAt(0), rowAt(1), rowAt(2)];
 const drilled: PromptState = nextPrompt(INITIAL_PROMPT, {
   type: "drill",
   target: {
+    kind: "lead",
     hostKey: leadItem.hostKey,
     constellationId: leadItem.constellationId,
     sessionId: leadItem.sessionId,
@@ -55,8 +58,9 @@ describe("Tab looks inside a Lead", () => {
     });
   });
 
-  test("on a session it keeps focus in the field and does nothing else", () => {
-    expect(promptKey(key("Tab"), INITIAL_PROMPT, sessionRow)).toEqual({ kind: "stay" });
+  test("on a row with nothing inside it keeps focus in the field and does nothing else", () => {
+    expect(promptKey(key("Tab"), INITIAL_PROMPT, rowAt(4))).toEqual({ kind: "stay" });
+    expect(promptKey(key("Tab"), INITIAL_PROMPT, null)).toEqual({ kind: "stay" });
   });
 
   test("⇧Tab leaves the drill-in; Tab inside it stays put", () => {
@@ -69,6 +73,32 @@ describe("Tab looks inside a Lead", () => {
 
     expect(promptKey(key("Tab", { shift: true }), chip, null)).toEqual({ kind: "back" });
     expect(promptKey(key("Tab", { shift: true }), INITIAL_PROMPT, null)).toEqual({ kind: "stay" });
+  });
+});
+
+describe("Tab looks inside a session or Workspace (ENG-1370)", () => {
+  test("a session's row drills into that session", () => {
+    expect(promptKey(key("Tab"), INITIAL_PROMPT, sessionRow)).toMatchObject({
+      kind: "drill",
+      target: { kind: "session", hostKey: "studio", sessionId: "s1", rowId: sessionRow.id },
+    });
+  });
+
+  test("a Workspace's row drills into it, and a session inside it drills on", () => {
+    const action = promptKey(key("Tab"), INITIAL_PROMPT, rowAt(3));
+
+    expect(action).toMatchObject({
+      kind: "drill",
+      target: { kind: "workspace", hostKey: "studio", workspaceId: "orchard" },
+    });
+
+    if (action?.kind !== "drill") throw new Error("no drill-in");
+    const inside = nextPrompt(INITIAL_PROMPT, { type: "drill", target: action.target });
+
+    expect(promptKey(key("Tab"), inside, sessionRow)).toMatchObject({
+      kind: "drill",
+      target: { kind: "session", sessionId: "s1" },
+    });
   });
 });
 

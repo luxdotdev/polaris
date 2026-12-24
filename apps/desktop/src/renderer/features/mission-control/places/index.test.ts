@@ -68,6 +68,8 @@ const targetOf = (place: Place): string => {
       return place.target.tab;
     case "deep-link":
       return place.target.target;
+    default:
+      throw new Error(`${place.id} is Review's own (review.test.ts), never in the static registry`);
   }
 };
 

@@ -1,142 +1,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { defaultRegistry, preloadSpec, type GeneratorRequest } from "@polaris/command-completion";
+import { preloadSpec } from "@polaris/command-completion";
 import { decodeShellAcceptRequest } from "@polaris/protocol";
 import type { PromptReading } from "../prompt/index.ts";
+import { harness, NONCE } from "./authorship.testing.ts";
 import { createCompletion, GENERATOR_DEBOUNCE_MS } from "./controller.ts";
-import { codePointLength } from "./text.ts";
 
 beforeAll(async () => {
   await preloadSpec("git");
 });
-
-const NONCE = "0123456789abcdef0123456789abcdef";
-
-interface Timer {
-  readonly at: number;
-  readonly fn: () => void;
-  cancelled: boolean;
-}
-
-const harness = () => {
-  let reading: PromptReading = { atPrompt: true, line: "", cursor: 0, anchor: { col: 0, row: 0 } };
-  let now = 0;
-  const timers: Array<Timer> = [];
-  const written: Array<string> = [];
-  const generated: Array<GeneratorRequest> = [];
-
-  const completion = createCompletion({
-    terminalId: "t-authorship",
-    registry: defaultRegistry,
-    reading: () => reading,
-    nonce: () => NONCE,
-    write: (text) => written.push(text),
-    frame: (fn) => fn(),
-    setTimer: (fn, ms) => {
-      const timer: Timer = { at: now + ms, fn, cancelled: false };
-
-      timers.push(timer);
-
-      return () => {
-        timer.cancelled = true;
-      };
-    },
-  });
-
-  completion.configure({
-    runGenerator: async (request) => {
-      generated.push(request);
-
-      return { stdout: "main\nmaster\n", exitCode: 0, truncated: false, cached: false };
-    },
-    cwd: () => "/home/me/repo",
-  });
-  completion.setEnabled(true);
-  completion.announceAccept();
-
-  const show = (line: string, cursor = codePointLength(line)) => {
-    reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
-    completion.changed();
-  };
-
-  const prompt = (signed = true) => {
-    completion.promptBoundary("commandStart", signed);
-    completion.announceAccept();
-    completion.promptBoundary("promptStart", signed);
-    completion.promptBoundary("inputStart", signed);
-    show("");
-  };
-
-  /** Changes the drawn line without a frame, as a reading taken first by noteInput sees it. */
-  const draw = (line: string, cursor = codePointLength(line)) => {
-    reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
-  };
-
-  /** Keys typed but not echoed yet. */
-  const keys = (data: ReadonlyArray<string>) => {
-    for (const k of data) {
-      completion.noteKeystroke();
-      completion.noteInput(k);
-    }
-  };
-
-  /** Data with no key behind it: a paste, which never runs through onKey. */
-  const paste = (text: string) => completion.noteInput(`\x1b[200~${text}\x1b[201~`);
-
-  const type = (data: string, echo: string) => {
-    completion.noteKeystroke();
-    completion.noteInput(data);
-    show(echo);
-  };
-
-  const settle = async () => {
-    advance(GENERATOR_DEBOUNCE_MS);
-    await Bun.sleep(0);
-    await Bun.sleep(0);
-  };
-
-  const key = (k: string) => {
-    let prevented = false;
-
-    const taken = completion.handleKey({
-      key: k,
-      type: "keydown",
-      ctrlKey: false,
-      metaKey: false,
-      altKey: false,
-      shiftKey: false,
-      isComposing: false,
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
-
-    return { taken, prevented };
-  };
-
-  const advance = (ms: number) => {
-    now += ms;
-
-    for (const timer of timers.splice(0))
-      if (timer.at > now) timers.push(timer);
-      else if (!timer.cancelled) timer.fn();
-  };
-
-  return {
-    completion,
-    show,
-    draw,
-    keys,
-    paste,
-    prompt,
-    type,
-    settle,
-    key,
-    advance,
-    written,
-    generated,
-    names: () => completion.view().items.map((i) => i.name),
-  };
-};
 
 describe("authorship across redraws and V-174 bounds", () => {
   test.each(["bash5", "fish3", "fish3-b-only"] as const)(
@@ -358,6 +229,7 @@ describe("authorship across redraws and V-174 bounds", () => {
   test("Enter and Tab never leak to the PTY when a frame is pending (V-176)", () => {
     let reading: PromptReading = {
       atPrompt: true,
+      confirmed: false,
       line: "git che",
       cursor: 7,
       anchor: { col: 9, row: 3 },
@@ -420,12 +292,24 @@ describe("authorship across redraws and V-174 bounds", () => {
     expect(completion.view().open).toBe(false);
 
     // An echo changes the line while a frame is pending: swallow the key and refresh.
-    reading = { atPrompt: true, line: "git chec", cursor: 8, anchor: { col: 10, row: 3 } };
+    reading = {
+      atPrompt: true,
+      confirmed: false,
+      line: "git chec",
+      cursor: 8,
+      anchor: { col: 10, row: 3 },
+    };
     completion.changed();
     flush();
     expect(completion.view().open).toBe(true);
 
-    reading = { atPrompt: true, line: "git ch", cursor: 6, anchor: { col: 8, row: 3 } };
+    reading = {
+      atPrompt: true,
+      confirmed: false,
+      line: "git ch",
+      cursor: 6,
+      anchor: { col: 8, row: 3 },
+    };
     completion.changed();
     expect(frames).toHaveLength(1);
     expect(key("Enter")).toEqual({ taken: true, prevented: true });
@@ -433,7 +317,13 @@ describe("authorship across redraws and V-174 bounds", () => {
     expect(completion.view().open).toBe(true);
 
     // Same for Tab when a pending frame's reading changed.
-    reading = { atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 3 } };
+    reading = {
+      atPrompt: true,
+      confirmed: false,
+      line: "git che",
+      cursor: 7,
+      anchor: { col: 9, row: 3 },
+    };
     completion.changed();
     expect(key("Tab")).toEqual({ taken: true, prevented: true });
     expect(written).toHaveLength(1);

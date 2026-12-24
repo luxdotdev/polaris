@@ -3,19 +3,30 @@ import { marker } from "./scan.ts";
 
 const urlPattern = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+/gi;
 
-// In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, and at an escape.
+// In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, at an escape or an
+// encoded quote, but not at an encoded `&` or `=` (V-253).
+
 // Plain runs are one character class: a group repeated per character overflowed the regex stack (ENG-1516).
 export const urlToken =
-  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s<>"'\\;,|)]+|[;,|)](?![\w.%-]+=)|\\(?![nrt"'`\\]))+/;
+  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s<>"'\\;,|)]+|(?<=&(?:amp|#0{0,4}38|#x0{0,4}26));|(?<!&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]));(?![\w.%-]+=)|[,|)](?![\w.%-]+=)|\\{1,8}(?=u00(?:26|3d))|\\(?!u00(?:22|27)|[nrt"'`\\]))+/;
 
-// Where the first pair starts: `?`, `&`, `#`, `;`, Go's `\u0026`, or a `,` before `key=`.
-const firstPair = /[?&#;]|\\+u0026|,(?=[\w.%+-]+=)/i;
+const encodedAmpersand = String.raw`&(?:amp|#0{0,4}38|#x0{0,4}26);|\\+u0026`;
+
+const encodedEquals = "&(?:equals|#0{0,4}61|#x0{0,4}3d);";
+
+// `&`, `#` or `;`, but not those of an encoded `=`.
+const pairMark = `&(?!(?:equals|#0{0,4}61|#x0{0,4}3d);)|#(?!(?:0{0,4}61|x0{0,4}3d);)|(?<!&(?:equals|#0{0,4}61|#x0{0,4}3d));`;
+
+const commaPair = String.raw`,(?=[\w.%+-]+=)`;
+
+// Where the first pair starts: `?`, `&`, `#`, `;`, Go's `\u0026`, HTML's `&amp;`, or a `,` before `key=`.
+const firstPair = new RegExp(String.raw`\?|${encodedAmpersand}|${pairMark}|${commaPair}`, "i");
 
 // Later pairs: a `?` after the first belongs to the value it is in.
-const nextPair = /[&#;]|\\+u0026|,(?=[\w.%+-]+=)/gi;
+const nextPair = new RegExp(`${encodedAmpersand}|${pairMark}|${commaPair}`, "gi");
 
-// `=`, or Gson's `\u003d`.
-const pairEquals = /=|\\+u003d/i;
+// `=`, Gson's `\u003d`, or HTML's `&#61;`.
+const pairEquals = new RegExp(String.raw`=|\\+u003d|${encodedEquals}`, "i");
 
 const nestedKey = /(?:^|[?&#;])([^=&#;?]{1,256})=/g;
 
@@ -59,8 +70,11 @@ const layers = (value: string): ReadonlyArray<string> => {
 // A key of a JSON object: `{"password":`, `{\"password\":` or `,password:`.
 const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:/g;
 
+// `https://bob:hunter2@host/` inside a query value; `host:8080/` is no password.
+const nestedUserinfo = /:\/\/[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@]{1,256}@/;
+
 const nestedSecret = (decoded: string): boolean => {
-  if (vendorToken.test(decoded)) return true;
+  if (vendorToken.test(decoded) || nestedUserinfo.test(decoded)) return true;
 
   if (decoded.includes("{")) {
     for (const nested of decoded.matchAll(jsonKey)) if (sensitive(nested[1] ?? "")) return true;
@@ -76,22 +90,37 @@ const nestedSecret = (decoded: string): boolean => {
 // A token-shaped value, or a nested URL or query carrying a credential, is secret under any key.
 const secretValue = (value: string): boolean => layers(value).some(nestedSecret);
 
-// Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`.
+// Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`. After a colon, up to
+// five digits and a `/` are a port: `host:8080/@scope` can't be told from a password `8080/`.
 const scrubUserinfo = (url: string): string => {
   const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url);
 
   if (plain) return `${plain[1]}${marker}@${url.slice(plain[0].length)}`;
-  const user = /^(\w[\w+.-]*:\/\/)[^/?#@:]*:(?!\d*(?:[/?#]|$))/.exec(url);
+  const user = /^(\w[\w+.-]*:\/\/)[^/?#@:]*:(?!\d{0,5}(?:[/?#]|$))/.exec(url);
   const at = url.lastIndexOf("@");
 
   return user === null || at < user[0].length ? url : `${user[1]}${marker}@${url.slice(at + 1)}`;
 };
 
-const pathVendor = new RegExp(vendorToken.source, "g");
+// An encoded letter, digit, `-`, `.` or `_` after a vendor's token goes on with it; `%2F` does not.
+const encodedTail = String.raw`%(?:25){0,8}(?:2[dDeE]|3\d|[46][1-9a-fA-F]|[57][0-9aA]|5[fF])[\w%.-]*`;
+
+const pathVendor = new RegExp(`(?:${vendorToken.source})(?:${encodedTail})?`, "g");
 
 // Credentials that live in a path by design: Telegram bot tokens, Slack and Discord webhooks.
 const pathSecret =
   /(?<=\/bot\d{3,20}:)[\w-]{20,}|(?<=hooks\.slack\.com\/services\/[^/?#]{1,64}\/[^/?#]{1,64}\/)[^/?#]+|(?<=\/api\/webhooks\/\d{1,32}\/)[^/?#]+/g;
+
+// `/token=x/` and `/(password=x)`: a credential name and a value in a path segment (V-259).
+const pathPair = /(?<=[/(:@!*])([\w.%-]{1,128})=([^/()]+)/g;
+
+// A short lower-case word names a page (`/password=docs`), not a credential.
+const pageWord = /^[a-z]{1,12}$/;
+
+const scrubPathPair = (pair: string, key: string, value: string): string =>
+  value !== marker && !pageWord.test(value) && layers(key).some(sensitive)
+    ? `${key}=${marker}`
+    : pair;
 
 // The host keeps its name; only the path between it and the query is scanned.
 const scrubPath = (url: string): string => {
@@ -107,7 +136,8 @@ const scrubPath = (url: string): string => {
     .slice(0, end)
     .replace(pathSecret, marker)
     .slice(pathStart)
-    .replace(pathVendor, marker);
+    .replace(pathVendor, marker)
+    .replace(pathPair, scrubPathPair);
 
   return safe === path ? url : url.slice(0, pathStart) + safe + url.slice(end);
 };
@@ -116,7 +146,15 @@ const scrubPath = (url: string): string => {
 const scrubPair = (pair: string, lead: number): string => {
   const equals = pairEquals.exec(pair);
 
-  if (equals === null || equals.index <= lead) return pair;
+  // A bare `#sk-…` or `?sk-…`: the vendor's token alone, or an encoded one with all around it.
+  if (equals === null || equals.index <= lead) {
+    const safe = pair.replace(pathVendor, marker);
+
+    return safe.length > lead + 8 && secretValue(safe.slice(lead))
+      ? pair.slice(0, lead) + marker
+      : safe;
+  }
+
   const valueAt = equals.index + equals[0].length;
   const value = pair.slice(valueAt);
 
@@ -157,7 +195,17 @@ const scrubQuery = (url: string): string => {
   return changed ? chunks.join("") : url;
 };
 
-export const scrubUrl = (url: string): string => scrubQuery(scrubPath(scrubUserinfo(url)));
+// A vendor's token as a host label: `https://sk-….example/`.
+const scrubHost = (url: string): string => {
+  const host = url.indexOf("://") + 3;
+  const length = url.slice(host).search(/[/?#;]/);
+  const end = length < 0 ? url.length : host + length;
+
+  return url.slice(0, host) + url.slice(host, end).replace(pathVendor, marker) + url.slice(end);
+};
+
+export const scrubUrl = (url: string): string =>
+  scrubQuery(scrubPath(scrubHost(scrubUserinfo(url))));
 
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */
 export const redactUrls = (text: string): string =>

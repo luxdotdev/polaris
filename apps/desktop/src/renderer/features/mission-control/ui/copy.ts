@@ -1,6 +1,8 @@
 /** Mission Control's words: plain, glossary terms lowercase (DESIGN.md, Mission Control: Copy). */
 import { age, plural, sessionStateLabel } from "../../../shell/copy.ts";
 import type { MissionItem, NeedsYouReason, NeedsYouWorker } from "../model/types.ts";
+import type { ReviewTarget } from "../places/review.ts";
+import { SEVERITY_LABELS } from "@polaris/ui";
 import {
   UNPINNED_ALIAS,
   HOST_PLACE,
@@ -11,7 +13,7 @@ import {
 
 export const MISSION_CONTROL_COPY = {
   title: "Mission Control",
-  description: "Go to a session, workspace, host or setting",
+  description: "Go to a session, workspace, pull request, host or setting",
   placeholder: "Go anywhere: a session, workspace, schedule, host or setting",
   /** The title bar's field. */
   field: "Go anywhere",
@@ -32,6 +34,25 @@ export const WORKER_ASK: Readonly<Record<NeedsYouWorker["ask"], string>> = {
   handed: "handed to you",
 };
 
+/** A file's folder; "" at the root. */
+export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+const reviewDetail = (target: ReviewTarget): string => {
+  if (target.kind === "pull") {
+    const { repo, number } = target.pull;
+
+    return `#${number} · ${repo.owner}/${repo.name}`;
+  }
+
+  return target.kind === "file" ? folderOf(target.path) : `${target.path}:${target.line}`;
+};
+
+const reviewMeta = (target: ReviewTarget): string => {
+  if (target.kind === "pull") return target.author;
+
+  return target.kind === "file" ? "in review" : SEVERITY_LABELS[target.severity];
+};
+
 /** What sits after the title, in mono: where it lives. */
 export const rowDetail = (item: MissionItem): string => {
   switch (item.kind) {
@@ -49,6 +70,13 @@ export const rowDetail = (item: MissionItem): string => {
         return `schedule · ${item.aliases[0] ?? ""}`;
 
       return "";
+    case "review":
+      return reviewDetail(item.target);
+    case "worktree":
+      return item.sessionId === null ? "" : (item.aliases[0] ?? "");
+    case "changed-file":
+      return folderOf(item.path);
+    case "turn":
     case "action":
     case "dead-end":
     case "desktop-only":
@@ -72,6 +100,16 @@ export const rowMeta = (item: MissionItem, now: number): string => {
         return item.aliases.includes(PAUSED_ALIAS) ? PAUSED_ALIAS : (item.aliases[1] ?? "");
 
       return item.aliases.includes(UNPINNED_ALIAS) ? UNPINNED_ALIAS : "";
+    case "review":
+      return reviewMeta(item.target);
+    case "turn":
+      return [
+        `turn ${item.number}`,
+        ...(item.files === 0 ? [] : [plural(item.files, "file")]),
+      ].join(" · ");
+    case "changed-file":
+      return `turn ${item.number}`;
+    case "worktree":
     case "action":
     case "dead-end":
       return "";

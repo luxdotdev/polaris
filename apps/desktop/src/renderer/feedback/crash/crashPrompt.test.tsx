@@ -20,6 +20,7 @@ const daemonCrash: CrashPrompt = {
   hostLabel: "Linux VM",
   process: "daemon",
   signature: SIGNATURE,
+  origin: "host",
   crashReports: false,
 };
 
@@ -88,7 +89,10 @@ test("Tell us opens the Feedback dialog with the Crash Signature attached", asyn
     const toast = await toastTitled("The daemon on Build box stopped");
     fireEvent.click(toast.getByRole("button", { name: "Tell us" }));
     expect(feedbackStore.getState().open).toBe(true);
-    expect(feedbackStore.getState().opening.crashSignature).toBe(SIGNATURE);
+    expect(feedbackStore.getState().opening).toEqual({
+      crashSignature: SIGNATURE,
+      crashOrigin: "host",
+    });
   } finally {
     disconnect();
   }

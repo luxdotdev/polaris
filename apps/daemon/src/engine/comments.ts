@@ -52,9 +52,9 @@ const addComment = (d: Deciding, command: CommandOf<"AddComment">): Decision =>
   d.withSession(command.sessionId, (record) => {
     if (command.body.trim() === "") return d.reject("the Comment is empty");
 
-    for (const other of d.model.sessions.values())
-      if (commentsOf(other).has(command.commentId))
-        return d.reject(`Comment ${command.commentId} already exists`);
+    // Only this session's: another's id would tell a confined pair what a hidden one holds (V-424).
+    if (commentsOf(record).has(command.commentId))
+      return d.reject(`Comment ${command.commentId} already exists`);
     const refusal = anchorRefusal(record, command.anchor, d.ctx.namedTurn);
 
     if (refusal !== null) return d.reject(refusal);
@@ -148,11 +148,11 @@ export const commentDeciders = (d: Deciding) => ({
 });
 
 /**
- * The Comments a `SendFeedback` carries, in its order, or why it can't: an unknown one,
- * another session's, one already sent or in a queued Turn, or one named twice.
+ * The Comments a `SendFeedback` carries, in its order, or why it can't: one this session doesn't
+ * have (another session's reads the same, V-424), one already sent or in a queued Turn, or one
+ * named twice.
  */
 export const carriedComments = (
-  d: Deciding,
   record: SessionRecord,
   ids: ReadonlyArray<CommentId>
 ): Result.Result<ReadonlyArray<Comment>, string> => {
@@ -161,13 +161,7 @@ export const carriedComments = (
   for (const id of ids) {
     const comment = commentsOf(record).get(id);
 
-    if (comment === undefined) {
-      const elsewhere = [...d.model.sessions.values()].some((r) => commentsOf(r).has(id));
-
-      return Result.fail(
-        elsewhere ? `Comment ${id} is another session's` : `there is no Comment ${id}`
-      );
-    }
+    if (comment === undefined) return Result.fail(`there is no Comment ${id}`);
 
     if (comment.sentInTurnId != null)
       return Result.fail(`Comment ${id} was already sent with Turn ${comment.sentInTurnId}`);

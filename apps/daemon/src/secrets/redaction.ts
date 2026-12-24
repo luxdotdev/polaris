@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import type { byteListTails } from "./byteLists.ts";
 import { compactView, isDumpLine, tailViews, withoutControls } from "./textViews.ts";
 
 /**
@@ -245,6 +246,7 @@ export interface TextRedaction {
   readonly forms: ReadonlyArray<string>;
   /** The secrets' {@link textForms} alone, for looking in text whose other escapes were decoded. */
   readonly literals: ReadonlyArray<string>;
+  readonly readByteTails: typeof byteListTails;
 }
 
 /** A held run longer than this is released, so one endless run can't stall a stream. */
@@ -350,11 +352,15 @@ const compactTail = (text: string, forms: ReadonlyArray<string>) => {
 };
 
 /** Length of a suffix that may begin a secret once its escapes, also one cut short, are decoded. */
-const escapedTail = (text: string, literals: ReadonlyArray<string>) => {
+const escapedTail = (
+  text: string,
+  literals: ReadonlyArray<string>,
+  readByteTails: typeof byteListTails
+) => {
   const from = windowStart(text, literals);
   const wanted = compactOf(literals);
 
-  return tailViews(text.slice(from)).reduce((longest, view) => {
+  return tailViews(text.slice(from), readByteTails).reduce((longest, view) => {
     const tail = pendingTail(view.text, wanted);
 
     return tail === 0
@@ -368,7 +374,10 @@ const escapedTail = (text: string, literals: ReadonlyArray<string>) => {
  * its forms (also escaped, or with line breaks and colour codes inside it), an encoded run, an open
  * escape sequence with what is held before it, or a block of dump or base64 lines.
  */
-export const heldTail = (text: string, { forms, literals }: Omit<TextRedaction, "text">) => {
+export const heldTail = (
+  text: string,
+  { forms, literals, readByteTails }: Omit<TextRedaction, "text">
+) => {
   const open = openEscape(text);
   const settled = text.slice(0, text.length - open);
   const run = encodedRun(settled);
@@ -379,7 +388,7 @@ export const heldTail = (text: string, { forms, literals }: Omit<TextRedaction, 
       pendingTail(settled, forms),
       run > MAX_HELD_RUN ? 0 : run,
       compactTail(settled, forms),
-      escapedTail(settled, literals),
+      escapedTail(settled, literals, readByteTails),
       lineBlock(settled)
     );
 
@@ -401,6 +410,7 @@ const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedac
           text: (text) => next.text(held.text(text)),
           forms: [...new Set([...held.forms, ...next.forms])],
           literals: [...new Set([...held.literals, ...next.literals])],
+          readByteTails: next.readByteTails,
         };
 
 export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {

@@ -10,9 +10,11 @@ import type {
   Severity,
   TaskId,
   TaskState,
+  TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
 import type { PlaceId } from "../places/index.ts";
+import type { ReviewTarget } from "../places/review.ts";
 
 // ── Sections ────────────────────────────────────────────────────────────────
 
@@ -113,6 +115,48 @@ export interface PlaceItem extends ItemBase {
   readonly hostKey: string | null;
 }
 
+/** What Review holds (ENG-1365): a pull request, or the open Review's file or finding. */
+export interface ReviewItem extends ItemBase {
+  readonly kind: "review";
+  readonly placeId: PlaceId;
+  readonly target: ReviewTarget;
+}
+
+/** A Worktree, listed inside its Workspace (ENG-1370); its title is the branch. */
+export interface WorktreeItem extends ItemBase {
+  readonly kind: "worktree";
+  readonly hostKey: string;
+  readonly workspaceId: WorkspaceId;
+  /** The session working in it, which it opens; null opens the Workspace. */
+  readonly sessionId: SessionId | null;
+  readonly path: string;
+}
+
+/** A Turn as the UI numbers it, listed inside its session. */
+export interface TurnRowItem extends ItemBase {
+  readonly kind: "turn";
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+  readonly number: number;
+  readonly prompt: string;
+  readonly files: number;
+}
+
+/** A file the session's agent changed, listed inside it, at the last Turn that did. */
+export interface ChangedFileItem extends ItemBase {
+  readonly kind: "changed-file";
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+  readonly number: number;
+  /** Relative to the session's folder, as Review names it. */
+  readonly path: string;
+}
+
+/** Rows that only show inside a session or Workspace (Tab). */
+export type InsideItem = WorktreeItem | TurnRowItem | ChangedFileItem;
+
 /** A hand-off out of Mission Control: `>` passes the query to the Command Palette. */
 export interface ActionItem extends ItemBase {
   readonly kind: "action";
@@ -139,6 +183,8 @@ export type MissionItem =
   | SessionItem
   | LeadItem
   | PlaceItem
+  | ReviewItem
+  | InsideItem
   | ActionItem
   | DeadEndItem
   | DesktopOnlyItem;

@@ -323,6 +323,75 @@ test("V-345: a sign-in found running on reopening shows its own server, and a ne
   expect(fake.sent("accounts.signIn.device")).toEqual([{ server: OWN }]);
 });
 
+const checked = (name: RegExp) =>
+  screen.getByRole("radio", { name }).getAttribute("aria-checked") === "true";
+
+const address = () => screen.queryByLabelText<HTMLInputElement>("Account server URL")?.value;
+
+test("V-345: after a failed sign-in to your own server, the card stays on it and signs in there", () => {
+  const OWN = "https://auth.example.test";
+
+  // Reopened while the browser sign-in ran, so the card holds no choice of its own.
+  mount(view({ signIn: { kind: "browser", server: OWN } }));
+  push(view({ failure: { server: OWN, message: "The server said no" } }));
+
+  expect(checked(/Use your own server/)).toBeTrue();
+  expect(address()).toBe(OWN);
+  press("Sign in with GitHub");
+
+  expect(fake.sent("accounts.signIn.start")).toEqual([{ server: OWN }]);
+});
+
+test("V-345: a sign-in that failed while the page was closed is retried on its own server", () => {
+  const OWN = "https://auth.example.test";
+
+  // The page never saw it run: only the failure is left in the feed.
+  mount(view({ failure: { server: OWN, message: "The server said no" } }));
+  press("Add account");
+
+  expect(checked(/Use your own server/)).toBeTrue();
+  expect(address()).toBe(OWN);
+  press("Sign in with GitHub");
+
+  expect(fake.sent("accounts.signIn.start")).toEqual([{ server: OWN }]);
+});
+
+test("V-345: after that failure the server can still be changed, here to Polaris Cloud", () => {
+  const OWN = "https://auth.example.test";
+
+  mount(view({ signIn: { kind: "browser", server: OWN } }));
+  push(view({ failure: { server: OWN, message: "The server said no" } }));
+  act(() => {
+    fireEvent.click(screen.getByRole("radio", { name: /Polaris Cloud/ }));
+  });
+  // The feed repeats the failure with an unrelated change: the choice stands.
+  push(
+    view({
+      accounts: [account("a1", "hubot")],
+      failure: { server: OWN, message: "The server said no" },
+    })
+  );
+  press("Sign in with GitHub");
+
+  expect(fake.sent("accounts.signIn.start")).toEqual([{}]);
+});
+
+test("V-345: a refused restart on your own server is retried there, not on Polaris Cloud", async () => {
+  const OWN = "https://auth.example.test";
+
+  fake.refuse("accounts.signIn.device", { code: "AccountsError", message: "No keychain" });
+  mount(view({ signIn: { ...device("The code expired"), server: OWN } }));
+  press("Use a code instead");
+  await settle();
+  // Main cancelled the failed code before it refused, so the feed names no server now.
+  push(view());
+
+  expect(checked(/Use your own server/)).toBeTrue();
+  press("Use a code instead");
+
+  expect(fake.sent("accounts.signIn.device")).toEqual([{ server: OWN }, { server: OWN }]);
+});
+
 const enabled = (name: string) => !screen.getByRole("button", { name }).hasAttribute("disabled");
 
 const settle = async () => {

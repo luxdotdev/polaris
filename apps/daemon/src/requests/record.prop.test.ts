@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { RequestAuth, type AdHocRequest } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 import { MASK, maskSecrets, resolveRequest, type VariableSources } from "./format/variables.ts";
 import { basicCredential } from "./prepare.ts";
 import { masker, sendRecord, type SendFacts } from "./record.ts";
@@ -273,6 +273,34 @@ test("record-json-escaped-secret-masked", () => {
   expect(record.responseBody, "json-body-still-json").toBe(`{"k":"${MASK}"}`);
 });
 
+test("a Send Log response stays JSON when a byte list spells a known secret", () => {
+  const secret = "planet42";
+  const bytes = [...Buffer.from(secret)];
+  const body = JSON.stringify({ offset: 23, bytes, access_token: "opaque-credential" });
+  const facts = baseFacts();
+
+  const record = sendRecord(
+    { ...facts, response: { ...facts.response!, body, bytes: Buffer.byteLength(body) } },
+    masker([secret])
+  );
+
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        offset: Schema.Number,
+        bytes: Schema.Array(Schema.Literals(["[secret]", "[redacted]"])),
+        access_token: Schema.String,
+      })
+    )
+  );
+
+  const parsed = decode(record.responseBody);
+
+  expect(parsed.offset).toBe(23);
+  expect(parsed.bytes).toHaveLength(bytes.length);
+  expect(parsed.access_token).toBe("[redacted]");
+});
+
 test("record-masks-nothing-ordinary", () => {
   const facts = baseFacts();
   const record = sendRecord(facts, masker(["s3c_hunter2"]));
@@ -415,6 +443,12 @@ test("record-shape-redaction-has-no-parser-gaps", () => {
   expect(mask.url(`https://api.test/v1%2F${ghp}`)).not.toContain(ghp);
   // A partial match keeps the rest of the segment, so an approval still shows the action.
   expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
+  expect(mask.path(`/v1#${ghp}`)).toBe("/v1#[redacted]");
+  expect(mask.path("/v1?page=2#top")).toBe("/v1?page=2#top");
+  expect(mask.url(`https://api.test/v1#${ghp}`)).toBe("https://api.test/v1#[redacted]");
+  expect(mask.url("https://sk-abc1234567890abcdef.api.test/v1")).toBe(
+    "https://[redacted].api.test/v1"
+  );
   // A partial match in the raw segment doesn't stop the decoded form from being checked.
   expect(mask.path(`/v1/token=abcdef0123456789;k=${ghp.replace("_", "%5F")}`)).not.toContain(
     "abcdefghijklmnop"
@@ -450,6 +484,47 @@ test("record-response-cut-inside-a-secret-keeps-none-of-it (V-274)", () => {
 
   expect(sendRecord({ ...baseFacts(), response: whole }, masker([s])).responseBody).toBe(
     '{"echo":"plain"}'
+  );
+});
+
+// V-258 (ENG-1643): `code` is an error's or a country's name anywhere but in a token request.
+test("record-oauth-token-request-hides-its-code", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body('{"grant_type":"authorization_code","code":"hunter2","code_verifier":"hunter3"}')
+    )
+  ).toEqual({
+    grant_type: "authorization_code",
+    code: "[redacted]",
+    code_verifier: "[redacted]",
+  });
+  expect(mask.body('{"code":"ENOENT","message":"x"}')).toBe('{"code":"ENOENT","message":"x"}');
+});
+
+// V-263 (ENG-1643): the value of a named pair was hidden as text, which left the body no JSON.
+test("record-named-secret-pairs-stay-json", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body(
+        '[{"name":"password","value":"x"},{"value":"y","name":"page"},{"token":true},["password","x"]]'
+      )
+    )
+  ).toEqual([
+    { name: "password", value: "[redacted]" },
+    { value: "y", name: "page" },
+    { token: true },
+    ["password", "[redacted]"],
+  ]);
+  expect(JSON.parse(mask.body('{"value":{"a":"hunter2"},"type":"env","key":"api_token"}'))).toEqual(
+    {
+      value: "[redacted]",
+      type: "env",
+      key: "api_token",
+    }
   );
 });
 

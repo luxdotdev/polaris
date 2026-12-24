@@ -276,3 +276,19 @@ test(
   },
   HEAVY_GIT_MS
 );
+
+test(
+  "a file another session may have written unrecorded during a command here is refused, naming it",
+  async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.command(() => theirs.blindCommand(() => checkout.write("plums.ts", "plum\n")));
+    await mine.end();
+    await theirs.end();
+
+    const reason = await refusal(commit(mine));
+    expect(reason).toContain("plums.ts");
+    expect(reason).toContain("Water the plums");
+    expect(await status(checkout)).toContain("plums.ts");
+  },
+  HEAVY_GIT_MS
+);

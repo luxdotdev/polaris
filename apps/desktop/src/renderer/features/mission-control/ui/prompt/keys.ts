@@ -1,7 +1,8 @@
 /**
- * The prompt's own keys, before the list's ↵ and ←→: Tab into a Lead, ⇧Tab and ⌫ back out, ⌘1–9
+ * The prompt's own keys, before the list's ↵ and ←→: Tab into a row, ⇧Tab and ⌫ back out, ⌘1–9
  * to a row, ↑↓ and ⌃N/⌃P to move, none while an IME composes. Esc is `escapeGoesBack`'s. Pure.
  */
+import { workspaceOf } from "../items.ts";
 import type { Row } from "../rows.ts";
 import { canGoBack, type DrillTarget, type PromptState } from "./state.ts";
 
@@ -26,12 +27,33 @@ export type PromptAction =
   /** Tab on a row with nothing inside: kept in the field, no focus change. */
   | { readonly kind: "stay" };
 
-/** The Lead a focused row looks inside: the Lead's own row or one of its nested workers. */
+/**
+ * What a focused row looks inside: its session or Workspace, or the Lead whose row it is, or
+ * whose nested worker's. Null for a row with nothing inside.
+ */
 export const drillTargetOf = (row: Row | null): DrillTarget | null => {
-  if (row === null || row.item.kind !== "lead") return null;
+  if (row === null) return null;
   const { item } = row;
 
+  if (item.kind === "session") {
+    const { hostKey, sessionId, title, id } = item;
+
+    return { kind: "session", hostKey, sessionId, title, rowId: id };
+  }
+
+  if (item.kind === "place") {
+    const { hostKey, title, id } = item;
+    const workspaceId = workspaceOf(item);
+
+    return hostKey === null || workspaceId === null
+      ? null
+      : { kind: "workspace", hostKey, workspaceId, title, rowId: id };
+  }
+
+  if (item.kind !== "lead") return null;
+
   return {
+    kind: "lead",
     hostKey: item.hostKey,
     constellationId: item.constellationId,
     sessionId: item.sessionId,
@@ -42,7 +64,8 @@ export const drillTargetOf = (row: Row | null): DrillTarget | null => {
 
 const tab = (event: PromptKey, state: PromptState, focused: Row | null): PromptAction => {
   if (event.shift) return canGoBack(state) ? { kind: "back" } : { kind: "stay" };
-  const target = state.drill === null ? drillTargetOf(focused) : null;
+  // A Lead's Tasks are not list rows: `focused` is the row behind them.
+  const target = state.drill?.kind === "lead" ? null : drillTargetOf(focused);
 
   if (target === null) return { kind: "stay" };
 

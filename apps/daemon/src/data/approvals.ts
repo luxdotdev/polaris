@@ -8,6 +8,7 @@ import {
   DataError,
   DomainEvent,
   RequestId,
+  Sequence,
   type DataSource,
   type SessionId,
   type TurnId,
@@ -21,6 +22,13 @@ import { ACCESS_REVOKED, ApprovalStore, serverKey, targetKey, targetOf } from ".
 import { writeApprovalMethods } from "./writeApprovals.ts";
 import { daemonDenied, isDaemonSource } from "./daemonSources.ts";
 import { DataApprovalRequired, type DataApprovalOutcome } from "./approvalRequired.ts";
+
+const APPROVAL_EVENTS = [
+  "ApprovalRequested",
+  "ApprovalResolved",
+  "ApprovalWithdrawn",
+  "DataAccessRevoked",
+] as const;
 
 /** A commit that opens, answers, withdraws or revokes an approval (`id`, when given). */
 export const approvalItem = (item: LiveItem, id?: RequestId) => {
@@ -67,12 +75,7 @@ export const dataApprovalsLayer = Layer.effect(
             after,
             upTo: cut,
             sessionId: null,
-            eventTypes: [
-              "ApprovalRequested",
-              "ApprovalResolved",
-              "ApprovalWithdrawn",
-              "DataAccessRevoked",
-            ],
+            eventTypes: APPROVAL_EVENTS,
             includeAllStreams: true,
           });
 
@@ -189,6 +192,7 @@ export const dataApprovalsLayer = Layer.effect(
               turnId: current.id,
               kind: "tool",
               dataSource: target,
+              afterSequence: Sequence.make(model.sequence),
               title: `Read ${source.name}`,
               detail: `${source.host}:${source.port}/${source.database} as ${source.user ?? ""}`,
               options: [],
@@ -274,6 +278,32 @@ export const dataApprovalsLayer = Layer.effect(
             : { status: "pending" as const };
         })
       );
+
+    /** Once per data.sqlite: revokes from before `DataAccessRevoked` go into the log (V-395). */
+    const logEarlierRevokes = Effect.gen(function* () {
+      if (repository.revokesLogged) return;
+      yield* sync;
+      const cut = Sequence.make(repository.cursor);
+
+      const entries = yield* events.readEvents({
+        after: 0,
+        upTo: cut,
+        sessionId: null,
+        eventTypes: APPROVAL_EVENTS,
+        includeAllStreams: true,
+      });
+
+      const revokes = repository.unloggedRevokes(entries, cut);
+
+      if (revokes.length > 0)
+        yield* events.commit({ commandId: null, decide: () => Effect.succeed(revokes) });
+      repository.markRevokesLogged();
+    });
+
+    // A failure leaves it for the next start; approvals work the same without it.
+    yield* logEarlierRevokes.pipe(
+      Effect.catchCause((cause) => Effect.logError("logging earlier revokes failed", cause))
+    );
 
     // The durable log closes the crash window; the subscription just keeps the projection fresh.
     yield* Effect.scoped(

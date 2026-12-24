@@ -186,6 +186,14 @@ export const DiagnosticsBundle = Schema.Struct({
 export type DiagnosticsBundle = typeof DiagnosticsBundle.Type;
 
 /**
+ * Who reported the Crash Signature: the app or the Daemon on the sender's own computer, or another
+ * Host, which picks the signature it reports (V-455).
+ */
+export const CrashOrigin = Schema.Literals(["this-computer", "host"]);
+
+export type CrashOrigin = typeof CrashOrigin.Type;
+
+/**
  * Request body of `POST /api/feedback/v1` (ADR 0150).
  * Never carries an Installation ID.
  */
@@ -195,6 +203,7 @@ export const FeedbackRequest = Schema.Struct({
   sender: FeedbackSenderIdentity,
   context: FeedbackContext,
   crashSignature: Schema.optionalKey(CrashSignature),
+  crashOrigin: Schema.optionalKey(CrashOrigin),
   diagnostics: Schema.optionalKey(DiagnosticsBundleRef),
   submittedAt: IsoTimestamp,
   pow: FeedbackProofOfWork,

@@ -356,6 +356,8 @@ export interface Screen {
   readonly heard?: Array<string>;
   /** Each prompt a fork was left without. */
   readonly unsent?: Array<Unsent>;
+  /** Whether this phone could keep a lost prompt for the fork's thread; true when left out. */
+  readonly keepsUnsent?: boolean;
 }
 
 /** The mounted screen: the session, the chip's sheet as rendered, and the permission chip. */
@@ -366,9 +368,11 @@ export const open = (input: Screen) =>
       api: input.api(),
       connectionFor: () => null,
       onStarted: (hostId, sessionId) => void input.heard?.push(`started ${hostId}/${sessionId}`),
-      onUnsent: (_hostId, _sessionId, unsent) => {
+      onUnsent: async (_hostId, _sessionId, unsent) => {
         input.heard?.push(`unsent ${unsent._tag}`);
         input.unsent?.push(unsent);
+
+        return input.keepsUnsent ?? true;
       },
       draftStore: memoryStore,
       permissionModeStore: memoryStore,

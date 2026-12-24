@@ -4,7 +4,7 @@
  */
 import { ConstellationFinding } from "@polaris/protocol";
 import { Context } from "effect";
-import { gitText, HOOKS_OFF, runGitRaw } from "../git/git.ts";
+import { gitText, HOOKS_OFF, runDiff, runGitRaw } from "../git/git.ts";
 import { executableOf, findExecutable } from "../platform/executable.ts";
 import { addedOffRegistry } from "./specifiers.ts";
 
@@ -44,9 +44,17 @@ const isBunConfig = (path: string) => {
  */
 const unsafeToInstall = async (root: string) => {
   // -z: paths unquoted, NUL-separated, as `:<old mode> <new mode> … <status>` then the path.
-  const fields = (
-    await gitText(root, [...HOOKS_OFF, "diff", "--cached", "--raw", "-z", "--no-renames", "HEAD"])
-  ).split("\0");
+  const { stdout } = await runDiff(root, [
+    ...HOOKS_OFF,
+    "diff",
+    "--cached",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "HEAD",
+  ]);
+
+  const fields = new TextDecoder().decode(stdout).split("\0");
 
   const refused: Array<string> = [];
   const manifests: Array<string> = [];

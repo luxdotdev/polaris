@@ -33,7 +33,7 @@ const sendFeedback = (d: Deciding, command: CommandOf<"SendFeedback">): Decision
     if (refusal !== null) return d.reject(refusal);
 
     const ids = command.commentIds ?? [];
-    const carried = carriedComments(d, record, ids);
+    const carried = carriedComments(record, ids);
 
     if (Result.isFailure(carried)) return d.reject(carried.failure);
 

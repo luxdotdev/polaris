@@ -1,5 +1,6 @@
 /** The crash prompt over IPC (ADR 0150, ENG-1674): main decides when it shows, the renderer draws it. */
 import type { CrashSignature } from "@polaris/feedback/crashSignature";
+import type { CrashOrigin } from "@polaris/feedback";
 import { Schema } from "effect";
 
 /** Whose crash: a Host's Daemon, or this Desktop App. */
@@ -10,6 +11,7 @@ export interface CrashPrompt {
   readonly hostLabel: string;
   readonly process: CrashPromptProcess;
   readonly signature: CrashSignature;
+  readonly origin: CrashOrigin;
   readonly crashReports: boolean | undefined;
 }
 

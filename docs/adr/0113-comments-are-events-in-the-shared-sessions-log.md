@@ -31,6 +31,8 @@ would carry no Actor history, and would need its own feed to Clients and its own
 - A Comment command from an Agent Session records that session as its Actor (`AgentSession`), so an
   agent's Comment never passes as the user's, and an agent can't edit the user's. Comments stored
   before this keep the author they were recorded with (ENG-1638).
+- A Comment's id is its session's own: two sessions may use one id, and no answer says whether another
+  session has it, since that session may be hidden from the caller (V-424, ENG-1643).
 - An owner's drafts stay on their device until posted; posting adds the Comment.
 
 ## Consequences

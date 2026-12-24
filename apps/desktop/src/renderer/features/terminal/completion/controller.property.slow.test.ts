@@ -40,7 +40,12 @@ function generatorTerminal() {
   const popup = createCompletion({
     terminalId: "generator-property",
     registry,
-    reading: () => ({ ...visible, anchor: { row: 0, col: visible.cursor }, atPrompt: true }),
+    reading: () => ({
+      ...visible,
+      anchor: { row: 0, col: visible.cursor },
+      atPrompt: true,
+      confirmed: false,
+    }),
     frame: (fn) => fn(),
     setTimer: (fn) => {
       timers.add(fn);
@@ -183,7 +188,12 @@ test("async-framed bursts and no-op keys never leave surplus credit for backgrou
       const popup = createCompletion({
         terminalId: "generator-async-property",
         registry,
-        reading: () => ({ ...visible, anchor: { row: 0, col: visible.cursor }, atPrompt: true }),
+        reading: () => ({
+          ...visible,
+          anchor: { row: 0, col: visible.cursor },
+          atPrompt: true,
+          confirmed: false,
+        }),
         frame: (fn) => frames.push(fn),
         setTimer: (fn) => {
           timers.add(fn);

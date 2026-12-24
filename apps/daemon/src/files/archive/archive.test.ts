@@ -18,6 +18,7 @@ import { Effect, Stream } from "effect";
 import { tempDir, write } from "../../git/testing.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { handleArchive, handleReadFile } from "../FilesRpcs.ts";
+import { sameFile } from "../sameFile.ts";
 import { makeFakeBlobChannel } from "../testing.ts";
 import { createDirectoryReader } from "./directory.ts";
 import { scanFolder } from "./tree.ts";
@@ -211,15 +212,13 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 );
 
 const openDescriptors = (path: string) => {
-  const file = statSync(path);
+  const file = statSync(path, { bigint: true });
 
   return readdirSync("/dev/fd")
     .map(Number)
     .filter((fd) => {
       try {
-        const stat = fstatSync(fd);
-
-        return stat.ino === file.ino && stat.dev === file.dev;
+        return sameFile(fstatSync(fd, { bigint: true }), file);
       } catch {
         return false;
       }

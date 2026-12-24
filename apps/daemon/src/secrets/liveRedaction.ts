@@ -24,6 +24,7 @@ export const liveRedaction = (): TextRedaction | null => {
     text: (text) => live.reduce((out, redaction) => redaction.text(out), text),
     forms: live.flatMap((redaction) => redaction.forms),
     literals: live.flatMap((redaction) => redaction.literals),
+    readByteTails: live[0]!.readByteTails,
   };
 };
 

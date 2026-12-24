@@ -95,7 +95,7 @@ const askBase = C.WorkerAsk.make({
   constellationId: CID,
   attemptId: draft().id,
   question: new ConstellationQuestion({
-    id: "base",
+    id: "q1",
     to: "lead",
     text: "Which base?",
     blocking: true,
@@ -106,7 +106,7 @@ const answerBase = C.Answer.make({
   constellationId: CID,
   action: AnswerAction.cases.Question.make({
     attemptId: draft().id,
-    questionId: "base",
+    questionId: "q1",
     text: "Use integration",
   }),
 });

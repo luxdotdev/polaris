@@ -7,7 +7,7 @@
  */
 import type { AgentSession, ChangedBy, SessionId, Timestamp, Turn } from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../files/fs.ts";
-import { gitText, resolveCommit } from "../git/git.ts";
+import { gitText, resolveCommit, runDiff } from "../git/git.ts";
 import { splitPaths } from "./revert.ts";
 
 export interface RevertConflict {
@@ -35,13 +35,18 @@ const turnPaths = async (root: string, turn: OtherTurn): Promise<ReadonlySet<str
 
   if (!before) return null;
   const after = turn.checkpointAfter && (await resolveCommit(root, turn.checkpointAfter));
-  const diff = ["diff", "--name-only", "-z", "--no-renames", before];
 
-  if (after) return new Set(splitPaths(await gitText(root, [...diff, after, "--"])));
-  const tracked = await gitText(root, [...diff, "--"]);
+  const changed = async (...to: ReadonlyArray<string>) => {
+    const diff = ["diff", "--name-only", "-z", "--no-renames", before, ...to, "--"];
+
+    return splitPaths(new TextDecoder().decode((await runDiff(root, diff)).stdout));
+  };
+
+  if (after) return new Set(await changed(after));
+  const tracked = await changed();
   const untracked = await gitText(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
 
-  return new Set([...splitPaths(tracked), ...splitPaths(untracked)]);
+  return new Set([...tracked, ...splitPaths(untracked)]);
 };
 
 const overlap = async (

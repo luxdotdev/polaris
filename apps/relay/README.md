@@ -15,7 +15,7 @@ lives in `packages/protocol`:
 | Import | What | Native code |
 |---|---|---|
 | `@polaris/protocol/relay` | Wire format: control messages, data frames, close codes, addresses, `verifyEd25519` | none (WebCrypto) |
-| `@polaris/protocol/relay/party` | A party's key proof (`generateRelayIdentity`, `proveRelayKey`, a gateway's `proveGatewayKey`) and the end-to-end channel (`RelayInitiator`, `acceptHandshake`, `RelaySession`) | libsodium (`sodium-universal`) |
+| `@polaris/protocol/relay/party` | A party's key proof (`generateRelayIdentity`, `proveToRelay`, a gateway's `proveGatewayKey`) and the end-to-end channel (`RelayInitiator`, `acceptHandshake`, `RelaySession`) | libsodium (`sodium-universal`) |
 
 The relay has its own Rust copy of the first (`src/wire.rs`) and nothing of the second, so
 the end-to-end code and keys never enter it.
@@ -37,10 +37,10 @@ R2/R4. All the relay needs is that the Host lists the device's address (see `pee
 ## Connection
 
 1. The party opens `wss://<relay>/v1`. Anything else is 404; `GET /healthz` answers `ok`.
-2. The relay sends a `challenge`: a fresh 32-byte nonce and its limits.
-3. The party answers with `auth`, signing
-   `"polaris-relay/1 auth\0" ‖ nonce ‖ role` (role byte: `1` host, `2` device) with its relay
-   identity. A host also sends its linked devices in `peers`; a device must not send `peers`.
+2. The relay sends a `challenge`: a fresh 32-byte nonce and its limits. A party closes the
+   socket on a nonce of any other length and signs nothing.
+3. The party answers with `auth`, signing the nonce and its role with its relay identity, bound
+   to this relay when the nonce asks for it (see Bound proofs). A host also sends its linked devices in `peers`; a device must not send `peers`.
    A gateway's socket may add a `gateway` proof (see Gateways).
 4. The relay checks the signature and replies `ready` with the party's address. Until then
    the party sends nothing else: a message while the proof is being checked closes the socket.
@@ -55,6 +55,40 @@ party                                  relay
   ◀── {"t":"presence","peer":"<addr>","online":true}       (one per linked peer online)
 ```
 
+## Bound proofs
+
+A proof that names no relay is good at any relay for the same nonce, so a malicious relay can
+pass on another's challenge and sign in there with the answer. A bound proof names the relay it
+is for (ADR 0154).
+
+| | Nonce | Signed bytes | `auth.relay` |
+|---|---|---|---|
+| Bound | `"PLRBIND1"` ‖ 24 random bytes | `"polaris-relay/1 bound-auth\0" ‖ nonce ‖ role ‖ origin` | the origin |
+| Unbound | 32 random bytes | `"polaris-relay/1 auth\0" ‖ nonce ‖ role` | absent |
+
+`role` is one byte: `1` host, `2` device. `origin` is what the party dialled, as ASCII:
+`wss://host`, with `:port` unless it is the scheme's default, in lowercase, with no path. It comes
+from the party's own URL, never from anything the relay says.
+
+- **The relay** asks for bound proofs when `POLARIS_RELAY_ORIGINS` lists its origins,
+  comma-separated: every name parties dial it at. It can't learn them from the `Host` header,
+  which the attacker writes. A proof whose `relay` isn't listed is closed with `4401 other-relay`.
+- **The offer is the nonce's first 8 bytes**, not a field, so a relay passing the challenge on
+  can't take it out: a changed nonce is no use at the relay that made it.
+- **A party** that sees the prefix signs only the bound form, whichever relay sent it
+  (`proveToRelay` in `@polaris/protocol/relay/party`). Without it, it signs the unbound one.
+- **Older parties and relays** keep working. An older party signs any nonce unbound, and the
+  relay still takes an `auth` without `relay`. An older relay's nonce has no prefix (a random one
+  has it once in 2⁶⁴). ADR 0154 says what stays open until they are gone.
+
+| Variable | Value |
+|---|---|
+| `POLARIS_RELAY_ORIGINS` | The origins parties dial, e.g. `wss://relay.example.com`. Default none: unbound proofs only. Anything that isn't a `wss://` or `ws://` origin stops the relay. |
+
+**List every name before setting it.** A new party that dialled a name left out is refused, while
+older ones still get in, so watch `relay.connection` for `"endedBy":"other-relay"`. If the host
+name isn't ASCII, give Hosts the relay's URL in its punycode form.
+
 ## Control messages
 
 Text WebSocket messages of JSON. Schemas: `ClientControl` and `RelayControl` in
@@ -63,7 +97,7 @@ Text WebSocket messages of JSON. Schemas: `ClientControl` and `RelayControl` in
 | Message | Direction | Meaning |
 |---|---|---|
 | `challenge {v, nonce, limits}` | relay → party | First message on every socket. |
-| `auth {role, key, sig, peers?, gateway?}` | party → relay | The key proof, and a gateway's proof (see Gateways). Exactly once. |
+| `auth {role, key, sig, relay?, peers?, gateway?}` | party → relay | The key proof, the origin it is bound to (see Bound proofs), and a gateway's proof (see Gateways). Exactly once. |
 | `ready {address}` | relay → party | Proof accepted; data may flow. |
 | `peers {peers}` | host → relay | Replaces the host's linked devices. Devices may not send it. |
 | `presence {peer, online}` | relay → party | A linked peer came online, went offline, or was unlinked. |
@@ -346,7 +380,7 @@ keepalive).
 | Close code | Meaning |
 |---|---|
 | `4400` | Malformed or out-of-order message (the reason says which) |
-| `4401` | Key proof failed |
+| `4401` | Key proof failed (`auth-failed`), or it was made for another relay (`other-relay`) |
 | `4408` | No proof within the auth timeout |
 | `4409` | Replaced by a newer socket with the same key |
 | `4429` | Message or byte rate exceeded |
@@ -379,7 +413,7 @@ counts, the close code and why the relay closed it. There are also `relay.start`
 addresses. Network addresses are held in memory only while they have sockets open.
 
 `endedBy` in `relay.connection` is `peer` when the party closed the socket, and otherwise
-the relay's reason: `auth-failed`, `auth-timeout`, `rate-limited`, `replaced` or what was
+the relay's reason: `auth-failed`, `other-relay`, `auth-timeout`, `rate-limited`, `replaced` or what was
 malformed (the `44xx` codes above), `too-big` (1009), `protocol-error` (1002, a WebSocket
 fault such as an unmasked frame), `idle` and `backpressure` (both dropped without a close
 frame, 1006 to the party) or `shutdown` (1001, on SIGTERM). A line is written before its
@@ -462,6 +496,9 @@ cargo as well.
   their contract sizes (1,305 and 1,161 bytes), an init with the largest payload fills one
   record, and an init of the `/2` size is refused by the Host. The relay's clean `SIGTERM` exit
   is checked here too.
+- `boundProof.test.ts`: old and new parties sign in to old and new relays in every pairing, as
+  host and device. A relay in the middle that passes on another's challenge can't use a new
+  party's answer there, and still can use an older party's or an older relay's.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
   signed, only with the device's ticket for that host and within the rate (wakes across
   reconnects, Live Activity updates across tokens), and nothing they carry is logged.

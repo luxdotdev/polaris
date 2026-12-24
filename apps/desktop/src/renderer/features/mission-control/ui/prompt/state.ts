@@ -1,39 +1,61 @@
 /**
- * The prompt's state: the text, a prefix's scope chip, or the Lead it drilled into, with that
- * drill-in's folds and Round steppers. Pure, so the keys' outcomes are tested without a DOM.
+ * The prompt's state: the text, a prefix's scope chip, or the row it drilled into (a Lead, a
+ * session or a Workspace), with a Lead's folds and Round steppers. Pure, so the keys' outcomes
+ * are tested without a DOM.
  */
-import type { ConstellationId, SessionId } from "@polaris/protocol";
+import type { ConstellationId, SessionId, WorkspaceId } from "@polaris/protocol";
 import { prefixOf, type Scope } from "./prefix.ts";
 
-/** The Lead Tab looked inside. */
-export interface DrillTarget {
+interface TargetBase {
   readonly hostKey: string;
-  readonly constellationId: ConstellationId;
-  readonly sessionId: SessionId;
   readonly title: string;
-  /** The Lead row's focus id, focused again on leaving. */
+  /** The row's focus id, focused again on leaving. */
   readonly rowId: string;
 }
+
+export interface LeadTarget extends TargetBase {
+  readonly kind: "lead";
+  readonly constellationId: ConstellationId;
+  readonly sessionId: SessionId;
+}
+
+export interface SessionTarget extends TargetBase {
+  readonly kind: "session";
+  readonly sessionId: SessionId;
+}
+
+export interface WorkspaceTarget extends TargetBase {
+  readonly kind: "workspace";
+  readonly workspaceId: WorkspaceId;
+}
+
+/** What Tab looked inside. */
+export type DrillTarget = LeadTarget | SessionTarget | WorkspaceTarget;
+
+export type DrillKind = DrillTarget["kind"];
 
 export interface PromptState {
   readonly text: string;
   readonly scope: Scope | null;
   readonly drill: DrillTarget | null;
+  /** The prompt Tab was pressed in, restored on leaving: its query, or the level above. */
+  readonly from: PromptState | null;
   /** Groups and parents opened (true) or folded (false) inside the drill-in. */
   readonly folds: ReadonlyMap<string, boolean>;
   /** The Round each Loop's stepper shows inside the drill-in. */
   readonly rounds: ReadonlyMap<string, number>;
-  /** The drilled-into Constellation left: its chip dropped, the list says so until typing. */
-  readonly gone: boolean;
+  /** What was drilled into left the store: its chip dropped, the list says so until typing. */
+  readonly gone: DrillKind | null;
 }
 
 export const INITIAL_PROMPT: PromptState = {
   text: "",
   scope: null,
   drill: null,
+  from: null,
   folds: new Map(),
   rounds: new Map(),
-  gone: false,
+  gone: null,
 };
 
 export type PromptEvent =
@@ -44,7 +66,7 @@ export type PromptEvent =
   | { readonly type: "back" }
   | { readonly type: "toggle"; readonly fold: string; readonly open: boolean }
   | { readonly type: "round"; readonly loop: string; readonly round: number }
-  /** The drilled-into Constellation is no longer in the store. */
+  /** What was drilled into is no longer in the store. */
   | { readonly type: "gone" };
 
 /** Whether `back` has anything to leave; Esc closes the card otherwise. */
@@ -55,9 +77,9 @@ const input = (state: PromptState, value: string): PromptState => {
   const prefix = state.scope === null && state.drill === null && state.text === "" ? value : "";
   const scope = prefixOf(prefix.charAt(0));
 
-  if (scope !== null) return { ...state, scope: scope.scope, text: value.slice(1), gone: false };
+  if (scope !== null) return { ...state, scope: scope.scope, text: value.slice(1), gone: null };
 
-  return { ...state, text: value, gone: false };
+  return { ...state, text: value, gone: null };
 };
 
 export const nextPrompt = (state: PromptState, event: PromptEvent): PromptState => {
@@ -65,20 +87,24 @@ export const nextPrompt = (state: PromptState, event: PromptEvent): PromptState 
     case "input":
       return input(state, event.value);
     case "drill":
-      return { ...INITIAL_PROMPT, drill: event.target };
+      return { ...INITIAL_PROMPT, drill: event.target, from: state };
     case "back":
       if (state.scope !== null) return { ...state, scope: null, text: "" };
 
-      return state.drill === null ? state : INITIAL_PROMPT;
+      return state.drill === null ? state : (state.from ?? INITIAL_PROMPT);
     case "toggle":
       return { ...state, folds: new Map(state.folds).set(event.fold, event.open) };
     case "round":
       return { ...state, rounds: new Map(state.rounds).set(event.loop, event.round) };
     case "gone":
-      return state.drill === null ? state : { ...INITIAL_PROMPT, gone: true };
+      return state.drill === null ? state : { ...INITIAL_PROMPT, gone: state.drill.kind };
   }
 };
 
-/** Whether the list says the Constellation is gone: it just left (`found` false) or did earlier. */
-export const drillGone = (state: PromptState, found: boolean): boolean =>
-  state.gone || (state.drill !== null && !found);
+/** What the list says is gone: it just left (`found` false) or did earlier; null when nothing is. */
+export const drillGone = (state: PromptState, found: boolean): DrillKind | null =>
+  state.drill !== null && !found ? state.drill.kind : state.gone;
+
+/** The rows drilled into, outermost first: the breadcrumb. */
+export const drillPath = (state: PromptState): ReadonlyArray<DrillTarget> =>
+  state.drill === null ? [] : [...(state.from === null ? [] : drillPath(state.from)), state.drill];

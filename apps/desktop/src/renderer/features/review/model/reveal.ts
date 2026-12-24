@@ -80,16 +80,55 @@ let owner: string | null = null;
 
 let nonce = 0;
 
+interface Place {
+  readonly path: string;
+  readonly side: "new" | "old";
+  readonly line: number;
+}
+
+/** A place asked of a Review that is not open yet; the next Review to open takes or drops it. */
+let waiting: { readonly key: string; readonly place: Place } | null = null;
+
+const send = (key: string, place: Place) => {
+  nonce += 1;
+  reveals.send(key, { type: "reveal", request: { ...place, nonce } });
+};
+
 /** Asks the open Review's diff to show `path:line`; nothing while no Review is open. */
 export const revealInDiff = (path: string, line: number, side: "new" | "old" = "new") => {
-  if (owner === null) return;
-  nonce += 1;
-  reveals.send(owner, { type: "reveal", request: { path, side, line, nonce } });
+  if (owner !== null) send(owner, { path, side, line });
+};
+
+/** As `revealInDiff`, for the Review of `subjectKey`: now when it is open, else once it opens. */
+export const revealInReview = (
+  subjectKey: string,
+  path: string,
+  line: number,
+  side: "new" | "old" = "new"
+) => {
+  const place = { path, side, line };
+
+  waiting = owner === subjectKey ? null : { key: subjectKey, place };
+
+  if (owner === subjectKey) send(subjectKey, place);
+};
+
+const takeWaiting = (subjectKey: string) => {
+  const asked = waiting;
+
+  if (asked === null) return;
+
+  if (asked.key === subjectKey) send(subjectKey, asked.place);
+  // A tick later: Strict Mode closes and reopens the Review at once, and the reopened one asks.
+  queueMicrotask(() => {
+    if (waiting === asked) waiting = null;
+  });
 };
 
 /** The Review for `subjectKey` is open; the returned close drops its pending reveal. */
 export const openReveals = (subjectKey: string) => {
   owner = subjectKey;
+  takeWaiting(subjectKey);
 
   return () => {
     if (owner === subjectKey) owner = null;

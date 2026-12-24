@@ -8,6 +8,7 @@ import {
   WorktreeRequest,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import type { OccupancySource } from "./occupancy.ts";
 import { encodePlacement, TransferStorage } from "../transfers/storage.ts";
 
 const ENV = {
@@ -99,6 +100,12 @@ export const place = (constellationId: ConstellationId, placement: PreparedWorkt
       encodePlacement({ request: requestJson(request), prepared: placement, removed: false })
     );
   });
+
+/** Occupancy read from `read` alone, with nothing kept out while a worktree is removed. */
+export const unfenced = (read: OccupancySource["read"]): OccupancySource => ({
+  read,
+  whileRemoving: (_worktree, removal) => removal,
+});
 
 export const branchExists = (repo: string, branch: string) =>
   git(repo, "branch", "--list", branch) !== "";

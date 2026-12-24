@@ -3,18 +3,18 @@ import {
   Attempt,
   AttemptCause,
   CheckReceipt,
-  type Claim,
+  Claim,
   type Constellation,
   ConstellationEvent,
   NotificationItem,
   type TaskId,
 } from "@polaris/protocol";
-import { Match, Option, Predicate } from "effect";
+import { Match, Option, Predicate, Struct } from "effect";
 import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finalOpen, refuseFinalWaiting } from "./final.ts";
-import { foreignReceipt, receiptBelongsTo } from "./claimDraft.ts";
+import { foreignReceipt, namedReceipts, receiptBelongsTo, sameCommand } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
 import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
@@ -273,16 +273,11 @@ export const evidence = (
         if (exitCode !== null && exitCode !== 0) failed?.push(label);
       },
       Verified: ({ item: ref, label }) => {
-        const item = d.ctx.recordedChecks.find(
-          (check) =>
-            check.reference.hostId === ref.hostId &&
-            check.reference.sessionId === ref.sessionId &&
-            check.reference.turnId === ref.turnId &&
-            check.reference.itemId === ref.itemId
-        )?.item;
+        const item = d.ctx.recordedChecks.find((check) => sameCommand(check.reference, ref))?.item;
 
         const command =
           Predicate.isTagged(item, "CommandExecution") &&
+          item.origin !== "user" &&
           item.status === "completed" &&
           item.command !== "" &&
           item.exitCode !== null
@@ -454,12 +449,32 @@ export const acceptFindings = (
   const attempt = reviewedAttempt(checks, command);
 
   if (attempt !== undefined && Predicate.isTagged(command.action, "Accept"))
-    acceptable(checks, attempt, command.action.mergedHead);
+    acceptable(checks, attempt, command.action);
 
   return findings;
 };
 
-const acceptable = (d: Checks, attempt: Attempt, mergedHead: string) => {
+type AcceptAction = Extract<GraphCommand<"Review">["action"], { readonly _tag: "Accept" }>;
+
+/** An Accept may add the worker's commands or the Lead's own, never another session's (V-103). */
+const refuseUnrelated = (d: Checks, attempt: Attempt, receipts: ReadonlyArray<CheckReceipt>) => {
+  const { hostId, leadSessionId } = d.record.graph;
+
+  for (const { item } of receipts.filter(CheckReceipt.guards.Verified))
+    if (
+      !receiptBelongsTo(item, attempt) &&
+      !receiptBelongsTo(item, { hostId, sessionId: leadSessionId })
+    )
+      d.reject(
+        "E-RECEIPT-UNKNOWN",
+        `Receipt ${frameInline(item.itemId)} is another session's command, not a check of this Claim`,
+        "Cite a command you or this Attempt's worker ran, or report it as { label, text }."
+      );
+};
+
+const acceptable = (d: Checks, attempt: Attempt, { mergedHead, receipts }: AcceptAction) => {
+  refuseUnrelated(d, attempt, receipts);
+
   if (attempt.state !== "review" || attempt.claim === null)
     d.reject(
       "E-REVIEW",
@@ -518,12 +533,8 @@ export const acceptedEvidence = (weighed: ReturnType<typeof weighReceipts>) =>
     ? { evidence: weighed.tier }
     : { evidence: weighed.tier, failedChecks: weighed.failedChecks };
 
-const accept = (
-  d: GraphDecision,
-  attempt: Attempt,
-  action: Extract<GraphCommand<"Review">["action"], { readonly _tag: "Accept" }>
-) => {
-  acceptable(d, attempt, action.mergedHead);
+const accept = (d: GraphDecision, attempt: Attempt, action: AcceptAction) => {
+  acceptable(d, attempt, action);
   const receipts = [...(attempt.claim?.receipts ?? []), ...action.receipts];
   const weighed = weighReceipts(d.record.graph, attempt, d.ctx.recordedChecks, receipts);
 
@@ -539,7 +550,7 @@ const accept = (
       by: d.ctx.binding.kind === "user" ? "user" : "lead",
       mergedHead: action.mergedHead,
       acceptedInLoop: acceptanceLoop(attempt),
-      receipts,
+      receipts: namedReceipts(receipts, d.ctx.recordedChecks, attempt),
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(weighed),
     })
@@ -659,8 +670,6 @@ const claimQuestions = (
   const freshQuestions = [];
 
   for (const question of command.claim.questions) {
-    validateQuestionId(d, question.id);
-
     const existing = d.record.questions.get(questionKey(attempt.id, question.id));
 
     const sameOpen =
@@ -668,6 +677,9 @@ const claimQuestions = (
       existing.question.to === question.to &&
       existing.question.text === question.text &&
       existing.question.blocking === question.blocking;
+
+    // An open question is repeated under its own id, which an older Daemon may have taken in any shape.
+    if (existing === undefined) validateQuestionId(d, question.id);
 
     if (questions.has(question.id) || (existing !== undefined && !sameOpen))
       d.reject(
@@ -767,7 +779,11 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
       ...d.fields(),
       attemptId: attempt.id,
       attemptRevision: attempt.revision + 1,
-      claim: command.claim,
+      claim: Claim.make(
+        Struct.assign(command.claim, {
+          receipts: namedReceipts(command.claim.receipts, d.ctx.recordedChecks, attempt),
+        })
+      ),
     })
   );
   claimed(d, attempt);

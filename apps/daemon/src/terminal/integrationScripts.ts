@@ -21,7 +21,13 @@ const c = mark("commandStart");
 
 const d = mark("commandEnd");
 
-export const SHELL_NONCE_ENV = "POLARIS_SHELL_INTEGRATION_NONCE";
+/** Names the one-time file holding the nonce, which the shell reads and removes (ADR 0144). */
+export const SHELL_NONCE_FILE_ENV = "POLARIS_SHELL_NONCE_FILE";
+
+/** For zsh and Bash, into the `_polaris_nonce` each declares unexported first. */
+const takeNonce = String.raw`IFS= builtin read -r _polaris_nonce < "$${SHELL_NONCE_FILE_ENV}"
+/bin/rm -f -- "$${SHELL_NONCE_FILE_ENV}"
+unset ${SHELL_NONCE_FILE_ENV}`;
 
 const nonceField = `${SHELL_NONCE_FIELD}%s`;
 
@@ -87,9 +93,8 @@ const printCwd = String.raw`_polaris_cwd() {
 `;
 
 const zsh = String.raw`# ADR 0144: redirect only .zshenv; zsh must find the remaining rc files itself.
-typeset _polaris_nonce=$${SHELL_NONCE_ENV}
-typeset +x _polaris_nonce
-unset ${SHELL_NONCE_ENV}
+typeset +x _polaris_nonce=
+${takeNonce}
 if [[ -v POLARIS_ZSH_ZDOTDIR ]]; then
   export ZDOTDIR=$POLARIS_ZSH_ZDOTDIR
 else
@@ -262,9 +267,9 @@ add-zsh-hook precmd _polaris_first_prompt
 `;
 
 const bash = String.raw`# ADR 0144: Bash calls this once, from PROMPT_COMMAND in a real login shell.
-_polaris_nonce=$${SHELL_NONCE_ENV}
+_polaris_nonce=
 export -n _polaris_nonce
-unset ${SHELL_NONCE_ENV}
+${takeNonce}
 if [[ -n ${expand}POLARIS_BASH_PROMPT_COMMAND+x} ]]; then
   export PROMPT_COMMAND=$POLARIS_BASH_PROMPT_COMMAND
 else
@@ -498,8 +503,8 @@ unset _polaris_entry _polaris_bootstrapping
 `;
 
 const fish = String.raw`# ADR 0144
-set -l nonce_file "$POLARIS_FISH_NONCE_FILE"
-set -e POLARIS_FISH_NONCE_FILE
+set -l nonce_file "$${SHELL_NONCE_FILE_ENV}"
+set -e ${SHELL_NONCE_FILE_ENV}
 set --global --unexport _polaris_nonce (builtin string collect < "$nonce_file")
 /bin/rm -f -- "$nonce_file"
 builtin string match --quiet --regex '^[0-9a-f]{32}$' -- "$_polaris_nonce"; or return

@@ -56,13 +56,20 @@ import {
   type MemoryPrivacyBoundary,
   type MemoryPrivacyStore,
 } from "./memoryPrivacy.ts";
-import { commitFences, unprotectedTransfer } from "./commitFences.ts";
+import {
+  commitFences,
+  decidedAfterRelease,
+  unprotectedTransfer,
+  type WorktreeFenced,
+  worktreeFences,
+} from "./commitFences.ts";
 import { CommitResult, type CommitOptions, DrainFixture, type Rejection } from "./commitOptions.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
+import type { TurnsNaming, TurnsUpTo } from "./naming.ts";
 import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -121,6 +128,11 @@ export class EventStore extends Context.Service<
     readonly commit: <E extends Rejection = never>(
       options: CommitOptions<E>
     ) => Effect.Effect<CommitResult, E | ServiceError>;
+    /** Runs `removal` while no commit can start work in `worktree`: one that would waits (V-6). */
+    readonly whileRemoving: <A, E, R>(
+      worktree: string,
+      removal: Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E | ServiceError, R>;
     /** Any durable outcome suppresses duplicate preflight; other callers need successful receipts. */
     readonly hasCommandReceipt: (
       id: CommandId,
@@ -194,19 +206,19 @@ export class EventStore extends Context.Service<
       before?: number
     ) => Effect.Effect<Worktree | null, ServiceError>;
     /** Completed items of the given Turns (not their Subagents'), as of `upTo`, in completion order. */
-    readonly readTurnItems: (options: {
-      readonly turnIds: ReadonlyArray<TurnId>;
-      readonly upTo: number;
-    }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<TurnItem>>, ServiceError>;
+    readonly readTurnItems: (
+      options: TurnsUpTo
+    ) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<TurnItem>>, ServiceError>;
     /**
      * The Subagents the given Turns spawned, with their own items as of `upTo`.
      * A Subagent's record is its latest, which may be newer than `upTo`; the
      * `SubagentStarted`/`SubagentEnded` events after it replace it by id.
      */
-    readonly readSubagents: (options: {
-      readonly turnIds: ReadonlyArray<TurnId>;
-      readonly upTo: number;
-    }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
+    readonly readSubagents: (
+      options: TurnsUpTo
+    ) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
+    /** The Turns with a command, or a file tool's change, that names one of `paths`; Subagents' too. */
+    readonly turnsNaming: TurnsNaming;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
     /** Loaded on first use: only a Host that has had a Share reads them. */
@@ -234,8 +246,11 @@ export class EventStore extends Context.Service<
         Effect.mapError(storeError("load shared memory fences"))
       );
 
+      const fences = worktreeFences();
+
       const commit = yield* groupCommit({
         sql,
+        fences,
         modelRef,
         hub,
         startupIndex,
@@ -262,10 +277,7 @@ export class EventStore extends Context.Service<
           storeRead("read events", "EventStore.readEvents")
         );
 
-      const readTurnItems = (options: {
-        readonly turnIds: ReadonlyArray<TurnId>;
-        readonly upTo: number;
-      }) =>
+      const readTurnItems = (options: TurnsUpTo) =>
         Effect.gen(function* () {
           if (options.turnIds.length === 0) return new Map<TurnId, Array<TurnItem>>();
 
@@ -288,10 +300,7 @@ export class EventStore extends Context.Service<
           return new Map([...byTurn].map(([turnId, items]) => [turnId, [...items.values()]]));
         }).pipe(storeRead("read turn items", "EventStore.readTurnItems"));
 
-      const readSubagents = (options: {
-        readonly turnIds: ReadonlyArray<TurnId>;
-        readonly upTo: number;
-      }) =>
+      const readSubagents = (options: TurnsUpTo) =>
         Effect.gen(function* () {
           if (options.turnIds.length === 0) return new Map<TurnId, Array<SubagentDetail>>();
 
@@ -413,6 +422,12 @@ export class EventStore extends Context.Service<
         startupGraphs: (sessionId) =>
           Effect.map(Ref.get(modelRef), (model) => startupIndex.graphs(model, sessionId)),
         commit,
+        whileRemoving: (worktree, removal) =>
+          fences.whileRemoving(
+            worktree,
+            commit({ commandId: null, decide: () => Effect.succeed([]) }),
+            removal
+          ),
         hasCommandReceipt: (id, outcome = "success") =>
           sql<{
             accepted: number;
@@ -448,6 +463,12 @@ export class EventStore extends Context.Service<
         lastKnownWorktree,
         readTurnItems,
         readSubagents,
+        // Loaded on first use: only a Teammate's reads ask.
+        turnsNaming: (options) =>
+          Effect.flatMap(
+            Effect.promise(() => import("./naming.ts")),
+            ({ turnsNaming }) => turnsNaming(sql, options)
+          ),
         review: reviewReads(sql),
         credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),
         continuity: continuityStore(sql),
@@ -479,12 +500,12 @@ export class EventStore extends Context.Service<
 
 interface Pending {
   readonly options: CommitOptions<Rejection>;
-  readonly deferred: Deferred.Deferred<CommitResult, Rejection | ServiceError>;
+  readonly deferred: Deferred.Deferred<CommitResult, Rejection | ServiceError | WorktreeFenced>;
   /** The caller was interrupted before its batch started: skip it. */
   abandoned: boolean;
 }
 
-type Outcome = Exit.Exit<CommitResult, Rejection | ServiceError>;
+type Outcome = Exit.Exit<CommitResult, Rejection | ServiceError | WorktreeFenced>;
 
 /** What the store's commit writes to and publishes on. */
 interface CommitTarget {
@@ -494,6 +515,7 @@ interface CommitTarget {
   readonly startupIndex: StartupGraphIndex;
   readonly attemptOf: TurnAttemptSource;
   readonly memoryPrivacy: MemoryPrivacyStore;
+  readonly fences: ReturnType<typeof worktreeFences>;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
@@ -518,6 +540,7 @@ const groupCommit = ({
   startupIndex,
   attemptOf,
   memoryPrivacy,
+  fences: worktrees,
 }: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
@@ -668,9 +691,15 @@ const groupCommit = ({
           options.decide(batch.next, protectTransfer, batch.published, assigned)
         );
 
-        return Exit.isFailure(decided)
-          ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : yield* committed(batch, options, decided.value, transfers, session, assigned);
+        const receiptId = options.recordRejection === false ? null : commandId;
+
+        if (Exit.isFailure(decided)) return rejected(batch, receiptId, decided.cause);
+
+        const fenced = worktrees.blocking(batch.next, decided.value);
+
+        if (fenced !== undefined) return Exit.fail(fenced);
+
+        return yield* committed(batch, options, decided.value, transfers, session, assigned);
       });
 
     /** Decide one command against the batch's model so far. */
@@ -819,7 +848,7 @@ const groupCommit = ({
       Effect.uninterruptible
     );
 
-    return <E extends Rejection>(options: CommitOptions<E>) =>
+    const submit = <E extends Rejection>(options: CommitOptions<E>) =>
       Effect.suspend(() => {
         const pending: Pending = {
           options,
@@ -838,6 +867,8 @@ const groupCommit = ({
               pending.abandoned = true;
             })
           )
-        ) as Effect.Effect<CommitResult, E | ServiceError>;
+        ) as Effect.Effect<CommitResult, E | ServiceError | WorktreeFenced>;
       });
+
+    return decidedAfterRelease(submit);
   });

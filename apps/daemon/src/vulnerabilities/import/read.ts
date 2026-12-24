@@ -7,6 +7,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, read } from "node
 import { lstat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { Effect, Schema } from "effect";
+import { sameFile } from "../../files/sameFile.ts";
 import type { Anchor } from "./anchor.ts";
 import { IMPORT_LIMITS, importRefused } from "./report.ts";
 
@@ -44,13 +45,12 @@ type Opener = (path: string) => number;
 
 /** Refuses a symlink at the name, and a file swapped for another between the check and the open. */
 export const openChecked = (path: string) => {
-  const named = lstatSync(path);
+  const named = lstatSync(path, { bigint: true });
 
   if (named.isSymbolicLink()) throw new Unreadable(`${basename(path)} is a symlink`);
   const fd = openSync(path, FLAGS);
-  const opened = fstatSync(fd);
 
-  if (opened.ino !== named.ino || opened.dev !== named.dev) {
+  if (!sameFile(fstatSync(fd, { bigint: true }), named)) {
     closeSync(fd);
     throw new Unreadable(`${basename(path)} changed while it was read`);
   }

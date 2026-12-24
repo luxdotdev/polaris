@@ -65,22 +65,76 @@ const arrayValue = (value: OtlpValue): Schema.Json => {
   return pairValues(value) ?? (value.arrayValue?.values ?? []).map(attributeValue);
 };
 
-const nameKey = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
+// `headerName` and `Header.Name` as `header_name`.
+const keyWords = (key: string): string =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[.-]/g, "_")
+    .toLowerCase();
 
-// `{name: "DB_PASSWORD", value: "x"}`: a sensitive name hides its sibling `value`.
-const namesSecret = (items: ReadonlyArray<OtlpAttribute>): boolean =>
-  items.some(
-    ({ key, value }) =>
-      nameKey.test(key) && value?.stringValue !== undefined && sensitive(value.stringValue)
-  );
+const nameKey = /^(.*_)?(?:name|key|header|headername|field|param|parameter|variable|env)$/;
+
+const valueKey = /^(.*_)?(?:value|val)$/;
+
+const shortNameKey = /^(.*_)?k$/;
+
+const shortValueKey = /^(.*_)?v$/;
+
+// The prefixes under which `names` holds a credential's name: `header_` for `header.name`.
+const secretPrefixes = (
+  items: ReadonlyArray<OtlpAttribute>,
+  names: RegExp
+): ReadonlySet<string> => {
+  const prefixes = items.flatMap(({ key, value }) => {
+    const match = value?.stringValue === undefined ? null : names.exec(keyWords(key));
+
+    return match !== null && sensitive(value?.stringValue ?? "") ? [match[1] ?? ""] : [];
+  });
+
+  return new Set(prefixes);
+};
+
+/** `{header.name: "x-api-key", header.value: "x"}`, `{k: "password", v: "x"}`: the name hides its value. */
+const namedSecrets = (items: ReadonlyArray<OtlpAttribute>): ((key: string) => boolean) => {
+  const long = secretPrefixes(items, nameKey);
+  const short = secretPrefixes(items, shortNameKey);
+
+  if (long.size === 0 && short.size === 0) return () => false;
+
+  const names = (key: string, pattern: RegExp, prefixes: ReadonlySet<string>) => {
+    const match = pattern.exec(keyWords(key));
+
+    return match !== null && prefixes.has(match[1] ?? "");
+  };
+
+  return (key) => names(key, valueKey, long) || names(key, shortValueKey, short);
+};
+
+// `url.query` holds a query without its `?`, which is what makes `code=` a credential.
+const keyedValue = (key: string, value: OtlpValue | undefined): Schema.Json => {
+  const text = value?.stringValue;
+
+  if (text !== undefined && statementKey.test(key)) {
+    return redactText(text.replace(redisAuth, "$1[redacted]"));
+  }
+
+  if (text === undefined || !/(?:^|\.)url\.query$/.test(key)) return attributeValue(value);
+
+  return text.startsWith("?") ? redactText(text) : redactText(`?${text}`).slice(1);
+};
+
+// Redis takes a password after `AUTH`; in prose the word means anything, in a statement only this.
+const redisAuth = /^((?:HELLO[^\S\r\n]+\d[^\S\r\n]+)?AUTH[^\S\r\n]+)\S.*$/gim;
+
+const statementKey = /(?:^|\.)(?:db\.statement|db\.query\.text)$/;
 
 export const attributes = (items: ReadonlyArray<OtlpAttribute> = []): TraceAttributes => {
-  const pairSecret = namesSecret(items);
+  const named = namedSecrets(items);
 
   return Object.fromEntries(
     items.map(({ key, value }) => [
       key,
-      sensitive(key) || (pairSecret && /^value$/i.test(key)) ? "[redacted]" : attributeValue(value),
+      sensitive(key) || named(key) ? "[redacted]" : keyedValue(key, value),
     ])
   );
 };

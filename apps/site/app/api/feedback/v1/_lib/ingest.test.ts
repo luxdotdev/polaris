@@ -318,6 +318,21 @@ test("the workflow receives just the persisted id; record saves classification a
   });
 });
 
+test("V-455: the stored record keeps who reported the crash", async () => {
+  const { api, read } = fixture();
+
+  const crashed = {
+    ...anonymous,
+    crashSignature: "0123456789abcdef".repeat(2),
+    crashOrigin: "this-computer",
+  };
+
+  expect(await read(await api.feedback(post({ ...crashed, pow: stamp(41138) })))).toMatchObject({
+    crashSignature: crashed.crashSignature,
+    crashOrigin: "this-computer",
+  });
+});
+
 test("untrusted source or provider errors never acknowledge a submission or expose provider details", async () => {
   const { api, live, objects } = fixture();
   const request = post(anonymous);

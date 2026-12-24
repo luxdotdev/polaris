@@ -2,9 +2,12 @@
  * When the Data Sources list may answer a Data Source Approval for the user (V-387). A pending
  * request proves the Host held no rule when it asked, so a list read before it can't approve it:
  * only one the card sees turn approved, from not approved or its feed's first read, on a live feed.
- * The list may lag a revoke, so it answers only on a Host where the revoke wins anyway (V-380).
+ * The list may lag a revoke, so it answers only on a Host where the revoke wins anyway (V-380), and
+ * only when the Host numbers the approval after the request: a list from before the revoke that led
+ * to this request can still arrive late (V-496).
  */
 import { ResourceView } from "@polaris/view-state";
+import type { DataSource, Sequence } from "@polaris/protocol";
 import { Data } from "effect";
 import { useState } from "react";
 import type { SourcesView } from "../data/hooks.tsx";
@@ -16,23 +19,37 @@ export type Listing = Data.TaggedEnum<{
   Loading: Record<never, never>;
   /** No live list: failed or the Host away. What it last said proves nothing now. */
   Unknown: Record<never, never>;
-  Approved: Record<never, never>;
+  /** `after`: the Host recorded the approval after it raised the request; older Hosts can't say. */
+  Approved: { readonly after: boolean };
   NotApproved: Record<never, never>;
 }>;
 
 export const Listing = Data.taggedEnum<Listing>();
 
+/** An approval from before the request ended before it, or the Host wouldn't have asked. */
+const listingFor = (source: DataSource | undefined, asked: Sequence | undefined): Listing => {
+  if (source?.access !== "approved") return Listing.NotApproved();
+
+  if (asked === undefined || source.approvedSequence === undefined)
+    return Listing.Approved({ after: false });
+
+  return source.approvedSequence > asked
+    ? Listing.Approved({ after: true })
+    : Listing.NotApproved();
+};
+
 /** What the live list says of the target; a list kept through a failure or the Host away is Unknown. */
-export const listingOf = (view: SourcesView, target: DataSourceTarget): Listing =>
+export const listingOf = (
+  view: SourcesView,
+  target: DataSourceTarget,
+  asked: Sequence | undefined
+): Listing =>
   ResourceView.$match(view, {
     Loading: () => Listing.Loading(),
     Failed: () => Listing.Unknown(),
     Away: () => Listing.Unknown(),
     Empty: () => Listing.NotApproved(),
-    Ready: ({ value }) =>
-      sourceForTarget(value, target)?.access === "approved"
-        ? Listing.Approved()
-        : Listing.NotApproved(),
+    Ready: ({ value }) => listingFor(sourceForTarget(value, target), asked),
   });
 
 /** What one card has seen of the live list since it showed its request. */
@@ -72,9 +89,9 @@ export const listedStep = (seen: ListedSeen, listing: Listing, revokeWins: boole
 export const approvedSince = (seen: ListedSeen, listing: Listing) =>
   seen.turned && Listing.$is("Approved")(listing);
 
-/** The card answers for the user only then, and only where a revoke the list lags wins anyway. */
+/** The card answers for the user only then, on the Host's own order, and only where a revoke wins. */
 export const answersForUser = (seen: ListedSeen, listing: Listing) =>
-  seen.trusted && approvedSince(seen, listing);
+  seen.trusted && approvedSince(seen, listing) && Listing.$is("Approved")(listing) && listing.after;
 
 export interface ListedApproval {
   /** The target was approved while the card showed its request. */
@@ -87,9 +104,10 @@ export interface ListedApproval {
 export const useListedApproval = (
   sources: SourcesView,
   target: DataSourceTarget,
+  asked: Sequence | undefined,
   revokeWins: boolean
 ): ListedApproval => {
-  const listing = listingOf(sources, target);
+  const listing = listingOf(sources, target, asked);
   const [seen, setSeen] = useState(LISTED_START);
   const next = listedStep(seen, listing, revokeWins);
 

@@ -97,7 +97,7 @@ test("an idle Lead's digest commits 2s after a burst's last item, IDs once with 
       yield* TestClock.adjust(1500);
       expect(w.turns).toHaveLength(0);
       // A second item inside the burst restarts the debounce.
-      yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), leadNote("n1"));
+      yield* graphs.command({ kind: "session", sessionId: WORKER }, commandId(), leadNote("q1"));
       yield* w.scheduled(3500);
 
       const ids = (yield* store.model).constellations
@@ -136,7 +136,7 @@ test("a steady stream of items still delivers 20s after its first", async () => 
         yield* graphs.command(
           { kind: "session", sessionId: WORKER },
           commandId(),
-          leadNote(`n${i}`)
+          leadNote(`q${i}`)
         );
         yield* w.scheduled(Math.min(1500 * i + 2000, 20000));
         expect(w.turns).toHaveLength(0);
@@ -147,7 +147,7 @@ test("a steady stream of items still delivers 20s after its first", async () => 
       expect(w.turns).toHaveLength(0);
       yield* TestClock.adjust(1);
       yield* wait(() => Effect.succeed(w.turns.length === 1));
-      expect(w.turns[0]!.prompt).toContain("questionId n13");
+      expect(w.turns[0]!.prompt).toContain("questionId q13");
     })
   );
 });
@@ -166,7 +166,7 @@ test("a blocking Lead question skips the debounce; user questions and worker app
       yield* signal(WORKER, { type: "harness.opened" });
       yield* delivery.start();
       yield* awaitDelivery();
-      const question = yield* graphs.command(worker, commandId(), ask("user", "user-q"));
+      const question = yield* graphs.command(worker, commandId(), ask("user", "q11"));
       yield* awaitDelivery(question.sequence);
       const turn = (yield* store.model).sessions.get(WORKER)!.turns.at(-1)!;
 
@@ -188,14 +188,12 @@ test("a blocking Lead question skips the debounce; user questions and worker app
       yield* TestClock.adjust(60000);
       expect(w.turns).toHaveLength(0);
 
-      const blocking = yield* graphs.command(worker, commandId(), ask("lead", "lead-q"));
+      const blocking = yield* graphs.command(worker, commandId(), ask("lead", "q12"));
 
       yield* awaitDelivery(blocking.sequence);
       // No clock advance: the digest commits as soon as the question does.
       expect(w.turns).toHaveLength(1);
-      expect(w.turns[0]!.prompt).toContain(
-        "A asks lead (questionId lead-q, blocking): Which base?"
-      );
+      expect(w.turns[0]!.prompt).toContain("A asks lead (questionId q12, blocking): Which base?");
       expect(yield* delivery.pendingTimers).toBe(0);
     })
   );

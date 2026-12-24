@@ -1,8 +1,9 @@
-import { constants, type Stats } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { FsFailure, toFsFailure } from "../fs.ts";
+import { type FileIdentity, sameFile } from "../sameFile.ts";
 import type { ReadDirectory } from "./directory.ts";
 import { hostPlatform, isOpenedAt, noFollowFlag } from "./opened.ts";
 import { directorySession } from "./reader.ts";
@@ -13,10 +14,9 @@ const MAX_ENTRIES = 100_000;
 
 const MAX_NAMES = 8 * 1024 * 1024;
 
-export interface Entry extends ZipEntry {
-  readonly dev: number;
-  readonly ino: number;
-  readonly ctimeMs: number;
+export interface Entry extends ZipEntry, FileIdentity {
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
 }
 
 const safeComponent = (name: string) =>
@@ -34,7 +34,7 @@ const include = (
   directory: string,
   component: string,
   name: string,
-  stat: Stats
+  stat: BigIntStats
 ) => {
   if (!stat.isFile() && !stat.isDirectory()) return;
 
@@ -47,10 +47,11 @@ const include = (
   if (previous && previous.name <= name) return;
   siblings.set(key, {
     name,
-    size: stat.isFile() ? stat.size : 0,
-    mode: stat.mode,
-    modified: stat.mtimeMs,
-    ctimeMs: stat.ctimeMs,
+    size: stat.isFile() ? Number(stat.size) : 0,
+    mode: Number(stat.mode),
+    modified: Number(stat.mtimeMs),
+    mtimeNs: stat.mtimeNs,
+    ctimeNs: stat.ctimeNs,
     dev: stat.dev,
     ino: stat.ino,
     offset: 0,
@@ -60,20 +61,19 @@ const include = (
 
 const changed = (path: string) => new FsFailure(path, "ESTALE", `Archive source changed: ${path}`);
 
-const checkDirectory = async (directory: string, expected: Pick<Entry, "dev" | "ino">) => {
-  const current = await lstat(directory);
+const checkDirectory = async (directory: string, expected: FileIdentity) => {
+  const current = await lstat(directory, { bigint: true });
 
   if (
     !current.isDirectory() ||
-    current.dev !== expected.dev ||
-    current.ino !== expected.ino ||
+    !sameFile(current, expected) ||
     (await realpath(directory)) !== directory
   )
     throw changed(directory);
 };
 
 export const scanFolder = async (path: string, signal: AbortSignal, reader?: ReadDirectory) => {
-  const source = await lstat(path);
+  const source = await lstat(path, { bigint: true });
 
   if (!source.isDirectory()) throw new FsFailure(path, "ENOTDIR", `not a directory: ${path}`);
   const root = await realpath(path);
@@ -92,7 +92,7 @@ export const scanFolder = async (path: string, signal: AbortSignal, reader?: Rea
     }
   };
 
-  const scan = async (prefix: string, expected: Pick<Entry, "dev" | "ino">) => {
+  const scan = async (prefix: string, expected: FileIdentity) => {
     const directory = resolve(root, prefix);
     const siblings = new Map<string, Entry>();
     signal.throwIfAborted();
@@ -114,7 +114,7 @@ export const scanFolder = async (path: string, signal: AbortSignal, reader?: Rea
         continue;
       }
 
-      const stat = await lstat(join(root, relative));
+      const stat = await lstat(join(root, relative), { bigint: true });
 
       const name = stat.isDirectory() ? `${relative}/` : relative;
       charge(name);
@@ -140,15 +140,14 @@ export const scanFolder = async (path: string, signal: AbortSignal, reader?: Rea
 };
 
 export const checkEntry = async (root: string, entry: Entry, handle: FileHandle) => {
-  const stat = await handle.stat();
+  const stat = await handle.stat({ bigint: true });
 
   if (
     !stat.isFile() ||
-    stat.dev !== entry.dev ||
-    stat.ino !== entry.ino ||
-    stat.size !== entry.size ||
-    stat.mtimeMs !== entry.modified ||
-    stat.ctimeMs !== entry.ctimeMs
+    !sameFile(stat, entry) ||
+    stat.size !== BigInt(entry.size) ||
+    stat.mtimeNs !== entry.mtimeNs ||
+    stat.ctimeNs !== entry.ctimeNs
   )
     throw changed(join(root, entry.name));
 };

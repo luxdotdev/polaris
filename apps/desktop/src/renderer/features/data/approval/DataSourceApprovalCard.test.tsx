@@ -10,7 +10,13 @@ import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import type { SourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
-import { APPROVED, FAILED_APPROVED, NOT_APPROVED } from "./listed.testing.ts";
+import {
+  APPROVED,
+  APPROVED_BEFORE,
+  APPROVED_UNNUMBERED,
+  FAILED_APPROVED,
+  NOT_APPROVED,
+} from "./listed.testing.ts";
 import { clearDecisions } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
@@ -185,6 +191,45 @@ test.each([
     render(card(fresh(), sources));
     await act(drained);
 
+    expect(decisions()).toEqual([]);
+    expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
+  }
+);
+
+test("a list from before the revoke, arriving after the new request, never answers it (V-496)", async () => {
+  const request = fresh();
+  const view = render(card(request, NOT_APPROVED));
+
+  view.rerender(card(request, APPROVED_BEFORE));
+  await act(drained);
+  expect(decisions()).toEqual([]);
+  expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
+
+  // The Host's own approval of it, recorded after the request, still settles it.
+  view.rerender(card(request, APPROVED));
+  await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
+});
+
+test.each([
+  ["the approval isn't numbered", {}, APPROVED_UNNUMBERED],
+  ["the request isn't numbered", { afterSequence: null }, APPROVED],
+] as const)(
+  "from an older Daemon, where %s, the card asks (V-496)",
+  async (_case, change, listed) => {
+    const request = fixtureDataApproval(
+      FIXTURE_SESSIONS.backfill.id,
+      TurnId.make("turn-5"),
+      undefined,
+      {
+        id: "r-older-daemon",
+        ...change,
+      }
+    );
+
+    const view = render(card(request, NOT_APPROVED));
+
+    view.rerender(card(request, listed));
+    await act(drained);
     expect(decisions()).toEqual([]);
     expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
   }

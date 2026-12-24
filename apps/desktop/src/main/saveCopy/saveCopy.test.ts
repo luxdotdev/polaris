@@ -1,5 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BlobId, FileContent, FileError, UserAccessRequired } from "@polaris/protocol";
@@ -330,6 +339,53 @@ for (const [change, remaining] of [
   });
 }
 
+// "changed!" is as long as "original", so only the modification time tells them apart.
+for (const written of ["edited in place", "changed!"]) {
+  test(`V-435: commit refuses a confirmed file rewritten in place (${written.length} bytes)`, async () => {
+    const app = await fixture();
+
+    try {
+      writeFileSync(app.destination, "original");
+      // An older file, as one the user picks to replace is: the rewrite moves its time.
+      utimesSync(app.destination, 1_000, 1_000);
+      const { ino } = statSync(app.destination);
+      await app.start({
+        read: () => {
+          writeFileSync(app.destination, written);
+
+          return Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) });
+        },
+      });
+      expect(await app.done).toMatchObject({ state: "failed", error: "write-failed" });
+      expect(readFileSync(app.destination, "utf8")).toBe(written);
+      expect(statSync(app.destination).ino).toBe(ino);
+      expect(readdirSync(app.root)).toEqual(["chosen"]);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("V-435: a file only read or re-permissioned during the transfer is still replaced", async () => {
+  const app = await fixture();
+
+  try {
+    writeFileSync(app.destination, "original");
+    await app.start({
+      read: () => {
+        readFileSync(app.destination);
+        chmodSync(app.destination, 0o600);
+
+        return Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) });
+      },
+    });
+    expect(await app.done).toMatchObject({ state: "saved" });
+    expect(readFileSync(app.destination, "utf8")).toBe("");
+  } finally {
+    await app.close();
+  }
+});
+
 for (const code of ["EPERM", "ENOTSUP", "ENOSYS"]) {
   for (const occupied of [false, true]) {
     test(`link ${code}: ${occupied ? "preserves a later file" : "saves without hard links"}`, async () => {
@@ -411,6 +467,28 @@ for (const swapped of [false, true]) {
     }
   });
 }
+
+test("V-435: a placeholder another program wrote into is neither replaced nor removed", async () => {
+  const app = await fixture();
+  const link = spyOn(fsp, "link").mockRejectedValue(Object.assign(new Error(), { code: "EPERM" }));
+
+  const rename = spyOn(fsp, "rename").mockImplementation(async () => {
+    writeFileSync(app.destination, "other");
+    throw new Error("rename failed");
+  });
+
+  try {
+    await app.start({
+      read: () => Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+    });
+    expect(await app.done).toMatchObject({ state: "failed", error: "write-failed" });
+    expect(readFileSync(app.destination, "utf8")).toBe("other");
+  } finally {
+    rename.mockRestore();
+    link.mockRestore();
+    await app.close();
+  }
+});
 
 test("IPC reveals only completed destinations from this run", async () => {
   const app = await fixture();

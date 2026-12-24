@@ -81,6 +81,20 @@ export function sqliteTokens(sql: string): SqliteToken[] {
   return tokens;
 }
 
+const SOURCE_PREFIX = new Set(["FROM", "JOIN", ",", "(", "."]);
+
+/** Possible table sources, not alias declarations. A delimiter may also begin an expression. */
+export function sqliteSourceNames(sql: string): ReadonlyArray<string> {
+  const tokens = sqliteTokens(sql);
+
+  return tokens.flatMap(({ text }, i) => {
+    if (!SOURCE_PREFIX.has(tokens[i - 1]?.word ?? "") || tokens[i + 1]?.word === ".") return [];
+    const close = closers.get(text[0]!);
+
+    return [close === undefined ? text : text.slice(1, -1).replaceAll(close + close, close)];
+  });
+}
+
 const READ_KEYWORDS = ["SELECT", "WITH", "VALUES", "EXPLAIN"];
 
 /** One read statement without its trailing semicolon, and its leading keyword. */

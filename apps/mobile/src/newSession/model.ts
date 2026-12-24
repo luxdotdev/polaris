@@ -12,6 +12,7 @@ import {
   type ConnectionState,
   type HarnessKind,
   ModelId,
+  orderWorkspaces,
   PermissionMode,
   permissionModeFor,
   type ReasoningEffort,
@@ -61,14 +62,16 @@ export interface Target {
   readonly workspaceId: string;
 }
 
-const visible = (host: SheetHost) => host.workspaces.filter((w) => !w.hidden);
+/** The Host's pinned Workspaces in the user's order; on the wire, not pinned is `hidden` (ADR 0152). */
+export const pinnedWorkspaces = (host: SheetHost): ReadonlyArray<Workspace> =>
+  orderWorkspaces(host.workspaces).filter((w) => !w.hidden);
 
 /** The Workspace of the newest session on any connected Host; null when none ran yet. */
 export const lastUsedTarget = (hosts: ReadonlyArray<SheetHost>): Target | null => {
   let best: (Target & { readonly at: string }) | null = null;
 
   for (const host of hosts.filter((h) => h.connected)) {
-    const ids = new Set(visible(host).map((w) => String(w.id)));
+    const ids = new Set(pinnedWorkspaces(host).map((w) => String(w.id)));
 
     for (const s of host.sessions)
       if (ids.has(s.workspaceId) && (best === null || s.updatedAt > best.at))
@@ -78,10 +81,10 @@ export const lastUsedTarget = (hosts: ReadonlyArray<SheetHost>): Target | null =
   return best === null ? null : { hostId: best.hostId, workspaceId: best.workspaceId };
 };
 
-/** The first visible Workspace of the first connected Host with one; null without any. */
+/** The first pinned Workspace of the first connected Host with one; null without any. */
 const firstTarget = (hosts: ReadonlyArray<SheetHost>): Target | null => {
-  const first = hosts.find((h) => h.connected && visible(h).length > 0);
-  const workspace = first === undefined ? undefined : visible(first)[0];
+  const first = hosts.find((h) => h.connected && pinnedWorkspaces(h).length > 0);
+  const workspace = first === undefined ? undefined : pinnedWorkspaces(first)[0];
 
   return first === undefined || workspace === undefined
     ? null
@@ -105,7 +108,7 @@ export const defaultTarget = (
   const connected = hosts.filter((h) => h.connected);
 
   if (workspaceId !== undefined) {
-    const host = connected.find((h) => visible(h).some((w) => w.id === workspaceId));
+    const host = connected.find((h) => pinnedWorkspaces(h).some((w) => w.id === workspaceId));
 
     if (host !== undefined) return { hostId: host.hostId, workspaceId };
   }
@@ -152,7 +155,7 @@ export const recentChips = (
   const uses = hosts
     .filter((h) => h.connected)
     .flatMap((host) => {
-      const shown = new Map(visible(host).map((w) => [String(w.id), w]));
+      const shown = new Map(pinnedWorkspaces(host).map((w) => [String(w.id), w]));
 
       return host.sessions.flatMap((s) => {
         const workspace = shown.get(s.workspaceId);

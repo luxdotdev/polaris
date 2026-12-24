@@ -14,6 +14,8 @@ import {
   SessionId,
   SessionSummary,
   TurnId,
+  withWorkspace,
+  Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
 import { applyHostItem, emptyHostState, hostView } from "./hostView.ts";
@@ -232,4 +234,42 @@ test("Extensions see the Lead's true Session State without a question alert unti
 
   expect(viewOf([snapshot, withApproval]).approvals.map((r) => String(r.id))).toEqual(["command"]);
   expect(viewOf([snapshot, release]).approvals.map((r) => String(r.id))).toEqual(["question"]);
+});
+
+test("a Host's pinned Workspaces come in the user's order, a move followed live (ENG-1755)", () => {
+  const workspace = (id: string) =>
+    new Workspace({
+      id: WorkspaceId.make(id),
+      path: `/code/${id}`,
+      name: id,
+      isGitRepo: true,
+      worktreeRoot: `/code/${id}.worktrees`,
+      hidden: false,
+      registeredAt: "2026-10-01T00:00:00.000Z",
+    });
+
+  const placed = (id: string, position: number, hidden = false) =>
+    withWorkspace(workspace(id), { position, hidden });
+
+  const listed = HostStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(5),
+    workspaces: [workspace("new"), placed("b", 2), placed("off", 1, true), placed("a", 0)],
+    worktrees: [],
+    sessions: [],
+  });
+
+  const moved = HostStreamItem.cases.Event.make({
+    envelope: new EventEnvelope({
+      sequence: Sequence.make(6),
+      occurredAt: "2026-10-04T00:00:00.000Z",
+      commandId: null,
+      event: DomainEvent.cases.WorkspaceUpdated.make({ workspace: placed("a", 3) }),
+    }),
+  });
+
+  const names = (items: ReadonlyArray<HostStreamItem>) =>
+    viewOf(items).workspaces.map((w) => String(w.id));
+
+  expect(names([listed])).toEqual(["a", "b", "new"]);
+  expect(names([listed, moved])).toEqual(["b", "a", "new"]);
 });

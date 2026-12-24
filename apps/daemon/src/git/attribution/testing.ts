@@ -187,17 +187,28 @@ export class SharedSession {
   }
 
   /** A command with no evidence of what it did, as Codex's are. */
-  async blindCommand(run: () => void) {
+  async blindCommand(run: () => void, { command = "make" }: { command?: string } = {}) {
     run();
     await this.item(
       TurnItem.cases.CommandExecution.make({
         id: this.checkout.next(),
         startedAt: this.checkout.tick(),
-        command: "make",
+        command,
         cwd: this.cwd,
         output: "",
         exitCode: 0,
         status: "completed",
+      })
+    );
+  }
+
+  /** The agent speaks: whatever it ran has returned. */
+  async say(text = "Done.") {
+    await this.item(
+      TurnItem.cases.AssistantMessage.make({
+        id: this.checkout.next(),
+        startedAt: this.checkout.tick(),
+        text,
       })
     );
   }

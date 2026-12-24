@@ -401,7 +401,8 @@ test("a gateway call's foreground report is receipted when a live secret is reda
   );
 
   mkdirSync(secrets, { recursive: true });
-  writeFileSync(join(secrets, "0".repeat(32)), value);
+  // The sweep arms only names the store writes: 32 hex digits.
+  writeFileSync(join(secrets, "5eed".repeat(8)), value);
 
   try {
     await Effect.runPromise(

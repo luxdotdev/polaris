@@ -120,7 +120,7 @@ test("re-claim still requires a clean matching changed branch head", () => {
 });
 
 const openQuestion = ConstellationQuestion.make({
-  id: "decision",
+  id: "q1",
   to: "lead",
   text: "Choose the base",
   blocking: true,
@@ -132,7 +132,7 @@ test("re-claim retains identical open questions and only notifies fresh question
   const original = [...record.questions.values()][0]!;
 
   const fresh = ConstellationQuestion.make({
-    id: "release",
+    id: "q2",
     to: "user",
     text: "When should we ship?",
     blocking: false,

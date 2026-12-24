@@ -2177,7 +2177,7 @@ module unseen_recommits_mutant {
 
 /** Data approvals refine HRequest/Respond with locality, shared waiters and one-request grants. */
 module data_approvals {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run localDefaultTest = init.then(locality("s1/d1/u1",true)).then(changeWrites("s1/d1/u1"))
     .then(read(1,"s1/d1/u1")).then(locality("s1/d1/u1",false))
     .expect(not(admitted(1,"s1/d1/u1")) and safety)
@@ -2196,31 +2196,38 @@ module data_approvals {
     .then(teammateAllow("s1/d1/u1")).expect(admitted(1,"s1/d1/u1") and not(admitted(2,"s1/d1/u1")) and safety)
     .then(request(2,"s1/d1/u1")).then(teammateDeny("s1/d1/u1"))
     .expect(data.denied.size() == 0 and safety).then(request(2,"s1/d1/u1")).expect(data.cards.size() == 1 and safety)
-  run revokeSurvivesRebuildTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+  run revokeSurvivesRebuildTest = init.then(upgrade).then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
     .then(revoke("s1/d1/u1")).then(rebuild).expect(not(admitted(1,"s1/d1/u1")) and safety)
+  run earlierRevokeSurvivesRebuildTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",true,true))
+    .then(revoke("s1/d1/u1")).then(upgrade).then(rebuild).expect(not(admitted(1,"s1/d1/u1")) and safety)
 }
 module data_approvals_teammate_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=true,BUG_REVOKE_UNLOGGED=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=true,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesTeammateHostTest = init.then(request(1,"s1/d1/u1")).then(request(2,"s1/d1/u1"))
     .then(teammateAllow("s1/d1/u1")).expect(not(safety))
 }
 module data_approvals_revoke_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=true).* from "./data-approvals"
-  run exposesUnloggedRevokeTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=true,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
+  run exposesUnloggedRevokeTest = init.then(upgrade).then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
     .then(revoke("s1/d1/u1")).then(rebuild).expect(not(safety))
 }
+module data_approvals_earlier_mutant {
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=true).* from "./data-approvals"
+  run exposesEarlierRevokeTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+    .then(revoke("s1/d1/u1")).then(upgrade).then(rebuild).expect(not(safety))
+}
 module data_approvals_default_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=true,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=true,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesDefaultGrantTest = init.then(locality("s1/d1/u1",true)).then(changeWrites("s1/d1/u1"))
     .then(locality("s1/d1/u1",false)).then(read(1,"s1/d1/u1")).expect(not(safety))
 }
 module data_approvals_once_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=true,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=true,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesReusableGrantTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,false))
     .then(read(1,"s1/d1/u1")).then(read(1,"s1/d1/u1")).expect(not(safety))
 }
 module data_approvals_cards_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=true,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=true,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesDuplicateCardsTest = init.then(request(1,"s1/d1/u1")).then(request(2,"s1/d1/u1")).expect(not(safety))
 }
 

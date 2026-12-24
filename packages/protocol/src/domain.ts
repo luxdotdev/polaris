@@ -21,6 +21,7 @@ import {
   CommentId,
   HostId,
   RequestId,
+  Sequence,
   SessionId,
   SubagentId,
   Timestamp,
@@ -525,6 +526,8 @@ export const TurnItem = Schema.TaggedUnion({
     /** The command as the Harness's Model sent it, when the Harness reports it shortened. */
     sentCommand: Schema.optionalKey(Schema.String),
     cwd: Schema.String,
+    /** `cwd` resolved by the Daemon when it first saw the command; null if it couldn't (V-87). */
+    realCwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),
@@ -696,6 +699,11 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   ),
   grant: Schema.optionalKey(GrantApproval),
   dataSource: Schema.optionalKey(DataSourceApproval),
+  /**
+   * For a `dataSource`: the Host's last event before this request. Only an approval recorded after
+   * it (`DataSource.approvedSequence`) can answer it for the user. Absent from older Daemons.
+   */
+  afterSequence: Schema.optionalKey(Sequence),
   origin: Schema.optionalKey(OriginApproval),
   /** For `app` and `headed-input`: the app the session asks to use; always set for them. */
   app: Schema.optionalKey(DesktopApp),

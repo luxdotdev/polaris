@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TerminalCompletionError } from "@polaris/protocol";
 import { Deferred, Effect, Fiber } from "effect";
 import { scopedTempDir } from "../../platform/tempDir.testing.ts";
 import { emptyModel } from "../../store/model.ts";
 import { Terminals, TerminalsLive } from "../Terminals.ts";
+import { resolveGeneratorDirectory } from "./directories.ts";
 import { terminalCompletion } from "./index.ts";
+
+const IDLE = [process.execPath, "-e", "setInterval(() => {}, 1000)"];
 
 const harness = Effect.gen(function* () {
   const cwd = yield* scopedTempDir("pl-prepare-");
@@ -16,7 +19,7 @@ const harness = Effect.gen(function* () {
     cwd,
     cols: 80,
     rows: 24,
-    argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+    argv: IDLE,
   });
 
   const entered = yield* Deferred.make<void>();
@@ -44,7 +47,10 @@ const harness = Effect.gen(function* () {
     now += ms;
   };
 
-  return { generate, entered, enteredSecond, request, advance };
+  /** Another Terminal in the same folder. */
+  const openAnother = terminals.open({ cwd, cols: 80, rows: 24, argv: IDLE });
+
+  return { generate, entered, enteredSecond, request, advance, openAnother };
 });
 
 const check = <A, E>(body: Effect.Effect<A, E, Effect.Services<typeof harness>>) =>
@@ -121,6 +127,30 @@ test("cwd lookup capacity is held until the filesystem work settles, even after 
     })
   ));
 
+test("V-147: lookups that hang in other Terminals don't refuse one in a healthy folder", () =>
+  check(
+    Effect.gen(function* () {
+      const { generate, openAnother, request } = yield* harness;
+      const others = yield* Effect.all(Array.from({ length: 8 }, () => openAnother));
+
+      const hung = yield* Effect.forEach(
+        others.flatMap((terminalId) =>
+          ["blocked-one", "blocked-two"].map((path) => ({ terminalId, path }))
+        ),
+        ({ terminalId, path }) =>
+          Effect.flip(
+            generate({ ...request, terminalId, cwd: join(request.cwd, path), timeoutMs: 30 })
+          ),
+        { concurrency: "unbounded" }
+      );
+
+      expect(new Set(hung.map(({ message }) => message))).toEqual(new Set(["Generator timed out"]));
+      expect(yield* generate({ ...request, timeoutMs: 5_000 })).toMatchObject({
+        stdout: "ready\n",
+      });
+    })
+  ));
+
 test("an expired cache entry is refreshed on demand", () =>
   check(
     Effect.gen(function* () {
@@ -148,3 +178,39 @@ test("an expired cache entry is refreshed on demand", () =>
       expect(yield* read()).toMatchObject({ stdout: "fresh\n", cached: false });
     })
   ));
+
+test.skipIf(process.platform === "win32")(
+  "a generator cwd resolves as the launch check does, through links, and only to a folder inside",
+  () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = realpathSync(yield* scopedTempDir("pl-resolve-"));
+          const outside = realpathSync(yield* scopedTempDir("pl-outside-"));
+          const signal = new AbortController().signal;
+          const odd = join(root, "-a 'b' $HOME\n");
+          mkdirSync(odd);
+          symlinkSync(odd, join(root, "link"));
+          symlinkSync(outside, join(root, "escape"));
+          writeFileSync(join(root, "file"), "");
+
+          const resolve = (name: string, signalled = signal) =>
+            Effect.promise(() => resolveGeneratorDirectory(root, join(root, name), signalled));
+
+          const refused = new TerminalCompletionError({ message: "Invalid generator cwd" });
+
+          expect(yield* resolve("link")).toBe(odd);
+          expect(yield* resolve("escape")).toEqual(refused);
+          expect(yield* resolve("file")).toEqual(refused);
+          expect(yield* resolve("missing")).toEqual(refused);
+          expect(yield* resolve("link", AbortSignal.abort())).toEqual(refused);
+
+          // The launch check compares with the name on disk, whatever case the caller used.
+          if (process.platform === "darwin") {
+            mkdirSync(join(root, "Case"));
+            expect(yield* resolve("cASE")).toBe(join(root, "Case"));
+          }
+        })
+      )
+    )
+);

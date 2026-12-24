@@ -7,14 +7,23 @@ import { SessionId } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { type LineEdit, type PlacedEdit, withoutEdits } from "./edits.ts";
-import { type Left, ownFilesOnly } from "./ownFiles.ts";
-import { type Claim, contestedPaths, type Evidence, Verdict, verdicts } from "./verdicts.ts";
+import { type Diffs, type Left, ownFilesOnly } from "./ownFiles.ts";
+import {
+  type Claim,
+  contestedPaths,
+  type Evidence,
+  Verdict,
+  verdicts,
+  type Writer,
+} from "./verdicts.ts";
 
 const PATHS = ["a.ts", "b.ts"];
 
 const SLOTS = 6;
 
 const other = SessionId.make("s-other");
+
+const blind = SessionId.make("s-blind");
 
 /** A file as fixed places for a line, each empty or holding one, so its true diff is known. */
 type File = ReadonlyArray<string | null>;
@@ -83,6 +92,7 @@ const step = gen.record({
   named: gen.bool(),
   write,
   during: gen.array(write, { maxLength: 2 }),
+  meanwhile: gen.array(write, { maxLength: 1 }),
 });
 
 const steps = gen.array(step, { minLength: 1, maxLength: 8 });
@@ -101,10 +111,18 @@ interface Step {
   readonly named: boolean;
   readonly write: Write;
   readonly during: ReadonlyArray<Write>;
+  /** What the unseen writer did while the command ran. */
+  readonly meanwhile: ReadonlyArray<Write>;
 }
 
+/**
+ * `nobody`: the unseen writer has no session. `session`: it is one whose shell commands leave no
+ * record of what they wrote, only of when they ran.
+ */
+type Unseen = "nobody" | "session";
+
 /** Plays the steps, answering the trees, the evidence and who really wrote each line there is. */
-const play = (script: ReadonlyArray<Step>) => {
+const play = (script: ReadonlyArray<Step>, unseen: Unseen = "nobody") => {
   const before: Tree = new Map(
     PATHS.map((path) => [
       path,
@@ -116,6 +134,8 @@ const play = (script: ReadonlyArray<Step>) => {
   const wrote = new Map<string, Who>();
   /** The paths anyone but the other session's file tools wrote. */
   const notTheirTools = new Set<string>();
+  /** The steps during which the unseen writer wrote; a step is a unit of time. */
+  const unseenAt = new Set<number>();
   let tree = before;
   let count = 0;
 
@@ -135,41 +155,55 @@ const play = (script: ReadonlyArray<Step>) => {
   const fileTool = (who: Seen, made: Write) =>
     claim(who, made.path, { how: "edit", edits: [make(who, made, true)] });
 
-  const command = (who: Seen, { named, write: made, during }: Step) => {
+  const command = (who: Seen, { named, write: made, during, meanwhile }: Step, at: number) => {
     const start = tree;
     make(who, made);
 
     for (const next of during) fileTool(who === "me" ? "them" : "me", next);
 
+    for (const next of meanwhile) {
+      make("unseen", next);
+      unseenAt.add(at);
+    }
+
     for (const path of PATHS) {
       const edits = diffOf(start.get(path)!, tree.get(path)!);
 
-      if (edits.length > 0) claim(who, path, { how: "command", edits: named ? null : edits });
+      if (edits.length > 0)
+        claim(who, path, {
+          how: "command",
+          edits: named ? null : edits,
+          at: { from: at, to: at + 1 },
+        });
     }
   };
 
-  for (const step of script) {
-    if (step.who === "unseen") make(step.who, step.write);
-    else if (step.command) command(step.who, step);
+  for (const [at, step] of script.entries()) {
+    if (step.who === "unseen") {
+      make(step.who, step.write);
+      unseenAt.add(at);
+    } else if (step.command) command(step.who, step, at);
     else fileTool(step.who, step.write);
   }
 
   const changed = PATHS.filter((path) => diffOf(before.get(path)!, tree.get(path)!).length > 0);
 
-  const evidence: Evidence = {
-    mine: { claims: claims.me, unlistedAfter: [] },
-    others:
-      claims.them.size === 0
-        ? new Map()
-        : new Map([[other, { claims: claims.them, unlistedAfter: [] }]]),
-  };
+  const writer = (made: Writer["claims"], during: Iterable<number> = []): Writer => ({
+    claims: made,
+    unlistedAfter: [],
+    unseen: [...during].map((at) => ({ from: at, to: at + 1 })),
+    unsettledFrom: Infinity,
+  });
 
-  const diffs = new Map(
-    contestedPaths(changed, evidence).map((path) => [
-      path,
-      diffOf(before.get(path)!, tree.get(path)!),
-    ])
-  );
+  const others = new Map<SessionId, Writer>();
+
+  if (claims.them.size > 0) others.set(other, writer(claims.them));
+
+  if (unseen === "session" && unseenAt.size > 0) others.set(blind, writer(new Map(), unseenAt));
+  const evidence: Evidence = { mine: writer(claims.me), others };
+
+  const diffsOf = (paths: ReadonlyArray<string>): Diffs =>
+    new Map(paths.map((path) => [path, diffOf(before.get(path)!, tree.get(path)!)]));
 
   /** The lines there now that `who` wrote. */
   const linesBy = (who: Who, path: string) =>
@@ -188,7 +222,8 @@ const play = (script: ReadonlyArray<Step>) => {
     evidence,
     linesBy,
     notTheirTools,
-    found: verdicts(changed, evidence, diffs),
+    diffs: diffsOf(changed),
+    found: verdicts(changed, evidence, diffsOf(contestedPaths(changed, evidence))),
   };
 };
 
@@ -272,7 +307,9 @@ propTest(
   "with no evidence of another's, every file this session's evidence names is its own",
   property(steps, (script) => {
     const played = play(
-      script.filter(({ who }) => who !== "them").map((one) => ({ ...one, during: [] }))
+      script
+        .filter(({ who }) => who !== "them")
+        .map((one) => ({ ...one, during: [], meanwhile: [] }))
     );
 
     for (const { path, verdict } of shownBy(played))
@@ -309,7 +346,7 @@ const readByTeammate = (played: ReturnType<typeof play>) => {
     ])
   );
 
-  return ownFilesOnly(played.found, played.evidence, left);
+  return ownFilesOnly(played.found, played.evidence, left, played.diffs);
 };
 
 propTest(
@@ -332,9 +369,49 @@ propTest(
   "a Teammate reads every file of a session that had the checkout to itself",
   property(steps, (script) => {
     const played = play(
-      script.filter(({ who }) => who !== "them").map((one) => ({ ...one, during: [] }))
+      script
+        .filter(({ who }) => who !== "them")
+        .map((one) => ({ ...one, during: [], meanwhile: [] }))
     );
 
     expect(readByTeammate(played)).toEqual(played.found);
   })
+);
+
+propTest(
+  "nor any line of a session whose writes were never recorded",
+  property(steps, (script, trial) => {
+    const played = play(script, "session");
+
+    for (const [path, verdict] of readByTeammate(played)) {
+      trial.collect(verdict._tag);
+
+      if (Verdict.$is("Own")(verdict))
+        expect([...played.linesBy("them", path), ...played.linesBy("unseen", path)]).toEqual([]);
+    }
+  })
+    .cover("Own", 5)
+    .cover("Others", 5)
+);
+
+propTest(
+  "what only a command here saw change is marked when another may have written it meanwhile",
+  property(steps, (script, trial) => {
+    const played = play(
+      script.filter(({ who }) => who !== "unseen"),
+      "session"
+    );
+
+    for (const { path, verdict, shown } of shownBy(played)) {
+      const claims = played.evidence.mine.claims.get(path) ?? [];
+      const theirs = played.linesBy("unseen", path).filter((line) => shown?.includes(line));
+
+      if (!claims.every(({ how }) => how === "command")) continue;
+      trial.collect(verdict._tag);
+
+      if (Verdict.$is("Own")(verdict)) expect(theirs).toEqual([]);
+    }
+  })
+    .cover("Own", 1)
+    .cover("Shared", 5)
 );
