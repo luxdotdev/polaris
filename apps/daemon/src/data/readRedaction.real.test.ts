@@ -25,9 +25,12 @@ const ENGINE_SETUP = {
   postgres: [
     ...SETUP,
     `CREATE FUNCTION rr_reads() RETURNS text LANGUAGE plpgsql AS
-      'BEGIN RETURN (SELECT password FROM rr_users LIMIT 1); END'`,
+      'BEGIN RETURN (SELECT password FROM public.rr_users LIMIT 1); END'`,
     "CREATE FUNCTION rr_tidy(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT upper(t)'",
     "CREATE VIEW rr_calls AS SELECT id, rr_reads() AS note FROM rr_users",
+    "CREATE MATERIALIZED VIEW rr_stored_view AS SELECT id, p AS q FROM rr_leaky",
+    "CREATE MATERIALIZED VIEW rr_stored_call AS SELECT id, rr_reads() AS note FROM rr_orders",
+    "CREATE MATERIALIZED VIEW rr_stored AS SELECT id, email FROM rr_public",
     "CREATE TABLE rr_parts (id int, password text) PARTITION BY RANGE (id)",
     "CREATE TABLE rr_parts_1 PARTITION OF rr_parts FOR VALUES FROM (0) TO (10)",
     `INSERT INTO rr_parts VALUES (1, '${SECRET}')`,
@@ -40,6 +43,9 @@ const ENGINE_SETUP = {
       SQL SECURITY INVOKER RETURN (SELECT password FROM rr_users LIMIT 1)`,
     `CREATE FUNCTION rr_nested() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
       SQL SECURITY INVOKER RETURN rr_reads()`,
+    "CREATE PROCEDURE rr_copies(OUT v varchar(50)) SELECT p INTO v FROM rr_leaky LIMIT 1",
+    `CREATE FUNCTION rr_by_procedure() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
+      SQL SECURITY INVOKER BEGIN DECLARE v varchar(50); CALL rr_copies(v); RETURN v; END`,
     `CREATE FUNCTION rr_by_view() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
       SQL SECURITY INVOKER RETURN (SELECT p FROM rr_leaky LIMIT 1)`,
     `CREATE FUNCTION rr_tidy(t varchar(50)) RETURNS varchar(50) DETERMINISTIC NO SQL
@@ -62,6 +68,18 @@ const DROP = [
   "DROP TABLE IF EXISTS rr_orders",
   "DROP TABLE IF EXISTS rr_parts",
 ];
+
+const ENGINE_DROP = {
+  postgres: ["rr_stored", "rr_stored_view", "rr_stored_call"].map(
+    (name) => `DROP MATERIALIZED VIEW IF EXISTS ${name}`
+  ),
+  mysql: [
+    "DROP PROCEDURE IF EXISTS rr_copies",
+    ...["rr_unmarked", "rr_nested", "rr_by_view", "rr_by_procedure", "rr_paid"].map(
+      (name) => `DROP FUNCTION IF EXISTS ${name}`
+    ),
+  ],
+};
 
 const LEAKS = [
   "SELECT email FROM rr_users UNION ALL SELECT password FROM rr_users",
@@ -110,6 +128,8 @@ const ENGINE_LEAKS = {
     "SELECT o.id AS from, u::text FROM rr_orders o, rr_users u",
     `SELECT o.is distinct, u::text AS x FROM (SELECT 1 AS "is") o, rr_users u`,
     `SELECT u::text AS x, o.is distinct FROM (SELECT 1 AS "is") o, rr_users u`,
+    "SELECT q FROM rr_stored_view",
+    "SELECT note FROM rr_stored_call",
     "SELECT 1 join, u::text AS x FROM rr_users u",
     "SELECT 1 IS DISTINCT FROM 2 AS a, u::text AS x FROM rr_users u",
     "SELECT 1 straight_join, u::text AS x FROM rr_users u",
@@ -132,6 +152,7 @@ const ENGINE_LEAKS = {
     "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) offset(a, b, c, d)",
     "SELECT rr_unmarked() AS note",
     "SELECT rr_nested() AS note",
+    "SELECT rr_by_procedure() AS note",
     "SELECT rr_by_view() AS note",
     "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS any(a, b, c, d)",
     "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS only(a, b, c, d)",
@@ -186,6 +207,7 @@ const PG_VISIBLE: typeof VISIBLE = [
     "SELECT email, u.* FROM rr_users u WHERE password <> ''",
     [["a@example.test", 1, "a@example.test", "[redacted]", "2026-01-02"]],
   ],
+  ["SELECT id, email FROM rr_stored", [[1, "a@example.test"]]],
   ["SELECT id FROM rr_parts", [[1]]],
   ["SELECT count(*)::int AS n FROM rr_parts", [[1]]],
   ["SELECT count(*)::int AS n FROM rr_users", [[1]]],
@@ -249,11 +271,8 @@ for (const engine of ["postgres", "mysql"] as const) {
       };
 
       try {
-        if (engine === "mysql")
-          for (const name of ["rr_unmarked", "rr_nested", "rr_by_view", "rr_paid"])
-            await admin.unsafe(`DROP FUNCTION IF EXISTS ${name}`);
-
-        for (const statement of [...DROP, ...ENGINE_SETUP[engine]]) await admin.unsafe(statement);
+        for (const statement of [...ENGINE_DROP[engine], ...DROP, ...ENGINE_SETUP[engine]])
+          await admin.unsafe(statement);
         const leaked: string[] = [];
 
         for (const sql of ENGINE_LEAKS[engine]) {
@@ -271,7 +290,7 @@ for (const engine of ["postgres", "mysql"] as const) {
         ])
           expect(await read(sql), sql).toEqual(rows);
       } finally {
-        for (const statement of DROP) await admin.unsafe(statement);
+        for (const statement of [...ENGINE_DROP[engine], ...DROP]) await admin.unsafe(statement);
         await pools.close();
         await admin.close({ timeout: 0 });
       }
@@ -338,6 +357,70 @@ test.skipIf(!pgUrl)(
       await pools.close();
       await admin.unsafe(`DROP TABLE IF EXISTS ${user}_t`);
       await admin.unsafe(`DROP ROLE IF EXISTS ${user}`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60_000
+);
+
+test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
+  "mysql: a view's call to a function this user can't see hides its column",
+  async () => {
+    const url = process.env.POLARIS_TEST_MYSQL_URL!;
+    const user = `rr_${crypto.randomUUID().slice(0, 8)}`;
+    const target = new URL(url);
+    const admin = new SQL({ url, allowPublicKeyRetrieval: true });
+    [target.username, target.password] = [user, "rr-pass"];
+
+    const { connection } = parseConnection({
+      name: "rr",
+      url: Redacted.make(target.toString()),
+      foundIn: { kind: "manual" },
+    })!;
+
+    const source = new DataSource({
+      id: "rr-viewer",
+      name: "rr",
+      engine: "mysql",
+      host: connection.hostname,
+      port: connection.port,
+      database: connection.database,
+      user,
+      locality: "local",
+      foundIn: { kind: "manual" },
+      access: "read",
+      writes: "ask",
+      label: { text: "", colour: "none" },
+    });
+
+    const pools = new DataPools();
+
+    try {
+      await admin.unsafe(`CREATE FUNCTION ${user}_f() RETURNS varchar(50) DETERMINISTIC NO SQL
+        RETURN '${SECRET}'`);
+      await admin.unsafe(`CREATE VIEW ${user}_v AS SELECT 1 AS id, ${user}_f() AS note`);
+      await admin.unsafe(`CREATE USER ${user} IDENTIFIED BY 'rr-pass'`);
+      await admin.unsafe(`GRANT SELECT, SHOW VIEW ON ${user}_v TO ${user}`);
+      await admin.unsafe(`GRANT SELECT ON mysql.func TO ${user}`);
+      await admin.unsafe(`GRANT SELECT ON performance_schema.user_defined_functions TO ${user}`);
+
+      // MySQL keeps a password it has checked once, so the reader needs no RSA key.
+      const first = new SQL({ url: target.toString(), allowPublicKeyRetrieval: true });
+      await first`SELECT 1`;
+      await first.close();
+
+      const { hidden } = await executeRead(
+        pools,
+        { source, connection, sql: `SELECT note FROM ${user}_v`, limit: 5, redact: true },
+        new AbortController().signal
+      );
+
+      expect(hidden).toEqual([true]);
+    } finally {
+      await pools.close();
+      await admin.unsafe(`DROP USER IF EXISTS ${user}`);
+      await admin.unsafe(`DROP VIEW IF EXISTS ${user}_v`);
+      await admin.unsafe(`DROP FUNCTION IF EXISTS ${user}_f`);
       await admin.close({ timeout: 0 });
     }
   },
