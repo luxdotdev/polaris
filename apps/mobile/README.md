@@ -125,6 +125,11 @@ where the Host announces `session.plan-mode`, and sends `supervised` where it do
 through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (with `-polarisDevTheme`, and
 `-polarisDevSlowRise 10` to slow the rise) opens the states from fixtures in a development build.
 
+A draft is kept per Host and Workspace until the first send (`draftStore.ts`, SecureStore). The
+store's key is a hash of ids the Host picks, so each record holds the whole ids and one that differs
+isn't read (V-532). An earlier app's draft is text alone: the first place to open it takes it, and it
+is written back with that place's ids.
+
 ## Attach and the mic
 
 `src/composer/` is shared by the thread's composer (M4) and a new agent session (MX-AO); each
@@ -358,9 +363,12 @@ opaquely; the Notification Service Extension opens it.
   Host as its connection comes live (`devices.registerPush`, again after a reconnect), and answers.
   The `approval` category has Approve, Always here and Deny; each needs Face ID or the passcode and
   doesn't open the app. The answer is a RespondToApproval with a command id per request, sent
-  once the Host's connection is live, within a background task (about 30 s). To allow, the app first
-  reads the request from its session, so Approve names the scope an Origin Approval needs (older
-  Daemons deny a write without it); when it can't, nothing is sent and a notice opens the session.
+  once the Host's connection is live, within a background task (about 30 s). The app first
+  reads the request from its session and answers only when the notification showed that request
+  (`confirmRequest`, shared with the Live Activity; V-531), since any linked Host can seal a push
+  naming another's. Approve names the scope an Origin Approval needs (older Daemons deny a write
+  without it). On a mismatch, a secret or a question, or when the Host can't be
+  read, nothing is sent, for Deny too, and a notice opens the session.
   `usePushLinks`
   (in `Shell`) opens what a tap points at: the constellation for one about a constellation
   (`constellationId` in `userInfo.polaris`), else the session.

@@ -25,7 +25,7 @@ import {
   type Turn,
   plainAlwaysAllowed,
 } from "@polaris/protocol";
-import type { PushMessage } from "@polaris/protocol/relay";
+import { cutPushText, needsYouBody, type PushMessage } from "@polaris/protocol/relay";
 import { Match, Predicate } from "effect";
 
 /** How long a settle must hold before a finished Turn is pushed (ADR 0073). */
@@ -108,8 +108,7 @@ export interface Planned {
 
 const push = (message: PushMessage, need: Need): Push => ({ message, automatic: false, need });
 
-export const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+export const cut = cutPushText;
 
 const harnessName = (kind: string) => harnessEntry(kind)?.name ?? kind;
 
@@ -149,13 +148,7 @@ const needsYou = (
     120
   ),
   subtitle: cut(`${context.hostName} · ${session.title}`, 160),
-  // A Secret Request's reason may describe infrastructure; only its label leaves the Host.
-  body: cut(
-    request.kind === "secret" || request.detail === null || request.detail === request.title
-      ? request.title
-      : `${request.title}\n${request.detail}`,
-    600
-  ),
+  body: needsYouBody(request),
   at: new Date(context.now).toISOString(),
 });
 

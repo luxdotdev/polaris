@@ -11,6 +11,21 @@ const ready = async (
 ): Promise<HostRelay> => ({ key, label, kind: "ready", route: await route(state), devices });
 
 describe("linked devices across hosts", () => {
+  test("a host that renames the real phone can't hide that another key took its name (V-534)", async () => {
+    const real = noiseKey();
+
+    const hosts = [
+      await ready("evil", "Shared box", [
+        await phone({ noiseKey: real, name: "Old iPad" }),
+        await phone({ noiseKey: noiseKey(), name: "lucas\u2800's\u2060 IPHONE" }),
+        await phone({ noiseKey: noiseKey(), name: "Studio iPad" }),
+      ]),
+      await ready("studio", "Vega Studio", [await phone({ noiseKey: real })]),
+    ];
+
+    expect(devicesOf(hosts).map((d) => d.nameShared)).toEqual([true, true, false]);
+  });
+
   test("one phone on two hosts is one row, with the host it missed and its latest use", async () => {
     const iphone = noiseKey();
 

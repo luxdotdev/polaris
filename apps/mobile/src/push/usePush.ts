@@ -83,6 +83,7 @@ const useAnswers = (loaded: boolean) => {
       const input = {
         actionIdentifier: response.actionIdentifier,
         category: response.notification.request.content.categoryIdentifier,
+        body: response.notification.request.content.body,
         userInfo: userInfoOf(response),
       };
 
@@ -215,6 +216,7 @@ export const usePushLinks = (open: (route: Route) => void) => {
       const route = routeOf({
         actionIdentifier: response.actionIdentifier,
         category: response.notification.request.content.categoryIdentifier,
+        body: response.notification.request.content.body,
         userInfo: userInfoOf(response),
       });
 

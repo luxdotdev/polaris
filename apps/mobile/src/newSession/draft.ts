@@ -3,18 +3,15 @@
  * send: a new session has no id yet, so the Host's per-session drafts (continuity.saveDraft) can't
  * hold them.
  */
-import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
-import { type DraftStore, draftKey, draftWriter } from "./draftWriter.ts";
+import { draftStore } from "./draftStore.ts";
+import { type DraftStore, draftWriter, placeKey } from "./draftWriter.ts";
 import type { Target } from "./model.ts";
 
 export type { DraftStore } from "./draftWriter.ts";
 
-export const secureDraftStore: DraftStore = {
-  load: (key) => SecureStore.getItemAsync(key),
-  save: (key, text) =>
-    text.trim() === "" ? SecureStore.deleteItemAsync(key) : SecureStore.setItemAsync(key, text),
-};
+/** The phone's own store; loaded on first use, as its module needs the native app. */
+const secureDraftStore = draftStore(() => import("expo-secure-store"));
 
 export type DraftStatus = "saved" | "saving" | "idle";
 
@@ -29,15 +26,17 @@ export interface Draft {
 
 /** The draft of the chosen Host and Workspace; switching place keeps the last one's draft. */
 export const useDraft = (target: Target | null, store: DraftStore = secureDraftStore): Draft => {
-  const key = target === null ? null : draftKey(target);
+  const key = target === null ? null : placeKey(target);
+  const hostId = target?.hostId ?? null;
+  const workspaceId = target?.workspaceId ?? null;
   const [text, setTextState] = useState("");
   const [status, setStatus] = useState<DraftStatus>("idle");
   const latest = useRef<{ key: string | null; text: string }>({ key, text: "" });
 
   const [writer] = useState(() =>
-    draftWriter(store, (savedKey, saved) => {
+    draftWriter(store, (savedAt, saved) => {
       // Newer typing keeps "saving" until its own write lands.
-      if (savedKey === latest.current.key && saved === latest.current.text)
+      if (placeKey(savedAt) === latest.current.key && saved === latest.current.text)
         setStatus(saved.trim() === "" ? "idle" : "saved");
     })
   );
@@ -47,11 +46,11 @@ export const useDraft = (target: Target | null, store: DraftStore = secureDraftS
     setTextState("");
     setStatus("idle");
 
-    if (key === null) return;
+    if (hostId === null || workspaceId === null) return;
     const mark = latest.current;
 
     void writer.flush().then(() =>
-      store.load(key).then((saved) => {
+      store.load({ hostId, workspaceId }).then((saved) => {
         // Typing (or another place) since the switch wins over the stored draft.
         if (saved === null || latest.current !== mark) return;
         latest.current = { key, text: saved };
@@ -59,7 +58,7 @@ export const useDraft = (target: Target | null, store: DraftStore = secureDraftS
         setStatus("saved");
       })
     );
-  }, [key, store, writer]);
+  }, [key, hostId, workspaceId, store, writer]);
 
   useEffect(() => () => void writer.flush(), [writer]);
 
@@ -70,16 +69,16 @@ export const useDraft = (target: Target | null, store: DraftStore = secureDraftS
       latest.current = { key, text: next };
       setTextState(next);
 
-      if (key === null) return;
+      if (target === null) return;
       setStatus(next.trim() === "" ? "idle" : "saving");
-      writer.write(key, next);
+      writer.write(target, next);
     },
     clear: async () => {
       latest.current = { key, text: "" };
       setTextState("");
       setStatus("idle");
 
-      if (key !== null) await writer.clear(key);
+      if (target !== null) await writer.clear(target);
     },
   };
 };

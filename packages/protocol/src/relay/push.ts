@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
+import type { ApprovalRequest } from "../domain.ts";
 import { LinkedDeviceId } from "../ids.ts";
 import { ApnsToken, MAX_WAKE_PAYLOAD_CHARS, PushEnvironment, PushTicket } from "./wire.ts";
 
@@ -31,6 +32,9 @@ export const PushCategory = Schema.Literals([
 
 export type PushCategory = typeof PushCategory.Type;
 
+/** The most a notification's body holds. */
+export const MAX_PUSH_BODY_CHARS = 600;
+
 /** The plaintext inside a sealed push: what the notification shows and what its buttons answer. */
 export const PushMessage = Schema.Struct({
   v: Schema.Literal(1),
@@ -51,7 +55,7 @@ export const PushMessage = Schema.Struct({
   deviceId: Schema.optionalKey(LinkedDeviceId),
   title: Schema.String.check(Schema.isMaxLength(120)),
   subtitle: Schema.String.check(Schema.isMaxLength(160)),
-  body: Schema.String.check(Schema.isMaxLength(600)),
+  body: Schema.String.check(Schema.isMaxLength(MAX_PUSH_BODY_CHARS)),
   /** When the Host decided to send it (ISO 8601). */
   at: Schema.String,
   /** The Constellation a `notify` is about, so a tap opens it; null or absent otherwise. */
@@ -59,6 +63,45 @@ export const PushMessage = Schema.Struct({
 });
 
 export type PushMessage = typeof PushMessage.Type;
+
+/** `text` in at most `max` characters, ending in an ellipsis when cut. */
+export const cutPushText = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail">;
+
+/** What a request asks, whole. A Secret Request's reason may describe infrastructure: only its label leaves the Host. */
+const askedText = ({ kind, title, detail }: Asked) =>
+  kind === "secret" || detail === null || detail === title ? title : `${title}\n${detail}`;
+
+/** A Needs You push's body for `request`, before it is fitted to a wake. */
+export const needsYouBody = (request: Asked) =>
+  cutPushText(askedText(request), MAX_PUSH_BODY_CHARS);
+
+/**
+ * Fitting a push to a wake never leaves a body of fewer bytes than this: the other fields, at their
+ * longest, take under 1,500 of the 2,169 a wake's plaintext holds.
+ */
+export const MIN_FITTED_BODY_BYTES = 600;
+
+const jsonBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).byteLength;
+
+/**
+ * Whether `shown`, a notification's body, is what the Host's own push for `request` says (V-531).
+ * A body cut again to fit a wake counts only with the whole title and as much text as fitting
+ * leaves, so a forged "…" can't hide what a request does.
+ */
+export const showsRequest = (shown: string, request: Asked): boolean => {
+  if (shown === needsYouBody(request)) return true;
+  const kept = shown.slice(0, -1);
+
+  return (
+    shown.endsWith("…") &&
+    kept.length >= request.title.length &&
+    jsonBytes(shown) >= MIN_FITTED_BODY_BYTES &&
+    askedText(request).startsWith(kept)
+  );
+};
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));
 

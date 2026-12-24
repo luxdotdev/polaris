@@ -73,10 +73,27 @@ export const linkedBodyOf = (input: {
   return input.canLink ? "link-one" : "turn-relay-on";
 };
 
+// A Host picks the names it lists: controls and marks that hide or reorder text come out. The joiner
+// some emoji and scripts need stays.
+const UNSEEN = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+const shownName = (name: string) =>
+  name.replace(UNSEEN, "").replace(/\s+/g, " ").trim() || "Unnamed device";
+
+/** Names that read alike: case, width, spaces and characters that draw nothing don't tell two apart. */
+const alike = (name: string) =>
+  name
+    .normalize("NFKC")
+    .replace(/[\p{Default_Ignorable_Code_Point}\s\u2800]/gu, "")
+    .toLowerCase();
+
 export interface DeviceSummary {
   readonly noiseKey: string;
   readonly relayAddress: LinkedDeviceView["relayAddress"];
+  /** As its Host names it, without characters that hide or reorder text. */
   readonly name: string;
+  /** Some Host names another key's device the same as some Host names this one (V-534). */
+  readonly nameShared: boolean;
   /** When the first Host linked it. */
   readonly linkedAt: string;
   /** The latest session it opened with any Host; null when it hasn't yet. */
@@ -111,17 +128,23 @@ export const takesDevices = (host: HostRelay): host is Ready =>
 export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<DeviceSummary> => {
   const ready = hosts.filter((h): h is Ready => h.kind === "ready");
   const byKey = new Map<string, DeviceSummary>();
+  // Each name any Host gives a key: one Host's name for it can't hide another's.
+  const keysNamed = new Map<string, Set<string>>();
 
   for (const host of ready) {
     for (const device of host.devices) {
       if (device.unlinkedAt !== null) continue;
 
       const seen = byKey.get(device.noiseKey);
+      const name = alike(shownName(device.name));
+
+      keysNamed.set(name, (keysNamed.get(name) ?? new Set()).add(device.noiseKey));
 
       byKey.set(device.noiseKey, {
         noiseKey: device.noiseKey,
         relayAddress: seen?.relayAddress ?? device.relayAddress,
-        name: seen?.name ?? device.name,
+        name: seen?.name ?? shownName(device.name),
+        nameShared: false,
         linkedAt:
           seen === undefined || device.createdAt < seen.linkedAt ? device.createdAt : seen.linkedAt,
         lastSeenAt: later(seen?.lastSeenAt ?? null, device.lastUsedAt),
@@ -141,9 +164,14 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
     }
   }
 
+  const shared = new Set(
+    [...keysNamed.values()].flatMap((keys) => (keys.size > 1 ? [...keys] : []))
+  );
+
   return [...byKey.values()]
     .map((device) => ({
       ...device,
+      nameShared: shared.has(device.noiseKey),
       notShared: hosts.flatMap((h) =>
         device.kind === "app" && takesDevices(h) && !device.on.some((o) => o.hostKey === h.key)
           ? [{ key: h.key, label: h.label }]
@@ -258,10 +286,21 @@ export const unlinkConsequence = (reach: UnlinkReach): string => {
 
 /**
  * What Retry does, said before it happens (V-342): which Hosts the key came from, since one of them
- * could have listed a key the user never linked, and where it would be let in.
+ * could have listed a key the user never linked, where it would be let in, and whether another
+ * device has its name.
  */
 export const shareConsequence = (device: DeviceSummary, listedBy: ReadonlyArray<string>): string =>
-  `${names(listedBy)} ${listedBy.length === 1 ? "lists" : "list"} this device. Sharing links it on ${names(device.notShared.map((h) => h.label))} too, where it can do anything you can do here. Share it only if you linked it.`;
+  [
+    `${names(listedBy)} ${listedBy.length === 1 ? "lists" : "list"} this device.`,
+    ...(device.nameShared
+      ? [`Another linked device is also named ${device.name}, with a different key.`]
+      : []),
+    `Sharing links it on ${names(device.notShared.map((h) => h.label))} too, where it can do anything you can do here. Share it only if you linked it.`,
+  ].join(" ");
+
+/** The device's whole public key, in fours: a Host can pick its name, not what this key opens. */
+export const keyLine = ({ noiseKey }: DeviceSummary): string =>
+  `Key ${noiseKey.match(/.{1,4}/g)?.join(" ") ?? noiseKey}`;
 
 /** What a Retry's confirmation was asked about: it closes when any of this changes. */
 export const shareKey = (device: DeviceSummary): string =>
@@ -269,6 +308,7 @@ export const shareKey = (device: DeviceSummary): string =>
     device.noiseKey,
     device.relayAddress,
     device.name,
+    device.nameShared,
     device.on.map((o) => o.hostKey),
     device.notShared,
   ]);

@@ -3,11 +3,11 @@
  * `{hostId, sessionId, requestId, line, decision}` to JS, which sends it as a notification's
  * answer once that Host's own feed confirms the request: any linked Host can seal a slice.
  */
-import { type ApprovalRequest, plainAlwaysAllowed, RequestId, SessionId } from "@polaris/protocol";
-import { Schema } from "effect";
+import { type ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
+import { Option, Result, Schema } from "effect";
 import type { HostFeedState } from "../home/feed/fold.ts";
 import { decisionOf } from "../home/model/respond.ts";
-import { approvalAnswer, type Answer } from "../push/answer.ts";
+import { approvalAnswer, type Answer, confirmRequest } from "../push/answer.ts";
 
 export const LiveAnswer = Schema.Struct({
   hostId: Schema.String,
@@ -34,15 +34,20 @@ export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): ApprovalRe
       (pending) => pending.sessionId === answer.sessionId && pending.id === answer.requestId
     );
 
-    // Exact: a prefix match would let a forged "…" stand for any request. A secret is never decided.
-    if (request !== undefined)
-      return request.kind !== "secret" &&
-        request.profileAttach === undefined &&
-        // A Daemon from before ENG-1793 seals these as answerable with "Always here".
-        (answer.decision !== "always" || plainAlwaysAllowed(request)) &&
-        request.title === answer.line
-        ? request
-        : null;
+    if (request === undefined) continue;
+
+    // Exact: a prefix match would let a forged "…" stand for any request.
+    return Option.getOrNull(
+      Result.getSuccess(
+        confirmRequest(
+          request,
+          answer.decision,
+          (r) => r.title === answer.line,
+          // The takeover shows the title alone, not the process an attach reads.
+          (r) => r.profileAttach !== undefined
+        )
+      )
+    );
   }
 
   return null;
