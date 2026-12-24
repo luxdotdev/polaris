@@ -5,7 +5,7 @@ import { attributeNames, functionCalls, type LexicalMode } from "./guard.ts";
 import { names } from "./writeProof.ts";
 import { commaList, closing, type Tokens } from "./writeRedaction.ts";
 import { explicitInsertColumns } from "./writeRows.ts";
-import { sqlTokens, topLevel, updatedColumns, type writePlan } from "./writeSql.ts";
+import { QUERY, sqlTokens, topLevel, updatedColumns, type writePlan } from "./writeSql.ts";
 import type { WriteTable } from "./writeTable.ts";
 
 const words = (text: string) => new Set(text.toUpperCase().split(" "));
@@ -63,7 +63,7 @@ function clockInValue(tokens: Tokens) {
   let query = false;
 
   return tokens.some((token, i) => {
-    query ||= token.word === "SELECT";
+    query ||= QUERY.has(token.word);
 
     // A FROM without a query is EXTRACT's, whose clock is still the value.
     if (STARTS_CONDITION.has(token.word) || (query && token.word === "FROM")) value = false;
@@ -143,7 +143,7 @@ export interface Varying {
 /** Reads only literals, parameters and the row's own columns: all a MySQL table without a key may. */
 const plain = (sql: string, mode: LexicalMode) =>
   functionCalls(sql, mode).length === 0 &&
-  !sqlTokens(sql, mode).some((token) => token.word === "SELECT" || CLOCK_WORDS.has(token.word));
+  !sqlTokens(sql, mode).some((token) => QUERY.has(token.word) || CLOCK_WORDS.has(token.word));
 
 export async function varying(
   tx: TransactionSQL,

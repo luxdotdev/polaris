@@ -120,7 +120,8 @@ export function topLevel(tokens: ReturnType<typeof sqlTokens>) {
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
-const QUERY = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
+/** What a query expression starts with. */
+export const QUERY = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
 
 const TABLES_IN = new Set(["FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "LOW_PRIORITY", "IGNORE"]);
 

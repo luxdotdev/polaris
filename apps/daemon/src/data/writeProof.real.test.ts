@@ -298,10 +298,17 @@ onDatabase(
     await f.admin.unsafe(`CREATE TABLE ${f.name}(id int, v int)`);
     await f.admin.unsafe(`INSERT INTO ${f.name} VALUES (1,0),(2,0)`);
 
-    for (const where of ["id = ABS(-1)", "id = (SELECT 1)", "CURRENT_DATE > '2020-01-01'"])
+    await f.admin.unsafe(`CREATE TABLE ${f.name}_b(id int)`);
+
+    for (const where of [
+      "id = ABS(-1)",
+      "id = (SELECT 1)",
+      `id = (TABLE ${f.name}_b)`,
+      "CURRENT_DATE > '2020-01-01'",
+    ])
       expect((await f.write(`DELETE FROM ${f.name} WHERE ${where}`)).previewed, where).toBe(false);
 
-    for (const value of ["(SELECT 1)", "ABS(v)"])
+    for (const value of ["(SELECT 1)", `(TABLE ${f.name}_b)`, "ABS(v)"])
       expect((await f.write(`UPDATE ${f.name} SET v = ${value}`)).previewed, value).toBe(false);
 
     const sql = `DELETE FROM ${f.name} WHERE id = 1 AND v < 5`;
