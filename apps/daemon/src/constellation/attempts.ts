@@ -10,10 +10,14 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import { Match, Option, Predicate, Struct } from "effect";
-import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs.ts";
+import type {
+  ConstellationBinding,
+  GraphCommand,
+  RecordedCheck,
+} from "../engine/constellation.inputs.ts";
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
-import { finalOpen, refuseFinalWaiting } from "./final.ts";
+import { finalOpen, finalTask, refuseFinalWaiting } from "./final.ts";
 import { foreignReceipt, namedReceipts, receiptBelongsTo, sameCommand } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
@@ -22,6 +26,7 @@ import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { validateQuestionId } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
+import { userPauseRefusal } from "./userPause.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
 import {
   dispatchable,
@@ -437,7 +442,8 @@ export const reviewedAttempt = (d: Checks, command: GraphCommand<"Review">) => {
 /** Whether an Accept would be decided on its Attempt and head: checked before the Daemon merges. */
 export const acceptFindings = (
   record: GraphDecision["record"],
-  command: GraphCommand<"Review">
+  command: GraphCommand<"Review">,
+  binding: ConstellationBinding
 ) => {
   const findings: Array<ReturnType<typeof finding>> = [];
 
@@ -449,7 +455,7 @@ export const acceptFindings = (
   const attempt = reviewedAttempt(checks, command);
 
   if (attempt !== undefined && Predicate.isTagged(command.action, "Accept"))
-    acceptable(checks, attempt, command.action);
+    acceptable(checks, attempt, command.action, binding);
 
   return findings;
 };
@@ -472,7 +478,19 @@ const refuseUnrelated = (d: Checks, attempt: Attempt, receipts: ReadonlyArray<Ch
       );
 };
 
-const acceptable = (d: Checks, attempt: Attempt, { mergedHead, receipts }: AcceptAction) => {
+/** Accepting the final Task completes the Constellation, which would end the user's pause (V-520). */
+export const finalAcceptRefusal = (
+  graph: Constellation,
+  taskId: TaskId,
+  binding: ConstellationBinding
+) => (finalTask(graph.tasks)?.id === taskId ? userPauseRefusal(graph, binding) : null);
+
+const acceptable = (
+  d: Checks,
+  attempt: Attempt,
+  { mergedHead, receipts }: AcceptAction,
+  binding: ConstellationBinding
+) => {
   refuseUnrelated(d, attempt, receipts);
 
   if (attempt.state !== "review" || attempt.claim === null)
@@ -491,6 +509,9 @@ const acceptable = (d: Checks, attempt: Attempt, { mergedHead, receipts }: Accep
     const task = d.record.graph.tasks.find((t) => t.id === attempt.taskId);
 
     if (task !== undefined) refuseFinalWaiting(d, task, "accepted");
+    const paused = finalAcceptRefusal(d.record.graph, attempt.taskId, binding);
+
+    if (paused !== null) d.reject(paused.code, paused.message, paused.fix);
   }
 };
 
@@ -534,7 +555,7 @@ export const acceptedEvidence = (weighed: ReturnType<typeof weighReceipts>) =>
     : { evidence: weighed.tier, failedChecks: weighed.failedChecks };
 
 const accept = (d: GraphDecision, attempt: Attempt, action: AcceptAction) => {
-  acceptable(d, attempt, action);
+  acceptable(d, attempt, action, d.ctx.binding);
   const receipts = [...(attempt.claim?.receipts ?? []), ...action.receipts];
   const weighed = weighReceipts(d.record.graph, attempt, d.ctx.recordedChecks, receipts);
 

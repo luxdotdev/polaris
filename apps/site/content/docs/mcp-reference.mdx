@@ -952,7 +952,7 @@ Changes the constellation's state. Also takes `requestId`.
 | `Pause`, `Resume`, `Complete`, `Archive` | none |
 | `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
 
-Only the user resumes a constellation the user paused: a lead's `Resume` is refused with `E-AUTHORITY`. A lead can resume one it paused itself.
+Only the user ends a pause the user made: a lead's `Resume` or `Complete`, and its accept of the final task, are refused with `E-AUTHORITY`. A lead can resume or complete one it paused itself.
 
 ### `loop`
 

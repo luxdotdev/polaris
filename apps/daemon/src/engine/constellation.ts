@@ -32,6 +32,7 @@ import { finalAccepted } from "../constellation/final.ts";
 import { plan, taskRef, validateProposedIds, validateQuestionId } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
+import { userPauseRefusal } from "../constellation/userPause.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
 import {
   foldConstellation,
@@ -307,19 +308,12 @@ const pause = (d: GraphDecision) => {
     d.emit(ConstellationEvent.cases.ConstellationStateChanged.make({ ...d.fields(), state, by }));
 };
 
-/** Only the user resumes a pause that isn't recorded as a Lead's own (V-413). */
-const resume = (d: GraphDecision) => {
-  const { name, state, pausedBy } = d.record.graph;
+/** Resume and Complete both end a pause: a session is refused the user's (V-413, V-520). */
+const endPause = (d: GraphDecision, end: () => void) => {
+  const refused = userPauseRefusal(d.record.graph, d.ctx.binding);
 
-  if (state === "paused" && d.ctx.binding.kind === "session" && pausedBy !== "lead")
-    d.reject(
-      "E-AUTHORITY",
-      pausedBy === "user"
-        ? `The user paused Constellation "${name}": only the user can resume it`
-        : `Constellation "${name}" was paused before Polaris recorded who paused it: only the user can resume it`,
-      "Leave it paused; ask the user to resume it from the Constellation view if work must go on."
-    );
-  else lifecycle(d, { type: "Resume" });
+  if (refused === null) end();
+  else d.reject(refused.code, refused.message, refused.fix);
 };
 
 const setState = (
@@ -328,8 +322,8 @@ const setState = (
 ) => {
   SetConstellationStateAction.match(command.action, {
     Pause: () => pause(d),
-    Resume: () => resume(d),
-    Complete: () => complete(d),
+    Resume: () => endPause(d, () => lifecycle(d, { type: "Resume" })),
+    Complete: () => endPause(d, () => complete(d)),
     Archive: () => {
       lifecycle(d, { type: "Archive" });
       cancelHandover(d);

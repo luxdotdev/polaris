@@ -240,9 +240,9 @@ module vulnerabilities_model {
     closed: Set[int],
     /** V-399: a paused Constellation's seat is shut until Resume. */
     paused: Set[int],
-    /** V-413: the paused ones the user paused (`Constellation.pausedBy`), and a ghost: a Lead resumed one. */
+    /** V-413: the paused ones the user paused (`Constellation.pausedBy`), and a ghost: a Lead ended one's pause. */
     pausedByUser: Set[int],
-    leadResumedUsers: bool,
+    leadEndedUsers: bool,
     // Ghosts: every session that ever held each seat; each Lead dismissal, with what held then.
     formerLeads: Set[(int, int)],
     leadDismissals: Set[{
@@ -273,7 +273,7 @@ module vulnerabilities_model {
     /** `set_state { HandOver }`: the seat passes to another session (`LeadChanged`). */
     | HandOver({ constellation: int, successor: int })
     /** `set_state { Complete | Archive }` (`ConstellationStateChanged`). */
-    | Close(int)
+    | Close({ by: str, constellation: int })
     /** `set_state { Pause }` and `{ Resume }` (`ConstellationStateChanged`). */
     | Pause({ by: str, constellation: int })
     | Resume({ by: str, constellation: int })
@@ -285,7 +285,7 @@ module vulnerabilities_model {
   pure val empty: View = {
     records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
     changes: Set(), confirmed: Set(), leftOpen: Set(), lateFind: false,
-    seats: Map(1 -> 10, 2 -> 11), closed: Set(), paused: Set(), pausedByUser: Set(), leadResumedUsers: false,
+    seats: Map(1 -> 10, 2 -> 11), closed: Set(), paused: Set(), pausedByUser: Set(), leadEndedUsers: false,
     formerLeads: Set((1, 10), (2, 11)), leadDismissals: Set(),
   }
 
@@ -518,8 +518,17 @@ module vulnerabilities_model {
     if (v.closed.contains(c) or v.seats.get(c) == successor) refused(v)
     else { ...v, seats: v.seats.set(c, successor), formerLeads: v.formerLeads.union(Set((c, successor))), last: Done }
 
-  pure def close(v: View, c: int): View =
-    if (v.closed.contains(c)) refused(v) else { ...v, closed: v.closed.union(Set(c)), last: Done }
+  /**
+   * V-520 (`endPause` in `engine/constellation.ts`): only the user closes what the user paused, by
+   * Complete or by accepting the final Task. Closing keeps `pausedByUser`: no event follows it.
+   */
+  pure def close(v: View, by: str, c: int): View =
+    if (v.closed.contains(c)) refused(v)
+    else if (by != "user" and v.pausedByUser.contains(c) and not(BUG_LEAD_RESUMES)) refused(v)
+    else {
+      ...v, closed: v.closed.union(Set(c)), last: Done,
+      leadEndedUsers: v.leadEndedUsers or (by != "user" and v.pausedByUser.contains(c)),
+    }
 
   pure def pause(v: View, by: str, c: int): View =
     if (v.closed.contains(c) or v.paused.contains(c)) refused(v)
@@ -528,13 +537,13 @@ module vulnerabilities_model {
       pausedByUser: if (by == "user") v.pausedByUser.union(Set(c)) else v.pausedByUser,
     }
 
-  /** V-413 (`resume` in `engine/constellation.ts`): only the user resumes what the user paused. */
+  /** V-413 (`endPause` in `engine/constellation.ts`): only the user resumes what the user paused. */
   pure def resume(v: View, by: str, c: int): View =
     if (v.closed.contains(c) or not(v.paused.contains(c))) refused(v)
     else if (by != "user" and v.pausedByUser.contains(c) and not(BUG_LEAD_RESUMES)) refused(v)
     else {
       ...v, paused: v.paused.exclude(Set(c)), pausedByUser: v.pausedByUser.exclude(Set(c)), last: Done,
-      leadResumedUsers: v.leadResumedUsers or (by != "user" and v.pausedByUser.contains(c)),
+      leadEndedUsers: v.leadEndedUsers or (by != "user" and v.pausedByUser.contains(c)),
     }
 
   /**
@@ -600,7 +609,7 @@ module vulnerabilities_model {
     | Merge(m) => merge(v, m.by, m.dup, m.into)
     | LeadDismiss(d) => leadDismiss(v, d.session, d.record)
     | HandOver(h) => handOver(v, h.constellation, h.successor)
-    | Close(c) => close(v, c)
+    | Close(c) => close(v, c.by, c.constellation)
     | Pause(p) => pause(v, p.by, p.constellation)
     | Resume(r) => resume(v, r.by, r.constellation)
   }
@@ -630,7 +639,7 @@ module vulnerabilities_model {
       else if (kind < 16) LeadDismiss({ session: session, record: record })
       else if (kind == 16) HandOver({ constellation: constellation, successor: session })
       // Close, Pause and Resume share one slot (and `gone`'s draw), so the rest keep their weights.
-      else if (gone == 0) Close(constellation)
+      else if (gone == 0) Close({ by: by, constellation: constellation })
       else if (gone == 1) Pause({ by: by, constellation: constellation })
       else Resume({ by: by, constellation: constellation })
     publish(e)
@@ -680,8 +689,8 @@ module vulnerabilities_model {
   /** An imported report never made one Fixed. */
   val importConfirmsNothing = view.confirmed.forall(c => not(imported(c.runner)))
 
-  /** V-413: a pause of the user's ends only by the user (or by closing the Constellation). */
-  val userPauseHolds = not(view.leadResumedUsers)
+  /** V-413: a pause of the user's ends only by the user, whether resumed or closed (V-520). */
+  val userPauseHolds = not(view.leadEndedUsers)
 
   val safety = all {
     userPauseHolds,
@@ -1117,11 +1126,19 @@ module vulnerabilities {
     .then(publish(Pause({ by: "agent", constellation: 1 })))
     .then(publish(Resume({ by: "agent", constellation: 1 }))).expect(view.paused == Set() and safety)
 
+  /** V-520: nor can the Lead leave the user's pause by completing; it completes its own. */
+  run onlyTheUserClosesTheirPauseTest = ownAndTheirs
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Close({ by: "agent", constellation: 1 }))).expect(view.last == Refused and view.closed == Set())
+    .then(publish(Close({ by: "user", constellation: 1 }))).expect(view.closed == Set(1))
+    .then(publish(Pause({ by: "agent", constellation: 2 })))
+    .then(publish(Close({ by: "agent", constellation: 2 }))).expect(view.closed == Set(1, 2) and safety)
+
   /** ADR 0146: a former Lead, and the Lead of a closed Constellation, hold no seat. */
   run seatIsTheDaemonsTest = ownAndTheirs
     .then(publish(HandOver({ constellation: 1, successor: 12 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open")
-    .then(publish(Close(2)))
+    .then(publish(Close({ by: "user", constellation: 2 })))
     .then(publish(LeadDismiss({ session: 11, record: 2 }))).expect(status(2) == "open")
     .then(publish(LeadDismiss({ session: 12, record: 1 }))).expect(status(1) == "dismissed" and safety)
 
@@ -1145,7 +1162,7 @@ module vulnerabilities {
     .then(publish(Start(OPUS))).then(publish(found(OPUS, 1)))
     .then(publish(Start(DEFAULTED))).then(publish(found(DEFAULTED, 1)))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
-    .then(publish(Close(2)))
+    .then(publish(Close({ by: "user", constellation: 2 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "dismissed" and safety)
 
   // V-412: Constellation 1's Lead dismisses first; an unstamped re-find then puts the record in
@@ -1199,7 +1216,7 @@ module vulnerabilities_same_chain_mutant {
     .expect(view.records.get(1).status == "fixed" and not(safety))
 }
 
-/** V-413: a Lead resumes its Constellation while the user has it paused. */
+/** V-413, V-520: a Lead resumes or closes its Constellation while the user has it paused. */
 module vulnerabilities_lead_resumes_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
@@ -1213,6 +1230,11 @@ module vulnerabilities_lead_resumes_mutant {
     .then(publish(Pause({ by: "user", constellation: 1 })))
     .then(publish(Resume({ by: "agent", constellation: 1 })))
     .expect(view.paused == Set() and not(userPauseHolds) and not(safety))
+
+  run aLeadClosesTheUsersPauseTest = init
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Close({ by: "agent", constellation: 1 })))
+    .expect(view.closed == Set(1) and not(userPauseHolds) and not(safety))
 }
 
 /** No longer finding it is enough: Fixed with no fix recorded. */
@@ -1400,7 +1422,7 @@ module vulnerabilities_lead_scope_mutant {
   // Constellation 2 closed, so its Count Loop no longer counts the record (V-406).
   run leadDismissesTheirsTest = init
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
-    .then(publish(Close(2)))
+    .then(publish(Close({ by: "user", constellation: 2 })))
     .then(publish(LeadDismiss({ session: 10, record: 2 })))
     .expect(view.records.get(2).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 }
@@ -1477,7 +1499,7 @@ module vulnerabilities_lead_any_credit_mutant {
   run leadDismissesRefoundRecordTest = init
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 2, severity: 2 })))
-    .then(publish(Close(2)))
+    .then(publish(Close({ by: "user", constellation: 2 })))
     .then(publish(LeadDismiss({ session: 10, record: 2 })))
     .expect(view.records.get(2).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 
@@ -1486,7 +1508,7 @@ module vulnerabilities_lead_any_credit_mutant {
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
     .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
-    .then(publish(Close(2)))
+    .then(publish(Close({ by: "user", constellation: 2 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
     .expect(view.records.get(1).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 }

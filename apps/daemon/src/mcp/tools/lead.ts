@@ -428,7 +428,7 @@ export const leadTools = (
   status,
   define(
     "set_state",
-    "Pause, resume, complete, archive or hand over the Constellation. Only the user resumes one the user paused; you resume your own pause. Complete ends it once the goal is met (accepting a final Task completes it too); your Lead tools then start the next one through plan. Archive closes every worker's tools. HandOver gives the graph to a new Lead session with your summary, and your Lead tools close; selection takes Harness and model names.",
+    "Pause, resume, complete, archive or hand over the Constellation. Only the user resumes or completes one the user paused (accepting its final Task included); you end your own pause. Complete ends it once the goal is met (accepting a final Task completes it too); your Lead tools then start the next one through plan. Archive closes every worker's tools. HandOver gives the graph to a new Lead session with your summary, and your Lead tools close; selection takes Harness and model names.",
     Schema.Struct({
       action: C.SetState.fields.action.annotate({
         description:
