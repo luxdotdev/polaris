@@ -4,7 +4,7 @@ import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { ml_dsa44 } from "@noble/post-quantum/ml-dsa.js";
 import { Schema } from "effect";
 import { INSTALLATION_POW_DIFFICULTY_BITS } from "./difficulty.ts";
-import { solveProofOfWork, verifyProofOfWork } from "./proofOfWork.ts";
+import { type ProofOfWorkResume, solveProofOfWork, verifyProofOfWork } from "./proofOfWork.ts";
 import {
   InstallationId,
   InstallationIdentityPublic,
@@ -75,11 +75,18 @@ export const toInstallationIdentityPublic = (
 export const solveRegistrationProof = (
   publicKeys: InstallationPublicKeys,
   difficultyBits: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  resume?: ProofOfWorkResume
 ) => {
   const keys = decodePublicKeys(publicKeys);
 
-  return solveProofOfWork(concatBytes(keys.ed25519, keys.mlDsa44), difficultyBits, signal);
+  return solveProofOfWork(
+    concatBytes(keys.ed25519, keys.mlDsa44),
+    difficultyBits,
+    signal,
+    undefined,
+    resume
+  );
 };
 
 /** Validate the ID and proof. Registration must also check its server-side network target. */
