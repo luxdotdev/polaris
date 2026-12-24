@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
 import {
   encodeWebAppInit,
@@ -413,6 +413,65 @@ test.each([401, 404])(
     );
   }
 );
+
+test("V-474: an unreachable Account Server admits known browsers for one statement's life, then none until it answers", async () => {
+  using db = new Database(":memory:");
+  const { build, state } = fixture(db);
+  jest.useFakeTimers();
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const route = yield* build;
+        yield* route.enable(first, token);
+        yield* settle;
+        expect(route.browsers.peers()).toEqual([peer.relayAddress]);
+        state.reachable = false;
+        const admit = () => route.admit(peer.relayAddress, peer.noiseKey, init(first));
+
+        const connect = () => {
+          const key = generateStaticKeyPair();
+          const hello = new RelayInitiator(generateStaticKeyPair(), key.publicKey).init;
+
+          const session = new DeviceSession(
+            peer.relayAddress,
+            acceptHandshake(key, hello, () => true).session,
+            { send: () => Promise.resolve(), ended: (ended) => route.browsers.ended(ended) }
+          );
+
+          const open = admit();
+
+          if (open?.kind !== "web-app") throw new Error("the browser was not admitted");
+          open.commit()?.(session);
+
+          return { open, session };
+        };
+
+        jest.advanceTimersByTime(10 * 60_000);
+        yield* settle;
+        const { open, session } = connect();
+        expect(session.isClosed).toBe(false);
+        // The statement just used outlives the bound by ten minutes; the session does not.
+        jest.advanceTimersByTime(5 * 60_000);
+        yield* settle;
+        expect(session.isClosed).toBe(true);
+        expect(route.browsers.peers()).toEqual([]);
+        expect(admit()).toBeNull();
+        expect(open.commit()).toBeNull();
+        expect(yield* Effect.flip(route.refresh(null, token))).toMatchObject({
+          reason: "issuer-unreachable",
+        });
+        state.reachable = true;
+        jest.advanceTimersByTime(60_000);
+        yield* settle;
+        expect(route.browsers.peers()).toEqual([peer.relayAddress]);
+        expect(admit()?.kind).toBe("web-app");
+      }).pipe(Effect.scoped, Effect.provide(HostSecrets.memory()))
+    );
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 test("arrival pushes are paced per Account across rebinds without dropping notices or passkey pushes", async () => {
   using db = new Database(":memory:");

@@ -100,6 +100,8 @@ interface Running {
   readonly verifier: StatementVerifier;
   readonly cancel: AbortController;
   readonly endpoint: Endpoint;
+  /** Whether the Account Server answered lately enough to admit a browser. */
+  fresh: () => boolean;
 }
 
 /** A single Host's binding. Its feed, cache and open sessions share the binding's lifetime. */
@@ -229,10 +231,11 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
     capability: Redacted.Redacted<string>,
     verifier: StatementVerifier
   ) {
-    const active = {
+    const active: Running = {
       verifier,
       endpoint: endpoint(account, capability),
       cancel: new AbortController(),
+      fresh: () => true,
     };
 
     running = active;
@@ -249,7 +252,8 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     const cancelRegistration = () => registration.interruptUnsafe();
     active.cancel.signal.addEventListener("abort", cancelRegistration, { once: true });
-    watchIssuer(
+
+    const contact = watchIssuer(
       active.endpoint,
       active.cancel.signal,
       (feed) => {
@@ -268,8 +272,17 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
         options.peersChanged();
         options.changed();
         changed();
+      },
+      () => {
+        if (running !== active) return;
+        browsers.lapse();
+        options.peersChanged();
+        options.changed();
+        changed();
       }
     );
+
+    active.fresh = contact.fresh;
   });
 
   const restore = Effect.gen(function* () {
@@ -367,7 +380,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
     const active = running;
     const account = binding?.account;
 
-    if (!active || !account || !options.enabled()) return null;
+    if (!active || !account || !options.enabled() || !active.fresh()) return null;
     const init = Option.getOrNull(decodeWebAppInit(payload));
 
     if (!init) return null;
@@ -377,7 +390,8 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     return {
       kind: "web-app",
-      commit: () => (running === active ? browsers.commit(account, claims) : null),
+      commit: () =>
+        running === active && active.fresh() ? browsers.commit(account, claims) : null,
     };
   };
 
@@ -387,6 +401,10 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
   ) {
     if (!binding || !running || !options.enabled())
       return yield* new WebAppStatementRejected({ reason: "route-off" });
+
+    // The Account Server may have revoked the browser since it last answered (ADR 0148).
+    if (!running.fresh())
+      return yield* new WebAppStatementRejected({ reason: "issuer-unreachable" });
 
     if (device?.kind !== "web-app") return yield* new WebAppStatementRejected({ reason: "device" });
 
