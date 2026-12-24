@@ -31,7 +31,10 @@ const secret = gen
   .map((between) => marks.map((mark, at) => mark + (between[at] ?? "")).join(""));
 
 const flagged = gen
-  .tuple(gen.constantFrom(["--password"], ["--token="], ["--api-key"], ["-u", "bob:"]), secret)
+  .tuple(
+    gen.constantFrom(["--password"], ["--token="], ["--api-key"], ["-u", "bob:"], ["DB_PASSWORD="]),
+    secret
+  )
   .map(([[flag = "", before = ""], value]) =>
     flag.endsWith("=") ? [flag + value] : [flag, before + value]
   );

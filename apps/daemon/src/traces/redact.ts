@@ -33,8 +33,16 @@ export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_IN
   return words.join(" ");
 };
 
+// `TOKEN=a⏎b`: an Approval shows the second line, as it may run. What is stored hides the argument.
+const withoutVariable = (arg: string): string => {
+  const name = /^[A-Z][A-Z0-9_]*(?==[^])/.exec(arg)?.[0];
+
+  return name !== undefined && sensitive(name) ? `${name}=[redacted]` : arg;
+};
+
 /** An argv as one redacted command line; a flag and its value sit in different elements. */
-export const redactArgv = (argv: ReadonlyArray<string>): string => redactCommand(joinArgv(argv));
+export const redactArgv = (argv: ReadonlyArray<string>): string =>
+  redactCommand(joinArgv(argv.map(withoutVariable)));
 
 const scalarText = (part: OtlpValue): string | undefined => {
   if (part.stringValue !== undefined) return part.stringValue;
@@ -81,7 +89,7 @@ const arrayValue = (value: OtlpValue): Schema.Json => {
   if (argv !== undefined) {
     const joined = joinArgv(argv);
     // It may be no argv: what either reading hides stays hidden.
-    const redacted = redactText(redactCommand(joined));
+    const redacted = redactText(redactArgv(argv));
 
     if (redacted !== joined) return redacted;
   }
