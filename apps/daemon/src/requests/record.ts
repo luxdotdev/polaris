@@ -23,6 +23,7 @@ import {
   patternsOf,
   secretPatterns,
 } from "./secretForms.ts";
+import { withParts } from "./secretParts.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
@@ -55,10 +56,8 @@ const compactMatchers = (secrets: ReadonlyArray<string>): ViewMatchers => {
  * Resolved secrets become the mask, also when quoted, escaped or dumped; then `live` (the Host's
  * live Secret Request values) and the trace redactor's URL and header-name rules run.
  */
-export const masker = (
-  secrets: ReadonlyArray<string>,
-  live: TextRedaction | null = null
-): Masker => {
+export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null = null): Masker => {
+  const secrets = withParts(given);
   const patterns = secretPatterns(secrets);
 
   const replaced = (value: string) =>

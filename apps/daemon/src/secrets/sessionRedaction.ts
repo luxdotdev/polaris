@@ -10,6 +10,7 @@ import {
   patternsOf,
   secretPatterns,
 } from "../requests/secretForms.ts";
+import { withParts } from "../requests/secretParts.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
@@ -52,7 +53,7 @@ const formsOf = (secret: string) => [
 
 /** Redaction for `secrets`, or null when there are none. */
 export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction | null => {
-  const unique = [...new Set(secrets.filter((secret) => secret !== ""))].sort(
+  const unique = withParts(secrets.filter((secret) => secret !== "")).toSorted(
     (a, b) => b.length - a.length
   );
 

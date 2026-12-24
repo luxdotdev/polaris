@@ -523,3 +523,13 @@ test("a numeric secret passed or returned as a JSON number is redacted (V-281)",
     output: { ok: true, echoed: ["[secret]", 7], amount: "[secret].5", less: "-[secret]" },
   });
 });
+
+test("on start, a temporary file a crash left behind is deleted, on every platform (V-273)", async () => {
+  const dir = root();
+  const name = "6".repeat(32);
+  const session = plant(dir, { [`${name}.tmp`]: VALUE, [`${name}.0123456789abcdef`]: VALUE });
+
+  await sweepThenRedact(dir, "");
+
+  expect(readdirSync(session)).toEqual([]);
+});

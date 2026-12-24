@@ -123,8 +123,8 @@ const secretFile = async (path: string) => {
 const remove = (path: string, how: (path: string) => Promise<void>) =>
   Effect.tryPromise({ try: () => how(path), catch: failed("could not delete the secret") });
 
-/** The names `reserve` makes, and the temporary file `write` renames. */
-const SECRET_FILE = /^[0-9a-f]{32}(?:\.tmp)?$/;
+/** The names `reserve` makes, and the temporary files `write` and `writePrivateFile` (Windows) rename. */
+const SECRET_FILE = /^[0-9a-f]{32}(?<temporary>\.tmp|\.[0-9a-f]{16})?$/;
 
 /** The longest wait between retries of a failed delete. */
 const MAX_RETRY_MS = 10 * 60 * 1000;
@@ -255,11 +255,14 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
 
       if (info === null) return;
 
+      const own = SECRET_FILE.exec(file);
+
       // Any agent can write here, so only a file `write` could have made is read or deleted.
-      if (!info.isFile() || !SECRET_FILE.test(file) || info.size > SECRET_MAX_BYTES)
+      if (!info.isFile() || own === null || info.size > SECRET_MAX_BYTES)
         return yield* leaveUnknown(path, info.isSymbolicLink());
 
-      const remaining = file.endsWith(".tmp") ? 0 : Math.min(ttlMs, info.mtimeMs + ttlMs - now());
+      const expires = info.mtimeMs + ttlMs - now();
+      const remaining = own.groups?.temporary === undefined ? Math.min(ttlMs, expires) : 0;
       const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
 
       if (value === null) return yield* discard(path);

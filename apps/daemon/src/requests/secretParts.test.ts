@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import { sessionRedaction } from "../secrets/sessionRedaction.ts";
+import { masker } from "./record.ts";
+
+const both = (secret: string) => [
+  (text: string) => sessionRedaction([secret])!.text(text),
+  (text: string) => masker([secret]).text(text),
+];
+
+const PEM =
+  "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\nkqhkiG9w0BAQ\n-----END PRIVATE KEY-----\n";
+
+test("the credential inside a connection URL is redacted when used alone (V-282)", () => {
+  const url = "postgres://app:Hunter2-pw%2F9Zq@db.example.test:5432/app";
+
+  for (const redact of both(url)) {
+    for (const text of [
+      "PGPASSWORD=Hunter2-pw/9Zq psql -h db.example.test -U app app",
+      "postgresql://app:Hunter2-pw%2F9Zq@db.example.test:5432/app",
+      `Basic ${Buffer.from("app:Hunter2-pw/9Zq").toString("base64")}`,
+    ])
+      expect(redact(text), text).not.toMatch(/Hunter2|SHVudGVyMi/);
+
+    // Only the credential is one: the host and user stay readable.
+    expect(redact("psql -h db.example.test -U app")).toBe("psql -h db.example.test -U app");
+  }
+
+  for (const [secret, part] of [
+    ["https://ghp-9fQ2xLmT7v@github.example/x.git", "ghp-9fQ2xLmT7v"],
+    ["https://hooks.example/run?team=platform&access_token=tk-9fQ2xLmT", "tk-9fQ2xLmT"],
+    ["mongodb://u:mongoPw-77@a.test,b.test/db", "mongoPw-77"],
+  ] as const)
+    for (const redact of both(secret))
+      expect(redact(`use ${part} platform`)).toEndWith(" platform");
+});
+
+test("the keys inside a JSON credential are redacted, escaped or not (V-282)", () => {
+  const file = JSON.stringify({
+    type: "service_account",
+    project_id: "ledger-prod",
+    private_key: PEM,
+    nested: { client_secret: ["cs-9fQ2xLmT"], pin_token: 48219377 },
+    database: "redis://:redisPw-42@cache.test/0",
+  });
+
+  for (const redact of both(file)) {
+    const text = redact(`key:\n${PEM} cs-9fQ2xLmT 48219377 redisPw-42 ledger-prod`);
+
+    expect(text).not.toMatch(/MIIEvQ|kqhkiG9|9fQ2|48219377|redisPw/);
+    expect(text).toEndWith("ledger-prod");
+    expect(redact(JSON.stringify({ pem: PEM }))).not.toContain("MIIEvQ");
+  }
+});
+
+test("a part that is an ordinary or short word redacts nothing on its own (V-282)", () => {
+  const text = "postgres listens; root logs in to test";
+
+  for (const secret of [
+    "postgres://postgres:postgres@localhost/app",
+    "mysql://root:test@localhost/app",
+    '{"password":"root"}',
+  ])
+    for (const redact of both(secret)) expect(redact(text), secret).toBe(text);
+});
+
+test("a JSON secret nested as deep as its size allows is still redacted", () => {
+  const deep = `${"[".repeat(8000)}1${"]".repeat(8000)}`;
+
+  for (const redact of both(deep)) expect(redact(`x ${deep} y`)).not.toContain(deep);
+});
