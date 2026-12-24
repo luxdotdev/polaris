@@ -155,6 +155,56 @@ export const encodedQuoteSource = String.raw`&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}
 
 const encodedQuote = new RegExp(encodedQuoteSource, "iy");
 
+// A quoted or bracketed key can carry an optional hint before its separator.
+export const keyTailSource = String.raw`(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*`;
+
+const keySeparatorAhead = new RegExp(`${keyTailSource}${separatorSource}`, "iy");
+
+// An upcoming key and its value belong to the pair scanner, even if the key looks opaque.
+const nonKeyCredential = (text: string, start: number, end: number): Range | undefined =>
+  endOf(keySeparatorAhead, text, end) > end ? undefined : credential(text, start, end);
+
+const opaqueWord = /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}])/y;
+
+const nonCredential = /^(?:[\da-f-]+$|sha(?:1|256|384|512)-)/i;
+
+const mixed = (word: string) => /[a-z]/.test(word) && /[A-Z]/.test(word) && /\d/.test(word);
+
+/** A bounded, mixed-case word with digits, excluding hashes, UUIDs and compound paths. */
+export const opaqueCredential = (text: string, start: number): Range | undefined => {
+  const quote = text[start];
+  const from = isQuote(quote) ? start + 1 : start;
+  const end = endOf(opaqueWord, text, from);
+
+  if (end === from || (from !== start && text[end] !== quote)) return;
+  const word = text.slice(from, end);
+
+  if (!mixed(word) || nonCredential.test(word)) return;
+
+  return nonKeyCredential(text, from, end);
+};
+
+const pinValue = /\d{4,8}(?=$|[\s),;\]}])/y;
+
+export const pinCredential = (text: string, start: number): Range | undefined => {
+  const end = endOf(pinValue, text, start);
+
+  return end > start ? nonKeyCredential(text, start, end) : opaqueCredential(text, start);
+};
+
+export const spacedCredential = (text: string, offset: number): Range | undefined =>
+  opaqueCredential(text, endOf(spaces, text, offset));
+
+/** An authenticate call whose only argument is a literal token, not a user or scheme. */
+export const singleAuthCredential = (text: string, start: number): Range | undefined => {
+  if (!isQuote(text[start])) return;
+  const range = opaqueCredential(text, start);
+
+  return range !== undefined && text[endOf(spaces, text, range.end + 1)] === ")"
+    ? range
+    : undefined;
+};
+
 export const quotedEnd = (text: string, start: number, isSql = false): number => {
   const quote = text[start];
   let offset = start + 1;

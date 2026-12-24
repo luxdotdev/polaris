@@ -1,6 +1,6 @@
 /** Credentials under a key: `key=value`, `key: value`, headers, YAML blocks and name/value pairs. */
 import { bearerValue } from "./commands.ts";
-import { sensitive, vendorToken } from "./keys.ts";
+import { sensitive, sentryOrgToken, vendorToken } from "./keys.ts";
 import {
   bracketEnd,
   closeOf,
@@ -13,11 +13,14 @@ import {
   isBracketValue,
   isBreak,
   isQuote,
+  keyTailSource,
   lineBreak,
   lineEnd,
   marker,
   nextIndex,
+  opaqueCredential,
   openLength,
+  pinCredential,
   type Range,
   separatorSource,
   spaces,
@@ -47,9 +50,7 @@ const labelWith = (escape: string, repeat: string): string =>
 const separator = `(?<sep>${separatorSource})`;
 
 const keyWith = (escape: string, repeat: string): RegExp =>
-  new RegExp(
-    String.raw`${labelStart}${labelWith(escape, repeat)}(?:\\*["'\x60]|${encodedQuoteSource})?\]?(?:[^\S\r\n]+\[[\w ]{0,32}\])?[^\S\r\n]*${separator}`
-  );
+  new RegExp(String.raw`${labelStart}${labelWith(escape, repeat)}${keyTailSource}${separator}`);
 
 export const key = keyWith(unicodeEscape, "*");
 
@@ -593,25 +594,39 @@ const isHarmless = ({ text, before, offset, separator }: Pair, name: string, sta
   );
 };
 
+// `=` inside a padded Sentry payload can look like a key separator.
+const vendorKey = ({ text, label, before }: Pair): Range | undefined => {
+  if (label.startsWith("sntrys_")) {
+    const whole = endOf(sentryOrgToken, text, before);
+
+    if (whole > before) return { start: before, end: whole };
+  }
+
+  return vendorToken.test(label) ? { start: before, end: before + label.length } : undefined;
+};
+
 /** The range of a credential under the key that `pair` names, if it names one. */
 export const pairCredential = (found: Pair): Range | undefined => {
   const { text, label, before } = found;
   const pair = colonEquals(found);
+  const keyRange = vendorKey(found);
 
-  const keyRange = vendorToken.test(label)
-    ? { start: before, end: before + label.length }
-    : undefined;
+  if (keyRange !== undefined && keyRange.end > pair.offset) return keyRange;
 
   const name = keyName(text, label, before);
   const start = valueStart(pair);
 
   if (/^private-lines$/i.test(name)) return puttyKey(text, start);
 
+  if (/^pin$/i.test(name)) return pinCredential(text, start);
+
+  if (/^bearer$/i.test(name) && pair.separator === "=") return opaqueCredential(text, start);
+
   const named = (candidate: string) =>
     sensitiveName(text, candidate.replace(sourceFile, ""), before);
 
   // `C:\temp\token=` is a path, not an escaped `\t` before `oken`.
-  if (!named(name) && !named(decodeLabel(label)) && !isQueryPair(pair, name)) {
+  if (!named(name) && (label === name || !named(decodeLabel(label))) && !isQueryPair(pair, name)) {
     return fieldCredential(pair, name, start) ?? keyRange;
   }
 
