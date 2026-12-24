@@ -151,6 +151,10 @@ describe("an agent session's menu", () => {
   test.each([
     ["a question", question("s1", "r1", "Which branch?", ["main", "dev"])],
     ["a command too long to show", commandApproval("s1", "r1", "make\n".repeat(8))],
+    [
+      "a command with a hidden part",
+      Object.assign(commandApproval("s1", "r1", "curl [secret]"), { textExact: false }),
+    ],
     ["a secret", secretRequest("s1", "r1", "Tailscale auth key", "To join the tailnet")],
   ])("%s is never answered from the menu", (_, approval) => {
     const offered = sessionMenu(row({ id: "s1", state: "needs-you" }, approval)).flat();

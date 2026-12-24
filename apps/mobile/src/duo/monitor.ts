@@ -14,7 +14,7 @@ import { Data, Match } from "effect";
 import { answerKeyOf } from "../home/model/answer.ts";
 import { grouped } from "../home/model/format.ts";
 import type { Home, HomeRow, SessionRow } from "../home/model/home.ts";
-import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
+import { answersInline, approvalDetail, quickQuestion } from "../home/model/lines.ts";
 import type { Reply } from "../home/model/respond.ts";
 import { offersAlwaysAllow } from "../thread/requests.ts";
 
@@ -172,12 +172,12 @@ export const choicesOf = (approval: ApprovalRequest): ReadonlyArray<Choice> => {
       .slice(0, 2)
       .map((text) => ({ label: text, reply: { kind: "answer", text } }));
 
-  return approvalDetail(approval)?.tooLong === true
-    ? []
-    : [
+  return answersInline(approvalDetail(approval))
+    ? [
         { label: approveLabel(approval), reply: { kind: "approve" } },
         ...(offersAlwaysAllow(approval)
           ? [{ label: "Always here", reply: { kind: "always" } } as const]
           : []),
-      ];
+      ]
+    : [];
 };

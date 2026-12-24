@@ -4,7 +4,7 @@
  * waiting on you" with one action each; answers another device gave, for a minute. Any
  * session item can be dismissed on this Mac until it changes (N1; Paper 10, 10b).
  */
-import type { ApprovalRequest, SessionId } from "@polaris/protocol";
+import { type ApprovalRequest, askedText, hiddenNote, type SessionId } from "@polaris/protocol";
 import {
   CloseIcon,
   cn,
@@ -41,7 +41,7 @@ import {
   type Place,
   type WaitingSession,
 } from "../model/inbox.ts";
-import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { offersAlwaysAllow, quickLabel } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { DENY_PROMPT, dryRunKicker, writeName, writeWants } from "../../data/write/model.ts";
 import {
@@ -139,6 +139,7 @@ const writeAnswers = (target: ApprovalTarget, open: () => void): ReadonlyArray<C
 /** The card's answers; Always allow only where the request offers it. */
 interface Answering {
   readonly command: string;
+  readonly note: string | null;
   readonly approveLabel: string;
   readonly onApprove: () => void;
   readonly onDeny: () => void;
@@ -166,9 +167,10 @@ const Waiting = ({
   const target = { hostKey: item.hostKey, sessionId: session.id, request };
 
   const answering: Answering = {
-    command: request.detail ?? request.title,
-    approveLabel: approveLabel(request),
-    onApprove: () => void approve(target),
+    command: askedText(request),
+    note: hiddenNote(request),
+    approveLabel: quickLabel(request),
+    onApprove: () => void approve(target, false, open),
     onDeny: () => void deny(target),
   };
 
@@ -185,8 +187,8 @@ const Waiting = ({
     ? writeAnswers(target, open)
     : [
         {
-          label: approveLabel(request),
-          run: () => void approve(target),
+          label: quickLabel(request),
+          run: () => void approve(target, false, open),
           command: "approval.approve",
         },
         ...(always ? [{ label: "Always allow", run: () => void approve(target, true) }] : []),

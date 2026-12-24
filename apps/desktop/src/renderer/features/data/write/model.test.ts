@@ -19,7 +19,7 @@ import {
   denyDecision,
   dryRunKicker,
   noteLines,
-  paramsLine,
+  paramsOf,
   runLabel,
   settledLine,
   showingLine,
@@ -28,7 +28,7 @@ import {
   writeWants,
   type WriteVerb,
 } from "./model.ts";
-import { sqlTokens } from "./sqlTokens.ts";
+import { markHidden, sqlTokens } from "./sqlTokens.ts";
 
 const fields = Schema.encodeSync(DataSource);
 
@@ -136,12 +136,14 @@ describe("the counts come from affected", () => {
   });
 
   test("bound params read under the SQL as $n = value, NULL included", () => {
-    expect(paramsLine(withParams(fixtureWrite(), ["inv_04810", 42, null]))).toEqual([
+    const params = paramsOf(withParams(fixtureWrite(), ["inv_04810", 42, null]));
+
+    expect(params.map(({ name, value }) => `${name} = ${value}`)).toEqual([
       "$1 = inv_04810",
       "$2 = 42",
       "$3 = NULL",
     ]);
-    expect(paramsLine(fixtureWrite())).toEqual([]);
+    expect(paramsOf(fixtureWrite())).toEqual([]);
   });
 
   test("the ask takes the right article", () => {
@@ -314,4 +316,26 @@ describe("the statement's colours", () => {
     expect(tokens.at(-1)).toEqual({ kind: "comment", text: "-- why not" });
     expect(tokens[0]).toEqual({ kind: "keyword", text: "update" });
   });
+});
+
+test("a value an update sets when it runs stands in after, not as the preview's (V-558)", () => {
+  const stand = cellStandIns(credentialWrite());
+
+  expect(stand(0, 3, "after")).toEqual({ kind: "assigned" });
+  expect(stand(0, 3, "before")).toBeNull();
+});
+
+test("hidden ranges cover whole tokens, parts of one and several, and lose nothing else", () => {
+  const sql = "SELECT 'abc', x FROM t";
+
+  const shown = (...hidden: ReadonlyArray<{ readonly start: number; readonly end: number }>) =>
+    markHidden(sqlTokens(sql), hidden)
+      .map((token) => (token.hidden ? "█" : token.text))
+      .join("");
+
+  expect(shown()).toBe(sql);
+  expect(shown({ start: 7, end: 12 })).toBe("SELECT █, x FROM t");
+  expect(shown({ start: 8, end: 11 })).toBe("SELECT '█', x FROM t");
+  expect(shown({ start: 7, end: 15 }, { start: 21, end: 22 })).toBe("SELECT █ FROM █");
+  expect(shown({ start: 0, end: sql.length })).toBe("█");
 });

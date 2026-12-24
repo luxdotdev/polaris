@@ -4,6 +4,7 @@ import { PixelHandIcon } from "../../icons/pixel";
 import { cn } from "../../lib/cn";
 import type { Harness } from "../../lib/hue";
 import { Button } from "../ui/button";
+import { ApprovalNote } from "./approval-note";
 import { CodeWell } from "./code-well";
 import { Kbd } from "./kbd";
 import { Tile } from "./tile";
@@ -16,6 +17,8 @@ export interface ApprovalCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   readonly summary: ReactNode;
   /** The exact command, in a sunken well. */
   readonly command: string;
+  /** What the command above leaves out, in words. */
+  readonly note?: string | null;
   /** "Mac Studio · polaris · ⎇ spike/gpui-review". */
   readonly where: ReactNode;
   readonly onApprove?: () => void;
@@ -36,6 +39,7 @@ export function ApprovalCard({
   title,
   summary,
   command,
+  note = null,
   where,
   onApprove,
   approveLabel = "Approve",
@@ -56,8 +60,9 @@ export function ApprovalCard({
           <p className="text-caption text-text-subtle truncate">{summary}</p>
         </div>
       </div>
-      <div className="px-3.5 pb-3">
+      <div className="flex flex-col gap-2 px-3.5 pb-3">
         <CodeWell>{command}</CodeWell>
+        {note === null ? null : <ApprovalNote>{note}</ApprovalNote>}
       </div>
       <p className="text-caption text-text-subtle truncate px-3.5 pb-3">{where}</p>
       <div className="border-hairline flex items-center gap-1.5 border-t px-3.5 py-2.5">

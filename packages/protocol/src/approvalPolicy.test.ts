@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Predicate, Schema } from "effect";
-import { allowOnce, approveLabel, plainAlwaysAllowed } from "./approvalPolicy.ts";
+import {
+  allowOnce,
+  approveLabel,
+  askedText,
+  hiddenNote,
+  plainAlwaysAllowed,
+} from "./approvalPolicy.ts";
 import { type ApprovalDecision, ApprovalRequest } from "./domain.ts";
 
 const TARGET = {
@@ -96,5 +102,76 @@ describe("allowing once (ENG-1628)", () => {
     const labels = [send("POST"), of("tool", { dataSource: TARGET }), of("command")];
 
     expect(labels.map(approveLabel)).toEqual(["Allow once", "Allow once", "Approve"]);
+  });
+});
+
+describe("what an approval shows and what it leaves out (V-542, V-547, V-556)", () => {
+  type Write = NonNullable<(typeof ApprovalRequest.Encoded)["dataWrite"]>;
+
+  const write = (extra: Pick<Write, "statement">) =>
+    of("tool", {
+      textExact: true,
+      dataWrite: {
+        target: TARGET,
+        fingerprint: "f",
+        queryId: "q",
+        sql: "DELETE FROM t",
+        reason: "Clean up",
+        affected: 1,
+        columns: [],
+        before: [],
+        after: [],
+        note: "",
+        ...extra,
+      },
+    });
+
+  const statement = { text: "DELETE FROM t", hidden: [], hiddenParams: [] };
+
+  test("a command's exact text comes before the agent's reason, then its title", () => {
+    const reason = { title: "Push", detail: "Publish the branch" };
+
+    expect(askedText(of("command", { ...reason, commandText: "git push" }))).toBe("git push");
+    expect(askedText(of("command", reason))).toBe("Publish the branch");
+    expect(askedText(of("command", { title: "Push" }))).toBe("Push");
+  });
+
+  test.each([
+    ["a whole command", of("command", { commandText: "ls", textExact: true }), null],
+    ["a command from an older Daemon", of("command", { detail: "ls" }), null],
+    ["a whole tool", of("tool", { textExact: true }), null],
+    ["a whole write", write({ statement }), null],
+    [
+      "a redacted command",
+      of("command", { commandText: "echo [secret]", textExact: false }),
+      "Part of this command is hidden because it holds a secret.",
+    ],
+    [
+      "a command its Harness didn't give",
+      of("command", { textExact: true }),
+      "The agent didn't say exactly what it runs.",
+    ],
+    [
+      "a redacted tool",
+      of("tool", { textExact: false }),
+      "Part of this request is hidden because it holds a secret.",
+    ],
+    [
+      "a write with a hidden literal",
+      write({ statement: { ...statement, hidden: [{ start: 0, end: 1 }] } }),
+      "Part of this statement is hidden because it may hold a credential.",
+    ],
+    [
+      "a write with a hidden param",
+      write({ statement: { ...statement, hiddenParams: [0] } }),
+      "Part of this statement is hidden because it may hold a credential.",
+    ],
+    [
+      "a write from an older Daemon",
+      write({}),
+      "Part of this statement may be hidden. Update Polaris on its host.",
+    ],
+  ])("%s", (_case, request, note) => {
+    expect(hiddenNote(request)).toBe(note);
   });
 });

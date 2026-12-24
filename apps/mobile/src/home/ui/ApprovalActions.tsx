@@ -12,7 +12,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { harnessName } from "../model/format.ts";
-import { approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
+import { answersInline, approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
 import { haptics } from "../../motion/index.ts";
 import type { Reply } from "../model/respond.ts";
 import {
@@ -25,6 +25,7 @@ import {
   showsFailure,
 } from "../model/answer.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
+import { HiddenNote } from "./HiddenNote.tsx";
 
 export interface ApprovalActionsProps {
   readonly approval: ApprovalRequest;
@@ -134,7 +135,8 @@ const Permission = (props: ApprovalActionsProps) => {
           </Text>
         </View>
       )}
-      {detail?.tooLong === true ? (
+      <HiddenNote note={detail?.note ?? null} />
+      {!answersInline(detail) ? (
         <Button label="Review it in the agent session" disabled={false} onPress={onOpen} />
       ) : (
         <View style={[styles.buttons, styles.wrap]}>

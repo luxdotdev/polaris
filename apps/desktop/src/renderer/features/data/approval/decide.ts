@@ -5,9 +5,11 @@
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import {
   allowOnce,
+  approveLabel,
   type ApprovalDecision,
   type ApprovalRequest,
   type DataSource,
+  hiddenNote,
   type OriginScope,
   plainAlwaysAllowed,
   type SessionId,
@@ -98,6 +100,10 @@ export const allowFor = (request: ApprovalRequest, remember: boolean): ApprovalD
     ? Decisions.Allow({ remember: true })
     : allowOnce(request);
 
+/** Approve's label away from the request's own card, which it opens where part is hidden (V-547). */
+export const quickLabel = (request: ApprovalRequest) =>
+  hiddenNote(request) === null ? approveLabel(request) : "Open session";
+
 /**
  * Whether an Allow may outlive its request. Never on a Host shared with you: a Teammate allows
  * one request, and what is always allowed there is the owner's (`session.approvals.ts`).
@@ -108,10 +114,10 @@ export const offersRemember = (request: ApprovalRequest, theirs: boolean) =>
 /**
  * "Always allow" is offered only where the Daemon takes it with no scope: never for a Data Source
  * or Origin Approval (its card chooses), a write, a profile, headed input or a Grant asked each
- * time; nor to a Teammate.
+ * time; nor to a Teammate, nor away from its card where part of it is hidden.
  */
 export const offersAlwaysAllow = (request: ApprovalRequest, theirs: boolean) =>
-  offersRemember(request, theirs) && plainAlwaysAllowed(request);
+  offersRemember(request, theirs) && plainAlwaysAllowed(request) && hiddenNote(request) === null;
 
 /** The same server, database, user and provider branch, as the Daemon keys an approval (V-390). */
 export const sameTarget = (

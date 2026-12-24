@@ -50,6 +50,18 @@ describe("waitingCopy", () => {
     expect(waitingCopy(waiting(withDetail("tool", null)), Date.now())?.code).toBe("Run bun test");
   });
 
+  test("a command shows its exact text, not the agent's reason, and says when part is hidden", () => {
+    const command = Object.assign(withDetail("command", "Check the deploy"), {
+      commandText: "curl [secret]",
+      textExact: false,
+    });
+
+    expect(waitingCopy(waiting(command), Date.now())).toMatchObject({
+      code: "curl [secret]",
+      note: "Part of this command is hidden because it holds a secret.",
+    });
+  });
+
   test("a question is asked in the sentence, with nothing to approve", () => {
     const copy = waitingCopy(waiting(withDetail("question", null)), Date.now());
 

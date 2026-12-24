@@ -4,6 +4,7 @@
  * items (up, down) and an item's actions (left, right); Escape closes back to the badge.
  */
 import {
+  ApprovalNote,
   Button,
   Celestial,
   InstrumentPopoverContent,
@@ -22,7 +23,7 @@ import { useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { menuShortcut } from "../../../shell/menu/index.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { openSessionReview } from "../../../routes/review.ts";
-import { approveLabel } from "../../data/approval/decide.ts";
+import { quickLabel } from "../../data/approval/decide.ts";
 import { useNeedsYou } from "../hooks.ts";
 import { badgeOf } from "../model/view.ts";
 import { cardOf, ConstellationCard } from "../model/constellationCard.ts";
@@ -70,6 +71,7 @@ const Row = ({ copy, children, hint }: RowProps) => (
           {copy.code}
         </pre>
       )}
+      {copy.note === null ? null : <ApprovalNote>{copy.note}</ApprovalNote>}
       <div className="flex items-center gap-1.5 pt-1">
         {children}
         {hint === undefined ? null : (
@@ -139,7 +141,7 @@ const WaitingRow = ({ item, now, close }: ItemProps & { readonly item: WaitingSe
   return (
     <Row copy={copy} hint={here ? menuShortcut("approval.approve") : undefined}>
       <ApproveDeny
-        label={approveLabel(request)}
+        label={quickLabel(request)}
         onApprove={() => void approve(target, false, open)}
         onDeny={() => void deny(target, open)}
       />
@@ -193,7 +195,7 @@ const ConstellationRow = ({ group, item, now, close }: ConstellationRowProps) =>
       <Row copy={constellationCopy(group, item, now)}>
         <ApproveDeny
           busy={busy}
-          label={approveLabel(card.request)}
+          label={quickLabel(card.request)}
           onApprove={() => void runCardAction(item.key, () => approve(target, false, show))}
           onDeny={() => void runCardAction(item.key, () => deny(target, show))}
         />

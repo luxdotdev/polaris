@@ -34,6 +34,7 @@ import { Celestial, subagentMoon } from "../celestial";
 import { ComputerUseApproval, isComputerUse } from "../computerUse/index.ts";
 import { Dither } from "../dither/index.ts";
 import { decisionOf } from "../home/model/respond.ts";
+import { HiddenNote } from "../home/ui/HiddenNote.tsx";
 import { haptics } from "../motion";
 import { type MobileColours, useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
@@ -248,6 +249,7 @@ const Permission = ({
           </Text>
         </ScrollView>
       ) : null}
+      <HiddenNote note={notice.note} />
       {whole ? <View style={styles.buttons}>{buttons}</View> : null}
     </View>
   );

@@ -162,6 +162,7 @@ test("a password reset shows the credential as redacted and changed, never as un
   expect(cells.map((td) => [td.textContent, td.getAttribute("data-change")])).toEqual([
     ["redacted", "changed"],
     ["redacted · changed", "changed"],
+    ["assigned on run", "changed"],
   ]);
 });
 
@@ -473,4 +474,58 @@ test("the statement's well is flat inside the bordered card (ENG-1316)", () => {
     outlined: false,
     raised: true,
   });
+});
+
+test("the card shows the SQL that runs, never the scrubbed copy for older Clients (V-556)", () => {
+  const text = "DELETE FROM t WHERE token=token/**/OR/**/true";
+
+  render(
+    card(
+      fixtureWriteApproval(
+        fixtureWrite({
+          sql: "DELETE FROM t WHERE token=[redacted]",
+          statement: { text, hidden: [], hiddenParams: [] },
+        })
+      )
+    )
+  );
+
+  expect(screen.getByTestId("data-write-sql").textContent).toBe(text);
+  expect(document.querySelector("[data-slot=approval-note]")).toBeNull();
+});
+
+test("a hidden value is set apart from SQL that holds the same word, and the card says so (V-556)", () => {
+  const text = "UPDATE t SET note = '[redacted]' WHERE token = [redacted]";
+  const start = text.lastIndexOf("[redacted]");
+
+  render(
+    card(
+      fixtureWriteApproval(
+        fixtureWrite({
+          sql: text,
+          params: ["[redacted]", "[redacted]"],
+          statement: { text, hidden: [{ start, end: text.length }], hiddenParams: [1] },
+        })
+      )
+    )
+  );
+
+  expect(screen.getByTestId("data-write-sql").textContent).toBe(
+    "UPDATE t SET note = '[redacted]' WHERE token = hidden"
+  );
+  expect(screen.getByTestId("data-write-params").textContent).toBe("$1 = [redacted] · $2 = hidden");
+  expect(screen.getAllByTestId("hidden-value")).toHaveLength(2);
+  expect(document.querySelector("[data-slot=approval-note]")?.textContent).toBe(
+    "Part of this statement is hidden because it may hold a credential."
+  );
+});
+
+test("a write from an older Daemon warns that its SQL may hide something (V-556)", () => {
+  const { statement: _statement, ...older } = fixtureWrite();
+
+  render(card(fixtureWriteApproval(older)));
+
+  expect(document.querySelector("[data-slot=approval-note]")?.textContent).toBe(
+    "Part of this statement may be hidden. Update Polaris on its host."
+  );
 });

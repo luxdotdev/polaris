@@ -2,9 +2,15 @@
  * A command, edit or tool Approval in the conversation: Approve, Always here unless the Host is
  * someone else's, Deny. Answerable before the asking Harness is known, on the needs-you tile.
  */
-import type { ApprovalDecision, ApprovalRequest } from "@polaris/protocol";
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  askedText,
+  hiddenNote,
+} from "@polaris/protocol";
 import {
   ApprovalCard,
+  ApprovalNote,
   Button,
   CodeWell,
   type Harness,
@@ -22,6 +28,7 @@ interface CardProps {
   readonly title: string;
   readonly summary: string;
   readonly command: string;
+  readonly note: string | null;
   readonly where: ReactNode;
   readonly onApprove: () => void;
   /** Null where Always here isn't offered. */
@@ -30,7 +37,7 @@ interface CardProps {
 }
 
 /** ApprovalCard's layout on the needs-you tile, for an Approval whose Harness has no hue yet. */
-const UnknownHarnessCard = ({ title, summary, command, where, ...answer }: CardProps) => (
+const UnknownHarnessCard = ({ title, summary, command, note, where, ...answer }: CardProps) => (
   <div className="flex flex-col">
     <div className="flex gap-3 px-3.5 pt-3.5 pb-3">
       <Tile hue="needs-you" size={32}>
@@ -41,8 +48,9 @@ const UnknownHarnessCard = ({ title, summary, command, where, ...answer }: CardP
         <p className="text-caption text-text-subtle truncate">{summary}</p>
       </div>
     </div>
-    <div className="px-3.5 pb-3">
+    <div className="flex flex-col gap-2 px-3.5 pb-3">
       <CodeWell>{command}</CodeWell>
+      {note === null ? null : <ApprovalNote>{note}</ApprovalNote>}
     </div>
     <p className="text-caption text-text-subtle truncate px-3.5 pb-3">{where}</p>
     <div className="border-hairline flex items-center gap-1.5 border-t px-3.5 py-2.5">
@@ -87,10 +95,14 @@ export const CommandApproval = ({
   const theirs = useOnSharedHost(hostKey);
   const who = approvalAsker(request) ?? (harness === null ? "The agent" : harnessHue(harness).name);
 
+  const command = askedText(request);
+
   const props: CardProps = {
-    title: request.title,
+    // A Harness that titles the request with its command says why in the detail.
+    title: request.title === command ? (request.detail ?? request.title) : request.title,
     summary: `${who} ${wants}`,
-    command: request.detail ?? request.title,
+    command,
+    note: hiddenNote(request),
     where,
     onApprove: () => onRespond(Decisions.Allow({ remember: false })),
     onAlwaysAllow: offersRemember(request, theirs)

@@ -15,7 +15,7 @@ import type { Session } from "../home/feed/fold.ts";
 import { awayLabel } from "../home/model/away.ts";
 import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
-import { approvalDetail } from "../home/model/lines.ts";
+import { answersInline, approvalDetail } from "../home/model/lines.ts";
 import { type Reply, respondCommand } from "../home/model/respond.ts";
 import type { ForkOffer } from "../runtime/deviceMay.ts";
 import { offersAlwaysAllow } from "../thread/requests.ts";
@@ -140,7 +140,7 @@ const answers = (row: SessionRow): ReadonlyArray<MenuItem> => {
 
   if (approval === null || approval.kind === "question" || approval.kind === "secret") return [];
 
-  if (approvalDetail(approval)?.tooLong === true) return [];
+  if (!answersInline(approvalDetail(approval))) return [];
 
   return answersTo(approval).map(({ id, title, reply }) => ({
     ...item(id, title, { kind: "reply", hostId: row.hostId, approval, reply }),

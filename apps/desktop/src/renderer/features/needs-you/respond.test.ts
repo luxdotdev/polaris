@@ -101,6 +101,28 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
   });
 });
 
+describe("Approve away from the card of a request with a hidden part (V-547)", () => {
+  const command = (change: Partial<ApprovalRequest>): ApprovalRequest => {
+    const { dataSource: _source, ...base } = data();
+
+    return { ...base, kind: "command", title: "Run it", detail: null, textExact: true, ...change };
+  };
+
+  test.each<[string, Partial<ApprovalRequest>, boolean]>([
+    ["whole", { commandText: "git push" }, true],
+    ["with part of it hidden", { commandText: "echo [secret]", textExact: false }, false],
+    ["its Harness didn't give", {}, false],
+  ])("a command %s: allowed once, or its session opens", async (_, change, allowed) => {
+    const request = command(change);
+    let opened = 0;
+
+    await approve({ hostKey: "local", sessionId, request }, true, () => opened++);
+
+    expect(decisions()).toEqual(allowed ? [Decisions.Allow({ remember: true })] : []);
+    expect(opened).toBe(allowed ? 0 : 1);
+  });
+});
+
 describe("A Polaris Subagent's Approval answered from its parent's Needs You (ENG-1426)", () => {
   const parent = SessionId.make("s-lead");
   const child = SessionId.make("s-neon");

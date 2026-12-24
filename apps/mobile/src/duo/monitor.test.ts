@@ -201,4 +201,7 @@ test("an origin's approval is allowed once from the hero, never always (ENG-1628
 
   expect(labels(originApproval("s1", "r1", "POST"))).toEqual(["Allow once"]);
   expect(labels(commandApproval("s1", "r1", "ls"))).toEqual(["Approve", "Always here"]);
+  expect(
+    labels(Object.assign(commandApproval("s1", "r1", "curl [secret]"), { textExact: false }))
+  ).toEqual([]);
 });

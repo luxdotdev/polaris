@@ -2,15 +2,31 @@
 import { Button, cn } from "@polaris/ui";
 import { useMemo, useState } from "react";
 import { showBidi } from "../grid/value.ts";
-import { foldedSql, isLongSql } from "./model.ts";
-import { sqlTokens } from "./sqlTokens.ts";
+import { foldedSql, type HiddenRange, isLongSql } from "./model.ts";
+import { markHidden, sqlTokens } from "./sqlTokens.ts";
 import { SQL_COLOUR } from "./SqlText.tsx";
+
+/** A value the card doesn't show; set apart, as SQL can hold the same word. */
+export const HiddenValue = () => (
+  <span
+    className="bg-fill-selected text-text-subtle rounded-[4px] px-1 font-sans italic"
+    title="May be a credential: Polaris doesn't show its value"
+    data-testid="hidden-value"
+  >
+    hidden
+  </span>
+);
+
+const NONE: ReadonlyArray<HiddenRange> = [];
 
 export const SqlStatement = ({
   sql,
+  hidden = NONE,
   className,
 }: {
   readonly sql: string;
+  /** Where `sql` stands in for a value it doesn't show. */
+  readonly hidden?: ReadonlyArray<HiddenRange>;
   readonly className?: string;
 }) => {
   const long = isLongSql(sql);
@@ -20,8 +36,8 @@ export const SqlStatement = ({
   const shown = useMemo(() => {
     const text = folded ? foldedSql(sql) : sql;
 
-    return sqlTokens(text);
-  }, [sql, folded]);
+    return markHidden(sqlTokens(text), hidden);
+  }, [sql, hidden, folded]);
 
   return (
     <div className={cn("bg-well flex flex-col rounded-[10px]", className)}>
@@ -29,11 +45,15 @@ export const SqlStatement = ({
         className="text-code-inline text-text-default max-h-[320px] overflow-auto px-3 py-2.5 font-mono break-all whitespace-pre-wrap"
         data-testid="data-write-sql"
       >
-        {shown.map((token, i) => (
-          <span key={i} className={SQL_COLOUR[token.kind]}>
-            {showBidi(token.text)}
-          </span>
-        ))}
+        {shown.map((token, i) =>
+          token.hidden ? (
+            <HiddenValue key={i} />
+          ) : (
+            <span key={i} className={SQL_COLOUR[token.kind]}>
+              {showBidi(token.text)}
+            </span>
+          )
+        )}
         {folded ? <span className="text-text-faint">{"\n…"}</span> : null}
       </pre>
       {long ? (

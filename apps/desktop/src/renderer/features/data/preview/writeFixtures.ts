@@ -52,8 +52,7 @@ const invoice = (n: number, currency: string | null): ReadonlyArray<DataValue> =
   }),
 ];
 
-/** The update the conversation's card shows: 20 of 214 rows, the currency NULL → USD. */
-export const fixtureWrite = (change: Partial<DataWrite> = {}): DataWrite => ({
+const fixtureFields = (change: Partial<DataWrite>): DataWrite => ({
   target: APP_TARGET,
   fingerprint: "fp-backfill",
   queryId: "q-backfill-write",
@@ -68,6 +67,16 @@ export const fixtureWrite = (change: Partial<DataWrite> = {}): DataWrite => ({
   previewFacts: { capped: true, truncated: false, readByKey: true, sequences: false },
   ...change,
 });
+
+/** The statement as the Daemon sends it, with nothing hidden unless the change says so. */
+const wholeStatement = (text: string) => ({ text, hidden: [], hiddenParams: [] });
+
+/** The update the conversation's card shows: 20 of 214 rows, the currency NULL → USD. */
+export const fixtureWrite = (change: Partial<DataWrite> = {}): DataWrite => {
+  const write = fixtureFields(change);
+
+  return { statement: wholeStatement(write.sql), ...write };
+};
 
 let opened = 0;
 
@@ -130,11 +139,20 @@ export const insertWrite = (): DataWrite =>
     previewFacts: { capped: false, truncated: false, readByKey: false, sequences: true },
   });
 
-/** A password reset: the credential column redacted on both sides, marked changed. */
+const RESET_SQL =
+  "update users set password_hash = $1, updated_at = now() where id = $2 and reset_token = [redacted]";
+
+/** A password reset: the credentials hidden in the SQL, its params and the rows, the hash marked changed. */
 export const credentialWrite = (): DataWrite =>
   fixtureWrite({
     queryId: "q-password",
-    sql: "update users set password_hash = $1, updated_at = now() where id = $2",
+    sql: RESET_SQL,
+    statement: {
+      text: RESET_SQL,
+      hidden: [{ start: RESET_SQL.indexOf("[redacted]"), end: RESET_SQL.length }],
+      hiddenParams: [0],
+    },
+    databaseFilledColumns: ["updated_at"],
     reason: "Reset the support account's password after the leak, as the incident runbook says.",
     affected: 1,
     columns: ["id", "email", "password_hash", "updated_at"],

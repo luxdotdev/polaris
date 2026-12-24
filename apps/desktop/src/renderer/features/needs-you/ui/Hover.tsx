@@ -5,7 +5,7 @@
  * Request shows its label and opens the session, where its card takes the value.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type { SessionId, WorkspaceId } from "@polaris/protocol";
+import { askedText, hiddenNote, type SessionId, type WorkspaceId } from "@polaris/protocol";
 import {
   ApprovalCard,
   Button,
@@ -25,7 +25,7 @@ import { modalOpen } from "../modal.ts";
 import { type HoverEvent, hoverShown, hovers } from "../model/hover.ts";
 import type { WaitingSession } from "../model/inbox.ts";
 import { wantsOf } from "../model/popover.ts";
-import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { offersAlwaysAllow, quickLabel } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { dataWantsLine } from "../../data/approval/model.ts";
 import { answerDecision, questionViews } from "../../session/model/question.ts";
@@ -138,13 +138,14 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
       harness={session.harness}
       title={session.title || "Untitled session"}
       summary={`${dataWantsLine(session.title, request) ?? `${name} ${wantsOf(request)}`} · ${age(request.openedAt, now)}`}
-      command={request.detail ?? request.title}
+      command={askedText(request)}
+      note={hiddenNote(request)}
       where={
         item.branch === null
           ? where(item, null, now)
           : `${where(item, null, now)} · ⎇ ${item.branch}`
       }
-      approveLabel={approveLabel(request)}
+      approveLabel={quickLabel(request)}
       onApprove={() => void approve(target, false, open)}
       {...(offersAlwaysAllow(request, theirs)
         ? { onAlwaysAllow: () => void approve(target, true) }

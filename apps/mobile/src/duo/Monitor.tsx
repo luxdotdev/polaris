@@ -15,6 +15,7 @@ import { awayLabel } from "../home/model/away.ts";
 import { age, harnessName, shortHostName } from "../home/model/format.ts";
 import { answers, answerViewOf, isLive, sendAnswer, showsFailure } from "../home/model/answer.ts";
 import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
+import { HiddenNote } from "../home/ui/HiddenNote.tsx";
 import { type Reply, respond } from "../home/model/respond.ts";
 import { haptics } from "../motion/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
@@ -98,6 +99,7 @@ const Permission = ({
           {wantsDetail(detail?.text ?? approval.title)}
         </Text>
       </View>
+      <HiddenNote note={detail?.note ?? null} />
       <View style={styles.buttons}>
         {choices.map((choice, index) => (
           <Pressable

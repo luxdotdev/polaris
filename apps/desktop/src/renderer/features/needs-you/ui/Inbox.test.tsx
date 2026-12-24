@@ -104,6 +104,30 @@ test("any other approval still offers Always here", () => {
   expect(within(mount(command)).getByRole("button", { name: "Always here" })).not.toBeNull();
 });
 
+test("a command with a hidden part says so and opens its session instead of Approve (V-547)", () => {
+  const { dataSource: _target, ...rest } = fixtureDataApproval(
+    FIXTURE_SESSIONS.backfill.id,
+    TurnId.make("turn-5")
+  );
+
+  const card = mount({
+    ...rest,
+    kind: "command",
+    title: "curl -H [secret] acme.test",
+    detail: "Check the deploy",
+    commandText: "curl -H [secret] acme.test",
+    textExact: false,
+  });
+
+  const buttons = within(card)
+    .getAllByRole("button")
+    .map((button) => button.textContent);
+
+  expect(card.textContent).toContain("curl -H [secret] acme.test");
+  expect(card.textContent).toContain("Part of this command is hidden because it holds a secret.");
+  expect(buttons.slice(1)).toEqual(["Open session", "Deny"]);
+});
+
 test("inspector approval never offers Always here", () => {
   const { dataSource: _source, ...base } = fixtureDataApproval(
     FIXTURE_SESSIONS.backfill.id,

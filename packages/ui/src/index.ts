@@ -76,6 +76,8 @@ export * from "./components/ui/tooltip";
 
 export * from "./components/polaris/approval-card";
 
+export * from "./components/polaris/approval-note";
+
 export * from "./components/polaris/badge";
 
 export * from "./components/polaris/celestial";

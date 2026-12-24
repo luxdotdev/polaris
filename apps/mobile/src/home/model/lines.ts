@@ -2,7 +2,7 @@
  * How a Home row asks for an approval: concrete lines (product-design, rule/say-what-happened),
  * glossary words lowercase.
  */
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, askedText, hiddenNote } from "@polaris/protocol";
 import { middleCut, withoutOwnCd } from "@polaris/protocol/relay";
 import { Match } from "effect";
 import type { Session } from "../feed/fold.ts";
@@ -34,6 +34,8 @@ export interface ApprovalDetail {
   readonly tooLong: boolean;
   /** What the row shows of a long one: cut in the middle, so its start and end both show. */
   readonly preview: string;
+  /** What `text` leaves out of what runs, in words: approve it from the agent session (V-547). */
+  readonly note: string | null;
 }
 
 /** More than this, in lines or characters, is answered in the agent session. */
@@ -53,12 +55,26 @@ const previewOf = (text: string): string => {
   return middleCut(kept.join("\n"), PREVIEW_CHARACTERS);
 };
 
+/** Whether Approve belongs beside the detail, away from the agent session that shows all of it. */
+export const answersInline = (detail: ApprovalDetail | null) =>
+  detail === null || (!detail.tooLong && detail.note === null);
+
+/** Bidi controls and zero-width marks: they reorder or hide what a command really says. */
+const HIDDEN_MARKS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu;
+
+/** Names each hidden mark ("⟨U+202E⟩") so the text reads in the order it runs. */
+const revealHidden = (text: string): string =>
+  text.replace(
+    HIDDEN_MARKS,
+    (mark) => `⟨U+${(mark.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`
+  );
+
 /** `cwd` is the agent session's: a command's leading `cd` into it is dropped (ENG-590). */
 export const approvalDetail = (
   approval: ApprovalRequest,
   cwd: string | null = null
 ): ApprovalDetail | null => {
-  const raw = (approval.detail ?? approval.title).trim();
+  const raw = revealHidden(askedText(approval).trim());
 
   if (raw === "") return null;
   const command = approval.kind === "command";
@@ -66,7 +82,12 @@ export const approvalDetail = (
   const text = command && !shown.startsWith("$ ") ? `$ ${shown}` : shown;
   const tooLong = text.split("\n").length > INLINE_LINES || text.length > INLINE_CHARACTERS;
 
-  return { text, tooLong, preview: tooLong ? previewOf(text) : text };
+  return {
+    text,
+    tooLong,
+    preview: tooLong ? previewOf(text) : text,
+    note: hiddenNote(approval),
+  };
 };
 
 /** A question with one single-choice question and its choices, answered by a chip. */

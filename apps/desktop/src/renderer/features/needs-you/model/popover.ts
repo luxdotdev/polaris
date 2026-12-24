@@ -2,7 +2,13 @@
  * The Needs You popover's copy (Paper X-F 09): each item's kicker ("Codex · approval · 2m",
  * set in mono caps), its sentence, and the footer's status line. Pure, so it is tested.
  */
-import type { ApprovalRequest, CelestialBody, HarnessKind } from "@polaris/protocol";
+import {
+  type ApprovalRequest,
+  askedText,
+  type CelestialBody,
+  type HarnessKind,
+  hiddenNote,
+} from "@polaris/protocol";
 import { harnessHue, sessionCelestial } from "@polaris/ui";
 import { Match, Option } from "effect";
 import { age } from "../../../shell/copy.ts";
@@ -18,6 +24,8 @@ export interface RowCopy {
   readonly text: string;
   /** A command, set in mono after the sentence. */
   readonly code: string | null;
+  /** What `code` leaves out of what runs, in words. */
+  readonly note: string | null;
 }
 
 /** What a waiting session wants, after its title ("Spike review wants to run"). */
@@ -51,6 +59,13 @@ const requestCopy = (title: string, request: ApprovalRequest) =>
     Match.orElse(() => ({ word: "approval", text: `${title} ${wantsOf(request)}` }))
   );
 
+const NO_REQUEST = { code: null, note: null };
+
+const requestText = (request: ApprovalRequest) => ({
+  code: askedText(request),
+  note: hiddenNote(request),
+});
+
 export const waitingCopy = (item: WaitingSession, now: number): RowCopy | null => {
   const { session } = item.entry;
   const request = item.requests[0];
@@ -65,7 +80,7 @@ export const waitingCopy = (item: WaitingSession, now: number): RowCopy | null =
     body: sessionCelestial(session.celestial),
     kicker: [harnessHue(session.harness).name, word, age(item.since, now)],
     text,
-    code: approval ? (request.detail ?? request.title) : null,
+    ...(approval ? requestText(request) : NO_REQUEST),
   };
 };
 
@@ -97,7 +112,7 @@ export const alsoCopy = (item: AlsoWaiting, now: number): RowCopy => ({
     age(item.entry.session.updatedAt, now),
   ],
   text: alsoText(item),
-  code: null,
+  ...NO_REQUEST,
 });
 
 const CONSTELLATION_WORD: Record<ItemKind, string> = {
@@ -177,9 +192,9 @@ export const constellationCopy = (
     ],
     text: constellationText(item),
     // The command shows exactly on a row that approves it (`cardOf`).
-    code: Option.match(Option.liftPredicate(cardOf(item), ConstellationCard.$is("Approval")), {
-      onNone: () => null,
-      onSome: (card) => card.request.detail ?? card.request.title,
+    ...Option.match(Option.liftPredicate(cardOf(item), ConstellationCard.$is("Approval")), {
+      onNone: () => NO_REQUEST,
+      onSome: (card) => requestText(card.request),
     }),
   };
 };

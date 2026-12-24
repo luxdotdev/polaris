@@ -4,13 +4,15 @@
  */
 import {
   AnswerAction,
+  askedText,
   type AttemptId,
   type HarnessKind,
+  hiddenNote,
   MessageTarget,
   ReviewAction,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Button, CodeWell, PixelHandIcon, Textarea, Tile } from "@polaris/ui";
+import { ApprovalNote, Button, CodeWell, PixelHandIcon, Textarea, Tile } from "@polaris/ui";
 import { Option } from "effect";
 import { type ReactNode, useState } from "react";
 import { age } from "../../../shell/copy.ts";
@@ -33,7 +35,7 @@ import {
   type WorkerAttempt,
 } from "../model/constellationCard.ts";
 import { runCardAction, useCardBusy } from "../cardActions.ts";
-import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { offersAlwaysAllow, quickLabel } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { approve, deny } from "../respond.ts";
 
@@ -152,6 +154,7 @@ const Approval = ({
   const { selectSession } = useShellActions();
   const theirs = useOnSharedHost(hostKey);
   const target = { hostKey, sessionId, request };
+  const note = hiddenNote(request);
 
   return (
     <Card
@@ -162,8 +165,9 @@ const Approval = ({
       now={now}
     >
       <CodeWell size="sm" className="border-transparent">
-        {request.detail ?? request.title}
+        {askedText(request)}
       </CodeWell>
+      {note === null ? null : <ApprovalNote>{note}</ApprovalNote>}
       <Actions>
         <Button
           variant="primary"
@@ -171,7 +175,7 @@ const Approval = ({
           disabled={busy}
           onClick={() => void act(() => approve(target, false, () => selectSession(target)))}
         >
-          {approveLabel(request)}
+          {quickLabel(request)}
         </Button>
         {offersAlwaysAllow(request, theirs) ? (
           <Button

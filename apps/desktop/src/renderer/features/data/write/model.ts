@@ -22,6 +22,18 @@ export type DataWrite = NonNullable<ApprovalRequest["dataWrite"]>;
 export const dataWriteOf = (request: ApprovalRequest): DataWrite | null =>
   request.dataWrite ?? null;
 
+/** The SQL the card shows: what runs, except where it says a value is hidden (V-556). */
+export const sqlOf = (write: DataWrite): string => write.statement?.text ?? write.sql;
+
+/** Where a string or number is hidden in `sqlOf`; none from an older Daemon, whose note says so. */
+export const hiddenIn = (write: DataWrite): ReadonlyArray<HiddenRange> =>
+  write.statement?.hidden ?? [];
+
+export interface HiddenRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 export type WriteVerb = "update" | "insert" | "delete" | "write" | "schema change";
 
 const VERBS: ReadonlyArray<readonly [RegExp, WriteVerb]> = [
@@ -57,9 +69,21 @@ export const verbOf = (sql: string): WriteVerb => {
 
 const rows = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
 
+export interface WriteParam {
+  /** "$1". */
+  readonly name: string;
+  readonly value: string;
+  /** The value stands in for one that holds a credential. */
+  readonly hidden: boolean;
+}
+
 /** "$1 = 42 · $2 = 'USD'": what the statement binds; empty when it binds nothing. */
-export const paramsLine = (write: DataWrite): ReadonlyArray<string> =>
-  (write.params ?? []).map((value, i) => `$${i + 1} = ${displayOf(cellOf(value))}`);
+export const paramsOf = (write: DataWrite): ReadonlyArray<WriteParam> =>
+  (write.params ?? []).map((value, i) => ({
+    name: `$${i + 1}`,
+    value: displayOf(cellOf(value)),
+    hidden: write.statement?.hiddenParams.includes(i) === true,
+  }));
 
 /** Not previewed: the Daemon ran no dry run (DDL, triggers), so there are no rows to show. */
 export const notPreviewed = (write: DataWrite): boolean => write.previewed === false;
@@ -79,7 +103,7 @@ export const noteLines = (write: DataWrite): ReadonlyArray<string> => {
   const facts = write.previewFacts;
 
   if (facts === undefined) return write.note.trim() === "" ? [] : [write.note.trim()];
-  const verb = verbOf(write.sql);
+  const verb = verbOf(sqlOf(write));
 
   return [
     facts.truncated ? "Some rows or columns aren't shown." : null,
@@ -94,12 +118,12 @@ export const noteLines = (write: DataWrite): ReadonlyArray<string> => {
 
 /** Under an unpreviewed write's kicker: what the card can't show, so it reads as the riskier one. */
 export const notPreviewedWarning = (write: DataWrite) =>
-  verbOf(write.sql) === "schema change"
+  verbOf(sqlOf(write)) === "schema change"
     ? "Polaris can't show what this changes in the schema."
     : "Polaris can't show which rows this changes.";
 
 /** An insert's preview holds only the new rows. */
-const isInsert = (write: DataWrite) => verbOf(write.sql) === "insert";
+const isInsert = (write: DataWrite) => verbOf(sqlOf(write)) === "insert";
 
 /** "214 rows", or "3 new rows" for an insert. */
 export const rowsWording = (write: DataWrite) =>
@@ -111,14 +135,14 @@ export const rowsWording = (write: DataWrite) =>
 export const dryRunKicker = (write: DataWrite) => {
   if (notPreviewed(write)) return notPreviewedReason(write);
 
-  return verbOf(write.sql) === "schema change"
+  return verbOf(sqlOf(write)) === "schema change"
     ? "Dry run · rolled back"
     : `Dry run · rolled back · ${rowsWording(write)}`;
 };
 
 /** "214-row update", "1-row delete", "schema change", "update without preview". */
 export const writeName = (write: DataWrite) => {
-  const verb = verbOf(write.sql);
+  const verb = verbOf(sqlOf(write));
 
   if (verb === "schema change") return verb;
 
@@ -153,7 +177,7 @@ const cellKey = (row: number, column: number) => `${row}:${column}`;
 const redactions = (write: DataWrite): ReadonlyMap<string, boolean> =>
   new Map((write.redactedCells ?? []).map((c) => [cellKey(c.row, c.column), c.changed]));
 
-/** What a cell shows instead of its value: redacted, or a value the database assigns on run. */
+/** What a cell shows instead of its value: redacted, or one set when the write runs (V-558). */
 export type CellStandIn =
   | { readonly kind: "redacted"; readonly changed: boolean }
   | { readonly kind: "assigned" };
@@ -171,9 +195,7 @@ export const cellStandIns = (
     if (changed !== undefined) return { kind: "redacted", changed };
     const name = write.columns[column];
 
-    return side === "after" && isInsert(write) && name !== undefined && filled.has(name)
-      ? { kind: "assigned" }
-      : null;
+    return side === "after" && name !== undefined && filled.has(name) ? { kind: "assigned" } : null;
   };
 };
 
@@ -308,9 +330,9 @@ const allowedLine = (write: DataWrite, entry: QueryLogEntry | undefined): Settle
       return {
         kind: "ran",
         line:
-          entry.rows === undefined || verbOf(write.sql) === "schema change"
+          entry.rows === undefined || verbOf(sqlOf(write)) === "schema change"
             ? `Ran ${name}`
-            : `Ran ${entry.rows.toLocaleString("en-US")}-row ${verbOf(write.sql)}`,
+            : `Ran ${entry.rows.toLocaleString("en-US")}-row ${verbOf(sqlOf(write))}`,
       };
     case "failed":
       return { kind: "failed", line: `${name} failed`, detail: failureDetail(entry) };

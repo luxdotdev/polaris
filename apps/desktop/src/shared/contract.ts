@@ -596,6 +596,7 @@ export const RequestInputs = {
             title: Schema.String,
             detail: Schema.NullOr(Schema.String),
             options: Schema.Array(Schema.String),
+            whole: Schema.optionalKey(Schema.Boolean),
           })
         ),
       })

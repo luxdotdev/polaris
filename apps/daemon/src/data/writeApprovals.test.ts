@@ -253,6 +253,28 @@ test("a Harness cannot forge a write card and Answer cannot approve one", () =>
     })
   ));
 
+test("a write's text names every bound value, and says which are hidden (V-556)", () =>
+  run(
+    Effect.gen(function* () {
+      yield* seedDataSession;
+      const approvals = yield* DataApprovals;
+      const text = "UPDATE items SET v=$1, w=$2 WHERE token=$3";
+
+      yield* approvals.writes.open(started.session.id, started.turns[0]!.id, {
+        ...writeCard("bound"),
+        statement: { text, hidden: [], hiddenParams: [2] },
+        params: ["hidden", null, "[redacted]"],
+      });
+
+      expect((yield* approvals.writes.lookup("bound"))!.request.detail?.split("\n")).toEqual([
+        "Dry run · rolled back · 2 rows",
+        text,
+        'Values: $1 = "hidden", $2 = null, $3 = hidden',
+        "Fix the count",
+      ]);
+    })
+  ));
+
 test("F4/F14: not-previewed cards persist params and denial names the write", () =>
   run(
     Effect.gen(function* () {

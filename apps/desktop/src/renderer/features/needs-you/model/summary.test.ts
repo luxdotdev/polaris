@@ -9,7 +9,7 @@ import {
 } from "@polaris/protocol";
 import { fixtureWrite, fixtureWriteApproval } from "../../data/preview/writeFixtures.ts";
 import { C1, HOSTS, MODELS } from "../../sessions/preview/fixtures.ts";
-import { host, hostModel, sessionWith } from "./inbox.testing.ts";
+import { host, hostModel, request as requestOf, sessionWith } from "./inbox.testing.ts";
 import type { WaitingSession } from "./inbox.ts";
 import { notificationsOf, toSummary, turnsOf } from "./summary.ts";
 
@@ -263,9 +263,58 @@ describe("toSummary", () => {
         title: "Tailscale auth key",
         detail: null,
         options: [],
+        whole: false,
       },
     ]);
   });
+
+  test.each<[string, Partial<ApprovalRequest>, string | null, boolean]>([
+    ["shown whole", { commandText: "git push", textExact: true }, "git push", true],
+    [
+      "part of it hidden",
+      { commandText: "echo [secret]", textExact: false },
+      "echo [secret]",
+      false,
+    ],
+    ["not given by its Harness", { textExact: true }, "Push the release", false],
+  ])(
+    "a command %s: main gets its exact text, and whether that is all of it (V-542)",
+    (_, change, detail, whole) => {
+      const command = Object.assign(
+        requestOf("r1", "s1", "2026-10-30T09:00:00.000Z", "file-change"),
+        { kind: "command" as const, detail: "Push the release" },
+        change
+      );
+
+      const sent = toSummary({
+        inbox: {
+          waiting: [
+            {
+              key: "local:s1",
+              hostKey: "local",
+              hostLabel: "Vega Studio",
+              workspace: "polaris",
+              branch: null,
+              entry: {
+                session: sessionWith("s1", { state: "needs-you" }),
+                pendingApprovals: [command],
+                lastTurnPreview: null,
+                subagents: [],
+              },
+              requests: [command],
+              since: command.openedAt,
+            },
+          ],
+          also: [],
+          answered: [],
+          count: 1,
+        },
+        focused: null,
+      });
+
+      expect(sent.sessions[0]?.requests[0]).toMatchObject({ detail, whole });
+    }
+  );
 
   test("a write reaches main as its Data Source and kind of write, never its SQL or reason (V-385)", () => {
     const write = {

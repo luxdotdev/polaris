@@ -3,12 +3,17 @@
  * comments and punctuation, by `maskLiterals`' spans so a keyword inside a literal stays a literal.
  */
 import { maskLiterals } from "../sql/literals.ts";
+import type { HiddenRange } from "./model.ts";
 
 export type SqlTokenKind = "keyword" | "string" | "number" | "comment" | "punctuation" | "plain";
 
 export interface SqlToken {
   readonly kind: SqlTokenKind;
   readonly text: string;
+}
+
+export interface MarkedToken extends SqlToken {
+  readonly hidden: boolean;
 }
 
 const KEYWORDS = new Set(
@@ -69,4 +74,33 @@ export const sqlTokens = (sql: string): ReadonlyArray<SqlToken> => {
   }
 
   return tokens;
+};
+
+/** The tokens split at the ranges, in order: each range is one hidden token, whatever it stands in for. */
+export const markHidden = (
+  tokens: ReadonlyArray<SqlToken>,
+  ranges: ReadonlyArray<HiddenRange>
+): ReadonlyArray<MarkedToken> => {
+  const marked: Array<MarkedToken> = [];
+  let start = 0;
+
+  for (const { kind, text } of tokens) {
+    const end = start + text.length;
+    let from = start;
+
+    for (const range of ranges) {
+      if (range.end <= from || range.start >= end) continue;
+
+      if (range.start > from)
+        marked.push({ kind, text: text.slice(from - start, range.start - start), hidden: false });
+
+      if (range.start >= start) marked.push({ kind, text: "", hidden: true });
+      from = Math.min(end, range.end);
+    }
+
+    if (from < end) marked.push({ kind, text: text.slice(from - start), hidden: false });
+    start = end;
+  }
+
+  return marked;
 };

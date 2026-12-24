@@ -51,3 +51,44 @@ export const allowOnce = (request: Pick<ApprovalRequest, "origin">): ApprovalDec
 /** What a button that allows once is called: "Allow once" where the request's own card would remember more. */
 export const approveLabel = (request: Pick<ApprovalRequest, "dataSource" | "origin">) =>
   request.dataSource === undefined && request.origin === undefined ? "Approve" : "Allow once";
+
+/** What an approval asks to run or change, as its card shows it: a command's exact text first. */
+export const askedText = (
+  request: Pick<ApprovalRequest, "title" | "detail" | "commandText">
+): string => request.commandText ?? request.detail ?? request.title;
+
+/** Whether an older Daemon scrubbed this write's SQL without saying what it hid (V-556). */
+const mayHide = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =>
+  statement === undefined;
+
+const hidesValues = ({ statement }: NonNullable<ApprovalRequest["dataWrite"]>) =>
+  statement !== undefined && statement.hidden.length + statement.hiddenParams.length > 0;
+
+/**
+ * What an approval's card doesn't show of what runs, in words; null when it shows all of it. Where
+ * this isn't null, only the request's own card offers Approve (V-547).
+ */
+export const hiddenNote = (
+  request: Pick<ApprovalRequest, "kind" | "commandText" | "textExact" | "dataWrite">
+): string | null => {
+  const { kind, commandText, textExact, dataWrite } = request;
+
+  if (dataWrite !== undefined) {
+    if (mayHide(dataWrite))
+      return "Part of this statement may be hidden. Update Polaris on its host.";
+
+    return hidesValues(dataWrite)
+      ? "Part of this statement is hidden because it may hold a credential."
+      : null;
+  }
+
+  if (textExact === false)
+    return kind === "command"
+      ? "Part of this command is hidden because it holds a secret."
+      : "Part of this request is hidden because it holds a secret.";
+
+  // An older Daemon says neither, so a missing command there isn't known to be missing.
+  return kind === "command" && commandText === undefined && textExact !== undefined
+    ? "The agent didn't say exactly what it runs."
+    : null;
+};

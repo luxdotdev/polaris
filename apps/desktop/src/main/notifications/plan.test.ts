@@ -15,6 +15,7 @@ const req = (requestId: string, kind: NeedsYouRequest["kind"] = "command"): Need
   title: kind === "question" ? "Monthly or annually?" : "Run bun test",
   detail: kind === "question" ? null : "bun test --coverage",
   options: [],
+  whole: kind !== "question",
 });
 
 const session = (
@@ -68,6 +69,16 @@ describe("notification plan", () => {
 
     expect(again.show).toEqual([]);
     expect(again.close).toEqual([]);
+  });
+
+  test.each([
+    ["part of it isn't shown", false],
+    ["the summary doesn't say", undefined],
+  ])("a request where %s has no Approve (V-542)", (_, whole) => {
+    const { whole: _shown, ...request } = req("r1");
+    const asked = whole === undefined ? request : { ...request, whole };
+
+    expect(plan(summary([session("a", [asked])])).show.map((n) => n.actions)).toEqual([false]);
   });
 
   test("grouped per session: a second request replaces it, without buttons", () => {
