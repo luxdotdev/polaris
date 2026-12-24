@@ -709,6 +709,8 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   state: ConstellationState,
   /** Who paused it, while it is paused (ENG-1640); absent on a pause from before it was recorded. */
   pausedBy: Schema.optional(Schema.Literals(["user", "lead"])),
+  /** Attempts created by the owner's SendBack during this pause, folded for worker Hosts. */
+  pausedStarts: Schema.optional(Schema.Array(AttemptId)),
   revision: Revision,
   settings: ConstellationSettings,
   tasks: Schema.Array(Task),

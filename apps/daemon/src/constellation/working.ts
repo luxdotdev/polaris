@@ -1,6 +1,7 @@
 import {
   type Attempt,
   type AttemptId,
+  type ConstellationId,
   CommandId,
   type SessionId,
   type DomainEvent,
@@ -18,6 +19,7 @@ import { limitHeld } from "./liveness/limitHeld.ts";
 import { graphEvent } from "../store/constellation.ts";
 import { currentLocalAssignment } from "../store/startupSessions.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { pauseHoldsStartup } from "./userPause.ts";
 import { ConstellationRuntime, type ConstellationRuntimeService } from "./runtime.ts";
 
 export interface WorkingAttemptHooks<E> {
@@ -26,12 +28,27 @@ export interface WorkingAttemptHooks<E> {
   /** HostResources.acquireWorker; the slot belongs to a replaceable admission scope. */
   readonly acquireWorker: (sessionId: SessionId) => Effect.Effect<void, E, Scope.Scope>;
   /** Commit the title/first prompt via the Session machine and pass its Harness attachment. */
-  readonly startWorker: (attempt: Attempt) => Effect.Effect<void, E | StartupAbandoned>;
-  /** Resume an existing assignment; never submit a new first Turn. */
-  readonly resumeWorker: (attempt: Attempt) => Effect.Effect<void, E | StartupAbandoned>;
+  readonly startWorker: (attempt: Attempt) => Effect.Effect<void | "paused", E | StartupAbandoned>;
+  /** Resume from the durable startup receipt or interruption proof. */
+  readonly resumeWorker: (attempt: Attempt) => Effect.Effect<void | "paused", E | StartupAbandoned>;
   readonly eventCommitted?: (event: DomainEvent) => Effect.Effect<void>;
   readonly failed: (attempt: Attempt, error: E) => Effect.Effect<void>;
 }
+
+const waitForResume = (store: EventStore["Service"], id: ConstellationId) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const events = yield* store.subscribe({
+        filter: (item) =>
+          Predicate.isTagged(item, "Event") &&
+          Predicate.isTagged(item.envelope.event, "ConstellationStateChanged") &&
+          item.envelope.event.constellationId === id,
+      });
+
+      if ((yield* store.model).constellations.get(id)?.graph.state === "paused")
+        yield* events.pipe(Stream.take(1), Stream.runDrain);
+    })
+  );
 
 /** FIFO slot waits run after commit; Claim, settle and shutdown close the working scope. */
 export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
@@ -195,15 +212,17 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
         if (hooks.ownsAttempt?.(attempt) === false) return;
         const model = yield* store.model;
 
-        const current = [...model.constellations.values()]
-          .filter(
-            (record) => record.graph.state !== "completed" && record.graph.state !== "archived"
-          )
-          .flatMap((record) => record.graph.attempts)
-          .find((a) => a.id === attempt.id);
+        const graph = [...model.constellations.values()].find((record) =>
+          record.graph.attempts.some((a) => a.id === attempt.id)
+        )?.graph;
+
+        const current = graph?.attempts.find((a) => a.id === attempt.id);
 
         // An archived worker session runs no Turn, so it must not take a slot back on restart.
         if (
+          graph === undefined ||
+          graph.state === "completed" ||
+          graph.state === "archived" ||
           (current?.state !== "working" && current?.state !== "blocked") ||
           working.has(attempt.id) ||
           model.sessions.get(attempt.sessionId)?.session.state === "archived"
@@ -212,16 +231,20 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
         const scope = yield* Scope.fork(parent);
 
         let abandoned = false;
+        let heldByPause = false;
+
+        const currentGraph = Effect.map(
+          store.model,
+          (model) => model.constellations.get(graph.id)?.graph
+        );
 
         const mayRelease = Effect.map(store.model, (model) => {
-          const current = [...model.constellations.values()]
-            .flatMap((r) => r.graph.attempts)
-            .find((a) => a.id === attempt.id);
-
+          const active = model.constellations.get(graph.id)?.graph;
+          const current = active?.attempts.find((a) => a.id === attempt.id);
           const session = model.sessions.get(attempt.sessionId);
 
           return (
-            (limitHeld(session) || abandoned || current?.state === "blocked") &&
+            (heldByPause || limitHeld(session) || abandoned || current?.state === "blocked") &&
             !workerBusy(session)
           );
         });
@@ -242,23 +265,40 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
           sessionId: attempt.sessionId,
           observe: admission.observe,
         });
-        yield* Effect.gen(function* () {
+
+        const run = Effect.gen(function* () {
           if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
-          const latest = yield* store.model;
+          const latest = yield* currentGraph;
 
           if (
-            ![...latest.constellations.values()].some(
-              (r) =>
-                r.graph.state !== "completed" &&
-                r.graph.state !== "archived" &&
-                r.graph.attempts.some(
-                  (a) => a.id === attempt.id && (a.state === "working" || a.state === "blocked")
-                )
+            latest === undefined ||
+            latest.state === "completed" ||
+            latest.state === "archived" ||
+            !latest.attempts.some(
+              (a) => a.id === attempt.id && (a.state === "working" || a.state === "blocked")
             )
           )
             return;
-          yield* resume ? hooks.resumeWorker(attempt) : hooks.startWorker(attempt);
-          yield* admission.suspend;
+
+          if (pauseHoldsStartup(latest, attempt.id)) return "paused" as const;
+
+          return yield* resume ? hooks.resumeWorker(attempt) : hooks.startWorker(attempt);
+        });
+
+        yield* Effect.gen(function* () {
+          while (true) {
+            const latest = yield* currentGraph;
+
+            const result =
+              latest !== undefined && pauseHoldsStartup(latest, attempt.id) ? "paused" : yield* run;
+
+            heldByPause = result === "paused";
+            yield* admission.suspend;
+
+            if (!heldByPause) return;
+            yield* waitForResume(store, graph.id);
+            heldByPause = false;
+          }
         }).pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.catchTag("StartupAbandoned", () =>

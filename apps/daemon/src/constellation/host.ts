@@ -12,11 +12,11 @@ export interface HostWorkingAttemptHooks<E, R> {
   readonly startWorker: (
     attempt: Attempt,
     environment: Readonly<WorkerEnvironment>
-  ) => Effect.Effect<void, E, R>;
+  ) => Effect.Effect<void | "paused", E, R>;
   readonly resumeWorker: (
     attempt: Attempt,
     environment: Readonly<WorkerEnvironment>
-  ) => Effect.Effect<void, E, R>;
+  ) => Effect.Effect<void | "paused", E, R>;
   readonly failed: (attempt: Attempt, error: E | ResourceError) => Effect.Effect<void, never, R>;
 }
 

@@ -33,7 +33,7 @@ import {
 } from "../constellation/taskSources.ts";
 import { initialRecord } from "../constellation/initialRecord.ts";
 import { releasedToUser } from "./releasedQuestions.ts";
-import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
+import { attemptData, declaredTaskData, graphData, graphStateData } from "../constellation/data.ts";
 import { queueLeadNotification } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
@@ -250,7 +250,7 @@ export const foldConstellation = (
   ConstellationEvent.match(event, {
     ConstellationStarted: () => {},
     ConstellationStateChanged: (e) => {
-      graph = new Constellation({ ...graphData(graph), state: e.state, pausedBy: e.by });
+      graph = new Constellation(graphStateData(graph, e.state, e.by));
     },
     LeadHandoverRequested: (e) => {
       next = { ...next, handoverRequest: e };
@@ -328,6 +328,8 @@ export const foldConstellation = (
       graph = new Constellation({
         ...graphData(graph),
         attempts: replace(graph.attempts, started),
+        pausedStarts:
+          graph.state === "paused" ? [...(graph.pausedStarts ?? []), started.id] : undefined,
       });
     },
     AttemptProgressed: (e) => {
