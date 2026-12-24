@@ -148,6 +148,34 @@ test("the previous Daemon can reopen the Data Approval cursor after an upgrade",
   expect(new ApprovalStore(db).revokesLogged).toBe(true);
 });
 
+test("the previous Daemon can project a Data Approval request after an upgrade", () => {
+  using db = new Database(":memory:");
+  openPreviousCursor(db);
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS data_approval_requests (id TEXT PRIMARY KEY, session TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, reason TEXT);`
+  );
+  const session = started.session.id;
+
+  const projectOnPrevious = (id: string, sequence: number) =>
+    db.transaction(() => {
+      db.query("INSERT OR IGNORE INTO data_approval_requests VALUES (?,?,?,'pending',NULL)").run(
+        id,
+        session,
+        JSON.stringify(targetOf(remote))
+      );
+      db.query("UPDATE data_approval_cursor SET seq=? WHERE id=1").run(sequence);
+    })();
+
+  projectOnPrevious("before-upgrade", 41);
+  new ApprovalStore(db);
+  projectOnPrevious("after-rollback", 42);
+
+  const reopened = new ApprovalStore(db);
+  expect(reopened.cursor).toBe(42);
+  expect(reopened.readOutcome("before-upgrade", session)).toEqual({ status: "pending" });
+  expect(reopened.readOutcome("after-rollback", session)).toEqual({ status: "pending" });
+});
+
 test("a projection rebuilt from the event log keeps the revoke (V-395)", () =>
   run(
     Effect.gen(function* () {
