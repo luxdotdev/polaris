@@ -24,6 +24,7 @@ import {
 import {
   type RemoteCaller,
   type RemotePorts,
+  remoteHold,
   sessionName,
   sessionRef,
   startedBy,
@@ -284,18 +285,14 @@ const render = Effect.fnUntraced(function* (
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const canSend = maySend(caller, session);
 
-  const { SEES_EVERYTHING, transcriptHold } = yield* Effect.promise(
-    () => import("../../constellation/sweeps/index.ts")
-  );
-
-  const review = transcriptHold(model, SEES_EVERYTHING, null)(session.id);
+  const { review, shown } = (yield* remoteHold(model))(session);
 
   // An Approval's title quotes what the pair is doing.
   const title = review === null ? (pending?.title ?? null) : null;
   const lines = linesFor(session, label, title, wait, Date.now(), canSend);
 
   const ref = sessionRef(
-    session,
+    shown,
     model.workspaces.get(session.workspaceId)?.name ?? "",
     caller.agent
   );

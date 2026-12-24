@@ -537,7 +537,7 @@ describe("Surface family 1: history and sessions", () => {
           expect(listed.isError).not.toBe(true);
 
           // The running pair's session is listed with its state, its Turns held (V-403).
-          expect(replyText(listed)).toContain(`- ${TWO} · "${TWO}" · claude · idle`);
+          expect(replyText(listed)).toContain(`- ${TWO} · "Paired Sweep for SR" · claude · idle`);
           expect(replyText(listed)).toContain(`- ${LEAD} `);
 
           const held = yield* call("search_history", {

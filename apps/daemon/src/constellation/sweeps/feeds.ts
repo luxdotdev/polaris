@@ -102,9 +102,13 @@ const STATE_EVENTS = new Set<DomainEvent["_tag"]>([
   "InterruptUnconfirmed",
 ]);
 
-const wordless = (event: DomainEvent): DomainEvent => {
+const wordless = (event: DomainEvent, reviews: string): DomainEvent => {
   if (Predicate.isTagged(event, "SessionCreated"))
-    return DomainEvent.cases.SessionCreated.make({ session: withoutWords(event.session) });
+    return DomainEvent.cases.SessionCreated.make({ session: withoutWords(event.session, reviews) });
+
+  // A failure's reason is the Harness's own text, which can quote the Turn.
+  if (Predicate.isTagged(event, "SessionStateChanged"))
+    return DomainEvent.cases.SessionStateChanged.make({ ...event, reason: null });
 
   return Predicate.isTagged(event, "SessionBackgroundTasksChanged")
     ? DomainEvent.cases.SessionBackgroundTasksChanged.make({
@@ -124,31 +128,35 @@ export const stateOnlyHostItem = (
       ? item
       : HostStreamItem.cases.Snapshot.make({
           ...item,
-          sessions: item.sessions.map((row) =>
-            holds(row.session.id) === null
+          sessions: item.sessions.map((row) => {
+            const reviews = holds(row.session.id);
+
+            return reviews === null
               ? row
               : new SessionSummary(
                   Struct.assign(row, {
-                    session: withoutWords(row.session),
+                    session: withoutWords(row.session, reviews),
                     pendingApprovals: [],
                     lastTurnPreview: null,
                     subagents: [],
                   })
-                )
-          ),
+                );
+          }),
         });
 
   if (!Predicate.isTagged(item, "Event")) return item;
   const { event } = item.envelope;
   const owner = sessionOf(event);
 
-  if (owner === null || holds(owner) === null) return item;
+  const reviews = owner === null ? null : holds(owner);
+
+  if (reviews === null) return item;
 
   if (!STATE_EVENTS.has(event._tag)) return null;
 
   return HostStreamItem.cases.Event.make({
     ...item,
-    envelope: new EventEnvelope(Struct.assign(item.envelope, { event: wordless(event) })),
+    envelope: new EventEnvelope(Struct.assign(item.envelope, { event: wordless(event, reviews) })),
   });
 };
 

@@ -68,6 +68,11 @@ export {
   type VisibilitySource,
 } from "./visibility.ts";
 
-export { turnRecordsHeld, type TranscriptHold, transcriptHold } from "./transcripts.ts";
+export {
+  turnRecordsHeld,
+  type TranscriptHold,
+  transcriptHold,
+  withoutWords,
+} from "./transcripts.ts";
 
 export { confinedHostItem, type FeedReader, feedVisibility } from "./feeds.ts";

@@ -158,6 +158,15 @@ describe("the Host feed of an agent that is no pair", () => {
     expect(await feedOf(LEAD, items)).toEqual([items[0]!, items[2]!]);
   });
 
+  test("a pair's failure passes without the Harness's text", async () => {
+    const failed = (reason: string | null) =>
+      hostEvent(
+        DomainEvent.cases.SessionStateChanged.make({ sessionId: TWO, state: "failed", reason })
+      );
+
+    expect(await feedOf(LEAD, [failed(SECRET)])).toEqual([failed(null)]);
+  });
+
   test("a pair's background work passes by kind, without its description", async () => {
     const tasks = (description: string) => [
       new BackgroundTask({ id: "b1", kind: "command", description }),
@@ -174,7 +183,10 @@ describe("the Host feed of an agent that is no pair", () => {
     const created = (description: string) =>
       hostEvent(
         DomainEvent.cases.SessionCreated.make({
-          session: sessionWith(TWO, { backgroundTasks: tasks(description) }),
+          session: sessionWith(TWO, {
+            title: "Paired Sweep for SR",
+            backgroundTasks: tasks(description),
+          }),
         })
       );
 
@@ -189,6 +201,8 @@ describe("the Host feed of an agent that is no pair", () => {
       new SessionSummary({
         session: sessionWith(id, {
           state: "limited",
+          title: SECRET,
+          lastError: SECRET,
           lastReplyPreview: SECRET,
           backgroundTasks: [{ id: "b1", kind: "command", description: SECRET }],
           suggestedReply: { turnId: "t", text: SECRET, source: "harness" },

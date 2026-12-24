@@ -194,6 +194,7 @@ test("a Remote Agent reads a running pair's state, not its transcript or what it
               DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
             ),
             ...sweepingEvents(),
+            DomainEvent.cases.SessionRenamed.make({ sessionId: TWO, title: "exploit in apps/api" }),
             DomainEvent.cases.ApprovalRequested.make({
               request: approval("r1", "command", title, TWO),
             }),
@@ -211,6 +212,11 @@ test("a Remote Agent reads a running pair's state, not its transcript or what it
       expect(read.text).toContain("needs the user.");
       expect(read.text).toContain("It sweeps for SR: no agent reads its transcript or changes");
       expect(read.text).not.toContain("exploit");
+      expect(read.session?.title).toBe("Paired Sweep for SR");
+
+      const summary = yield* remoteSummary(ports, callerWith());
+
+      expect(JSON.stringify(summary)).not.toContain("exploit");
     })
   ));
 

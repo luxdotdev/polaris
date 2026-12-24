@@ -7,9 +7,10 @@ import type {
   RemoteSessionRef,
   Starter,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Effect, Predicate } from "effect";
 import type { Engine } from "../../engine/Engine.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import type { SessionDefaultsFor } from "../sessions/control.ts";
 import type { Idempotency } from "../tools/idempotency.ts";
 
@@ -80,4 +81,22 @@ export const sessionRef = (
   state: session.state,
   yours: startedBy(session.starter, agent),
   since: session.updatedAt,
+});
+
+/**
+ * The reviews that keep a session's Turns from every Remote Agent, and the session as one is
+ * shown it: a held one's title and words are its pair's own (V-403).
+ */
+export const remoteHold = Effect.fnUntraced(function* (model: ReadModel) {
+  const { SEES_EVERYTHING, transcriptHold, withoutWords } = yield* Effect.promise(
+    () => import("../../constellation/sweeps/index.ts")
+  );
+
+  const holds = transcriptHold(model, SEES_EVERYTHING, null);
+
+  return (session: AgentSession) => {
+    const review = holds(session.id);
+
+    return { review, shown: review === null ? session : withoutWords(session, review) };
+  };
 });

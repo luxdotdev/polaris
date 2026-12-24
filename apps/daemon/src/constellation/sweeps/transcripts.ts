@@ -116,10 +116,15 @@ export const transcriptHold = (
 export const wordlessTasks = (tasks: ReadonlyArray<BackgroundTask>) =>
   tasks.map((task) => new BackgroundTask({ id: task.id, kind: task.kind, description: "" }));
 
+/** A held session's name to an agent: its Harness or its own agent may have retitled it. */
+const heldTitle = (reviews: string) => `Paired Sweep for ${reviews}`;
+
 /** A held session's row: its state, without the words its Turns left on it. */
-export const withoutWords = (session: AgentSession) =>
+export const withoutWords = (session: AgentSession, reviews: string) =>
   new AgentSession(
     Struct.assign(session, {
+      title: heldTitle(reviews),
+      lastError: null,
       lastReplyPreview: null,
       suggestedReply: null,
       ...(session.backgroundTasks === undefined

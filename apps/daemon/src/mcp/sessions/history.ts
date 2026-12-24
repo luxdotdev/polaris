@@ -9,6 +9,7 @@ import {
   pairingVisibility,
   type TranscriptHold,
   transcriptHold,
+  withoutWords,
 } from "../../constellation/sweeps/index.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
@@ -169,6 +170,13 @@ interface Reader {
   readonly privacy: SessionReadAccess;
 }
 
+/** The session as the reader is shown it: a held one under no title its Turns gave it (V-403). */
+const shownTo = (reader: Reader, session: AgentSession) => {
+  const reviews = reader.holds(session.id);
+
+  return reviews === null ? session : withoutWords(session, reviews);
+};
+
 /** The sessions a scope covers that the reader may read, most recently updated first. */
 const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, "session">) =>
   [...model.sessions.values()]
@@ -176,7 +184,7 @@ const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, 
       (scope === "host" || session.workspaceId === reader.session.workspaceId) &&
       !reader.privacy.hides(session.id) &&
       !reader.visibility.hidesSession(session.id)
-        ? [session]
+        ? [shownTo(reader, session)]
         : []
     )
     .sort(byRecent);

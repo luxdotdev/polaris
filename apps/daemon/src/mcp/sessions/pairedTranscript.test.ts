@@ -99,6 +99,32 @@ test("sessionTools.transcript withholds a sibling pair's Turns as read_history d
     })
   ));
 
+test("sessions lists a running pair by its state, under no title its Turns gave it (V-403)", () =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* pairedWorld;
+
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionRenamed.make({ sessionId: TWO, title: SECRET }),
+          ]),
+      });
+
+      const listed = (query: string | null) =>
+        sessionTools(store).listSessions(LEAD, { scope: "workspace", query, limit: 10 });
+
+      const all = yield* listed(null);
+      const searched = yield* listed("injection");
+
+      expect(HistoryOutcome.$is("Text")(all) && all.text).toContain(
+        `${TWO} · "Paired Sweep for SR" · claude · idle`
+      );
+      expect(HistoryOutcome.$is("Text")(searched) && searched.text).toStartWith("0 sessions");
+    })
+  ));
+
 /** `read_worker { task }` as a Lead seated in `caller`, over the real session tools. */
 const readWorker = (store: EventStore["Service"], caller: SessionId, worker: SessionId) =>
   Effect.gen(function* () {
