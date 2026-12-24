@@ -4,13 +4,16 @@
  */
 import {
   ApprovalDecision,
+  type ApprovalRequest,
   Command,
   CommandId,
   LinkedDeviceId,
+  plainAlwaysAllowed,
   RequestId,
   SessionId,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { decisionOf } from "../home/model/respond.ts";
 import type { Route } from "../navigation/route.ts";
 
 export const PushAction = {
@@ -78,14 +81,16 @@ export const PUSH_CATEGORIES: ReadonlyArray<{
   { identifier: "question", actions: [] },
 ];
 
-export const decisionOf = (actionId: string): ApprovalDecision | null => {
+type PushReply = "approve" | "always" | "deny";
+
+const replyOf = (actionId: string): PushReply | null => {
   switch (actionId) {
     case PushAction.approve:
-      return ApprovalDecision.cases.Allow.make({ remember: false });
+      return "approve";
     case PushAction.always:
-      return ApprovalDecision.cases.Allow.make({ remember: true });
+      return "always";
     case PushAction.deny:
-      return ApprovalDecision.cases.Deny.make({ reason: null });
+      return "deny";
     default:
       return null;
   }
@@ -119,6 +124,22 @@ export interface Answer {
   readonly dispatch: { readonly commandId: CommandId; readonly command: Command };
 }
 
+/** What an approval push's button asks for. The push doesn't say what the request needs allowed. */
+export interface AskedAnswer {
+  readonly hostId: string;
+  readonly sessionId: SessionId;
+  readonly requestId: RequestId;
+  readonly reply: PushReply;
+}
+
+/** The key of one request's answer, however it is answered. */
+export const askedKey = ({
+  hostId,
+  sessionId,
+  requestId,
+}: Pick<AskedAnswer, "hostId" | "sessionId" | "requestId">) =>
+  `push-answer:${JSON.stringify([hostId, sessionId, requestId])}`;
+
 /** A notification and the Live Activity share one command id for the same owned request. */
 export const approvalAnswer = (
   hostId: string,
@@ -128,10 +149,26 @@ export const approvalAnswer = (
 ): Answer => ({
   hostId,
   dispatch: {
-    commandId: CommandId.make(`push-answer:${JSON.stringify([hostId, sessionId, requestId])}`),
+    commandId: CommandId.make(askedKey({ hostId, sessionId, requestId })),
     command: Command.cases.RespondToApproval.make({ sessionId, requestId, decision }),
   },
 });
+
+/** A Deny allows nothing, so it needs nothing of the request. */
+export const denial = ({ hostId, sessionId, requestId }: AskedAnswer): Answer =>
+  approvalAnswer(hostId, sessionId, requestId, ApprovalDecision.cases.Deny.make({ reason: null }));
+
+/**
+ * `asked` as an answer to `request`, read from its Host: Approve names what that request asks and
+ * no more. Null for an Always that a plain button can't give; that one is answered in the app.
+ */
+export const answerTo = (
+  { hostId, sessionId, requestId, reply }: AskedAnswer,
+  request: ApprovalRequest
+): Answer | null =>
+  reply === "always" && !plainAlwaysAllowed(request)
+    ? null
+    : approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }));
 
 const targetOf = (response: PushResponse) =>
   Option.firstSomeOf(response.userInfo.map((info) => decodeTarget(info)));
@@ -197,13 +234,10 @@ export const routeOf = (response: PushResponse): Route | null => {
 };
 
 /** The answer an action asks for, or null for a tap or a push that isn't an approval. */
-export const answerOf = (response: PushResponse): Answer | null => {
-  const decision = decisionOf(response.actionIdentifier);
+export const askedOf = (response: PushResponse): AskedAnswer | null => {
+  const reply = replyOf(response.actionIdentifier);
 
-  if (
-    decision === null ||
-    (response.category !== "approval" && response.category !== "approval-once")
-  )
+  if (reply === null || (response.category !== "approval" && response.category !== "approval-once"))
     return null;
 
   if (response.category === "approval-once" && response.actionIdentifier === PushAction.always)
@@ -214,5 +248,5 @@ export const answerOf = (response: PushResponse): Answer | null => {
   if (Option.isNone(target) || target.value.polaris.requestId === null) return null;
   const { hostId, sessionId, requestId } = target.value.polaris;
 
-  return approvalAnswer(hostId, sessionId, requestId, decision);
+  return { hostId, sessionId, requestId, reply };
 };

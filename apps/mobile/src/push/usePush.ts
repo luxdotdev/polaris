@@ -11,8 +11,8 @@ import { useHosts } from "../runtime/hosts.tsx";
 import { refreshWidgets } from "../widgets/WidgetSync.ts";
 import type { Route } from "../navigation/route.ts";
 import { unlinkKey } from "../devices/unlink.ts";
-import { answerOf, browserUnlinkOf, PUSH_CATEGORIES, routeOf } from "./answer.ts";
-import { answerHost, deliverAnswer, unlinkNotice, unsentNotice } from "./deliver.ts";
+import { askedKey, askedOf, browserUnlinkOf, PUSH_CATEGORIES, routeOf } from "./answer.ts";
+import { answerHost, deliverAnswer, requestData, unlinkNotice, unsentNotice } from "./deliver.ts";
 import { useConstellationNotifications } from "./constellations.ts";
 import { hostNotifications, useHostNotificationsKey } from "./hostNotifications.ts";
 import { type PushDevice, registerPush } from "./registration.ts";
@@ -86,14 +86,12 @@ const useAnswers = (loaded: boolean) => {
         userInfo: userInfoOf(response),
       };
 
-      const found = answerOf(input) ?? browserUnlinkOf(input);
+      const found = askedOf(input) ?? browserUnlinkOf(input);
 
       if (found === null) return;
 
       const id =
-        "deviceId" in found
-          ? `unlink:${unlinkKey(found.hostId, found.deviceId)}`
-          : String(found.dispatch.commandId);
+        "deviceId" in found ? `unlink:${unlinkKey(found.hostId, found.deviceId)}` : askedKey(found);
 
       // A cold launch can deliver the same action to both the listener and the last-response read.
       if (pending.current.has(id)) return;
@@ -105,14 +103,17 @@ const useAnswers = (loaded: boolean) => {
         const outcome = await deliverAnswer(ready, hosts, found);
 
         // An answered approval leaves the widgets' needs you count once the feeds catch up.
-        if (outcome === "sent" && "dispatch" in found) refreshWidgets();
+        if (outcome === "sent" && "reply" in found) refreshWidgets();
 
         const host = current.current.find((h) => h.hostId === found.hostId);
         const notify = "deviceId" in found ? unlinkNotice : unsentNotice;
         const notice = notify(outcome, host?.name ?? null);
 
         if (notice !== null)
-          await Notifications.scheduleNotificationAsync({ content: notice, trigger: null });
+          await Notifications.scheduleNotificationAsync({
+            content: "reply" in found ? { ...notice, data: requestData(found) } : notice,
+            trigger: null,
+          });
       } finally {
         pending.current.delete(id);
         await PolarisPush.endAnswer(id);

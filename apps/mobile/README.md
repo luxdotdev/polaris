@@ -358,7 +358,10 @@ opaquely; the Notification Service Extension opens it.
   Host as its connection comes live (`devices.registerPush`, again after a reconnect), and answers.
   The `approval` category has Approve, Always here and Deny; each needs Face ID or the passcode and
   doesn't open the app. The answer is a RespondToApproval with a command id per request, sent
-  once the Host's connection is live, within a background task (about 30 s). `usePushLinks`
+  once the Host's connection is live, within a background task (about 30 s). To allow, the app first
+  reads the request from its session, so Approve names the scope an Origin Approval needs (older
+  Daemons deny a write without it); when it can't, nothing is sent and a notice opens the session.
+  `usePushLinks`
   (in `Shell`) opens what a tap points at: the constellation for one about a constellation
   (`constellationId` in `userInfo.polaris`), else the session.
 - This iPhone's switches ride on each registration, and a change registers again (ENG-561):
