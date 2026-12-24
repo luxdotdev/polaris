@@ -304,12 +304,16 @@ const colonTail = (text: string, end: number): number => {
   return stop === end ? end : nextStop(colonTailStop, text, end + 1);
 };
 
+// `'it'\''s'` is how a shell word holds a quote.
+const pastQuote = (text: string, close: number): number =>
+  text[close - 1] === "'" && text.startsWith("\\''", close) ? close + 2 : close;
+
 // Quoted words glued to more text are one shell word: `'abc'tail` is `abctail`.
 const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   let end = start;
 
   while (openLength(text, end) > 0) {
-    const close = closeOf(text, end, stop === "sql");
+    const close = pastQuote(text, closeOf(text, end, stop === "sql"));
 
     if (close === end) return end === start ? lineEnd(text, start) : end;
     end = close;
@@ -347,6 +351,44 @@ export const pemEnd = (text: string, from: number): number => {
   const close = text.indexOf("-----", end + 8);
 
   return close < 0 ? text.length : close + 5;
+};
+
+const keyGap = String.raw`(?:[ \t]|\\{1,4}[rn]|\r?\n)+`;
+
+// A path may be made of a key's characters too, and runs.
+const keyLine = new RegExp(
+  String.raw`${keyGap}(?:(?!~?/(?:bin|etc|home|opt|sbin|tmp|usr|var|Users)/)[A-Z0-9+/=]{24,}|(?:Proc-Type|DEK-Info|Comment|Version|Subject):[^\r\n\\;&|<>()$\x60]*)`,
+  "iy"
+);
+
+const keyTail = new RegExp(
+  String.raw`(?:${keyGap}[A-Z0-9+/]{1,72}={0,3})?(?:${keyGap}=[A-Z0-9+/]{4})?(?:${keyGap})?${privateEnd.source}`,
+  "iy"
+);
+
+const keyEnd = new RegExp(String.raw`(?:${keyGap})?${privateEnd.source}`, "iy");
+
+const privateBegins = new RegExp(privateBegin.source, "gi");
+
+/** The private keys in a range by their shape alone: what else stands before an END line may run. */
+export const keysIn = (text: string, start: number, stop: number) => {
+  const keys: Array<{ readonly start: number; readonly end: number }> = [];
+  let from = nextStop(privateBegins, text, start);
+
+  while (from < stop) {
+    const body = endOf(privateBegin, text, from);
+    let end = body;
+
+    for (let next = endOf(keyLine, text, end); next > end; next = endOf(keyLine, text, end)) {
+      end = next;
+    }
+
+    end = endOf(end > body ? keyTail : keyEnd, text, end);
+    keys.push({ start: from, end });
+    from = nextStop(privateBegins, text, end);
+  }
+
+  return keys;
 };
 
 // `"""`, `'''` and the same escaped: a TOML or Python string that runs over lines.
@@ -498,4 +540,40 @@ export const numbered = (source: string): Numbered => {
   });
 
   return { source: plain, at: (name) => numbers.get(name) ?? -1 };
+};
+
+/** What a double-quoted shell script reads as, `\"`, `\$`, `` \` `` and `\\` unescaped, and where each part stood. */
+export const unescapedIn = (whole: string, start: number, stop: number) => {
+  const text = whole.slice(start, stop);
+  const offsets: Array<readonly [inner: number, outer: number]> = [[0, start]];
+  let plain = "";
+  let copied = 0;
+
+  for (const { index } of text.matchAll(/\\[\\"$`]/g)) {
+    plain += text.slice(copied, index);
+    copied = index + 1;
+    offsets.push([plain.length, start + copied]);
+  }
+
+  const mapped = (at: number, from: 0 | 1, to: 0 | 1): number => {
+    let low = 0;
+    let high = offsets.length;
+
+    while (low < high) {
+      const middle = (low + high) >> 1;
+
+      if ((offsets[middle]?.[from] ?? 0) <= at) low = middle + 1;
+      else high = middle;
+    }
+
+    const step = offsets[Math.max(0, low - 1)] ?? [0, start];
+
+    return step[to] + at - step[from];
+  };
+
+  return {
+    plain: plain + text.slice(copied),
+    toOuter: (at: number) => mapped(at, 0, 1),
+    toInner: (at: number) => mapped(at, 1, 0),
+  };
 };

@@ -224,6 +224,13 @@ const shellUnits: ReadonlyArray<string> = [
   "cat <<E\nTOKEN=$(ls)\nE\n",
   "it's TOKEN=a;ls -l \n",
   "('$(ls)','a'),",
+  '\'"PASSWORD="<',
+  "TOKEN=$(echo a ",
+  "TOKEN=$(echo a <<<b) ",
+  "TOKEN=$(cat <<E\na\nE\n) ",
+  "-----BEGIN PRIVATE KEY-----\n",
+  "ls;-----BEGIN PRIVATE KEY----- AAAAAAAAAAAAAAAAAAAAAAAA\nA ",
+  "KEY=-----BEGIN PRIVATE KEY-----;ls\n",
 ];
 
 // Each value of a command ended a scan of the whole line, or of every substitution in its word (V-547).

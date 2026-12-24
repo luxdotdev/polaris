@@ -47,6 +47,7 @@ const part = gen.constantFrom(
   "<",
   ">",
   "$",
+  "$()",
   "%2C"
 );
 

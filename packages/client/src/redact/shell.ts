@@ -1,5 +1,6 @@
 /** Shell text as scripts of commands and words: where a value ends and what in it runs (V-547). */
-import { endOf } from "./scan.ts";
+import * as names from "./keys.ts";
+import { endOf, unescapedIn } from "./scan.ts";
 
 export type Span = { readonly start: number; readonly end: number };
 
@@ -279,8 +280,6 @@ const nest = (nesting: Nesting, token: string) => {
   else if (token === ")") nesting.parentheses = Math.max(0, nesting.parentheses - 1);
 };
 
-const reserved = /^(?:if|then|elif|else|while|until|do|time|coproc|[!{])$/;
-
 const wordText = (text: string, { start, end }: Span): string =>
   text.slice(start, Math.min(end, start + 256));
 
@@ -307,7 +306,7 @@ const readWords = (reader: Reader, close: string | undefined, nesting: Nesting):
 
       // `esac` counts at once: the `)` right after it closes the script.
       nest(nesting, name);
-      leading = reserved.test(name);
+      leading = names.reserved.test(name);
     }
   }
 
@@ -358,21 +357,6 @@ export const readShell = (text: string) => {
   return { script, broken: reader.broken };
 };
 
-// Names of tools that are no words of prose. The shell runs any name; free text needs this evidence.
-const toolName =
-  /^(?:curl|wget|npm|npx|pnpm|yarn|bun|bunx|deno|python[\d.]*|pip[\d.]*|uv|uvx|ruby|perl|php|java|mvn|gradlew?|cargo|rustc|git|gh|glab|docker(?:-compose)?|podman|kubectl|helm|terraform|tofu|pulumi|ansible(?:-playbook)?|aws|gcloud|az|doctl|psql|pg_dump|pg_restore|mysql\w*|mariadb\w*|mongo\w*|redis-cli|sqlite3|sqlcmd|ssh|scp|sftp|rsync|sshpass|ssh-(?:add|keygen|copy-id)|openssl|gpg|keytool|bash|sh|zsh|dash|ksh|pwsh|powershell|sudo|doas|env|nohup|setsid|xargs|awk|sed|grep|egrep|rg|jq|yq|tar|unzip|gunzip|gzip|base64|chmod|chown|mkdir|rmdir|rm|mv|cp|ln|ls|cd|pwd|touch|tee|printf|echo|eval|exec|nc|ncat|netcat|socat|telnet|nslookup|dig|crontab|launchctl|systemctl|journalctl|osascript|pbcopy|pbpaste|brew|apt|apt-get|dnf|yum|apk|dpkg|vercel|railway|flyctl|heroku|wrangler|netlify|tsx|ts-node|vite|jest|vitest|pytest|cmake|gcc|clang|swiftc|xcodebuild|xcrun|turbo|eslint|prettier|tsc|whoami|uname|mktemp|kill(?:all)?|pkill|httpie|vault|smbclient|ldap\w+|mosquitto_\w+)$/;
-
-// Tools whose names are also words: commands only beside other evidence.
-const toolWord =
-  /^(?:make|test|find|sort|cat|head|tail|time|open|set|read|service|host|node|go|watch|install|cut|more|less|diff|which|type|command|at|join|split|date|sleep|wait|unset|su|id|true|false|source|trap|swift|next|just|task|yes|dd|df|du|ps|http|https|zip|rar|for|case|function|\.|\[|\[\[)$/;
-
-const declares = /^(?:export|declare|typeset|readonly|local)$/;
-
-const assignment = /^([A-Za-z_]\w*)(?:\[[^\]]{0,64}\])?\+?=/;
-
-const path =
-  /^(?:(?:~|\.{1,2})\/[\w.@-]{2}|\/(?:usr|bin|sbin|tmp|opt|home|Users|var|etc|private|dev|srv|root|mnt|proc|System|Library|Applications|Volumes)\/)/;
-
 /** What a command's first word says: a tool, a word that may be one, or nothing known. */
 type Evidence = "tool" | "word" | "none";
 
@@ -398,23 +382,16 @@ const nameWord = (text: string, { words }: Command) => {
     }
 
     const written = wordText(text, word);
-    const name = assignment.exec(written)?.[1];
+    const name = names.assignment.exec(written)?.[1];
 
-    if (name === undefined && !reserved.test(written)) return { at, written, assigned, word };
+    if (name === undefined && !names.reserved.test(written)) return { at, written, assigned, word };
     assigned ||= name !== undefined && !/[a-z]/.test(name);
   }
 };
 
-const option = /^-{1,2}[A-Za-z]/;
-
-// `"id" | "name"` lists strings.
-const quotedName = /^(["']).*\1$/s;
-
-// `touch${IFS}/tmp/x`: a blank that only the shell makes one.
-const blankName = /\$\{?IFS\b/;
-
 // `/tmp/x?token=a` is a link, not a program.
-const isPath = (written: string): boolean => path.test(written) && /^[\w./@~+-]+$/.test(written);
+const isPath = (written: string): boolean =>
+  names.path.test(written) && /^[\w./@~+-]+$/.test(written);
 
 const evidenceOf = (text: string, command: Command): Evidence => {
   const found = nameWord(text, command);
@@ -424,25 +401,29 @@ const evidenceOf = (text: string, command: Command): Evidence => {
   const after = command.words.slice(at + 1, at + 17).map((next) => wordText(text, next));
   const name = written.replace(/[$`].*/s, "").replace(/['"\\]/g, "");
 
-  if (written.includes("://") || quotedName.test(written)) return "none";
+  if (written.includes("://") || names.quotedName.test(written)) return "none";
 
   // Backticks may be Markdown's or a template's, as `${…}` is, and `<(` another language's.
-  const runs = word.substitutions.some(({ start }) => text.startsWith("$(", start));
+  const runs = word.substitutions.some(
+    ({ start, script }) => script.commands.length > 0 && text.startsWith("$(", start)
+  );
 
-  if (runs || blankName.test(written) || isPath(written)) return "tool";
+  if (runs || names.blankName.test(written) || isPath(written)) return "tool";
 
-  if (toolName.test(name)) return "tool";
+  if (names.toolName.test(name)) return "tool";
 
-  if (declares.test(name)) {
-    return after.some((next) => assignment.test(next) || option.test(next)) ? "tool" : "none";
+  if (names.declares.test(name)) {
+    return after.some((next) => names.assignment.test(next) || names.option.test(next))
+      ? "tool"
+      : "none";
   }
 
-  if (!toolWord.test(name)) return "none";
+  if (!names.toolWord.test(name)) return "none";
 
-  return assigned || after.some((next) => option.test(next) || path.test(next)) ? "tool" : "word";
+  return assigned || after.some((next) => names.option.test(next) || names.path.test(next))
+    ? "tool"
+    : "word";
 };
-
-const interpreter = /(?:^|\/)(?:bash|sh|zsh|dash|ksh|fish|eval|su|ssh|watch|trap)$/;
 
 const readings = new WeakMap<Command, Reading>();
 
@@ -454,9 +435,11 @@ const readingOf = (text: string, command: Command): Reading => {
 
   const reading: Reading = {
     evidence: evidenceOf(text, command),
-    declares: declares.test(written),
+    declares: names.declares.test(written),
     name,
-    interprets: command.words.slice(0, 16).some((word) => interpreter.test(wordText(text, word))),
+    interprets: command.words
+      .slice(0, 16)
+      .some((word) => names.interpreter.test(wordText(text, word))),
   };
 
   readings.set(command, reading);
@@ -622,7 +605,7 @@ const redirects = (view: View, command: Command, at: number): boolean => {
   return (
     /[ \t]/.test(view.text[operator.start - 1] ?? "") ||
     target.start > operator.end ||
-    path.test(wordText(view.text, target))
+    names.path.test(wordText(view.text, target))
   );
 };
 
@@ -681,43 +664,13 @@ const runsCode = (view: View, substitution: Substitution, inTool = false): boole
 
   if (!code) return assigned || (inTool && !lone);
 
-  return assigned || !lone || !path.test(wordText(view.text, script));
+  return assigned || !lone || !names.path.test(wordText(view.text, script));
 };
 
-// What a double-quoted script reads as: `\"`, `\$`, `` \` `` and `\\` without their backslash.
-const unescaped = (whole: string, { start, end }: Span, strict: boolean, depth: number) => {
-  const text = whole.slice(start, end);
-  const offsets: Array<readonly [inner: number, outer: number]> = [[0, start]];
-  let plain = "";
-  let copied = 0;
+const unescaped = (text: string, span: Span, strict: boolean, depth: number) => {
+  const { plain, toOuter, toInner } = unescapedIn(text, span.start, span.end);
 
-  for (const { index } of text.matchAll(/\\[\\"$`]/g)) {
-    plain += text.slice(copied, index);
-    copied = index + 1;
-    offsets.push([plain.length, start + copied]);
-  }
-
-  const mapped = (at: number, from: 0 | 1, to: 0 | 1): number => {
-    let low = 0;
-    let high = offsets.length;
-
-    while (low < high) {
-      const middle = (low + high) >> 1;
-
-      if ((offsets[middle]?.[from] ?? 0) <= at) low = middle + 1;
-      else high = middle;
-    }
-
-    const step = offsets[Math.max(0, low - 1)] ?? [0, start];
-
-    return step[to] + at - step[from];
-  };
-
-  return viewOf(plain + text.slice(copied), strict, {
-    depth,
-    toOuter: (at) => mapped(at, 0, 1),
-    toInner: (at) => mapped(at, 1, 0),
-  });
+  return viewOf(plain, strict, { depth, toOuter, toInner });
 };
 
 // Each script in a script is a copy, read again.
@@ -782,6 +735,43 @@ const isWhole = (view: View, { start, end }: Span, substitution: Substitution): 
   end - start - (substitution.end - substitution.start) <= 2 &&
   /^["']?$/.test(view.text.slice(start, substitution.start));
 
+// `$(echo abc)`, `<<< abc` and a here-document hold the value itself, unless an interpreter runs it.
+const saidIn = (view: View, { commands }: Script): ReadonlyArray<Span> => {
+  const { text } = view;
+
+  if (commands.some((command) => readingOf(text, command).interprets)) return [];
+
+  return commands.flatMap((command) => {
+    const { name } = readingOf(text, command);
+
+    const from =
+      name !== undefined && names.says.test(wordText(text, name)) ? name.end : text.length;
+
+    return command.words.flatMap((word, at) => {
+      const nested = word.substitutions.flatMap(({ script }) => saidIn(view, script));
+      const before = command.words[at - 1];
+      const document = nested.length === 0 && word.quotes[0]?.start === word.start - 1;
+      const operand = before?.redirect === true ? wordText(text, before) === "<<<" : undefined;
+      const said = document || (operand ?? word.start >= from);
+
+      if (!said || word.redirect || names.unsaid.test(wordText(text, word))) return nested;
+
+      return [...pieces(view, word, word.substitutions), ...nested];
+    });
+  });
+};
+
+// A substitution under a credential's name: free text shows its code without the value it holds.
+const codeOf = (view: View, { start, end, script }: Substitution): ReadonlyArray<Span> => {
+  if (view.strict) return [{ start, end }];
+  const said = saidIn(view, script).toSorted((a, b) => a.start - b.start);
+
+  return [...said, { start: end, end }].map((next, index) => ({
+    start: said[index - 1]?.end ?? start,
+    end: next.start,
+  }));
+};
+
 /** Every substitution in the hidden span whose script reads as code. */
 const codeInside = (view: View, place: Place, span: Span): ReadonlyArray<Span> => {
   const { commands } = place.script;
@@ -798,7 +788,8 @@ const codeInside = (view: View, place: Place, span: Span): ReadonlyArray<Span> =
       .flatMap((word) => startingIn(word.substitutions, span))
       .filter(
         (substitution) => isWhole(view, span, substitution) || runsCode(view, substitution, tool)
-      );
+      )
+      .flatMap((substitution) => codeOf(view, substitution));
   });
 };
 
@@ -837,15 +828,7 @@ const isEmpty = (view: View, place: Place, hidden: Hidden): boolean => {
   );
 };
 
-const inQuotes = (
-  view: View,
-  place: Place,
-  quote: Quote,
-  hidden: Hidden
-): ReadonlyArray<Span> | undefined => {
-  const inner = quotedScript(view, place.command, quote);
-
-  if (inner === undefined) return;
+const inQuotes = (inner: View, quote: Quote, hidden: Hidden): ReadonlyArray<Span> | undefined => {
   const { start, end, word, key } = hidden;
 
   const within: Hidden = {
@@ -862,6 +845,22 @@ const inQuotes = (
   }));
 };
 
+const startsWith = (view: View, { start }: Word, first: RegExp): boolean =>
+  first.test(view.text.slice(start, start + 130));
+
+/** Whether the value is all that is left of its word, as `first` says of a word that holds the name. */
+const isRest = (view: View, word: Word | undefined, hidden: Hidden, first: RegExp): word is Word =>
+  hidden.word &&
+  hidden.key !== undefined &&
+  word?.redirect === false &&
+  (hidden.key < word.start || startsWith(view, word, first));
+
+// `--token='a;b'`: a flag's own value is no script, except where the command runs its arguments.
+const isLiteral = (view: View, command: Command, word: Word | undefined, hidden: Hidden) =>
+  isRest(view, word, hidden, /^["']?-/) &&
+  isTool(view, command) &&
+  !readingOf(view.text, command).interprets;
+
 /** The end of the shell word or quoted argument that the value is in, where the text reads as a command. */
 const wordStop = (view: View, place: Place, quote: Quote | undefined, hidden: Hidden): number => {
   const { command, word } = place;
@@ -875,6 +874,12 @@ const wordStop = (view: View, place: Place, quote: Quote | undefined, hidden: Hi
     );
 
   if (!known) return end;
+
+  if (isRest(view, word, hidden, names.nameFirst)) {
+    if (quote !== undefined) return word.end - Number(word.quotes.at(-1)?.end === word.end);
+
+    if (word.end >= end) return word.end;
+  }
 
   if (quote !== undefined) return Math.min(end, quote.to);
 
@@ -920,9 +925,10 @@ const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined 
     return afterQuote(view, hidden, quote, word);
   }
 
-  const nested = quote === undefined ? undefined : inQuotes(view, place, quote, hidden);
+  const script =
+    quote && !isLiteral(view, command, word, hidden) && quotedScript(view, command, quote);
 
-  if (nested !== undefined) return nested;
+  if (quote && script) return inQuotes(script, quote, hidden);
   const end = codeAfter(view, place, start, wordStop(view, place, quote, hidden));
   const span = { start, end };
   const inside = codeInside(view, place, span);
@@ -943,7 +949,9 @@ const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined 
 const data = /^\s*(?:\{\s*["'}]|\[\s*[{["'\d]|<[\w!?/])/;
 
 // What may be code, or a quote or an escape that the range cut open.
-const code = /[\s;&|<>()$`]|^["'][^"']*$|\\$/;
+const mayBeCode = (value: string): boolean =>
+  /[\s;&|<>()$`]|\\$/.test(value) ||
+  (/^["']/.test(value) && (value.length === 1 || value.at(-1) !== value[0]));
 
 type Line = Span & { readonly view: View | undefined };
 
@@ -971,7 +979,11 @@ export const shellReader = (text: string, strict: boolean): ShellReader => {
   };
 
   return (hidden) => {
-    if (!strict && (data.test(text) || !code.test(text.slice(hidden.start, hidden.end)))) return;
+    if (!strict) {
+      const ends = /^(?:[\s;&|<>()]|$)/.test(text.slice(hidden.end, hidden.end + 1));
+
+      if (data.test(text) || (ends && !mayBeCode(text.slice(hidden.start, hidden.end)))) return;
+    }
 
     if (whole === null) whole = viewOf(text, strict);
 

@@ -39,6 +39,7 @@ import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./p
 import {
   credential,
   forgetText,
+  keysIn,
   marker,
   numbered,
   pemEnd,
@@ -300,19 +301,43 @@ const addValues = ({ ahead }: Scan, values: ReadonlyArray<Span>) => {
   for (const range of near) ahead.push(range);
 };
 
+// A private key is no code, though the shell splits it into words when nothing quotes it.
+const withKeys = (text: string, { start, end }: Range, values: ReadonlyArray<Span>) => {
+  const keys = keysIn(text, start, end);
+
+  if (keys.length === 0) return values;
+  const joined: Span[] = [];
+
+  for (const span of [...values, ...keys].sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+
+    if (last === undefined || span.start > last.end) joined.push(span);
+    else joined[joined.length - 1] = { start: last.start, end: Math.max(last.end, span.end) };
+  }
+
+  return joined;
+};
+
+// `password: see -----BEGIN PRIVATE KEY-----`: the value ends with its line, the key goes on.
+const withKey = (text: string, range: Range): Range => {
+  const end = range.keep === true ? 0 : (keysIn(text, range.start, range.end).at(-1)?.end ?? 0);
+
+  return end > range.end ? { ...range, end } : range;
+};
+
 /** Hide a range; false when it holds code: the values around that go ahead of the scan (V-547). */
 const redactRange = (text: string, found: Range, scan: Scan, named: Named): boolean => {
   if (found.keep !== true && found.clipped !== true) {
     const values = scan.shell({ start: found.start, end: found.end, ...named });
 
     if (values !== undefined) {
-      addValues(scan, values);
+      addValues(scan, withKeys(text, found, values));
 
       return false;
     }
   }
 
-  const range = found.clipped === true ? found : absorb(text, found, scan);
+  const range = found.clipped === true ? found : absorb(text, withKey(text, found), scan);
   const kept = text.slice(scan.copied, range.start);
 
   push(scan, kept, range.keep === true ? text.slice(range.start, range.end) : marker);

@@ -158,3 +158,37 @@ const newerTokens = [
 export const vendorToken = new RegExp(
   String.raw`(?:\b(?:(?:${vendorTokens})\b|(?:${newerTokens})(?![\w-]))|${jwt}\b)`
 );
+
+// Names of tools that are no words of prose. The shell runs any name; free text needs this evidence.
+export const toolName =
+  /^(?:curl|wget|npm|npx|pnpm|yarn|bun|bunx|deno|python[\d.]*|pip[\d.]*|uv|uvx|ruby|perl|php|java|mvn|gradlew?|cargo|rustc|git|gh|glab|docker(?:-compose)?|podman|kubectl|helm|terraform|tofu|pulumi|ansible(?:-playbook)?|aws|gcloud|az|doctl|psql|pg_dump|pg_restore|mysql\w*|mariadb\w*|mongo\w*|redis-cli|sqlite3|sqlcmd|ssh|scp|sftp|rsync|sshpass|ssh-(?:add|keygen|copy-id)|openssl|gpg|keytool|bash|sh|zsh|dash|ksh|pwsh|powershell|sudo|doas|env|nohup|setsid|xargs|awk|sed|grep|egrep|rg|jq|yq|tar|unzip|gunzip|gzip|base64|chmod|chown|mkdir|rmdir|rm|mv|cp|ln|ls|cd|pwd|touch|tee|printf|echo|eval|exec|nc|ncat|netcat|socat|telnet|nslookup|dig|crontab|launchctl|systemctl|journalctl|osascript|pbcopy|pbpaste|brew|apt|apt-get|dnf|yum|apk|dpkg|vercel|railway|flyctl|heroku|wrangler|netlify|tsx|ts-node|vite|jest|vitest|pytest|cmake|gcc|clang|swiftc|xcodebuild|xcrun|turbo|eslint|prettier|tsc|whoami|uname|mktemp|kill(?:all)?|pkill|httpie|vault|smbclient|ldap\w+|mosquitto_\w+)$/;
+
+// Tools whose names are also words: commands only beside other evidence.
+export const toolWord =
+  /^(?:make|test|find|sort|cat|head|tail|time|open|set|read|service|host|node|go|watch|install|cut|more|less|diff|which|type|command|at|join|split|date|sleep|wait|unset|su|id|true|false|source|trap|swift|next|just|task|yes|dd|df|du|ps|http|https|zip|rar|for|case|function|\.|\[|\[\[)$/;
+
+export const declares = /^(?:export|declare|typeset|readonly|local)$/;
+
+export const interpreter = /(?:^|\/)(?:bash|sh|zsh|dash|ksh|fish|eval|su|ssh|watch|trap)$/;
+
+export const reserved = /^(?:if|then|elif|else|while|until|do|time|coproc|[!{])$/;
+
+export const assignment = /^([A-Za-z_]\w*)(?:\[[^\]]{0,64}\])?\+?=/;
+
+export const path =
+  /^(?:(?:~|\.{1,2})\/[\w.@-]{2}|\/(?:usr|bin|sbin|tmp|opt|home|Users|var|etc|private|dev|srv|root|mnt|proc|System|Library|Applications|Volumes)\/)/;
+
+export const option = /^-{1,2}[A-Za-z]/;
+
+// `"id" | "name"` lists strings.
+export const quotedName = /^(["']).*\1$/s;
+
+// `touch${IFS}/tmp/x`: a blank that only the shell makes one.
+export const blankName = /\$\{?IFS\b/;
+
+export const says = /^(?:echo|printf|print)$/;
+
+export const unsaid = /^-[neEr]{1,3}$|^["']?\$\{?\w+\}?["']?$/;
+
+// `-u bob:a`, `'--token=a,b=c'` and `TOKEN=a`: the value is all that is left of the shell word.
+export const nameFirst = /^["']?(?:-|[A-Z][A-Z0-9_]*=)/;
