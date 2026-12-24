@@ -183,6 +183,7 @@ const SessionGroupingBar = ({ grouping }: { readonly grouping: Grouping }) => {
   );
 };
 
+/** The loaded diff inside the centre panel, and its files in the sidebar. */
 const Ready = ({
   subjectKey,
   slotProps,
@@ -190,7 +191,6 @@ const Ready = ({
   pullViewed,
   session,
   mergeBase,
-  header,
   schema,
   traces,
 }: ReviewBodyProps & { readonly diff: Extract<ReviewDiff, { readonly kind: "ready" }> }) => {
@@ -288,110 +288,105 @@ const Ready = ({
           traces={timings.list}
         />
       </InFilesSlot>
-      <DiffPanel header={header}>
-        <CentrePane
-          subjectKey={subjectKey}
-          slotProps={slotProps}
-          files={model.files.length}
-          viewed={model.progress.viewed}
-          session={session}
-          mergeBase={mergeBase}
-          changes={
-            <div
-              className="flex min-h-0 min-w-0 flex-1 flex-col"
-              data-testid="review-diff"
-              data-complete={diff.complete ? "" : undefined}
-              data-files={model.files.length}
-            >
-              {session !== null && Centre.$is("Diff")(centre) && (
-                <SessionGroupingBar grouping={model.grouping} />
-              )}
-              {(Centre.$is("Diff")(centre) || Centre.$is("Message")(centre)) && (
-                <OtherChangesLine
-                  others={diff.others}
-                  during={diff.source.sections.length === 1 ? "turn" : "turns"}
-                />
-              )}
-              {Centre.$match(centre, {
-                Diff: () => null,
-                Message: () =>
-                  pane.kind === "message" && (
-                    <Waiting placeholder={{ title: pane.title, fact: pane.fact }} />
-                  ),
-                Schema: () =>
-                  section.shown !== null &&
-                  schema !== null && (
-                    <SchemaDiffBody
-                      source={section.shown}
-                      scope={schema.scope}
-                      turn={schema.turn}
-                      turnNumber={schema.turnNumber}
-                      pruned={schema.pruned?.text ?? null}
-                      onOpenTable={(table) =>
-                        section.shown === null
-                          ? undefined
-                          : schema.onOpenTable(section.shown, table)
-                      }
-                    />
-                  ),
-                SchemaReading: () => <Waiting caption="Reading the schema diff…" />,
-                SchemaFailed: () => (
-                  <Waiting
-                    placeholder={{
-                      title: "Couldn’t read the schema diff",
-                      fact: schema?.status.kind === "failed" ? schema.status.message : "",
-                    }}
+      <CentrePane
+        subjectKey={subjectKey}
+        slotProps={slotProps}
+        files={model.files.length}
+        viewed={model.progress.viewed}
+        session={session}
+        mergeBase={mergeBase}
+        changes={
+          <div
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            data-testid="review-diff"
+            data-complete={diff.complete ? "" : undefined}
+            data-files={model.files.length}
+          >
+            {session !== null && Centre.$is("Diff")(centre) && (
+              <SessionGroupingBar grouping={model.grouping} />
+            )}
+            {(Centre.$is("Diff")(centre) || Centre.$is("Message")(centre)) && (
+              <OtherChangesLine
+                others={diff.others}
+                during={diff.source.sections.length === 1 ? "turn" : "turns"}
+              />
+            )}
+            {Centre.$match(centre, {
+              Diff: () => null,
+              Message: () =>
+                pane.kind === "message" && (
+                  <Waiting placeholder={{ title: pane.title, fact: pane.fact }} />
+                ),
+              Schema: () =>
+                section.shown !== null &&
+                schema !== null && (
+                  <SchemaDiffBody
+                    source={section.shown}
+                    scope={schema.scope}
+                    turn={schema.turn}
+                    turnNumber={schema.turnNumber}
+                    pruned={schema.pruned?.text ?? null}
+                    onOpenTable={(table) =>
+                      section.shown === null ? undefined : schema.onOpenTable(section.shown, table)
+                    }
                   />
                 ),
-                Timings: () =>
-                  traces !== null && (
-                    <TracesCompareBody
-                      answer={traces.answer}
-                      plan={traces.plan}
-                      onOpenRoute={traces.onOpenRoute}
-                    />
-                  ),
-              })}
-              {pane.kind === "diff" && (
-                <div
-                  className={cn(
-                    "flex min-h-0 min-w-0 flex-1 flex-col",
-                    !Centre.$is("Diff")(centre) && "hidden"
-                  )}
-                >
-                  <DiffPane
-                    active={Centre.$is("Diff")(centre)}
-                    items={model.items}
-                    marksCss={model.marksCss}
-                    themeType={themeType}
-                    loadDiffFiles={model.loadDiffFiles}
-                    itemKeys={model.itemKeys}
-                    subjectKey={subjectKey}
-                    onSelect={(id, range) => {
-                      const file = model.files.find((f) => f.key === id);
-                      const parsed = model.items.find((p) => p.item.id === id)?.item;
-
-                      updateSurface(subjectKey, {
-                        selection:
-                          file === undefined || range === null
-                            ? null
-                            : selectionOf(
-                                file.file.path,
-                                range,
-                                parsed?.type === "diff" ? parsed : null,
-                                diff.sections.find((s) => s.id === file.section)?.divider?.turn ??
-                                  null
-                              ),
-                      });
-                    }}
+              SchemaReading: () => <Waiting caption="Reading the schema diff…" />,
+              SchemaFailed: () => (
+                <Waiting
+                  placeholder={{
+                    title: "Couldn’t read the schema diff",
+                    fact: schema?.status.kind === "failed" ? schema.status.message : "",
+                  }}
+                />
+              ),
+              Timings: () =>
+                traces !== null && (
+                  <TracesCompareBody
+                    answer={traces.answer}
+                    plan={traces.plan}
+                    onOpenRoute={traces.onOpenRoute}
                   />
-                </div>
-              )}
-            </div>
-          }
-        />
-      </DiffPanel>
-      <RiskPanel slotProps={slotProps} />
+                ),
+            })}
+            {pane.kind === "diff" && (
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-1 flex-col",
+                  !Centre.$is("Diff")(centre) && "hidden"
+                )}
+              >
+                <DiffPane
+                  active={Centre.$is("Diff")(centre)}
+                  items={model.items}
+                  marksCss={model.marksCss}
+                  themeType={themeType}
+                  loadDiffFiles={model.loadDiffFiles}
+                  itemKeys={model.itemKeys}
+                  subjectKey={subjectKey}
+                  onSelect={(id, range) => {
+                    const file = model.files.find((f) => f.key === id);
+                    const parsed = model.items.find((p) => p.item.id === id)?.item;
+
+                    updateSurface(subjectKey, {
+                      selection:
+                        file === undefined || range === null
+                          ? null
+                          : selectionOf(
+                              file.file.path,
+                              range,
+                              parsed?.type === "diff" ? parsed : null,
+                              diff.sections.find((s) => s.id === file.section)?.divider?.turn ??
+                                null
+                            ),
+                    });
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        }
+      />
     </>
   );
 };
@@ -402,9 +397,6 @@ const Body = (props: ReviewBodyProps) => {
     placeholder: props.placeholder !== null,
     failure: props.diff.kind === "failed" ? props.diff.error.message : "",
   });
-
-  if (props.diff.kind === "ready" && Before.$is("Ready")(before))
-    return <Ready {...props} diff={props.diff} />;
 
   const waiting = Before.$match(before, {
     Reading: () => <Waiting caption="Reading the diff…" />,
@@ -424,18 +416,23 @@ const Body = (props: ReviewBodyProps) => {
     Ready: () => null,
   });
 
+  // One header across loading and ready: remounting it would close an open popover of its actions.
   return (
     <>
       <DiffPanel header={props.header}>
-        <CentrePane
-          subjectKey={props.subjectKey}
-          slotProps={props.slotProps}
-          files={null}
-          viewed={null}
-          session={props.session}
-          mergeBase={props.mergeBase}
-          changes={waiting}
-        />
+        {props.diff.kind === "ready" && Before.$is("Ready")(before) ? (
+          <Ready {...props} diff={props.diff} />
+        ) : (
+          <CentrePane
+            subjectKey={props.subjectKey}
+            slotProps={props.slotProps}
+            files={null}
+            viewed={null}
+            session={props.session}
+            mergeBase={props.mergeBase}
+            changes={waiting}
+          />
+        )}
       </DiffPanel>
       <RiskPanel slotProps={props.slotProps} />
     </>
