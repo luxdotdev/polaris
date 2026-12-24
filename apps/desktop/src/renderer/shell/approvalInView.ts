@@ -147,16 +147,36 @@ const withEveryHit = <A>(read: () => A): A => {
   }
 };
 
-/** The element is painted above the card at some point of `rect`: hit before anything of the card's. */
-const above = (card: HTMLElement, element: Element, rect: DOMRect) =>
-  [[rect.left + rect.width / 2, rect.top + rect.height / 2] as const, ...probes(rect)].some(
-    ([x, y]) => {
-      const stack = document.elementsFromPoint(x, y);
-      const at = stack.indexOf(element);
+/**
+ * No hit test finds it, whatever `withEveryHit` says: it is inert, or an important rule keeps its
+ * pointer events off (a dialog's scrim fading out).
+ */
+const unhittable = (element: Element) =>
+  element.closest("[inert]") !== null || getComputedStyle(element).pointerEvents === "none";
 
-      return at !== -1 && !stack.slice(0, at).some((hit) => card.contains(hit));
-    }
-  );
+/**
+ * The element is painted above the card at some point of `rect`: hit before anything of the card's.
+ * One that can't be hit has no known place in the stack, so it counts as above (V-533).
+ */
+const above = (card: HTMLElement, element: Element, rect: DOMRect) => {
+  const points = [
+    [rect.left + rect.width / 2, rect.top + rect.height / 2] as const,
+    ...probes(rect),
+  ];
+
+  let found = false;
+
+  const over = points.some(([x, y]) => {
+    const stack = document.elementsFromPoint(x, y);
+    const at = stack.indexOf(element);
+
+    found ||= at !== -1;
+
+    return at !== -1 && !stack.slice(0, at).some((hit) => card.contains(hit));
+  });
+
+  return over || (!found && unhittable(element));
+};
 
 /**
  * What is drawn over the part, however small and whatever it is: every visible element that
