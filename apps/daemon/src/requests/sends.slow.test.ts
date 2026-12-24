@@ -383,3 +383,58 @@ test(
     }),
   SLOW_TEST_MS
 );
+
+test(
+  "an agent can't put a credential variable in a host, where an approval would show it (V-314)",
+  () =>
+    withTraceFixture(async (f) => {
+      const seen: string[] = [];
+      await writeFile(
+        join(f.root, ".env"),
+        "API_TOKEN=tok-Plain-123\nAPI_HOST=tenant-one\nDB_PASSWORD=tenant\n"
+      );
+
+      await withServer(
+        () => new Response("ok"),
+        (base) =>
+          withSends(f, async (sends) => {
+            const port = new URL(base).port;
+
+            const to = (host: string) =>
+              sends.send({
+                checkout: f.root,
+                target: inline(`http://${host}.localhost:${port}/v1`),
+                by: agent,
+              });
+
+            const refused = await Effect.runPromise(
+              Effect.scoped(
+                Effect.gen(function* () {
+                  yield* sends.registerPreSend((pending) =>
+                    Effect.sync(() => {
+                      seen.push(pending.origin);
+
+                      return { allow: false, message: "stop" } as const;
+                    })
+                  );
+
+                  yield* to("{{$dotenv API_HOST}}");
+
+                  return [
+                    yield* Effect.flip(to("{{$dotenv API_TOKEN}}")),
+                    // Typed out rather than referred to.
+                    yield* Effect.flip(to("tok-plain-123")),
+                  ];
+                })
+              )
+            );
+
+            expect(refused).toMatchObject([{ code: "E-INPUT" }, { code: "E-INPUT" }]);
+            expect(JSON.stringify(refused).toLowerCase()).not.toContain("plain");
+            // A host from .env is an ordinary Send; only the credential never reached a hook.
+            expect(seen).toEqual([`http://tenant-one.localhost:${port}`]);
+          })
+      );
+    }),
+  SLOW_TEST_MS
+);

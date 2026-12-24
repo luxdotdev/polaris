@@ -29,20 +29,29 @@ const base64Decodings = (run: string) => {
   );
 };
 
-/** Whether a percent-decoded run holds a secret, directly or in base64 inside it (`%2F`, `%2B`). */
-const percentHolds = (run: string, holdsSecret: (decoded: string) => boolean) => {
-  const once = percentDecoded(run);
+/** Layers of percent-encoding undone; each is a pass over the run, so the cost stays linear. */
+export const MAX_PERCENT_LAYERS = 10;
 
-  return [once, percentDecoded(once)].some(
-    (decoded) =>
+/** Whether a run holds a secret at any percent layer, directly or in base64 inside it (`%2F`, `%2B`). */
+const percentHolds = (run: string, holdsSecret: (decoded: string) => boolean) => {
+  let decoded = run;
+
+  for (let layer = 0; layer < MAX_PERCENT_LAYERS && PERCENT_ESCAPE.test(decoded); layer++) {
+    decoded = percentDecoded(decoded);
+
+    if (
       holdsSecret(decoded) ||
       [...decoded.matchAll(BASE64_RUN)].some((match) => base64Decodings(match[0]).some(holdsSecret))
-  );
+    )
+      return true;
+  }
+
+  return false;
 };
 
 /**
  * `text` with every run whose decoded form still holds a secret replaced by `mask`: percent
- * escapes in any mix (decoded twice), and base64 that encloses a secret among other bytes.
+ * escapes in any mix and up to ten layers, and base64 that encloses a secret among other bytes.
  */
 export const maskDecoded = (
   text: string,

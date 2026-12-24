@@ -1,6 +1,6 @@
 /** Shape-based redaction for the Send Log, after known secrets are masked: credentials nobody declared. */
 import { Option, Predicate, Schema } from "effect";
-import { redactText, sensitive } from "../traces/redact.ts";
+import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 
 const REDACTED = "[redacted]";
 
@@ -70,4 +70,17 @@ export const scrubPath = (url: string): string => {
     .join("");
 
   return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
+};
+
+/** The URL rules need a scheme; only the query and fragment after this stand-in are scrubbed. */
+const QUERY_BASE = "https://x/";
+
+/** A URL path with credential-shaped segments, and credentials in its query, redacted. */
+export const scrubPathAndQuery = (path: string): string => {
+  const scrubbed = scrubPath(path);
+  const at = scrubbed.search(/[?#]/);
+
+  return at < 0
+    ? scrubbed
+    : scrubbed.slice(0, at) + redactUrls(QUERY_BASE + scrubbed.slice(at)).slice(QUERY_BASE.length);
 };
