@@ -430,7 +430,7 @@ const WriteBody = ({
       </div>
       <div className="flex flex-col gap-3 px-[18px] pb-3.5">
         <div className="flex flex-col gap-3" data-approval-part="statement">
-          <SqlStatement sql={sqlOf(write)} hidden={hiddenIn(write)} />
+          <SqlStatement sql={sqlOf(write)} engine={write.target.engine} hidden={hiddenIn(write)} />
           {params.length === 0 ? null : (
             <p
               className="text-code-inline text-text-subtle -mt-1.5 font-mono [overflow-wrap:anywhere]"

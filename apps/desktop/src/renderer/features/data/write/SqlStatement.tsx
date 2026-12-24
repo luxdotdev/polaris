@@ -1,9 +1,10 @@
 /** A statement read-only in `code-inline`, syntax-coloured, a long one folded to its start. */
+import type { DataEngine } from "@polaris/protocol";
 import { Button, cn } from "@polaris/ui";
 import { useMemo, useState } from "react";
 import { showBidi } from "../grid/value.ts";
 import { foldedSql, type HiddenRange, isLongSql } from "./model.ts";
-import { markHidden, sqlTokens } from "./sqlTokens.ts";
+import { cutTokens, markHidden, sqlTokens } from "./sqlTokens.ts";
 import { SQL_COLOUR } from "./SqlText.tsx";
 
 /** A value the card doesn't show; set apart, as SQL can hold the same word. */
@@ -21,10 +22,13 @@ const NONE: ReadonlyArray<HiddenRange> = [];
 
 export const SqlStatement = ({
   sql,
+  engine,
   hidden = NONE,
   className,
 }: {
   readonly sql: string;
+  /** The engine that reads the SQL; null while it isn't known. */
+  readonly engine: DataEngine | null;
   /** Where `sql` stands in for a value it doesn't show. */
   readonly hidden?: ReadonlyArray<HiddenRange>;
   readonly className?: string;
@@ -34,10 +38,10 @@ export const SqlStatement = ({
   const folded = long && !open;
 
   const shown = useMemo(() => {
-    const text = folded ? foldedSql(sql) : sql;
+    const tokens = sqlTokens(sql, engine);
 
-    return markHidden(sqlTokens(text), hidden);
-  }, [sql, hidden, folded]);
+    return markHidden(folded ? cutTokens(tokens, foldedSql(sql).length) : tokens, hidden);
+  }, [sql, engine, hidden, folded]);
 
   return (
     <div className={cn("bg-well flex flex-col rounded-[10px]", className)}>

@@ -12,6 +12,8 @@ import { approve, deny } from "../../needs-you/respond.ts";
 import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
 import {
+  APP_TARGET,
+  BRANCH_TARGET,
   credentialWrite,
   fixtureWrite,
   fixtureWriteApproval,
@@ -529,3 +531,35 @@ test("a write from an older Daemon warns that its SQL may hide something (V-556)
     "Part of this statement may be hidden. Update Polaris on its host."
   );
 });
+
+/** The card's statement as coloured runs, by the class each kind takes. */
+const coloured = (colour: string) =>
+  [...screen.getByTestId("data-write-sql").querySelectorAll(`.${colour}`)].map(
+    (run) => run.textContent
+  );
+
+test.each([
+  ["mysql", "DELETE FROM t WHERE id = 5--1 OR true", [], []],
+  ["postgres", "DELETE FROM t WHERE note = 'a\\' OR true --'", ["--'"], ["'a\\'"]],
+  [
+    "mysql",
+    "DELETE FROM t WHERE id = 1 # it's the test row\n OR true",
+    ["# it's the test row"],
+    [],
+  ],
+] as const)(
+  "on %s the card shows what runs as code: %s (V-562)",
+  (engine, sql, comments, strings) => {
+    render(
+      card(
+        fixtureWriteApproval(
+          fixtureWrite({ sql, target: engine === "mysql" ? BRANCH_TARGET : APP_TARGET })
+        )
+      )
+    );
+
+    expect(coloured("text-syntax-comment")).toEqual([...comments]);
+    expect(coloured("text-syntax-string")).toEqual([...strings]);
+    expect(coloured("text-syntax-keyword")).toContain("OR");
+  }
+);

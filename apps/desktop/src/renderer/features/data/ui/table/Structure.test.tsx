@@ -24,6 +24,7 @@ test("index and constraint definitions read as coloured SQL; types and keywords 
   if (detail === null) throw new Error("No invoices fixture");
   render(
     <Structure
+      engine="postgres"
       detail={
         new TableDetail({
           schema: detail.schema,

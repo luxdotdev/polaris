@@ -109,3 +109,25 @@ describe("Format", () => {
     expect((await formatSql(sql, "postgres")).ok).toBe(false);
   });
 });
+
+/** The names of the nodes the SQL tab reads `text` as, on `engine`. */
+const nodesOf = (sql: string, engine: Engine) => {
+  const state = EditorState.create({ doc: sql, extensions: sqlLanguage(engine, null) });
+  const nodes: Array<string> = [];
+
+  ensureSyntaxTree(state, sql.length, 5000)?.iterate({
+    enter: ({ name, from, to }) => {
+      if (/String|Comment/.test(name)) nodes.push(`${name} ${sql.slice(from, to)}`);
+    },
+  });
+
+  return nodes;
+};
+
+test.each([
+  ["mysql", "select 'a\\' -- ' or true", ["String 'a\\' -- '"]],
+  ["postgres", "select 'a\\' or true --'", ["String 'a\\'", "LineComment --'"]],
+  ["sqlite", "select $$ -- 'a' or $$", ["LineComment -- 'a' or $$"]],
+] as const)("the SQL tab reads strings and comments as %s does (V-562)", (engine, sql, nodes) => {
+  expect(nodesOf(sql, engine)).toEqual([...nodes]);
+});

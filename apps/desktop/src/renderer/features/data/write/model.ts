@@ -6,6 +6,7 @@
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  DataEngine,
   DataSource,
   DataValue,
   QueryLogEntry,
@@ -14,7 +15,7 @@ import { Decisions } from "../../../commands.ts";
 import { cellOf, displayOf } from "../grid/value.ts";
 import type { WriteOutcome } from "../../../store/sessionModel.ts";
 import type { LabelColour } from "../model/source.ts";
-import { maskLiterals } from "../sql/literals.ts";
+import { codeReadings } from "../sql/spans.ts";
 
 export type DataWrite = NonNullable<ApprovalRequest["dataWrite"]>;
 
@@ -44,28 +45,39 @@ const VERBS: ReadonlyArray<readonly [RegExp, WriteVerb]> = [
 ];
 
 /** The statement after a leading `WITH …` list: the first keyword outside its parentheses. */
-const afterCtes = (masked: string): string => {
-  if (!/^with\b/i.test(masked)) return masked;
+const afterCtes = (code: string): string => {
+  if (!/^with\b/i.test(code)) return code;
   let depth = 0;
 
-  for (let i = 4; i < masked.length; i++) {
-    const char = masked[i];
+  for (let i = 4; i < code.length; i++) {
+    const char = code[i];
 
     if (char === "(") depth++;
     else if (char === ")") depth--;
-    else if (depth === 0 && /^(select|insert|update|delete|merge)\b/i.test(masked.slice(i)))
-      return masked.slice(i);
+    else if (depth === 0 && /^(select|insert|update|delete|merge)\b/i.test(code.slice(i)))
+      return code.slice(i);
   }
 
-  return masked;
+  return code;
 };
 
-/** "update", "insert", "delete", a "schema change" for DDL; "write" for anything else. */
-export const verbOf = (sql: string): WriteVerb => {
-  const statement = afterCtes(maskLiterals(sql).trim());
+/**
+ * "update", "insert", "delete", a "schema change" for DDL; "write" for anything else, or where the
+ * server's settings, or an engine not known yet (null), decide which it is.
+ */
+export const verbOf = (sql: string, engine: DataEngine | null): WriteVerb => {
+  const verbs = codeReadings(sql, engine).map((code) => {
+    const statement = afterCtes(code.trim());
 
-  return VERBS.find(([pattern]) => pattern.test(statement))?.[1] ?? "write";
+    return VERBS.find(([pattern]) => pattern.test(statement))?.[1] ?? "write";
+  });
+
+  const [verb = "write"] = verbs;
+
+  return verbs.every((other) => other === verb) ? verb : "write";
 };
+
+const verbIn = (write: DataWrite) => verbOf(sqlOf(write), write.target.engine);
 
 const rows = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
 
@@ -103,7 +115,7 @@ export const noteLines = (write: DataWrite): ReadonlyArray<string> => {
   const facts = write.previewFacts;
 
   if (facts === undefined) return write.note.trim() === "" ? [] : [write.note.trim()];
-  const verb = verbOf(sqlOf(write));
+  const verb = verbIn(write);
 
   return [
     facts.truncated ? "Some rows or columns aren't shown." : null,
@@ -118,12 +130,12 @@ export const noteLines = (write: DataWrite): ReadonlyArray<string> => {
 
 /** Under an unpreviewed write's kicker: what the card can't show, so it reads as the riskier one. */
 export const notPreviewedWarning = (write: DataWrite) =>
-  verbOf(sqlOf(write)) === "schema change"
+  verbIn(write) === "schema change"
     ? "Polaris can't show what this changes in the schema."
     : "Polaris can't show which rows this changes.";
 
 /** An insert's preview holds only the new rows. */
-const isInsert = (write: DataWrite) => verbOf(sqlOf(write)) === "insert";
+const isInsert = (write: DataWrite) => verbIn(write) === "insert";
 
 /** "214 rows", or "3 new rows" for an insert. */
 export const rowsWording = (write: DataWrite) =>
@@ -135,14 +147,14 @@ export const rowsWording = (write: DataWrite) =>
 export const dryRunKicker = (write: DataWrite) => {
   if (notPreviewed(write)) return notPreviewedReason(write);
 
-  return verbOf(sqlOf(write)) === "schema change"
+  return verbIn(write) === "schema change"
     ? "Dry run · rolled back"
     : `Dry run · rolled back · ${rowsWording(write)}`;
 };
 
 /** "214-row update", "1-row delete", "schema change", "update without preview". */
 export const writeName = (write: DataWrite) => {
-  const verb = verbOf(sqlOf(write));
+  const verb = verbIn(write);
 
   if (verb === "schema change") return verb;
 
@@ -240,7 +252,7 @@ export const changedColumns = (write: DataWrite): ReadonlySet<number> => {
 export const topBarColour = (source: DataSource | undefined): LabelColour | null =>
   source?.locality === "remote" && source.label.colour !== "none" ? source.label.colour : null;
 
-/** The SQL folds behind "Show all" past this many lines or characters. */
+/** Where nothing waits on it, SQL folds behind "Show the whole statement" past this many lines or characters. */
 export const SQL_FOLD_LINES = 6;
 
 export const SQL_FOLD_CHARS = 600;
@@ -330,9 +342,9 @@ const allowedLine = (write: DataWrite, entry: QueryLogEntry | undefined): Settle
       return {
         kind: "ran",
         line:
-          entry.rows === undefined || verbOf(sqlOf(write)) === "schema change"
+          entry.rows === undefined || verbIn(write) === "schema change"
             ? `Ran ${name}`
-            : `Ran ${entry.rows.toLocaleString("en-US")}-row ${verbOf(sqlOf(write))}`,
+            : `Ran ${entry.rows.toLocaleString("en-US")}-row ${verbIn(write)}`,
       };
     case "failed":
       return { kind: "failed", line: `${name} failed`, detail: failureDetail(entry) };
