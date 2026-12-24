@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
   Attempt,
+  BackgroundTask,
   Command,
   Constellation,
   DomainEvent,
@@ -134,27 +135,53 @@ describe("the Host feed of an agent that is no pair", () => {
     return items.flatMap((item) => confinedHostItem(item, access) ?? []);
   };
 
-  const event = (sessionId: SessionId, says: "state" | "words") =>
+  const hostEvent = (event: DomainEvent) =>
     HostStreamItem.cases.Event.make({
       envelope: new EventEnvelope({
         sequence: Sequence.make(1),
         occurredAt: "2026-12-04T10:00:00.000Z",
         commandId: null,
-        event:
-          says === "state"
-            ? DomainEvent.cases.SessionStateChanged.make({
-                sessionId,
-                state: "limited",
-                reason: null,
-              })
-            : DomainEvent.cases.SessionRenamed.make({ sessionId, title: SECRET }),
+        event,
       }),
     });
+
+  const event = (sessionId: SessionId, says: "state" | "words") =>
+    hostEvent(
+      says === "state"
+        ? DomainEvent.cases.SessionStateChanged.make({ sessionId, state: "limited", reason: null })
+        : DomainEvent.cases.SessionRenamed.make({ sessionId, title: SECRET })
+    );
 
   test("passes a pair's state and drops its words", async () => {
     const items = [event(TWO, "state"), event(TWO, "words"), event(STRANGER, "words")];
 
     expect(await feedOf(LEAD, items)).toEqual([items[0]!, items[2]!]);
+  });
+
+  test("a pair's background work passes by kind, without its description", async () => {
+    const tasks = (description: string) => [
+      new BackgroundTask({ id: "b1", kind: "command", description }),
+    ];
+
+    const changed = (description: string) =>
+      hostEvent(
+        DomainEvent.cases.SessionBackgroundTasksChanged.make({
+          sessionId: TWO,
+          tasks: tasks(description),
+        })
+      );
+
+    const created = (description: string) =>
+      hostEvent(
+        DomainEvent.cases.SessionCreated.make({
+          session: sessionWith(TWO, { backgroundTasks: tasks(description) }),
+        })
+      );
+
+    expect(await feedOf(LEAD, [changed(SECRET), created(SECRET)])).toEqual([
+      changed(""),
+      created(""),
+    ]);
   });
 
   test("a snapshot keeps the pair's row and state without its reply or Approvals", async () => {
@@ -163,6 +190,7 @@ describe("the Host feed of an agent that is no pair", () => {
         session: sessionWith(id, {
           state: "limited",
           lastReplyPreview: SECRET,
+          backgroundTasks: [{ id: "b1", kind: "command", description: SECRET }],
           suggestedReply: { turnId: "t", text: SECRET, source: "harness" },
         }),
         pendingApprovals: [],

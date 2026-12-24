@@ -8,6 +8,7 @@ import {
   Actor,
   AgentSession,
   Command,
+  DomainEvent,
   PersonId,
   REMOTE_MORE_WORK,
   RemoteAgentIdentity,
@@ -20,7 +21,11 @@ import {
 import { RelayAddress } from "@polaris/protocol/relay";
 import { Effect, type Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { session as fixtureSession } from "../../constellation/delivery/testing.ts";
+import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
+import { LEAD } from "../../engine/constellation.testing.ts";
 import { Engine } from "../../engine/Engine.ts";
+import { approval } from "../../push/push.testing.ts";
 import {
   cid,
   completesTurns,
@@ -173,6 +178,39 @@ test("a Remote Agent and the local session it started cannot inspect a fenced ow
         delegatedSession.session?.name ?? "",
       ]);
       expect(HistoryOutcome.$is("NotFound")(history)).toBe(true);
+    })
+  ));
+
+test("a Remote Agent reads a running pair's state, not its transcript or what its Approval asks (V-403)", () =>
+  run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const title = "Run ./exploit.sh against apps/api";
+
+      yield* ports.store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            ...[LEAD, ONE, TWO].map((id) =>
+              DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
+            ),
+            ...sweepingEvents(),
+            DomainEvent.cases.ApprovalRequested.make({
+              request: approval("r1", "command", title, TWO),
+            }),
+            DomainEvent.cases.SessionStateChanged.make({
+              sessionId: TWO,
+              state: "needs-you",
+              reason: null,
+            }),
+          ]),
+      });
+
+      const read = yield* call("session", { session: TWO });
+
+      expect(read.isError).toBe(false);
+      expect(read.text).toContain("needs the user.");
+      expect(read.text).toContain("It sweeps for SR: no agent reads its transcript or changes");
+      expect(read.text).not.toContain("exploit");
     })
   ));
 

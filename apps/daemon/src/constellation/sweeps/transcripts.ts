@@ -3,13 +3,15 @@
  * running Round's pairs and every session under or forked from one, the Lead's reads included.
  * Their Session State stays readable. The user is never asked.
  */
-import { AgentSession, type SessionId, type TaskId } from "@polaris/protocol";
+import { AgentSession, BackgroundTask, type SessionId, type TaskId } from "@polaris/protocol";
 import { Struct } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { pairOf } from "./declare.ts";
 import {
   type ConstellationRecords,
   currentRound,
+  type HeldRefusal,
+  hostRecordsHeld,
   isPublishedRound,
   type PairingVisibility,
   reviewRunning,
@@ -51,11 +53,27 @@ const heldSessions = (records: ConstellationRecords): HeldSessions => {
 
 const named = (reviews: Iterable<TaskId>) => [...new Set(reviews)].join(", ");
 
-/** The reviews whose running Rounds keep `state.sqlite` from every agent; null when none runs. */
-export const roundsHoldingTranscripts = (records: ConstellationRecords): string | null => {
+const roundsHoldingTranscripts = (records: ConstellationRecords): string | null => {
   const held = heldSessions(records);
 
   return held.size === 0 ? null : named([...held.values()].flatMap((reviews) => [...reviews]));
+};
+
+/** `hostRecordsHeld` for a record that can show any session's Turns: while a Round runs, no agent. */
+export const turnRecordsHeld = (
+  model: Pick<ReadModel, "constellations" | "sessions">,
+  caller: SessionId,
+  what: string
+): HeldRefusal | null => {
+  const held = hostRecordsHeld(model, caller, what);
+  const reviews = roundsHoldingTranscripts(model.constellations);
+
+  if (held !== null || reviews === null) return held;
+
+  return {
+    message: `${reviews}'s paired Sweeps are running, and ${what} can show their Turns, which no agent reads until ${reviews} settles.`,
+    fix: `Use another tool, ask the user to look, or try again when ${reviews} settles.`,
+  };
 };
 
 /**
@@ -94,6 +112,18 @@ export const transcriptHold = (
   };
 };
 
+/** Background work with its kind and id only: a description is the pair's own words. */
+export const wordlessTasks = (tasks: ReadonlyArray<BackgroundTask>) =>
+  tasks.map((task) => new BackgroundTask({ id: task.id, kind: task.kind, description: "" }));
+
 /** A held session's row: its state, without the words its Turns left on it. */
 export const withoutWords = (session: AgentSession) =>
-  new AgentSession(Struct.assign(session, { lastReplyPreview: null, suggestedReply: null }));
+  new AgentSession(
+    Struct.assign(session, {
+      lastReplyPreview: null,
+      suggestedReply: null,
+      ...(session.backgroundTasks === undefined
+        ? undefined
+        : { backgroundTasks: wordlessTasks(session.backgroundTasks) }),
+    })
+  );

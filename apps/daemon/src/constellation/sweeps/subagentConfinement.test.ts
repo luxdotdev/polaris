@@ -672,7 +672,7 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
 });
 
 describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {
-  test("confined Subagents and unfollowable chains are refused Self-Traces, daemon_logs, and desktop_view; Lead and Lead Subagent still read", async () => {
+  test("confined Subagents and unfollowable chains are refused Self-Traces, daemon_logs, and desktop_view; Lead and Lead Subagent still read the first two", async () => {
     const layer = TraceSessions.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
     const traceStore = traceStoreWithSelfSpan(SIBLING_SPAN_NAME);
 
@@ -763,8 +763,10 @@ describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {
 
           const desktop = yield* Effect.promise(() => callTool(iTools, "desktop_view", {}));
 
-          expect(desktop.isError).not.toBe(true);
-          expect(replyText(desktop)).toContain(DESKTOP_MARKER);
+          // It can show a pair's Turns, so no agent reads it while SR runs (V-403).
+          expect(desktop.isError).toBe(true);
+          expect(replyText(desktop)).toContain("SR's paired Sweeps are running");
+          expect(replyText(desktop)).not.toContain(DESKTOP_MARKER);
           expect(traces.isError).not.toBe(true);
           expect(replyText(traces)).toContain(SIBLING_SPAN_NAME);
           expect(logs.isError).not.toBe(true);

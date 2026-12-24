@@ -283,19 +283,22 @@ const render = Effect.fnUntraced(function* (
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const canSend = maySend(caller, session);
-  const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now(), canSend);
-
-  const ref = sessionRef(
-    session,
-    model.workspaces.get(session.workspaceId)?.name ?? "",
-    caller.agent
-  );
 
   const { SEES_EVERYTHING, transcriptHold } = yield* Effect.promise(
     () => import("../../constellation/sweeps/index.ts")
   );
 
   const review = transcriptHold(model, SEES_EVERYTHING, null)(session.id);
+
+  // An Approval's title quotes what the pair is doing.
+  const title = review === null ? (pending?.title ?? null) : null;
+  const lines = linesFor(session, label, title, wait, Date.now(), canSend);
+
+  const ref = sessionRef(
+    session,
+    model.workspaces.get(session.workspaceId)?.name ?? "",
+    caller.agent
+  );
 
   if (review !== null)
     return ok(

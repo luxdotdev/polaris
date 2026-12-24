@@ -4,7 +4,8 @@
  * the history tools. The user's own Clients are never filtered.
  */
 import {
-  type DomainEvent,
+  DomainEvent,
+  EventEnvelope,
   HostStreamItem,
   type SessionId,
   SessionSummary,
@@ -13,7 +14,7 @@ import { Effect, Match, Predicate, Struct } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { sessionOf } from "../../store/eventStreams.ts";
 import type { Actor } from "../../transport/actor.ts";
-import { type TranscriptHold, transcriptHold, withoutWords } from "./transcripts.ts";
+import { type TranscriptHold, transcriptHold, withoutWords, wordlessTasks } from "./transcripts.ts";
 import {
   type PairingVisibility,
   pairingVisibility,
@@ -101,6 +102,18 @@ const STATE_EVENTS = new Set<DomainEvent["_tag"]>([
   "InterruptUnconfirmed",
 ]);
 
+const wordless = (event: DomainEvent): DomainEvent => {
+  if (Predicate.isTagged(event, "SessionCreated"))
+    return DomainEvent.cases.SessionCreated.make({ session: withoutWords(event.session) });
+
+  return Predicate.isTagged(event, "SessionBackgroundTasksChanged")
+    ? DomainEvent.cases.SessionBackgroundTasksChanged.make({
+        ...event,
+        tasks: wordlessTasks(event.tasks),
+      })
+    : event;
+};
+
 /** A Host feed item for an agent that is no pair: a held session keeps its state only (V-403). */
 export const stateOnlyHostItem = (
   item: HostStreamItem,
@@ -129,7 +142,14 @@ export const stateOnlyHostItem = (
   const { event } = item.envelope;
   const owner = sessionOf(event);
 
-  return owner === null || STATE_EVENTS.has(event._tag) || holds(owner) === null ? item : null;
+  if (owner === null || holds(owner) === null) return item;
+
+  if (!STATE_EVENTS.has(event._tag)) return null;
+
+  return HostStreamItem.cases.Event.make({
+    ...item,
+    envelope: new EventEnvelope(Struct.assign(item.envelope, { event: wordless(event) })),
+  });
 };
 
 /**
