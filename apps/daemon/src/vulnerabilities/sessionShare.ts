@@ -12,8 +12,12 @@ import {
   VulnerabilityLink,
   VulnerabilityRefused,
 } from "@polaris/protocol";
-import { textBytes } from "../store/addedBytes.ts";
-import { firstSweepOf, listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
+import {
+  firstSweepOf,
+  listed,
+  textBytes,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
 import {
   LIST_BUDGET_BYTES,
   measureItemBytes,
