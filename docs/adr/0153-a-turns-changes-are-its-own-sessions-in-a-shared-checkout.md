@@ -73,9 +73,12 @@ The Risk Summary, the walkthrough, `git.show`, Accept's plan and the Remote MCP 
 trees, but no Share reaches them (`SHARE_RPCS`).
 
 **Who counts as there.** A session that only read and talked leaves the other alone. A command that
-changed nothing while it ran wrote nothing, unless its text can leave something running (`&`,
-`nohup`, `setsid`, `disown`, `at`, a detached `tmux` or `screen`; `leavesRunning.ts`). Counting every
-such command would let a session that only ran tests hide a Codex session's shell changes.
+changed nothing while it ran wrote nothing, unless its text can leave something running: `&`,
+`nohup`, `setsid`, `disown`, `at`, `tmux` or `screen`; work handed to a container or a service
+(`docker compose up -d`, `pm2 start`, `systemctl start`, `launchctl kickstart`); an inline program
+that starts a process (`python3 -c`, `node -e`); a `trap`'s or an `eval`'s own command
+(`leavesRunning.ts`). Counting every command would let a session that only ran tests hide a Codex
+session's shell changes.
 
 **Accept commits this session's part, or refuses.** A marked file is refused with its name and the
 other session's, unless HEAD already holds it as the Turn left it: committing it would commit work
@@ -106,7 +109,8 @@ answer names the pair, so Review expands context from the trees it diffed.
 - A file another session wrote without evidence (Codex's shell, a write not yet recorded) while this
   session's command ran, or in a file this session also edited, is credited to this session,
   unmarked. A Teammate reads it as the session's.
-- A script that detaches by itself isn't seen in its command's text, and what outlives its session's
+- A script or a tool that detaches by itself (`./start.sh`, `make serve`, `npm run dev:daemon`) isn't
+  seen in its command's text, and what outlives its session's
   Turn is no evidence of that session in a later one.
 - What was in the tree before the Turn is its starting point, whoever wrote it. A Teammate sees
   another session's earlier lines as context around this session's edits, and as removed lines where
