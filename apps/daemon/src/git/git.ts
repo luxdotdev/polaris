@@ -177,19 +177,27 @@ export const gitTextEffect = (cwd: string, args: ReadonlyArray<string>, options:
 
 type DotGit = "file" | "repository" | "other";
 
-/** What `dotGit` is to git's discovery; "other" (no HEAD) is one git moves on from. Null: none. */
+/** What git looks for in a directory before it takes it as a repository (`is_git_directory`). */
+const looksLikeRepository = (dir: string) =>
+  existsSync(join(dir, "HEAD")) &&
+  // With a `commondir`, the objects and refs are there.
+  (existsSync(join(dir, "commondir")) ||
+    ((process.env.GIT_OBJECT_DIRECTORY !== undefined || existsSync(join(dir, "objects"))) &&
+      existsSync(join(dir, "refs"))));
+
+/** What `dotGit` is to git's discovery; "other" (one half made) git moves on from. Null: none. */
 const dotGitKind = (dotGit: string): DotGit | null => {
   // A folder that can't be read has none, as git sees it.
   if (!existsSync(dotGit)) return null;
 
   if (statSync(dotGit, { throwIfNoEntry: false })?.isFile() === true) return "file";
 
-  return existsSync(join(dotGit, "HEAD")) ? "repository" : "other";
+  return looksLikeRepository(dotGit) ? "repository" : "other";
 };
 
 /**
  * Every `.git` from `cwd` up that could decide its work tree, nearest first, ending at the first
- * git would take: a file (a worktree's or submodule's), or a directory with a HEAD. Starts no git;
+ * git would take: a file (a worktree's or submodule's), or a whole repository. Starts no git;
  * a different answer means `cwd`'s repository may have changed. With `GIT_DIR` or `GIT_WORK_TREE`
  * set, git doesn't look for `.git`: always the same then.
  */
