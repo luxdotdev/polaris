@@ -96,8 +96,10 @@ The prompt is then fresh again, so clearing a recalled line and typing re-enable
 Keys typed after the clearing key, which the shell may not have echoed yet, replay from the empty
 line; keys before it, accepts, and keys that change nothing on an empty line do not. Any other
 reading of "" (background output, a shell's word rule that removes more than a word, a widget the
-parser doesn't know) makes the author unknown and drops the tracked keys. Ctrl+C, Ctrl+D, Ctrl+O
-and Enter drop them too, a pending accept included. A prompt that never had an authenticated
+parser doesn't know) makes the author unknown and drops the tracked keys. Enter, Ctrl+C, Ctrl+D
+and every other key that isn't text or a line edit drop them too, a pending accept included. An
+accept's redraw keeps credit across its `133;B` only when the line it shows is the accept's; an
+empty line there is a new prompt (V-192). A prompt that never had an authenticated
 `133;B` does not restart.
 
 A paste never makes a line the user's. Data that reaches the Terminal without a key behind it (a
@@ -119,7 +121,19 @@ A request that reaches something other than the prompt it was meant for is the r
 One that waits in the input queue while a command runs is read by the shell at the next prompt,
 where the expected text no longer matches. One read by a running program arrives as an unknown
 escape sequence. The Desktop App therefore sends a request only at a prompt that announced the
-binding, in a single write.
+binding, in a single write. It also stops for the rest of that prompt after any key that isn't
+text, a line edit, a history step or the shell's own completion, because the key may submit the
+line (Ctrl+O, a CSI-u Enter), start a program that reads the terminal (fzf's Ctrl+T, `bind -x`)
+or take the next byte literally (Ctrl+V) (V-170, V-172). Tab and Enter then go to the shell until
+the next announcement. Residual: input from another Client, a program started by the shell's own
+Tab (fzf-tab), and vi commands that wait for a character look like normal editing from here.
+
+A request that reaches the line editor late or with a stray control byte in it is read to its end
+and dropped or applied whole, so its nonce is never typed on the line: a byte may take 2 seconds
+to arrive in zsh and Bash. Fish 3 still ends a request at a stray byte.
+
+Bash 4.0 to 4.3 reports `133;C` only from a DEBUG trap. There the binding is announced only while
+that trap is Polaris's own (V-171).
 
 Suggestions from a generator are escaped as data. Inside an open `` `...` `` the shell removes the
 backslash before `` ` ``, `$` and `\` once more, so values that hold one of those are not offered
