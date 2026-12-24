@@ -41,8 +41,9 @@ slice of the output. The final update's `command_result.output_file` identifies 
 replay in the active fx session's blob directory. The Daemon reads that bounded, content-addressed
 file, checks its frame lengths and byte counts, and records the combined output on the completion
 item. A missing, truncated, malformed, or larger-than-1-MiB replay makes the run unverifiable;
-lookup by command will not fall back to an older run. Launch and unfinished waits do not count
-as completions. See ADR 0011 for the replay's path and content checks. fx's ACP history replay
+lookup by command will not fall back to an older run. Launch and unfinished waits (completed,
+with no `command_result`) do not count as completions. A failed call, or a `command_result` that
+doesn't decode, does: it has no exit code, so it hides an older pass (V-91). See ADR 0011 for the replay's path and content checks. fx's ACP history replay
 omits `command_result`, so the Daemon cannot backfill earlier items.
 
 `fx-interleaved-receipts.json` contains redacted live frames and the original replay blobs for two
