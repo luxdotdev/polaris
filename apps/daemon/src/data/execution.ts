@@ -181,15 +181,21 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
   await tx`SET SESSION max_execution_time = ${timeout}`;
   await tx`SET SESSION time_zone = '+00:00'`;
   let sqlMode: string | null = null;
+  let foldTableNames = false;
 
   try {
-    const rows = await tx<Array<{ mode: string }>>`SELECT @@session.sql_mode AS mode`;
-    sqlMode = Schema.decodeUnknownSync(Schema.String)(rows[0]?.mode);
+    const [settings] = await tx<
+      Array<{ mode: string; casing: string }>
+    >`SELECT @@session.sql_mode AS mode,
+      IF(@@global.lower_case_table_names = 0, 'exact', 'folded') AS casing`;
+
+    sqlMode = Schema.decodeUnknownSync(Schema.String)(settings?.mode);
+    foldTableNames = settings?.casing === "folded";
   } catch {
     /* Unknown mode is deliberately handled by the conservative lexer. */
   }
 
-  return { engine, sqlMode } as const;
+  return { engine, sqlMode, foldTableNames } as const;
 }
 
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {

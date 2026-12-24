@@ -249,8 +249,11 @@ export function sqliteParams(params: ReadonlyArray<DataValue>): SqliteValue[] {
   });
 }
 
-function sqliteVisibility(sql: string, { columns, relations, width, queryPlan }: ReadOutput) {
-  if (queryPlan === true) return { hidden: columns.map(() => false) };
+function sqliteVisibility(
+  sql: string,
+  { columns, relations, width, queryPlan, schemaDisplay }: ReadOutput
+) {
+  if (queryPlan === true || schemaDisplay === true) return { hidden: columns.map(() => false) };
 
   if (relations === undefined) return undefined;
 

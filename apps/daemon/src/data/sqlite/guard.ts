@@ -95,6 +95,9 @@ export function sqliteSourceNames(sql: string): ReadonlyArray<string> {
   });
 }
 
+export const sqliteSchemaName = (name: string) =>
+  /^(?:sqlite_schema|sqlite_master|sqlite_temp_schema|sqlite_temp_master)$/i.test(name);
+
 const READ_KEYWORDS = ["SELECT", "WITH", "VALUES", "EXPLAIN"];
 
 /** One read statement without its trailing semicolon, and its leading keyword. */

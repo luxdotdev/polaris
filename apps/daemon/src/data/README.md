@@ -116,16 +116,21 @@ An agent's read hides the columns that may show a credential under another name
 lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which cover views and
 functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
 tables and views the statement names, since neither driver gives a column's original name.
-On MySQL and SQLite, as soon as the read can reach a credential, a result is shown only if
-`readOrigins.ts` proves its position, name and inputs. It follows listed columns through derived tables,
-CTEs and readable views. A wildcard uses catalog order; a set operation needs a proof in every arm.
-For an expression, `readExpression.ts` checks every reference and accepts only modeled literals,
-operators, syntax and built-ins. A scalar subquery must also prove its own inputs and predicates.
-`USING` and `NATURAL` joins prove a merged column on both sides; an unqualified `*` over a merged join
-is not expanded. Unmodeled projections stay hidden, and a width mismatch hides all columns.
-SQLite query plans and modeled table-info metadata don't read row values. Reads that cannot reach a
-credential are unchanged. If tables can't be listed, MySQL and SQLite hide data columns, and PostgreSQL
-shows only a plain column of a table (not of a view) under its own name.
+On MySQL and SQLite, a result that can reach a credential must pass two checks. `readOrigins.ts`
+proves its position, name and inputs from the catalog, following listed columns through CTEs,
+derived tables and readable views. An independent token check in `readShape.ts` doesn't bind names
+or follow scopes. In a flat SELECT, it checks each item's own tokens for a credential name, and
+checks every column expanded by `*` by name. Joins, filters, and grouping don't taint the other items.
+With a CTE, subquery or set operation, naming a credential anywhere or using an inner wildcard over
+credential columns hides the entire result with the untraced note. `count(*)` and a plain `EXISTS`
+wildcard don't read the expanded values. Both checks apply to view definitions. Unknown syntax,
+unsafe inputs and width mismatches fail closed.
+
+SQLite query plans and modeled table-info metadata don't read row values. A direct read of
+`sqlite_schema` or `sqlite_master` can show an ordinary table definition, but not definitions with
+column defaults. Computed or nested reads of the catalog's `sql` column stay masked. Reads that
+cannot reach a credential are unchanged. If tables can't be listed, MySQL and SQLite hide data
+columns, and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
 
 A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a
