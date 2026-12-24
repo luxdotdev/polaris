@@ -9,7 +9,7 @@ import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
 import { leavesRunning } from "./leavesRunning.ts";
-import { resolvedPath, type Window } from "./neighbours.ts";
+import { resolvedPath, spellings, type Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
 export type PathOf = (path: string) => string | null;
@@ -115,13 +115,18 @@ export interface Away {
   /** `rootNames` of it. */
   readonly names: ReadonlyArray<string>;
   /** The session's own folder when that lies inside `root` (a nested repository or Worktree). */
-  readonly inner: string | null;
+  readonly inner: { readonly path: string; readonly names: ReadonlyArray<string> } | null;
 }
 
 export const awayFrom = (root: string, names: ReadonlyArray<string>, own: string): Away => {
   const there = resolvedPath(own);
 
-  return { root, names, inner: there !== root && isWithin(root, there) ? there : null };
+  const inner =
+    there !== root && isWithin(root, there)
+      ? { path: there, names: [...new Set([there, own].flatMap(spellings))] }
+      : null;
+
+  return { root, names, inner };
 };
 
 /** Goes on with the folder's name (`app.worktrees`), so it isn't that folder. */
@@ -141,7 +146,7 @@ const withoutInner = (text: string, inner: string) =>
 
 /** Whether a command's text names the checkout, other than by a session's own folder in it. */
 const namesRoot = ({ names, inner }: Away, text: string) => {
-  const read = inner === null ? text : withoutInner(text, inner);
+  const read = inner === null ? text : inner.names.reduce(withoutInner, text);
 
   return names.some((name) => read.split(name).some((rest, at) => at > 0 && !GOES_ON.test(rest)));
 };
@@ -153,7 +158,9 @@ const namesRoot = ({ names, inner }: Away, text: string) => {
 const reaches = (away: Away, item: Command) => {
   if (!mayRun(item)) return false;
   const at = resolvedPath(item.cwd);
-  const ranHere = isWithin(away.root, at) && (away.inner === null || !isWithin(away.inner, at));
+
+  const ranHere =
+    isWithin(away.root, at) && (away.inner === null || !isWithin(away.inner.path, at));
 
   return ranHere || namesRoot(away, item.sentCommand ?? item.command);
 };

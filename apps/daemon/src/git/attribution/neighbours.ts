@@ -109,6 +109,10 @@ export const checkoutRoot = (cwd: string): string => {
   return found === undefined || colon < 0 ? here : found.slice(colon + 1);
 };
 
+/** The ways a command may write `path`: with either slash on Windows. */
+export const spellings = (path: string): ReadonlyArray<string> =>
+  sep === "/" ? [path] : [path, path.replaceAll(sep, "/")];
+
 /** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
 export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
   // A checkout's root is a real path, and the home folder may be a symlink to one.
@@ -122,8 +126,7 @@ export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
       : [path, ...["~", "$HOME", "${HOME}"].map((name) => join(name, relative(home, path)))];
   });
 
-  // A Windows command may write either slash.
-  return sep === "/" ? names : names.flatMap((name) => [name, name.replaceAll(sep, "/")]);
+  return names.flatMap(spellings);
 };
 
 /** Whether `record` is another session of the user's or an agent's with a Turn during `window`. */
