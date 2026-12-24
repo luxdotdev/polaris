@@ -69,7 +69,11 @@ has a Navigator attached and started with Navigator enabled, its current Lead's 
 its own `notify` are quiet. A Harness question still exists in the Lead transcript, but does not
 raise a banner, push, Live Activity alert or Needs You badge. Since it also ends no Turn, the
 Navigator is told of it as a Lead message with its options, once per request (ENG-1375), and
-sends the user to the Lead's transcript, the only place it can be answered. Once the question is
+sends the user to the Lead's transcript, the only place it can be answered. If the Navigator is
+away (Dormant, Failed, Limited or archived) when it is told, Polaris also notifies the user, once
+per request, as a typed question falls back to them (ENG-1778); the Navigator still hears of it
+when it returns. Like a typed question, one told to a live Navigator stays with it if it then goes
+away. Once the question is
 answered or withdrawn, no later Watch carries it. The Lead's text in a Watch passes the same
 Shared Memory admission as a worker's: text from a Lead that read private memory is withheld from
 a Navigator that may not see it, which is told only that the text is private. A typed question routed to the user

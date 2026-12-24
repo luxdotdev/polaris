@@ -106,7 +106,9 @@ export type Scene =
   | "wsl"
   | "task"
   | "approval"
-  | "states";
+  | "states"
+  | "development"
+  | "development-stopped";
 
 export const SCENES: ReadonlyArray<Scene> = [
   "all",
@@ -117,6 +119,8 @@ export const SCENES: ReadonlyArray<Scene> = [
   "task",
   "approval",
   "states",
+  "development",
+  "development-stopped",
 ];
 
 const thisMac = (update: DaemonUpdateView) =>
@@ -512,10 +516,23 @@ const states = (now: number): ReadonlyArray<MachineView> => {
   ];
 };
 
+/** A development build beside the system Daemon, which it only connects to (ENG-1077). */
+const development = (status?: ConnectionStatusView): ReadonlyArray<MachineView> => {
+  const mac = thisMac(daemon({ managed: false, updateAvailable: false }));
+
+  return [status === undefined ? mac : { ...mac, status }];
+};
+
 export const machinesFor = (scene: Scene, now: number): ReadonlyArray<MachineView> => {
   switch (scene) {
     case "states":
       return states(now);
+    case "development":
+      return development();
+    case "development-stopped":
+      return development(
+        attention("daemon-not-running", "no Daemon is listening on /Users/ada/.polaris/daemon.sock")
+      );
     case "wsl":
       return wsl();
     case "task":

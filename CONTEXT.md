@@ -566,6 +566,10 @@ _Avoid_: Mode, profile, layout
 The setting that shows Polaris's own internals (its Self-Traces and its Daemon Sources) for the work of building Polaris itself; it is on or off for all of the user's Hosts at once. Off by default, but always on while a development build of Polaris is connected.
 _Avoid_: Debug mode, dev mode
 
+**Polaris Workspace**:
+The one Workspace on a Host that holds Polaris's own code, where Developer Mode shows Self-Traces and lets agents read them, profile the Daemon and read Daemon Sources. Found by its git remote unless the user chooses another or turns it off for that Host; an agent can't change it.
+_Avoid_: Dev workspace, Polaris repo
+
 ### Product Telemetry
 
 **Product Telemetry**:

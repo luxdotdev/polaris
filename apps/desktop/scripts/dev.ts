@@ -30,6 +30,9 @@ let daemon: TestDaemon | null = null;
 const useSystem =
   process.env.POLARIS_DESKTOP_DAEMON !== "dev" && (await socketLive(systemSocket()));
 
+if (useSystem)
+  console.log("dev: using the system Daemon; this build never installs, upgrades or restarts it");
+
 const devSocket = localEndpoint(devHome());
 
 // The dev Daemon's HOME is devHome(); link the developer's toolchain dirs in so Prerequisites resolve.

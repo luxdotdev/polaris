@@ -421,6 +421,7 @@ const start = async () => {
       Effect.provide(
         LocalHost.forPlatform(process.platform, {
           dev,
+          unpackaged: !app.isPackaged,
           repoRoot,
           env,
           label: env.POLARIS_DESKTOP_LOCAL_LABEL,

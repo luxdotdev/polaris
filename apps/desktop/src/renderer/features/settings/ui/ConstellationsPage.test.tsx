@@ -15,7 +15,7 @@ import { hostDefaults } from "../hostDefaults.ts";
 import type { HostDefaults } from "../model/constellationDefaults.ts";
 import type { HostResourcesSnapshot, WorkerCap } from "../model/resources.ts";
 import { resetResourcesClient, type ResourcesClient, setResourcesClient } from "../resources.ts";
-import { ConstellationsPage, INSPECTOR_HARNESSES } from "./ConstellationsPage.tsx";
+import { ConstellationsPage, INSPECTOR_HARNESSES, LEAD_HARNESSES } from "./ConstellationsPage.tsx";
 import { harnessOptions } from "./ReviewerChoice.tsx";
 
 afterEach(() => {
@@ -366,4 +366,49 @@ test("the navigator is an experimental switch, off until chosen, saved on the ho
   await act(async () => void fireEvent.click(toggle));
   expect(settings).toEqual({ studio: { ...NONE, navigator: true } });
   expect(toggle.getAttribute("aria-checked")).toBe("true");
+});
+
+describe("where a navigator's lead starts (ENG-1763)", () => {
+  const lead = () => card("constellation-navigator").getByTestId("worker-role");
+
+  test("shows what the host holds, and a pick writes that setting alone", async () => {
+    fake({});
+
+    const bridge = daemons({
+      studio: { ...NONE, navigatorLead: { harness: "claude", model: "claude-opus-5-6" } },
+    });
+
+    await mount();
+
+    expect(within(lead()).getByRole("combobox", { name: "Harness" }).textContent).toContain(
+      "Claude Code"
+    );
+    expect(within(lead()).getByRole("combobox", { name: "Model" }).textContent).toContain(
+      "Opus 5.6"
+    );
+
+    await pickOption(within(lead()).getByRole("combobox", { name: "Harness" }), "Codex");
+    expect(bridge.sent("constellation.defaults.change")).toEqual([
+      { hostKey: "studio", change: { key: "navigatorLead", value: { harness: "codex" } } },
+    ]);
+  });
+
+  test("is Automatic when the host leaves it unset", async () => {
+    fake({});
+    daemons({});
+    await mount();
+
+    expect(within(lead()).getByRole("combobox", { name: "Harness" }).textContent).toContain(
+      "Automatic"
+    );
+    expect(within(lead()).getByText(/Automatic picks a different harness or model/)).not.toBeNull();
+  });
+
+  test("offers no harness that can't lead", () => {
+    const labels = harnessOptions(true, LEAD_HARNESSES, null).map((o) => o.label);
+
+    expect(labels).toContain("OpenCode");
+    expect(labels).not.toContain("fx");
+    expect(labels.some((label) => label.startsWith("Muse"))).toBe(false);
+  });
 });

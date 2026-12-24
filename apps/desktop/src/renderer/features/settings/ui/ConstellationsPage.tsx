@@ -48,7 +48,7 @@ import { useModelHost } from "./ReviewerPage.tsx";
 import { hasClientCapability } from "../../bridge.ts";
 
 const ROLES: ReadonlyArray<{
-  readonly role: Exclude<SelectionKey, "inspector">;
+  readonly role: Exclude<SelectionKey, "inspector" | "navigatorLead">;
   readonly title: string;
   readonly caption: string;
   /** What Automatic means here, said while the Host's value is Automatic. */
@@ -253,15 +253,43 @@ const Inspector = ({ host, defaults }: Shown) => (
   </SettingsCard>
 );
 
-/** Experimental (ADR 0124): read when a constellation starts, so running ones keep their mode. */
+/** The Harnesses whose driver can lead a Constellation (`constellationRoleFinding`). */
+export const LEAD_HARNESSES = [
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "copilot",
+  "cursor",
+] as const;
+
+/**
+ * Experimental (ADR 0124): read when a constellation starts, so running ones keep their mode.
+ * Its lead is a new session, started on the Harness and Model chosen here (ADR 0130).
+ */
 const Navigator = ({ host, defaults }: Shown) => (
-  <SettingsCard title="Navigator" aside="Experimental" data-testid="constellation-navigator">
+  <SettingsCard
+    title="Navigator"
+    aside="Experimental"
+    data-testid="constellation-navigator"
+    className="@container/workers"
+  >
     <SettingsWell>
       <SettingsToggleRow
         title="Start constellations with a navigator"
         caption="The session that starts a constellation watches its lead and brings you only what needs you. Applies when a constellation starts; running ones keep their mode."
         checked={defaults.navigator === true}
         onCheckedChange={(navigator) => void change(host, { key: "navigator", value: navigator })}
+      />
+    </SettingsWell>
+    <SettingsWell className={ROLE_WELL}>
+      <SelectionRow
+        host={host}
+        defaults={defaults}
+        setting="navigatorLead"
+        title="A navigator's lead starts on"
+        caption="For the new lead it watches; Automatic picks a different harness or model from the navigator's when one is ready"
+        only={LEAD_HARNESSES}
       />
     </SettingsWell>
   </SettingsCard>

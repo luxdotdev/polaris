@@ -691,8 +691,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   "developerMode.get": ({ hostKey }) => onLive(hostKey, (s) => s.client["developerMode.get"]({})),
   "developerMode.set": ({ hostKey, enabled }) =>
     onLive(hostKey, (s) => s.client["developerMode.set"]({ enabled })),
-  "developerMode.setWorkspace": ({ hostKey, workspaceId }) =>
-    onLive(hostKey, (s) => s.client["developerMode.setWorkspace"]({ workspaceId })),
+  "developerMode.setWorkspace": ({ hostKey, ...payload }) =>
+    onLive(hostKey, (s) => s.client["developerMode.setWorkspace"](payload)),
   "continuity.markRead": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["continuity.markRead"](payload)),
   "continuity.saveDraft": ({ hostKey, ...payload }) =>

@@ -36,7 +36,7 @@ export interface DaemonUpdateProgress {
 export type DaemonUpdateResult = typeof DaemonUpdateResultSchema.Type;
 
 export interface DaemonUpdateView {
-  /** False for the app's own dev Daemon or an unmanaged socket. */
+  /** False for the app's own dev Daemon, a given socket, and the system Daemon of a development build. */
   readonly managed: boolean;
   readonly installedVersion: string | null;
   readonly bundledVersion: string | null;

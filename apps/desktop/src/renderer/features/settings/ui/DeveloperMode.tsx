@@ -1,8 +1,8 @@
 /**
  * Settings → About › Developer Mode (ENG-709): one switch for all Hosts (locked on in Polaris
- * Dev), then each Host's Polaris Workspace with a picker to choose another.
+ * Dev), then each Host's Polaris Workspace with a picker to choose another or turn it off.
  */
-import { DEVELOPER_MODE_CAPABILITY, WorkspaceId } from "@polaris/protocol";
+import { DEVELOPER_MODE_CAPABILITY } from "@polaris/protocol";
 import {
   SettingsCard,
   SettingsHostRow,
@@ -14,7 +14,14 @@ import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
 import { setPolarisWorkspace, useDeveloperModes } from "../developerModeSync.ts";
 import { useHostDeveloperModes } from "../hostDeveloperModes.ts";
-import { BY_REMOTE, developerModeSwitch, polarisWorkspaceRow } from "../model/developerMode.ts";
+import {
+  BY_REMOTE,
+  developerModeSwitch,
+  NO_WORKSPACE,
+  polarisWorkspaceRow,
+  REMOVED,
+  workspaceChoice,
+} from "../model/developerMode.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
 import { hasClientCapability } from "../../bridge.ts";
 
@@ -66,14 +73,17 @@ const PolarisWorkspaces = () => {
                 value={row.value}
                 options={[
                   { value: BY_REMOTE, label: "Find by git remote", short: "By git remote" },
+                  ...(row.canTurnOff ? [{ value: NO_WORKSPACE, label: "Off" }] : []),
+                  ...(row.value === REMOVED
+                    ? [{ value: REMOVED, label: "Removed workspace" }]
+                    : []),
                   ...workspaces.map((w) => ({ value: w.id, label: w.name })),
                 ]}
-                onChange={(value) =>
-                  void setPolarisWorkspace(
-                    host.key,
-                    value === BY_REMOTE ? null : WorkspaceId.make(value)
-                  )
-                }
+                onChange={(value) => {
+                  const choice = workspaceChoice(value, workspaces);
+
+                  if (choice !== null) void setPolarisWorkspace(host.key, choice);
+                }}
               />
             )}
           </SettingsHostRow>
