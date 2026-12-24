@@ -190,5 +190,16 @@ export const says = /^(?:echo|printf|print)$/;
 
 export const unsaid = /^-[neEr]{1,3}$|^["']?\$\{?\w+\}?["']?$/;
 
-// `-u bob:a`, `'--token=a,b=c'` and `TOKEN=a`: the value is all that is left of the shell word.
-export const nameFirst = /^["']?(?:-|[A-Z][A-Z0-9_]*=)/;
+export const flagFirst = /^-/;
+
+export const variable = /^[A-Z][A-Z0-9_]*=/;
+
+/** Programs that run code in their own language, given as an argument. */
+export const runtime =
+  /(?:^|\/)(?:node|nodejs|bun|deno|tsx|ts-node|python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua|osascript|pwsh|powershell)$/;
+
+/** Whether a quoted word is that code: the option stands before the quote, or in it. */
+export const opensProgram = (before: string, held: string): boolean =>
+  /\s(?:-[A-Za-z]*[cerpE]|--(?:eval|print)|-Command|eval)[\s=]*$/.test(
+    before.replace(/["']/g, "")
+  ) || /^-(?:[cerpE]|-(?:eval|print)=)/.test(held);

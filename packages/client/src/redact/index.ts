@@ -45,10 +45,11 @@ import {
   pemEnd,
   type Range,
   scanApart,
+  type Span,
   spacedCredential,
   valueEnd,
 } from "./scan.ts";
-import { shellReader, type ShellReader, type Span } from "./shell.ts";
+import { shellReader, type ShellReader } from "./shell.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";

@@ -1,8 +1,6 @@
 /** Shell text as scripts of commands and words: where a value ends and what in it runs (V-547). */
 import * as names from "./keys.ts";
-import { endOf, unescapedIn } from "./scan.ts";
-
-export type Span = { readonly start: number; readonly end: number };
+import { endOf, pieces, type Span, unescapedIn } from "./scan.ts";
 
 /** `$(…)`, `` `…` `` or `<(…)`, with the script inside it. */
 export type Substitution = Span & { readonly script: Script; readonly backtick: boolean };
@@ -676,10 +674,23 @@ const unescaped = (text: string, span: Span, strict: boolean, depth: number) => 
 // Each script in a script is a copy, read again.
 const MAX_QUOTED = 6;
 
+/** `node -e '…'`: a program in another language, whose values end where the shell's do. */
+const isProgram = ({ text }: View, { start, words }: Command, quote: Quote): boolean =>
+  names.opensProgram(
+    text.slice(Math.max(start, quote.start - 16), quote.start),
+    text.slice(quote.from, quote.from + 10)
+  ) &&
+  words
+    .slice(0, 16)
+    .some((word) => word.end < quote.start && names.runtime.test(wordText(text, word)));
+
 /** The script that a quoted argument holds, as in `sh -c "…"`; undefined when it holds none. */
 const quotedScript = (view: View, command: Command, quote: Quote): View | undefined => {
   if (view.quoted.has(quote.start)) return view.quoted.get(quote.start);
-  const { interprets } = readingOf(view.text, command);
+
+  const interprets =
+    readingOf(view.text, command).interprets || (view.strict && isProgram(view, command, quote));
+
   const strict = view.strict && interprets;
 
   const read = quote.raw ? sliceView : unescaped;
@@ -710,25 +721,6 @@ const around = (word: Word | undefined, at: number): Quote | undefined => {
   }
 };
 
-const quoteMarks = /^\$?["']*|["']*$/g;
-
-// The hidden text around the code in it, without the quotes that stay on both sides.
-const pieces = (view: View, span: Span, code: ReadonlyArray<Span>): ReadonlyArray<Span> => {
-  const found: Span[] = [];
-  let start = span.start;
-
-  for (const { start: stop, end } of [...code, { start: span.end, end: span.end }]) {
-    const text = view.text.slice(start, stop);
-    const inner = code.length === 0 ? text.trimEnd() : text.replace(quoteMarks, "");
-    const from = start + (code.length === 0 ? 0 : (/^\$?["']*/.exec(text)?.[0].length ?? 0));
-
-    if (inner.trim() !== "") found.push({ start: from, end: from + inner.length });
-    start = Math.max(start, end);
-  }
-
-  return found;
-};
-
 // `"$(cat x)"`: the value is this substitution and nothing else.
 const isWhole = (view: View, { start, end }: Span, substitution: Substitution): boolean =>
   !substitution.backtick &&
@@ -756,7 +748,7 @@ const saidIn = (view: View, { commands }: Script): ReadonlyArray<Span> => {
 
       if (!said || word.redirect || names.unsaid.test(wordText(text, word))) return nested;
 
-      return [...pieces(view, word, word.substitutions), ...nested];
+      return [...pieces(view.text, word, word.substitutions), ...nested];
     });
   });
 };
@@ -845,19 +837,36 @@ const inQuotes = (inner: View, quote: Quote, hidden: Hidden): ReadonlyArray<Span
   }));
 };
 
-const startsWith = (view: View, { start }: Word, first: RegExp): boolean =>
-  first.test(view.text.slice(start, start + 130));
+// `--password a`, `-u bob:a` and `'--token=a,b=c'`: the value is all that is left of its word.
+const isFlagged = ({ text }: View, word: Word | undefined, hidden: Hidden): word is Word => {
+  const { word: named, key } = hidden;
 
-/** Whether the value is all that is left of its word, as `first` says of a word that holds the name. */
-const isRest = (view: View, word: Word | undefined, hidden: Hidden, first: RegExp): word is Word =>
-  hidden.word &&
-  hidden.key !== undefined &&
-  word?.redirect === false &&
-  (hidden.key < word.start || startsWith(view, word, first));
+  if (!named || key === undefined || word?.redirect !== false) return false;
 
-// `--token='a;b'`: a flag's own value is no script, except where the command runs its arguments.
+  return (
+    key < word.start || (key <= word.start + 1 && names.flagFirst.test(text.slice(key, key + 2)))
+  );
+};
+
+// `'TOKEN=a,b=c'`. After a line break an unknown tool may run it, and who approves a command sees that.
+const isVariable = (
+  { text, strict }: View,
+  word: Word | undefined,
+  hidden: Hidden
+): word is Word => {
+  const { word: named, key = 0 } = hidden;
+
+  if (!named || word?.redirect !== false || key < word.start || key > word.start + 1) return false;
+
+  return (
+    names.variable.test(text.slice(key, key + 130)) &&
+    !(strict && text.slice(hidden.start, word.end).includes("\n"))
+  );
+};
+
+// A flag's own value is no script, except where the command runs its arguments.
 const isLiteral = (view: View, command: Command, word: Word | undefined, hidden: Hidden) =>
-  isRest(view, word, hidden, /^["']?-/) &&
+  isFlagged(view, word, hidden) &&
   isTool(view, command) &&
   !readingOf(view.text, command).interprets;
 
@@ -875,7 +884,7 @@ const wordStop = (view: View, place: Place, quote: Quote | undefined, hidden: Hi
 
   if (!known) return end;
 
-  if (isRest(view, word, hidden, names.nameFirst)) {
+  if (isFlagged(view, word, hidden) || isVariable(view, word, hidden)) {
     if (quote !== undefined) return word.end - Number(word.quotes.at(-1)?.end === word.end);
 
     if (word.end >= end) return word.end;
@@ -937,12 +946,12 @@ const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined 
   if (inside.length === 0 && span.end === hidden.end) return;
 
   if (after <= span.end || word === undefined || hidden.url === "inside") {
-    return pieces(view, span, inside);
+    return pieces(view.text, span, inside);
   }
 
   const rest = pastCode(view, hidden, after, quote?.to ?? word.end);
 
-  return pieces(view, rest, codeInside(view, place, rest));
+  return pieces(view.text, rest, codeInside(view, place, rest));
 };
 
 // JSON and markup are data, whatever words they hold.

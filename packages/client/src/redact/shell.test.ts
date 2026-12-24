@@ -203,3 +203,23 @@ test.each<Case>([
   expect(redactCommand(input)).toBe(expected);
   expect(redactCommand(expected)).toBe(expected);
 });
+
+// Another language's code is an argument that runs (V-547).
+test.each<Case>([
+  ["node -e 'TOKEN=abc\nevil(1)'", "node -e 'TOKEN=[redacted]\nevil(1)'"],
+  ["node -e 'x.TOKEN=abc;evil(1)'", "node -e 'x.TOKEN=[redacted];evil(1)'"],
+  ["sudo node --eval='TOKEN=abc;evil(1)'", "sudo node --eval='TOKEN=[redacted];evil(1)'"],
+  ["node '--eval=TOKEN=abc;evil(1)'", "node '--eval=TOKEN=[redacted];evil(1)'"],
+  ["python3 -c \"API_KEY='abc';evil(1)\"", 'python3 -c "API_KEY=[redacted];evil(1)"'],
+  ["perl -ne 'TOKEN=abc;evil(1)' x", "perl -ne 'TOKEN=[redacted];evil(1)' x"],
+  // An unknown tool may run it too.
+  ["evil -e 'TOKEN=abc\nevil(1)'", "evil -e 'TOKEN=[redacted]\nevil(1)'"],
+  // The option is Docker's, not Node's.
+  [
+    "docker run -e 'DB_PASSWORD=a;b' i node s.js",
+    "docker run -e 'DB_PASSWORD=[redacted]' i node s.js",
+  ],
+])("redactCommand shows the code of an inline program: %s", (input, expected) => {
+  expect(redactCommand(input)).toBe(expected);
+  expect(redactCommand(expected)).toBe(expected);
+});

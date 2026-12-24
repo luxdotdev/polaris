@@ -8,6 +8,8 @@ export const marker = "[redacted]";
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
  * the code in it was taken out.
  */
+export type Span = { readonly start: number; readonly end: number };
+
 export type Range = {
   readonly start: number;
   readonly end: number;
@@ -576,4 +578,27 @@ export const unescapedIn = (whole: string, start: number, stop: number) => {
     toOuter: (at: number) => mapped(at, 0, 1),
     toInner: (at: number) => mapped(at, 1, 0),
   };
+};
+
+const quoteMarks = /^\$?["']*|["']*$/g;
+
+/** The hidden text around the code in it, without the quotes that stay on both sides. */
+export const pieces = (
+  whole: string,
+  span: Span,
+  code: ReadonlyArray<Span>
+): ReadonlyArray<Span> => {
+  const found: Span[] = [];
+  let start = span.start;
+
+  for (const { start: stop, end } of [...code, { start: span.end, end: span.end }]) {
+    const text = whole.slice(start, stop);
+    const inner = code.length === 0 ? text.trimEnd() : text.replace(quoteMarks, "");
+    const from = start + (code.length === 0 ? 0 : (/^\$?["']*/.exec(text)?.[0].length ?? 0));
+
+    if (inner.trim() !== "") found.push({ start: from, end: from + inner.length });
+    start = Math.max(start, end);
+  }
+
+  return found;
 };
