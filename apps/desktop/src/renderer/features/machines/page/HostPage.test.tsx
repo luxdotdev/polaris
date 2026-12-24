@@ -250,7 +250,7 @@ describe("Restart daemon", () => {
 
     expect(restartButton().hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("daemon-card").textContent).toContain(
-      "This development build doesn't restart this daemon"
+      "Development builds don't restart it"
     );
   });
 

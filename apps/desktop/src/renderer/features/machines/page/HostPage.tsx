@@ -82,7 +82,7 @@ const NeedsYou = ({ machine, now }: { readonly machine: MachineView; readonly no
 
 /** Why Restart daemon… can't run now; null when it can. */
 const restartUnavailable = (machine: MachineView, connected: boolean) => {
-  if (isLeftAlone(machine)) return "This development build doesn't restart this daemon";
+  if (isLeftAlone(machine)) return "Development builds don't restart it";
 
   // This Mac restarts locally even when its daemon won't answer.
   return machine.alias !== null && !connected
