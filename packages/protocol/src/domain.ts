@@ -2,8 +2,8 @@
  * Domain model shared by the Daemon and every Client. Names follow CONTEXT.md.
  */
 import { Effect, Schema } from "effect";
-import { ScrubbedDataValue, ScrubbedText } from "./dataValues.ts";
-import { DataWritePreviewFacts } from "./data.ts";
+import { ScrubbedText } from "./dataValues.ts";
+import { DataWriteFields } from "./data.ts";
 import { HttpMethod } from "./requests.ts";
 import { CelestialBody } from "./celestial.ts";
 import {
@@ -712,24 +712,7 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   dataWrite: Schema.optionalKey(
     Schema.Struct({
       target: DataSourceApproval,
-      fingerprint: Schema.String,
-      requestHash: Schema.optionalKey(Schema.String),
-      params: Schema.optionalKey(Schema.Array(ScrubbedDataValue)),
-      previewed: Schema.optionalKey(Schema.Boolean),
-      ...DataWritePreviewFacts,
-      identity: Schema.optionalKey(Schema.String),
-      queryId: Schema.String,
-      sql: ScrubbedText,
-      reason: ScrubbedText,
-      affected: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      columns: Schema.Array(Schema.String).check(Schema.isMaxLength(256)),
-      before: Schema.Array(Schema.Array(ScrubbedDataValue).check(Schema.isMaxLength(256))).check(
-        Schema.isMaxLength(20)
-      ),
-      after: Schema.Array(Schema.Array(ScrubbedDataValue).check(Schema.isMaxLength(256))).check(
-        Schema.isMaxLength(20)
-      ),
-      note: Schema.String,
+      ...DataWriteFields,
     })
   ),
   /** One-line summary for hover cards and notifications. */

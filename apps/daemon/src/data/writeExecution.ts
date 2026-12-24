@@ -22,7 +22,14 @@ import { editStatements, type EditInput } from "./writeEdits.ts";
 import { checkEdits, readWritten, refuseFloatKeys } from "./writeEditCheck.ts";
 import type { LexicalMode } from "./guard.ts";
 import { cappedPreview } from "./writeDisplay.ts";
-import { writeParams, credentialColumn, credentialTable } from "./writeRedaction.ts";
+import {
+  writeParams,
+  credentialColumn,
+  credentialTable,
+  definesRoutine,
+  literalRanges,
+} from "./writeRedaction.ts";
+import { approvalText, hiddenParams } from "./writeApprovalText.ts";
 import {
   unverifiedTriggers,
   verifyTriggerAccess,
@@ -56,6 +63,8 @@ export interface WritePreview {
   after: DataValue[][];
   note: string;
   params?: DataValue[];
+  /** What the approval shows; only a dry run has one. */
+  statement?: ReturnType<typeof approvalStatement>;
   redactedCells?: Array<{ row: number; column: number; changed: boolean }>;
   databaseFilledColumns?: string[];
   previewFacts?: { capped: boolean; truncated: boolean; readByKey: boolean; sequences: boolean };
@@ -407,6 +416,24 @@ function checkPreviewApproval(input: WriteInput, preflight: WritePreflight) {
     throw writeError(`This table now has triggers. ${requestAgain}`);
 }
 
+/** The statement as its approval shows it, refused when it can't be shown as it runs (V-556). */
+function approvalStatement(
+  input: WriteInput,
+  plan: ReturnType<typeof writePlan>,
+  mode: LexicalMode,
+  table: WriteTable | undefined,
+  params: ReadonlyArray<DataValue>
+) {
+  const shown = approvalText(input.sql, mode, {
+    known: knownCredentials(input.connection),
+    credentials: literalRanges(plan, mode, table),
+    names: table ? [table.schema, table.table, ...table.columns] : [],
+    routine: definesRoutine(plan, mode),
+  });
+
+  return { ...shown, hiddenParams: hiddenParams(input.params ?? [], params) };
+}
+
 async function write(tx: TransactionSQL, active: Active, input: WriteInput): Promise<WritePreview> {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
   const plan = writePlan(input.sql, input.source, mode);
@@ -421,8 +448,13 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
   const known = knownCredentials(input.connection);
   const params = writeParams(plan, mode, input.params ?? [], known, table);
 
+  const statement = input.dryRun
+    ? { statement: approvalStatement(input, plan, mode, table, params) }
+    : undefined;
+
   if (noPreview && input.dryRun)
     return {
+      ...statement,
       affected: 0,
       columns: [],
       before: [],
@@ -445,19 +477,19 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
 
   if (active.stopped) throw writeError("The write was cancelled.");
 
-  const statement = table
+  const runs = table
     ? plan.sql.slice(0, plan.targetStart) + table.sql + plan.sql.slice(plan.targetEnd)
     : plan.sql;
 
   const query = tx<
     Array<never> & { count: number }
-  >`${tx.unsafe(statement, bindValues(input.params ?? [], input.source.engine))}`;
+  >`${tx.unsafe(runs, bindValues(input.params ?? [], input.source.engine))}`;
 
   active.query = query;
 
   const result = await query.catch(function refused(error) {
     // Naming the target in full moved what follows it by this much.
-    const prefix = " ".repeat(Math.max(0, statement.length - plan.sql.length));
+    const prefix = " ".repeat(Math.max(0, runs.length - plan.sql.length));
 
     throw queryError(error, [], { location: { sql: plan.sql, prefix }, agent: active.agent });
   });
@@ -479,17 +511,10 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
       ? await afterRows(tx, active, input, table, before)
       : { rows: [], truncated: false };
 
-  return writePreview(
-    input,
-    affected,
-    unpreviewable,
-    identity,
-    table,
-    before,
-    after,
-    insert,
-    params
-  );
+  return {
+    ...statement,
+    ...writePreview(input, affected, unpreviewable, identity, table, before, after, insert, params),
+  };
 }
 
 /** Only agents call `execute`, so its errors never quote a row (V-525); grid edits are the user's. */

@@ -64,7 +64,7 @@ export const writeApprovalMethods = (
                 dataWrite.previewed === false
                   ? "Run without preview"
                   : `Run ${dataWrite.affected}-row write`,
-              detail: `${dataWrite.previewed === false ? dataWrite.note : `Dry run · rolled back · ${dataWrite.affected} rows`}\n${dataWrite.sql}\n${dataWrite.reason}`,
+              detail: `${dataWrite.previewed === false ? dataWrite.note : `Dry run · rolled back · ${dataWrite.affected} rows`}\n${dataWrite.statement?.text ?? dataWrite.sql}\n${dataWrite.reason}`,
               options: [],
               questions: [],
               openedAt: new Date().toISOString(),

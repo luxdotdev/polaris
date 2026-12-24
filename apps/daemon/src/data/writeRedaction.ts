@@ -286,15 +286,29 @@ function parameterIndexes(tokens: Tokens, engine: LexicalMode["engine"]) {
   });
 }
 
-function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
-  const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+/** Which columns of an INSERT's list name a credential; the table's own columns without a list. */
+function insertColumns(tokens: Tokens, table: ReadonlyArray<string> | undefined) {
+  if (tokens[0]?.word === "VALUES" && table !== undefined)
+    return { credentials: table.map(credentialColumn), values: 1 };
   const end = tokens[0]?.word === "(" ? closing(tokens, 0) : -1;
 
   if (end < 0 || tokens[end + 1]?.word !== "VALUES") return undefined;
-  const columns = commaList(tokens.slice(1, end));
+
+  return { credentials: commaList(tokens.slice(1, end)).map(namesCredential), values: end + 2 };
+}
+
+function insertRanges(
+  plan: ReturnType<typeof writePlan>,
+  mode: LexicalMode,
+  table: ReadonlyArray<string> | undefined
+) {
+  const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+  const columns = insertColumns(tokens, table);
+
+  if (columns === undefined) return undefined;
   const ranges: Array<Range> = [];
 
-  for (let i = end + 2; i < tokens.length; i++) {
+  for (let i = columns.values; i < tokens.length; i++) {
     const word = tokens[i]!.word;
 
     if (word === "," || word === "ROW") continue;
@@ -303,10 +317,10 @@ function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
     const close = closing(tokens, i);
     const values = commaList(tokens.slice(i + 1, close));
 
-    if (close < 0 || values.length !== columns.length) return undefined;
+    if (close < 0 || values.length !== columns.credentials.length) return undefined;
 
     for (const [column, value] of values.entries())
-      if (value.length && (namesCredential(columns[column]!) || namesCredential(value))) {
+      if (value.length && (columns.credentials[column] === true || namesCredential(value))) {
         const range = span(value);
         ranges.push({ start: range.start + plan.targetEnd, end: range.end + plan.targetEnd });
       }
@@ -317,31 +331,76 @@ function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
   return ranges;
 }
 
+interface WrittenTable {
+  readonly schema?: string;
+  readonly table: string;
+  /** Its columns in order, once read from the catalog. */
+  readonly columns?: ReadonlyArray<string>;
+}
+
+type Plan = ReturnType<typeof writePlan>;
+
+/** Where a value stands for a credential; undefined when any value may. */
+function credentialRanges(plan: Plan, mode: LexicalMode, resolved?: WrittenTable) {
+  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
+  if ([plan.target, resolved].some((target) => target !== undefined && credentialTable(target)))
+    return undefined;
+
+  return Match.value(plan.keyword).pipe(
+    Match.when("UPDATE", () => assignmentRanges(plan, mode)),
+    Match.when("INSERT", () => insertRanges(plan, mode, resolved?.columns)),
+    Match.when("DELETE", () => deleteRanges(plan, mode)),
+    Match.orElse(() => (namesCredential(sqlTokens(plan.sql, mode)) ? undefined : []))
+  );
+}
+
+/** Whether a DDL statement defines a routine, whose body is a literal but also code. */
+export const definesRoutine = (plan: Plan, mode: LexicalMode) =>
+  plan.ddl &&
+  sqlTokens(plan.sql, mode)
+    .slice(0, 5)
+    .some(({ word }) => word === "FUNCTION" || word === "PROCEDURE");
+
+/** A DDL statement's strings next to a credential's name: a column's default, a role's password. */
+function ddlLiteralRanges(plan: Plan, mode: LexicalMode): Array<Range> {
+  if (plan.keyword === "COMMENT" || definesRoutine(plan, mode)) return [];
+  const items: Array<Tokens> = [[]];
+
+  for (const token of sqlTokens(plan.sql, mode))
+    if (token.word === ",") items.push([]);
+    else items.at(-1)!.push(token);
+
+  return items
+    .filter(namesCredential)
+    .flatMap((item) => item.filter((token) => token.word === "literal" && !/^["`]/.test(token.raw)))
+    .map(({ start, end }) => ({ start, end }));
+}
+
+/** Where a literal in the statement stands for a credential; undefined when any literal may. */
+export function literalRanges(plan: Plan, mode: LexicalMode, resolved?: WrittenTable) {
+  if (plan.ddl) return ddlLiteralRanges(plan, mode);
+  const ranges = credentialRanges(plan, mode, resolved);
+
+  if (ranges !== undefined || [plan.target, resolved].some((t) => t && credentialTable(t)))
+    return ranges;
+
+  // Its columns can't be paired with its values, as in INSERT … SELECT.
+  return namesCredential(sqlTokens(plan.sql, mode)) || resolved?.columns?.some(credentialColumn)
+    ? undefined
+    : [];
+}
+
 export function writeParams(
-  plan: ReturnType<typeof writePlan>,
+  plan: Plan,
   mode: LexicalMode,
   params: ReadonlyArray<DataValue>,
   known: ReadonlyArray<Redacted.Redacted<string>>,
-  resolved?: { readonly schema?: string; readonly table: string }
+  resolved?: WrittenTable
 ) {
-  const tokens = sqlTokens(plan.sql, mode);
+  const ranges = credentialRanges(plan, mode, resolved);
   const sensitive = new Set<number>();
 
-  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
-  const hidden = [plan.target, resolved].some(
-    (target) => target !== undefined && credentialTable(target)
-  );
-
-  const ranges = hidden
-    ? undefined
-    : Match.value(plan.keyword).pipe(
-        Match.when("UPDATE", () => assignmentRanges(plan, mode)),
-        Match.when("INSERT", () => insertRanges(plan, mode)),
-        Match.when("DELETE", () => deleteRanges(plan, mode)),
-        Match.orElse(() => (namesCredential(tokens) ? undefined : []))
-      );
-
-  for (const token of parameterIndexes(tokens, mode.engine))
+  for (const token of parameterIndexes(sqlTokens(plan.sql, mode), mode.engine))
     if (
       ranges === undefined ||
       ranges.some((range) => token.start >= range.start && token.start < range.end)

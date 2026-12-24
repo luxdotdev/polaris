@@ -38,6 +38,7 @@ const table = {
   table: "items",
   primaryKey: ["id"],
   keyTypes: ["integer"],
+  columns: ["id"],
 };
 
 test("RRV F3: redacted credentials retain changed and unchanged facts without either value", () => {

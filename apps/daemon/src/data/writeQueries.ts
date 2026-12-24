@@ -51,6 +51,15 @@ export const sqliteReadOnly = (source?: Pick<DataSource, "foundIn">) =>
         fix: "Use query to read; make changes with your project's own tools.",
       });
 
+/** An older Client shows this scrubbed text, which may hide code; it says so when it does (V-556). */
+const sqlForOlderClients = (text: string, known: ReturnType<typeof knownCredentials>) => {
+  const scrubbed = scrubLogText(text, known);
+
+  return scrubbed === text
+    ? text
+    : `-- Part of this statement can't be shown in this version. Update Polaris to review it.\n${scrubbed}`;
+};
+
 const previewFacts = (preview: WritePreview) => ({
   ...(preview.redactedCells === undefined ? undefined : { redactedCells: preview.redactedCells }),
   ...(preview.databaseFilledColumns === undefined
@@ -254,7 +263,8 @@ export const writeQueries = Effect.fnUntraced(function* (
               ? undefined
               : { requestHash: writeRequestHash(input) }),
             queryId: initial.id,
-            sql: scrubLogText(input.sql, known).slice(0, 32000),
+            sql: sqlForOlderClients(preview.statement?.text ?? "", known),
+            ...(preview.statement === undefined ? undefined : { statement: preview.statement }),
             reason: scrubLogText(input.reason, known).slice(0, 4000),
             params: preview.params ?? [],
             previewed: preview.previewed !== false,
