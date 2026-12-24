@@ -61,6 +61,7 @@ export {
   type RunningRounds,
   runningRounds,
   SEES_EVERYTHING,
+  sameChain,
   sessionChain,
   type SessionRecords,
   unidentifiedVisibility,

@@ -273,6 +273,7 @@ describe("V-360: per-field caps on StartSweep and FinishSweep", () => {
               caller: OPUS,
               at: "2026-12-04T10:01:00.000Z",
               paired: pairedSweeps(s.graphs, OPUS.sessionId),
+              sameChain: s.sameChain,
             },
             VulnerabilityCommand.FinishSweep({
               coverage: { clean, notChecked },
@@ -398,6 +399,7 @@ test("V-360: a paired worker's StartSweep and FinishSweep budget refusals omit b
   const baseFixture: Deciding = {
     book: padded(s.book, LIST_BUDGET_BYTES - 10),
     workspaceId: WORKSPACE,
+    sameChain: s.sameChain,
     paired,
     caller,
     at: "2026-12-04T10:02:00.000Z",

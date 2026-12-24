@@ -591,8 +591,8 @@ for (const mutant of VULNERABILITY_MUTANTS) {
   );
 }
 
-// Rare violations: the scripted earlierSweepReopensTest and sweepInBetweenReopensTest assert them.
-for (const mutant of ["any_find", "merge_sweep"]) {
+// Rare violations: each mutant's scripted test asserts it.
+for (const mutant of ["any_find", "merge_sweep", "same_chain"]) {
   run(`Vulnerabilities ${mutant} regression witness`, [
     "test",
     "vulnerabilities.qnt",

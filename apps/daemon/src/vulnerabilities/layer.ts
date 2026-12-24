@@ -18,7 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Option, Result, Stream } from "effect";
 import { enclosingLoop } from "../constellation/loop/model.ts";
-import { CrossBookAccess, NO_PAIRED_SWEEPS } from "../constellation/sweeps/index.ts";
+import { CrossBookAccess, NO_PAIRED_SWEEPS, sameChain } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -364,6 +364,7 @@ export const VulnerabilitiesLive = Layer.effect(
                 caller: request.caller,
                 at,
                 paired: NO_PAIRED_SWEEPS,
+                sameChain: (a, b) => sameChain(model.sessions, a, b),
               },
               request.command
             );
@@ -480,6 +481,7 @@ export const VulnerabilitiesLive = Layer.effect(
                 caller: resolved.lead?.caller ?? request.caller,
                 at,
                 paired: view.paired,
+                sameChain: (a, b) => sameChain(model.sessions, a, b),
               },
               request.command
             );

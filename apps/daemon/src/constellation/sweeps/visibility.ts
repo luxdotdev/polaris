@@ -76,6 +76,23 @@ export const sessionChain = (
   return null;
 };
 
+/** `sessionId`'s chain from the session it acts for: a Subagent acts for its nearest non-Subagent. */
+const principalChain = (sessions: SessionRecords, sessionId: SessionId) => {
+  const chain = sessionChain(sessions, sessionId);
+
+  return chain?.slice(chain.findIndex((id) => sessions.get(id)?.session.subagent == null)) ?? null;
+};
+
+/**
+ * Whether two sessions act for one another, so neither checks the other's work (ENG-1639): one is
+ * in the other's chain, or both are Subagents of one session. True when a chain can't be followed.
+ */
+export const sameChain = (sessions: SessionRecords, a: SessionId, b: SessionId): boolean => {
+  const [one, other] = [principalChain(sessions, a), principalChain(sessions, b)];
+
+  return one === null || other === null || one.includes(other[0]!) || other.includes(one[0]!);
+};
+
 /** A running review Task the caller is a pair of. */
 export interface PairedSide {
   readonly constellationId: ConstellationId;

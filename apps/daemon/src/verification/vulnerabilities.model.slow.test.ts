@@ -45,6 +45,11 @@ const RUNNERS = {
   },
   defaulted: { runner: { harness: 0, model: 0 }, caller: agent("default-session", "claude", null) },
   codex: { runner: { harness: 1, model: 0 }, caller: agent("codex-session", "codex", null) },
+  // A Subagent of the opus session.
+  helper: {
+    runner: { harness: 1, model: 3 },
+    caller: agent("helper-session", "codex", "gpt-6.1-sol"),
+  },
 } as const;
 
 type Name = keyof typeof RUNNERS;
@@ -83,7 +88,7 @@ type Step =
       readonly into: number;
     };
 
-const by = fc.constantFrom<Name>("opus", "sonnet", "defaulted", "codex");
+const by = fc.constantFrom<Name>("opus", "sonnet", "defaulted", "codex", "helper");
 
 // Mostly the first, so one record's history grows long enough to be fixed and found again.
 const record = fc.constantFrom(1, 1, 1, ...RECORDS);
@@ -167,6 +172,7 @@ const MODELS = new Map<string | null, number>([
   [null, 0],
   ["claude-opus-5-5", 1],
   ["claude-sonnet-5-5", 2],
+  ["gpt-6.1-sol", 3],
 ]);
 
 const realRunner = (of: { readonly harness: string | null; readonly model: string | null }) =>
@@ -183,6 +189,12 @@ class World {
   /** The id the book gave each record, once recorded. */
   private readonly ids = new Map<number, number>();
   private imports = 0;
+
+  constructor() {
+    const chain = new Set(["opus-session", "helper-session"]);
+
+    this.real.sameChain = (a, b) => a === b || (chain.has(a) && chain.has(b));
+  }
 
   /** Whether both accepted `step`, or both refused it. */
   play(step: Step) {
@@ -490,7 +502,7 @@ test(
 // Its own seed: what the generator reaches does not depend on the run's.
 test("the generated histories reach every case the spec's witnesses name", () => {
   const reached = new Set(
-    fc.sample(steps, { seed: 1097, numRuns: 250 }).flatMap((steps) => [...play(steps)])
+    fc.sample(steps, { seed: 1097, numRuns: 500 }).flatMap((steps) => [...play(steps)])
   );
 
   expect([...reached].toSorted()).toEqual(
@@ -501,6 +513,7 @@ test("the generated histories reach every case the spec's witnesses name", () =>
       "not-later",
       "same-harness-and-model",
       "unknown-model",
+      "same-chain",
       "found again",
       "import reopened",
       "late find",

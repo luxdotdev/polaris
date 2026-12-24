@@ -125,6 +125,8 @@ Polaris fails closed when it can't tell two models apart. An unknown model never
 - An alias without a version, such as `opus`, may name the same model as a versioned one.
 - A dated build, such as `claude-opus-5-5-20261101`, is the same model as `claude-opus-5-5`.
 
+The later sweep must also come from a session outside the fixer's chain. A re-check doesn't count when one of the two sessions started the other, directly or through others, when one is the other's subagent, or when both are subagents of one session. It doesn't count either when the daemon can't follow that chain on its host. Two workers that one lead started can confirm each other's fixes.
+
 <Callout kind="note" title="Confirm a Claude Code fix from another harness">
   Claude Code sessions are usually set to an alias, so today a fix made in Claude Code is confirmed by a sweep on another harness, such as Codex.
 </Callout>

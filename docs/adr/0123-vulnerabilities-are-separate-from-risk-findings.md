@@ -27,6 +27,15 @@ unknown, or named only by an alias the Harness resolves, never counts as differe
 merge changes a status only as a reopening would, and neither a merge nor a record lowers a Severity.
 A find reopens a Fixed Vulnerability only from a Sweep started after the one that confirmed its fix.
 
+Another Model is not enough: a worker could start a Subagent on one and have it confirm the worker's
+own fix. So a fix is confirmed only by a session outside the fixer's chain of Subagent parents and
+Starters (ENG-1639). Neither session may be in the other's chain, and a Subagent counts as the
+session it helps, so two Subagents of one session don't confirm each other. Two workers one Lead
+started do: that is how a Loop checks a fix. A chain the Host can't follow (a missing session, a
+loop, more than 8 links) confirms nothing. The decider asks this when the Sweep finishes and puts the
+answer on the event (`sameChain`), since sessions come and go; an older event has none, so a record
+Fixed before the rule stays Fixed on replay.
+
 A scanner's report (SARIF, Codex Security) imports as a Sweep with no Harness (ENG-1087). It finds,
 credits and reopens as any Sweep, but confirms no fix: a pattern matcher stops flagging code an
 agent reshaped to evade it, and Codex Security runs on a Harness its report doesn't name, so neither

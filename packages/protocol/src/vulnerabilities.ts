@@ -380,6 +380,11 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   noLongerFound: Schema.Array(VulnerabilityId),
   /** Those of `noLongerFound` it made Fixed (`checkFix`). */
   fixed: Schema.Array(VulnerabilityId),
+  /**
+   * Those of `noLongerFound` it could not confirm because its session and a fixer's act for
+   * one another (ENG-1639); absent when there are none and on older Sweeps.
+   */
+  sameChain: Schema.optionalKey(Schema.Array(VulnerabilityId)),
   startedAt: Timestamp,
   /** Null while it runs. */
   endedAt: Schema.NullOr(Timestamp),
@@ -475,6 +480,8 @@ export const compareModels = (
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
  * - `unknown-model`: it ran on the Harness of a fix, and their Models can't be told apart;
+ * - `same-chain`: the Sweep's session is in a fixer's chain of Subagent parents and Starters, or
+ *   the reverse, or a chain can't be followed (`Sweep.sameChain`, decided when it finished);
  * - `verified`: it is later than every standing fix and independent of each: another
  *   Harness, or on the same one a Model known to be distinct (`compareModels`).
  */
@@ -485,6 +492,7 @@ export const FixCheck = Schema.Literals([
   "not-later",
   "same-harness-and-model",
   "unknown-model",
+  "same-chain",
 ]);
 
 export type FixCheck = typeof FixCheck.Type;
@@ -504,7 +512,9 @@ export const checkFix = (vulnerability: Vulnerability, sweep: Sweep): FixCheck =
 
   if (models.includes("same")) return "same-harness-and-model";
 
-  return models.includes("unknown") ? "unknown-model" : "verified";
+  if (models.includes("unknown")) return "unknown-model";
+
+  return sweep.sameChain?.includes(vulnerability.id) === true ? "same-chain" : "verified";
 };
 
 /**
@@ -548,6 +558,8 @@ export const vulnerabilityEventFields = {
     noLongerFound: Schema.Array(VulnerabilityId),
     /** The pair's confirmation results before publication; stored confirmations are separate events. */
     viewConfirmations: Schema.optionalKey(Schema.Array(VulnerabilityId)),
+    /** `Sweep.sameChain`; absent when there are none and on older events. */
+    sameChain: Schema.optionalKey(Schema.Array(VulnerabilityId)),
   },
   /** A new record, credited to the Sweep that found it. */
   VulnerabilityRecorded: {
