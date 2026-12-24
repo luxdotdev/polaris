@@ -369,6 +369,8 @@ describe("the window for accept requests", () => {
     ["Ctrl+R, which fzf binds", "\x12"],
     ["Ctrl+X, a prefix of `bind -x` keys", "\x18"],
     ["Alt+C, which fzf binds", "\x1bc"],
+    ["a lone Esc, which prefixes a Meta binding", "\x1b"],
+    ["a paste that ends early and goes on", "\x1b[200~git\x1b[201~\x0f\x1b[201~"],
     ["F5, free for a macro", "\x1b[15~"],
     ["Ctrl+V, which takes the next byte literally (V-170)", "\x16"],
     ["Ctrl+Q, which does the same", "\x11"],

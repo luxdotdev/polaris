@@ -124,9 +124,10 @@ escape sequence. The Desktop App therefore sends a request only at a prompt that
 binding, in a single write. It also stops for the rest of that prompt after any key that isn't
 text, a line edit, a history step or the shell's own completion, because the key may submit the
 line (Ctrl+O, a CSI-u Enter), start a program that reads the terminal (fzf's Ctrl+T, `bind -x`)
-or take the next byte literally (Ctrl+V) (V-170, V-172). Tab and Enter then go to the shell until
-the next announcement. Residual: input from another Client, a program started by the shell's own
-Tab (fzf-tab), and vi commands that wait for a character look like normal editing from here.
+or take the next byte literally (Ctrl+V) (V-170, V-172). A lone Esc counts too: it may prefix a Meta
+binding (Esc then C is fzf's Alt+C) or enter vi command mode, where some keys wait for a character.
+Tab and Enter then go to the shell until the next announcement. Residual: input from another Client
+and a program started by the shell's own Tab (fzf-tab) look like normal editing from here.
 
 A request that reaches the line editor late or with a stray control byte in it is read to its end
 and dropped or applied whole, so its nonce is never typed on the line: a byte may take 2 seconds
