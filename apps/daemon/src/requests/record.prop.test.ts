@@ -452,3 +452,19 @@ test("record-response-cut-inside-a-secret-keeps-none-of-it (V-274)", () => {
     '{"echo":"plain"}'
   );
 });
+
+// V-258 (ENG-1643): `code` is an error's or a country's name anywhere but in a token request.
+test("record-oauth-token-request-hides-its-code", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body('{"grant_type":"authorization_code","code":"hunter2","code_verifier":"hunter3"}')
+    )
+  ).toEqual({
+    grant_type: "authorization_code",
+    code: "[redacted]",
+    code_verifier: "[redacted]",
+  });
+  expect(mask.body('{"code":"ENOENT","message":"x"}')).toBe('{"code":"ENOENT","message":"x"}');
+});

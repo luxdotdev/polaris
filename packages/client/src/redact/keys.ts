@@ -4,7 +4,10 @@ const strongWord =
 
 // A key part that names a credential only as the key's last part (`max_tokens` is a count).
 const weakWord =
-  /token$|^o?auth$|^authentication$|session$|sessid$|^(?:sessionid|signature|sig|pass|pw|sid|jsessionid|jwt|otp|csrf|xsrf|(?:store|key|src|dest|new|old)pass)$/;
+  /token$|^o?auth$|^authentication$|session$|sessid$|^(?:sessionid|signature|sig|pass|pw|sid|jsessionid|jwt|otp|csrf|xsrf|(?:src|dest)?(?:store|key)pass|(?:src|dest|new|old)pass)$/;
+
+// The header a web server sends a session's id in; a bare `sessionId` names a record (V-258).
+const sessionHeader = /(?:^|[.\s])x[-_]session[-_](?:id|token)$/i;
 
 // `key` names a credential after any qualifier but these, which name lookups and orderings.
 const harmlessQualifier =
@@ -48,7 +51,7 @@ export const sensitive = (key: string): boolean => {
 
   if (last > 0 && metadataWord.test(parts[last] ?? "")) return false;
 
-  if (parts.some((part) => strongWord.test(part))) return true;
+  if (sessionHeader.test(key) || parts.some((part) => strongWord.test(part))) return true;
   const head = valueSuffix.test(parts[last] ?? "") ? last - 1 : last;
   const word = parts[head] ?? "";
 

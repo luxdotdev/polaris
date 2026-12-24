@@ -88,6 +88,7 @@ test("attributes hide the value beside a sensitive name under any spelling of th
     ["name", "DB_PASSWORD", "val"],
     ["header.name", "x-api-key", "header.value"],
     ["k", "password", "v"],
+    ["headerName", "x-api-key", "headerValue"],
     ["env_name", "API_TOKEN", "env_value"],
   ];
 
@@ -116,5 +117,39 @@ test("attributes keep a value whose own name is harmless", () => {
     k: "page",
     v: "2",
     name: "session",
+  });
+});
+
+// V-258 (ENG-1643): the server span keeps its query without the `?` that marks a query.
+test("attributes hide OAuth codes and keys in a query and a session id header", () => {
+  const stored = attributes([
+    { key: "url.query", value: { stringValue: "code=hunter2" } },
+    { key: "http.target", value: { stringValue: "/cb?state=1&code=hunter2" } },
+    { key: "http.request.header.x-session-id", value: strings("hunter2") },
+    { key: "session.id", value: { stringValue: "s-1" } },
+    { key: "error.message", value: { stringValue: "code=ENOENT" } },
+  ]);
+
+  expect(stored).toEqual({
+    "url.query": "code=[redacted]",
+    "http.target": "/cb?state=1&code=[redacted]",
+    "http.request.header.x-session-id": "[redacted]",
+    "session.id": "s-1",
+    "error.message": "code=ENOENT",
+  });
+});
+
+// V-257 (ENG-1643): only a statement can say `AUTH x`; in a message the word is prose.
+test("a Redis AUTH statement hides its password", () => {
+  const stored = attributes([
+    { key: "db.statement", value: { stringValue: "AUTH bob hunter2\nPING" } },
+    { key: "db.query.text", value: { stringValue: "HELLO 3 AUTH bob hunter2" } },
+    { key: "log.message", value: { stringValue: "AUTH failed twice" } },
+  ]);
+
+  expect(stored).toEqual({
+    "db.statement": "AUTH [redacted]\nPING",
+    "db.query.text": "HELLO 3 AUTH [redacted]",
+    "log.message": "AUTH failed twice",
   });
 });

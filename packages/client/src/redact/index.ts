@@ -6,6 +6,8 @@ import {
   flagCredential,
   netUse,
   netUseCredential,
+  secureString,
+  secureStringCredential,
 } from "./commands.ts";
 import {
   bearer,
@@ -14,7 +16,11 @@ import {
   call,
   callCredential,
   elementCredentials,
+  insert,
+  insertCredentials,
   isUserinfo,
+  login,
+  loginCredential,
   netrcCredential,
   oracle,
   oracleCredential,
@@ -35,7 +41,8 @@ export { sensitive } from "./keys.ts";
 
 export { redactUrls } from "./urls.ts";
 
-const pem = /-----BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
+// PEM, and SSH2's `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`.
+const pem = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/;
 
 // `$` comes last and always matches at the end, so a null from `exec` means the engine gave up.
 const tokenSource = (keySource: string): string =>
@@ -46,11 +53,14 @@ const tokenSource = (keySource: string): string =>
     `(?<oracle>${oracle.source})`,
     `(?<netuse>${netUse.source})`,
     `(?<configset>${configSet.source})`,
+    `(?<secure>${secureString.source})`,
     `(?<flag>${flag.source})`,
     xml.source,
     `(?<tuple>${tuple.source})`,
     keySource,
     call.source,
+    login.source,
+    `(?<insert>${insert.source})`,
     `(?<sql>${sql.source})`,
     `(?<bearer>${bearer.source})`,
     `(?<vendor>${vendorToken.source})`,
@@ -69,6 +79,7 @@ export const tokensWith = (keySource: string) => {
     oracle: at("oracle"),
     netuse: at("netuse"),
     configset: at("configset"),
+    secure: at("secure"),
     flag: at("flag"),
     xml: at("xml"),
     tlabel: at("tlabel"),
@@ -76,6 +87,9 @@ export const tokensWith = (keySource: string) => {
     label: at("label"),
     sep: at("sep"),
     call: at("call"),
+    login: at("login"),
+    insert: at("insert"),
+    columns: at("columns"),
     sql: at("sql"),
     bearer: at("bearer"),
     vendor: at("vendor"),
@@ -116,6 +130,8 @@ const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
 
   if (name !== undefined) return callCredential(text, name, offset);
 
+  if (match[tokens.login] !== undefined) return loginCredential(text, offset);
+
   if (match[tokens.vendor] !== undefined && vendorToken.test(match[0])) {
     return { start: match.index, end: offset };
   }
@@ -145,6 +161,8 @@ const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
   if (match[tokens.netuse] !== undefined) return netUseCredential(text, offset);
 
   if (match[tokens.configset] !== undefined) return configSetCredential(text, offset);
+
+  if (match[tokens.secure] !== undefined) return secureStringCredential(text, offset);
   const name = match[tokens.flag];
 
   if (name !== undefined) return flagCredential(text, name, match.index, tokens.pattern);
@@ -156,7 +174,9 @@ const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
 const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Range | undefined => {
   const offset = tokens.pattern.lastIndex;
 
-  if (match[tokens.pem] !== undefined) return { start: match.index, end: pemEnd(text, offset) };
+  if (match[tokens.pem] !== undefined) {
+    return { start: match.index, end: pemEnd(text, match.index) };
+  }
 
   if (match[tokens.userinfo] === undefined) return commandRange({ text, match, offset }, tokens);
   const label = match[0].slice(0, -1);
@@ -174,6 +194,8 @@ type Scan = {
   copied: number;
   /** An element's credentials ahead of the scan, by start: the text between is scanned as usual. */
   readonly ahead: Range[];
+  /** Where the rows of the last `INSERT` end. */
+  rowsEnd: number;
 };
 
 const push = (scan: Scan, kept: string, replaced: string) => {
@@ -242,14 +264,29 @@ const catchUp = (text: string, index: number, scan: Scan): boolean => {
   return scan.copied > index;
 };
 
+// Ranges ahead of the scan stay sorted by start: `catchUp` takes them in order.
+const addAhead = (scan: Scan, ranges: ReadonlyArray<Range>) => {
+  if (ranges.length === 0) return;
+  scan.ahead.push(...ranges);
+  scan.ahead.sort((a, b) => a.start - b.start);
+};
+
+// An `INTO … VALUES` inside rows that were read is part of a value, and reading it again is quadratic.
+const redactInsert = (text: string, columns: string, scan: Scan) => {
+  const offset = scan.tokens.pattern.lastIndex;
+
+  if (offset < scan.rowsEnd) return;
+  const { ranges, end } = insertCredentials(text, columns, offset);
+
+  scan.rowsEnd = end;
+  addAhead(scan, ranges);
+};
+
 const redactElement = (text: string, match: RegExpExecArray, name: string, scan: Scan) => {
   const { pattern } = scan.tokens;
   const { ranges, whole } = elementCredentials(text, name, pattern.lastIndex);
 
-  if (ranges.length > 0) {
-    scan.ahead.push(...ranges);
-    scan.ahead.sort((a, b) => a.start - b.start);
-  }
+  addAhead(scan, ranges);
 
   // Not a tag after all: the name may be a key.
   if (!whole) pattern.lastIndex = match.index + 1;
@@ -263,6 +300,11 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   const element = match[tokens.xml];
 
   if (element !== undefined) return redactElement(text, match, element, scan);
+
+  if (match[tokens.insert] !== undefined) {
+    return redactInsert(text, match[tokens.columns] ?? "", scan);
+  }
+
   const range = secretRange(text, match, tokens);
 
   if (range === undefined || range.start < scan.copied) return;
@@ -295,7 +337,7 @@ const redactTokens = (text: string, scan: Scan): string => {
  * Returns the pattern to use next, which is a fresh one after a give-up.
  */
 export const redactWith = (text: string, tokens: Tokens) => {
-  const scan: Scan = { tokens, chunks: undefined, copied: 0, ahead: [] };
+  const scan: Scan = { tokens, chunks: undefined, copied: 0, ahead: [], rowsEnd: 0 };
 
   try {
     return { text: redactTokens(text, scan), tokens: scan.tokens };

@@ -11,6 +11,12 @@ const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 const isObject = (value: Json): value is { readonly [key: string]: Json } =>
   Predicate.isObject(value) && !Array.isArray(value);
 
+// An OAuth token request: its `code` buys a token, and `code_verifier` proves who asked.
+const grantSecret = /^(?:code|code_?verifier|device_?code|assertion|client_?assertion)$/i;
+
+const isGrant = (value: { readonly [key: string]: Json }): boolean =>
+  Object.hasOwn(value, "grant_type") || Object.hasOwn(value, "grantType");
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
@@ -19,10 +25,13 @@ const scrubJson = (value: Json): Json => {
 
   if (!isObject(value)) return value;
 
+  const grant = isGrant(value);
+  const secret = (key: string) => sensitive(key) || (grant && grantSecret.test(key));
+
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       key,
-      sensitive(key) && child !== null && child !== "" ? REDACTED : scrubJson(child),
+      secret(key) && child !== null && child !== "" ? REDACTED : scrubJson(child),
     ])
   );
 };

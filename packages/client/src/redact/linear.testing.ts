@@ -103,6 +103,34 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("unquoted values before a comma", repeated('"value":a,b ')),
   linearCase("names before an unclosed bracket", repeated('"name":"password","x":{')),
   linearCase("YAML names without a value", repeated("- name: token\n  b: c\n")),
+  linearCase("short password flags", repeated("unzip -P x ")),
+  linearCase("cookie flags without cookies", repeated("curl -b x ")),
+  linearCase("query keys", repeated("code=a&x=")),
+  linearCase("SecureString without a value", repeated("ConvertTo-SecureString ")),
+  linearCase("login calls", repeated("login(a, 'b', ")),
+  linearCase("login calls that never close", repeated("login(a, '")),
+  linearCase("INSERT heads", repeated("INTO a(password)VALUES(\n")),
+  linearCase("INSERT rows", (n) => `INTO a(b,password) VALUES ${repeated("('x','y'),")(n)}`),
+  linearCase(
+    "INSERT heads inside a row",
+    (n) => `INTO a(password) VALUES ${repeated("('INTO a(password)VALUES(1)'),")(n)}`
+  ),
+  linearCase("unclosed column lists", repeated("INTO a(b,")),
+  linearCase("dollar quotes that never close", (n) =>
+    Array.from({ length: Math.ceil(n / 24) }, (_, i) => `PASSWORD $a${i}$\n`).join("")
+  ),
+  linearCase("IDENTIFIED WITH a plugin", repeated("IDENTIFIED WITH a ")),
+  linearCase("YAML blocks between fields", repeated("- name: token\n  x: |\n    y\n")),
+  linearCase("triple quotes", repeated('password="""\\n')),
+  linearCase("mixed triple quotes", repeated(`password="""a password='''b `)),
+  linearCase("quoted keys above a value", repeated('"password":\n"a"\n')),
+  linearCase("multipart names", repeated('form-data; name="password"\n')),
+  linearCase("multipart parts", repeated('form-data; name="password"\n\na\n--b\n')),
+  linearCase("PuTTY line counts", repeated("Private-Lines: 99999\n")),
+  linearCase(
+    "private keys with a foreign END",
+    repeated("-----BEGIN PRIVATE KEY-----\n-----END-----\n")
+  ),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
 

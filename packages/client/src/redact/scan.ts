@@ -230,7 +230,20 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   return end;
 };
 
+const privateBegin = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/iy;
+
+const privateEnd = /----[- ]END[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/gi;
+
+/** Past the block that begins at `from`. A private key ends at its own END line only, or with the text. */
 export const pemEnd = (text: string, from: number): number => {
+  const body = endOf(privateBegin, text, from);
+
+  if (body > from) {
+    privateEnd.lastIndex = body;
+
+    return privateEnd.test(text) ? privateEnd.lastIndex : text.length;
+  }
+
   const end = text.indexOf("-----END", from);
 
   if (end < 0) return text.length;
@@ -239,11 +252,28 @@ export const pemEnd = (text: string, from: number): number => {
   return close < 0 ? text.length : close + 5;
 };
 
+// `"""`, `'''` and the same escaped: a TOML or Python string that runs over lines.
+const tripleQuote = /(\\{0,7}["'])\1\1/y;
+
+// Past a triple-quoted string; `start` when none opens there or it never closes.
+const tripleEnd = (text: string, start: number): number => {
+  const open = endOf(tripleQuote, text, start);
+
+  if (open === start) return start;
+  const quote = text.slice(start, open);
+  const close = nextQuote(text, quote, open);
+
+  return close < 0 ? start : close + quote.length;
+};
+
 export const valueEnd = (text: string, start: number, stop: Stop): number => {
+  const triple = tripleEnd(text, start);
+
+  if (triple > start) return triple;
   const open = openLength(text, start);
 
   if (text.startsWith("-----BEGIN", start + open)) {
-    const pemClose = pemEnd(text, start);
+    const pemClose = pemEnd(text, start + open);
 
     const end = text.startsWith(text.slice(start, start + open), pemClose)
       ? pemClose + open

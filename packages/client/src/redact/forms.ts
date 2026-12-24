@@ -8,6 +8,7 @@ import {
   lineEnd,
   marker,
   nextQuote,
+  openLength,
   type Range,
   recent,
   spaces,
@@ -44,22 +45,41 @@ export const isUserinfo = (text: string, match: RegExpExecArray, offset: number)
 
 // `sqlplus scott/tiger@db` and `jdbc:oracle:thin:scott/tiger@//h`: the match ends after the user's `/`.
 export const oracle =
-  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target|userid=))*[^\S\r\n]+(?=["']?\w))["']?[\w$#.-]{1,128}\//;
+  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target))*[^\S\r\n]+(?=["']?\w)(?:userid=)?)["']?[\w$#.-]{1,128}\//;
 
-const oraclePassword = /"[^"\r\n]{0,256}"|(?:[^\s"']{1,256}(?=@))|[^\s"'@]{1,256}/y;
+const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
 
-export const oracleCredential = (text: string, offset: number): Range | undefined =>
-  credential(text, offset, endOf(oraclePassword, text, offset));
+export const oracleCredential = (text: string, offset: number): Range | undefined => {
+  if (openLength(text, offset) === 0) {
+    return credential(text, offset, endOf(oraclePassword, text, offset));
+  }
+
+  const close = closeOf(text, offset, false);
+
+  return credential(text, offset, close > offset ? close : lineEnd(text, offset));
+};
 
 // `<password>`, `<wsse:Password Type="…">`, `<input value="…">`: the match ends after the name.
 export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=[\s>]|\\+[nrt])/;
 
-export const sql = /\b(?:PASSWORD|IDENTIFIED[^\S\r\n]+BY)(?=[^\S\r\n])/;
+export const sql =
+  /\b(?:PASSWORD(?=[^\S\r\n])|IDENTIFIED\s{1,16}(?:BY|(?:WITH|VIA)\s{1,16}["'`]?\w{1,64}["'`]?\s{1,16}(?:BY|AS|USING))(?:\s{1,16}PASSWORD)?(?=\s))/;
+
+/** `INTO users (email, password) VALUES`: the match ends before the first row. */
+export const insert =
+  /\bINTO\s{1,16}[\w.$"`[\]]{1,128}\s{0,16}\((?<columns>[^()]{1,1024})\)\s{0,16}VALUES\s{0,16}(?=\()/;
 
 export const bearer = /\b(?:Bearer|Basic)(?=[^\S\r\n]+[A-Za-z0-9+/_=.~-])/i;
 
 // A dotted name as one character class: a repeated group overflowed the regex stack (ENG-1516).
-export const call = /(?<call>(?<![\w.$])[A-Za-z_$][\w$.]*)\([^\S\r\n]*(?=\\*["'`])/;
+export const call = /(?<call>(?<![\w.$])[A-Za-z_$][\w$.]*)\(\s{0,64}(?=\\*["'`])/;
+
+const loginName = String.raw`(?:auth|log_?in|sign_?in|authenticate|(?:set|http)?_?basic_?auth|PSCredential|NetworkCredential)`;
+
+/** `login(user, "x")`: a call whose first argument is a name; `call` finds the quoted ones. */
+export const login = new RegExp(
+  String.raw`(?<login>(?<![\w$])${loginName})\(\s{0,64}(?=[A-Za-z_$][\w$.]{0,128}\s{0,64},\s{0,64}\\*["'\x60])`
+);
 
 // The quote's backslashes are read from the start of their run only (V-255).
 export const tuple =
@@ -388,15 +408,115 @@ export const bearerCredential = (text: string, match: RegExpExecArray, offset: n
 const sqlAssign = /(?:FOR[^\S\r\n]+[^\s=]{1,256}[^\S\r\n]*)?=[^\S\r\n]*/iy;
 
 // SQL quotes a password; prose such as "password is required" names one without giving it.
-const sqlValue = /["'`=]|FOR[^\S\r\n]|\[redacted\]/iy;
+const sqlValue = /["'`=]|FOR[^\S\r\n]|\[redacted\]|\$\w{0,64}\$|(?:E|N|U&)'/iy;
+
+const sqlGap = /\s{0,64}/y;
+
+// `E'…'`, `N'…'` and `U&'…'`: the letters belong to the quoted value.
+const sqlPrefix = /(?:E|N|U&)(?=')/iy;
+
+const dollarQuote = /\$\w{0,64}\$/y;
+
+const MAX_SQL_VALUE = 4096;
+
+// Past a quoted SQL value, also `$$…$$` and `$tag$…$tag$`; `start` when none is there.
+const sqlQuotedEnd = (text: string, start: number): number => {
+  const open = endOf(dollarQuote, text, start);
+
+  if (open > start) {
+    const close = text.slice(open, open + MAX_SQL_VALUE).indexOf(text.slice(start, open));
+
+    return close < 0 ? lineEnd(text, open) : open + close + open - start;
+  }
+
+  const quote = endOf(sqlPrefix, text, start);
+  const close = closeOf(text, quote, true);
+
+  return close > quote ? close : start;
+};
 
 export const sqlCredential = (text: string, match: RegExpExecArray, offset: number) => {
-  const after = endOf(spaces, text, offset);
+  const identified = /^IDENTIFIED/i.test(match[0]);
+  const below = identified ? endOf(sqlGap, text, offset) : offset;
+  const after = endOf(sqlValue, text, below) > below ? below : endOf(spaces, text, offset);
 
-  if (!/^IDENTIFIED/i.test(match[0]) && endOf(sqlValue, text, after) === after) return;
+  if (!identified && endOf(sqlValue, text, after) === after) return;
   const start = endOf(sqlAssign, text, after);
+  const prefixed = endOf(dollarQuote, text, start) > start || endOf(sqlPrefix, text, start) > start;
+  const quoted = prefixed ? sqlQuotedEnd(text, start) : start;
 
-  return credential(text, start, valueEnd(text, start, "sql"));
+  return credential(text, start, quoted > start ? quoted : valueEnd(text, start, "sql"));
+};
+
+// A placeholder or a keyword stands for a value: `?`, `$1`, `:password`, `NULL`.
+const sqlPlaceholder = /^(?:\?\d*|\$\d+|[:@]\w+|%s|%\(\w+\)s|NULL|DEFAULT|\[redacted\])$/i;
+
+// The end of one value of a row: the `,` or `)` after it, past nested calls; undefined when cut off.
+const rowValueEnd = (text: string, start: number): number | undefined => {
+  let depth = 0;
+
+  for (let at = start; at < Math.min(text.length, start + MAX_SQL_VALUE); at++) {
+    const char = text[at];
+    const close = char === "'" || char === '"' || char === "$" ? sqlQuotedEnd(text, at) : at;
+
+    if (close > at) at = close - 1;
+    else if (char === "(") depth++;
+    else if (depth === 0 && (char === "," || char === ")")) return at;
+    else if (char === ")") depth--;
+  }
+};
+
+const rowGap = /\s{0,64},\s{0,64}(?=\()/y;
+
+// A column's value from `start` to `stop`; a placeholder stays.
+const columnValue = (text: string, start: number, stop: number): ReadonlyArray<Range> => {
+  const value = text.slice(start, stop).trimEnd();
+
+  const range = sqlPlaceholder.test(value)
+    ? undefined
+    : credential(text, start, start + value.length);
+
+  return range === undefined ? [] : [range];
+};
+
+type Row = { readonly ranges: ReadonlyArray<Range>; readonly end: number | undefined };
+
+// The `hidden` columns of the row that opens at `offset`; no `end` when the row is cut off.
+const readRow = (text: string, hidden: ReadonlyArray<boolean>, offset: number): Row => {
+  const ranges: Range[] = [];
+
+  for (let at = offset, column = 0; ; column++) {
+    const start = endOf(sqlGap, text, at + 1);
+    const stop = rowValueEnd(text, start);
+
+    if (hidden[column] === true) {
+      ranges.push(...columnValue(text, start, stop ?? lineEnd(text, start)));
+    }
+
+    if (stop === undefined) return { ranges, end: undefined };
+
+    if (text[stop] === ")") return { ranges, end: stop + 1 };
+    at = stop;
+  }
+};
+
+/** The values of the credential columns in every row of an `INSERT`, and where the rows end. */
+export const insertCredentials = (text: string, columns: string, offset: number) => {
+  const hidden = columns.split(",").map((column) => sensitive(column));
+  const ranges: Range[] = [];
+  let end = offset;
+
+  for (let at = offset; hidden.includes(true) && text[at] === "(";) {
+    const row = readRow(text, hidden, at);
+
+    ranges.push(...row.ranges);
+
+    if (row.end === undefined) break;
+    end = row.end;
+    at = endOf(rowGap, text, end);
+  }
+
+  return { ranges, end };
 };
 
 const netrcEntry =
@@ -414,14 +534,48 @@ export const netrcCredential = (text: string, match: RegExpExecArray, offset: nu
 const nameVerb =
   /^(?:get|has|delete|remove|find|load|read|fetch|lookup|describe|list|create|generate|rotate|require|use)(?=[A-Z_]|$)/;
 
-/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument. */
+const isLogin = new RegExp(`^${loginName}$`, "i");
+
+const argumentGap = /\s{0,64},\s{0,64}(?=\\*["'`]|\[redacted\])/y;
+
+const loginUser = /[A-Za-z_$][\w$.]{0,128}/y;
+
+// Past the quoted argument at `start` and each one glued to it by a comma.
+const argumentsEnd = (text: string, start: number): number => {
+  let end = start;
+
+  for (let at = start; ;) {
+    const close = text.startsWith(marker, at) ? at + marker.length : closeOf(text, at, false);
+
+    if (close <= at) return at === start ? lineEnd(text, start) : end;
+    end = close;
+    at = endOf(argumentGap, text, end);
+
+    if (at === end) return end;
+  }
+};
+
+/** `login(user, "x")` and `auth("bob", "x")`: the arguments after the user's name. */
+export const loginCredential = (text: string, offset: number): Range | undefined => {
+  const quoted = closeOf(text, offset, false);
+  const user = quoted > offset ? quoted : endOf(loginUser, text, offset);
+  const start = endOf(argumentGap, text, user);
+
+  return start === user || user === offset
+    ? undefined
+    : credential(text, start, argumentsEnd(text, start));
+};
+
+/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the quoted arguments it starts with. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
   const last = name.slice(name.lastIndexOf(".") + 1);
+  const second = isLogin.test(last) ? loginCredential(text, offset) : undefined;
+
+  if (second !== undefined) return second;
 
   if (nameVerb.test(last) || !sensitive(last)) return;
-  const close = closeOf(text, offset, false);
 
-  return credential(text, offset, close > offset ? close : lineEnd(text, offset));
+  return credential(text, offset, argumentsEnd(text, offset));
 };
 
 /** `["password", "x"]` and argv text `[…, "--password", "x"]`: the element after a credential name. */

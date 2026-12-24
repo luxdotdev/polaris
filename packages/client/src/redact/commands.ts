@@ -14,7 +14,7 @@ import {
 } from "./scan.ts";
 
 export const flag =
-  /(?<![\w.-])(?:--[\w.-]+(?==|[^\S\r\n])|-[A-Za-z][\w.-]*(?==|[^\S\r\n]|$)|-[upUaw](?![\w.-]*=))/;
+  /(?<![\w.-])(?:--[\w.-]+(?==|[^\S\r\n])|-[A-Za-z][\w.-]*(?==|[^\S\r\n]|$)|-[upUPaw](?![\w.-]*=))/;
 
 export const netUse = /\bnet[^\S\r\n]+use\b/;
 
@@ -59,13 +59,34 @@ const passwordContext = new Map<string, PasswordContext>([
   [
     "-p",
     {
-      attached: /\b(?:mysql|mariadb)\w*\b[^\r\n]*$/i,
-      separate: /(?:\bsshpass[^\S\r\n]+|\b(?:login|mongo\w*)\b[^\r\n]*)$/,
+      attached:
+        /(?:\b(?:mysql|mariadb)\w*\b[^\r\n]*|\bsshpass[^\S\r\n]+(?:-v[^\S\r\n]+)?|\b(?:7z[ar]?|7zz|rar|unrar)[^\S\r\n][^\r\n;|&]*)$/i,
+      separate: /(?:\bsshpass[^\S\r\n]+(?:-v[^\S\r\n]+)?|\b(?:login|mongo\w*)\b[^\r\n]*)$/,
+    },
+  ],
+  [
+    "-P",
+    {
+      attached: /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n][^\r\n;|&]*$/,
+      separate: /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n][^\r\n;|&]*$/,
     },
   ],
   ["-a", { attached: /\bredis-cli\b[^\r\n]*$/, separate: /\bredis-cli\b[^\r\n]*$/ }],
   ["-w", { attached: /\bldap\w*\b[^\r\n]*$/, separate: /\bldap\w*\b[^\r\n]*$/ }],
 ]);
+
+// `http -a bob:x` is HTTPie's `-u`.
+const httpie = /(?:^|[\s;|&(])(?:https?|xhs?)[^\S\r\n][^\r\n;|]*$/;
+
+const curl = /\bcurl[^\S\r\n][^\r\n;|]*$/;
+
+// `curl -b 'a=1; b=x'` gives cookies; without an `=` the word names a cookie file.
+const cookieFlag = (text: string, index: number, start: number): Range | undefined => {
+  if (!curl.test(recent(text, index))) return;
+  const end = valueEnd(text, start, "word");
+
+  return text.slice(start, end).includes("=") ? credential(text, start, end) : undefined;
+};
 
 const passwordFlag = (
   text: string,
@@ -96,8 +117,39 @@ const shortFlag = (
 
   if (name === "-u" || name === "-U") return userCredential(text, start, tokens, name);
 
+  if (name === "-b") return cookieFlag(text, index, start);
+
+  if (name === "-a" && httpie.test(recent(text, index))) {
+    return userCredential(text, start, tokens, name);
+  }
+
   return passwordFlag(text, name, index, start, attached);
 };
+
+// openssl's `-passin env:NAME` says where the password is.
+const passwordSource = /(?:env|file|fd):|stdin\b/y;
+
+const switchValue = /^(?:on|off|true|false|yes|no|[01])$/i;
+
+const flagValue = (text: string, name: string, offset: number): Range | undefined => {
+  const start = endOf(spaces, text, offset + Number(text[offset] === "="));
+
+  if (/^-pass(?:in|out)?$/.test(name) && endOf(passwordSource, text, start) > start) return;
+
+  if (!name.startsWith("-D")) {
+    return credential(text, start, valueEnd(text, endOf(bearerValue, text, start), "assign"));
+  }
+
+  // A Java or CMake definition ends with its shell word, and may be a switch: `-DUSE_AUTH=ON`.
+  const end = valueEnd(text, start, "word");
+
+  return switchValue.test(text.slice(start, end)) ? undefined : credential(text, start, end);
+};
+
+const namesCredential = (name: string): boolean =>
+  sensitive(name) ||
+  /^-pass(?:in|out)$/.test(name) ||
+  (/^-D./.test(name) && sensitive(name.slice(2)));
 
 /** `--password x`, `-token x`, `-u user:pass`, `-phunter2`; an unknown flag is rescanned inside. */
 export const flagCredential = (
@@ -122,21 +174,22 @@ export const flagCredential = (
     return userCredential(text, start, tokens, name);
   }
 
-  if (sensitive(name)) {
-    const start = endOf(spaces, text, offset + Number(text[offset] === "="));
-
-    const range = credential(
-      text,
-      start,
-      valueEnd(text, endOf(bearerValue, text, start), "assign")
-    );
+  if (namesCredential(name)) {
+    const range = flagValue(text, name, offset);
 
     if (range !== undefined) return range;
   }
 
-  if (/^-[upUaw]/.test(name)) return shortFlag(text, name.slice(0, 2), index, index + 2, tokens);
+  if (/^-[upUPaw]/.test(name)) return shortFlag(text, name.slice(0, 2), index, index + 2, tokens);
   tokens.lastIndex = index + 1;
 };
+
+/** PowerShell's `ConvertTo-SecureString "x" -AsPlainText`; the match ends before the value. */
+export const secureString =
+  /\bConvertTo-SecureString[^\S\r\n]+(?:-String[^\S\r\n]+)?(?=["']|[^\s$(@-]{1,256}[^\S\r\n]+-(?:AsPlainText|Force)\b)/;
+
+export const secureStringCredential = (text: string, offset: number): Range | undefined =>
+  credential(text, offset, valueEnd(text, offset, "word"));
 
 export const configSet = /\bconfig(?:ure)?[^\S\r\n]+set(?=[^\S\r\n])/;
 

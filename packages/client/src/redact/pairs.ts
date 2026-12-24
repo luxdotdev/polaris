@@ -148,6 +148,19 @@ const isHeader = ({ text, label, separator, offset }: Pair): boolean => {
 
 const blockIndicator = /[|>][+-]?[1-9]?[+-]?[^\S\r\n]*(?=[\r\n]|$)/y;
 
+const lineGap = /\s{0,256}/y;
+
+// `"password":` with its JSON value on the next line, no deeper than the key (V-262).
+const nextLineValue = ({ text, before }: Pair, start: number): Range | undefined => {
+  if (!isQuote(openerOf(text, before))) return;
+  const at = endOf(lineGap, text, start);
+
+  if (isBracketValue(text, at)) return credential(text, at, bracketEnd(text, at));
+  const close = openLength(text, at) > 0 ? closeOf(text, at, false) : at;
+
+  return credential(text, at, close);
+};
+
 const blockValue = (pair: Pair, start: number): Range | undefined => {
   const { text, before } = pair;
   const indicator = endOf(blockIndicator, text, start);
@@ -157,8 +170,9 @@ const blockValue = (pair: Pair, start: number): Range | undefined => {
 
   const block = indentedBlock(text, indentOf(text, before), from, indicator === start);
 
-  if (block === undefined)
-    return indicator > start ? credential(text, start, indicator) : undefined;
+  if (block === undefined) {
+    return indicator > start ? credential(text, start, indicator) : nextLineValue(pair, start);
+  }
 
   return credential(text, indicator > start ? start : block.start, block.end);
 };
@@ -237,7 +251,8 @@ const nameField = /^(?:name|key|header|headername|field|param|parameter|variable
 const nameWord = /[^\s,;&"'`}>\]\\]{1,128}/y;
 
 // The sibling `value` of a name field, with no other field between them.
-const sibling = /[^{}<>[\]:=]{0,64}?(?<q>\\*["'`]?)(?:value|val)\k<q>[^\S\r\n]*(?<sep>[:=])/iy;
+const sibling =
+  /[^{}<>[\]:=]{0,64}?(?:(?<![\w.-])|(?<=\\[nrt]))(?<q>\\*["'`]?)(?:value|val)\k<q>[^\S\r\n]*(?<sep>[:=])/iy;
 
 // The next item of a YAML list: its `value` belongs to another name.
 const nextItem = /\n[^\S\r\n]*-\s/;
@@ -271,7 +286,7 @@ const siblingCredential = (pair: Pair, start: number): Range | undefined => {
   return credential(text, valueAt, nextIndex(attributeStop, text, from));
 };
 
-const valueField = /^(?:value|val)$/i;
+const valueField = /^(?:header)?val(?:ue)?$/i;
 
 const shortName = /^k$/i;
 
@@ -286,12 +301,27 @@ const fieldKey = /(\\{0,8}["'`]?)([\w.-]{1,128})\1[^\S\r\n]{0,16}:(?![:=])[^\S\r
 const bareField =
   /(?:[^,{}[\]\r\n\\]|,(?!\s{0,64}\\{0,8}["'`]?[\w.-]{1,64}\\{0,8}["'`]?\s{0,16}:)){0,512}/y;
 
-const MAX_FIELDS = 12;
+const MAX_FIELDS = 32;
 
-const MAX_BRACKET = 1024;
+const MAX_BRACKET = 2048;
+
+const mappingKey = /(?:^|\n)[^\S\r\n]*(?:-[^\S\r\n]+)*$/;
+
+// A YAML value runs to the end of its line, and a block under it to the first line as far left as its key.
+const mappingEnd = (text: string, start: number, column: number): number => {
+  const from = endOf(blockIndicator, text, start);
+
+  if (from > start || isBreak(text[start])) {
+    return indentedBlock(text, column, from)?.end ?? from;
+  }
+
+  return lineEnd(text, start);
+};
 
 // Past a field's value, or undefined when it does not end within the object.
-const fieldEnd = (text: string, start: number): number | undefined => {
+const fieldEnd = (text: string, start: number, mapping: number): number | undefined => {
+  if (mapping >= 0 && openLength(text, start) === 0) return mappingEnd(text, start, mapping);
+
   if (text.startsWith(marker, start)) return start + marker.length;
 
   if (openLength(text, start) > 0) {
@@ -319,17 +349,18 @@ const columnOf = (text: string, at: number): number => {
 
 type Field = { readonly label: string; readonly key: number; readonly value: number };
 
-/** The first field after the value at `start` that `wanted` accepts, in the same object or YAML mapping. */
+/** The first field after the value at `start` that `wanted` accepts by its key and value, in the same object or YAML mapping. */
 const fieldAfter = (
   pair: Pair,
   start: number,
-  wanted: (label: string) => boolean
+  wanted: (label: string, value: number) => boolean
 ): Field | undefined => {
   const { text, before } = pair;
   const column = columnOf(text, before);
+  const mapping = mappingKey.test(text.slice(Math.max(0, before - 256), before)) ? column : -1;
 
   for (let at = start, count = 0; count < MAX_FIELDS; count++) {
-    const end = fieldEnd(text, at);
+    const end = fieldEnd(text, at, mapping);
     const next = end === undefined ? at : endOf(fieldGap, text, end);
 
     if (end === undefined || next === end) return;
@@ -343,7 +374,7 @@ const fieldAfter = (
 
     if (byLine && text.slice(end, next).includes("\n") && columnOf(text, key) !== column) return;
 
-    if (wanted(label)) return { label, key, value: fieldKey.lastIndex };
+    if (wanted(label, fieldKey.lastIndex)) return { label, key, value: fieldKey.lastIndex };
     at = fieldKey.lastIndex;
   }
 };
@@ -377,14 +408,39 @@ const earlierCredential = (pair: Pair, name: string, start: number): Range | und
 
   if (pair.separator !== ":" || isBreak(text[start])) return;
   const names = shortValue.test(name) ? shortName : nameField;
-  const found = fieldAfter(pair, start, (label) => names.test(label));
 
-  if (found === undefined || !sensitive(fieldText(text, found.value))) return;
+  const found = fieldAfter(
+    pair,
+    start,
+    (label, value) => names.test(label) && sensitive(fieldText(text, value))
+  );
 
-  return pairValue(pair, start);
+  return found === undefined ? undefined : pairValue(pair, start);
+};
+
+// What may stand between a multipart field's name and its value: the rest of the part's headers.
+const partHeaders =
+  /[^\r\n\\]{0,256}(?:(?:\r?\n|(?:\\r)?\\n)[\w-]{1,64}:[^\r\n\\]{0,256}){0,8}(?:\r?\n|(?:\\r)?\\n){2}/y;
+
+const partEnd = /\r?\n--|(?:\\r)?\\n--/g;
+
+/** `form-data; name="password"`, a blank line and the value, up to the next boundary (V-262). */
+const partCredential = ({ text, before }: Pair, start: number): Range | undefined => {
+  if (!/form-data;[^\r\n]*$/i.test(text.slice(Math.max(0, before - 128), before))) return;
+
+  if (!sensitive(fieldText(text, start))) return;
+  const open = openLength(text, start);
+  const close = open > 0 ? closeOf(text, start, false) : endOf(nameWord, text, start);
+  const value = endOf(partHeaders, text, close);
+
+  return value === close ? undefined : credential(text, value, nextIndex(partEnd, text, value));
 };
 
 const fieldCredential = (pair: Pair, name: string, start: number): Range | undefined => {
+  const part = pair.separator === "=" ? partCredential(pair, start) : undefined;
+
+  if (part !== undefined) return part;
+
   if (nameField.test(name)) {
     return siblingCredential(pair, start) ?? laterCredential(pair, name, start);
   }
@@ -400,10 +456,54 @@ const colonEquals = (pair: Pair): Pair =>
     ? { ...pair, separator: "=", offset: pair.offset + 1 }
     : pair;
 
+// `code` and `key` are secret in a query: after `?` or `&`, or before the next `&key=` (V-258).
+const queryName = /^(?:code|key)$/i;
+
+const querySeparator = /(?:\?|(?<!&)&(?:(?:amp|#38|#x26);)?|\\u0026)$/i;
+
+const queryValue = /[^\s&=;,"'`<>]{1,512}&(?:amp;)?[\w.%[\]-]{1,128}=/y;
+
+const isQueryPair = ({ text, before, offset, separator }: Pair, name: string): boolean =>
+  separator === "=" &&
+  queryName.test(name) &&
+  (querySeparator.test(text.slice(Math.max(0, before - 6), before)) ||
+    endOf(queryValue, text, offset) > offset);
+
 const pathVariable = /^(?:OLD)?PWD$/;
 
 // `PWD=/home/bob/project`: an absolute path of two or more segments, nothing else.
 const workingDirectory = /(?:~|\/[\w.@%+-]+)(?:\/[\w.@%+-]+)+\/?(?=[\s"']|$)/y;
+
+const lineCount = /\d{1,5}(?!\d)/y;
+
+const puttyHeader = /[\w-]{1,64}:/y;
+
+const eachBreak = /\r?\n|(?:\\r)?\\n/g;
+
+/** PuTTY's `Private-Lines: 14`: that many lines after it are the key (V-262). */
+const puttyKey = (text: string, start: number): Range | undefined => {
+  const end = endOf(lineCount, text, start);
+  const count = Number(text.slice(start, end));
+  let from = -1;
+  let to = end;
+
+  eachBreak.lastIndex = end;
+
+  for (let line = 0; line <= count; line++) {
+    const next = eachBreak.exec(text);
+
+    if (line > 0) to = next?.index ?? text.length;
+
+    if (next === null) break;
+
+    if (line === 0) from = eachBreak.lastIndex;
+
+    // Base64 holds no colon: the next header ends the key early, as after a first redaction.
+    if (endOf(puttyHeader, text, eachBreak.lastIndex) > eachBreak.lastIndex) break;
+  }
+
+  return end === start || from < 0 ? undefined : credential(text, from, to);
+};
 
 /** The range of a credential under the key that `pair` names, if it names one. */
 export const pairCredential = (found: Pair): Range | undefined => {
@@ -417,11 +517,13 @@ export const pairCredential = (found: Pair): Range | undefined => {
   const name = keyName(text, label, before);
   const start = valueStart(pair);
 
+  if (/^private-lines$/i.test(name)) return puttyKey(text, start);
+
   const named = (candidate: string) =>
     sensitiveName(text, candidate.replace(sourceFile, ""), before);
 
   // `C:\temp\token=` is a path, not an escaped `\t` before `oken`.
-  if (!named(name) && !named(decodeLabel(label))) {
+  if (!named(name) && !named(decodeLabel(label)) && !isQueryPair(pair, name)) {
     return fieldCredential(pair, name, start) ?? keyRange;
   }
 

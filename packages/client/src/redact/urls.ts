@@ -15,7 +15,7 @@ const encodedAmpersand = String.raw`&(?:amp|#0{0,4}38|#x0{0,4}26);|\\+u0026`;
 const encodedEquals = "&(?:equals|#0{0,4}61|#x0{0,4}3d);";
 
 // `&`, `#` or `;`, but not those of an encoded `=`.
-const pairMark = `&(?!(?:equals|#0{0,4}61|#x0{0,4}3d);)|(?<!&)#|(?<!&(?:equals|#0{0,4}61|#x0{0,4}3d));`;
+const pairMark = `&(?!(?:equals|#0{0,4}61|#x0{0,4}3d);)|#(?!(?:0{0,4}61|x0{0,4}3d);)|(?<!&(?:equals|#0{0,4}61|#x0{0,4}3d));`;
 
 const commaPair = String.raw`,(?=[\w.%+-]+=)`;
 
