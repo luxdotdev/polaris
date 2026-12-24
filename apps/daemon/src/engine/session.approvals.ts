@@ -17,6 +17,76 @@ import { workingTurn } from "../store/model.ts";
 /** Turns an answer naming the recorded labels into one naming the labels the asker offered. */
 export type ExactAnswer = (decision: ApprovalDecision) => ApprovalDecision;
 
+type Answer = Extract<ApprovalDecision, { readonly _tag: "Answer" }>;
+
+type Selection = { readonly label: string; readonly rest: Selection | null };
+
+type SelectionParse = Selection | "ambiguous";
+
+const SEPARATOR = ", ";
+
+const parseAt = (
+  text: string,
+  start: number,
+  labels: Iterable<string>,
+  suffixes: ReadonlyMap<number, SelectionParse>
+): SelectionParse | undefined => {
+  let selection: Selection | undefined;
+
+  for (const label of labels) {
+    if (!text.startsWith(label, start)) continue;
+    const end = start + label.length;
+    // The whole-text match at offset zero is counted separately.
+    const rest = end === text.length && start > 0 ? null : suffixes.get(end + SEPARATOR.length);
+
+    if (rest === undefined || (rest !== null && !text.startsWith(SEPARATOR, end))) continue;
+
+    if (selection !== undefined || rest === "ambiguous") return "ambiguous";
+    selection = { label, rest };
+  }
+
+  return selection;
+};
+
+/** Check the whole label first, then look for competing parses from the last separator back. */
+const parseSelection = (
+  text: string,
+  labels: ReadonlySet<string> | ReadonlyMap<string, string>,
+  multiSelect: boolean
+): SelectionParse | undefined => {
+  const whole = labels.has(text) ? { label: text, rest: null } : undefined;
+
+  if (!multiSelect || labels.size === 0 || !text.includes(SEPARATOR)) return whole;
+  const starts = [0];
+
+  for (let comma = text.indexOf(SEPARATOR); comma !== -1;) {
+    const start = comma + SEPARATOR.length;
+    starts.push(start);
+    comma = text.indexOf(SEPARATOR, start);
+  }
+
+  const suffixes = new Map<number, SelectionParse>();
+
+  for (const start of starts.reverse()) {
+    const parsed = parseAt(text, start, labels.keys(), suffixes);
+
+    if (parsed !== undefined) suffixes.set(start, parsed);
+  }
+
+  const split = suffixes.get(0);
+
+  if (split === undefined) return whole;
+
+  return whole === undefined ? split : "ambiguous";
+};
+
+const answerLines = (text: string, count: number): ReadonlyArray<string> | null => {
+  if (count === 1) return [text];
+  const lines = text.split("\n");
+
+  return lines.length === count ? lines : null;
+};
+
 /** `labels` redacted, each still telling its option apart: two secrets don't both read `[secret]`. */
 const shownLabels = (labels: ReadonlyArray<string>, redact: (text: string) => string) => {
   const taken = new Set(labels.filter((label) => redact(label) === label));
@@ -77,26 +147,34 @@ export const redactQuestions = (
 
   const labelIn = (text: string, q: number) => offered[q]?.get(text) ?? text;
 
-  // A Client that sends only text joins several picks with ", ", and several questions by line.
-  const picksIn = (text: string, q: number) => {
-    const picks = text.split(", ");
+  const picksIn = (text: string, q: number, chosen: ReadonlyArray<string> | undefined) => {
+    if (chosen !== undefined && chosen.length > 0) {
+      return text === chosen.join(SEPARATOR)
+        ? chosen.map((pick) => labelIn(pick, q)).join(SEPARATOR)
+        : text;
+    }
 
-    return questions[q]?.multiSelect === true && picks.every((pick) => offered[q]?.has(pick))
-      ? picks.map((pick) => labelIn(pick, q)).join(", ")
-      : labelIn(text, q);
+    const parsed = parseSelection(text, offered[q]!, questions[q]?.multiSelect === true);
+
+    if (parsed === undefined || parsed === "ambiguous") return text;
+    const labels = [];
+
+    for (let pick: Selection | null = parsed; pick !== null; pick = pick.rest) {
+      labels.push(labelIn(pick.label, q));
+    }
+
+    return labels.join(SEPARATOR);
   };
 
-  const textOf = (text: string) => {
-    if (offered.length === 1) return picksIn(text, 0);
-    const lines = text.split("\n");
-
-    return lines.length === offered.length ? lines.map(picksIn).join("\n") : text;
-  };
+  const textOf = ({ text, answers }: Answer) =>
+    answerLines(text, offered.length)
+      ?.map((line, q) => picksIn(line, q, answers?.[q]))
+      .join("\n") ?? text;
 
   const exact: ExactAnswer = (decision) =>
     ApprovalDecision.guards.Answer(decision)
       ? ApprovalDecision.cases.Answer.make({
-          text: textOf(decision.text),
+          text: textOf(decision),
           ...(decision.answers !== undefined && {
             answers: decision.answers.map((picks, q) => picks.map((pick) => labelIn(pick, q))),
           }),
@@ -108,8 +186,30 @@ export const redactQuestions = (
   return { options, questions, exact: changed ? exact : null };
 };
 
+const ambiguousAnswer = (
+  questions: ReadonlyArray<ApprovalQuestion>,
+  decision: Answer,
+  claude: boolean
+) => {
+  const lines = answerLines(decision.text, questions.length);
+  const trimsLines = claude && questions.length > 1 && lines !== null;
+
+  return questions.some((question, q) => {
+    if (!question.multiSelect || (decision.answers?.[q]?.length ?? 0) > 0) return false;
+    const labels = new Set(question.options.map(({ label }) => label));
+    const text = lines?.[q] ?? decision.text;
+
+    if (parseSelection(text, labels, true) === "ambiguous") return true;
+
+    // Claude trims text for each question when the line count matches.
+    const trimmed = trimsLines ? text.trim() : text;
+
+    return trimmed !== text && parseSelection(trimmed, labels, true) === "ambiguous";
+  });
+};
+
 /** Why a text Answer can't close `request`, or null when it can. */
-const answerRefusal = (request: ApprovalRequest | undefined) => {
+const answerRefusal = (request: ApprovalRequest | undefined, decision: Answer, claude: boolean) => {
   if (request?.grant !== undefined) return "a Grant Approval takes an allow or a deny";
 
   if (request?.profileAttach !== undefined)
@@ -119,6 +219,9 @@ const answerRefusal = (request: ApprovalRequest | undefined) => {
     return "a Data Source Approval takes an allow or a deny";
 
   if (request?.origin !== undefined) return "an Origin Approval takes an allow or a deny";
+
+  if (request?.kind === "question" && ambiguousAnswer(request.questions, decision, claude))
+    return "This answer is ambiguous. Pick the options instead.";
 
   return request?.kind === "secret" ? "a Secret Request takes a secret or a decline" : null;
 };
@@ -198,7 +301,7 @@ export const decisionRefusal = (
 
       return secret ? "a Secret Request takes a secret or a decline" : null;
     },
-    Answer: () => answerRefusal(request),
+    Answer: (answer) => answerRefusal(request, answer, record.session.harness === "claude"),
     Deny: () => null,
     Provided: () => (secret ? null : `request ${requestId} is not a Secret Request`),
   });
