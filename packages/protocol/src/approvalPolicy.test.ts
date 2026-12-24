@@ -160,6 +160,14 @@ describe("what an approval shows and what it leaves out (V-542, V-547, V-556)", 
       of("tool", { textExact: false }),
       "Part of this request is hidden because it holds a secret.",
     ],
+    // V-547: a cut attach command says neither, so only its own card offers Approve.
+    [
+      "a profile attach that leaves arguments out",
+      of("tool", {
+        profileAttach: { pid: 42, command: "node app …", runtime: "node", seconds: 5 },
+      }),
+      "Some of this request isn't shown.",
+    ],
     [
       "a write with a hidden literal",
       write({ statement: { ...statement, hidden: [{ start: 0, end: 1 }] } }),

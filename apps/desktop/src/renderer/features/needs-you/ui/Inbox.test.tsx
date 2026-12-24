@@ -137,6 +137,7 @@ test("inspector approval never offers Always here", () => {
   const card = mount({
     ...base,
     kind: "tool",
+    textExact: true,
     title: "Profile Node process 42 for 5 s",
     detail:
       "node server.js · pid 42 · Node · profile for 5 s\nwhile attached, any local process can run code in it",
