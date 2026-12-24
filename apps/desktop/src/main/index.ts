@@ -74,6 +74,7 @@ import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
 import { registerLanguageIpc } from "./ipc/languages.ts";
+import { endLinksWithPage } from "./ipc/linkedDevices.ts";
 import { optionalLanguageCredential } from "./languages/optionalCredential.ts";
 import { optionalUserKey } from "./userKey.ts";
 import { LanguageIdentityEpochs } from "./languages/identityEpochs.ts";
@@ -734,6 +735,7 @@ const start = async () => {
   });
 
   watchWindowCrashes(win.webContents, recordCrash);
+  endLinksWithPage(win.webContents, (cancel) => void clientRuntime.runFork(cancel));
   const daemonCrashes = followDaemonCrashes(crashPrompts.offer);
   win.webContents.once("did-finish-load", () => clientRuntime.runFork(daemonCrashes));
 
