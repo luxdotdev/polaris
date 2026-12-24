@@ -81,3 +81,40 @@ test("attributes hide the value of a sensitive name/value pair, tuple or mixed a
     headers: ["accept", "json", "x-api-key", "[redacted]"],
   });
 });
+
+// V-256 (ENG-1643): short and prefixed name/value keys, in any order.
+test("attributes hide the value beside a sensitive name under any spelling of the pair", () => {
+  const pairs: ReadonlyArray<readonly [string, string, string]> = [
+    ["name", "DB_PASSWORD", "val"],
+    ["header.name", "x-api-key", "header.value"],
+    ["k", "password", "v"],
+    ["env_name", "API_TOKEN", "env_value"],
+  ];
+
+  for (const [nameKey, name, valueKey] of pairs) {
+    const items = [
+      { key: valueKey, value: { stringValue: "hunter2" } },
+      { key: nameKey, value: { stringValue: name } },
+    ];
+
+    expect(attributes(items), nameKey).toEqual({ [valueKey]: "[redacted]", [nameKey]: name });
+  }
+});
+
+test("attributes keep a value whose own name is harmless", () => {
+  const items = [
+    { key: "request.header.name", value: { stringValue: "x-api-key" } },
+    { key: "response.header.value", value: { stringValue: "json" } },
+    { key: "k", value: { stringValue: "page" } },
+    { key: "v", value: { stringValue: "2" } },
+    { key: "name", value: { stringValue: "session" } },
+  ];
+
+  expect(attributes(items)).toEqual({
+    "request.header.name": "x-api-key",
+    "response.header.value": "json",
+    k: "page",
+    v: "2",
+    name: "session",
+  });
+});

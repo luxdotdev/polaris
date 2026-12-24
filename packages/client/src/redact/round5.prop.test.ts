@@ -76,6 +76,38 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   ["V-260", "sqlplus -S scott/hunter2@db @run.sql", "sqlplus -S scott/[redacted]@db @run.sql"],
   ["V-260", 'sqlplus scott/"hun@ter2"@db', "sqlplus scott/[redacted]@db"],
   ["V-260", "sqlplus scott/hunter2", "sqlplus scott/[redacted]"],
+  [
+    "V-256",
+    '{"value":"hunter2","name":"DB_PASSWORD"}',
+    '{"value":[redacted],"name":"DB_PASSWORD"}',
+  ],
+  [
+    "V-256",
+    '{"name":"DB_PASSWORD","description":"x","value":"hunter2"}',
+    '{"name":"DB_PASSWORD","description":"x","value":[redacted]}',
+  ],
+  [
+    "V-256",
+    '{"name":"DB_PASSWORD","tags":["a"],"on":true,"value":"hunter2","n":1}',
+    '{"name":"DB_PASSWORD","tags":["a"],"on":true,"value":[redacted],"n":1}',
+  ],
+  ["V-256", '{"key":"password","val":"hunter2"}', '{"key":"password","val":[redacted]}'],
+  ["V-256", '{"k":"password","v":"hunter2"}', '{"k":"password","v":[redacted]}'],
+  [
+    "V-256",
+    '{\\"value\\":\\"hunter2\\",\\"name\\":\\"DB_PASSWORD\\"}',
+    '{\\"value\\":[redacted],\\"name\\":\\"DB_PASSWORD\\"}',
+  ],
+  [
+    "V-256",
+    "- name: DB_PASSWORD\n  description: the db, main\n  value: hunter2\n- value: y",
+    "- name: DB_PASSWORD\n  description: the db, main\n  value: [redacted]\n- value: y",
+  ],
+  [
+    "V-256",
+    "- value: hunter2\n  name: DB_PASSWORD\n- value: y",
+    "- value: [redacted]\n  name: DB_PASSWORD\n- value: y",
+  ],
 ];
 
 test.each(proofs)("%s: %j keeps only the text around its credential", (_id, input, expected) => {
@@ -86,7 +118,9 @@ propTest(
   "redactText removes every ENG-1643 proof in any surrounding text",
   prOptions,
   property(gen.constantFrom(...proofs), filler, filler, ([id, input], pre, post) => {
-    const once = redactText(`${pre}${input}${post}`);
+    // A YAML item starts its line: its fields are told by their column.
+    const before = input.startsWith("- ") ? "\n" : pre;
+    const once = redactText(`${before}${input}${post}`);
 
     expect(once, id).not.toMatch(/hunter2|hun@ter2|abcDEF123/);
     expect(redactText(once), `${id} idempotent`).toBe(once);
@@ -114,6 +148,16 @@ const visible = [
   "sqlplus /nolog",
   "sqlplus / as sysdba @run.sql",
   "jdbc:oracle:thin:@//h:1521/x",
+  // V-256: values under a harmless name, or in another object, item or mapping.
+  '{"value":3,"name":"tokens","key":"page"}',
+  '{"v":2,"name":"session","at":1}',
+  '{"k":"v","value":"keep"}',
+  "value: 3 name: token",
+  '[{"value":"keep","n":1},{"name":"token"}]',
+  '[{"name":"token","n":1},{"name":"x","value":"keep"}]',
+  '{"value":"keep","nested":{"name":"token"}}',
+  "env:\n  name: password\nother: 1\nvalue: 3",
+  "- name: token\n- name: x\n  value: y",
 ];
 
 propTest(

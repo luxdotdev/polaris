@@ -65,22 +65,51 @@ const arrayValue = (value: OtlpValue): Schema.Json => {
   return pairValues(value) ?? (value.arrayValue?.values ?? []).map(attributeValue);
 };
 
-const nameKey = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
+const nameKey = /^(.*[._-])?(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
 
-// `{name: "DB_PASSWORD", value: "x"}`: a sensitive name hides its sibling `value`.
-const namesSecret = (items: ReadonlyArray<OtlpAttribute>): boolean =>
-  items.some(
-    ({ key, value }) =>
-      nameKey.test(key) && value?.stringValue !== undefined && sensitive(value.stringValue)
-  );
+const valueKey = /^(.*[._-])?(?:value|val)$/i;
+
+const shortNameKey = /^(.*[._-])?k$/i;
+
+const shortValueKey = /^(.*[._-])?v$/i;
+
+// The prefixes under which `names` holds a credential's name: `header.` for `header.name`.
+const secretPrefixes = (
+  items: ReadonlyArray<OtlpAttribute>,
+  names: RegExp
+): ReadonlySet<string> => {
+  const prefixes = items.flatMap(({ key, value }) => {
+    const match = value?.stringValue === undefined ? null : names.exec(key);
+
+    return match !== null && sensitive(value?.stringValue ?? "") ? [match[1] ?? ""] : [];
+  });
+
+  return new Set(prefixes);
+};
+
+/** `{header.name: "x-api-key", header.value: "x"}`, `{k: "password", v: "x"}`: the name hides its value. */
+const namedSecrets = (items: ReadonlyArray<OtlpAttribute>): ((key: string) => boolean) => {
+  const long = secretPrefixes(items, nameKey);
+  const short = secretPrefixes(items, shortNameKey);
+
+  if (long.size === 0 && short.size === 0) return () => false;
+
+  const names = (key: string, pattern: RegExp, prefixes: ReadonlySet<string>) => {
+    const match = pattern.exec(key);
+
+    return match !== null && prefixes.has(match[1] ?? "");
+  };
+
+  return (key) => names(key, valueKey, long) || names(key, shortValueKey, short);
+};
 
 export const attributes = (items: ReadonlyArray<OtlpAttribute> = []): TraceAttributes => {
-  const pairSecret = namesSecret(items);
+  const named = namedSecrets(items);
 
   return Object.fromEntries(
     items.map(({ key, value }) => [
       key,
-      sensitive(key) || (pairSecret && /^value$/i.test(key)) ? "[redacted]" : attributeValue(value),
+      sensitive(key) || named(key) ? "[redacted]" : attributeValue(value),
     ])
   );
 };

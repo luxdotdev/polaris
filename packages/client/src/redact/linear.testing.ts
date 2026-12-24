@@ -99,6 +99,11 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("bare sk- prefixes", repeated("sk-a-")),
   linearCase("logins after a command", repeated("ssh bob:x@h ")),
   linearCase("Oracle commands without a login", repeated("sqlplus -s ")),
+  linearCase("values before other fields", repeated('{"value":1,"b":"c",')),
+  linearCase("unquoted values before a comma", repeated('"value":a,b ')),
+  linearCase("names before an unclosed bracket", repeated('"name":"password","x":{')),
+  linearCase("YAML names without a value", repeated("- name: token\n  b: c\n")),
+  linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */

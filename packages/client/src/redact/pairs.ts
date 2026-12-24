@@ -237,7 +237,10 @@ const nameField = /^(?:name|key|header|headername|field|param|parameter|variable
 const nameWord = /[^\s,;&"'`}>\]\\]{1,128}/y;
 
 // The sibling `value` of a name field, with no other field between them.
-const sibling = /[^{}<>[\]:=]{0,64}?(?<q>\\*["'`]?)value\k<q>[^\S\r\n]*(?<sep>[:=])/iy;
+const sibling = /[^{}<>[\]:=]{0,64}?(?<q>\\*["'`]?)(?:value|val)\k<q>[^\S\r\n]*(?<sep>[:=])/iy;
+
+// The next item of a YAML list: its `value` belongs to another name.
+const nextItem = /\n[^\S\r\n]*-\s/;
 
 /** `{"name":"DB_PASSWORD","value":"x"}`, `- name: X\n  value: x`, `<add key="Password" value="x"/>`. */
 const siblingCredential = (pair: Pair, start: number): Range | undefined => {
@@ -249,10 +252,10 @@ const siblingCredential = (pair: Pair, start: number): Range | undefined => {
   sibling.lastIndex = close;
   const match = sibling.exec(text);
 
-  if (match === null) return;
+  if (match === null || nextItem.test(match[0])) return;
   const offset = sibling.lastIndex;
   const separator = match.groups?.sep ?? "=";
-  const before = match.index + match[0].search(/value/i);
+  const before = match.index + match[0].search(/val/i);
   const valuePair = { text, label: "value", before, offset, separator };
   const valueAt = valueStart(valuePair);
 
@@ -266,6 +269,129 @@ const siblingCredential = (pair: Pair, start: number): Range | undefined => {
   const from = text.startsWith(marker, valueAt) ? valueAt + marker.length : valueAt;
 
   return credential(text, valueAt, nextIndex(attributeStop, text, from));
+};
+
+const valueField = /^(?:value|val)$/i;
+
+const shortName = /^k$/i;
+
+const shortValue = /^v$/i;
+
+// A comma or a line break before the next field; `\n` too, in escaped text.
+const fieldGap = /(?:[^\S\r\n]|\\[rt]){0,64}(?:,|\r?\n|\\n)(?:\s|\\[nrt]){0,256}/y;
+
+const fieldKey = /(\\{0,8}["'`]?)([\w.-]{1,128})\1[^\S\r\n]{0,16}:(?![:=])[^\S\r\n]{0,64}/y;
+
+// An unquoted value: a comma ends it only before another field.
+const bareField =
+  /(?:[^,{}[\]\r\n\\]|,(?!\s{0,64}\\{0,8}["'`]?[\w.-]{1,64}\\{0,8}["'`]?\s{0,16}:)){0,512}/y;
+
+const MAX_FIELDS = 12;
+
+const MAX_BRACKET = 1024;
+
+// Past a field's value, or undefined when it does not end within the object.
+const fieldEnd = (text: string, start: number): number | undefined => {
+  if (text.startsWith(marker, start)) return start + marker.length;
+
+  if (openLength(text, start) > 0) {
+    const close = closeOf(text, start, false);
+
+    return close > start ? close : undefined;
+  }
+
+  if (!isBracketValue(text, start)) return endOf(bareField, text, start);
+  const window = text.slice(start, start + MAX_BRACKET);
+  const close = bracketEnd(window, 0);
+
+  return close < window.length ? start + close : undefined;
+};
+
+// The column a key starts in, or -1 when its line starts too far back.
+const columnOf = (text: string, at: number): number => {
+  const from = Math.max(0, at - 256);
+  const line = text.slice(from, at).lastIndexOf("\n");
+
+  if (line < 0) return from === 0 ? at : -1;
+
+  return at - from - line - 1;
+};
+
+type Field = { readonly label: string; readonly key: number; readonly value: number };
+
+/** The first field after the value at `start` that `wanted` accepts, in the same object or YAML mapping. */
+const fieldAfter = (
+  pair: Pair,
+  start: number,
+  wanted: (label: string) => boolean
+): Field | undefined => {
+  const { text, before } = pair;
+  const column = columnOf(text, before);
+
+  for (let at = start, count = 0; count < MAX_FIELDS; count++) {
+    const end = fieldEnd(text, at);
+    const next = end === undefined ? at : endOf(fieldGap, text, end);
+
+    if (end === undefined || next === end) return;
+    fieldKey.lastIndex = next;
+    const match = fieldKey.exec(text);
+    const label = match?.[2];
+
+    if (match === null || label === undefined) return;
+    const key = next + (match[1]?.length ?? 0);
+    const byLine = !text.slice(end, next).includes(",");
+
+    if (byLine && text.slice(end, next).includes("\n") && columnOf(text, key) !== column) return;
+
+    if (wanted(label)) return { label, key, value: fieldKey.lastIndex };
+    at = fieldKey.lastIndex;
+  }
+};
+
+const fieldText = (text: string, start: number): string => {
+  const open = openLength(text, start);
+  const end = open > 0 ? closeOf(text, start, false) : endOf(nameWord, text, start);
+
+  return text.slice(start + open, Math.max(start + open, end - open));
+};
+
+/** `{"name":"DB_PASSWORD","type":"env","value":"x"}` and `{"k":"password","v":"x"}` (V-256). */
+const laterCredential = (pair: Pair, name: string, start: number): Range | undefined => {
+  const { text } = pair;
+
+  if (pair.separator !== ":" || !sensitive(fieldText(text, start))) return;
+  const wanted = shortName.test(name) ? shortValue : valueField;
+  const found = fieldAfter(pair, start, (label) => wanted.test(label));
+
+  if (found === undefined) return;
+
+  return pairValue(
+    { text, label: found.label, before: found.key, offset: found.value, separator: ":" },
+    found.value
+  );
+};
+
+/** `{"value":"x","name":"DB_PASSWORD"}`: the value stands before the name that makes it secret. */
+const earlierCredential = (pair: Pair, name: string, start: number): Range | undefined => {
+  const { text } = pair;
+
+  if (pair.separator !== ":" || isBreak(text[start])) return;
+  const names = shortValue.test(name) ? shortName : nameField;
+  const found = fieldAfter(pair, start, (label) => names.test(label));
+
+  if (found === undefined || !sensitive(fieldText(text, found.value))) return;
+
+  return pairValue(pair, start);
+};
+
+const fieldCredential = (pair: Pair, name: string, start: number): Range | undefined => {
+  if (nameField.test(name)) {
+    return siblingCredential(pair, start) ?? laterCredential(pair, name, start);
+  }
+
+  if (shortName.test(name)) return laterCredential(pair, name, start);
+
+  if (valueField.test(name) || shortValue.test(name)) return earlierCredential(pair, name, start);
 };
 
 // `key := value` assigns like `=`.
@@ -296,7 +422,7 @@ export const pairCredential = (found: Pair): Range | undefined => {
 
   // `C:\temp\token=` is a path, not an escaped `\t` before `oken`.
   if (!named(name) && !named(decodeLabel(label))) {
-    return nameField.test(name) ? (siblingCredential(pair, start) ?? keyRange) : keyRange;
+    return fieldCredential(pair, name, start) ?? keyRange;
   }
 
   if (sourceFile.test(label) && endOf(location, text, pair.offset) > pair.offset) return keyRange;
