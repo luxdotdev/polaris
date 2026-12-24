@@ -5,7 +5,7 @@
  */
 import type { SelfSpan, TraceAttributes } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { redactText } from "../redact.ts";
+import { redactText } from "../redact/index.ts";
 import { joinArguments } from "./logText.ts";
 
 export type LogLevel = "warn" | "error";

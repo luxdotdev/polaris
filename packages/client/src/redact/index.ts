@@ -43,9 +43,11 @@ import {
   numbered,
   pemEnd,
   type Range,
+  scanApart,
   spacedCredential,
   valueEnd,
 } from "./scan.ts";
+import { shellReader, type ShellReader, type Span } from "./shell.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -223,10 +225,16 @@ type Scan = {
   tokens: Tokens;
   chunks: string[] | undefined;
   copied: number;
-  /** An element's credentials ahead of the scan, by start: the text between is scanned as usual. */
+  /** Credentials ahead of the scan, the nearest last: the text between is scanned as usual. */
   readonly ahead: Range[];
   /** Where the rows of the last `INSERT` end. */
   rowsEnd: number;
+  /** What stays hidden of a range that holds code of a command (V-547). */
+  readonly shell: ShellReader;
+  /** The text is known to be a shell command. */
+  readonly command: boolean;
+  /** How many more characters may be read again, from inside a match. */
+  readonly reread: { left: number };
 };
 
 const push = (scan: Scan, kept: string, replaced: string) => {
@@ -244,62 +252,185 @@ const failClosed = (text: string, scan: Scan, from: number) => {
   scan.tokens = { ...scan.tokens, pattern: new RegExp(pattern.source, pattern.flags) };
 };
 
-const redactUrl = (text: string, match: RegExpExecArray, url: string, scan: Scan) => {
-  const safeUrl = scrubUrl(url);
-
-  if (url === safeUrl) return;
-  push(scan, text.slice(scan.copied, match.index), safeUrl);
-  scan.copied = scan.tokens.pattern.lastIndex;
-};
-
 // A range grown over the ones ahead that it runs into, or cut where an element's content follows.
 const absorb = (text: string, range: Range, { ahead }: Scan): Range => {
-  const next = ahead[0];
+  const next = ahead.at(-1);
 
-  if (next?.whole === true && next.start === range.start) return ahead.shift() ?? range;
+  if (next?.whole === true && next.start === range.start) return ahead.pop() ?? range;
   let end = range.end;
 
-  while (ahead[0] !== undefined && ahead[0].start < end) {
-    const { after } = ahead[0];
+  for (let over = next; over !== undefined && over.start < end; over = ahead.at(-1)) {
+    const { after } = over;
 
     if (after !== undefined && after > range.start) {
       end = after;
       break;
     }
 
-    end = Math.max(end, ahead.shift()?.end ?? end);
+    end = Math.max(end, over.end);
+    ahead.pop();
   }
 
   return end === range.end ? range : (credential(text, range.start, end) ?? range);
 };
 
-const redactRange = (text: string, found: Range, scan: Scan) => {
-  const range = absorb(text, found, scan);
+// The nearest range is taken from the end. Not `push(...ranges)`: a long list overflows the stack.
+const addAhead = ({ ahead }: Scan, ranges: ReadonlyArray<Range>) => {
+  if (ranges.length === 0) return;
+
+  for (const range of ranges) ahead.push(range);
+  ahead.sort((a, b) => b.start - a.start);
+};
+
+/** The key a value stands under, and whether the value ends with its shell word. */
+type Named = { readonly key?: number; readonly word: boolean };
+
+// What is left of a value stands near the scan: only the few ranges before its last part move.
+const addValues = ({ ahead }: Scan, values: ReadonlyArray<Span>) => {
+  const last = values.at(-1)?.start ?? 0;
+  const near: Range[] = values.map((value) => ({ ...value, clipped: true }));
+
+  for (let next = ahead.at(-1); next !== undefined && next.start < last; next = ahead.at(-1)) {
+    near.push(next);
+    ahead.pop();
+  }
+
+  near.sort((a, b) => b.start - a.start);
+
+  for (const range of near) ahead.push(range);
+};
+
+/** Hide a range; false when it holds code: the values around that go ahead of the scan (V-547). */
+const redactRange = (text: string, found: Range, scan: Scan, named: Named): boolean => {
+  if (found.keep !== true && found.clipped !== true) {
+    const values = scan.shell({ start: found.start, end: found.end, ...named });
+
+    if (values !== undefined) {
+      addValues(scan, values);
+
+      return false;
+    }
+  }
+
+  const range = found.clipped === true ? found : absorb(text, found, scan);
   const kept = text.slice(scan.copied, range.start);
 
   push(scan, kept, range.keep === true ? text.slice(range.start, range.end) : marker);
   scan.copied = range.end;
+
+  return true;
 };
 
-// Redact the element credentials that start by `index`; true when that passed `index`.
+// Redact the ranges ahead that start by `index`; true when that passed `index`.
 const catchUp = (text: string, index: number, scan: Scan): boolean => {
   const { ahead } = scan;
 
-  while (ahead[0] !== undefined && ahead[0].start <= index) {
-    const range = ahead.shift();
+  for (
+    let range = ahead.at(-1);
+    range !== undefined && range.start <= index;
+    range = ahead.at(-1)
+  ) {
+    ahead.pop();
 
-    if (range === undefined || range.end <= scan.copied) continue;
-    redactRange(text, { ...range, start: Math.max(range.start, scan.copied) }, scan);
+    if (range.end <= scan.copied) continue;
+    const rest = { ...range, start: Math.max(range.start, scan.copied) };
+
+    redactRange(text, rest, scan, { word: false });
   }
 
   return scan.copied > index;
 };
 
-// Ranges ahead of the scan stay sorted by start: `catchUp` takes them in order.
-const addAhead = (scan: Scan, ranges: ReadonlyArray<Range>) => {
-  if (ranges.length === 0) return;
-  scan.ahead.push(...ranges);
-  scan.ahead.sort((a, b) => a.start - b.start);
+// What `scrubUrl` hid, by what it kept: the text between two markers is found again in the URL.
+const hiddenIn = (url: string, safeUrl: string): ReadonlyArray<Span> => {
+  const hidden: Span[] = [];
+  const kept = safeUrl.split(marker);
+  let at = kept[0]?.length ?? 0;
+
+  for (let index = 1; index < kept.length; index++) {
+    const part = kept[index] ?? "";
+    const last = index === kept.length - 1;
+    const next = last ? url.length - part.length : url.indexOf(part, at + 1);
+
+    if (next < at) return [];
+    hidden.push({ start: at, end: next });
+    at = next + part.length;
+  }
+
+  return hidden;
+};
+
+const codeInUrl = /[;&|<>()$`]/;
+
+// Code in a URL is read on its own: read again as part of the URL, a list of them was quadratic.
+const pushCode = (text: string, end: number, scan: Scan) => {
+  const { pattern } = scan.tokens;
+  const { lastIndex } = pattern;
+  const code = text.slice(scan.copied, end);
+  const inner = scanApart(() => redactWith(code, scan.tokens, scan.command, scan.reread));
+
+  push(scan, inner.text, "");
+  scan.copied = end;
+  scan.tokens = inner.tokens;
+  scan.tokens.pattern.lastIndex = lastIndex;
+};
+
+/** Hide a URL's credentials around the code in them; false when none holds code (V-547). */
+const redactUrlCode = (text: string, start: number, url: string, safeUrl: string, scan: Scan) => {
+  const hidden = hiddenIn(url, safeUrl).map((span) => ({
+    start: start + span.start,
+    end: start + span.end,
+  }));
+
+  const values = hidden.map((span) => {
+    const last = span.end === start + url.length;
+
+    return scan.shell({ ...span, word: false, url: last ? "last" : "inside" });
+  });
+
+  if (values.every((value) => value === undefined)) return false;
+  scan.reread.left -= url.length;
+
+  hidden.forEach((span, index) => {
+    push(scan, text.slice(scan.copied, span.start), "");
+    scan.copied = span.start;
+
+    for (const value of values[index] ?? [span]) {
+      if (value.start > scan.copied) pushCode(text, value.start, scan);
+      push(scan, "", marker);
+      scan.copied = value.end;
+    }
+
+    // Code that goes on past the URL, as in `?token=$(cat x)`, is scanned with the text after it.
+    if (span.end === start + url.length) scan.tokens.pattern.lastIndex = scan.copied;
+    else if (span.end > scan.copied) pushCode(text, span.end, scan);
+  });
+
+  return true;
+};
+
+// `https://h/r&&TOKEN='abc'`: the key belongs to the quoted value after it, not to the URL.
+const withoutQuotedPair = (text: string, start: number, url: string): string => {
+  const quote = text[start + url.length];
+
+  if (!url.endsWith("=") || (quote !== '"' && quote !== "'")) return url;
+  const key = text[start - 1] === quote ? null : /(?<=[&;|])\w{1,128}=$/.exec(url.slice(-130));
+
+  return key === null ? url : url.slice(0, -key[0].length);
+};
+
+const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Scan) => {
+  const url = withoutQuotedPair(text, match.index, found);
+  const safeUrl = scrubUrl(url);
+
+  scan.tokens.pattern.lastIndex = match.index + url.length;
+
+  if (url === safeUrl) return;
+
+  if (codeInUrl.test(url) && redactUrlCode(text, match.index, url, safeUrl, scan)) return;
+
+  push(scan, text.slice(scan.copied, match.index), safeUrl);
+  scan.copied = scan.tokens.pattern.lastIndex;
 };
 
 // An `INTO … VALUES` inside rows that were read is part of a value, and reading it again is quadratic.
@@ -344,9 +475,24 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   // A value further on, past other fields: what stands between is scanned as usual.
   if (range.later === true) return addAhead(scan, [range]);
 
-  redactRange(text, range, scan);
-  tokens.pattern.lastIndex = Math.max(tokens.pattern.lastIndex, scan.copied);
+  const { pattern } = tokens;
+
+  const named = {
+    key: match.index,
+    word:
+      match[tokens.flag] !== undefined ||
+      (match[tokens.label] !== undefined && separatorOf(match[tokens.sep]) === "="),
+  };
+
+  // The code in a value is scanned as usual, from where the value starts.
+  pattern.lastIndex = redactRange(text, range, scan, named)
+    ? Math.max(pattern.lastIndex, scan.copied)
+    : Math.max(match.index + 1, Math.min(pattern.lastIndex, range.start));
 };
+
+// Each URL of a glued list is matched to the list's end: enough for any list a person reads, and past
+// it the rest of the text is hidden, so a long one stays linear (V-547).
+const REREAD_CHARS = 4 * 1024 * 1024;
 
 const redactTokens = (text: string, scan: Scan): string => {
   scan.tokens.pattern.lastIndex = 0;
@@ -358,8 +504,12 @@ const redactTokens = (text: string, scan: Scan): string => {
     const passed = catchUp(text, match?.index ?? from, scan);
 
     if (match === null) failClosed(text, scan, from);
-    else if (passed) scan.tokens.pattern.lastIndex = scan.copied;
-    else if (!ended) redactMatch(text, match, scan);
+    else if (passed) {
+      scan.tokens.pattern.lastIndex = scan.copied;
+      scan.reread.left -= match[0].length;
+    } else if (!ended) redactMatch(text, match, scan);
+
+    if (scan.reread.left < 0) failClosed(text, scan, scan.copied);
 
     if (ended || scan.copied >= text.length) break;
   }
@@ -371,8 +521,22 @@ const redactTokens = (text: string, scan: Scan): string => {
  * `redactText` with a given scanner pattern: the seam for the fail-closed tests (ENG-1516).
  * Returns the pattern to use next, which is a fresh one after a give-up.
  */
-export const redactWith = (text: string, tokens: Tokens) => {
-  const scan: Scan = { tokens, chunks: undefined, copied: 0, ahead: [], rowsEnd: 0 };
+export const redactWith = (
+  text: string,
+  tokens: Tokens,
+  command = false,
+  reread = { left: REREAD_CHARS }
+) => {
+  const scan: Scan = {
+    tokens,
+    chunks: undefined,
+    copied: 0,
+    ahead: [],
+    rowsEnd: 0,
+    shell: shellReader(text, command),
+    command,
+    reread,
+  };
 
   try {
     return { text: redactTokens(text, scan), tokens: scan.tokens };
@@ -386,19 +550,30 @@ let shipped = tokensWith(key.source);
 // Made by the first text that needs it.
 let shippedRare: Tokens | undefined;
 
-/** Replace every credential in free text with the marker, keeping the text around it. */
-export const redactText = (text: string): string => {
+const redact = (text: string, command: boolean): string => {
   if (hasRareEscape(text)) {
-    const redacted = redactWith(text, shippedRare ?? tokensWith(escapedKey.source));
+    const redacted = redactWith(text, shippedRare ?? tokensWith(escapedKey.source), command);
 
     shippedRare = redacted.tokens;
 
     return redacted.text;
   }
 
-  const redacted = redactWith(text, shipped);
+  const redacted = redactWith(text, shipped, command);
 
   shipped = redacted.tokens;
 
   return redacted.text;
 };
+
+/**
+ * Replace every credential in free text with the marker, keeping the text around it. Code of a shell
+ * command stays visible where the text reads as one; in doubt it is hidden with the value.
+ */
+export const redactText = (text: string): string => redact(text, false);
+
+/**
+ * `redactText` for a text known to be a shell command: a value ends where the shell ends it, and a
+ * substitution in it stays visible, so nothing that runs is hidden from who approves it (V-547).
+ */
+export const redactCommand = (text: string): string => redact(text, true);

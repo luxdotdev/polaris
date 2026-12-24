@@ -24,6 +24,7 @@ import {
   type Range,
   separatorSource,
   spaces,
+  stopAt,
   stopFor,
   valueEnd,
 } from "./scan.ts";
@@ -222,7 +223,7 @@ const pairValue = (pair: Pair, start: number): Range | undefined => {
     const close = bracketEnd(text, start);
     const glued = gluedTail.test(text[close] ?? "");
 
-    return credential(text, start, glued ? nextIndex(stopFor(stop), text, close) : close);
+    return credential(text, start, glued ? stopAt(stop, text, close) : close);
   }
 
   if (isHeader(pair)) return headerCredential(pair, start);

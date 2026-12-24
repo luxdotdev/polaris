@@ -135,7 +135,10 @@ const shortFlag = (
   const attached = !/[\s=]/.test(text[offset] ?? " ");
   const start = attached ? offset : endOf(spaces, text, offset + Number(text[offset] === "="));
 
-  if (name === "-u" || name === "-U") return userCredential(text, start, tokens, name);
+  // `$(id -u)||TOKEN=x:y`: the flag's command ended right after it.
+  if ((name === "-u" || name === "-U") && !/[)|&;]/.test(text[start] ?? "")) {
+    return userCredential(text, start, tokens, name);
+  }
 
   if (name === "-b") return cookieFlag(text, index, start);
 

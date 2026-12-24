@@ -124,3 +124,7 @@ test.each([
 ])("%s still names no credential", (name) => {
   expect(sensitive(name)).toBe(false);
 });
+
+test("a route's parameter that names a record is no credential, however it is spelled", () => {
+  expect(sensitive("thread/[hostId]/[sessionId]")).toBe(false);
+});

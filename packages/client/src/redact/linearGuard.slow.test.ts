@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
-import { expectLinear, REDACT_LINEAR_CASES } from "./linear.testing.ts";
+import { redactCommand, redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
+import { expectLinear, REDACT_LINEAR_CASES, SHELL_LINEAR_CASES } from "./linear.testing.ts";
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
@@ -61,7 +61,7 @@ test(
       exitCode,
       `redactText hung or failed on "${currentCase}" (exit=${exitCode}, signal=${child.signalCode}, stderr=${stderr})`
     ).toBe(0);
-    expect(completed).toBe(REDACT_LINEAR_CASES.length);
+    expect(completed).toBe(REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length);
   },
   HANG_GUARD_MS + 10_000
 );
@@ -89,6 +89,14 @@ test(
   "redactText stays linear on every word of every rule, repeated in each way it is written (V-557)",
   () => {
     for (const input of ruleInputs()) expectRuleLinear(input, redactText);
+  },
+  HANG_GUARD_MS
+);
+
+test(
+  "redactCommand stays linear on the same words (V-547)",
+  () => {
+    for (const input of ruleInputs()) expectRuleLinear(input, redactCommand);
   },
   HANG_GUARD_MS
 );

@@ -199,6 +199,38 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
 
+const shellUnits: ReadonlyArray<string> = [
+  "<password: ` ",
+  "`@hhttps://x:",
+  "`TOKEN=https://x:;|",
+  "ls --password }<",
+  "password: TOKEN=\nE\n<<E\n",
+  'sh -c "?token=\\}',
+  '`sh -c "\\&&-u b:',
+  "TOKEN=a|ls|",
+  "TOKEN=a;ls -l;",
+  "TOKEN=a(",
+  "TOKEN=`ls",
+  "TOKEN=(a $(ls) ",
+  "TOKEN= ls && ",
+  "PASSWORD=$(ls)",
+  'PASSWORD="$(ls ',
+  'PASSWORD="$(ls)" ',
+  "<<E TOKEN=$(ls) ",
+  "curl --password a>b ",
+  "mysql -pa;",
+  "https://x:$(ls)@h,",
+  'sh -c "TOKEN=a;ls -l ',
+  "cat <<E\nTOKEN=$(ls)\nE\n",
+  "it's TOKEN=a;ls -l \n",
+  "('$(ls)','a'),",
+];
+
+// Each value of a command ended a scan of the whole line, or of every substitution in its word (V-547).
+export const SHELL_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = shellUnits.map((unit) =>
+  linearCase(`shell ${JSON.stringify(unit)}`, repeated(unit), NIGHTLY_SIZE, NIGHTLY_SIZE * 2)
+);
+
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */
 const FLOOR_MS = 200;
 

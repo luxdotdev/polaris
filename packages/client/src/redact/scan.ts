@@ -5,7 +5,8 @@ export const marker = "[redacted]";
  * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
  * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
  * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
- * value past other fields, which are scanned on their own.
+ * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
+ * the code in it was taken out.
  */
 export type Range = {
   readonly start: number;
@@ -14,6 +15,7 @@ export type Range = {
   readonly after?: number;
   readonly whole?: boolean;
   readonly later?: boolean;
+  readonly clipped?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -76,6 +78,26 @@ const stops: Record<Stop, RegExp> = {
 
 export const stopFor = (stop: Stop): RegExp => stops[stop];
 
+type NextStop = { readonly from: number; readonly found: number };
+
+// The next stop of each kind that was found last: a line of many short values is read once (V-547).
+let nextStops = new Map<RegExp, NextStop>();
+
+const nextStop = (pattern: RegExp, text: string, from: number): number => {
+  const known = nextStops.get(pattern);
+
+  if (known !== undefined && known.from <= from && from <= known.found) return known.found;
+  const found = nextIndex(pattern, text, from);
+
+  nextStops.set(pattern, { from, found });
+
+  return found;
+};
+
+/** Where an unquoted value ends that goes on from `from`. */
+export const stopAt = (stop: Stop, text: string, from: number): number =>
+  nextStop(stops[stop], text, from);
+
 // Only punctuation and blanks after the marker: nothing of a credential is left.
 const settled = /[^\p{L}\p{N}_\r\n]*/uy;
 
@@ -103,6 +125,7 @@ let farQuotes = new Map<number, number>();
  */
 export const forgetText = () => {
   lineCache = noLine;
+  nextStops.clear();
 
   if (farQuotes.size > 0) farQuotes.clear();
 };
@@ -111,8 +134,10 @@ export const forgetText = () => {
 export const scanApart = <A>(scan: () => A): A => {
   const line = lineCache;
   const quotes = farQuotes;
+  const known = nextStops;
 
   lineCache = noLine;
+  nextStops = new Map();
   farQuotes = new Map();
 
   try {
@@ -120,6 +145,7 @@ export const scanApart = <A>(scan: () => A): A => {
   } finally {
     lineCache = line;
     farQuotes = quotes;
+    nextStops = known;
   }
 };
 
@@ -273,9 +299,9 @@ export const gluedTail = /[\w'"`\\]/;
 
 // `key: "x" more words` runs on like an unquoted `key: value`, unless another field follows.
 const colonTail = (text: string, end: number): number => {
-  const stop = nextIndex(colonTailStop, text, end);
+  const stop = nextStop(colonTailStop, text, end);
 
-  return stop === end ? end : nextIndex(colonTailStop, text, end + 1);
+  return stop === end ? end : nextStop(colonTailStop, text, end + 1);
 };
 
 // Quoted words glued to more text are one shell word: `'abc'tail` is `abctail`.
@@ -292,7 +318,7 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
 
     if (!gluedTail.test(text[end] ?? "")) return end;
 
-    if (openLength(text, end) === 0) return nextIndex(stopFor(stop), text, end);
+    if (openLength(text, end) === 0) return stopAt(stop, text, end);
   }
 
   return end;
@@ -354,14 +380,12 @@ export const valueEnd = (text: string, start: number, stop: Stop): number => {
 
     if (!gluedTail.test(text[end] ?? "")) return end;
 
-    return openLength(text, end) > 0
-      ? quotedValueEnd(text, end, stop)
-      : nextIndex(stopFor(stop), text, end);
+    return openLength(text, end) > 0 ? quotedValueEnd(text, end, stop) : stopAt(stop, text, end);
   }
 
   if (open > 0) return quotedValueEnd(text, start, stop);
 
-  return nextIndex(stopFor(stop), text, start);
+  return stopAt(stop, text, start);
 };
 
 const opensBracket = (char: string | undefined) => char === "[" || char === "{";
