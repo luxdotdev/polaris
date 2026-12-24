@@ -434,6 +434,31 @@ describe("accepting an Agent Session's work", () => {
     );
   }, 60_000);
 
+  test("reverting the later Turns also reverts one the Harness started", async () => {
+    const { repo } = await withRepo();
+    const claude = harness(repo);
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const turns = yield* runTurns(repo, ["keep"]);
+
+          const later = yield* continueTurn(claude, "later", () => {
+            write(repo, "keep.txt", "changed later\n");
+            write(repo, "later.txt", "later\n");
+          });
+
+          yield* acceptAndRevert(turns[0]!, later);
+
+          expect(readFileSync(join(repo, "keep.txt"), "utf8")).toBe("keep\n");
+          expect(yield* Effect.promise(() => Bun.file(join(repo, "later.txt")).exists())).toBe(
+            false
+          );
+        }).pipe(Effect.provide(setup(repo, undefined, claude)))
+      )
+    );
+  }, 60_000);
+
   test("a revert that would restore another session's files in the same directory is refused", async () => {
     const { repo } = await withRepo();
     const other = SessionId.make("s-other");
