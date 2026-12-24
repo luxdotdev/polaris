@@ -12,6 +12,7 @@ import {
   parseAllowlist,
   readCookie,
   readSession,
+  retireLapsedSession,
   safeNext,
   SESSION_COOKIE,
   SESSION_COOKIE_MAX_AGE_S,
@@ -266,17 +267,16 @@ export async function signOut(request: Request, deps: SignInDeps) {
     return response(404);
   const session = readCookie(request, SESSION_COOKIE);
 
-  if ((await readSession(session, deps.env, deps.now(), store)) === null) {
-    const lapsed = await lapsedSession(session, deps.env, deps.now(), store);
+  const live = (await readSession(session, deps.env, deps.now(), store)) !== null;
 
-    // A lapsed session clears only its own cookie; revoking everyone takes a live one.
-    return lapsed ? signedOut() : response(404);
-  }
+  if (!live && !(await lapsedSession(session, deps.env, deps.now(), store))) return response(404);
 
   try {
-    await store.revoke();
+    // A lapsed session ends only itself; revoking everyone takes a live one.
+    if (live) await store.revoke();
+    else if (session !== undefined) await retireLapsedSession(session, deps.env, store);
   } catch {
-    return response(503, "Could not sign out all sessions. Try again.");
+    return response(503, `Could not sign out${live ? " all sessions" : ""}. Try again.`);
   }
 
   return signedOut();

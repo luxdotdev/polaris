@@ -83,7 +83,7 @@ export function gateStartupWarning(env: AdminEnv): string | null {
 export const gateConfigured = (env: AdminEnv): boolean =>
   sessionSecret(env) !== null && parseAllowlist(env).size > 0 && storeConfigured(env);
 
-type Purpose = "session" | "sign-in";
+type Purpose = "session" | "sign-in" | "retired";
 
 const SessionPayload = Schema.Struct({
   p: Schema.String,
@@ -184,14 +184,36 @@ export async function readSession(
   return { personId: payload.p };
 }
 
-/** A session that would still be an admin's but for its age, within the cookie's lifetime. */
+/** Names a session by its signed body, the only part of a cookie that has a single spelling. */
+const sessionDigest = (secret: Uint8Array, value: string) =>
+  mac(secret, "retired", value.split(".")[0] ?? "").toString("base64url");
+
+/** Ends a lapsed session and every copy of its cookie; live sessions are untouched (V-220). */
+export async function retireLapsedSession(value: string, env: AdminEnv, store: AdminStore) {
+  const secret = sessionSecret(env);
+
+  if (secret === null) throw new Error("Missing telemetry session secret");
+
+  await store.retire(sessionDigest(secret, value), SESSION_COOKIE_MAX_AGE_S * 1000);
+}
+
+async function isRetired(value: string, env: AdminEnv, store: AdminStore) {
+  const secret = sessionSecret(env);
+
+  return secret === null || (await store.retired(sessionDigest(secret, value)).catch(() => true));
+}
+
+/**
+ * A session that would still be an admin's but for its age, within the cookie's lifetime, and
+ * that nobody has signed out.
+ */
 export async function lapsedSession(
   value: string | undefined,
   env: AdminEnv,
   now = Date.now(),
   store: AdminStore | null = adminStore(env)
 ): Promise<boolean> {
-  if (!gateConfigured(env)) return false;
+  if (!gateConfigured(env) || value === undefined || store === null) return false;
 
   const payload = await signedSession(value, env, store);
   const at = nowSeconds(now);
@@ -200,7 +222,8 @@ export async function lapsedSession(
     payload !== null &&
     payload.exp <= at &&
     at < payload.exp + SESSION_COOKIE_MAX_AGE_S &&
-    wellFormed(payload, at)
+    wellFormed(payload, at) &&
+    !(await isRetired(value, env, store))
   );
 }
 

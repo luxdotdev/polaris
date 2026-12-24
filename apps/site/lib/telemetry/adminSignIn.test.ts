@@ -403,6 +403,58 @@ test("signing out a lapsed session clears its cookie and revokes no one (ENG-149
   expect(await readSession(live, env, later, deps.store)).toEqual({ personId: "p_other_admin" });
 });
 
+test("V-220: signing out a lapsed session also ends every copy of its cookie, and no other", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE) ?? "";
+  const other = valueOf(await signIn(browser, "p_other_admin"), SESSION_COOKIE);
+  const later = now + SESSION_TTL_S * 1000;
+  const lastDay = later + (SESSION_COOKIE_MAX_AGE_S - 1) * 1000;
+  const { store } = browser.instance();
+
+  const logout = () =>
+    signOut(
+      new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+        method: "POST",
+        headers: { origin: SITE_ORIGIN, cookie: `${SESSION_COOKIE}=${lapsed}` },
+      }),
+      browser.instance({ now: () => later })
+    );
+
+  expect(await lapsedSession(lapsed, env, lastDay, store)).toBe(true);
+  expect((await logout()).status).toBe(303);
+
+  // base64url ignores padding, so a copy can be spelled differently and still verify.
+  for (const copy of [lapsed, `${lapsed}=`]) {
+    expect(await lapsedSession(copy, env, later, store)).toBe(false);
+    expect(await lapsedSession(copy, env, lastDay, store)).toBe(false);
+  }
+
+  expect((await logout()).status).toBe(404);
+  expect(await lapsedSession(other, env, lastDay, store)).toBe(true);
+});
+
+test("a lapsed sign-out that can't be recorded says so and keeps the cookie", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  const { store } = browser.instance();
+
+  if (store === null) throw new Error("Missing store");
+
+  const failed = await signOut(
+    new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+      method: "POST",
+      headers: { origin: SITE_ORIGIN, cookie: `${SESSION_COOKIE}=${lapsed}` },
+    }),
+    browser.instance({
+      now: () => now + SESSION_TTL_S * 1000,
+      store: { ...store, retire: () => Promise.reject(new Error("down")) },
+    })
+  );
+
+  expect(failed.status).toBe(503);
+  expect(failed.headers.getSetCookie()).toEqual([]);
+});
+
 test("production without Redis fails closed, including on an outage", async () => {
   const browser = setup();
   const unconfigured = { ...env, KV_REST_API_TOKEN: undefined };
