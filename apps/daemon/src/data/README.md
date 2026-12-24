@@ -233,8 +233,9 @@ SQL and scrubbed parameters, and offers "Run without preview". MySQL checks the 
 through trigger chains too: every inspected table must use InnoDB and stay in the approved
 database. MySQL omits triggers from the catalog when the login cannot see them. If the Daemon can't
 prove a direct `TRIGGER` grant or can't read the grants, it skips the dry run and explains why on the
-card. An approval that was based on a preview cannot run without one. Visible trigger bodies are still
-checked; routine calls and invalid dependencies fail closed (at most 100 tables).
+card. An agent approval that was based on a preview cannot run without one. The user's grid edits
+still run preflight, but unverified trigger visibility alone does not block them. Visible trigger bodies
+are still checked; routine calls and invalid dependencies fail closed (at most 100 tables).
 
 A safe preview runs in a writable transaction and rolls back before opening a card through the
 Session machine. The card shows scrubbed parameters and up to 20 before/after rows in a 16,000

@@ -559,10 +559,7 @@ async function editRow(
   matched: Set<string>
 ) {
   const plan = writePlan(statement.sql, input.source, mode);
-  const preflight = await writePreflight(tx, input.source, table, plan.sql, mode);
-
-  if (preflight === "unverified-triggers")
-    throw writeError(`${unverifiedTriggers}.`, verifyTriggerAccess);
+  await writePreflight(tx, input.source, table, plan.sql, mode);
 
   const keys = await identityRows(
     tx,

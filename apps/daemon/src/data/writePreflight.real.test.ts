@@ -344,6 +344,83 @@ test.skipIf(!url)(
 );
 
 test.skipIf(!url)(
+  "MySQL users can commit grid edits without seeing triggers, but agent writes still need approval without preview",
+  async () => {
+    const { db, source, table, options, connection } = fixture();
+    const login = writerFixture(options, connection);
+    const { user, password, account, writer } = login;
+    const target = `${identifier(source.database, "mysql")}.${identifier(table, "mysql")}`;
+    const sessionId = started.session.id;
+
+    try {
+      await db.unsafe(`CREATE TABLE ${target} (id INT PRIMARY KEY, v INT) ENGINE=InnoDB`);
+      await db.unsafe(`INSERT INTO ${target} VALUES (1, 10)`);
+      await db.unsafe(`CREATE USER ${account} IDENTIFIED BY '${password}'`);
+      await db.unsafe(`GRANT SELECT, UPDATE ON ${target} TO ${account}`);
+      // Prime MySQL's caching_sha2_password before the query pool connects.
+      await writer`SELECT 1`;
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* seedDataSession;
+            const queries = yield* DataQueries;
+            const store = yield* EventStore;
+
+            const pending = yield* Effect.flip(
+              queries.execute({
+                sessionId,
+                turn: started.turns[0]!.id,
+                tool: "execute",
+                source: source.id,
+                sql: `UPDATE ${target} SET v=? WHERE id=?`,
+                params: [30, 1],
+                reason: "Test write",
+                requestId: "unverified-grid-fixture",
+              })
+            );
+
+            if (!Predicate.isTagged(pending, "DataApprovalRequired")) throw pending;
+            const model = yield* store.model;
+            const card = model.sessions.get(sessionId)?.pending.get(pending.approvalId);
+
+            expect(card?.title).toBe("Run without preview");
+            expect(card?.dataWrite?.previewed).toBe(false);
+
+            const committed = yield* queries.commitEdits({
+              sessionId,
+              source: source.id,
+              table: { schema: source.database, name: table },
+              primaryKey: ["id"],
+              edits: [{ key: [1], column: "v", before: 10, value: 20 }],
+            });
+
+            expect(committed.affected).toBe(1);
+          })
+        ).pipe(
+          Effect.provide(
+            writeLayer(new DataSource({ ...sourceFields(source), user }), login.connection)
+          )
+        )
+      );
+
+      const rows = await writer.unsafe<Array<{ id: number; v: number }>>(
+        `SELECT id, v FROM ${target}`
+      );
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toEqual({ id: 1, v: 20 });
+    } finally {
+      await writer.close();
+      await db.unsafe(`DROP TABLE IF EXISTS ${target}`);
+      await db.unsafe(`DROP USER IF EXISTS ${account}`);
+      await db.close();
+    }
+  },
+  60_000
+);
+
+test.skipIf(!url)(
   "MySQL preflight checks exact, wildcard and overlapping schema grants",
   async () => {
     const { db, source, table, options, connection } = fixture();
