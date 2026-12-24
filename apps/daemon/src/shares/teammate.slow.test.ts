@@ -378,6 +378,33 @@ test("revoking a Share cuts its Teammate off at once and refuses the device from
   );
 }, 60_000);
 
+test("changing a Share's role cuts its Teammate off, who comes back at once as a Commenter", async () => {
+  await scoped((scope) =>
+    Effect.gen(function* () {
+      const host = yield* daemon(scope);
+      const laptop = yield* Effect.promise(makeDevice);
+      const share = yield* shareWith(host, laptop);
+      const { client, socket } = yield* opened(host, laptop);
+      yield* client.hello(hello);
+      expect(yield* outcome(client, sendTurn)).toMatchObject({ role: "contributor" });
+
+      yield* host.desktop["shares.setRole"]({ id: share.id, role: "commenter" });
+      yield* cutOff(client);
+      socket.close();
+
+      const again = yield* opened(host, laptop);
+      const greeted = yield* again.client.hello(hello);
+
+      expect(greeted.shares?.map(({ id, role }) => ({ id, role }))).toEqual([
+        { id: share.id, role: "commenter" },
+      ]);
+      expect(yield* outcome(again.client, sendTurn)).toBe("NotGranted");
+      expect(yield* outcome(again.client, resolve(S1))).toMatchObject({ role: "commenter" });
+      again.socket.close();
+    })
+  );
+}, 60_000);
+
 test("an expired Share drops its Teammate and refuses the device", async () => {
   await scoped((scope) =>
     Effect.gen(function* () {

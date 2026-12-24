@@ -67,6 +67,12 @@ leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the sam
    When one of several stops listing it, its connection ends, so every request and feed it had
    open through that Share closes; it may connect again through the Shares that still list it.
 
+7. `shares.setRole` changes a live Share's role and Grant in place, the owner's alone, logged
+   `Granted`. The person's connections through it end before it answers, so no feed or request
+   keeps the old role; their Client connects again and reads the new one from `hello`. A Turn
+   they queued is checked again as it would start, and a command already past the gate as it
+   commits (`../engine/queueAccess.ts`). The same role changes and logs nothing.
+
 The Relay route must be on for a Teammate to connect; a Share does not turn it on.
 
 ## What a Teammate reaches

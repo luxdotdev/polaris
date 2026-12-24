@@ -1,6 +1,6 @@
 /**
  * `Shares` as the rest of the Daemon reaches it (CONTEXT.md: Sharing; ADR 0112): the owner
- * creates, renews, revokes and lists Shares, and their devices are the Relay route's guests.
+ * creates, renews, revokes and lists Shares, and changes their role, and their devices are the Relay route's guests.
  * `live.ts` implements it; a Host that has never had a Share loads it on first use.
  */
 import {
@@ -14,6 +14,7 @@ import {
   type ShareListing,
   type SharePresenceEntry,
   type ShareRefused,
+  type ShareRole,
   type ShareTarget,
   type ShareTouch,
   type StatementRejected,
@@ -95,6 +96,15 @@ export class Shares extends Context.Service<
     readonly renew: (
       id: ShareId,
       expiresAt: Timestamp | null,
+      by: Actor
+    ) => Effect.Effect<Share, NotFound | ShareRefused>;
+    /**
+     * Changes a live Share's role, before any commit after it: the sessions that hold the Share
+     * end before it answers. A Share that ended is refused.
+     */
+    readonly setRole: (
+      id: ShareId,
+      role: ShareRole,
       by: Actor
     ) => Effect.Effect<Share, NotFound | ShareRefused>;
     /** Ends the person's sessions before it answers; revoking twice is fine. */

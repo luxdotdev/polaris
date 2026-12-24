@@ -1,7 +1,7 @@
 /**
  * Shares on this Host (CONTEXT.md: Sharing; ADR 0112): the owner creates, renews, revokes and
- * lists them; while one is live its person's devices are relay peers, admitted by a statement
- * from the Share's pinned issuer. Revoking ends the person's sessions at once; an expiry or a
+ * lists them, and changes their role; while one is live its person's devices are relay peers,
+ * admitted by a statement from the Share's pinned issuer. A role change or revoking ends the person's sessions at once; an expiry or a
  * lapsed statement ends them when it comes. With no live Share nothing runs: no poll, no timer.
  */
 import {
@@ -534,6 +534,29 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
           ShareLogEntry.cases.Renewed.make({ shareId: id, at: stamp(), actor: by, expiresAt })
         );
         settle();
+
+        return share;
+      },
+      serialize,
+      Effect.uninterruptible
+    ),
+    setRole: Effect.fn("Shares.setRole")(
+      function* (id, role, by) {
+        const stored = yield* find(id);
+
+        if (!isShareLive(stored.share, now())) return yield* refused("ended");
+
+        if (stored.share.role === role) return stored.share;
+        const grant = SHARE_ROLE_GRANTS[role];
+        const share = withShare(stored.share, { role, grant });
+
+        yield* write(
+          { ...stored, share },
+          ShareLogEntry.cases.Granted.make({ shareId: id, at: stamp(), actor: by, role, grant })
+        );
+
+        // What they have open was let through on the old role; their Client reads the new one.
+        for (const [session, held] of sessions) if (held.shares.has(id)) session.end();
 
         return share;
       },

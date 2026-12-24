@@ -126,7 +126,7 @@ export const stepRoleAndRevoke = async (rig: Rig) => {
   await owner.page.getByTestId("queued-turn").first().waitFor({ timeout: 10_000 });
   await shoot(rig, teammate, "s7-teammate-queued-as-contributor");
 
-  // No Share changes role in place: the owner revokes, then shares again as a commenter.
+  // The owner revokes, then shares again as a commenter (`shares.setRole` changes it in place).
   await owner.page.getByTestId("share-session").click();
   await owner.page.getByTestId("share-sheet").waitFor();
   await owner.page

@@ -14,6 +14,8 @@ export const ShareRpcsLive = ShareRpcs.toLayer({
     Effect.flatMap(Shares, (shares) => shares.create(input, actorOf(client))),
   "shares.renew": ({ id, expiresAt }, { client }) =>
     Effect.flatMap(Shares, (shares) => shares.renew(id, expiresAt, actorOf(client))),
+  "shares.setRole": ({ id, role }, { client }) =>
+    Effect.flatMap(Shares, (shares) => shares.setRole(id, role, actorOf(client))),
   "shares.revoke": ({ id }, { client }) =>
     Effect.flatMap(Shares, (shares) => shares.revoke(id, actorOf(client))),
   "shares.list": ({ target }) => Effect.flatMap(Shares, (shares) => shares.list(target)),

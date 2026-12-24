@@ -21,6 +21,7 @@ export const sharingHandlers: SharingHandlers = {
   "sharing.sharedSessions": ({ hostKey }) => use((s) => s.sharedSessions(hostKey)),
   "sharing.renew": ({ hostKey, shareId, expiresAt }) =>
     use((s) => s.renew(hostKey, shareId, expiresAt)),
+  "sharing.setRole": ({ hostKey, shareId, role }) => use((s) => s.setRole(hostKey, shareId, role)),
   "sharing.revoke": ({ hostKey, shareId }) => use((s) => s.revoke(hostKey, shareId)),
   "sharing.invite.accept": ({ accountId, inviteId }) => use((s) => s.accept(accountId, inviteId)),
   "sharing.invite.decline": ({ accountId, inviteId }) =>

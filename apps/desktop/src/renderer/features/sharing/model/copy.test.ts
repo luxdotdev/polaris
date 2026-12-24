@@ -76,7 +76,10 @@ describe("sharing copy", () => {
       share({
         id: "sh2",
         person: { login: "jlee", name: "Jordan Lee", avatar: null },
-        log: [{ kind: "revoked", at: "2026-11-10T09:00:00.000Z", actor: "You", detail: null }],
+        log: [
+          { kind: "granted", at: "2026-11-09T09:00:00.000Z", actor: "You", detail: "commenter" },
+          { kind: "revoked", at: "2026-11-10T09:00:00.000Z", actor: "You", detail: null },
+        ],
       }),
     ]);
 
@@ -84,6 +87,7 @@ describe("sharing copy", () => {
       "Alex Rivera joined",
       "You invited Alex Rivera as commenter",
       "You revoked Jordan Lee",
+      "You made Jordan Lee a commenter",
     ]);
   });
 

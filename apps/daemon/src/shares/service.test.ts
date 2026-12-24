@@ -10,6 +10,8 @@ import {
   PersonId,
   SessionId,
   type Share,
+  ShareId,
+  ShareLogEntry,
   type ShareRefused,
   ShareTarget,
   type StatementRejected,
@@ -536,6 +538,76 @@ test("revoking ends the person's session and stops admitting the device at once,
 
       expect(ofInvite()).toBe(before);
       expect(yield* refusalOf(shares.renew(share.id, null, OWNER))).toBe("ended");
+    })
+  );
+});
+
+test("changing a live Share's role ends the sessions through it, logs who did it, and reads back", async () => {
+  const server = await issuer();
+  const { listed: phone, serve } = withSession();
+  const root = tempDir("pl-shares-");
+
+  await onHost(
+    root,
+    server,
+    Effect.gen(function* () {
+      const shares = yield* Shares;
+      const share = yield* shares.create(invite(server), OWNER);
+      server.list(INVITE, [phone]);
+      yield* peersReach(1, "the device to be listed");
+      const session = serve(shares);
+
+      // The role it has already: nothing ends and nothing is logged.
+      expect((yield* shares.setRole(share.id, "contributor", OWNER)).role).toBe("contributor");
+      expect(session.isClosed).toBe(false);
+
+      const changed = yield* shares.setRole(share.id, "commenter", OWNER);
+
+      expect(changed).toMatchObject({ role: "commenter", grant: ["read", "comment"] });
+      // What was let through on the old role is over by the time the owner has their answer.
+      expect(session.isClosed).toBe(true);
+      expect(yield* shares.every).toEqual([changed]);
+
+      // The device is still theirs: it comes back, as a Commenter.
+      expect(serve(shares).isClosed).toBe(false);
+
+      const [listing] = yield* shares.list(null);
+
+      expect(listing?.log.filter(ShareLogEntry.guards.Granted)).toMatchObject([
+        { shareId: share.id, actor: OWNER, role: "commenter", grant: ["read", "comment"] },
+      ]);
+
+      yield* shares.revoke(share.id, OWNER);
+      expect(yield* refusalOf(shares.setRole(share.id, "contributor", OWNER))).toBe("ended");
+      expect(yield* refusalOf(shares.setRole(ShareId.make("gone"), "commenter", OWNER))).toBe(
+        "share"
+      );
+    })
+  );
+
+  const [kept] = await onHost(
+    root,
+    server,
+    Effect.flatMap(Shares, (shares) => shares.list(null))
+  );
+
+  expect(kept?.share.role).toBe("commenter");
+});
+
+test("an expired Share keeps its role", async () => {
+  const clock = frozenClock();
+  const server = await issuer(clock.now);
+
+  await onHost(
+    tempDir("pl-shares-"),
+    server,
+    Effect.gen(function* () {
+      const shares = yield* Shares;
+      const soon = new Date(clock.now() + 150).toISOString();
+      const share = yield* shares.create(invite(server, { expiresAt: soon }), OWNER);
+      clock.advance(150);
+
+      expect(yield* refusalOf(shares.setRole(share.id, "commenter", OWNER))).toBe("ended");
     })
   );
 });

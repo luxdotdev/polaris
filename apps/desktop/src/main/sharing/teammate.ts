@@ -5,7 +5,7 @@
  */
 import { ConnectFailure, HostTarget } from "@polaris/client";
 import type { AccountRecord, AccountsApi, PendingInvite } from "@polaris/client/accounts";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, type Share, type ShareRole, ShareTarget } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
 import { Effect, Option, Redacted, Schema, Stream, SubscriptionRef } from "effect";
 import type { HostView } from "../../shared/api.ts";
@@ -298,11 +298,41 @@ export const teammateSharing = (input: TeammateInput) => {
     yield* store.write(next);
   });
 
+  /**
+   * Takes each session's role from the Shares the Host's `hello` answered: the owner may have
+   * changed it since the Invite, and the Host reconnects a Teammate whose role changed.
+   */
+  const followRoles = Effect.fn("Sharing.followRoles")(function* (
+    hostKey: string,
+    live: ReadonlyArray<Share>
+  ) {
+    const roles = new Map<string, ShareRole>();
+
+    // Two live Shares of one session allow what either does, so the wider role shows.
+    for (const { target, role } of live)
+      if (ShareTarget.guards.Session(target) && roles.get(target.sessionId) !== "contributor")
+        roles.set(target.sessionId, role);
+
+    const before = yield* SubscriptionRef.get(shared);
+
+    const roleOf = (s: SharedEntry) =>
+      sharedHostKey(s) === hostKey ? (roles.get(s.sessionId) ?? s.role) : s.role;
+
+    if (before.every((s) => roleOf(s) === s.role)) return;
+
+    const next = yield* SubscriptionRef.updateAndGet(shared, (held) =>
+      held.map((s) => ({ ...s, role: roleOf(s) }))
+    );
+
+    yield* store.write(next);
+  });
+
   return {
     connectAll,
     fetchInvites,
     accept,
     checkStanding,
+    followRoles,
     decline: (accountId: string, inviteId: string) => accounts.decline(accountId, inviteId),
     /** The sessions shared through the Host with this key now and on every change. */
     sessionsOn: (hostKey: string) =>

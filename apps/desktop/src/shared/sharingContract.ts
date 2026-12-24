@@ -38,6 +38,8 @@ export const SharingRequestInputs = {
     shareId: ShareId,
     expiresAt: Schema.NullOr(Timestamp),
   }),
+  /** Changes a live Share's role in place; the Host announces `shares.set-role` when it can. */
+  "sharing.setRole": Schema.Struct({ hostKey: HostKey, shareId: ShareId, role: ShareRole }),
   "sharing.revoke": Schema.Struct({ hostKey: HostKey, shareId: ShareId }),
   /** Accepts with this device's relay keys, then connects to the owner's Host through the relay. */
   "sharing.invite.accept": Schema.Struct({ accountId: AccountId, inviteId: Schema.String }),
@@ -136,6 +138,7 @@ export interface SharingRequestOutputs {
   "sharing.list": ReadonlyArray<ShareView>;
   "sharing.sharedSessions": ReadonlyArray<string>;
   "sharing.renew": ShareView;
+  "sharing.setRole": ShareView;
   "sharing.revoke": ShareView;
   /** The Host key and session the Teammate can now open. */
   "sharing.invite.accept": { readonly hostKey: string; readonly sessionId: string };

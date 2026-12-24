@@ -54,6 +54,17 @@ const until = (at: number, now: number) => {
   return left >= HOUR_MS ? `in ${plural(Math.round(left / HOUR_MS), "hour")}` : "in under an hour";
 };
 
+const capital = (text: string) => `${text[0]?.toUpperCase() ?? ""}${text.slice(1)}`;
+
+/** A live Share's second line beside its role control, which already says the role. */
+export const shareTerm = (share: ShareView, now: number): string => {
+  const expires = Date.parse(share.expiresAt);
+
+  return share.log.some((e) => e.kind === "accepted")
+    ? capital(`expires ${until(expires, now)}`)
+    : `Not accepted yet · lapses ${shortDate(expires)}`;
+};
+
 /** A Share's second line: its role, then when it ends or how it ended. */
 export const shareLine = (share: ShareView, now: number): string => {
   const role = roleLabel(share.role);
@@ -126,7 +137,7 @@ export const logLine = (entry: ShareLogView, person: string): string => {
     case "renewed":
       return `${who} renewed ${person}${detail === null ? "" : ` until ${detail}`}`;
     case "granted":
-      return `${who} granted ${person}${detail === null ? "" : ` ${detail}`}`;
+      return `${who} ${detail === null ? `changed ${person}'s role` : `made ${person} a ${detail}`}`;
     case "revoked":
       return `${who} revoked ${person}`;
     case "expired":

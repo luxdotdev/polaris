@@ -21,6 +21,8 @@ module shares_model {
   const BUG_COMMENTERS: bool
   /** A Contributor's `AcceptTurns` with `revertLaterTurns` writes the owner's files. */
   const BUG_REVERT: bool
+  /** A queued Turn starts on the access its sender had as it was sent, not as it starts. */
+  const BUG_STALE_ROLE: bool
 
   /** The owner, on any of their own Clients; never gated by a Share. */
   pure val OWNER = 0
@@ -37,6 +39,8 @@ module shares_model {
   pure val MAX_LIFETIME = 4
   /** `STATEMENT_LIFETIME_S` (15 minutes): a statement not refreshed lapses at the next tick. */
   pure val STATEMENT_LIFETIME = 1
+  /** Enough queued Turns for two people's; the Host holds 20 a session. */
+  pure val MAX_QUEUED = 2
   /** `SHARE_ROLE_GRANTS`. */
   pure def grantOf(role: str): Set[str] =
     if (role == "contributor") Set("read", "comment", "approve", "turn", "start", "voice")
@@ -64,6 +68,8 @@ module shares_model {
     statements: int -> int,
     comments: int -> Comment,
     turns: List[Turn],
+    /** Turns sent while one was in flight, oldest first (`QueuedTurn`); all start the same way. */
+    queued: List[{ session: int, actor: int }],
     approvals: int -> Approval,
     mutes: Set[Mute],
     last: Outcome,
@@ -75,6 +81,8 @@ module shares_model {
     pushedAbout: int,
     // Ghost: who reverted later Turns, restoring files in the owner's work tree.
     reverted: Set[int],
+    // Ghost: who the last queued Turn that started was sent by, when they could no longer send it.
+    startedBarred: Set[int],
   }
   var s: State
 
@@ -123,10 +131,10 @@ module shares_model {
   pure def gatedOn(target: Target): int = match target { | SessionT(t) => t | ConstellationT(_) => 1 }
 
   action init = s' = {
-    now: 0, shares: Map(), statements: Map(), comments: Map(), turns: [],
+    now: 0, shares: Map(), statements: Map(), comments: Map(), turns: [], queued: [],
     approvals: Map(), mutes: Set(),
     last: Nothing, request: { by: OWNER, session: 0, need: "" }, authored: Map(),
-    pushed: Set(), pushedAbout: 0, reverted: Set(),
+    pushed: Set(), pushedAbout: 0, reverted: Set(), startedBarred: Set(),
   }
 
   // ── shares.create: never a Worker's session, never past the maximum ──────
@@ -161,6 +169,22 @@ module shares_model {
     all {
       s.shares.keys().contains(id),
       s' = { ...s, pushed: Set(), shares: shares, statements: admitted(s.statements, shares, s.now), last: Nothing },
+    }
+  }
+
+  // ── shares.setRole: a live Share's Grant from here on, its open connections closed ──
+  action setRole(id: int, role: str): bool = {
+    val share = s.shares.get(id)
+    val ok = live(share, s.now)
+    val changed = ok and share.role != role
+    all {
+      s.shares.keys().contains(id),
+      s' = if (changed) {
+        ...s, pushed: Set(), last: Nothing,
+        shares: s.shares.set(id, { ...share, role: role, grant: grantOf(role) }),
+        // The person's Client connects again, and reads the role it has now.
+        statements: s.statements.keys().exclude(Set(share.person)).mapBy(p => s.statements.get(p)),
+      } else { ...s, pushed: Set(), last: if (ok) Nothing else Rejected },
     }
   }
 
@@ -263,6 +287,39 @@ module shares_model {
     }
   }
 
+  // ── SendTurn with a Turn in flight → TurnQueued ──────────────────────────
+  action queueTurn(by: int, session: int): bool = {
+    val gate = decide(by, session, "turn")
+    all {
+      present(by), s.queued.length() < MAX_QUEUED,
+      s' = {
+        ...s,
+        pushed: Set(),
+        queued: if (gate == Allowed) s.queued.append({ session: session, actor: by }) else s.queued,
+        last: gate,
+        request: { by: by, session: session, need: "turn" },
+      },
+    }
+  }
+
+  // ── the Turn in flight ends: the head starts if its sender may still send, else it is dropped ──
+  action startQueued: bool = {
+    val head = s.queued[0]
+    val may = decide(head.actor, head.session, "turn") == Allowed
+    val starts = may or BUG_STALE_ROLE
+    all {
+      s.queued.length() > 0,
+      s' = {
+        ...s,
+        pushed: Set(), last: Nothing,
+        queued: s.queued.tail(),
+        turns: if (starts) s.turns.append({ session: head.session, actor: head.actor, carried: Set() })
+          else s.turns,
+        startedBarred: if (starts and not(may)) Set(head.actor) else Set(),
+      },
+    }
+  }
+
   // ── AcceptTurns: a Contributor's, but only the owner reverts (`teammateCommandRefusal`) ──
   action acceptTurns(by: int, session: int, revert: bool): bool = {
     val gate = decide(by, session, "contributor")
@@ -343,6 +400,7 @@ module shares_model {
     any {
       createShare(id, person, target, role, lifetime),
       renewShare(id, lifetime),
+      setRole(id, role),
       revokeShare(id),
       tick,
       hello(person, vouched),
@@ -352,6 +410,8 @@ module shares_model {
       editComment(by, comment),
       setResolved(by, comment, resolved),
       sendFeedback(by, session, ids),
+      queueTurn(by, session),
+      startQueued,
       requestApproval(approval, session),
       respond(by, approval, resolved),
       acceptTurns(by, session, resolved),
@@ -392,9 +452,12 @@ module shares_model {
     (p == OWNER or approves(p, s.pushedAbout)) and not(muted(p, s.pushedAbout)))
   /** Only the owner reverts later Turns: file writes stay the owner's (ADR 0112). */
   val onlyTheOwnerReverts = s.reverted.forall(p => p == OWNER)
+  /** No queued Turn starts once its sender's Share ended or lost `turn`. */
+  val queuedTurnsAreChecked = s.startedBarred == Set()
   val safety = all {
     teammatesStayInShare, connectionsAreVouched, sharesAreBounded, commentsKeepAuthor,
     sentWithOneTurn, onlyTheOwnerRemembers, needsYouStaysInShare, onlyTheOwnerReverts,
+    queuedTurnsAreChecked,
   }
 
   val witnessOutside = s.last == NotShared and s.statements.keys().contains(s.request.by)
@@ -405,10 +468,13 @@ module shares_model {
   val witnessTeammateAnswered = s.approvals.keys().exists(id =>
     s.approvals.get(id).by != OWNER and s.approvals.get(id).by != -1)
   val witnessTeammateNeedsYou = s.pushed.exists(p => p != OWNER)
+  /** A queued Turn waits whose sender may no longer send one. */
+  val witnessQueuedLostAccess = s.queued.indices().exists(i =>
+    decide(s.queued[i].actor, s.queued[i].session, "turn") != Allowed)
 }
 
 module shares {
-  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false).*
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false, BUG_STALE_ROLE=false).*
 
   run outsideTheTargetIsRefusedTest = init
     .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
@@ -526,6 +592,26 @@ module shares {
     .then(acceptTurns(2, 0, false)).expect(s.last == NotShared)
     .then(acceptTurns(OWNER, 0, true)).expect(s.last == Allowed and s.reverted == Set(OWNER) and safety)
 
+  run roleChangeTakesEffectAtOnceTest = init
+    .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
+    .then(hello(1, true))
+    .then(requestApproval(0, 0))
+    .then(queueTurn(1, 0)).expect(s.last == Allowed)
+    .then(setRole(0, "contributor")).expect(s.statements.keys().contains(1))
+    .then(setRole(0, "commenter")).expect(not(s.statements.keys().contains(1)))
+    // Its queued Turn is dropped as it would start, though nobody connected again.
+    .then(startQueued).expect(s.turns.length() == 0 and s.queued.length() == 0)
+    .then(hello(1, true))
+    .then(respond(1, 0, false)).expect(s.last == NotGranted("approve") and s.approvals.get(0).by == -1)
+    .then(queueTurn(1, 0)).expect(s.last == NotGranted("turn"))
+    .then(requestApproval(1, 0)).expect(s.pushed == Set(OWNER))
+    .then(setRole(0, "contributor")).then(hello(1, true))
+    .then(respond(1, 0, false)).expect(s.last == Allowed)
+    .then(queueTurn(1, 0)).then(startQueued).expect(s.turns[0].actor == 1)
+    .then(revokeShare(0))
+    .then(setRole(0, "commenter")).expect(s.last == Rejected and s.shares.get(0).role == "contributor")
+    .expect(safety)
+
   run refusedRefreshLapsesTest = init
     .then(createShare(0, 1, SessionT(0), "contributor", MAX_LIFETIME))
     .then(hello(1, true))
@@ -535,7 +621,7 @@ module shares {
 
 /** The gate before Share-scoped admission: a Share of one session admits another. */
 module shares_unscoped_mutant {
-  import shares_model(BUG_UNSCOPED=true, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false).*
+  import shares_model(BUG_UNSCOPED=true, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false, BUG_STALE_ROLE=false).*
 
   run reachesAnotherSessionTest = init
     .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
@@ -545,7 +631,7 @@ module shares_unscoped_mutant {
 
 /** `SendFeedback` without the already-sent refusal: two Turns carry one Comment. */
 module shares_resend_mutant {
-  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=true, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false).*
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=true, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false, BUG_STALE_ROLE=false).*
 
   run carriesACommentTwiceTest = init
     .then(addComment(OWNER, 0, 0))
@@ -555,7 +641,7 @@ module shares_resend_mutant {
 
 /** A Teammate's Allow is remembered: it outlives the request, on the owner's Host. */
 module shares_remember_mutant {
-  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=true, BUG_COMMENTERS=false, BUG_REVERT=false).*
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=true, BUG_COMMENTERS=false, BUG_REVERT=false, BUG_STALE_ROLE=false).*
 
   run rememberedByATeammateTest = init
     .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
@@ -566,7 +652,7 @@ module shares_remember_mutant {
 
 /** Needs You ignores the Grant: a Commenter's devices are asked what they can't answer. */
 module shares_commenters_mutant {
-  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=true, BUG_REVERT=false).*
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=true, BUG_REVERT=false, BUG_STALE_ROLE=false).*
 
   run commenterIsAskedTest = init
     .then(createShare(0, 1, SessionT(0), "commenter", DEFAULT_LIFETIME))
@@ -575,10 +661,22 @@ module shares_commenters_mutant {
 
 /** `AcceptTurns` decided by role alone: a Contributor's revert writes the owner's files. */
 module shares_revert_mutant {
-  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=true).*
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=true, BUG_STALE_ROLE=false).*
 
   run contributorRevertsTest = init
     .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
     .then(hello(1, true))
     .then(acceptTurns(1, 0, true)).expect(s.last == Allowed and not(safety))
+}
+
+/** A queued Turn keeps the access it was sent with: a role change or revoke comes too late. */
+module shares_stale_role_mutant {
+  import shares_model(BUG_UNSCOPED=false, BUG_RESEND=false, BUG_REMEMBER=false, BUG_COMMENTERS=false, BUG_REVERT=false, BUG_STALE_ROLE=true).*
+
+  run demotedTurnStartsTest = init
+    .then(createShare(0, 1, SessionT(0), "contributor", DEFAULT_LIFETIME))
+    .then(hello(1, true))
+    .then(queueTurn(1, 0))
+    .then(setRole(0, "commenter"))
+    .then(startQueued).expect(s.turns[0].actor == 1 and not(safety))
 }

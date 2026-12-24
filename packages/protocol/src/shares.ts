@@ -219,13 +219,14 @@ export const RefreshStatement = Rpc.make("account.refreshStatement", {
 
 export const PRIVATE_SHARE_REFUSAL = "This share would expose private session context.";
 
-/** Why a Share could not be created or renewed. */
+/** Why a Share could not be created, renewed or given another role. */
 export class ShareRefused extends Schema.TaggedError<ShareRefused>()("ShareRefused", {
   /**
    * `expiry`: past, or beyond the maximum. `worker`: the target is a Worker's session, shared
    * only through its Constellation. `navigated`: the target is a Lead with a Navigator
    * attached, shared only through it. `invite`: the issuer does not know the Invite or the
-   * capability. `issuer-unreachable`. `ended`: a revoked Share is not renewed.
+   * capability. `issuer-unreachable`. `ended`: a revoked Share is not renewed,
+   * and one that is not live keeps its role.
    * `private-context`: a covered Agent Session has received private context.
    */
   reason: Schema.Literals([
@@ -268,6 +269,18 @@ export const CreateShare = Rpc.make("shares.create", {
 /** Moves a live or expired Share's expiry; null takes the default from now. */
 export const RenewShare = Rpc.make("shares.renew", {
   payload: { id: ShareId, expiresAt: Schema.NullOr(Timestamp) },
+  success: Share,
+  error: Schema.Union([NotFound, ShareRefused, Unsupported]),
+});
+
+/**
+ * Changes what a live Share allows, at once: Turns its person queued and approvals they may
+ * answer are decided on the new role, and connections through the Share close, so their Client
+ * reads the role again. A Share that ended is refused (`ended`); its own role again changes
+ * nothing. The user's alone. Capability `shares.set-role`.
+ */
+export const SetShareRole = Rpc.make("shares.setRole", {
+  payload: { id: ShareId, role: ShareRole },
   success: Share,
   error: Schema.Union([NotFound, ShareRefused, Unsupported]),
 });
@@ -324,6 +337,7 @@ export const MuteShare = Rpc.make("shares.mute", {
 export class ShareRpcs extends RpcGroup.make(
   CreateShare,
   RenewShare,
+  SetShareRole,
   RevokeShare,
   ListShares,
   WatchSharePresence,

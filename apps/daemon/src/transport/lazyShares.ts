@@ -78,6 +78,7 @@ export const lazyShares = (options: {
         Shares.of({
           create: (input, by) => use((loaded) => loaded.create(input, by)),
           renew: (id, expiresAt, by) => use((loaded) => loaded.renew(id, expiresAt, by)),
+          setRole: (id, role, by) => use((loaded) => loaded.setRole(id, role, by)),
           revoke: (id, by) => use((loaded) => loaded.revoke(id, by)),
           list: (target) =>
             Effect.suspend(() => (real === null ? Effect.succeed([]) : real.list(target))),
