@@ -107,6 +107,8 @@ const hostsPage = async ({ page, step, shoot }: FlowInput) => {
     .getByRole("button", { name: /^This Mac/ })
     .first()
     .click();
+  // The Capacity card lists resources as chips; their rows open from its "Resources…".
+  await page.getByTestId("capacity-card").getByRole("button", { name: "Resources…" }).click();
   await page
     .locator('[data-testid="host-resource"][data-resource="smoke-u2"]')
     .waitFor({ timeout: 5_000 });
