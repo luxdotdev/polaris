@@ -59,6 +59,11 @@ valueless `Provided` decision is committed.**
 - **Failures and logs.** What the Daemon records when a session fails, a send is refused or a steer
   doesn't go in may quote the Harness, so it is redacted as it is recorded. The Daemon's log and its
   Self-Trace logs redact every line where they are written, not where they are logged (ENG-1775).
+- **Questions.** A question's text and its options are recorded redacted, also for a decision Polaris
+  asks for itself. An answer names an option by its label, so the Engine keeps the label the asker
+  offered, in memory only, and puts it back when it passes the answer on. The recorded answer keeps
+  the redacted label. Two labels that redact alike are numbered (`[secret]`, `[secret] (2)`) so a
+  choice stays exact (ENG-1643, V-276).
 - **Clients.** The Desktop App and Mobile App answer. Extensions skip the kind. A push names only
   the label and opens the card; it has no quick action.
 

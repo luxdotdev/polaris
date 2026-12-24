@@ -3,14 +3,110 @@ import {
   type Actor,
   appDecisionRefusal,
   ApprovalDecision,
-  DomainEvent,
+  ApprovalQuestion,
   type ApprovalRequest,
+  DomainEvent,
+  QuestionOption,
   type RequestId,
 } from "@polaris/protocol";
 import type { SessionInput } from "./session.inputs.ts";
 import { Predicate } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { workingTurn } from "../store/model.ts";
+
+/** Turns an answer naming the recorded labels into one naming the labels the asker offered. */
+export type ExactAnswer = (decision: ApprovalDecision) => ApprovalDecision;
+
+/** `labels` redacted, each still telling its option apart: two secrets don't both read `[secret]`. */
+const shownLabels = (labels: ReadonlyArray<string>, redact: (text: string) => string) => {
+  const taken = new Set(labels.filter((label) => redact(label) === label));
+
+  return labels.map((label) => {
+    const shown = redact(label);
+
+    if (shown === label) return label;
+    let unique = shown;
+
+    for (let n = 2; taken.has(unique); n++) unique = `${shown} (${n})`;
+    taken.add(unique);
+
+    return unique;
+  });
+};
+
+/**
+ * A question's texts and labels as recorded, without live secrets (ADR 0089). `exact` restores the
+ * offered labels in an answer; it is null when no label changed, and is never recorded.
+ */
+export const redactQuestions = (
+  asked: Pick<ApprovalRequest, "options" | "questions">,
+  redact: (text: string) => string
+) => {
+  const options = shownLabels(asked.options, redact);
+
+  const questions = asked.questions.map(({ header, question, options, multiSelect }) => {
+    const labels = shownLabels(
+      options.map(({ label }) => label),
+      redact
+    );
+
+    return new ApprovalQuestion({
+      header: redact(header),
+      question: redact(question),
+      options: options.map(
+        ({ description }, i) =>
+          new QuestionOption({
+            label: labels[i]!,
+            description: description === null ? null : redact(description),
+          })
+      ),
+      multiSelect,
+    });
+  });
+
+  // Per question, the offered label behind each recorded one; without questions, `options` alone.
+  const offered =
+    questions.length === 0
+      ? [new Map(options.map((label, i) => [label, asked.options[i]!]))]
+      : questions.map(
+          (question, q) =>
+            new Map(
+              question.options.map(({ label }, i) => [label, asked.questions[q]!.options[i]!.label])
+            )
+        );
+
+  const labelIn = (text: string, q: number) => offered[q]?.get(text) ?? text;
+
+  // A Client that sends only text joins several picks with ", ", and several questions by line.
+  const picksIn = (text: string, q: number) => {
+    const picks = text.split(", ");
+
+    return questions[q]?.multiSelect === true && picks.every((pick) => offered[q]?.has(pick))
+      ? picks.map((pick) => labelIn(pick, q)).join(", ")
+      : labelIn(text, q);
+  };
+
+  const textOf = (text: string) => {
+    if (offered.length === 1) return picksIn(text, 0);
+    const lines = text.split("\n");
+
+    return lines.length === offered.length ? lines.map(picksIn).join("\n") : text;
+  };
+
+  const exact: ExactAnswer = (decision) =>
+    ApprovalDecision.guards.Answer(decision)
+      ? ApprovalDecision.cases.Answer.make({
+          text: textOf(decision.text),
+          ...(decision.answers !== undefined && {
+            answers: decision.answers.map((picks, q) => picks.map((pick) => labelIn(pick, q))),
+          }),
+        })
+      : decision;
+
+  const changed = offered.some((labels) => [...labels].some(([shown, label]) => shown !== label));
+
+  return { options, questions, exact: changed ? exact : null };
+};
 
 /** Why a text Answer can't close `request`, or null when it can. */
 const answerRefusal = (request: ApprovalRequest | undefined) => {

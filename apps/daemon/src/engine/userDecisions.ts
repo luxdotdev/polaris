@@ -12,9 +12,11 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Context, Data, Effect, Layer, Match, Option, Predicate, Stream } from "effect";
+import { withoutLiveSecrets } from "../secrets/liveRedaction.ts";
 import type { ServiceError } from "../services.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { type ExactAnswer, redactQuestions } from "./session.approvals.ts";
 import {
   isMemoryDecision,
   memoryDecisionPrefix,
@@ -60,6 +62,16 @@ const titleOf = (text: string) => {
   return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1)}…`;
 };
 
+const questionOf = (input: UserDecisionInput) =>
+  new ApprovalQuestion({
+    header: input.memory === undefined ? "Navigator" : "Shared memory",
+    question: input.text,
+    options: input.options.map(
+      ({ label, description }) => new QuestionOption({ label, description: description ?? null })
+    ),
+    multiSelect: false,
+  });
+
 /** The pending approval a decision opens; `options` become the question's choices. */
 export const decisionRequest = (
   id: RequestId,
@@ -76,27 +88,42 @@ export const decisionRequest = (
     title: input.memory?.title ?? titleOf(input.text),
     detail: input.memory === undefined ? input.text : null,
     options: input.options.map((option) => option.label),
-    questions: [
-      new ApprovalQuestion({
-        header: input.memory === undefined ? "Navigator" : "Shared memory",
-        question: input.text,
-        options: input.options.map(
-          (option) =>
-            new QuestionOption({ label: option.label, description: option.description ?? null })
-        ),
-        multiSelect: false,
-      }),
-    ],
+    questions: [questionOf(input)],
     openedAt,
   });
 
+/** The decision as recorded, without live secrets, and how to read an answer to it (ADR 0089). */
+const recordedDecision = (input: UserDecisionInput) => {
+  const options = input.options.map(({ label }) => label);
+
+  const { questions, exact } = redactQuestions(
+    { options, questions: [questionOf(input)] },
+    withoutLiveSecrets
+  );
+
+  const [shown] = questions;
+
+  return {
+    exact,
+    // Redacted before `titleOf` cuts it, which could leave half a secret.
+    input: {
+      ...input,
+      text: shown!.question,
+      options: shown!.options.map(({ label, description }) =>
+        description === null ? { label } : { label, description }
+      ),
+    },
+  };
+};
+
 const outcomeOf = (
   event: DomainEvent | undefined,
-  memoryOwner: (() => boolean) | undefined
+  memoryOwner: (() => boolean) | undefined,
+  exact: ExactAnswer | null
 ): UserDecisionOutcome =>
   Match.value(event).pipe(
     Match.tag("ApprovalResolved", ({ decision }) =>
-      ApprovalDecision.match(decision, {
+      ApprovalDecision.match(exact?.(decision) ?? decision, {
         Answer: ({ text }): UserDecisionOutcome =>
           UserDecisionOutcome.Answered(
             memoryOwner === undefined ? { text } : { text, memoryOwner }
@@ -190,9 +217,11 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     )
       return UserDecisionOutcome.NoTurn();
 
+    const { exact, input: shown } = recordedDecision(input);
+
     const opened = yield* rt.signal(sessionId, {
       type: "harness.approvalRequested",
-      request: decisionRequest(requestId, sessionId, turn.id, input, yield* rt.now),
+      request: decisionRequest(requestId, sessionId, turn.id, shown, yield* rt.now),
     });
 
     if (!Predicate.isTagged(opened, "Committed") || opened.sequence === null)
@@ -220,7 +249,7 @@ const make = (rt: EngineRuntime["Service"]): UserDecisions["Service"] => {
     if (Option.isNone(answered) && (yield* pending(sessionId, requestId)))
       yield* withdraw(sessionId, requestId, DECISION_TIMED_OUT);
 
-    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), memoryOwner);
+    return outcomeOf(yield* closing(sessionId, requestId, opened.sequence), memoryOwner, exact);
   });
 
   return {

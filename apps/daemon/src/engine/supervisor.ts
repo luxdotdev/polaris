@@ -5,14 +5,12 @@
  */
 import { markDelivery, markReportedStart, recordSend } from "./scheduleDelivery.ts";
 import {
-  ApprovalQuestion,
   ApprovalRequest,
   type Attachment,
   BackgroundTask,
   Compaction,
   DomainEvent,
   NotFound,
-  QuestionOption,
   type SessionId,
   Subagent,
   type TurnId,
@@ -20,6 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
+import { redactQuestions } from "./session.approvals.ts";
 import { checkDelivery, turnForDelivery } from "./session.model.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
@@ -125,17 +124,33 @@ const make = (
   const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
     attachmentLost(rt, sessionId, entry, redactNullable(error), at, () => deltas.end([sessionId]));
 
-  // Option labels stay as given: an answer names the label the Harness offered.
-  const redactQuestion = (question: ApprovalQuestion) =>
-    new ApprovalQuestion({
-      header: redactText(question.header),
-      question: redactText(question.question),
-      options: question.options.map(
-        ({ label, description }) =>
-          new QuestionOption({ label, description: redactNullable(description) })
-      ),
-      multiSelect: question.multiSelect,
+  /** Records the request; `respond` puts the offered labels back into its answer. */
+  const recordApproval = (
+    sessionId: SessionId,
+    e: HarnessEventOf<"ApprovalRequested">,
+    openedAt: string
+  ) => {
+    const asked = { options: e.options, questions: e.questions ?? [] };
+    const { options, questions, exact } = redactQuestions(asked, redactText);
+
+    if (exact !== null) live.get(sessionId)?.exactAnswers.set(e.requestId, exact);
+
+    return rt.signal(sessionId, {
+      type: "harness.approvalRequested",
+      request: new ApprovalRequest({
+        id: e.requestId,
+        sessionId,
+        turnId: e.turnId,
+        kind: e.kind,
+        subagentId: e.subagentId ?? null,
+        title: redactText(e.title),
+        detail: redactNullable(e.detail),
+        options,
+        questions,
+        openedAt,
+      }),
     });
+  };
 
   /** True when the policy answered the request itself, on the session's live Harness. */
   const answeredByPolicy = (
@@ -249,6 +264,7 @@ const make = (
         session,
         scope,
         consumer: null,
+        exactAnswers: new Map(),
         stopping: false,
         ...(record.session.subagent !== undefined && { subagentMode: options.permissionMode }),
       };
@@ -384,28 +400,16 @@ const make = (
       ItemCompleted: (e) => onItemCompleted(sessionId, e),
       ApprovalRequested: (e) =>
         answeredByPolicy(sessionId, entry, e).pipe(
-          Effect.flatMap((answered) =>
-            answered
-              ? Effect.void
-              : rt.signal(sessionId, {
-                  type: "harness.approvalRequested",
-                  request: new ApprovalRequest({
-                    id: e.requestId,
-                    sessionId,
-                    turnId: e.turnId,
-                    kind: e.kind,
-                    subagentId: e.subagentId ?? null,
-                    title: redactText(e.title),
-                    detail: redactNullable(e.detail),
-                    options: [...e.options],
-                    questions: (e.questions ?? []).map(redactQuestion),
-                    openedAt: at,
-                  }),
-                })
-          )
+          Effect.flatMap((answered) => (answered ? Effect.void : recordApproval(sessionId, e, at)))
         ),
-      ApprovalWithdrawn: (e) =>
-        rt.signal(sessionId, { type: "harness.approvalWithdrawn", requestId: e.requestId }),
+      ApprovalWithdrawn: (e) => {
+        live.get(sessionId)?.exactAnswers.delete(e.requestId);
+
+        return rt.signal(sessionId, {
+          type: "harness.approvalWithdrawn",
+          requestId: e.requestId,
+        });
+      },
       TurnEnded: (e) => onTurnEnded(sessionId, e, at),
       BackgroundTasksChanged: (e) =>
         rt.signal(sessionId, {
