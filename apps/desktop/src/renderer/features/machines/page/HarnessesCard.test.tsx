@@ -4,7 +4,7 @@ import type { HarnessAvailability, HostHarnesses } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
-import type { MachineView, Plain } from "../../../../shared/api.ts";
+import type { HostView, MachineView, Plain } from "../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -53,7 +53,7 @@ const mount = async () => {
   fake.answerOk("harness.availability", first);
   const base = hostView("vm");
 
-  const host = {
+  const host: HostView = {
     ...base,
     status: { ...base.status, capabilities: ["harness.availability"] },
   };
