@@ -304,7 +304,7 @@ const Live = ({
   const shown = useConstellationShown(connection, constellationId);
 
   return ConstellationShown.$match(shown, {
-    Loading: () => <Waiting text="Loading the constellation…" />,
+    Loading: ({ line }) => <Waiting text={line} />,
     Waiting: ({ line }) => <Waiting text={line} />,
     Refused: ({ message }) => <Waiting text={message} />,
     // Keyed, so one constellation's open sheet and groups never carry over to another.

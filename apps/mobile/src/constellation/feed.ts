@@ -17,6 +17,7 @@ import {
 } from "@polaris/view-state";
 import { Data, Option } from "effect";
 import { awayLabel } from "../home/model/away.ts";
+import { shortHostName } from "../home/model/format.ts";
 import type { LeadSession } from "./feed/index.ts";
 import type { DigestLedger } from "./feed/ledger.ts";
 import type { ConstellationSource } from "./model.ts";
@@ -99,7 +100,7 @@ export const shownConnection = (state: ConnectionState, away: boolean): Connecti
   state === "reconnecting" && !away ? "connected" : state;
 
 export type ConstellationShown = Data.TaggedEnum<{
-  Loading: Record<never, never>;
+  Loading: { readonly line: string };
   /** The Host is away and nothing of this constellation has arrived. */
   Waiting: { readonly line: string };
   /** The Host refused the constellation; a reconnect asks again. */
@@ -110,16 +111,26 @@ export type ConstellationShown = Data.TaggedEnum<{
 
 export const ConstellationShown = Data.taggedEnum<ConstellationShown>();
 
+/** How long a connected Host may take over the first Snapshot before the screen says so. */
+export const SLOW_LOAD_MS = 10_000;
+
+/** What a constellation still loading says; `slow` once `SLOW_LOAD_MS` has passed (ENG-1799). */
+const loadingLine = (slow: boolean, hostName: string | null): string =>
+  slow
+    ? `Still loading · ${hostName === null ? "the host" : shortHostName(hostName)} is taking longer than usual`
+    : "Loading the constellation…";
+
 /** The one view the constellation screen and the Duo Output render. */
 export const constellationShownOf = (
   watch: ConstellationWatch,
   input: FeedInput,
   connection: ConnectionState,
-  hostName: string | null = null
+  hostName: string | null = null,
+  slow = false
 ): ConstellationShown =>
   RefusableView.$match(askOf(watch, input, connection, { sameSubject, isRefusal: () => true }), {
-    Loading: () => ConstellationShown.Loading(),
-    Empty: () => ConstellationShown.Loading(),
+    Loading: () => ConstellationShown.Loading({ line: loadingLine(slow, hostName) }),
+    Empty: () => ConstellationShown.Loading({ line: loadingLine(slow, hostName) }),
     Ready: ({ value }) =>
       ConstellationShown.Live({
         followed: value,
