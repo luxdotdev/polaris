@@ -81,7 +81,7 @@ const OPERATOR_WORDS = new Map(
     distinct: ["="],
     nullif: ["="],
     not: ["<>"],
-    between: [">=", "<="],
+    between: [">=", "<=", "<", ">"],
     like: ["~~", "!~~"],
     ilike: ["~~*", "!~~*"],
     similar: ["~", "!~"],

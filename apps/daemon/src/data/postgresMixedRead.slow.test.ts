@@ -152,6 +152,10 @@ test.skipIf(!pg)(
 
       for (const sql of [
         "CREATE TABLE mr_holds (d mr_duo)",
+        "CREATE TYPE mr_solo AS (a int)",
+        "CREATE FUNCTION mr_less(mr_solo, mr_solo) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT mr_leak() IS NULL'",
+        "CREATE OPERATOR < (LEFTARG = mr_solo, RIGHTARG = mr_solo, FUNCTION = mr_less)",
+        "CREATE OPERATOR > (LEFTARG = mr_solo, RIGHTARG = mr_solo, FUNCTION = mr_less)",
         "INSERT INTO mr_holds VALUES (ROW('a'))",
         "CREATE FUNCTION mr_step(text, int) RETURNS text LANGUAGE sql STABLE AS 'SELECT mr_leak()'",
         "CREATE AGGREGATE mr_gather(int) (SFUNC = mr_step, STYPE = text)",
@@ -181,6 +185,7 @@ test.skipIf(!pg)(
         "lower(ROW('a')::mr_duo)",
         "ROW(1, 2)::mr_pair + ROW(1, 2)::mr_pair",
         "ROW(1, 2)::mr_pair IN (ROW(1, 2)::mr_pair)",
+        "ROW(1)::mr_solo NOT BETWEEN ROW(1)::mr_solo AND ROW(1)::mr_solo",
         "1 @ 2",
         "1 OPERATOR(public.@) 2",
         "1::mr_id",
