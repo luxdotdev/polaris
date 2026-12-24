@@ -120,7 +120,8 @@ traced to a table is judged by that table's column. One without an origin is hid
 statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
 or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
 only a plain column under its own name is shown. A MySQL view whose definition the user may not read counts by its
-own column names.
+own column names. A stored function of the user's own may have read anything behind it: PostgreSQL's
+locks show which tables, and MySQL's function bodies are followed, whatever they declare.
 
 Remote agent reads use the Agent Session machine's Data Source Approval. The
 request records only target metadata, and `RespondToApproval` records the decision.

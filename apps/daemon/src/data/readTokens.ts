@@ -28,12 +28,17 @@ const FROM_SYNTAX = {
 
 export const fromSyntax = (mode: ReadMode): ReadonlySet<string> => FROM_SYNTAX[mode.engine];
 
-/** Words that end a FROM clause; all are reserved, or taken as a name only after `AS`. */
-const ENDS_FROM = new Set(
-  "where group order having limit offset union intersect except window returning fetch for".split(
-    " "
-  )
-);
+const ENDS = "where group order having limit";
+
+/**
+ * Words that end a FROM clause. PostgreSQL takes these as a name only after `AS`. The others take
+ * more words as aliases and have no whole rows, so there a FROM clause read as too long is safe.
+ */
+const ENDS_FROM = {
+  postgres: new Set(`${ENDS} offset union intersect except window returning fetch for`.split(" ")),
+  mysql: new Set(ENDS.split(" ")),
+  sqlite: new Set(ENDS.split(" ")),
+};
 
 const WORD = /^[\w$\u0080-\uffff]/;
 
@@ -101,31 +106,35 @@ const isSymbol = (lexeme: Lexeme | undefined, text: string) =>
   lexeme?.kind === "symbol" && lexeme.lower === text;
 
 /** Moves the level on at a word that is syntax there. */
-const enter = (level: Level, word: string, syntax: ReadonlySet<string>, compares: boolean) => {
+const enter = (level: Level, word: string, mode: ReadMode, compares: boolean) => {
   if (word === "select") Object.assign(level, { clause: "select", selects: true, joining: false });
   else if (word === "from" && level.selects && !compares)
     Object.assign(level, { clause: "from", joining: false });
-  else if (ENDS_FROM.has(word)) Object.assign(level, { clause: "other", joining: false });
+  else if (ENDS_FROM[mode.engine].has(word))
+    Object.assign(level, { clause: "other", joining: false });
   else if (level.clause === "from" && (word === "on" || word === "using"))
     Object.assign(level, { clause: "other", joining: true });
-  else if (level.joining && word.endsWith("join") && syntax.has(word))
+  else if (level.joining && word.endsWith("join") && fromSyntax(mode).has(word))
     Object.assign(level, { clause: "from", joining: false });
 };
 
 /** Each lexeme with its clause, telling keywords from the same words used as names. */
-const withClauses = (lexemes: ReadonlyArray<Lexeme>, syntax: ReadonlySet<string>): ReadToken[] => {
+const withClauses = (lexemes: ReadonlyArray<Lexeme>, mode: ReadMode): ReadToken[] => {
   const levels: Level[] = [{ clause: "other", selects: false, joining: false }];
+  const syntax = fromSyntax(mode);
   let before: Lexeme | undefined;
-  let afterAs = false;
 
-  return lexemes.map((lexeme, i) => {
+  /** The keywords just read, latest first; a name or a symbol empties it. */
+  let keywords: ReadonlyArray<string> = [];
+
+  return lexemes.map((lexeme) => {
     let level = levels.at(-1)!;
 
     // After a dot any word is a name, and after AS any but the SELECT of a view's definition.
     const keyword =
       lexeme.kind === "word" &&
       !isSymbol(before, ".") &&
-      (!afterAs || (lexeme.lower === "select" && !level.selects));
+      (keywords[0] !== "as" || (lexeme.lower === "select" && !level.selects));
 
     if (isSymbol(lexeme, "(") || isSymbol(lexeme, "[")) {
       const item =
@@ -137,15 +146,11 @@ const withClauses = (lexemes: ReadonlyArray<Lexeme>, syntax: ReadonlySet<string>
     } else if ((isSymbol(lexeme, ")") || isSymbol(lexeme, "]")) && levels.length > 1) levels.pop();
     else if (isSymbol(lexeme, ",") && level.joining)
       Object.assign(level, { clause: "from", joining: false });
-    else if (keyword) {
-      const compares =
-        before?.lower === "distinct" && ["is", "not"].includes(lexemes[i - 2]?.lower ?? "");
-
-      enter(level, lexeme.lower, syntax, compares);
-    }
+    else if (keyword)
+      enter(level, lexeme.lower, mode, /^distinct (?:not )?is\b/.test(keywords.join(" ")));
 
     before = lexeme;
-    afterAs = keyword && lexeme.lower === "as";
+    keywords = keyword ? [lexeme.lower, ...keywords.slice(0, 2)] : [];
     level = levels.at(-1)!;
 
     return { ...lexeme, clause: level.clause };
@@ -157,7 +162,7 @@ export const readTokens = (sql: string, mode: ReadMode): ReadonlyArray<ReadToken
   try {
     return withClauses(
       mode.engine === "sqlite" ? sqliteLexemes(sql) : serverLexemes(sql, mode),
-      fromSyntax(mode)
+      mode
     );
   } catch {
     return undefined;

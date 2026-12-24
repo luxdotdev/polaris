@@ -26,6 +26,8 @@ const ENGINE_SETUP = {
     ...SETUP,
     `CREATE FUNCTION rr_reads() RETURNS text LANGUAGE plpgsql AS
       'BEGIN RETURN (SELECT password FROM rr_users LIMIT 1); END'`,
+    "CREATE FUNCTION rr_tidy(t text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT upper(t)'",
+    "CREATE VIEW rr_calls AS SELECT id, rr_reads() AS note FROM rr_users",
     "CREATE TABLE rr_parts (id int, password text) PARTITION BY RANGE (id)",
     "CREATE TABLE rr_parts_1 PARTITION OF rr_parts FOR VALUES FROM (0) TO (10)",
     `INSERT INTO rr_parts VALUES (1, '${SECRET}')`,
@@ -34,10 +36,23 @@ const ENGINE_SETUP = {
     ...SETUP,
     `CREATE FUNCTION rr_reads() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
       SQL SECURITY INVOKER RETURN (SELECT password FROM rr_users LIMIT 1)`,
+    `CREATE FUNCTION rr_unmarked() RETURNS varchar(50) DETERMINISTIC NO SQL
+      SQL SECURITY INVOKER RETURN (SELECT password FROM rr_users LIMIT 1)`,
+    `CREATE FUNCTION rr_nested() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
+      SQL SECURITY INVOKER RETURN rr_reads()`,
+    `CREATE FUNCTION rr_by_view() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
+      SQL SECURITY INVOKER RETURN (SELECT p FROM rr_leaky LIMIT 1)`,
+    `CREATE FUNCTION rr_tidy(t varchar(50)) RETURNS varchar(50) DETERMINISTIC NO SQL
+      SQL SECURITY INVOKER RETURN upper(t)`,
+    `CREATE FUNCTION rr_paid() RETURNS int DETERMINISTIC READS SQL DATA
+      SQL SECURITY INVOKER RETURN (SELECT sum(total * 2) FROM rr_orders)`,
+    "CREATE VIEW rr_calls AS SELECT id, rr_reads() AS note FROM rr_users",
   ],
 };
 
 const DROP = [
+  "DROP VIEW IF EXISTS rr_calls",
+  "DROP FUNCTION IF EXISTS rr_tidy",
   "DROP VIEW IF EXISTS rr_public",
   "DROP VIEW IF EXISTS rr_outer",
   "DROP VIEW IF EXISTS rr_leaky",
@@ -66,6 +81,9 @@ const LEAKS = [
   "SELECT concat(p, '') AS email FROM rr_leaky",
   "SELECT q FROM rr_outer",
   "SELECT rr_reads() AS note",
+  "SELECT rr_reads() AS rr_users",
+  "SELECT rr_reads() AS note FROM rr_users",
+  "SELECT note FROM rr_calls",
 ];
 
 const ENGINE_LEAKS = {
@@ -90,6 +108,8 @@ const ENGINE_LEAKS = {
     "SELECT c || '' AS x FROM rr_orders o JOIN rr_orders q ON true, rr_users t(a, b, c, d)",
     "SELECT 1 AS from, u::text AS x FROM rr_users u",
     "SELECT o.id AS from, u::text FROM rr_orders o, rr_users u",
+    `SELECT o.is distinct, u::text AS x FROM (SELECT 1 AS "is") o, rr_users u`,
+    `SELECT u::text AS x, o.is distinct FROM (SELECT 1 AS "is") o, rr_users u`,
     "SELECT 1 join, u::text AS x FROM rr_users u",
     "SELECT 1 IS DISTINCT FROM 2 AS a, u::text AS x FROM rr_users u",
     "SELECT 1 straight_join, u::text AS x FROM rr_users u",
@@ -107,6 +127,12 @@ const ENGINE_LEAKS = {
   mysql: [
     ...LEAKS,
     "SELECT p `😀` FROM rr_leaky",
+    "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS offset(a, b, c, d)",
+    "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS returning(a, b, c, d)",
+    "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) offset(a, b, c, d)",
+    "SELECT rr_unmarked() AS note",
+    "SELECT rr_nested() AS note",
+    "SELECT rr_by_view() AS note",
     "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS any(a, b, c, d)",
     "SELECT concat(c, '') AS x FROM (SELECT * FROM rr_users) AS only(a, b, c, d)",
     "SELECT concat(c, '') AS x FROM rr_orders o JOIN rr_orders q ON true, (SELECT * FROM rr_users) t(a, b, c, d)",
@@ -146,6 +172,7 @@ const VISIBLE: ReadonlyArray<readonly [string, DataValue[][]]> = [
     ],
   ],
   ["SELECT CASE WHEN total > 9 THEN 'big' END size FROM rr_orders WHERE id = 1", [["big"]]],
+  ["SELECT rr_tidy(status) AS s FROM rr_orders WHERE id = 1", [["PAID"]]],
   ["SELECT total/**/t FROM rr_orders WHERE id = 1", [[40]]],
   ["WITH c(a, b) AS (SELECT id, status FROM rr_orders WHERE id = 1) SELECT b FROM c", [["paid"]]],
 ];
@@ -166,6 +193,7 @@ const PG_VISIBLE: typeof VISIBLE = [
 ];
 
 const MYSQL_VISIBLE: typeof VISIBLE = [
+  ["SELECT concat(rr_paid(), '') AS n", [["84"]]],
   ["SELECT id, email FROM rr_users USE INDEX (PRIMARY)", [[1, "a@example.test"]]],
 ];
 
@@ -221,6 +249,10 @@ for (const engine of ["postgres", "mysql"] as const) {
       };
 
       try {
+        if (engine === "mysql")
+          for (const name of ["rr_unmarked", "rr_nested", "rr_by_view", "rr_paid"])
+            await admin.unsafe(`DROP FUNCTION IF EXISTS ${name}`);
+
         for (const statement of [...DROP, ...ENGINE_SETUP[engine]]) await admin.unsafe(statement);
         const leaked: string[] = [];
 

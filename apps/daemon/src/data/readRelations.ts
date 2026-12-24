@@ -53,7 +53,8 @@ const SYSTEM = new Set(["pg_catalog", "information_schema"]);
 
 /**
  * PostgreSQL keeps a lock on every table a statement reads until the transaction ends, those behind
- * views and functions too. One with credentials that no name explains was read by a function.
+ * views and functions too. A function may have read any with credentials: one no name explains, or
+ * all of them when the statement or a view calls a function of the user's own.
  */
 export async function postgresRelations(
   tx: SQL,
@@ -84,13 +85,13 @@ export async function postgresRelations(
   const reached = reachedNames(sql, mode, relations);
   const credentials = new Credentials({ relations }, mode);
 
-  const hiddenReads = relations.some(
-    (relation) =>
-      !relation.child &&
-      !SYSTEM.has(relation.schema) &&
-      !reached.has(relation.name.toLowerCase()) &&
-      credentials.of(relation).size > 0
+  const secret = relations.filter(
+    (relation) => !SYSTEM.has(relation.schema) && credentials.of(relation).size > 0
   );
+
+  const hiddenReads =
+    secret.some((relation) => !relation.child && !reached.has(relation.name.toLowerCase())) ||
+    (secret.length > 0 && (await callsOwnFunction(tx, [...reached])));
 
   const dotted = (readTokens(sql, mode) ?? []).flatMap((token, i, tokens) =>
     isIdentifier(token) && tokens[i - 1]?.lower === "." ? [token.lower] : []
@@ -100,6 +101,23 @@ export async function postgresRelations(
 }
 
 const Names = Schema.Array(Schema.Struct({ name: Schema.String }));
+
+/** Whether a name is a function that neither PostgreSQL nor an extension supplies. */
+async function callsOwnFunction(tx: SQL, names: ReadonlyArray<string>) {
+  const rows = Schema.decodeUnknownSync(Names)(
+    await tx`
+      SELECT p.proname AS name FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+      WHERE lower(p.proname) = ANY(${[...names]}::pg_catalog.text[])
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+          WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid
+            AND d.deptype = 'e')
+      LIMIT 1`
+  );
+
+  return rows.length > 0;
+}
 
 /** `alias.name` calls a function of one row when the table has no such column; `count` is harmless. */
 async function rowFunctions(tx: SQL, names: ReadonlyArray<string>) {
@@ -127,7 +145,9 @@ const MysqlColumns = Schema.Array(
   })
 );
 
-const Routines = Schema.Array(Schema.Struct({ definition: Schema.NullOr(Schema.String) }));
+const Routines = Schema.Array(
+  Schema.Struct({ schema_name: Schema.String, definition: Schema.NullOr(Schema.String) })
+);
 
 const marks = (values: ReadonlyArray<string>) => values.map(() => "?").join(",");
 
@@ -148,20 +168,30 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
     }
   );
 
-/** How deep views of views are followed; a deeper one counts by its own column names. */
-const VIEW_DEPTH = 8;
+/** How deep views and functions are followed; past it a read counts as reaching a credential. */
+const DEPTH = 8;
 
-/** MySQL lists no locks to a reader, so tables are found by name, a view's from its definition. */
-export async function mysqlRelations(
+interface Reached {
+  readonly relations: ReadonlyMap<string, ReadRelation>;
+  /** The SQL given and that of the views it uses. */
+  readonly texts: ReadonlyArray<string>;
+  readonly cut: boolean;
+}
+
+/** The tables and views some SQL names, and those the views are made of. */
+async function reach(
   tx: SQL,
-  sql: string,
+  sql: ReadonlyArray<string>,
+  schemas: ReadonlyArray<string>,
   mode: LexicalMode
-): Promise<ReadCatalog> {
+): Promise<Reached> {
   const relations = new Map<string, ReadRelation>();
   const asked = new Set<string>();
-  const texts = [sql];
+  const texts = [...sql];
 
-  for (let depth = 0, from = 0; depth < VIEW_DEPTH && from < texts.length; depth++) {
+  for (let depth = 0, from = 0; from < texts.length; depth++) {
+    if (depth === DEPTH) return { relations, texts, cut: true };
+
     const names = [...new Set(texts.slice(from).flatMap((text) => namesIn(text, mode)))].filter(
       // MySQL's catalog holds no name past U+FFFF, and comparing one is an error.
       (name) => !asked.has(name) && !/[\u{10000}-\u{10ffff}]/u.test(name)
@@ -173,7 +203,7 @@ export async function mysqlRelations(
 
     for (const name of names) asked.add(name);
 
-    const every = [...asked];
+    const within = [...asked, ...schemas];
 
     const rows = Schema.decodeUnknownSync(MysqlColumns)(
       await tx.unsafe(
@@ -183,8 +213,8 @@ export async function mysqlRelations(
         LEFT JOIN information_schema.VIEWS v
           ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME
         WHERE LOWER(c.TABLE_NAME) IN (${marks(names)})
-          AND (c.TABLE_SCHEMA = DATABASE() OR LOWER(c.TABLE_SCHEMA) IN (${marks(every)}))`,
-        [...names, ...every]
+          AND (c.TABLE_SCHEMA = DATABASE() OR LOWER(c.TABLE_SCHEMA) IN (${marks(within)}))`,
+        [...names, ...within]
       )
     );
 
@@ -195,32 +225,69 @@ export async function mysqlRelations(
     }
   }
 
-  const calls = [
-    ...new Set(texts.flatMap((text) => functionCalls(text, mode).map((call) => call.name))),
-  ];
-
-  return { relations: [...relations.values()], hiddenReads: await routineReads(tx, calls, mode) };
+  return { relations, texts, cut: false };
 }
 
-/** A stored function the statement calls whose body names a credential, takes `*` or can't be read. */
-async function routineReads(tx: SQL, calls: ReadonlyArray<string>, mode: LexicalMode) {
-  if (calls.length === 0) return false;
+/** MySQL lists no locks to a reader, so tables are found by name, a view's from its definition. */
+export async function mysqlRelations(
+  tx: SQL,
+  sql: string,
+  mode: LexicalMode
+): Promise<ReadCatalog> {
+  const { relations, texts, cut } = await reach(tx, [sql], [], mode);
 
-  const rows = Schema.decodeUnknownSync(Routines)(
-    await tx.unsafe(
-      `SELECT CAST(ROUTINE_DEFINITION AS CHAR) AS definition FROM information_schema.ROUTINES
-      WHERE ROUTINE_TYPE = 'FUNCTION' AND SQL_DATA_ACCESS <> 'NO SQL'
-        AND LOWER(ROUTINE_NAME) IN (${marks(calls)})`,
-      calls.map((name) => name.toLowerCase())
-    )
-  );
+  return {
+    relations: [...relations.values()],
+    hiddenReads: cut || (await routineReads(tx, texts, mode)),
+  };
+}
 
-  return rows.some(({ definition }) => {
-    const tokens = definition === null ? undefined : readTokens(definition, mode);
+/**
+ * Whether a stored function the SQL calls, or one that calls, reads a credential or can't be read.
+ * What a function declares (`NO SQL`) isn't checked by MySQL, so it isn't trusted here.
+ */
+async function routineReads(tx: SQL, sql: ReadonlyArray<string>, mode: LexicalMode) {
+  const asked = new Set<string>();
+  let texts = sql;
 
-    return (
-      tokens === undefined ||
-      tokens.some((token) => token.lower === "*" || credentialColumn(token.lower))
+  for (let depth = 0; depth < DEPTH; depth++) {
+    const calls = [
+      ...new Set(
+        texts.flatMap((text) => functionCalls(text, mode).map((call) => call.name.toLowerCase()))
+      ),
+    ].filter((name) => !asked.has(name));
+
+    if (calls.length === 0) return false;
+
+    for (const name of calls) asked.add(name);
+
+    const rows = Schema.decodeUnknownSync(Routines)(
+      await tx.unsafe(
+        `SELECT CAST(ROUTINE_SCHEMA AS CHAR) AS schema_name,
+          CAST(ROUTINE_DEFINITION AS CHAR) AS definition
+        FROM information_schema.ROUTINES
+        WHERE ROUTINE_TYPE = 'FUNCTION' AND LOWER(ROUTINE_NAME) IN (${marks(calls)})`,
+        calls
+      )
     );
-  });
+
+    if (rows.length === 0) return false;
+    const bodies = rows.flatMap(({ definition }) => (definition === null ? [] : [definition]));
+
+    if (bodies.length < rows.length || bodies.some((body) => namesSecret(body, mode))) return true;
+
+    const schemas = rows.map((row) => row.schema_name.toLowerCase());
+    const reached = await reach(tx, bodies, schemas, mode);
+    const behind = [...reached.relations.values()];
+    const credentials = new Credentials({ relations: behind }, mode);
+
+    if (reached.cut || behind.some((relation) => credentials.of(relation).size > 0)) return true;
+    texts = reached.texts;
+  }
+
+  return true;
 }
+
+/** The SQL names a credential column, or can't be split. */
+const namesSecret = (sql: string, mode: LexicalMode) =>
+  readTokens(sql, mode)?.some((token) => credentialColumn(token.lower)) ?? true;
