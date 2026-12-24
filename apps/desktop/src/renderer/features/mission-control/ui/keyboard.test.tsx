@@ -50,7 +50,9 @@ const revealed = (key: string) => {
 
   close();
 
-  return request === null ? null : { path: request.path, line: request.line };
+  return request === null
+    ? null
+    : { path: request.path, line: request.line, turnId: request.turnId };
 };
 
 describe("Review's rows (ENG-1365)", () => {
@@ -83,12 +85,12 @@ describe("Review's rows (ENG-1365)", () => {
 
     card.type("ports.ts");
     card.press("Enter");
-    expect(revealed(key)).toEqual({ path: "src/ports.ts", line: 1 });
+    expect(revealed(key)).toMatchObject({ path: "src/ports.ts", line: 1 });
 
     act(() => card.navigation.actions.openJump());
     card.type("API key");
     card.press("Enter");
-    expect(revealed(key)).toEqual({ path: finding.path, line: finding.lines.end });
+    expect(revealed(key)).toMatchObject({ path: finding.path, line: finding.lines.end });
     expect(surfaceStore.getState()[key]?.selectedFinding).toBe(finding.id);
   });
 });
@@ -127,7 +129,11 @@ describe("Tab into a session or Workspace (ENG-1370)", () => {
       ...subject,
       turnId: turn(1, "").turn.id,
     });
-    expect(revealed(subjectKey(subject))).toEqual({ path: "src/retry.ts", line: 1 });
+    expect(revealed(subjectKey(subject))).toEqual({
+      path: "src/retry.ts",
+      line: 1,
+      turnId: turn(1, "").turn.id,
+    });
   });
 
   test("Workspace, then a session in it, then ⇧Tab twice back to the query, row focused", () => {

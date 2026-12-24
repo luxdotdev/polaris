@@ -12,10 +12,11 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
+import type { TurnId } from "@polaris/protocol";
 import { Button, EmptyState, PixelForkIcon, reducedMotion } from "@polaris/ui";
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ReviewAnnotation } from "../surface.ts";
-import { reveals, useReveal } from "../model/reveal.ts";
+import { reveals, revealsIn, useReveal } from "../model/reveal.ts";
 import type { FindingInfo } from "../model/findings.ts";
 import { hunkLabel } from "../model/marks.ts";
 import {
@@ -74,6 +75,8 @@ export interface DiffPaneProps {
   readonly subjectKey: string;
   /** On screen: false while a Schema Diff or Route timings stands in for it. */
   readonly active: boolean;
+  /** The Turn whose diff `items` are; null for any other. */
+  readonly shownTurn: TurnId | null;
 }
 
 type Handle = CodeViewHandle<RowMeta, undefined>;
@@ -125,12 +128,14 @@ export const DiffPane = ({
   itemKeys,
   subjectKey,
   active,
+  shownTurn,
 }: DiffPaneProps) => {
   const handle = useRef<Handle>(null);
   const synced = useRef<Synced>(emptySynced());
   const keys = useRef(itemKeys);
   const revealing = useReveal(subjectKey);
   const reveal = revealing.matches("idle") ? null : revealing.context.request;
+  const held = reveal !== null && !revealsIn(reveal, shownTurn);
   const overflow = useOverflow();
 
   useEffect(() => {
@@ -175,7 +180,7 @@ export const DiffPane = ({
   }, [checking, round, attempt, subjectKey]);
 
   useEffect(() => {
-    if (reveal === null || handle.current === null) return;
+    if (reveal === null || held || handle.current === null) return;
 
     // The model opens the file first; scroll once it's there (and expanded, for a line).
     const target = items.find(
@@ -199,7 +204,7 @@ export const DiffPane = ({
             behavior,
           }
     );
-  }, [reveal, items, subjectKey]);
+  }, [reveal, held, items, subjectKey]);
 
   const options = useMemo(
     () => ({

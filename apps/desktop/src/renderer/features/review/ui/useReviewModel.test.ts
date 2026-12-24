@@ -102,6 +102,7 @@ const inputOf = (patch: Partial<ReviewModelInput> = {}): ReviewModelInput => ({
   pullViewed: null,
   intents: undefined,
   byIntent: false,
+  shownTurn: null,
   ...patch,
 });
 
