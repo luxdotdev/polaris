@@ -6,6 +6,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Result } from "effect";
 import { Engine } from "../../engine/Engine.ts";
+import { withoutLiveSecrets } from "../../secrets/liveRedaction.ts";
 import { SharedMemoryEligibility } from "../../sharedMemory/eligibility.ts";
 import {
   memoryMutationReceipt,
@@ -146,6 +147,13 @@ const notApproved = () =>
     "Leave the lesson unchanged. Ask the user before starting a new request."
   );
 
+const secretInLesson = () =>
+  rejection(
+    "E-MEMORY-SECRET",
+    "The lesson contains a live secret",
+    "Write the lesson without the secret's value. Name the secret if the lesson needs it."
+  );
+
 const authorityError = () =>
   new SharedMemoryError({
     reason: "ineligible",
@@ -230,6 +238,16 @@ const remember = (
         guard
       );
 
+/** Whether a lesson holds a live secret, as written or as its Approval would show it (ADR 0089). */
+const holdsLiveSecret = (input: RememberInput | ForgetLessonInput) => {
+  if (!("body" in input)) return false;
+  const { title, body } = input;
+
+  return [title, body, JSON.stringify({ title, body }, null, 2)].some(
+    (text) => withoutLiveSecrets(text) !== text
+  );
+};
+
 const splitMutation = ({ requestId, ...payload }: RememberInput | ForgetLessonInput) => ({
   requestId,
   payload,
@@ -264,6 +282,8 @@ const memoryTools = (
     const { sequence } = yield* ports.model;
     const context = yield* check;
 
+    if (holdsLiveSecret(input)) return yield* secretInLesson();
+
     if (context.sourceTurn === null) return yield* noTurn();
     const actor: MemoryAgent = { kind: "agent", context };
     const { requestId, payload } = splitMutation(input);
@@ -273,6 +293,9 @@ const memoryTools = (
     const guardFor = (owner?: () => boolean) =>
       ports.eligibility.forMutation(context, sequence, (model) => {
         if (!authorized(model) || owner?.() === false) throw authorityError();
+
+        // The value may have gone live while the Approval was open.
+        if (holdsLiveSecret(input)) throw authorityError();
       });
 
     let applied = false;

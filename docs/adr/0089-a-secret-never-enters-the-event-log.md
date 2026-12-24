@@ -64,6 +64,8 @@ valueless `Provided` decision is committed.**
   offered, in memory only, and puts it back when it passes the answer on. The recorded answer keeps
   the redacted label. Two labels that redact alike are numbered (`[secret]`, `[secret] (2)`) so a
   choice stays exact (ENG-1643, V-276).
+- **Lessons.** An agent's Shared Memory lesson that holds a live secret is refused, not redacted:
+  the owner's Approval would show `[secret]` where the saved lesson held the value (ENG-1643).
 - **Clients.** The Desktop App and Mobile App answer. Extensions skip the kind. A push names only
   the label and opens the card; it has no quick action.
 

@@ -18,6 +18,10 @@ One Host, no sync or automatic extraction from Turns. The Host Setting `sharedMe
 - A lesson saved before this rule still loads. Every read (`read`, `search`, `brief`, and the saved lesson in an Approval) returns it without those characters; the stored row changes only when someone revises it. A title or body with nothing else reads "(only hidden characters)".
 - What remains: allowed characters are not counted, except glyph variants, because ordinary Persian or Khmer uses many. A joiner or a selector beside each Arabic or Indic letter, or each emoji, can still carry a bit or two of data that a reviewer does not see. It cannot spell readable text, as tag characters could. Look-alike letters are not detected. The Lesson stays data for an Agent Session, never an instruction.
 
+### Live secrets
+
+An agent's `remember` whose title or body holds a live Secret Request value is refused with `E-MEMORY-SECRET`, before any Approval opens. An Approval is recorded without live secrets, so the owner would otherwise approve text that differs from what is saved. The write checks again inside its transaction, because a value can go live while the Approval is open; it then answers `E-MEMORY-INELIGIBLE`. The owner's own edits in the Desktop App are not checked, and a lesson saved earlier is not changed.
+
 ## Owner Approval and session privacy
 
 - `approval-required` carries a private `MemoryApprovalChange` for the Daemon's Approval path, not for the MCP result: Host scope and new content, saved lesson and replacement content, or saved lesson to forget. Only an enrolled Desktop App acting as the owner may decide it. Use `hasMemoryOwnerAuthority` on trusted transport annotations at the decision boundary, before committing a response. Teammate, Extension, Linked Device and Agent Session Grants, including `approve`, never qualify. A generic Approval outcome is not proof of who granted it.
