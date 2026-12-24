@@ -37,6 +37,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("tuple heads", repeated('["password",')),
   linearCase("-p after -u", (n) => `mysql -u root ${repeated("-p ")(n)}`),
   linearCase("URLs glued by escaped newlines", repeated("https://h/\\n")),
+  linearCase("lists of URLs", repeated(",a://u:p")),
+  linearCase("quotes in a URL password", (n) => `"a://b:${repeated("c'")(n)}`),
+  linearCase("URLs with quoted passwords", repeated("a://b:c'@d'")),
   linearCase("URL path segments", (n) => `https://h/${repeated("eyJ.a/")(n)}`),
   linearCase("capitalised key words", repeated("Secret Access ")),
   // Each input below restarted a scan to the end of the line per match before ENG-1443.
@@ -112,6 +115,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("overlong Google refresh token shapes", repeated(`1//0${"a-".repeat(270)} `)),
   linearCase("logins after a command", repeated("ssh bob:x@h ")),
   linearCase("Oracle commands without a login", repeated("sqlplus -s ")),
+  // V-557: a flag spelled like the tool was a new start.
+  linearCase("Oracle tools as their own flags", repeated("rman -rman ")),
+  linearCase("Oracle flags without a login", (n) => `rman${repeated(" -rman")(n)}`),
   linearCase("values before other fields", repeated('{"value":1,"b":"c",')),
   linearCase("unquoted values before a comma", repeated('"value":a,b ')),
   linearCase("names before an unclosed bracket", repeated('"name":"password","x":{')),
@@ -192,6 +198,46 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("many key file paths", repeated("ssl_key=/a/b ")),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
+
+const shellUnits: ReadonlyArray<string> = [
+  "<password: ` ",
+  "`@hhttps://x:",
+  "`TOKEN=https://x:;|",
+  "ls --password }<",
+  "password: TOKEN=\nE\n<<E\n",
+  'sh -c "?token=\\}',
+  '`sh -c "\\&&-u b:',
+  "TOKEN=a|ls|",
+  "TOKEN=a;ls -l;",
+  "TOKEN=a(",
+  "TOKEN=`ls",
+  "TOKEN=(a $(ls) ",
+  "TOKEN= ls && ",
+  "PASSWORD=$(ls)",
+  'PASSWORD="$(ls ',
+  'PASSWORD="$(ls)" ',
+  "<<E TOKEN=$(ls) ",
+  "curl --password a>b ",
+  "mysql -pa;",
+  "https://x:$(ls)@h,",
+  'sh -c "TOKEN=a;ls -l ',
+  "cat <<E\nTOKEN=$(ls)\nE\n",
+  "it's TOKEN=a;ls -l \n",
+  "('$(ls)','a'),",
+  '\'"PASSWORD="<',
+  "node -e 'TOKEN=a;b' ",
+  "TOKEN=$(echo a ",
+  "TOKEN=$(echo a <<<b) ",
+  "TOKEN=$(cat <<E\na\nE\n) ",
+  "-----BEGIN PRIVATE KEY-----\n",
+  "ls;-----BEGIN PRIVATE KEY----- AAAAAAAAAAAAAAAAAAAAAAAA\nA ",
+  "KEY=-----BEGIN PRIVATE KEY-----;ls\n",
+];
+
+// Each value of a command ended a scan of the whole line, or of every substitution in its word (V-547).
+export const SHELL_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = shellUnits.map((unit) =>
+  linearCase(`shell ${JSON.stringify(unit)}`, repeated(unit), NIGHTLY_SIZE, NIGHTLY_SIZE * 2)
+);
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */
 const FLOOR_MS = 200;

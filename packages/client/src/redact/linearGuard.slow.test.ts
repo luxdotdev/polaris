@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { REDACT_LINEAR_CASES } from "./linear.testing.ts";
+import { redactCommand, redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
+import { expectLinear, REDACT_LINEAR_CASES, SHELL_LINEAR_CASES } from "./linear.testing.ts";
+import { key } from "./pairs.ts";
+import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
 // V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work across all the
 // inputs takes a few seconds while a quadratic regex takes many minutes and hits the hang guard.
@@ -58,7 +61,68 @@ test(
       exitCode,
       `redactText hung or failed on "${currentCase}" (exit=${exitCode}, signal=${child.signalCode}, stderr=${stderr})`
     ).toBe(0);
-    expect(completed).toBe(REDACT_LINEAR_CASES.length);
+    expect(completed).toBe(REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length);
   },
   HANG_GUARD_MS + 10_000
+);
+
+const SCREEN_SIZE = 16 * 1024;
+
+// Linear work at this size takes under 10 ms; the quadratic Oracle rule took over 100 (V-557).
+const SUSPECT_MS = 25;
+
+const CONFIRM_SIZE = 40 * 1024;
+
+const expectRuleLinear = (input: RuleInput, run: (text: string) => void) => {
+  const text = ruleText(input, SCREEN_SIZE);
+  const started = performance.now();
+
+  run(text);
+
+  // A slow run may only be a busy machine: the ratio of two sizes decides.
+  if (performance.now() - started > SUSPECT_MS) {
+    expectLinear((size) => ruleText(input, size), run, CONFIRM_SIZE);
+  }
+};
+
+test(
+  "redactText stays linear on every word of every rule, repeated in each way it is written (V-557)",
+  () => {
+    for (const input of ruleInputs()) expectRuleLinear(input, redactText);
+  },
+  HANG_GUARD_MS
+);
+
+test(
+  "redactCommand stays linear on the same words (V-547)",
+  () => {
+    for (const input of ruleInputs()) expectRuleLinear(input, redactCommand);
+  },
+  HANG_GUARD_MS
+);
+
+test(
+  "redactUrls stays linear on a URL that holds the same words",
+  () => {
+    const urls = ruleInputs([...ruleWords(), ["\\"]]);
+
+    for (const { head, unit } of urls) {
+      expectRuleLinear({ head: `https://x.test/${head.trim()}`, unit: unit.trim() }, redactUrls);
+    }
+  },
+  HANG_GUARD_MS
+);
+
+test(
+  "the words of a rule are enough to find that it is quadratic (V-557)",
+  () => {
+    const rule = String.raw`\b(?:toolone|tooltwo)(?:[^\S\r\n]+-\w{1,16})*[^\S\r\n]+\w+\/`;
+    const inputs = ruleInputs(ruleWords([`export const rule =\n  /${rule}/;`]));
+    const tokens = tokensWith(`${rule}|${key.source}`);
+
+    expect(() => {
+      for (const input of inputs) expectRuleLinear(input, (text) => redactWith(text, tokens));
+    }).toThrow("chars");
+  },
+  HANG_GUARD_MS
 );

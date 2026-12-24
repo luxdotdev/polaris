@@ -6,6 +6,7 @@ import { dlopen } from "bun:ffi";
 import { ProfileError } from "@polaris/protocol";
 import { findExecutable } from "../../platform/executable.ts";
 import { libcPath } from "../../platform/index.ts";
+import { joinArgv } from "../redact.ts";
 
 export const attachError = (
   message: string,
@@ -130,7 +131,7 @@ export const inspectTarget = (pid: number, launchToken: string): AttachTarget =>
     pid,
     executable: facts.executable,
     identity: `${pid}:${facts.start}:${file.dev}:${file.ino}`,
-    command: facts.argv.join(" ").slice(0, 4096),
+    command: joinArgv(facts.argv, 4096),
   };
 };
 

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { redactText } from "./redact.ts";
+import { redactText } from "./redact/index.ts";
 
 const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x2eda_0001n };
 

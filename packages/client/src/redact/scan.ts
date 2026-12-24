@@ -5,8 +5,11 @@ export const marker = "[redacted]";
  * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
  * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
  * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
- * value past other fields, which are scanned on their own.
+ * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
+ * the code in it was taken out.
  */
+export type Span = { readonly start: number; readonly end: number };
+
 export type Range = {
   readonly start: number;
   readonly end: number;
@@ -14,6 +17,7 @@ export type Range = {
   readonly after?: number;
   readonly whole?: boolean;
   readonly later?: boolean;
+  readonly clipped?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -76,6 +80,26 @@ const stops: Record<Stop, RegExp> = {
 
 export const stopFor = (stop: Stop): RegExp => stops[stop];
 
+type NextStop = { readonly from: number; readonly found: number };
+
+// The next stop of each kind that was found last: a line of many short values is read once (V-547).
+let nextStops = new Map<RegExp, NextStop>();
+
+const nextStop = (pattern: RegExp, text: string, from: number): number => {
+  const known = nextStops.get(pattern);
+
+  if (known !== undefined && known.from <= from && from <= known.found) return known.found;
+  const found = nextIndex(pattern, text, from);
+
+  nextStops.set(pattern, { from, found });
+
+  return found;
+};
+
+/** Where an unquoted value ends that goes on from `from`. */
+export const stopAt = (stop: Stop, text: string, from: number): number =>
+  nextStop(stops[stop], text, from);
+
 // Only punctuation and blanks after the marker: nothing of a credential is left.
 const settled = /[^\p{L}\p{N}_\r\n]*/uy;
 
@@ -103,6 +127,7 @@ let farQuotes = new Map<number, number>();
  */
 export const forgetText = () => {
   lineCache = noLine;
+  nextStops.clear();
 
   if (farQuotes.size > 0) farQuotes.clear();
 };
@@ -111,8 +136,10 @@ export const forgetText = () => {
 export const scanApart = <A>(scan: () => A): A => {
   const line = lineCache;
   const quotes = farQuotes;
+  const known = nextStops;
 
   lineCache = noLine;
+  nextStops = new Map();
   farQuotes = new Map();
 
   try {
@@ -120,6 +147,7 @@ export const scanApart = <A>(scan: () => A): A => {
   } finally {
     lineCache = line;
     farQuotes = quotes;
+    nextStops = known;
   }
 };
 
@@ -273,17 +301,21 @@ export const gluedTail = /[\w'"`\\]/;
 
 // `key: "x" more words` runs on like an unquoted `key: value`, unless another field follows.
 const colonTail = (text: string, end: number): number => {
-  const stop = nextIndex(colonTailStop, text, end);
+  const stop = nextStop(colonTailStop, text, end);
 
-  return stop === end ? end : nextIndex(colonTailStop, text, end + 1);
+  return stop === end ? end : nextStop(colonTailStop, text, end + 1);
 };
+
+// `'it'\''s'` is how a shell word holds a quote.
+const pastQuote = (text: string, close: number): number =>
+  text[close - 1] === "'" && text.startsWith("\\''", close) ? close + 2 : close;
 
 // Quoted words glued to more text are one shell word: `'abc'tail` is `abctail`.
 const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   let end = start;
 
   while (openLength(text, end) > 0) {
-    const close = closeOf(text, end, stop === "sql");
+    const close = pastQuote(text, closeOf(text, end, stop === "sql"));
 
     if (close === end) return end === start ? lineEnd(text, start) : end;
     end = close;
@@ -292,7 +324,7 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
 
     if (!gluedTail.test(text[end] ?? "")) return end;
 
-    if (openLength(text, end) === 0) return nextIndex(stopFor(stop), text, end);
+    if (openLength(text, end) === 0) return stopAt(stop, text, end);
   }
 
   return end;
@@ -321,6 +353,44 @@ export const pemEnd = (text: string, from: number): number => {
   const close = text.indexOf("-----", end + 8);
 
   return close < 0 ? text.length : close + 5;
+};
+
+const keyGap = String.raw`(?:[ \t]|\\{1,4}[rn]|\r?\n)+`;
+
+// A path may be made of a key's characters too, and runs.
+const keyLine = new RegExp(
+  String.raw`${keyGap}(?:(?!~?/(?:bin|etc|home|opt|sbin|tmp|usr|var|Users)/)[A-Z0-9+/=]{24,}|(?:Proc-Type|DEK-Info|Comment|Version|Subject):[^\r\n\\;&|<>()$\x60]*)`,
+  "iy"
+);
+
+const keyTail = new RegExp(
+  String.raw`(?:${keyGap}[A-Z0-9+/]{1,72}={0,3})?(?:${keyGap}=[A-Z0-9+/]{4})?(?:${keyGap})?${privateEnd.source}`,
+  "iy"
+);
+
+const keyEnd = new RegExp(String.raw`(?:${keyGap})?${privateEnd.source}`, "iy");
+
+const privateBegins = new RegExp(privateBegin.source, "gi");
+
+/** The private keys in a range by their shape alone: what else stands before an END line may run. */
+export const keysIn = (text: string, start: number, stop: number) => {
+  const keys: Array<{ readonly start: number; readonly end: number }> = [];
+  let from = nextStop(privateBegins, text, start);
+
+  while (from < stop) {
+    const body = endOf(privateBegin, text, from);
+    let end = body;
+
+    for (let next = endOf(keyLine, text, end); next > end; next = endOf(keyLine, text, end)) {
+      end = next;
+    }
+
+    end = endOf(end > body ? keyTail : keyEnd, text, end);
+    keys.push({ start: from, end });
+    from = nextStop(privateBegins, text, end);
+  }
+
+  return keys;
 };
 
 // `"""`, `'''` and the same escaped: a TOML or Python string that runs over lines.
@@ -354,14 +424,12 @@ export const valueEnd = (text: string, start: number, stop: Stop): number => {
 
     if (!gluedTail.test(text[end] ?? "")) return end;
 
-    return openLength(text, end) > 0
-      ? quotedValueEnd(text, end, stop)
-      : nextIndex(stopFor(stop), text, end);
+    return openLength(text, end) > 0 ? quotedValueEnd(text, end, stop) : stopAt(stop, text, end);
   }
 
   if (open > 0) return quotedValueEnd(text, start, stop);
 
-  return nextIndex(stopFor(stop), text, start);
+  return stopAt(stop, text, start);
 };
 
 const opensBracket = (char: string | undefined) => char === "[" || char === "{";
@@ -474,4 +542,63 @@ export const numbered = (source: string): Numbered => {
   });
 
   return { source: plain, at: (name) => numbers.get(name) ?? -1 };
+};
+
+/** What a double-quoted shell script reads as, `\"`, `\$`, `` \` `` and `\\` unescaped, and where each part stood. */
+export const unescapedIn = (whole: string, start: number, stop: number) => {
+  const text = whole.slice(start, stop);
+  const offsets: Array<readonly [inner: number, outer: number]> = [[0, start]];
+  let plain = "";
+  let copied = 0;
+
+  for (const { index } of text.matchAll(/\\[\\"$`]/g)) {
+    plain += text.slice(copied, index);
+    copied = index + 1;
+    offsets.push([plain.length, start + copied]);
+  }
+
+  const mapped = (at: number, from: 0 | 1, to: 0 | 1): number => {
+    let low = 0;
+    let high = offsets.length;
+
+    while (low < high) {
+      const middle = (low + high) >> 1;
+
+      if ((offsets[middle]?.[from] ?? 0) <= at) low = middle + 1;
+      else high = middle;
+    }
+
+    const step = offsets[Math.max(0, low - 1)] ?? [0, start];
+
+    return step[to] + at - step[from];
+  };
+
+  return {
+    plain: plain + text.slice(copied),
+    toOuter: (at: number) => mapped(at, 0, 1),
+    toInner: (at: number) => mapped(at, 1, 0),
+  };
+};
+
+const quoteMarks = /^\$?["']*|["']*$/g;
+
+/** The hidden text around the code in it, without the quotes that stay on both sides. */
+export const pieces = (
+  whole: string,
+  span: Span,
+  code: ReadonlyArray<Span>
+): ReadonlyArray<Span> => {
+  const found: Span[] = [];
+  let start = span.start;
+
+  for (const { start: stop, end } of [...code, { start: span.end, end: span.end }]) {
+    const text = whole.slice(start, stop);
+    const inner = code.length === 0 ? text.trimEnd() : text.replace(quoteMarks, "");
+    const from = start + (code.length === 0 ? 0 : (/^\$?["']*/.exec(text)?.[0].length ?? 0));
+
+    if (inner.trim() !== "") found.push({ start: from, end: from + inner.length });
+    start = Math.max(start, end);
+  }
+
+  return found;
 };

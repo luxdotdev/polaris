@@ -1,17 +1,51 @@
-import { redactText, redactUrls, sensitive } from "@polaris/client/redact";
+import { redactCommand, redactText, redactUrls, sensitive } from "@polaris/client/redact";
 import type { TraceAttributes } from "@polaris/protocol";
 import type { Schema } from "effect";
 import type { OtlpAttribute, OtlpValue } from "./otlp.ts";
 
-export { redactText, redactUrls, sensitive };
+export { redactCommand, redactText, redactUrls, sensitive };
 
-// Quote words with spaces or quotes, so `["--password", "my secret"]` reads as one value.
-const quoteArg = (arg: string): string =>
-  arg === "" || /[\s"'\\]/.test(arg) ? JSON.stringify(arg) : arg;
+const bareArg = /^[A-Za-z0-9_\-./:=,@%+]+$/;
+
+// In double quotes when it holds a single one: `'\''` splits the word that a value is read in.
+const quoteArg = (arg: string): string => {
+  if (bareArg.test(arg)) return arg;
+
+  return arg.includes("'") ? `"${arg.replace(/["\\$`]/g, "\\$&")}"` : `'${arg}'`;
+};
+
+/**
+ * An argv as a command line that a shell reads back as the same arguments, so a value ends with its own.
+ * Past `limit` characters the arguments left are only counted: one cut inside its quotes would not read back.
+ */
+export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_INFINITY): string => {
+  const words: string[] = [];
+  let length = 0;
+
+  for (const word of argv.map(quoteArg)) {
+    length += word.length + 1;
+
+    if (length > limit)
+      return [...words, `… (${argv.length - words.length} more arguments)`].join(" ");
+    words.push(word);
+  }
+
+  return words.join(" ");
+};
+
+// `TOKEN=a`, `--env=TOKEN=a` and `X-Api-Key: a`.
+const namedArg = /^(?:--?[A-Za-z][\w-]*=)?([A-Za-z_][\w.-]*)(?:=|:[ \t]*(?!\/\/))(?=[^])/;
+
+// An Approval shows what follows a line break in a value, as it may run. What is stored hides it all.
+const withoutNamed = (arg: string): string => {
+  const [named, name] = namedArg.exec(arg) ?? [];
+
+  return name !== undefined && sensitive(name) ? `${named}[redacted]` : arg;
+};
 
 /** An argv as one redacted command line; a flag and its value sit in different elements. */
 export const redactArgv = (argv: ReadonlyArray<string>): string =>
-  redactText(argv.map(quoteArg).join(" "));
+  redactCommand(joinArgv(argv.map(withoutNamed)));
 
 const scalarText = (part: OtlpValue): string | undefined => {
   if (part.stringValue !== undefined) return part.stringValue;
@@ -56,8 +90,9 @@ const arrayValue = (value: OtlpValue): Schema.Json => {
   const argv = scalarArray(value);
 
   if (argv !== undefined) {
-    const joined = argv.map(quoteArg).join(" ");
-    const redacted = redactText(joined);
+    const joined = joinArgv(argv);
+    // It may be no argv: what either reading hides stays hidden.
+    const redacted = redactText(redactArgv(argv));
 
     if (redacted !== joined) return redacted;
   }

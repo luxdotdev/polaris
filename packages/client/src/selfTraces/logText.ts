@@ -3,7 +3,7 @@
  * so the scrubber never sees a value cut in the middle. Rendering gives up as soon as it is over.
  */
 import { Predicate } from "effect";
-import { sensitive } from "../redact.ts";
+import { sensitive } from "../redact/index.ts";
 
 type Argument = ReadonlyArray<unknown>[number];
 

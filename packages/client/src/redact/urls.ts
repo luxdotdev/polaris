@@ -1,16 +1,43 @@
 import { querySecret, sensitive, vendorToken } from "./keys.ts";
 import { marker } from "./scan.ts";
 
-const urlPattern = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+/gi;
+// A quote or angle bracket belongs to a password only before more of it: `"https://h:80","a@b"` has none.
+const loginQuote = String.raw`\\{0,8}["'<>](?:(?<=:\\{0,8}.)(?=\w)|(?<!:\\{0,8}.)(?![\s,:;}\])>"'<\\]|$))`;
 
-// In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, at an escape or an
-// encoded quote, but not at an encoded `&` or `=` (V-253).
+const loginBackslash = String.raw`\\(?!u00(?:22|27)|[nrt"'\x60\\])`;
+
+// `user:password@` before a host; `:8080` before anything else is a port.
+const loginWith = (passwordCharacter: string): string =>
+  String.raw`[^\s/?#@:"'<>\\,;|)]{0,256}:(?!\d{1,5}(?![\w@$!%^&*~.+=-]))(?:${passwordCharacter}|${loginBackslash}){1,1024}@(?=[\w[-])`;
+
+// In a quoted URL, or list of them, a password may hold anything but that quote (V-559).
+const loginInside = (quote: string): string =>
+  String.raw`(?<=${quote}[^\s${quote}]{0,256}:\/\/)${loginWith(String.raw`[^\s@/?#${quote}\\]`)}`;
+
+// An `@` and a quote may both be in it.
+const loginRest = String.raw`(?:(?:[^\s@/?#"'<>\\,;|)]|["'<>](?=\w)){1,256}@(?=[\w[-]))?`;
+
+const plainLogin = loginWith(String.raw`[^\s@/?#"'<>\\]|${loginQuote}`);
+
+// Kept short: JSC runs a longer pattern without its JIT past a few KiB of some texts, 20x slower.
+const urlLogin = `(?:${loginInside('"')}|${loginInside("'")}|${plainLogin})${loginRest}`;
+
+const nextLogin = String.raw`[a-z][a-z0-9+.-]{0,32}:\/\/[^\s/?#@:"'<>\\,;|)]{0,256}:[^\s@/?#]{1,1024}@`;
+
+const urlStart = String.raw`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:${urlLogin})?`;
+
+const urlPattern = new RegExp(String.raw`${urlStart}[^\s<>"']+`, "gi");
+
+// In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, before the next URL of a
+// list when that has a login, at an escape or an encoded quote, but not at an encoded `&` or `=` (V-253).
 
 // Plain runs are one character class: a group repeated per character overflowed the regex stack (ENG-1516).
-export const urlToken =
-  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:[^\s<>"'\\;,|)]+|(?<=&(?:amp|#0{0,4}38|#x0{0,4}26));|(?<!&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]));(?![\w.%-]+=)|[,|)](?![\w.%-]+=)|\\{1,8}(?=u00(?:26|3d))|\\(?!u00(?:22|27)|[nrt"'`\\]))+/;
+export const urlToken = new RegExp(
+  String.raw`${urlStart}(?:[^\s<>"'\\;,|)]+|(?<=&(?:amp|#0{0,4}38|#x0{0,4}26));|(?<!&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]));(?![\w.%-]+=|${nextLogin})|[,|)](?![\w.%-]+=|${nextLogin})|\\{1,8}(?=u00(?:26|3d))|${loginBackslash})+`
+);
 
-const encodedAmpersand = String.raw`&(?:amp|#0{0,4}38|#x0{0,4}26);|\\+u0026`;
+// A run of backslashes is tried once, from its start.
+const encodedAmpersand = String.raw`&(?:amp|#0{0,4}38|#x0{0,4}26);|(?<!\\)\\+u0026`;
 
 const encodedEquals = "&(?:equals|#0{0,4}61|#x0{0,4}3d);";
 
@@ -26,7 +53,7 @@ const firstPair = new RegExp(String.raw`\?|${encodedAmpersand}|${pairMark}|${com
 const nextPair = new RegExp(`${encodedAmpersand}|${pairMark}|${commaPair}`, "gi");
 
 // `=`, Gson's `\u003d`, or HTML's `&#61;`.
-const pairEquals = new RegExp(String.raw`=|\\+u003d|${encodedEquals}`, "i");
+const pairEquals = new RegExp(String.raw`=|(?<!\\)\\+u003d|${encodedEquals}`, "i");
 
 const nestedKey = /(?:^|[?&#;])([^=&#;?]{1,256})=/g;
 
@@ -92,7 +119,7 @@ const secretValue = (value: string): boolean => layers(value).some(nestedSecret)
 
 // Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`. After a colon, up to
 // five digits and a `/` are a port: `host:8080/@scope` can't be told from a password `8080/`.
-const scrubUserinfo = (url: string): string => {
+const scrubFirstLogin = (url: string): string => {
   const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url);
 
   if (plain) return `${plain[1]}${marker}@${url.slice(plain[0].length)}`;
@@ -100,6 +127,17 @@ const scrubUserinfo = (url: string): string => {
   const at = url.lastIndexOf("@");
 
   return user === null || at < user[0].length ? url : `${user[1]}${marker}@${url.slice(at + 1)}`;
+};
+
+// `https://proxy/https://bob:x@host/`: a login of a URL in the path.
+const pathLogin = /:\/\/[^\s/?#@]*@/g;
+
+const scrubUserinfo = (url: string): string => {
+  const safe = scrubFirstLogin(url);
+  const query = safe.search(/[?#]/);
+  const end = query < 0 ? safe.length : query;
+
+  return safe.slice(0, end).replace(pathLogin, `://${marker}@`) + safe.slice(end);
 };
 
 // An encoded letter, digit, `-`, `.` or `_` after a vendor's token goes on with it; `%2F` does not.
@@ -204,8 +242,39 @@ const scrubHost = (url: string): string => {
   return url.slice(0, host) + url.slice(host, end).replace(pathVendor, marker) + url.slice(end);
 };
 
-export const scrubUrl = (url: string): string =>
-  scrubQuery(scrubPath(scrubHost(scrubUserinfo(url))));
+const scrubOne = (url: string): string => scrubQuery(scrubPath(scrubHost(scrubUserinfo(url))));
+
+const nextUrl = /[,;|](?=[a-z][a-z0-9+.-]{0,32}:\/\/)/gi;
+
+// `scheme://user:` with no port: its password may hold a separator, so its item goes on to an `@`.
+const openLogin = /[a-z][a-z0-9+.-]*:\/\/[^/?#@:]*:(?!\d{0,5}(?:[/?#,;|]|$))/iy;
+
+/** The URLs of a list, `a://…,b://…`, each with its separator; a query or a fragment ends the list (V-559). */
+const listItems = (url: string): ReadonlyArray<string> => {
+  const query = url.search(/[?#]/);
+  const items: string[] = [];
+  let start = 0;
+  let login = -1;
+
+  for (const { index } of url.matchAll(nextUrl)) {
+    if (query >= 0 && index > query) break;
+
+    if (login < start) {
+      openLogin.lastIndex = start;
+      const at = openLogin.test(url) ? url.indexOf("@", start) : start;
+
+      login = at < 0 ? url.length : at;
+    }
+
+    if (login > index) continue;
+    items.push(url.slice(start, index + 1));
+    start = index + 1;
+  }
+
+  return [...items, url.slice(start)];
+};
+
+export const scrubUrl = (url: string): string => listItems(url).map(scrubOne).join("");
 
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */
 export const redactUrls = (text: string): string =>
