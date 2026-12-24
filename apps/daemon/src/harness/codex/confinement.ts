@@ -80,6 +80,8 @@ type ReadOnlyRole = "reviewer" | "inspector";
 /** What Codex's answer to `thread/start` or `thread/resume` says holds the thread. */
 type ReportedConfinement = Pick<typeof ThreadResponse.Type, "sandbox" | "activePermissionProfile">;
 
+const UPDATE_CODEX = `Update Codex to ${PROFILE_MIN_VERSION} or later, then try again.`;
+
 const CHECK_CONFIG =
   "Check the Codex config of this checkout and of this user for permission overrides.";
 
@@ -95,16 +97,19 @@ export const confinementRefusal = (
   const thread = `the ${asked.role}'s thread`;
 
   if (sandbox === undefined)
-    return `Codex didn't say which sandbox ${thread} has, so it was closed. Update Codex and try again.`;
+    return `Codex didn't say which sandbox ${thread} has, so it was closed. ${UPDATE_CODEX}`;
 
   if (sandbox.type !== READ_ONLY)
     return `Codex started ${thread} with a ${sandbox.type} sandbox, so it was closed. ${CHECK_CONFIG}`;
 
+  if (sandbox.networkAccess === undefined)
+    return `Codex didn't say whether ${thread} has network access, so it was closed. ${UPDATE_CODEX}`;
+
   if (sandbox.networkAccess !== false)
-    return `Codex started ${thread} with network access, or didn't say it has none, so it was closed. ${CHECK_CONFIG}`;
+    return `Codex started ${thread} with network access, so it was closed. ${CHECK_CONFIG}`;
 
   if (active === undefined)
-    return `Codex didn't say which permission profile ${thread} has, so it was closed. Update Codex and try again.`;
+    return `Codex didn't say which permission profile ${thread} has, so it was closed. ${UPDATE_CODEX}`;
 
   return active?.id === asked.config.default_permissions && (active.extends ?? null) === null
     ? null

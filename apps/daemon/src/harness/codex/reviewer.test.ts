@@ -194,7 +194,7 @@ const REFUSED: ReadonlyArray<readonly [string, Record<string, Schema.Json>, stri
     { sandbox: { type: "readOnly", networkAccess: true } },
     "with network access",
   ],
-  ["a readOnly without networkAccess", { sandbox: { type: "readOnly" } }, "with network access"],
+  ["a readOnly without networkAccess", { sandbox: { type: "readOnly" } }, "didn't say whether"],
 ];
 
 const ROLES = [
@@ -222,6 +222,9 @@ for (const [role, kind, thread, reason, options] of cases)
 
       expect(failure).toContain(reason);
       expect(failure).toContain(`the ${role}'s thread`);
+
+      if (reason.startsWith("didn't say"))
+        expect(failure).toContain(`Update Codex to ${PROFILE_MIN_VERSION} or later`);
     }
   );
 
@@ -260,6 +263,9 @@ for (const resumeCursor of [undefined, THREAD])
 
         expect(failure).toContain("the reviewer's thread");
         expect(failure).toContain("permission profile");
+
+        if (kind === "no active profile")
+          expect(failure).toContain(`Update Codex to ${PROFILE_MIN_VERSION} or later`);
       }
     );
 
