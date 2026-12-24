@@ -108,6 +108,8 @@ export interface ApprovalFrameProps {
   readonly problem?: string | null;
   readonly onDeny: () => void;
   readonly onApprove: () => void;
+  /** "Allow once" where Approve leaves nothing on the Host. */
+  readonly approveLabel?: string;
   /** The `data-testid` prefix: `<p>`, `<p>-approve`, `<p>-settled`. */
   readonly testId: string;
   readonly shownRef: Ref<HTMLElement>;
@@ -123,6 +125,7 @@ export const ApprovalFrame = ({
   problem = null,
   onDeny,
   onApprove,
+  approveLabel = "Approve",
   testId,
   shownRef,
   children,
@@ -172,7 +175,7 @@ export const ApprovalFrame = ({
             onClick={onApprove}
             data-testid={`${testId}-approve`}
           >
-            Approve
+            {approveLabel}
           </Button>
         </>
       ) : (
@@ -189,6 +192,15 @@ export const ApprovalFrame = ({
 );
 
 /** The quiet line under the scope. */
-export const ApprovalNote = ({ children }: { readonly children: string }) => (
-  <p className="text-caption text-text-subtle px-[18px] pt-1 pb-3.5">{children}</p>
+/** `underWell`: no scope sits between the target's well and the note. */
+export const ApprovalNote = ({
+  children,
+  underWell,
+}: {
+  readonly children: string;
+  readonly underWell: boolean;
+}) => (
+  <p className={cn("text-caption text-text-subtle px-[18px] pb-3.5", underWell ? "pt-3" : "pt-1")}>
+    {children}
+  </p>
 );

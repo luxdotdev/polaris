@@ -396,6 +396,7 @@ export const RPC_GRANTS = {
   "exposure.probe": "client",
   "shares.create": "client",
   "shares.renew": "client",
+  "shares.setRole": "client",
   "shares.revoke": "client",
   "shares.list": "client",
   "shares.watchPresence": "read",

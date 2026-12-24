@@ -128,7 +128,7 @@ export const leaveScreen = (screen: Pick<ScreenPort, "getState" | "dispatch">): 
 };
 
 export interface ScreenMoves {
-  /** The screen's Back: once it is sent, `replace` does nothing. */
+  /** The screen's Back, from this screen and no other: once it is sent, `replace` does nothing. */
   readonly back: () => void;
   /**
    * Swaps this screen for `route`, unless Back was sent from it. While a swipe back is moving it
@@ -143,8 +143,12 @@ export interface ScreenMoves {
  * One screen's late moves (ENG-1658). A new agent session that starts after its screen was left
  * replaces nothing: not the tabs under a Back still in the router's queue, nor what came after.
  */
-export const screenMoves = (screen: ScreenPort, back: Moves["back"]): ScreenMoves => {
+export const screenMoves = (
+  screen: ScreenPort,
+  router: Pick<RouterPort, "canGoBack" | "back">
+): ScreenMoves => {
   let left = false;
+  let swapped = false;
   // From the first pixel of a swipe back, or a screen pushed over this one, until it is shown again.
   let hiding = false;
   let waiting: Route | null = null;
@@ -156,6 +160,7 @@ export const screenMoves = (screen: ScreenPort, back: Moves["back"]): ScreenMove
     const payload = screenOf(waiting);
 
     waiting = null;
+    swapped = true;
     screen.dispatch({ type: "REPLACE", payload, target: stack.key });
   };
 
@@ -166,7 +171,13 @@ export const screenMoves = (screen: ScreenPort, back: Moves["back"]): ScreenMove
 
   return {
     back: () => {
-      if (back()) left = true;
+      if (!router.canGoBack()) return;
+      left = true;
+
+      // Its thread is already taking its place, so a Back tapped here leaves that instead.
+      if (swapped) return router.back();
+      // Keyed: a screen pushed over this one, but still in the router's queue, stays (ENG-1800).
+      leaveScreen(screen);
     },
     replace: (route) => {
       waiting = route;

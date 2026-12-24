@@ -282,6 +282,12 @@ export const resolveRawPrefixSlice = (input: RawSliceInput): ResolvedRawSlice =>
 export const hasUnsafeControlChar = (value: string): boolean => UNSAFE_CONTROL_RE.test(value);
 
 /**
+ * True when a formatted insert value reads back the same inside `` `...` ``, where the shell
+ * first drops the backslash before `` ` ``, `$` and `\\`, turning an escaped one live.
+ */
+export const isSafeInBackticks = (insertValue: string): boolean => !/[`$]|\\\\/.test(insertValue);
+
+/**
  * Quote or escape a generator-derived value (path, branch, script, etc.) to match
  * the active shell quoting context so zsh, bash and fish all read it back literally.
  * Returns `null` when the value contains control characters or line separators.

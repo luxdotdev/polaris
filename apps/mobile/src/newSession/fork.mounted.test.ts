@@ -32,11 +32,18 @@ const forks = (hostId: string): SheetHost => ({
 });
 
 /** New session on `hostId` with Fork a turn chosen; `pick` picks a session and lists its Turns. */
-const forking = async (hostId: string, script: Partial<FakeScript> = {}) => {
+const forking = async (hostId: string, script: Partial<FakeScript> = {}, keepsUnsent = true) => {
   const fake = fakeApi({ availability: async () => READY, ...script });
   const heard: Array<string> = [];
   const unsent: Array<Unsent> = [];
-  const screen = open({ hosts: () => [forks(hostId)], api: () => fake.api, heard, unsent });
+
+  const screen = open({
+    hosts: () => [forks(hostId)],
+    api: () => fake.api,
+    heard,
+    unsent,
+    keepsUnsent,
+  });
 
   await screen.settle();
   screen.current().session.fork.choose();
@@ -150,6 +157,17 @@ test("a prompt whose answer was lost goes to the fork's thread under its own com
     Unsent.Lost({ text: "Fix the relay", attachments: [], command: prompt, commandId }),
   ]);
   expect(lost.screen.current().session.draft.text).toBe("");
+});
+
+test("a lost prompt this phone couldn't keep for the fork's thread stays in New session (ENG-1798)", async () => {
+  const { heard, screen, pick } = await forking("fork-unkept", { drop: ["SendTurn"] }, false);
+
+  await pick("on-claude");
+  await typeAndSend(screen);
+  await screen.settle();
+
+  expect(heard.map((line) => line.split("/")[0])).toEqual(["unsent Lost", "started fork-unkept"]);
+  expect(screen.current().session.draft.text).toBe("Fix the relay");
 });
 
 test("a prompt neither sent nor saved on the Host stays in New session", async () => {

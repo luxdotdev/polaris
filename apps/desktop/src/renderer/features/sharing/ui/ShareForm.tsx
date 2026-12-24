@@ -46,7 +46,7 @@ import {
 } from "../model/copy.ts";
 import { harnessLogin, loginWarning, roleStatement } from "../model/login.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import type { IpcError, Result } from "../../../../shared/api.ts";
+import type { HostView, IpcError, Result } from "../../../../shared/api.ts";
 import { Access } from "./Access.tsx";
 import {
   closeSheet,
@@ -220,6 +220,10 @@ const AccountGone = ({ login }: { readonly login: string | null }) => (
   </p>
 );
 
+/** A Host before `shares.setRole` changes a role by revoking and sharing again. */
+const canSetRole = (host: HostView | undefined) =>
+  host?.status.capabilities.includes("shares.set-role") ?? false;
+
 export const ShareForm = (props: ShareFormProps) => {
   const { hostKey, sessionId, accounts, onClose } = props;
   const fallback = defaultAccount(accounts, props.workspaces, hostKey, props.workspaceId);
@@ -232,6 +236,7 @@ export const ShareForm = (props: ShareFormProps) => {
   const key = sheetKey(hostKey, sessionId);
   const invite = useInvite(key);
   const { view: shares, reload } = useShares(hostKey, sessionId);
+  const setsRole = useApp((s) => canSetRole(s.hosts.find((h) => h.key === hostKey)));
   const { harness, login: harnessLoginKind } = useLogin(hostKey, sessionId);
   const now = useNow();
 
@@ -367,7 +372,13 @@ export const ShareForm = (props: ShareFormProps) => {
           {isLogin(login) ? `Share with ${who}` : "Share"}
         </Button>
       </div>
-      <Access hostKey={hostKey} shares={shares} onChanged={reload} onRetry={reload} />
+      <Access
+        hostKey={hostKey}
+        setsRole={setsRole}
+        shares={shares}
+        onChanged={reload}
+        onRetry={reload}
+      />
     </div>
   );
 };

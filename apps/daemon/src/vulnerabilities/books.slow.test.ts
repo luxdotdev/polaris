@@ -181,8 +181,12 @@ test(
     try {
       await gitText(root, ["worktree", "add", "-b", "feature", cwd]);
       const head = await gitText(cwd, ["rev-parse", "HEAD"]);
-      const markerMade = () => Math.floor(statSync(join(cwd, ".git")).birthtimeMs);
+
+      const markerMade = () =>
+        Math.floor(statSync(join(root, ".git", "worktrees", "feature", "commondir")).mtimeMs);
+
       const madeAt = markerMade();
+
       const startedAt = new Date(madeAt + 1).toISOString();
 
       const legacy = new Sweep({

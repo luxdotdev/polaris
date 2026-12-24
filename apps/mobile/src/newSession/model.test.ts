@@ -5,6 +5,7 @@ import {
   Timestamp,
   Workspace,
   WorkspaceId,
+  withWorkspace,
 } from "@polaris/protocol";
 import {
   branchFromPrompt,
@@ -14,6 +15,7 @@ import {
   newSessionId,
   parsePermissionModes,
   permissionModeOn,
+  pinnedWorkspaces,
   PERMISSION_MODES,
   permissionModesOn,
   startingMode,
@@ -52,7 +54,10 @@ const host = (patch: Partial<SheetHost> & Pick<SheetHost, "hostId">): SheetHost 
 const studio = host({
   hostId: "studio",
   hostName: "Vega Studio",
-  workspaces: [workspace("polaris", "/Users/lucas/code/polaris"), workspace("dcai", "/srv/dcai")],
+  workspaces: [
+    withWorkspace(workspace("polaris", "/Users/lucas/code/polaris"), { position: 0 }),
+    withWorkspace(workspace("dcai", "/srv/dcai"), { position: 1 }),
+  ],
   sessions: [
     { workspaceId: "dcai", harness: "codex", updatedAt: "2026-10-26T10:00:00Z" },
     { workspaceId: "polaris", harness: "claude", updatedAt: "2026-10-27T09:00:00Z" },
@@ -100,7 +105,20 @@ describe("defaultTarget", () => {
     });
   });
 
-  test("never lands on a hidden workspace", () => {
+  test("without a session yet, it is the first workspace in the user's order (ENG-1755)", () => {
+    const placed = (id: string, position: number) =>
+      withWorkspace(workspace(id, `/code/${id}`), { position });
+
+    const fresh = host({
+      hostId: "fresh",
+      workspaces: [workspace("new", "/code/new"), placed("second", 1), placed("first", 0)],
+    });
+
+    expect(pinnedWorkspaces(fresh).map((w) => String(w.id))).toEqual(["first", "second", "new"]);
+    expect(defaultTarget([fresh])).toEqual({ hostId: "fresh", workspaceId: "first" });
+  });
+
+  test("never lands on a workspace that isn't pinned", () => {
     const hidden = {
       ...vm,
       workspaces: [workspace("homes", "/home/lucas/nj-homes", true)],
@@ -140,7 +158,7 @@ describe("recentChips", () => {
     ]);
   });
 
-  test("leaves out hosts that aren't connected and hidden workspaces", () => {
+  test("leaves out hosts that aren't connected and workspaces that aren't pinned", () => {
     const hidden = { ...studio, workspaces: [workspace("dcai", "/srv/dcai", true)] };
 
     expect(recentChips([hidden, { ...vm, connected: false }], null)).toEqual([]);

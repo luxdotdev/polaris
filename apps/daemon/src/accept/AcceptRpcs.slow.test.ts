@@ -15,7 +15,8 @@ import {
   SessionId,
   SessionPlacement,
   TurnItem,
-  type TurnId,
+  TurnId,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { Deferred, Effect, Layer, Option, Predicate, Result, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
@@ -37,6 +38,7 @@ import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { AcceptRpcs, AcceptRpcsLive } from "./AcceptRpcs.ts";
+import { committedTurnIds } from "./commit.ts";
 
 const cleanup: Array<string> = [];
 
@@ -76,9 +78,11 @@ const harness = (repo: string): FakeDriver =>
     },
   });
 
-const setup = (repo: string, archived?: Deferred.Deferred<SessionId>) => {
-  const claude = harness(repo);
-
+const setup = (
+  repo: string,
+  archived?: Deferred.Deferred<SessionId>,
+  claude: FakeDriver = harness(repo)
+) => {
   const engine = engineLayer({
     filename: join(engineDir(), "state.sqlite"),
     fakes: {
@@ -143,6 +147,43 @@ const runTurns = (repo: string, prompts: ReadonlyArray<string>, id = sessionId) 
     const done = yield* waitForModel((m) => m.sessions.get(id)?.session.state === "idle");
 
     return done.sessions.get(id)!.turns.map((t) => t.id);
+  });
+
+/** Waits for the session's Turn at `index` to end with its after-checkpoint; answers its id. */
+const settled = (index: number) =>
+  waitForModel((m) => {
+    const turn = m.sessions.get(sessionId)?.turns[index];
+
+    return turn?.status === "completed" && turn.checkpointAfter !== null;
+  }).pipe(Effect.map((m) => m.sessions.get(sessionId)!.turns[index]!.id));
+
+/** A Turn the Harness starts by itself, in which `edit` changes the checkout. */
+const continueTurn = (claude: FakeDriver, id: string, edit: () => void) =>
+  Effect.gen(function* () {
+    const turnId = TurnId.make(id);
+    const native = claude.latest(sessionId)!;
+    native.emit(
+      HarnessEvent.TurnStarted({
+        turnId,
+        prompt: null,
+        trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
+      })
+    );
+
+    const started = yield* waitForModel(
+      (m) => m.sessions.get(sessionId)?.turns.at(-1)?.id === turnId
+    );
+
+    edit();
+    native.emit(
+      HarnessEvent.ItemCompleted({
+        turnId,
+        item: TurnItem.cases.AssistantMessage.make({ id: `m-${id}`, text: `reply of ${id}` }),
+      }),
+      HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
+    );
+
+    return yield* settled(started.sessions.get(sessionId)!.turns.length - 1);
   });
 
 const accept = (throughTurnId: TurnId, revertLaterTurns: boolean) =>
@@ -277,6 +318,104 @@ describe("accepting an Agent Session's work", () => {
     );
   }, 60_000);
 
+  test("a Turn the Harness started joins its user Turn's commit", async () => {
+    const { repo } = await withRepo();
+    const claude = harness(repo);
+    const current = AcceptBranch.cases.Current.make({});
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const [hello] = yield* runTurns(repo, ["hello"]);
+
+          const reported = yield* continueTurn(claude, "reported", () => {
+            write(repo, "hello.txt", "hello again\n");
+            write(repo, "extra.txt", "extra\n");
+          });
+
+          yield* dispatch(
+            Command.cases.SendTurn.make({ sessionId, prompt: "bye", attachments: [] })
+          );
+          const bye = yield* settled(2);
+          const late = yield* continueTurn(claude, "late", () => write(repo, "late.txt", "late\n"));
+          const client = yield* RpcTest.makeClient(AcceptRpcs);
+
+          const refused = yield* client["session.commitAccepted"]({
+            sessionId,
+            throughTurnId: bye,
+            branch: current,
+            granularity: "per-turn",
+            title: "x",
+            body: "",
+            turnTitles: [],
+          }).pipe(Effect.flip);
+
+          expect(refused).toEqual(
+            new AcceptRefused({ reason: "accept the Turns through Turn 2 first" })
+          );
+          yield* accept(bye, false);
+
+          const plan = yield* client["session.acceptPlan"]({ sessionId, throughTurnId: bye });
+          expect(plan.turns.map(({ turnId, title, files }) => ({ turnId, title, files }))).toEqual([
+            { turnId: reported, title: "hello", files: 2 },
+            { turnId: bye, title: "bye", files: 1 },
+          ]);
+
+          const draft = yield* client["session.draftAccept"]({ sessionId, throughTurnId: bye });
+          expect(draft.turnTitles).toEqual(["Add the greeting", "Add the farewell"]);
+          const asked = claude.sessions.flatMap(({ turns }) => turns).at(-1)!.prompt;
+          expect(asked).toContain("turnTitles: 2 commit titles");
+          expect(asked).toContain("the work of turns 1–2");
+          expect(asked).toContain("wrote hello\n\nreply of reported");
+
+          const committed = yield* client["session.commitAccepted"]({
+            sessionId,
+            throughTurnId: bye,
+            branch: current,
+            granularity: "per-turn",
+            title: draft.title,
+            body: draft.body,
+            turnTitles: draft.turnTitles,
+          });
+
+          expect(committed.commits).toHaveLength(2);
+          expect(
+            yield* Effect.promise(() =>
+              gitText(repo, ["show", "--format=", "--name-only", committed.commits[0]!])
+            )
+          ).toBe("extra.txt\nhello.txt");
+          expect(
+            yield* Effect.promise(() =>
+              gitText(repo, ["show", `${committed.commits[0]!}:hello.txt`])
+            )
+          ).toBe("hello again");
+          expect(yield* Effect.promise(() => committedTurnIds(repo, sessionId))).toEqual(
+            new Set([hello!, reported, bye])
+          );
+
+          // Its user Turn is committed already: a commit of its own, under the same prompt.
+          const rest = yield* client["session.acceptPlan"]({ sessionId, throughTurnId: late });
+          expect(rest.turns.map(({ turnId, title }) => ({ turnId, title }))).toEqual([
+            { turnId: late, title: "bye" },
+          ]);
+          yield* accept(late, false);
+          yield* client["session.commitAccepted"]({
+            sessionId,
+            throughTurnId: late,
+            branch: current,
+            granularity: "single",
+            title: "Late",
+            body: "",
+            turnTitles: [],
+          });
+          expect(
+            yield* Effect.promise(() => gitText(repo, ["show", "--format=%s", "--name-only"]))
+          ).toBe("Late\n\nlate.txt");
+        }).pipe(Effect.provide(setup(repo, undefined, claude)))
+      )
+    );
+  }, 60_000);
+
   test("accepting through an earlier Turn can revert the later ones", async () => {
     const { repo } = await withRepo();
 
@@ -291,6 +430,31 @@ describe("accepting an Agent Session's work", () => {
           );
           expect(readFileSync(join(repo, "keep.txt"), "utf8")).toBe("keep\n");
         }).pipe(Effect.provide(setup(repo)))
+      )
+    );
+  }, 60_000);
+
+  test("reverting the later Turns also reverts one the Harness started", async () => {
+    const { repo } = await withRepo();
+    const claude = harness(repo);
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const turns = yield* runTurns(repo, ["keep"]);
+
+          const later = yield* continueTurn(claude, "later", () => {
+            write(repo, "keep.txt", "changed later\n");
+            write(repo, "later.txt", "later\n");
+          });
+
+          yield* acceptAndRevert(turns[0]!, later);
+
+          expect(readFileSync(join(repo, "keep.txt"), "utf8")).toBe("keep\n");
+          expect(yield* Effect.promise(() => Bun.file(join(repo, "later.txt")).exists())).toBe(
+            false
+          );
+        }).pipe(Effect.provide(setup(repo, undefined, claude)))
       )
     );
   }, 60_000);

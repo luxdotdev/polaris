@@ -106,7 +106,7 @@ A constellation's lead can dismiss an open vulnerability without you, with a rea
 The daemon also refuses a lead's dismissal when:
 
 - The call didn't come from the lead's own top-level turn. The daemon checks this on Claude Code, Codex and OpenCode; a lead on any other harness cannot dismiss, and a subagent of the lead cannot either.
-- The lead's constellation is paused. It can dismiss again once you resume it.
+- The lead's constellation is paused. It can dismiss again once it resumes, and only you can resume a constellation you paused.
 - The lead leads two open constellations that both have a claim on the record: a dismissal carries one constellation, so the record stays yours.
 - A loop of another open constellation counts the record. That loop's reports would miss the dismissal, so only you can dismiss it.
 - Paired sweeps that hold the record are still running.
@@ -124,6 +124,8 @@ Polaris fails closed when it can't tell two models apart. An unknown model never
 - A session set to the harness's default model, or to `auto`, has an unknown model.
 - An alias without a version, such as `opus`, may name the same model as a versioned one.
 - A dated build, such as `claude-opus-5-5-20261101`, is the same model as `claude-opus-5-5`.
+
+The later sweep must also come from a session outside the fixer's chain. A re-check doesn't count when one of the two sessions started the other, directly or through others, when one is the other's subagent or fork, or when both are subagents of one session. It doesn't count either when the daemon can't follow that chain on its host. Two workers that one lead started can confirm each other's fixes.
 
 <Callout kind="note" title="Confirm a Claude Code fix from another harness">
   Claude Code sessions are usually set to an alias, so today a fix made in Claude Code is confirmed by a sweep on another harness, such as Codex.
@@ -181,13 +183,13 @@ One sweep can miss a flaw that another model would find. In a [constellation](/d
 
 The pairs sweep independently. While the review task runs, a pair doesn't see what only the other pairs found: their records, their credits and severities, their claims, or their sessions. The pairs can't message each other. When the same flaw is found by two pairs, it is still one record, credited to both.
 
-While a paired-sweeps round runs, the daemon hides that round's sweeps and contributions from every agent in Vulnerabilities — the lead included — so no agent can read or dismiss unpublished work. Only you see stored records in the app while the round runs. When every pair's claim is accepted, the review settles and the hold lifts; the lead's status then compares the pairs: what every pair found, what only one pair found, and where they gave different severities.
+While a paired-sweeps round runs, the daemon hides that round's sweeps and contributions from every agent in Vulnerabilities — the lead included — so no agent can read or dismiss unpublished work. No agent reads a pair's turns either: the lead sees each worker's state and its claim, not its transcript. Only you see stored records and the pairs' transcripts in the app while the round runs. When every pair's claim is accepted, the review settles and the hold lifts; the lead's status then compares the pairs: what every pair found, what only one pair found, and where they gave different severities.
 
 <PairedSweeps />
 
 If the lead gave each pair a different part of the scope, a flaw that only one pair found is expected.
 
-While its review runs, a pair works alone. A pair, and any subagent or session it started, cannot merge vulnerabilities, cannot dismiss (`vulnerability_dismiss`), cannot start or fork sessions, and cannot act on a session it isn't allowed to see. Lead commands get one refusal. This also holds for sessions started by a pair or by a schedule a pair made. When the daemon can't trace who started a session, it treats that session as a pair.
+While its review runs, a pair works alone. A pair, and any subagent or session it started, cannot merge vulnerabilities, cannot dismiss (`vulnerability_dismiss`), cannot start or fork sessions, and cannot act on a session it isn't allowed to see. Only the pair's own session runs its sweep; a subagent reports what it found to it. Lead commands get one refusal. This also holds for sessions started by a pair or by a schedule a pair made. When the daemon can't trace who started a session, it treats that session as a pair.
 
 Session feeds follow the same rule for agents: the host and session feeds, a session's turns, and usage leave out what a pair may not see. An agent the daemon can't identify sees no sessions while any paired round runs on the host. A session feed that becomes hidden while open ends as if the session doesn't exist. Your own clients are never filtered.
 
@@ -205,6 +207,7 @@ A paired-sweep worker of running paired sweeps, and any subagent under it, is no
 - The Desktop App has no import button. Ask an agent to import a report.
 - A sweep keeps the model that its session had when the sweep started, even if you change the session's model while it runs.
 - A sweep's scope is at most 500 characters. At its finish, `clean` and `notChecked` each take at most 200 entries of 500 characters, 8,000 characters in all, and `noLongerFinds` at most 200 ids. A start or finish that would take a checkout's book over 8 MiB is refused; a finish with no coverage and no `noLongerFinds` still ends the sweep.
+- One agent session's sweeps, and the records it found first, take at most half of a checkout's book (4 MiB), so no session alone can fill it.
 - The lead's dismissal narrows what the loop's count proves. A lead that is wrong, or steered by text in a worker's report, can dismiss a real flaw and let the loop exit before you read its report. On a current client the dismissal shows as the lead's (an older client shows it as yours), and you can reopen it.
 - A sweep recorded on another host is not in this host's list of checkouts.
 - Paired sweeps hold back only what the daemon serves an agent. The disk stays open, so a worker with a shell could read another pair's worktree. Its brief tells it to stay out.

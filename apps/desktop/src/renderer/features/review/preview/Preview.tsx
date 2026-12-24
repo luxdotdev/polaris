@@ -308,7 +308,9 @@ const findingsOf = (scene: string) => {
 
   if (isSite(scene)) return SITE_FINDINGS;
 
-  return scene.startsWith("pull") || scene.startsWith("ov") ? PULL_FINDINGS : [];
+  return scene.startsWith("pull") || scene.startsWith("ov") || scene === "queue-mission"
+    ? PULL_FINDINGS
+    : [];
 };
 
 /** The finding open in the risk column when the scene starts. */

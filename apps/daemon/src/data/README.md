@@ -111,6 +111,18 @@ and row count. This bounds returned rows, not the amount of database work needed
 to produce them. A large individual value is received from the driver before it is
 clipped. The stream sends bounded chunks after the capped database read completes.
 
+An agent's read hides the columns that may show a credential under another name
+(`readVisibility.ts`, ADR 0091, "Read redaction"); a user's own read doesn't. On its own transaction the read
+lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which cover views and
+functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
+tables and views the statement names, since neither driver gives a column's original name. A column
+traced to a table is judged by that table's column. One without an origin is hidden when the
+statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
+or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
+only a plain column under its own name is shown. A MySQL view whose definition the user may not read counts by its
+own column names. A stored function of the user's own may have read anything behind it: PostgreSQL's
+locks show which tables, and MySQL's function bodies are followed, whatever they declare.
+
 Remote agent reads use the Agent Session machine's Data Source Approval. The
 request records only target metadata, and `RespondToApproval` records the decision.
 `ApprovalStore` replays those durable events into `data.sqlite`, with an atomic replay
@@ -119,6 +131,21 @@ whole-server decisions include engine, host and port. Revocation overrides a bro
 server grant for the exact target. Ending a Turn withdraws pending cards through the
 existing machine lifecycle, and waiters receive a denial. A timed-out wait leaves
 the card pending.
+
+A Teammate's answer counts only for the Agent Session shared with them: it leaves no rule, and
+sessions that joined the same card are told to ask again (V-396). A revoke is a `DataAccessRevoked`
+event in the commit that withdraws the cards it covers, so a rebuilt `data.sqlite` keeps it (V-395);
+revokes made before that event existed are logged on the first start that knows it. Each approval
+keeps its event's sequence (`approvedSequence`), which Clients order against a request (V-496).
+The replay cursor and request tables keep their previous shape, so the previous Daemon can still
+initialize the cursor and project new requests. The Teammate scope marker lives separately; the
+projection removes other Agent Sessions' waiters so the previous Daemon cannot spend an already
+scoped grant for them. The previous Daemon does not understand the scope marker and cannot reproduce
+these restrictions if it projects a Teammate's answer itself.
+
+This is not an event-log downgrade: the decoder rejects unknown event types, so once
+`DataAccessRevoked` is recorded, the log requires a Daemon that understands it. The one-time
+migration does not log revokes made later by a rolled-back Daemon; a subsequent rebuild can lose them.
 
 The Query Log retains the latest 10,000 entries per checkout. Remote entries contain
 SQL and attribution, but never bound parameters or result rows. Approval outcomes

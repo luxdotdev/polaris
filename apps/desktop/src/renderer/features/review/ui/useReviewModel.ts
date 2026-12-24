@@ -4,7 +4,7 @@
  * and the actions behind the chevrons, checkboxes and Turn dividers.
  */
 import type { AnnotationSide, DiffLineAnnotation, FileDiffMetadata } from "@pierre/diffs";
-import type { IntentGroup } from "@polaris/protocol";
+import type { IntentGroup, TurnId } from "@polaris/protocol";
 import { useEffect, useMemo, useState } from "react";
 import type { PullFileView } from "../../../../shared/github.ts";
 import { contentsLoader } from "../data/expand.ts";
@@ -25,7 +25,7 @@ import {
 } from "../model/viewed.ts";
 import type { Plain } from "../../../store/plain.ts";
 import { type DiffRange, type ReviewAnnotation } from "../surface.ts";
-import { reveals, useReveal } from "../model/reveal.ts";
+import { reveals, revealsIn, useReveal } from "../model/reveal.ts";
 import type { PaneItem, RowMeta } from "./DiffPane.tsx";
 import { type HeaderModel, headerStore } from "./FileHeader.tsx";
 
@@ -54,6 +54,8 @@ export interface ReviewModelInput {
   readonly intents: ReadonlyArray<Plain<IntentGroup>> | undefined;
   /** An Agent Session's diff "By intent" (sections per group) instead of by Turn. */
   readonly byIntent: boolean;
+  /** The Turn whose diff `diff` is; null for any other. A reveal in a Turn waits for it. */
+  readonly shownTurn: TurnId | null;
 }
 
 const sideOf = (side: "new" | "old"): AnnotationSide =>
@@ -129,7 +131,7 @@ const headerOf = (
 });
 
 export const useReviewModel = (input: ReviewModelInput) => {
-  const { diff, findings, annotations, subjectKey, pullViewed } = input;
+  const { diff, findings, annotations, subjectKey, pullViewed, shownTurn } = input;
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [openedSections, setOpenedSections] = useState<ReadonlySet<string>>(new Set());
   const [openFile, setOpenFile] = useState<string | null>(null);
@@ -296,10 +298,11 @@ export const useReviewModel = (input: ReviewModelInput) => {
 
   const revealing = useReveal(subjectKey);
   const reveal = revealing.matches("asked") ? revealing.context.request : null;
+  const held = reveal !== null && !revealsIn(reveal, shownTurn);
 
   // A jump or a finding asks for a file: open it, its folded Turns, or (list-only) it alone.
   useEffect(() => {
-    if (reveal === null) return;
+    if (reveal === null || held) return;
 
     const asked = files.filter((f) => f.file.path === reveal.path);
     const [first] = asked;
@@ -315,7 +318,7 @@ export const useReviewModel = (input: ReviewModelInput) => {
     setOpenedSections((o) => new Set([...o, ...asked.map((f) => shownIn.get(f.key) ?? f.section)]));
 
     if (diff.scale === "list-only") setOpenFile(first.key);
-  }, [reveal, subjectKey, files, shownIn, diff.scale, diff.sections, hideable, testsHidden]);
+  }, [reveal, held, subjectKey, files, shownIn, diff.scale, diff.sections, hideable, testsHidden]);
 
   const parsedFiles = useMemo(() => {
     const map = new Map<FileDiffMetadata, ReviewFile>();

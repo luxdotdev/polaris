@@ -117,6 +117,7 @@ const capture = Effect.fnUntraced(function* (
     statusSince(record, changes, since, model.sessions, undefined, {
       workerText: allow,
       leadDismissed: final ? undefined : leadDismissed,
+      constellations: model.constellations,
     });
 
   return {
@@ -127,6 +128,7 @@ const capture = Effect.fnUntraced(function* (
     pending,
     final,
     leadDismissed,
+    constellations: model.constellations,
     recovery,
     canSteer,
     now: new Date(currentTime).toISOString(),

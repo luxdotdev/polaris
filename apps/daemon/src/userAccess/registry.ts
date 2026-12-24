@@ -27,7 +27,11 @@ const MAX_LABEL = 64;
 
 const decodeKey = Schema.decodeUnknownOption(UserKey);
 
-const idOf = (digest: string) => UserAccessId.make(digest.slice(0, 16));
+/** An id is the start of a digest: it names a request or an app only while no other shares it. */
+const ID_LENGTH = 16;
+
+const only = <A>(matches: ReadonlyArray<A>): A | null =>
+  matches.length === 1 ? (matches[0] ?? null) : null;
 
 /** Six characters of the digest that the id doesn't show, as `4F2-91C`. */
 const codeOf = (digest: string) => `${digest.slice(16, 19)}-${digest.slice(19, 22)}`.toUpperCase();
@@ -49,6 +53,8 @@ export interface UserAccessOptions {
   readonly now?: () => Date;
   /** Open requests kept at once; `MAX_REQUESTS` unless a test narrows it. */
   readonly maxRequests?: number;
+  /** Characters of the digest in an id; `ID_LENGTH` unless a test makes two keys share one. */
+  readonly idLength?: number;
 }
 
 export interface PresentedKey {
@@ -94,6 +100,10 @@ export const userAccessRegistry = (options: UserAccessOptions): UserAccessRegist
   const requests = new Map<string, Waiting>();
   const listeners = new Set<() => void>();
   const maxRequests = options.maxRequests ?? MAX_REQUESTS;
+
+  const idOf = (digest: string) =>
+    UserAccessId.make(digest.slice(0, options.idLength ?? ID_LENGTH).padEnd(ID_LENGTH, "0"));
+
   let enrolments: ReadonlyArray<Enrolment> = [];
   const admitted = new Map<Connection, Set<() => void>>();
   let readable = false;
@@ -215,7 +225,7 @@ export const userAccessRegistry = (options: UserAccessOptions): UserAccessRegist
   };
 
   const requestWith = (id: UserAccessId) =>
-    [...requests].find(([digest]) => idOf(digest) === id) ?? null;
+    only([...requests].filter(([digest]) => idOf(digest) === id));
 
   const allow: UserAccessRegistry["allow"] = (id) => {
     const request = requestWith(id);
@@ -260,9 +270,9 @@ export const userAccessRegistry = (options: UserAccessOptions): UserAccessRegist
 
   const revoke: UserAccessRegistry["revoke"] = (id) => {
     reload();
-    const entry = enrolments.find((candidate) => idOf(candidate.digest) === id);
+    const entry = only(enrolments.filter((candidate) => idOf(candidate.digest) === id));
 
-    if (entry === undefined) return refused("unknown");
+    if (entry === null) return refused("unknown");
 
     if (enrolments.length === 1) return refused("last");
 

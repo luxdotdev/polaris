@@ -1,17 +1,25 @@
-import { delimiter } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { codexBarEnabled, type PlanLimit, planLimitKey } from "@polaris/protocol";
 import { Clock, Effect, Queue } from "effect";
+import { agySignedOut, ANTIGRAVITY } from "../../harness/acp/harnesses.ts";
+import { harnessBinary } from "../../harness/availability/index.ts";
 import { findExecutable, pathOf, windowsSearch } from "../../platform/executable.ts";
 import type { PlanLimitObservation } from "../../services.ts";
 import { absolutePath, repositoryEnv } from "../../service/childEnv.ts";
 
-import { accountKey, emptyCodexBar, type SourceInventory } from "./cache.ts";
+import { accountKey, emptyAgy, emptyCodexBar, type SourceInventory } from "./cache.ts";
 
 const MIN_REFRESH_NS = 60_000_000_000n;
 
 const REFRESH_MS = 5 * 60_000;
 
-const EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
+/** Where Homebrew links CodexBar, for a Daemon whose PATH lacks it. */
+const HOMEBREW = process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : [];
+
+/** macOS's `admin` group, which Homebrew's directories belong to; its members can `sudo` anyway. */
+const ADMIN_GROUP = 80;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -52,24 +60,68 @@ export interface LimitSourceOptions {
   /** The user turned CodexBar back on: poll it at once, past the rate limit. */
   readonly subscribeCodexBarOn?: (on: () => void) => () => void;
   readonly searchPath?: string;
+  /** Directories off the PATH that CodexBar may also run from when only this user could write there. */
+  readonly fallbackDirs?: ReadonlyArray<string>;
   readonly env?: Env;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
 }
 
-const detect = (options: LimitSourceOptions, env: Env) => {
-  const path = absolutePath(options.searchPath ?? [pathOf(env), ...EXTRA_PATH].join(delimiter));
+/** Whether only root, this user or an administrator could have put `path` there. */
+const ownedHere = (path: string) => {
+  const { uid, gid, mode } = statSync(path);
+  const othersWrite = (mode & 0o002) !== 0 || ((mode & 0o020) !== 0 && gid !== ADMIN_GROUP);
 
-  const find = (program: string) => {
+  return (uid === 0 || uid === process.getuid?.()) && !othersWrite;
+};
+
+/** `program` in a directory off the PATH, where another account may have planted it (V-21). */
+const findTrusted = (program: string, dirs: ReadonlyArray<string>) => {
+  for (const dir of dirs) {
+    const found = findExecutable(program, { PATH: dir });
+
+    if (found === null) continue;
+
+    try {
+      const target = realpathSync(found);
+
+      if ([dir, target, dirname(target)].every(ownedHere)) return found;
+    } catch {
+      // Gone since it was found.
+    }
+  }
+
+  return null;
+};
+
+/** Bun runs Windows batch shims through a shell; only native binaries qualify. */
+const NATIVE = ".EXE;.COM";
+
+const isNative = (binary: string) => process.platform !== "win32" || /\.(?:exe|com)$/i.test(binary);
+
+const detect = (options: LimitSourceOptions, env: Env) => {
+  const path = absolutePath(options.searchPath ?? pathOf(env));
+
+  const agy = harnessBinary("antigravity", {
+    ...env,
+    PATH: path,
+    ...(process.platform === "win32" && { PATHEXT: NATIVE }),
+  });
+
+  const codexbar = () => {
     if (path === "") return null;
 
-    // Bun runs Windows batch shims through a shell; only native binaries qualify.
     return process.platform === "win32"
-      ? windowsSearch(program, path, ".EXE;.COM")
-      : findExecutable(program, { PATH: path });
+      ? windowsSearch("codexbar", path, NATIVE)
+      : findExecutable("codexbar", { PATH: path });
   };
 
-  return { agy: find("agy"), codexbar: find("codexbar") };
+  const fallback = options.fallbackDirs ?? (options.searchPath === undefined ? HOMEBREW : []);
+
+  return {
+    agy: agy !== null && isNative(agy) ? agy : null,
+    codexbar: codexbar() ?? findTrusted("codexbar", fallback),
+  };
 };
 
 const rateLimited = <A, R>(poll: (binary: string) => Effect.Effect<A, never, R>) => {
@@ -122,34 +174,28 @@ export const startLimitSources = Effect.fnUntraced(function* (
     Queue.offerUnsafe(pending, undefined);
   });
 
-  const read = Effect.fnUntraced(function* <A>(
-    binary: string,
-    decode: (text: string, observedAt: string) => A | null
-  ) {
-    const { usageCommand } = yield* Effect.promise(() => import("./command.ts"));
+  const observedNow = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
-    const text = yield* usageCommand(binary, {
-      ...options,
-      env: sourceEnv(env),
-    });
-
-    if (text === null) return null;
-
-    return decode(text, new Date(yield* Clock.currentTimeMillis).toISOString());
-  });
+  // Looked at on each poll: agy creates this directory the first time the user runs it.
+  const agyHasRun = () => existsSync(ANTIGRAVITY.configDir(env, env.HOME || homedir()));
 
   const agyLimiter = rateLimited(
     Effect.fnUntraced(function* (binary: string) {
-      const { agyLimits } = yield* Effect.promise(() => import("./decode.ts"));
-      const limits = yield* read(binary, agyLimits);
+      const [{ usageAnswer }, { agyLimits }] = yield* Effect.promise(() =>
+        Promise.all([import("./command.ts"), import("./decode.ts")])
+      );
+
+      const answer = yield* usageAnswer(binary, { ...options, env: sourceEnv(env) });
+
+      if (answer === null) return;
+
+      if (agySignedOut(answer)) return yield* reconcile(emptyAgy);
+
+      const limits = answer.exitCode === 0 ? agyLimits(answer.stdout, yield* observedNow) : null;
 
       if (limits === null) return;
       yield* Effect.forEach(limits, report, { discard: true });
-      yield* reconcile({
-        ...emptyCodexBar,
-        source: "agy",
-        keys: new Set(limits.map(planLimitKey)),
-      });
+      yield* reconcile({ ...emptyAgy, keys: new Set(limits.map(planLimitKey)) });
     })
   );
 
@@ -157,10 +203,11 @@ export const startLimitSources = Effect.fnUntraced(function* (
     Effect.fnUntraced(function* (binary: string) {
       const generation = disabledGeneration;
 
-      const { codexBarSnapshots, MAX_CODEXBAR_ACCOUNTS, MAX_CODEXBAR_LIMITS } =
-        yield* Effect.promise(() => import("./decode.ts"));
+      const [{ usageCommand }, { codexBarSnapshots, MAX_CODEXBAR_ACCOUNTS, MAX_CODEXBAR_LIMITS }] =
+        yield* Effect.promise(() => Promise.all([import("./command.ts"), import("./decode.ts")]));
 
-      const snapshot = yield* read(binary, codexBarSnapshots);
+      const text = yield* usageCommand(binary, { ...options, env: sourceEnv(env) });
+      const snapshot = text === null ? null : codexBarSnapshots(text, yield* observedNow);
       const setting = yield* options.codexBarSetting;
 
       if (snapshot === null || !codexBarEnabled(true, setting) || generation !== disabledGeneration)
@@ -200,7 +247,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
   const pass = Effect.gen(function* () {
     yield* Queue.take(pending);
 
-    if (agy !== null) yield* agyLimiter.poll(agy);
+    if (agy !== null && agyHasRun()) yield* agyLimiter.poll(agy);
 
     if (codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
       yield* codexBarLimiter.poll(codexbar);

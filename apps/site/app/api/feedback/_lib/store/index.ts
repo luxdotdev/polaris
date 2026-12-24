@@ -51,6 +51,7 @@ export async function saveFeedback(
     sender,
     context: request.context,
     crashSignature: request.crashSignature ?? null,
+    ...(request.crashOrigin && { crashOrigin: request.crashOrigin }),
     diagnostics,
     classification: null,
     issueDraft: null,

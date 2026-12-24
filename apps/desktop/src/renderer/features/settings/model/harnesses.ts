@@ -121,6 +121,12 @@ const STATUS_ROW: Readonly<
     ready: false,
     action: setupGuide(entry),
   }),
+  unsupported: () => ({
+    glyph: "missing",
+    text: "Not supported on this host",
+    ready: false,
+    action: null,
+  }),
   unknown: () => ({ glyph: "unknown", text: "Couldn't tell", ready: false, action: null }),
 };
 

@@ -47,8 +47,11 @@ export interface NewSessionInput {
   /** The Host's connection, for Attach and the mic; without it neither is offered. */
   readonly connectionFor: (hostId: string) => HostConnection | null;
   readonly onStarted: (hostId: string, sessionId: string) => void;
-  /** The fork exists, but its prompt was refused or its answer lost; told before `onStarted`. */
-  readonly onUnsent?: (hostId: string, sessionId: string, unsent: Unsent) => void;
+  /**
+   * The fork exists, but its prompt was refused or its answer lost; told before `onStarted`.
+   * Resolves whether this phone keeps a lost prompt across a restart, so the draft here can go.
+   */
+  readonly onUnsent?: (hostId: string, sessionId: string, unsent: Unsent) => Promise<boolean>;
   readonly draftStore?: DraftStore;
   readonly permissionModeStore?: PermissionModeStore;
 }
@@ -192,10 +195,11 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
 
     attachments.clear();
 
-    if (unsent === null || Unsent.$is("Lost")(unsent) || unsent.kept) await draft.clear();
+    // First, so the fork's thread opens with it, and the draft here stays until it is kept there.
+    const held = unsent !== null && (await input.onUnsent?.(on.hostId, sessionId, unsent)) === true;
 
-    // First, so the fork's thread opens with it.
-    if (unsent !== null) input.onUnsent?.(on.hostId, sessionId, unsent);
+    if (unsent === null || (Unsent.$is("Refused")(unsent) ? unsent.kept : held))
+      await draft.clear();
     input.onStarted(on.hostId, sessionId);
   };
 

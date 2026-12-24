@@ -12,7 +12,13 @@ import {
   waitingOnBackgroundWork,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
-import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import {
+  canAdoptLimitedTurn,
+  commandWasRedacted,
+  harnessTurn,
+  takesTurn,
+  turnRefusal,
+} from "./session.turns.ts";
 import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
@@ -58,7 +64,7 @@ import {
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem } from "./session.failure.ts";
-import { turnEnded } from "./session.turnEnded.ts";
+import { exited, turnEnded } from "./session.turnEnded.ts";
 import {
   requestChildStop,
   nativeEndReport,
@@ -117,12 +123,14 @@ const continueTurn = ({ context }: { context: Context }, enq: Enqueue) => {
   });
 };
 
-/** A Failed last Turn's prompt goes again as a new Turn, like a sent one. */
+/** A Failed last Turn's prompt goes again as a new Turn, like a sent one, if the log has it whole. */
 const retryTurn = (
   { context, event }: { context: Context; event: { type: "turn.retry"; turn: Turn } },
   enq: Enqueue
 ) => {
-  if (lastTurn(need(context))?.status !== "failed") return undefined;
+  const last = lastTurn(need(context));
+
+  if (last?.status !== "failed" || commandWasRedacted(last)) return undefined;
 
   return sendTurn({ context, event: { type: "turn.send", turn: event.turn } }, enq);
 };
@@ -135,35 +143,6 @@ const reportBackground = (
   for (const effect of idleStopEffect(record)) enq.emit(effect);
 
   return settle(enq, record, nativeEndReport(record, backgroundTasksChanged(record, event)));
-};
-
-type ExitedInput = Extract<SessionInput, { type: "harness.exited" }>;
-
-/** The Harness went away: its Turn ends, its requests go, the session Fails or goes Dormant. */
-const exited = (record: SessionRecord, event: ExitedInput, enq: Enqueue, withState: boolean) => {
-  const turn = workingTurn(record);
-  const reason = event.error ?? "The Harness exited";
-  const failed = turn !== undefined && event.error !== null;
-
-  const events = [
-    ...childOwnerLost(record),
-    ...(failed ? failureItem(record.session.id, turn, event.error, event.errorRecorded) : []),
-    ...endBackgroundWork(record, event.at),
-    ...(turn ? [endTurn(turn, failed ? "failed" : "interrupted", event.at)] : []),
-    ...withdrawPending(record, "harness", reason),
-    ...dropQueue(record, reason),
-  ];
-
-  return settle(
-    enq,
-    record,
-    events,
-    !withState
-      ? undefined
-      : event.error !== null
-        ? { state: "failed", reason: event.error }
-        : { state: "dormant", reason: "harness-exited" }
-  );
 };
 
 type RecoverInput = Extract<SessionInput, { type: "daemon.recover" }>;

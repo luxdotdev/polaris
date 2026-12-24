@@ -9,9 +9,11 @@ import {
   Sequence,
   SessionId,
   Task,
+  type TaskId,
+  TaskSweep,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { A, AT, CID, LEAD, planned, task } from "../engine/constellation.testing.ts";
+import { A, AT, B, CID, LEAD, planned, task } from "../engine/constellation.testing.ts";
 import { foldConstellation, type ConstellationRecord } from "../store/constellation.ts";
 import { graphData, taskData } from "./data.ts";
 import { digestName, withholdTransfer } from "./delivery/privateResults.ts";
@@ -143,6 +145,36 @@ test("a name, a group and a Loop's prose stay with the Lead that wrote them (ENG
   expect(other.outline).toContain("Handed up to the user: Private Worker text withheld.");
   expect(other.since).toContain("A: round 1 checked · exit 1.");
   expect(other.watch).toContain(`Constellation ${CID}`);
+});
+
+test("a review Task's Sweep scopes stay with the Lead that wrote them, in status JSON too (ENG-1779)", () => {
+  const scopes = ["Fixture whole scope", "Fixture pair scope", "Fixture worker scope"] as const;
+  const runner = { harness: "codex", model: "gpt-6.1-sol" } as const;
+
+  const swept = (id: TaskId, sweep: TaskSweep, revision: number) =>
+    E.TaskDeclared.make({
+      constellationId: CID,
+      revision,
+      by: "lead",
+      task: new Task({ ...taskData(task(id)), sweep, revision: 0, canceled: false }),
+    });
+
+  const record = fold(named(), [
+    swept(
+      A,
+      TaskSweep.cases.Paired.make({
+        scope: scopes[0],
+        pairs: [{ ...runner, scope: scopes[1] }, runner],
+      }),
+      1
+    ),
+    swept(B, TaskSweep.cases.Pair.make({ ...runner, of: A, scope: scopes[2], effort: null }), 2),
+  ]);
+
+  for (const scope of scopes) {
+    expect(views(record, "lead", LEAD).json).toContain(scope);
+    expect(views(record, "lead", SUCCESSOR).json).not.toContain(scope);
+  }
 });
 
 test("a user's group and Loop command are shown to every reader", () => {

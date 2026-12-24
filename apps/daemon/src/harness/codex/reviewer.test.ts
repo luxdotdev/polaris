@@ -6,7 +6,15 @@ import { makeCodexDriver } from "./CodexDriver.ts";
 import { POLARIS_TOOL_TIMEOUT_SECONDS } from "./polarisServers.ts";
 import { PROFILE_MIN_VERSION } from "./confinement.ts";
 import type { Handler } from "./testing/FakeAppServer.ts";
-import { cleanup, ofTag, scripted, sessionWith, THREAD, turn } from "./testing/session.ts";
+import {
+  cleanup,
+  ofTag,
+  READ_ONLY_SANDBOX,
+  scripted,
+  sessionWith,
+  THREAD,
+  turn,
+} from "./testing/session.ts";
 import { posixTest } from "../../platform/testing.ts";
 
 afterEach(() => {
@@ -181,6 +189,12 @@ const REFUSED: ReadonlyArray<readonly [string, Record<string, Schema.Json>, stri
   ],
   ["an unknown", { sandbox: { type: "somethingNew" } }, "with a somethingNew sandbox"],
   ["no", {}, "didn't say which sandbox"],
+  [
+    "a networked readOnly",
+    { sandbox: { type: "readOnly", networkAccess: true } },
+    "with network access",
+  ],
+  ["a readOnly without networkAccess", { sandbox: { type: "readOnly" } }, "didn't say whether"],
 ];
 
 const ROLES = [
@@ -208,8 +222,52 @@ for (const [role, kind, thread, reason, options] of cases)
 
       expect(failure).toContain(reason);
       expect(failure).toContain(`the ${role}'s thread`);
+
+      if (reason.startsWith("didn't say"))
+        expect(failure).toContain(`Update Codex to ${PROFILE_MIN_VERSION} or later`);
     }
   );
+
+/** What Codex says of the active profile, given the one Polaris asked for (ENG-1770, V-501). */
+const OTHER_PROFILES: ReadonlyArray<readonly [string, (asked: string) => Schema.Json | undefined]> =
+  [
+    ["no active profile", () => undefined],
+    ["a null active profile", () => null],
+    ["another active profile", () => ({ id: "users_own", extends: null })],
+    ["its profile extending another", (asked) => ({ id: asked, extends: "users_own" })],
+  ];
+
+for (const resumeCursor of [undefined, THREAD])
+  for (const [kind, active] of OTHER_PROFILES)
+    posixTest("the permission profile's Windows form is unverified (ENG-296)")(
+      `a read-only thread doesn't ${resumeCursor === undefined ? "start" : "resume"} when Codex reports ${kind}`,
+      async () => {
+        const reporting: Handler = (request, conn) => {
+          if (request.method !== "thread/start" && request.method !== "thread/resume")
+            return scripted(() => {})(request, conn);
+
+          const { config } = Schema.decodeUnknownSync(StartedConfig)(request.params);
+          const profile = active(config.default_permissions);
+
+          return conn.reply({
+            thread: { id: THREAD },
+            sandbox: READ_ONLY_SANDBOX,
+            ...(profile === undefined ? undefined : { activePermissionProfile: profile }),
+          });
+        };
+
+        const failure = await withSession(reporting, () => Effect.void, {
+          readOnly: true,
+          ...(resumeCursor === undefined ? undefined : { resumeCursor }),
+        }).then(() => null, String);
+
+        expect(failure).toContain("the reviewer's thread");
+        expect(failure).toContain("permission profile");
+
+        if (kind === "no active profile")
+          expect(failure).toContain(`Update Codex to ${PROFILE_MIN_VERSION} or later`);
+      }
+    );
 
 test("a read-only thread doesn't start when Codex can't say which MCP servers it would run", async () => {
   const silent: Handler = (request, conn) =>

@@ -1,6 +1,13 @@
 /** The list's rows in key order: each item, and under a Lead its needs-you workers (ENG-586). */
 import { stableMerge, stableMergeSections } from "../model/sections.ts";
-import type { MissionItem, NeedsYouWorker, Section, SectionId } from "../model/types.ts";
+import {
+  type MissionItem,
+  type NeedsYouWorker,
+  type Section,
+  SECTION_LABELS,
+  type SectionId,
+} from "../model/types.ts";
+import type { InsideGroup } from "./prompt/inside.ts";
 
 export interface Row {
   /** The focus id: the item's, or the Lead's with the worker's Task. */
@@ -85,6 +92,34 @@ export const mergeShownResults = (
 
 export const sectionRows = (sections: ReadonlyArray<Section>): ReadonlyArray<Row> =>
   sections.flatMap((section) => section.items.flatMap((item) => rowsOf(item, section.id)));
+
+/** Rows under a heading: a section of the empty query, or a group inside a session or Workspace. */
+export interface ListGroup {
+  readonly id: string;
+  readonly label: string;
+  /** Rows past the cap, for "· +N". */
+  readonly overflow: number;
+  readonly rows: ReadonlyArray<Row>;
+}
+
+export const sectionListGroups = (sections: ReadonlyArray<Section>): ReadonlyArray<ListGroup> =>
+  sections.map((section) => ({
+    id: section.id,
+    label: SECTION_LABELS[section.id],
+    overflow: section.overflow,
+    rows: sectionRows([section]),
+  }));
+
+export const insideListGroups = (
+  groups: ReadonlyArray<InsideGroup>,
+  labels: Readonly<Record<InsideGroup["id"], string>>
+): ReadonlyArray<ListGroup> =>
+  groups.map(({ id, items, overflow }) => ({
+    id,
+    label: labels[id],
+    overflow,
+    rows: resultRows(items),
+  }));
 
 export const resultRows = (items: ReadonlyArray<MissionItem>): ReadonlyArray<Row> =>
   items.flatMap((item) => rowsOf(item, null));

@@ -61,10 +61,18 @@ export {
   type RunningRounds,
   runningRounds,
   SEES_EVERYTHING,
+  sameChain,
   sessionChain,
   type SessionRecords,
   unidentifiedVisibility,
   type VisibilitySource,
 } from "./visibility.ts";
+
+export {
+  turnRecordsHeld,
+  type TranscriptHold,
+  transcriptHold,
+  withoutWords,
+} from "./transcripts.ts";
 
 export { confinedHostItem, type FeedReader, feedVisibility } from "./feeds.ts";

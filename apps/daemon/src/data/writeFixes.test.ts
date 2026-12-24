@@ -30,21 +30,19 @@ const source = (
     label: { text: "", colour: "none" },
   });
 
-test("F5: revoking Local defaults creates no write grant for a later Remote target", () => {
+test("F5: no write grant for a Local target reaches a later Remote one", () => {
   const db = new Database(":memory:");
 
   try {
     const approvals = new ApprovalStore(db);
-    approvals.change(source(), undefined, true);
-    expect(db.query("SELECT * FROM data_approval_rules").all()).toEqual([]);
     expect(approvals.read(source())).toEqual({ access: "read", writes: "ask" });
     expect(approvals.read(source("postgres", "remote"))).toEqual({
       access: "needs-approval",
       writes: "off",
     });
-    approvals.change(source(), "ask");
+    approvals.setWrites(source(), "ask");
     expect(approvals.read(source("postgres", "remote")).writes).toBe("off");
-    approvals.change(source("postgres", "remote"), "ask");
+    approvals.setWrites(source("postgres", "remote"), "ask");
     expect(approvals.read(source("postgres", "remote")).writes).toBe("ask");
   } finally {
     db.close();

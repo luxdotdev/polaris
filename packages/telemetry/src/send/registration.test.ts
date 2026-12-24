@@ -1,11 +1,21 @@
 import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodePublicKeys } from "../identity/installation.ts";
 import { solveProofOfWork } from "../identity/proofOfWork.ts";
-import { InstallationId, InstallationIdentityPublic } from "../identity/wire.ts";
+import {
+  InstallationId,
+  InstallationIdentityPublic,
+  type InstallationProofOfWork,
+} from "../identity/wire.ts";
 import { postRegistration } from "./http.ts";
 import { reportQueue } from "./queue.ts";
-import { queuedRegistration, registerInstallation, registrationWork } from "./registration.ts";
+import {
+  queuedRegistration,
+  registerInstallation,
+  type RegistrationStore,
+  registrationWork,
+} from "./registration.ts";
 import { tempDir } from "./tempDir.testing.ts";
 
 const identity = InstallationIdentityPublic.make({
@@ -141,6 +151,169 @@ test("cancelling a raised solve leaves neither a retry nor a timeout in the reop
   controller.abort();
   expect(await interrupted).toBeUndefined();
   expect(reportQueue(path).read(now()).registration).toBeUndefined();
+});
+
+const publicBytes = () => {
+  const keys = decodePublicKeys(identity.publicKeys);
+
+  return new Uint8Array([...keys.ed25519, ...keys.mlDsa44]);
+};
+
+/** Solves in slices of `batches` batches, on a clock that moves `batchMs` a batch. */
+const slices = (
+  work: RegistrationStore,
+  batches: number,
+  batchMs: number,
+  keyBytes = publicBytes()
+) => {
+  const tried: Array<number> = [];
+  let mono = 0;
+
+  return {
+    tried,
+    solve: (bits: number, at: number, signal = new AbortController().signal) => {
+      let left = batches;
+      let expire = () => {};
+
+      return queuedRegistration(work, identity, () => at, signal, batches * batchMs, {
+        monotonicNow: () => mono,
+        schedule: (fn) => {
+          expire = fn;
+
+          return () => {};
+        },
+        solve: (_keys, target, combined, resume) => {
+          tried.push(resume.from);
+
+          return solveProofOfWork(
+            keyBytes,
+            target,
+            combined,
+            async () => {
+              mono += batchMs;
+              left--;
+
+              if (left === 0) expire();
+            },
+            resume
+          );
+        },
+      }).solve(bits);
+    },
+  };
+};
+
+test("V-150: daily slices of a raised solve add up until it succeeds, across restarts", async () => {
+  const bits = 18;
+  const path = join(tempDir(), "registration-work.json");
+  // This key's first valid 18-bit nonce is 10,158, so the whole search stays cheap.
+  const keyBytes = publicBytes().fill(10, 0, 1);
+  const whole = await solveProofOfWork(keyBytes, bits, undefined, async () => {});
+  const batches = Math.ceil(whole.nonce / 512 / 3);
+  let found: InstallationProofOfWork | undefined;
+  let days = 0;
+
+  while (found === undefined && days < 10) {
+    const work = registrationWork(path);
+    found = await slices(work, batches, 1, keyBytes).solve(bits, FIXED_NOW + days * dayMs);
+    days++;
+  }
+
+  expect(found).toEqual(whole);
+  expect(days).toBeGreaterThan(1);
+  expect(registrationWork(path).read(FIXED_NOW).registration?.pow).toEqual(whole);
+});
+
+test("V-150: a target that rises and falls back resumes each target where it stopped", async () => {
+  const run = slices(registrationWork(join(tempDir(), "registration-work.json")), 2, 1);
+
+  await run.solve(25, FIXED_NOW);
+  await run.solve(26, FIXED_NOW + dayMs);
+  await run.solve(25, FIXED_NOW + 2 * dayMs);
+
+  expect(run.tried).toEqual([0, 0, 1_024]);
+});
+
+test("V-150: a solve cut off by shutdown resumes from its last checkpoint, with no cooldown", async () => {
+  const path = join(tempDir(), "registration-work.json");
+  const controller = new AbortController();
+  const work = registrationWork(path);
+  let batches = 0;
+  let mono = 0;
+
+  const interrupted = queuedRegistration(work, identity, () => FIXED_NOW, controller.signal, 1e9, {
+    monotonicNow: () => mono,
+    schedule: () => () => {},
+    solve: (_keys, bits, combined, resume) =>
+      solveProofOfWork(
+        publicBytes(),
+        bits,
+        combined,
+        async () => {
+          mono += 6_000;
+          batches++;
+
+          if (batches === 4) controller.abort();
+        },
+        resume
+      ),
+  });
+
+  expect(await interrupted.solve(26)).toBeUndefined();
+
+  const reopened = registrationWork(path);
+  const next = slices(reopened, 1, 1);
+
+  const later = queuedRegistration(
+    reopened,
+    identity,
+    () => FIXED_NOW,
+    new AbortController().signal
+  );
+
+  expect(later.deferred).toBe(false);
+  await next.solve(26, FIXED_NOW);
+  expect(next.tried).toEqual([1_536]);
+});
+
+test("V-150: a solve cancelled by withdrawn consent writes nothing after its file is cleared", async () => {
+  const path = join(tempDir(), "registration-work.json");
+  const controller = new AbortController();
+  const work = registrationWork(path);
+  let mono = 0;
+
+  const solving = queuedRegistration(work, identity, () => FIXED_NOW, controller.signal, 1e9, {
+    monotonicNow: () => mono,
+    schedule: () => () => {},
+    solve: (_keys, bits, combined, resume) =>
+      solveProofOfWork(
+        publicBytes(),
+        bits,
+        combined,
+        async () => {
+          mono += 60_000;
+
+          if (mono < 180_000) return;
+          controller.abort();
+          work.clear();
+        },
+        resume
+      ),
+  });
+
+  await solving.solve(26);
+  expect(existsSync(path)).toBe(false);
+});
+
+test("V-150: work saved by a released app, without progress, still loads", () => {
+  const path = join(tempDir(), "registration-work.json");
+  const saved = { installationId: identity.installationId, retryAt: FIXED_NOW + 1 };
+  writeFileSync(path, JSON.stringify(saved), { mode: 0o600 });
+
+  expect(registrationWork(path).read(FIXED_NOW).registration).toEqual({
+    ...saved,
+    installationId: identity.installationId,
+  });
 });
 
 test("diagnostics registration does not start raised work on a challenge", async () => {

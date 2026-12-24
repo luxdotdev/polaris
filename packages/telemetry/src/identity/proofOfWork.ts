@@ -45,11 +45,19 @@ const nonceHasher = (publicKeys: Uint8Array, difficultyBits: number) => {
 
 const defaultYieldBatch = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Where a solve starts, and what hears of the nonces it has ruled out. */
+export interface ProofOfWorkResume {
+  readonly from: number;
+  /** Called after each batch without a valid nonce, never once the solve is cancelled. */
+  readonly onProgress: (nextNonce: number) => void;
+}
+
 export const solveProofOfWork = async (
   publicKeys: Uint8Array,
   difficultyBits = INSTALLATION_POW_DIFFICULTY_BITS,
   signal?: AbortSignal,
-  yieldBatch: () => Promise<void> = defaultYieldBatch
+  yieldBatch: () => Promise<void> = defaultYieldBatch,
+  resume?: ProofOfWorkResume
 ): Promise<InstallationProofOfWork> => {
   if (!isRegistrationDifficulty(difficultyBits)) throw new Error("Invalid proof-of-work target");
   signal?.throwIfAborted();
@@ -61,11 +69,12 @@ export const solveProofOfWork = async (
       ? NONCES_PER_BATCH
       : ADAPTIVE_NONCES_PER_BATCH;
 
-  for (let nonce = 0; nonce <= Number.MAX_SAFE_INTEGER; nonce++) {
+  for (let nonce = resume?.from ?? 0; nonce <= Number.MAX_SAFE_INTEGER; nonce++) {
     if (meetsTarget(hash(nonce), difficultyBits)) return { nonce, difficultyBits };
 
     // Let the caller's event loop run, including cancellation when consent is withdrawn.
     if ((nonce + 1) % batch === 0) {
+      resume?.onProgress(nonce + 1);
       await yieldBatch();
       signal?.throwIfAborted();
     }

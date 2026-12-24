@@ -11,11 +11,11 @@ import {
   RelayRouteStatus,
 } from "@polaris/protocol";
 import { relayAddress } from "@polaris/protocol/relay";
-import { Effect, Exit, Layer, Option, SubscriptionRef } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, SubscriptionRef } from "effect";
 import { TestClock } from "effect/testing";
 import type { HostView } from "../../shared/api.ts";
 import { HostDirectory, UnknownHost } from "../hosts.ts";
-import { linkedDevicesHandlers, linkedDevicesHandlersWith } from "./linkedDevices.ts";
+import { linkedDevicesHandlers, linkedDevicesWith } from "./linkedDevices.ts";
 
 const key = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
@@ -240,7 +240,7 @@ describe("cancelling a link (V-339)", () => {
 
   test("a refused cancel says so, and the main process keeps cancelling until the host takes it", async () => {
     const { calls, layer } = await flaky(2);
-    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: RETRY_MS });
+    const { handlers } = linkedDevicesWith({ cancelRetryMs: RETRY_MS });
 
     await onTestClock(
       Effect.gen(function* () {
@@ -266,7 +266,7 @@ describe("cancelling a link (V-339)", () => {
     ];
 
     const layer = directory(hosts, device, added);
-    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
+    const { handlers } = linkedDevicesWith({ cancelRetryMs: 5 });
     const offer = await Effect.runPromise(Effect.provide(handlers["devices.startLink"](), layer));
 
     await run(handlers["devices.cancelLink"]({ hostKey: "studio", linkId: offer.linkId }), layer);
@@ -282,7 +282,7 @@ describe("cancelling a link (V-339)", () => {
 
   test("a link past its expiry isn't cancelled again", async () => {
     const { calls, layer } = await flaky(Number.POSITIVE_INFINITY);
-    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: RETRY_MS });
+    const { handlers } = linkedDevicesWith({ cancelRetryMs: RETRY_MS });
 
     await onTestClock(
       Effect.gen(function* () {
@@ -292,6 +292,67 @@ describe("cancelling a link (V-339)", () => {
         expect(calls.count).toBe(5);
         yield* intervals(5);
         expect(calls.count).toBe(5);
+      }),
+      layer
+    );
+  });
+
+  /** The window's page: `go` fires one of its events. */
+  const fakePage = () => {
+    let destroyed: () => void = () => undefined;
+
+    let navigated: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void = () =>
+      undefined;
+
+    return {
+      page: {
+        once: (_: "destroyed", listener: () => void) => void (destroyed = listener),
+        on: (_: "did-start-navigation", listener: typeof navigated) => void (navigated = listener),
+      },
+      destroy: () => destroyed(),
+      navigate: (isMainFrame: boolean) => navigated({ isMainFrame, isSameDocument: false }),
+    };
+  };
+
+  test("reloading or closing the window ends the link its page had open; a frame inside it doesn't (ENG-1629)", async () => {
+    for (const leave of ["reload", "close"] as const) {
+      const { calls, layer } = await flaky(0);
+      const { handlers, followPage } = linkedDevicesWith({ cancelRetryMs: RETRY_MS });
+      const window = fakePage();
+
+      await onTestClock(
+        Effect.gen(function* () {
+          const context = yield* Effect.context<HostDirectory>();
+          followPage(window.page, (effect) => void Effect.runForkWith(context)(effect));
+          yield* handlers["devices.startLink"]();
+          window.navigate(false);
+          yield* Effect.yieldNow;
+          expect(calls.count).toBe(0);
+
+          if (leave === "reload") window.navigate(true);
+          else window.destroy();
+          yield* Effect.yieldNow;
+          expect(calls.count).toBe(1);
+        }),
+        layer
+      );
+    }
+  });
+
+  test("a link that opens after its page went is cancelled at once", async () => {
+    const { calls, layer } = await flaky(0);
+    const { handlers, followPage } = linkedDevicesWith({ cancelRetryMs: RETRY_MS });
+    const window = fakePage();
+
+    await onTestClock(
+      Effect.gen(function* () {
+        const context = yield* Effect.context<HostDirectory>();
+        followPage(window.page, (effect) => void Effect.runForkWith(context)(effect));
+        // The page goes while the Host is still answering its `devices.link`.
+        const start = Effect.runForkWith(context)(handlers["devices.startLink"]());
+        window.navigate(true);
+        yield* Fiber.join(start);
+        expect(calls.count).toBe(1);
       }),
       layer
     );

@@ -3,10 +3,8 @@ import { Predicate } from "effect";
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import type { ConnectionState } from "@polaris/protocol";
 import { session } from "../../home/fixtures.testing.ts";
-import { expand, mockNative } from "../../settings/telemetry/render.testing.ts";
+import { expand } from "../../settings/telemetry/render.testing.ts";
 import { queueItem } from "./queue.ts";
-
-mockNative();
 
 const { HeroMeta } = await import("./HeroMeta.tsx");
 

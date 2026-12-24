@@ -25,7 +25,7 @@ import { modalOpen } from "../modal.ts";
 import { type HoverEvent, hoverShown, hovers } from "../model/hover.ts";
 import type { WaitingSession } from "../model/inbox.ts";
 import { wantsOf } from "../model/popover.ts";
-import { offersAlwaysAllow } from "../../data/approval/decide.ts";
+import { approveLabel, offersAlwaysAllow } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { dataWantsLine } from "../../data/approval/model.ts";
 import { answerDecision, questionViews } from "../../session/model/question.ts";
@@ -144,6 +144,7 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
           ? where(item, null, now)
           : `${where(item, null, now)} · ⎇ ${item.branch}`
       }
+      approveLabel={approveLabel(request)}
       onApprove={() => void approve(target, false, open)}
       {...(offersAlwaysAllow(request, theirs)
         ? { onAlwaysAllow: () => void approve(target, true) }

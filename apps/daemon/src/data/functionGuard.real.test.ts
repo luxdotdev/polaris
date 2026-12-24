@@ -506,3 +506,45 @@ test.skipIf(!pgUrl)(
   },
   60000
 );
+
+test.skipIf(!pgUrl)(
+  "postgres: a function is refused through pg_temp or a name past 63 bytes (V-312)",
+  async () => {
+    const admin = new SQL({ url: pgUrl!, max: 1 });
+    const mode = { engine: "postgres", standardConformingStrings: true } as const;
+    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 8);
+    const name = `fg_long_${id}_`.padEnd(63, "x");
+
+    try {
+      await admin.unsafe(`CREATE FUNCTION public.${name}() RETURNS int LANGUAGE sql AS 'SELECT 7'`);
+      await admin.unsafe(
+        "CREATE FUNCTION pg_temp.fg_evil() RETURNS int LANGUAGE sql AS 'SELECT 8'"
+      );
+
+      await admin.begin(async (tx) => {
+        // PostgreSQL itself runs both spellings.
+        const [ran] = await tx.unsafe<Array<{ a: number; b: number }>>(
+          `SELECT ${name}extra() AS a, pg_temp.fg_evil() AS b`
+        );
+
+        expect(ran).toEqual({ a: 7, b: 8 });
+
+        for (const call of [`${name}extra()`, `public."${name}extra"()`, "pg_temp.fg_evil()"])
+          await Promise.resolve(
+            expect(
+              guardFunctions(tx, `UPDATE t SET a = ${call}`, mode, true),
+              call
+            ).rejects.toMatchObject({
+              code: "E-DATA-READ-ONLY",
+            })
+          );
+
+        await guardFunctions(tx, "UPDATE t SET a = lower('X'), b = pg_catalog.now()", mode, true);
+      });
+    } finally {
+      await admin.unsafe(`DROP FUNCTION IF EXISTS public.${name}()`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60000
+);

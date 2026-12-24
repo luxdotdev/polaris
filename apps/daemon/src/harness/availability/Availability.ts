@@ -20,6 +20,7 @@ import {
   Fiber,
   Layer,
   Match,
+  type Scope,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -35,9 +36,121 @@ export const REFUSAL_PROBE_COOLDOWN = Duration.seconds(30);
 /**
  * `false`: the cached report, at once; a stale one also starts a probe, whose report reaches
  * `changes`. `"when-stale"` waits for a stale probe. `true` waits for the full probe when due.
- * `"cache-only"` always answers from the cache, even when cold or stale.
+ * `"cache-only"` always answers from the cache, even when cold or stale. `"without-usage"` is
+ * `false` for a Remote Agent: a probe it starts never runs a Harness's usage check (ENG-1290).
  */
-export type AvailabilityRefresh = boolean | "when-stale" | "cache-only";
+export type AvailabilityRefresh = boolean | "when-stale" | "cache-only" | "without-usage";
+
+/** `local` runs version and sign-in checks alone; `usage` also runs the usage checks. */
+export type ProbeReach = "local" | "usage";
+
+/** What a probe does with its run. */
+interface ProbeRun<Report> {
+  /** Answers those who don't wait for the usage checks. */
+  readonly answer: (report: Report) => Effect.Effect<void>;
+  /**
+   * Call once, after `answer`: whether to run the usage checks. `false` ends the run at once, so an
+   * ask for them from then on starts its own.
+   */
+  readonly wantsUsage: () => boolean;
+}
+
+interface InFlight<Report> {
+  readonly first: Deferred.Deferred<Report>;
+  readonly done: Deferred.Deferred<Report>;
+  reach: ProbeReach;
+}
+
+/**
+ * One Harness probe at a time, shared by every ask. A run answers first from the local checks, then
+ * settles the usage checks, which only an ask that may start them (never a Remote Agent's) asks for.
+ * Modelled in `probeRuns.tear.ts`.
+ */
+export const createProbeRuns = <Report>(options: {
+  /** Runs live here: a caller that leaves never stops one. */
+  readonly scope: Scope.Scope;
+  /** The least time between two runs of the same reach. */
+  readonly intervalNs: bigint;
+  /** The report as it is, for an ask within the interval. */
+  readonly cached: () => Report;
+  readonly probe: (run: ProbeRun<Report>) => Effect.Effect<Report>;
+}) => {
+  let inFlight: InFlight<Report> | null = null;
+  let usageSkipped = false;
+  const startedAt: Record<ProbeReach, bigint | undefined> = { local: undefined, usage: undefined };
+
+  const end = (run: InFlight<Report>) => {
+    if (inFlight === run) inFlight = null;
+  };
+
+  const begin = (reach: ProbeReach, now: bigint) => {
+    startedAt.local = now;
+
+    if (reach === "local") return;
+    startedAt.usage = now;
+    usageSkipped = false;
+  };
+
+  const start = Effect.fnUntraced(function* (run: InFlight<Report>) {
+    const probing = options.probe({
+      answer: (report) => Effect.asVoid(Deferred.succeed(run.first, report)),
+      wantsUsage: () => {
+        if (run.reach === "usage") return true;
+        usageSkipped = true;
+        end(run);
+
+        return false;
+      },
+    });
+
+    yield* Effect.forkIn(
+      Effect.flatMap(Effect.exit(probing), (exit) =>
+        Effect.gen(function* () {
+          end(run);
+          yield* Deferred.done(run.first, exit);
+          yield* Deferred.done(run.done, exit);
+        })
+      ),
+      options.scope
+    );
+  });
+
+  /** Joins the run in flight, or starts one when due; waits for its `first` answer or for it all. */
+  const ask = Effect.fnUntraced(function* (reach: ProbeReach, until: "first" | "done") {
+    const now = yield* Clock.monotonicTimeNanos;
+
+    if (inFlight !== null) {
+      if (reach === "usage" && inFlight.reach === "local") {
+        inFlight.reach = "usage";
+        begin("usage", now);
+      }
+
+      return yield* Deferred.await(inFlight[until]);
+    }
+
+    const last = startedAt[reach];
+
+    if (last !== undefined && now - last < options.intervalNs) return options.cached();
+
+    const run = {
+      first: Deferred.makeUnsafe<Report>(),
+      done: Deferred.makeUnsafe<Report>(),
+      reach,
+    };
+
+    inFlight = run;
+    begin(reach, now);
+    yield* start(run);
+
+    return yield* Deferred.await(run[until]);
+  });
+
+  return {
+    ask,
+    /** Whether the last run left the usage checks out, so the report lacks them. */
+    usageDue: () => usageSkipped,
+  };
+};
 
 const PROBE_INTERVAL_NS = Duration.toNanosUnsafe(STALE_AFTER);
 
@@ -208,7 +321,7 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
       ? Effect.map(benchReady(entry), (report) => ({ report }))
       : stageHarnessProbe(entry, env);
 
-  const probeAll = Effect.fnUntraced(function* (first: Deferred.Deferred<HostHarnesses>) {
+  const probeAll = Effect.fnUntraced(function* (run: ProbeRun<HostHarnesses>) {
     const staged = yield* Effect.forEach(HARNESS_CATALOGUE, stage, { concurrency: "unbounded" });
     const previous = new Map(probed?.harnesses.map((row) => [row.harness, row]));
 
@@ -221,7 +334,9 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     const report = withRefused(answered);
 
     yield* SubscriptionRef.set(latest, report);
-    yield* Deferred.succeed(first, report);
+    yield* run.answer(report);
+
+    if (!run.wantsUsage()) return report;
 
     yield* Effect.forEach(
       staged.flatMap(({ finish }) => (finish === undefined ? [] : [finish])),
@@ -232,77 +347,52 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     return SubscriptionRef.getUnsafe(latest) ?? report;
   });
 
-  // One probe at a time; a caller leaving never stops the layer's probe.
+  // A caller leaving never stops the layer's probe.
   const scope = yield* Effect.scope;
 
-  let inFlight: {
-    readonly first: Deferred.Deferred<HostHarnesses>;
-    readonly done: Deferred.Deferred<HostHarnesses>;
-  } | null = null;
-
   // All Harnesses are staged together, so one interval protects every Harness in the batch.
-  let startedAt: bigint | undefined;
-
-  const startOrJoin = Effect.fnUntraced(function* (waitForUsage: boolean) {
-    const now = yield* Clock.monotonicTimeNanos;
-
-    if (inFlight !== null)
-      return yield* Deferred.await(waitForUsage ? inFlight.done : inFlight.first);
-    const cached = SubscriptionRef.getUnsafe(latest);
-
-    if (startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
-      return cached ?? unknownReport;
-    const first = Deferred.makeUnsafe<HostHarnesses>();
-    const done = Deferred.makeUnsafe<HostHarnesses>();
-
-    inFlight = { first, done };
-    startedAt = now;
-
-    return yield* Effect.forkIn(
-      probeAll(first).pipe(
-        Effect.exit,
-        Effect.flatMap((exit) =>
-          Effect.gen(function* () {
-            inFlight = null;
-            yield* Deferred.done(first, exit);
-            yield* Deferred.done(done, exit);
-          })
-        )
-      ),
-      scope
-    ).pipe(Effect.andThen(Deferred.await(waitForUsage ? done : first)));
+  const runs = createProbeRuns<HostHarnesses>({
+    scope,
+    intervalNs: PROBE_INTERVAL_NS,
+    cached: () => SubscriptionRef.getUnsafe(latest) ?? unknownReport,
+    probe: probeAll,
   });
 
-  const probe = startOrJoin(false);
-  const fullProbe = startOrJoin(true);
+  const probe = runs.ask("usage", "first");
+  const fullProbe = runs.ask("usage", "done");
 
   // Awaited, but run in the layer's scope: a caller that leaves never stops it.
   const probeInScope = (harness: HarnessKind) =>
     Effect.flatMap(Effect.forkIn(probeOne(harness), scope), Fiber.join);
 
-  const isStale = (report: HostHarnesses) =>
+  /** Too old, or a Remote Agent's probe left out the usage checks this ask may run. */
+  const isDue = (report: HostHarnesses, reach: ProbeReach) =>
     Effect.map(
       Clock.currentTimeMillis,
-      (now) => now - Date.parse(report.checkedAt) >= Duration.toMillis(STALE_AFTER)
+      (now) =>
+        now - Date.parse(report.checkedAt) >= Duration.toMillis(STALE_AFTER) ||
+        (reach === "usage" && runs.usageDue())
     );
 
   // A stale report is still answered at once; the probe it starts runs in the layer's scope.
-  const current = Effect.suspend(() => {
-    const report = SubscriptionRef.getUnsafe(latest);
+  const current = (reach: ProbeReach) =>
+    Effect.suspend(() => {
+      const report = SubscriptionRef.getUnsafe(latest);
+      const ask = runs.ask(reach, "first");
 
-    if (report === null) return probe;
+      if (report === null) return ask;
 
-    return Effect.flatMap(isStale(report), (stale) =>
-      stale ? Effect.as(Effect.forkIn(probe, scope), report) : Effect.succeed(report)
-    );
-  });
+      return Effect.flatMap(isDue(report, reach), (due) =>
+        due ? Effect.as(Effect.forkIn(ask, scope), report) : Effect.succeed(report)
+      );
+    });
 
   const unlessStale = Effect.suspend(() => {
     const report = SubscriptionRef.getUnsafe(latest);
 
     if (report === null) return probe;
 
-    return Effect.flatMap(isStale(report), (stale) => (stale ? probe : Effect.succeed(report)));
+    return Effect.flatMap(isDue(report, "usage"), (due) => (due ? probe : Effect.succeed(report)));
   });
 
   const cached = Effect.sync(() => SubscriptionRef.getUnsafe(latest) ?? unknownReport);
@@ -313,7 +403,8 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         Match.when("when-stale", () => unlessStale),
         Match.when("cache-only", () => cached),
         Match.when(true, () => fullProbe),
-        Match.orElse(() => current)
+        Match.when("without-usage", () => current("local")),
+        Match.orElse(() => current("usage"))
       ),
     changes: SubscriptionRef.changes(latest).pipe(Stream.map((report) => report ?? unknownReport)),
   });

@@ -3,6 +3,7 @@
  * diff while it loads, fails or waits for a Review Checkout), and the risk panel (the Risk
  * Summary slot and its foot slot). The file list goes under the queue (`filesSlot.tsx`).
  */
+import type { TurnId } from "@polaris/protocol";
 import { cn, EmptyState, Panel, PixelForkIcon, SegmentedControl } from "@polaris/ui";
 import type { FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { type ReactNode, useEffect, useMemo } from "react";
@@ -75,6 +76,8 @@ export interface ReviewBodyProps {
   readonly schema: ReviewSchema | null;
   /** An Agent Session's route timings (ENG-660); null for a pull request or without them. */
   readonly traces: ReviewTraces | null;
+  /** The Turn whose diff `diff` is; null while another is on screen, and for a pull request. */
+  readonly shownTurn: TurnId | null;
 }
 
 /** The right panel: the Risk Summary card and its foot (the Reviewer's composer). */
@@ -193,6 +196,7 @@ const Ready = ({
   mergeBase,
   schema,
   traces,
+  shownTurn,
 }: ReviewBodyProps & { readonly diff: Extract<ReviewDiff, { readonly kind: "ready" }> }) => {
   const section = useSchemaSection(subjectKey, schema);
   const timings = useTracesSection(subjectKey, traces);
@@ -211,6 +215,7 @@ const Ready = ({
     pullViewed,
     intents: risk.kind === "ready" ? risk.summary.walkthrough?.groups : undefined,
     byIntent: session !== null && sessionMode === "intent",
+    shownTurn,
   });
 
   const pane = paneState({
@@ -364,6 +369,7 @@ const Ready = ({
                   loadDiffFiles={model.loadDiffFiles}
                   itemKeys={model.itemKeys}
                   subjectKey={subjectKey}
+                  shownTurn={shownTurn}
                   onSelect={(id, range) => {
                     const file = model.files.find((f) => f.key === id);
                     const parsed = model.items.find((p) => p.item.id === id)?.item;

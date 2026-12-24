@@ -3,10 +3,12 @@ import { dirname } from "node:path";
 import { DeveloperModeError, WorkspaceId } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 
-/** What `developer-mode.json` holds: the stored setting and the Polaris Workspace override. */
+/** What `developer-mode.json` holds: the stored setting and the user's Polaris Workspace. */
 export const StoredDeveloperMode = Schema.Struct({
   stored: Schema.Boolean,
   workspaceId: Schema.NullOr(WorkspaceId),
+  /** The user turned the Polaris Workspace off; `workspaceId` is then null. */
+  workspaceOff: Schema.optionalKey(Schema.Boolean),
 });
 
 export type StoredDeveloperMode = typeof StoredDeveloperMode.Type;

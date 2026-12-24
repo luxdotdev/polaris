@@ -1,15 +1,15 @@
 /**
- * Under the share sheet's form (Paper SS3): the people with access, each renewable and
- * revocable, then the share log of every Share of the session, newest first.
+ * Under the share sheet's form (Paper SS3): the people with access, each with their
+ * role to change, renewable and revocable, then the share log of every Share of the session, newest first.
  */
-import { ShareId } from "@polaris/protocol";
-import { Button } from "@polaris/ui";
+import { ShareId, ShareRole } from "@polaris/protocol";
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@polaris/ui";
 import { RefusableView } from "@polaris/view-state";
 import { Option } from "effect";
 import type { ShareView } from "../../../../shared/sharingContract.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import type { IpcError } from "../../../../shared/api.ts";
-import { logTime, personName, shareLine, shareLog } from "../model/copy.ts";
+import { logTime, personName, roleLabel, shareLine, shareLog, shareTerm } from "../model/copy.ts";
 import { PersonAvatar } from "./Avatar.tsx";
 import {
   actOnPerson,
@@ -24,18 +24,61 @@ const Kicker = ({ children }: { readonly children: React.ReactNode }) => (
   <h3 className="text-micro text-text-subtle font-mono tracking-[0.08em] uppercase">{children}</h3>
 );
 
-const failedLine = ({ act }: PersonFailure, name: string) =>
-  act === "revoke"
-    ? `Couldn't revoke access. ${name} still has access.`
-    : `Couldn't renew ${name}'s access.`;
+const failedLine = ({ act }: PersonFailure, share: ShareView) => {
+  const name = personName(share.person);
+
+  if (act === "revoke") return `Couldn't revoke access. ${name} still has access.`;
+
+  return act === "renew"
+    ? `Couldn't renew ${name}'s access.`
+    : `Couldn't change the role. ${name} is still a ${share.role}.`;
+};
+
+/** The person's role, changed in place: it takes effect on the Host as soon as it is chosen. */
+const RoleSelect = ({
+  share,
+  name,
+  disabled,
+  onChange,
+}: {
+  readonly share: ShareView;
+  readonly name: string;
+  readonly disabled: boolean;
+  readonly onChange: (role: ShareRole) => void;
+}) => (
+  <Select
+    value={share.role}
+    disabled={disabled}
+    onValueChange={(next) => {
+      const role = ShareRole.literals.find((r) => r === next);
+
+      if (role !== undefined && role !== share.role) onChange(role);
+    }}
+  >
+    <SelectTrigger aria-label={`Role of ${name}`} className="h-6 w-26 justify-between gap-1.5 px-2">
+      <span className="text-caption text-text-default">
+        <SelectValue />
+      </span>
+    </SelectTrigger>
+    <SelectContent>
+      {ShareRole.literals.map((role) => (
+        <SelectItem key={role} value={role}>
+          {roleLabel(role)}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+);
 
 const PersonRow = ({
   hostKey,
+  setsRole,
   share,
   now,
   onChanged,
 }: {
   readonly hostKey: string;
+  readonly setsRole: boolean;
   readonly share: ShareView;
   readonly now: number;
   readonly onChanged: () => void;
@@ -58,8 +101,18 @@ const PersonRow = ({
         <PersonAvatar person={share.person} size={26} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-body text-text-strong truncate">{name}</span>
-          <span className="text-caption text-text-subtle truncate">{shareLine(share, now)}</span>
+          <span className="text-caption text-text-subtle truncate">
+            {setsRole ? shareTerm(share, now) : shareLine(share, now)}
+          </span>
         </span>
+        {setsRole ? (
+          <RoleSelect
+            share={share}
+            name={name}
+            disabled={busy}
+            onChange={(role) => void act(role)}
+          />
+        ) : null}
         <Button variant="ghost" size="xs" disabled={busy} onClick={() => void act("renew")}>
           Renew
         </Button>
@@ -73,7 +126,7 @@ const PersonRow = ({
           role="alert"
           data-testid="share-person-failed"
         >
-          {failedLine(failure, name)}
+          {failedLine(failure, share)}
         </p>
       )}
     </li>
@@ -101,11 +154,14 @@ const AccessFailed = ({ onRetry }: { readonly onRetry?: () => void }) => (
 
 export const Access = ({
   hostKey,
+  setsRole,
   shares,
   onChanged,
   onRetry,
 }: {
   readonly hostKey: string;
+  /** Whether the Host changes a live Share's role; one before that shows the role as text. */
+  readonly setsRole: boolean;
   readonly shares: SharesView;
   readonly onChanged: () => void;
   readonly onRetry: () => void;
@@ -113,23 +169,29 @@ export const Access = ({
   RefusableView.$match(shares, {
     Loading: () => null,
     Empty: () => null,
-    Ready: ({ value }) => <People hostKey={hostKey} shares={value} onChanged={onChanged} />,
+    Ready: ({ value }) => (
+      <People hostKey={hostKey} setsRole={setsRole} shares={value} onChanged={onChanged} />
+    ),
     Failed: () => <AccessFailed onRetry={onRetry} />,
     Refused: () => <AccessFailed />,
     // The Host is away: the last list read, if any, stays on show.
     Away: ({ last }) =>
       Option.match(last, {
         onNone: () => null,
-        onSome: (value) => <People hostKey={hostKey} shares={value} onChanged={onChanged} />,
+        onSome: (value) => (
+          <People hostKey={hostKey} setsRole={setsRole} shares={value} onChanged={onChanged} />
+        ),
       }),
   });
 
 const People = ({
   hostKey,
+  setsRole,
   shares,
   onChanged,
 }: {
   readonly hostKey: string;
+  readonly setsRole: boolean;
   readonly shares: ReadonlyArray<ShareView>;
   readonly onChanged: () => void;
 }) => {
@@ -147,6 +209,7 @@ const People = ({
               <PersonRow
                 key={share.id}
                 hostKey={hostKey}
+                setsRole={setsRole}
                 share={share}
                 now={now}
                 onChanged={onChanged}

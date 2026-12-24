@@ -42,7 +42,14 @@ const harness = (
     readonly announced?: boolean;
   } = {}
 ) => {
-  let reading: PromptReading = { atPrompt: true, line: "", cursor: 0, anchor: { col: 0, row: 0 } };
+  let reading: PromptReading = {
+    atPrompt: true,
+    confirmed: false,
+    line: "",
+    cursor: 0,
+    anchor: { col: 0, row: 0 },
+  };
+
   let now = 0;
   const timers: Array<Timer> = [];
   const written: Array<string> = [];
@@ -84,12 +91,18 @@ const harness = (
 
   /** The shell drew `line` with the cursor at its end (or at `cursor` code points)… */
   const draw = (line: string, cursor = codePointLength(line)) => {
-    reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
+    reading = {
+      atPrompt: true,
+      confirmed: false,
+      line,
+      cursor,
+      anchor: { col: 2 + cursor, row: 3 },
+    };
   };
 
   /** A command runs: the prompt is gone. */
   const leave = () => {
-    reading = { atPrompt: false, line: "", cursor: 0, anchor: null };
+    reading = { atPrompt: false, confirmed: false, line: "", cursor: 0, anchor: null };
     completion.changed();
   };
 
@@ -361,6 +374,58 @@ describe("the window for accept requests", () => {
   });
 
   test.each([
+    ["Ctrl+O, which submits the line", "\x0f"],
+    ["a CSI-u Enter", "\x1b[13u"],
+    ["a CSI-u Shift+Enter", "\x1b[13;2u"],
+    ["a modifyOtherKeys Enter", "\x1b[27;5;13~"],
+    ["Ctrl+T, which fzf binds", "\x14"],
+    ["Ctrl+R, which fzf binds", "\x12"],
+    ["Ctrl+X, a prefix of `bind -x` keys", "\x18"],
+    ["Alt+C, which fzf binds", "\x1bc"],
+    ["a lone Esc, which prefixes a Meta binding", "\x1b"],
+    ["a paste that ends early and goes on", "\x1b[200~git\x1b[201~\x0f\x1b[201~"],
+    ["F5, free for a macro", "\x1b[15~"],
+    ["Ctrl+V, which takes the next byte literally (V-170)", "\x16"],
+    ["Ctrl+Q, which does the same", "\x11"],
+  ])("closes on %s until the next announcement (V-172)", (_, data) => {
+    const h = harness();
+
+    h.show("git che");
+    expect(h.completion.view().keys).toBe("tabOrEnter");
+    h.completion.noteKeystroke();
+    h.completion.noteInput(data);
+    legacyKeys(h);
+
+    h.prompt();
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.requests()).toHaveLength(1);
+  });
+
+  test.each([
+    ["text", "é🙂"],
+    ["a paste", "\x1b[200~git\x1b[201~"],
+    ["↑ recall", "\x1b[A"],
+    ["Ctrl+←", "\x1b[1;5D"],
+    ["application-mode →", "\x1bOC"],
+    ["Delete", "\x1b[3~"],
+    ["Alt+B", "\x1bb"],
+    ["Ctrl+W", "\x17"],
+    ["the shell's own Tab", "\t"],
+    ["a focus report", "\x1b[I"],
+    ["a mouse report", "\x1b[<0;10;5M"],
+    ["a cursor report", "\x1b[12;40R"],
+    ["a background colour report", "\x1b]11;rgb:0000/0000/0000\x1b\\"],
+  ])("stays open through %s", (_, data) => {
+    const h = harness();
+
+    h.completion.noteInput(data);
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.requests()).toHaveLength(1);
+  });
+
+  test.each([
     ["a reattach", true],
     ["a first attach (V-175)", false],
   ])(
@@ -370,7 +435,13 @@ describe("the window for accept requests", () => {
 
       const completion = createCompletion({
         terminalId: "t1",
-        reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
+        reading: () => ({
+          atPrompt: true,
+          confirmed: false,
+          line: "git che",
+          cursor: 7,
+          anchor: { col: 9, row: 0 },
+        }),
         nonce: () => NONCE,
         canStartPrompt: () => live,
         write: () => {

@@ -253,3 +253,95 @@ test(
     ),
   60_000
 );
+
+test("a stale SQLite view does not break unrelated aliases (ENG-1643)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        db.exec(`CREATE VIEW retired AS SELECT id FROM removed_table;
+          CREATE VIEW active_items AS SELECT id AS retired FROM items;`);
+      }
+
+      for (const sql of [
+        "SELECT id AS retired FROM items WHERE id = 7",
+        "SELECT id 'retired' FROM items WHERE id = 7",
+        "SELECT retired.id FROM items AS retired WHERE id = 7",
+        "SELECT retired FROM active_items WHERE retired = 7",
+      ]) {
+        const result = yield* queries.query({ ...agent, sql });
+        expect(result.rows, sql).toEqual([[7]]);
+      }
+
+      const stale = yield* Effect.flip(queries.query({ ...agent, sql: "SELECT * FROM retired" }));
+      expect(stale).toMatchObject({ code: "E-DATA-SQL" });
+    })
+  ));
+
+test("a SQLite read with unavailable source columns hides even plain agent results (ENG-1643)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        // A table with this name shadows the table-valued metadata pragma, not the actual read.
+        db.exec("CREATE TABLE pragma_table_xinfo(name)");
+      }
+
+      const sql = "SELECT id FROM main.items WHERE id = 7";
+      const own = yield* queries.query({ sessionId, source: "app", sql });
+      expect(own.rows).toEqual([[7]]);
+
+      const result = yield* queries.query({ ...agent, sql });
+      expect(result.rows).toEqual([["[redacted]"]]);
+    })
+  ));
+
+test("an agent's read hides a credential behind a union, an alias or a view; the user's own doesn't (V-310)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      const db = new Database(file);
+      db.exec(`CREATE TABLE users (id INTEGER, email TEXT, password TEXT);
+        INSERT INTO users VALUES (1, 'a@example.test', 'hunter2-S3CRET');
+        CREATE VIEW leaky AS SELECT id, password AS p FROM users;`);
+      db.close();
+
+      const rows = (sql: string) => Effect.map(queries.query({ ...agent, sql }), (r) => r.rows);
+
+      for (const sql of [
+        "SELECT email FROM users WHERE 0 UNION ALL SELECT password FROM users",
+        "SELECT x.p FROM (SELECT password/**/p FROM users) x",
+        "SELECT CASE WHEN 1 THEN password END id FROM users",
+        "SELECT p FROM leaky",
+        `SELECT p FROM "main".'leaky'`,
+        "SELECT p FROM ((leaky))",
+        "SELECT p FROM items i, [leaky] AS l WHERE i.id = 1",
+        "SELECT p FROM items i JOIN `leaky` ON i.id = 1",
+        "SELECT p || '' AS id FROM leaky",
+        "SELECT '' AS a, '' AS b, '' AS c WHERE 0 UNION ALL SELECT * FROM 'users'",
+      ])
+        expect(JSON.stringify(yield* rows(sql)), sql).not.toContain("hunter2");
+
+      expect(yield* rows("SELECT id, email FROM users WHERE password <> ''")).toEqual([
+        [1, "a@example.test"],
+      ]);
+
+      expect(yield* rows("SELECT count(*) AS n, max(email) AS e FROM users")).toEqual([
+        [1, "a@example.test"],
+      ]);
+      expect(
+        yield* rows("SELECT * FROM item_names WHERE name = 'item 1' UNION ALL SELECT 'x' AS name")
+      ).toEqual([["item 1"], ["x"]]);
+
+      const described = yield* queries.describe({
+        ...agent,
+        tool: "describe",
+        table: "leaky",
+        sample: 1,
+      });
+
+      expect(JSON.stringify(described)).not.toContain("hunter2");
+
+      const own = yield* queries.query({ sessionId, source: "app", sql: "SELECT p FROM leaky" });
+      expect(own.rows).toEqual([["hunter2-S3CRET"]]);
+    })
+  ));

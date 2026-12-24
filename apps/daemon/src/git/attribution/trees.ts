@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { indexDiff } from "../diffIndex.ts";
-import { GitOutputTooLarge, gitText, runGit } from "../git.ts";
+import { GitOutputTooLarge, gitText, runDiff, runGit } from "../git.ts";
 import { type PlacedEdit, placedEdits, withoutEdits } from "./edits.ts";
 
 export interface ChangedEntry {
@@ -32,7 +32,7 @@ export const changedEntries = async (
   before: string,
   after: string
 ): Promise<ReadonlyArray<ChangedEntry>> => {
-  const { stdout } = await runGit(root, [
+  const { stdout } = await runDiff(root, [
     "diff-tree",
     "-r",
     "--raw",

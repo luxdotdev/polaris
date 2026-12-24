@@ -461,6 +461,11 @@ export const RiskSummaryRef = Schema.TaggedUnion({
    * carries the earlier Findings forward); capability `review.latest-summary`.
    */
   LatestAt: { repo: Schema.String, head: Schema.String },
+  /**
+   * The newest summary of `repo` at `head` about exactly this Turn: never another agent
+   * session's, a range of Turns' or a pull request's; capability `review.turn-summary`.
+   */
+  OfTurn: { repo: Schema.String, head: Schema.String, sessionId: SessionId, turnId: TurnId },
 });
 
 export type RiskSummaryRef = typeof RiskSummaryRef.Type;

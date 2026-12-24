@@ -55,6 +55,7 @@ const body = (props: Shown) => (
     pullViewed={null}
     placeholder={props.placeholder ?? null}
     session={null}
+    shownTurn={null}
     mergeBase={null}
     place={null}
     header={props.header ?? null}

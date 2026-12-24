@@ -1,4 +1,5 @@
 import {
+  type Auth,
   decodeClientControl,
   encodeControl,
   RelayAddress,
@@ -18,9 +19,13 @@ class Socket extends EventTarget {
   readonly bufferedAmount = 0;
   readonly readyState = WebSocket.OPEN;
   readonly frames: Array<{ t: string; peers: readonly RelayAddress[] }> = [];
+  readonly proofs: Array<typeof Auth.Type> = [];
+  closed = false;
 
   send(text: string) {
     const message = Option.getOrThrow(decodeClientControl(text));
+
+    if (message.t === "auth") this.proofs.push(message);
 
     if (message.t === "auth" || message.t === "peers")
       this.frames.push({ t: message.t, peers: message.peers ?? [] });
@@ -31,6 +36,7 @@ class Socket extends EventTarget {
   }
 
   close() {
+    this.closed = true;
     this.dispatchEvent(new CloseEvent("close", { code: 1000 }));
   }
 }
@@ -60,11 +66,11 @@ export const relayFixture = () => {
   });
 
   return {
-    challenge: () =>
+    challenge: (nonce = new Uint8Array(32)) =>
       socket.receive({
         t: "challenge",
         v: 1,
-        nonce: toBase64Url(new Uint8Array(32)),
+        nonce: toBase64Url(nonce),
         limits: {
           maxMessageBytes: 65536,
           maxPeers: 64,
@@ -86,6 +92,9 @@ export const relayFixture = () => {
       return next.promise;
     },
     frames: () => socket.frames,
+    proofs: () => socket.proofs,
+    /** Whether the Host closed the socket it has now. */
+    closed: () => socket.closed,
     connected: () => link.connected,
     stop: () => link.stop(),
   };

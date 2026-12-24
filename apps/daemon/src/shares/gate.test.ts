@@ -225,7 +225,7 @@ test("a Contributor's Lead action needs a Share of that Constellation", () => {
   expect(elsewhere).toBeInstanceOf(NotShared);
 });
 
-test.each(["shares.create", "shares.renew"])(
+test.each(["shares.create", "shares.renew", "shares.setRole"])(
   "a Contributor whose Share covers the session still can't call %s: sharing is the owner's",
   (rpc) => {
     const target = ShareTarget.cases.Session.make({ sessionId: S1 });

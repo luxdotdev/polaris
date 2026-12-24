@@ -446,6 +446,15 @@ test("a late item from a superseded selection's watch is dropped", async () => {
   expect(rows()).toHaveLength(1);
 });
 
+test("the status bar says which harnesses a lead can dismiss on (ENG-1640)", async () => {
+  mount(books());
+  await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+
+  expect(screen.getByTestId("vulnerabilities-status").textContent).toContain(
+    "You, or a lead on Claude Code, Codex or OpenCode, can dismiss · agents can propose"
+  );
+});
+
 test("a daemon without books watches the workspace directory as before, with no picker and no checkout on rows", async () => {
   const api = books();
 

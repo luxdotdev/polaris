@@ -39,6 +39,9 @@ import {
   type OutsideInput,
 } from "./approvalRequired.ts";
 
+/** `credentialsHidden`: the read already masked the columns that may show a credential. */
+export type AgentQueryResult = QueryResult & { readonly credentialsHidden?: boolean };
+
 type Failure = DataError | NotFound | Unsupported;
 
 type Input<R extends { readonly payloadSchema: { readonly Type: unknown } }> =
@@ -110,7 +113,7 @@ export class DataQueries extends Context.Service<
     ) => Effect.Effect<SchemaTree | TableDetail, Failure | DataApprovalRequired>;
     readonly query: (
       input: Input<typeof QueryData> & DataAgentContext
-    ) => Effect.Effect<QueryResult, Failure | DataApprovalRequired>;
+    ) => Effect.Effect<AgentQueryResult, Failure | DataApprovalRequired>;
     readonly queryStream: (
       input: Input<typeof QueryDataStream>
     ) => Stream.Stream<QueryDataStreamItem, Failure | DataApprovalRequired>;
@@ -122,7 +125,8 @@ export class DataQueries extends Context.Service<
     ) => Effect.Effect<typeof DataQueryLogPage.Type, Failure>;
     readonly awaitApproval: (
       id: RequestId,
-      timeoutMs: number
+      timeoutMs: number,
+      sessionId: SessionId
     ) => Effect.Effect<DataApprovalOutcome>;
     readonly recordOutside: (input: OutsideInput) => Effect.Effect<void, Failure>;
   }

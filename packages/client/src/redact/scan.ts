@@ -1,12 +1,19 @@
 /** Value scanning shared by every rule: where a value starts, where it stops, and its range. */
 export const marker = "[redacted]";
 
-/** A value to replace with the marker, or with `replacement`; `keep` is one that is already only the marker. */
+/**
+ * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
+ * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
+ * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
+ * value past other fields, which are scanned on their own.
+ */
 export type Range = {
   readonly start: number;
   readonly end: number;
   readonly keep?: boolean;
-  readonly replacement?: string;
+  readonly after?: number;
+  readonly whole?: boolean;
+  readonly later?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -32,14 +39,17 @@ export const isQuote = (char: string | undefined): boolean =>
 
 export const isBreak = (char: string | undefined): boolean => char === "\r" || char === "\n";
 
+/** `:` or `=`, plain, percent-encoded in any number of layers, unicode-escaped or as an HTML entity. */
+export const separatorSource = String.raw`(?:[:=]|%(?:25){0,8}3[aAdD]|\\+u003[aAdD]|&(?:#0{0,4}(?:58|61)|#[xX]0{0,4}3[aAdD]|equals|colon);)`;
+
 // Punctuation belongs to the value unless it introduces another field.
-const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*(?:[:=]|%3[aAdD]|\\+u003[aAdD]|&#(?:61|58|x3[aAdD]);))`;
+const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*${separatorSource})`;
 
 // `\n` in JSON-stringified text ends a line like a real line break; tried once per backslash run.
 const escapedBreak = String.raw`(?<!\\)\\+[nr]`;
 
 // Only the first blank of a run is tried, so a run of blanks is read once (V-255).
-const fieldStop = String.raw`(?:(?<![^\S\r\n])[^\S\r\n]|[\r\n,;&]|%26|(?<!\\)\\+u0026)${fieldAhead}`;
+const fieldStop = String.raw`(?:(?<![^\S\r\n])[^\S\r\n]|[\r\n,;&]|%(?:25){0,8}26|(?<!\\)\\+u0026)${fieldAhead}`;
 
 // An unquoted `key=value` runs to the end of the line unless another field or a flag follows.
 const assignStop = new RegExp(
@@ -84,12 +94,48 @@ const noLine = { text: "", from: 0, end: 0 };
 
 let lineCache = noLine;
 
+// Where a far-off closing quote is, by where its value starts; -1 when there is none.
+let farQuotes = new Map<number, number>();
+
 /**
- * Drop the remembered line. Call it once a text is done: `===` on another text of the same length
- * compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
+ * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
+ * same length compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
  */
-export const forgetLine = () => {
+export const forgetText = () => {
   lineCache = noLine;
+
+  if (farQuotes.size > 0) farQuotes.clear();
+};
+
+/** Run `scan` over another text, such as a decoded copy, without touching what is remembered of this one. */
+export const scanApart = <A>(scan: () => A): A => {
+  const line = lineCache;
+  const quotes = farQuotes;
+
+  lineCache = noLine;
+  farQuotes = new Map();
+
+  try {
+    return scan();
+  } finally {
+    lineCache = line;
+    farQuotes = quotes;
+  }
+};
+
+/** The next `quote` (as spelled: `"` or `\\"`) from `from` on, across lines; -1 when there is none. */
+export const nextQuote = (text: string, quote: string, from: number): number => {
+  const known = farQuotes.get(from);
+
+  if (known !== undefined) return known;
+  let at = text.indexOf(quote, from);
+
+  // `\\\"` is one level deeper than `\"`, so it does not close it.
+  while (quote.length > 1 && at > 0 && text[at - 1] === "\\") at = text.indexOf(quote, at + 1);
+
+  if (at < 0 || at - from > 1024) farQuotes.set(from, at);
+
+  return at;
 };
 
 /** The next line break at or after `at`, remembered so repeated asks on one line stay linear. */
@@ -202,7 +248,23 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   return end;
 };
 
+/** The first line of a private key, or of any other PEM block. */
+export const blockBegin = /-----BEGIN|---- BEGIN/i;
+
+const privateBegin = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/iy;
+
+const privateEnd = /----[- ]END[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/gi;
+
+/** Past the block that begins at `from`. A private key ends at its own END line only, or with the text. */
 export const pemEnd = (text: string, from: number): number => {
+  const body = endOf(privateBegin, text, from);
+
+  if (body > from) {
+    privateEnd.lastIndex = body;
+
+    return privateEnd.test(text) ? privateEnd.lastIndex : text.length;
+  }
+
   const end = text.indexOf("-----END", from);
 
   if (end < 0) return text.length;
@@ -211,11 +273,30 @@ export const pemEnd = (text: string, from: number): number => {
   return close < 0 ? text.length : close + 5;
 };
 
+// `"""`, `'''` and the same escaped: a TOML or Python string that runs over lines.
+const tripleQuote = /(\\{0,7}["'])\1\1/y;
+
+// Past a triple-quoted string; `start` when none opens there or it never closes.
+const tripleEnd = (text: string, start: number): number => {
+  const open = endOf(tripleQuote, text, start);
+
+  if (open === start) return start;
+  const quote = text.slice(start, open);
+  const close = nextQuote(text, quote, open);
+
+  return close < 0 ? start : close + quote.length;
+};
+
 export const valueEnd = (text: string, start: number, stop: Stop): number => {
+  const triple = tripleEnd(text, start);
+
+  if (triple > start) return triple;
   const open = openLength(text, start);
 
-  if (text.startsWith("-----BEGIN", start + open)) {
-    const pemClose = pemEnd(text, start);
+  const block = text.slice(start + open, start + open + 10);
+
+  if (blockBegin.test(block)) {
+    const pemClose = pemEnd(text, start + open);
 
     const end = text.startsWith(text.slice(start, start + open), pemClose)
       ? pemClose + open

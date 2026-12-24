@@ -1,9 +1,9 @@
 /**
- * The share sheet's actions (14-7, ADR 0145): an invite per sheet and a renew or revoke per
- * person, each one in flight at a time and kept outside the sheet. Closing the sheet drops its
+ * The share sheet's actions (14-7, ADR 0145): an invite per sheet and a renew, revoke or new
+ * role per person, each one in flight at a time and kept outside the sheet. Closing the sheet drops its
  * records, so a late reply never shows on the sheet opened again.
  */
-import type { ShareId } from "@polaris/protocol";
+import type { ShareId, ShareRole } from "@polaris/protocol";
 import { createActionStore, type Outcome } from "@polaris/view-state";
 import { Option } from "effect";
 import { useSyncExternalStore } from "react";
@@ -12,7 +12,8 @@ import type { ShareView } from "../../../../shared/sharingContract.ts";
 import { polaris } from "../../bridge.ts";
 import { refreshSharedSessions } from "../data/feeds.ts";
 
-export type PersonAct = "renew" | "revoke";
+/** A role stands for changing to it. */
+export type PersonAct = "renew" | "revoke" | ShareRole;
 
 export interface PersonFailure {
   readonly act: PersonAct;
@@ -47,17 +48,21 @@ export const sendInvite = (input: RequestInput<"sharing.share">) =>
 /** Clears a refusal once the handle changes. */
 export const dismissRefusal = (key: string) => invites.reset(key);
 
-/** Renews or revokes one person's Share; a second press while one is out sends nothing. */
+const request = (hostKey: string, shareId: ShareId, act: PersonAct) => {
+  if (act === "renew")
+    return polaris().request("sharing.renew", { hostKey, shareId, expiresAt: null });
+
+  return act === "revoke"
+    ? polaris().request("sharing.revoke", { hostKey, shareId })
+    : polaris().request("sharing.setRole", { hostKey, shareId, role: act });
+};
+
+/** Renews or revokes one person's Share, or changes its role; a second press while one is out sends nothing. */
 export const actOnPerson = (hostKey: string, shareId: ShareId, act: PersonAct) =>
   people.run(personKey(hostKey, shareId), async (): Promise<Outcome<PersonAct, PersonFailure>> => {
-    const sent =
-      act === "renew"
-        ? polaris().request("sharing.renew", { hostKey, shareId, expiresAt: null })
-        : polaris().request("sharing.revoke", { hostKey, shareId });
+    const result = await request(hostKey, shareId, act);
 
-    const result = await sent;
-
-    // A refused renew or revoke changed no Share: there is nothing to read again.
+    // A refused act changed no Share: there is nothing to read again.
     if (result.ok) void refreshSharedSessions(hostKey);
 
     return result.ok
@@ -77,7 +82,7 @@ export const inviteState = (key: string) => invites.get(key).value;
 export const useInvite = (key: string) =>
   useSyncExternalStore(invites.subscribe, () => invites.get(key));
 
-/** One person's renew or revoke, as `usePersonAct` reads it. */
+/** One person's act, as `usePersonAct` reads it. */
 export const personState = (hostKey: string, shareId: string) =>
   people.get(personKey(hostKey, shareId)).value;
 

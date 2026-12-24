@@ -23,7 +23,7 @@ import {
   sessionCelestial,
 } from "@polaris/ui";
 import { Predicate } from "effect";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { SessionData } from "../../../store/plain.ts";
 import { sessionStateLabel, usageLimitLine } from "../../../shell/copy.ts";
 import { keepTerminalFocus, OpenInTerminalItem } from "../../terminal/index.ts";
@@ -64,16 +64,23 @@ const clientHost = (clientId: string) => URL.parse(clientId)?.host ?? clientId;
 export const remoteStarterLabel = (starter: SessionData["starter"]): string | null =>
   Predicate.isTagged(starter, "RemoteAgent") ? `from ${starter.name}` : null;
 
+/** "· main" after the state: it truncates down to 96px, then leaves the line whole, dot and all. */
+const Detail = ({ children }: { readonly children: ReactNode }) => (
+  <span className="flex max-w-max min-w-0 flex-[1_1_96px] items-center gap-1.5">
+    <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
+      ·
+    </span>
+    {children}
+  </span>
+);
+
 const RemoteStarter = ({ starter }: { readonly starter: SessionData["starter"] }) => {
   const label = remoteStarterLabel(starter);
 
   if (label === null) return null;
 
   return (
-    <>
-      <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
-        ·
-      </span>
+    <Detail>
       <span
         className="text-body text-text-subtle min-w-0 truncate"
         title={startedBy(starter)}
@@ -81,7 +88,7 @@ const RemoteStarter = ({ starter }: { readonly starter: SessionData["starter"] }
       >
         {label}
       </span>
-    </>
+    </Detail>
   );
 };
 
@@ -193,7 +200,7 @@ const SessionMenu = ({
   );
 };
 
-/** "⑂ main": the branch in mono at full length; it truncates only when the panel is narrow. */
+/** "⑂ main": the branch in mono at full length; it truncates, then goes, when the panel is narrow. */
 const Branch = ({ name }: { readonly name: string }) => (
   <span className="flex min-w-0 items-center gap-1" data-testid="session-branch" title={name}>
     <BranchIcon size={12} className="text-text-subtle shrink-0" />
@@ -216,15 +223,26 @@ export const SessionHeader = (props: SessionHeaderProps) => {
         ? usageLimitLine(session.limitResetsAt)
         : capitalized(sessionStateLabel[session.state]);
 
+  const turn = turnNumber === null || session.state === "limited" ? null : `· turn ${turnNumber}`;
+
+  // Short of room the turn wraps out of the line first, whole; the state's own words stay.
   const stateLine = (
     <span
       className={cn(
         "text-body text-text-subtle tabular",
-        waiting.length > 0 ? "min-w-0 truncate" : "shrink-0"
+        waiting.length > 0 || session.state === "limited"
+          ? "min-w-0 truncate"
+          : "h-[1lh] min-w-min shrink-[9999] overflow-clip whitespace-normal"
       )}
       data-testid="session-state"
     >
-      {turnNumber === null || session.state === "limited" ? state : `${state} · turn ${turnNumber}`}
+      <span className="whitespace-nowrap">{state}</span>
+      {turn === null ? null : (
+        <>
+          {" "}
+          <span className="whitespace-nowrap">{turn}</span>
+        </>
+      )}
     </span>
   );
 
@@ -240,33 +258,38 @@ export const SessionHeader = (props: SessionHeaderProps) => {
       />
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         <Title hostKey={hostKey} session={session} renamable={owner} />
-        <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-          {harness === null ? (
-            <span className="text-body text-text-default shrink-0">{session.harness}</span>
-          ) : (
-            <span
-              className="text-body shrink-0 font-medium"
-              style={{ color: harnessTextVar(harness) }}
-            >
-              {harnessHue(harness).name}
+        {/* One line tall: what doesn't fit wraps out of sight, so nothing runs under Share. */}
+        <div
+          className="text-body flex h-[1lh] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-clip whitespace-nowrap"
+          data-testid="session-line"
+        >
+          <span className="flex max-w-full min-w-0 items-center gap-1.5">
+            {harness === null ? (
+              <span className="text-body text-text-default min-w-0 truncate">
+                {session.harness}
+              </span>
+            ) : (
+              <span
+                className="text-body min-w-0 truncate font-medium"
+                style={{ color: harnessTextVar(harness) }}
+              >
+                {harnessHue(harness).name}
+              </span>
+            )}
+            <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
+              ·
             </span>
-          )}
-          <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
-            ·
+            {waiting.length > 0 ? (
+              <BackgroundTasksHover tasks={waiting}>{stateLine}</BackgroundTasksHover>
+            ) : (
+              stateLine
+            )}
           </span>
-          {waiting.length > 0 ? (
-            <BackgroundTasksHover tasks={waiting}>{stateLine}</BackgroundTasksHover>
-          ) : (
-            stateLine
-          )}
           <RemoteStarter starter={session.starter} />
           {branch === undefined ? null : (
-            <>
-              <span className="text-body text-text-subtle shrink-0" aria-hidden="true">
-                ·
-              </span>
+            <Detail>
               <Branch name={branch} />
-            </>
+            </Detail>
           )}
         </div>
       </div>

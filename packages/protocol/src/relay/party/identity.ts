@@ -13,7 +13,9 @@ import {
   crypto_sign_seed_keypair,
 } from "sodium-universal";
 import {
+  asksForBoundProof,
   authMessage,
+  boundAuthMessage,
   gatewayKeyText,
   gatewayMessage,
   type GatewayProof,
@@ -23,6 +25,7 @@ import {
   pushTicketMessage,
   relayAddress,
   type RelayAddress,
+  relayOrigin,
   type RelayRole,
   toBase64Url,
 } from "../wire.ts";
@@ -57,12 +60,43 @@ export const signEd25519 = (identity: RelayIdentity, message: Uint8Array): Uint8
   return signature;
 };
 
-/** The proof for the relay's challenge `nonce`: a signature over `authMessage(nonce, role)`. */
+/** The unbound proof older relays take, over `authMessage(nonce, role)`. Parties use `proveToRelay`. */
 export const proveRelayKey = (
   identity: RelayIdentity,
   nonce: Uint8Array,
   role: RelayRole
 ): Uint8Array => signEd25519(identity, authMessage(nonce, role));
+
+/** `auth`'s proof fields: `relay` is there when the signature is bound to that origin. */
+export interface RelayKeyProof {
+  readonly key: string;
+  readonly sig: string;
+  readonly relay?: string;
+}
+
+/**
+ * Proves `identity` to the relay dialled at `url`, for its challenge `nonce` (`decodeNonce`).
+ * A nonce made by a relay that takes bound proofs is only ever signed bound to `url`'s origin,
+ * whoever passed it on, so no other relay can use the answer (ADR 0154).
+ */
+export const proveToRelay = (
+  identity: RelayIdentity,
+  nonce: Uint8Array,
+  role: RelayRole,
+  url: string
+): RelayKeyProof => {
+  const key = toBase64Url(identity.publicKey);
+
+  if (!asksForBoundProof(nonce))
+    return { key, sig: toBase64Url(proveRelayKey(identity, nonce, role)) };
+  const relay = relayOrigin(url);
+
+  return {
+    key,
+    sig: toBase64Url(signEd25519(identity, boundAuthMessage(nonce, role, relay))),
+    relay,
+  };
+};
 
 /**
  * A gateway's proof for one socket (apps/relay/README.md: Gateways): its gateway key signs the

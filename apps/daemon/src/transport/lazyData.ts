@@ -137,8 +137,7 @@ export const lazyData = Layer.fromBuild((memoMap, scope) =>
             Stream.unwrap(Effect.map(load, (s) => s.queries.queryStream(input))),
           watchLog: (input) => Stream.unwrap(Effect.map(load, (s) => s.queries.watchLog(input))),
           pageLog: (input) => Effect.flatMap(load, (s) => s.queries.pageLog(input)),
-          awaitApproval: (id, timeout) =>
-            Effect.flatMap(load, (s) => s.queries.awaitApproval(id, timeout)),
+          awaitApproval: (...args) => Effect.flatMap(load, (s) => s.queries.awaitApproval(...args)),
           recordOutside: (input) => Effect.flatMap(load, (s) => s.queries.recordOutside(input)),
         })
       ),

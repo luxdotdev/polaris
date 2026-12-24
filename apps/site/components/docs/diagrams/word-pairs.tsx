@@ -73,7 +73,8 @@ const PAIRS: readonly Pair[] = [
       {
         word: "failed",
         where: "the sidebar",
-        means: "The harness crashed or the turn ended in an error. Read the error, then retry.",
+        means:
+          "The harness crashed during the turn, or the turn ended in an error. Read the error, then retry.",
         Scene: FailedScene,
       },
     ],

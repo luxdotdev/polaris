@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { RequestAuth, type AdHocRequest } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 import { MASK, maskSecrets, resolveRequest, type VariableSources } from "./format/variables.ts";
 import { basicCredential } from "./prepare.ts";
 import { masker, sendRecord, type SendFacts } from "./record.ts";
@@ -273,6 +273,34 @@ test("record-json-escaped-secret-masked", () => {
   expect(record.responseBody, "json-body-still-json").toBe(`{"k":"${MASK}"}`);
 });
 
+test("a Send Log response stays JSON when a byte list spells a known secret", () => {
+  const secret = "planet42";
+  const bytes = [...Buffer.from(secret)];
+  const body = JSON.stringify({ offset: 23, bytes, access_token: "opaque-credential" });
+  const facts = baseFacts();
+
+  const record = sendRecord(
+    { ...facts, response: { ...facts.response!, body, bytes: Buffer.byteLength(body) } },
+    masker([secret])
+  );
+
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        offset: Schema.Number,
+        bytes: Schema.Array(Schema.Literals(["[secret]", "[redacted]"])),
+        access_token: Schema.String,
+      })
+    )
+  );
+
+  const parsed = decode(record.responseBody);
+
+  expect(parsed.offset).toBe(23);
+  expect(parsed.bytes).toHaveLength(bytes.length);
+  expect(parsed.access_token).toBe("[redacted]");
+});
+
 test("record-masks-nothing-ordinary", () => {
   const facts = baseFacts();
   const record = sendRecord(facts, masker(["s3c_hunter2"]));
@@ -415,6 +443,12 @@ test("record-shape-redaction-has-no-parser-gaps", () => {
   expect(mask.url(`https://api.test/v1%2F${ghp}`)).not.toContain(ghp);
   // A partial match keeps the rest of the segment, so an approval still shows the action.
   expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
+  expect(mask.path(`/v1#${ghp}`)).toBe("/v1#[redacted]");
+  expect(mask.path("/v1?page=2#top")).toBe("/v1?page=2#top");
+  expect(mask.url(`https://api.test/v1#${ghp}`)).toBe("https://api.test/v1#[redacted]");
+  expect(mask.url("https://sk-abc1234567890abcdef.api.test/v1")).toBe(
+    "https://[redacted].api.test/v1"
+  );
   // A partial match in the raw segment doesn't stop the decoded form from being checked.
   expect(mask.path(`/v1/token=abcdef0123456789;k=${ghp.replace("_", "%5F")}`)).not.toContain(
     "abcdefghijklmnop"
@@ -451,4 +485,97 @@ test("record-response-cut-inside-a-secret-keeps-none-of-it (V-274)", () => {
   expect(sendRecord({ ...baseFacts(), response: whole }, masker([s])).responseBody).toBe(
     '{"echo":"plain"}'
   );
+});
+
+// V-258 (ENG-1643): `code` is an error's or a country's name anywhere but in a token request.
+test("record-oauth-token-request-hides-its-code", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body('{"grant_type":"authorization_code","code":"hunter2","code_verifier":"hunter3"}')
+    )
+  ).toEqual({
+    grant_type: "authorization_code",
+    code: "[redacted]",
+    code_verifier: "[redacted]",
+  });
+  expect(mask.body('{"code":"ENOENT","message":"x"}')).toBe('{"code":"ENOENT","message":"x"}');
+});
+
+// V-263 (ENG-1643): the value of a named pair was hidden as text, which left the body no JSON.
+test("record-named-secret-pairs-stay-json", () => {
+  const mask = masker([]);
+
+  expect(
+    JSON.parse(
+      mask.body(
+        '[{"name":"password","value":"x"},{"value":"y","name":"page"},{"token":true},["password","x"]]'
+      )
+    )
+  ).toEqual([
+    { name: "password", value: "[redacted]" },
+    { value: "y", name: "page" },
+    { token: true },
+    ["password", "[redacted]"],
+  ]);
+  expect(JSON.parse(mask.body('{"value":{"a":"hunter2"},"type":"env","key":"api_token"}'))).toEqual(
+    {
+      value: "[redacted]",
+      type: "env",
+      key: "api_token",
+    }
+  );
+});
+
+test("record-undeclared-query-credentials-redacted-in-a-path (V-314)", () => {
+  const mask = masker([]);
+
+  expect(mask.path("/v1?api_key=sk_live_undeclared_999&token=tok_plain_123&page=2")).toBe(
+    "/v1?api_key=[redacted]&token=[redacted]&page=2"
+  );
+  // A quote in the path doesn't end the URL before its query.
+  expect(mask.path("/it's/v1?token=tok_plain_123")).toBe("/it's/v1?token=[redacted]");
+  expect(mask.path("/v1/items?page=2&sort=name#top")).toBe("/v1/items?page=2&sort=name#top");
+});
+
+test("record-wrapped-hex-and-base32-secrets-masked (V-307, V-264)", () => {
+  const s = "s3cr3t-Tok/en+9Zq";
+  const mask = masker([s]);
+  const enclosed = Buffer.from(`pre-${s}-suf`).toString("base64");
+
+  for (const width of [4, 12, 16, 76]) {
+    const wrapped = enclosed.match(new RegExp(`.{1,${width}}`, "g"))!.join("\n");
+    const out = mask.body(`<pem>\n${wrapped}\n</pem>`);
+
+    expect(out, `width ${width}`).toContain(MASK);
+    expect(Buffer.from(out.replace(/\s|<.*?>/g, ""), "base64").toString()).not.toContain("Tok");
+  }
+
+  expect(mask.body(`hex ${Buffer.from(s).toString("hex")} end`)).toBe(`hex ${MASK} end`);
+  // Python's b32encode of the secret, and of `user:` before it.
+  expect(masker(["knownSecret/+1"]).text("k NNXG653OKNSWG4TFOQXSWMI= e")).toBe(`k ${MASK}= e`);
+  expect(masker(["knownSecret/+1"]).text("OVZWK4R2NNXG653OKNSWG4TFOQXSWMI=")).toContain(MASK);
+
+  // A short secret's encodings are in ordinary text, so they are left as before.
+  expect(masker(["12"]).text("id 3132 GEZA")).toBe("id 3132 GEZA");
+});
+
+test("record-response-cut-inside-an-encoded-secret-keeps-none-of-it (V-307)", () => {
+  const cuts = [
+    ["s3cr3t-Tok/en+9Zq", "q=s3cr3t%2dTok%2Fen%2"],
+    ["sk_live_9fQ2xLmT7vB4cZ81", "key=sk%5Flive_9fQ2xLm"],
+    ["sk_live_9fQ2xLmT7vB4cZ81", "data=dXNlcjpza19saXZlXz"],
+    // The cut falls in a base64 run too long to hold whole.
+    ["sk_live_9fQ2xLmT7vB4cZ81", `${"QUJD".repeat(10_000)}c2tfbGl2ZV85ZlE`],
+  ] as const;
+
+  for (const [s, body] of cuts) {
+    const out = masker([s]).truncatedBody(body);
+
+    expect(out.endsWith(MASK), body.slice(-30)).toBe(true);
+    expect(out).not.toMatch(/s3cr3t|9fQ2|c2tfbGl2|za19saXZl/);
+  }
+
+  expect(masker(["s3cr3t-Tok"]).truncatedBody('{"n":[1,2],')).toBe('{"n":[1,2],');
 });

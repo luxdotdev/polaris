@@ -38,6 +38,7 @@ const PROTOCOL_ERROR: Ending =
     Ending::Relay { code: ws::CLOSE_PROTOCOL_ERROR, reason: "protocol-error" };
 const TOO_BIG: Ending = Ending::Relay { code: ws::CLOSE_TOO_BIG, reason: "too-big" };
 const AUTH_FAILED: Ending = Ending::Relay { code: close::AUTH_FAILED, reason: "auth-failed" };
+const OTHER_RELAY: Ending = Ending::Relay { code: close::AUTH_FAILED, reason: "other-relay" };
 const AUTH_TIMEOUT: Ending = Ending::Relay { code: close::AUTH_TIMEOUT, reason: "auth-timeout" };
 const RATE_LIMITED: Ending = Ending::Relay { code: close::RATE_LIMITED, reason: "rate-limited" };
 
@@ -147,7 +148,7 @@ impl Session {
             ip: upgrade.ip,
             opened: now,
             auth_deadline: now + Duration::from_millis(config.auth_timeout_ms),
-            nonce: rand::random(),
+            nonce: wire::fresh_nonce(!relay.config.origins.is_empty()),
             messages: TokenBucket::new(messages, messages * 2.0, now_ms),
             bytes: TokenBucket::new(bytes, bytes * 2.0, now_ms),
             party: None,
@@ -539,14 +540,31 @@ impl Session {
         }
     }
 
-    /// The key a valid proof was made with: only a host may list peers as it proves it.
-    fn proven(&self, auth: &Auth) -> Option<Vec<u8>> {
-        let key = wire::from_base64url(&auth.key)?;
-        let signature = wire::from_base64url(&auth.sig)?;
-        let allowed = auth.role == Role::Host || auth.peers.is_none();
-        let message = wire::auth_message(&self.nonce, auth.role);
+    /// The bytes `auth` must sign: bound to this relay when it names one, and otherwise the
+    /// form of parties that can't bind yet. A proof for another relay is refused.
+    fn auth_message(&self, auth: &Auth) -> Result<Vec<u8>, Ending> {
+        match &auth.relay {
+            None => Ok(wire::auth_message(&self.nonce, auth.role)),
+            Some(origin) if self.relay.config.origins.contains(origin) => {
+                Ok(wire::bound_auth_message(&self.nonce, auth.role, origin))
+            }
+            Some(_) => Err(OTHER_RELAY),
+        }
+    }
 
-        (allowed && wire::verify_ed25519(&key, &message, &signature)).then_some(key)
+    /// The key a valid proof was made with: only a host may list peers as it proves it.
+    fn proven(&self, auth: &Auth) -> Result<Vec<u8>, Ending> {
+        let message = self.auth_message(auth)?;
+        let allowed = auth.role == Role::Host || auth.peers.is_none();
+
+        match (wire::from_base64url(&auth.key), wire::from_base64url(&auth.sig)) {
+            (Some(key), Some(signature))
+                if allowed && wire::verify_ed25519(&key, &message, &signature) =>
+            {
+                Ok(key)
+            }
+            _ => Err(AUTH_FAILED),
+        }
     }
 
     /// The index of the listed gateway key whose `proof` holds for this socket and
@@ -566,7 +584,7 @@ impl Session {
             return Err(Ending::bad("auth-twice"));
         }
 
-        let Some(key) = self.proven(&auth) else { return Err(AUTH_FAILED) };
+        let key = self.proven(&auth)?;
         let peers = auth.peers.unwrap_or_default();
 
         if peers.len() > self.relay.config.max_peers {

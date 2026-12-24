@@ -177,12 +177,13 @@ test("⌘↵ sends what was written with the crash it opened from, then clears i
   act(() =>
     openFeedback({
       crashSignature: CrashSignature.make("7f3ac21e0011223344556677889900aa"),
+      crashOrigin: "host",
       prefill: "Crashed",
     })
   );
   await mount();
 
-  expect(sentRows().crash).toBe("7F3A·C21E");
+  expect(sentRows().crash).toBe("7F3A·C21E · reported by a host");
   await act(async () => {
     fireEvent.keyDown(screen.getByLabelText("Feedback"), { key: "Enter", metaKey: true });
   });
@@ -194,6 +195,7 @@ test("⌘↵ sends what was written with the crash it opened from, then clears i
       includeDiagnostics: false,
       sender: { kind: "account", accountId: "acct_sam" },
       crashSignature: "7f3ac21e0011223344556677889900aa",
+      crashOrigin: "host",
     },
   ]);
   expect(feedbackStore.getState()).toMatchObject({ open: false, text: "" });

@@ -32,7 +32,7 @@ import { fingerprintsOf } from "./fingerprint.ts";
 import { LIST_BUDGET_BYTES, measureList } from "./listSize.ts";
 import { projectPairBook } from "./pairBook.ts";
 import { commit, run, seeded } from "./runningRound.testing.ts";
-import { as, AT, finish, fixtureSession, record, start } from "./service.testing.ts";
+import { as, AT, ballast, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
 const OUTSIDER = SessionId.make("outsider");
@@ -177,6 +177,8 @@ test("V-360: sweep_start and sweep_finish are checked against the 8 MiB book bud
       expect((yield* outsider("sweep_start", { scope: "initial pass" })).isError).toBe(false);
       yield* start(filler);
 
+      yield* ballast(WS, "/code");
+
       let n = 0;
 
       while (Result.isSuccess(yield* Effect.result(as(filler, heavyRecord(n, 8000))))) n += 1;
@@ -273,6 +275,7 @@ describe("V-360: per-field caps on StartSweep and FinishSweep", () => {
               caller: OPUS,
               at: "2026-12-04T10:01:00.000Z",
               paired: pairedSweeps(s.graphs, OPUS.sessionId),
+              sameChain: s.sameChain,
             },
             VulnerabilityCommand.FinishSweep({
               coverage: { clean, notChecked },
@@ -398,6 +401,7 @@ test("V-360: a paired worker's StartSweep and FinishSweep budget refusals omit b
   const baseFixture: Deciding = {
     book: padded(s.book, LIST_BUDGET_BYTES - 10),
     workspaceId: WORKSPACE,
+    sameChain: s.sameChain,
     paired,
     caller,
     at: "2026-12-04T10:02:00.000Z",
@@ -497,6 +501,8 @@ test("V-360: FinishSweep confirming a record in an over-budget alsoIn book refus
           links: [],
         })
       );
+
+      yield* ballast(WS, "/code");
 
       let n = 0;
 

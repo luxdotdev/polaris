@@ -1,0 +1,253 @@
+/**
+ * Which result columns of an agent's read may show a credential. The driver's column origin decides
+ * where there is one; otherwise the statement's own tokens do, and they fail closed (ADR 0091).
+ */
+import { credentialHead } from "../secrets/credentialNames.ts";
+import {
+  combines,
+  fromNames,
+  gives,
+  isIdentifier,
+  plainItem,
+  renamesColumns,
+  takesAll,
+  wholeRow,
+} from "./readShape.ts";
+import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
+import { credentialColumn, credentialTable } from "./writeRedaction.ts";
+
+/** A table or view a read touches, as its database lists it. */
+export interface ReadRelation {
+  /** PostgreSQL's table OID, which a result column's origin names. */
+  readonly id?: number;
+  readonly schema?: string;
+  readonly name: string;
+  readonly columns: ReadonlyArray<{ readonly name: string; readonly number?: number }>;
+  /** A view's statement, when this user may read it. */
+  readonly definition?: string;
+}
+
+export interface ReadCatalog {
+  readonly relations: ReadonlyArray<ReadRelation>;
+  /** Something the statement calls may read a table with credentials that it doesn't name. */
+  readonly hiddenReads?: boolean;
+  /** The tables couldn't be listed: only a plain column under its own name is shown. */
+  readonly unlisted?: boolean;
+  /** PostgreSQL functions that take a whole row, callable as `alias.name`. */
+  readonly rowFunctions?: ReadonlyArray<string>;
+}
+
+export interface ReadColumn {
+  readonly name: string;
+  /** PostgreSQL's table OID, 0 for an expression; MySQL gives only a table alias. */
+  readonly table?: number | string;
+  readonly number?: number;
+}
+
+type Tokens = ReadonlyArray<ReadToken>;
+
+/** Built-ins that turn a row into its text, for a statement read without a catalog. */
+const ROW_FUNCTIONS = [
+  "record_out",
+  "to_json",
+  "to_jsonb",
+  "row_to_json",
+  "json_agg",
+  "jsonb_agg",
+  "array_agg",
+];
+
+/** Columns that hold the credential itself in a table named for one: `api_tokens.value`. */
+const STORED = /^(?:value|val|key|plain|plaintext|encrypted|ciphertext|hash)$/;
+
+const VAULT = /^(?:vault|keyring|keystore|keychain)$/i;
+
+const storedCredential = (relation: ReadRelation, column: string) =>
+  STORED.test(column) &&
+  [relation.schema ?? "", relation.name].some((name) => credentialHead(name) || VAULT.test(name));
+
+/** As written and without punctuation, so `"pass.word"` reads as Data output's own name check does. */
+const spellings = (name: string) => [name, name.replace(/[^\p{L}\p{N}_]/gu, "")];
+
+const mentions = (name: string) => spellings(name).some(credentialColumn);
+
+const heads = (name: string) => spellings(name).some(credentialHead);
+
+const words = (token: ReadToken) =>
+  token.kind === "literal" ? token.lower.split(/[^\p{L}\p{N}_-]+/u) : [token.lower];
+
+/** The statement names a credential: a column, a table, or a key in a literal (`->>'password'`). */
+const namesCredential = (tokens: Tokens) =>
+  tokens.some(
+    (token) =>
+      token.kind !== "symbol" &&
+      words(token).some(
+        (name) => name !== "" && (mentions(name) || credentialTable({ table: name }))
+      )
+  );
+
+const identifiers = (tokens: Tokens) =>
+  new Set(
+    tokens
+      // SQLite reads `FROM 'users'` as a name.
+      .filter((token) => isIdentifier(token) || token.clause === "from")
+      .map((token) => token.lower)
+  );
+
+/** The columns of each relation that hold a credential, a view's read from its definition. */
+export class Credentials {
+  readonly #catalog: ReadCatalog | undefined;
+  readonly #mode: ReadMode;
+  readonly #hidden = new Map<ReadRelation, ReadonlySet<string>>();
+
+  constructor(catalog: ReadCatalog | undefined, mode: ReadMode) {
+    this.#catalog = catalog;
+    this.#mode = mode;
+  }
+
+  /** Lower-case names of the relation's columns to hide, whatever they are shown as. */
+  of(relation: ReadRelation): ReadonlySet<string> {
+    const known = this.#hidden.get(relation);
+
+    if (known) return known;
+    const names = relation.columns.map((column) => column.name.toLowerCase());
+    const named = names.filter((name) => heads(name) || storedCredential(relation, name));
+
+    // Set before a view is read, so one that names itself ends.
+    this.#hidden.set(relation, new Set(named));
+
+    if (relation.definition === undefined) return this.#hidden.get(relation)!;
+
+    const hidden = hiddenByTokens(
+      readTokens(relation.definition, this.#mode),
+      names,
+      this.#mode,
+      this.#catalog,
+      this
+    );
+
+    const all = new Set([...named, ...names.filter((_, i) => hidden[i])]);
+    this.#hidden.set(relation, all);
+
+    return all;
+  }
+
+  /** The relations the tokens name. */
+  named(tokens: Tokens) {
+    const used = identifiers(tokens);
+
+    return (this.#catalog?.relations ?? []).filter((relation) =>
+      used.has(relation.name.toLowerCase())
+    );
+  }
+
+  /** A credential may reach a column that the statement gives another name or no name. */
+  spreads(tokens: Tokens) {
+    if (this.#catalog?.unlisted === true || this.#catalog?.hiddenReads === true) return true;
+
+    if (namesCredential(tokens)) return true;
+    const relations = this.named(tokens);
+    const used = identifiers(tokens);
+
+    if (relations.some((relation) => [...this.of(relation)].some((name) => used.has(name))))
+      return true;
+
+    return (
+      (this.#catalog === undefined || relations.some((relation) => this.of(relation).size > 0)) &&
+      (wholeRow(tokens, fromNames(tokens), this.#catalog?.rowFunctions ?? ROW_FUNCTIONS) ||
+        renamesColumns(tokens, fromSyntax(this.#mode)) ||
+        (combines(tokens) && takesAll(tokens)))
+    );
+  }
+}
+
+/** Decided from the statement alone: MySQL, SQLite and a view's definition carry no origins. */
+function hiddenByTokens(
+  tokens: Tokens | undefined,
+  names: ReadonlyArray<string>,
+  mode: ReadMode,
+  catalog: ReadCatalog | undefined,
+  credentials: Credentials
+): ReadonlyArray<boolean> {
+  if (tokens === undefined) return names.map(() => true);
+  const relations = credentials.named(tokens);
+  const unsafe = new Set(relations.flatMap((relation) => [...credentials.of(relation)]));
+  const spreads = credentials.spreads(tokens);
+  const unreadable = combines(tokens) || renamesColumns(tokens, fromSyntax(mode));
+  const all = takesAll(tokens);
+  const rowFunctions = catalog?.rowFunctions ?? ROW_FUNCTIONS;
+
+  const listed = new Set(
+    (catalog?.relations ?? []).flatMap((relation) =>
+      relation.columns.map((column) => column.name.toLowerCase())
+    )
+  );
+
+  return names.map((name) => {
+    const lower = name.toLowerCase();
+
+    // SQLite numbers a repeated column of a subquery: `p:1`.
+    const listedAs = lower.replace(/:\d+$/, "");
+
+    if (unsafe.has(lower) || unsafe.has(listedAs)) return true;
+
+    if (!spreads) return false;
+
+    if (unreadable) return true;
+
+    const at = tokens.flatMap((token, i) =>
+      token.kind !== "symbol" && (token.lower === lower || token.lower === listedAs) ? [i] : []
+    );
+
+    if (rowFunctions.includes(lower) || at.some((i) => gives(tokens, i))) return true;
+
+    return (
+      !at.some((i) => plainItem(tokens, i)) && !(all && (listed.has(lower) || listed.has(listedAs)))
+    );
+  });
+}
+
+/** Whether a column the driver traced to a relation's own column holds a credential. */
+const hiddenByOrigin = (relation: ReadRelation, column: ReadColumn, credentials: Credentials) => {
+  // A whole row has the table's OID and no column number; a system column's is negative.
+  if (column.number === 0) return credentials.of(relation).size > 0;
+
+  if ((column.number ?? 0) < 0) return false;
+  const origin = relation.columns.find((item) => item.number === column.number);
+
+  if (origin === undefined) return true;
+
+  return (
+    credentials.of(relation).has(origin.name.toLowerCase()) ||
+    (mentions(origin.name) && origin.name !== column.name)
+  );
+};
+
+/** For each result column, whether to hide its values; without a catalog, from the SQL alone. */
+export const hiddenColumns = (
+  sql: string,
+  columns: ReadonlyArray<ReadColumn>,
+  mode: ReadMode,
+  catalog?: ReadCatalog
+): ReadonlyArray<boolean> => {
+  const tokens = readTokens(sql, mode);
+  const credentials = new Credentials(catalog, mode);
+
+  if (tokens === undefined) return columns.map(() => true);
+
+  if (mode.engine !== "postgres" || catalog === undefined || catalog.unlisted === true)
+    return hiddenByTokens(
+      tokens,
+      columns.map((column) => column.name),
+      mode,
+      catalog,
+      credentials
+    );
+  const spreads = credentials.spreads(tokens);
+
+  return columns.map((column) => {
+    const relation = catalog.relations.find((item) => item.id === column.table);
+
+    return relation === undefined ? spreads : hiddenByOrigin(relation, column, credentials);
+  });
+};

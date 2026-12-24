@@ -13,7 +13,7 @@ import { gitText, HOOKS_OFF, resolveCommit, runGitRaw } from "../git/git.ts";
 import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
 import { mergedInto } from "../git/constellationBundles.ts";
-import { listWorktrees, removeRegisteredWorktree, samePath } from "../git/WorktreeTracker.ts";
+import { listWorktrees, samePath } from "../git/WorktreeTracker.ts";
 import {
   worktreeComponent,
   placementBranch,
@@ -28,9 +28,12 @@ import {
   leadCheckout,
 } from "./leadCheckout.ts";
 import { shellQuote } from "../git/safeConfig/index.ts";
-import { type CleanupCandidate, inspectCandidate, recheck } from "./cleanup/inspect.ts";
-import type { Occupancy } from "./cleanup/occupancy.ts";
+import type { CleanupCandidate } from "./cleanup/inspect.ts";
+import type { OccupancySource } from "./cleanup/occupancy.ts";
 import type { CleanupResult } from "./cleanup/reports.ts";
+import { runCleanup } from "./cleanup/run.ts";
+import { frameInline } from "./delivery/framing.ts";
+import { pathLocks } from "./pathLocks.ts";
 import { TransferStorage, decodePlacement, encodePlacement } from "./transfers/storage.ts";
 
 const RequestJson = Schema.fromJsonString(WorktreeRequest);
@@ -165,6 +168,10 @@ const calculate = async (request: WorktreeRequest, hideTitle = false) => {
 const cleanAtBase = (status: Awaited<ReturnType<typeof gitStatus>>, branch: string, base: string) =>
   status.branch === branch && status.head === base && status.entries.length === 0;
 
+/** File names are a worker's own text: quoted and cut short, never read as Polaris's (V-502). */
+const quotedPath = (path: string) =>
+  frameInline(path.length > 120 ? `${path.slice(0, 119)}…` : path);
+
 /** Why a worktree stays where it is, or null when a fast-forward to `base` loses nothing. */
 const alignBlock = async (
   status: Awaited<ReturnType<typeof gitStatus>>,
@@ -176,7 +183,7 @@ const alignBlock = async (
     const paths = status.entries.map((e) => e.path);
     const more = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
 
-    return `it has uncommitted changes (${paths.slice(0, 5).join(", ")}${more})`;
+    return `it has uncommitted changes (${paths.slice(0, 5).map(quotedPath).join(", ")}${more})`;
   }
 
   if (!(await mergedInto(worktree, status.head, base))) return "it has commits that base lacks";
@@ -250,15 +257,17 @@ const reservePlacement = Effect.fnUntraced(function* (
   calculated: PreparedWorktree,
   absent: boolean
 ) {
+  // Only this Task's own placement passes its flags on: another's stays the other's to clean (V-12).
   const same = (yield* storage.placements).filter(
     (p) =>
-      samePath(p.prepared.worktree, calculated.worktree) && p.prepared.branch === calculated.branch
+      p.prepared.branch === calculated.branch &&
+      samePath(p.prepared.worktree, calculated.worktree) &&
+      !otherTask(request, p.request)
   );
 
   // A removed placement's record ends with it (V-9), unless Polaris makes its worktree again here.
   const previous =
-    same.find((p) => !p.removed) ??
-    (absent ? same.find((p) => p.prepared.managed && !otherTask(request, p.request)) : undefined);
+    same.find((p) => !p.removed) ?? (absent ? same.find((p) => p.prepared.managed) : undefined);
 
   const prepared =
     previous === undefined
@@ -312,13 +321,14 @@ export class ConstellationWorktrees extends Context.Service<
     ) => Effect.Effect<MergeOutcome, ConstellationTransferError>;
     /**
      * Removes each candidate that `cleanup/inspect.ts` finds removable, re-reading `occupancy` and
-     * git right before `git worktree remove` (no --force, branch kept), one at a time with placements.
+     * git right before `git worktree remove` (no --force, branch kept), with no Turn starting there meanwhile. It holds each worktree's own
+     * lock, which `prepare` also takes, never the permit merges and placements share (V-5).
      */
     readonly cleanup: (
       graph: Constellation,
       leadPath: string,
       candidates: ReadonlyArray<CleanupCandidate>,
-      occupancy: Effect.Effect<Occupancy>,
+      occupancy: OccupancySource,
       mergedRef?: string,
       onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;
@@ -329,70 +339,76 @@ export class ConstellationWorktrees extends Context.Service<
     Effect.gen(function* () {
       const storage = yield* TransferStorage;
       const serial = yield* Semaphore.make(1);
+      const locks = pathLocks();
 
       return ConstellationWorktrees.of({
         prepare: (request, local) =>
-          serial.withPermits(1)(
-            Effect.gen(function* () {
-              const encoded = requestJson(request);
-              const cached = yield* storage.get("placements", request.key);
+          locks.hold(
+            requestPath(request),
+            serial.withPermits(1)(
+              Effect.gen(function* () {
+                const encoded = requestJson(request);
+                const cached = yield* storage.get("placements", request.key);
 
-              if (cached !== null) {
-                const previous = decodePlacement(cached);
+                if (cached !== null) {
+                  const previous = decodePlacement(cached);
 
-                if (previous.request !== encoded)
-                  return yield* transferError(
-                    "E-IDEMPOTENCY",
-                    "The placement ID already names another request"
-                  );
+                  if (previous.request !== encoded)
+                    return yield* transferError(
+                      "E-IDEMPOTENCY",
+                      "The placement ID already names another request"
+                    );
 
-                if (!previous.removed)
-                  yield* gitOperation(() => ensure(previous.prepared, request.exactBase ?? false));
+                  if (!previous.removed)
+                    yield* gitOperation(() =>
+                      ensure(previous.prepared, request.exactBase ?? false)
+                    );
 
-                return previous.prepared;
-              }
+                  return previous.prepared;
+                }
 
-              const placements = yield* storage.placements;
-              const path = requestPath(request);
+                const placements = yield* storage.placements;
+                const path = requestPath(request);
 
-              if (
-                request.exactBase &&
-                placements.some(
-                  (p) =>
-                    !p.removed &&
-                    samePath(p.prepared.worktree, path) &&
-                    otherTask(request, p.request)
-                )
-              )
-                return yield* new ConstellationTransferError({
-                  code: "E-WORKTREE-BASE",
-                  message: `The worktree at ${path} belongs to another Task`,
-                  retryable: false,
-                  fix: "Dispatch this Task with its own worktree and branch at the requested base.",
-                });
-
-              const {
-                prepared: ordinary,
-                absent,
-                generated,
-              } = yield* gitOperation(() => calculate(request));
-
-              const reserve = (p: PreparedWorktree) =>
-                reservePlacement(storage, request.key, request, p, absent);
-
-              const prepared = yield* local !== undefined && generated
-                ? reserveGeneratedBranch(
-                    local,
-                    ordinary,
-                    gitOperation(async () => (await calculate(request, true)).prepared),
-                    reserve
+                if (
+                  request.exactBase &&
+                  placements.some(
+                    (p) =>
+                      !p.removed &&
+                      samePath(p.prepared.worktree, path) &&
+                      otherTask(request, p.request)
                   )
-                : reserve(ordinary);
+                )
+                  return yield* new ConstellationTransferError({
+                    code: "E-WORKTREE-BASE",
+                    message: `The worktree at ${path} belongs to another Task`,
+                    retryable: false,
+                    fix: "Dispatch this Task with its own worktree and branch at the requested base.",
+                  });
 
-              yield* gitOperation(() => ensure(prepared, request.exactBase ?? false));
+                const {
+                  prepared: ordinary,
+                  absent,
+                  generated,
+                } = yield* gitOperation(() => calculate(request));
 
-              return prepared;
-            })
+                const reserve = (p: PreparedWorktree) =>
+                  reservePlacement(storage, request.key, request, p, absent);
+
+                const prepared = yield* local !== undefined && generated
+                  ? reserveGeneratedBranch(
+                      local,
+                      ordinary,
+                      gitOperation(async () => (await calculate(request, true)).prepared),
+                      reserve
+                    )
+                  : reserve(ordinary);
+
+                yield* gitOperation(() => ensure(prepared, request.exactBase ?? false));
+
+                return prepared;
+              })
+            )
           ),
         gate: (graph, leadPath) =>
           serial.withPermits(1)(
@@ -437,39 +453,10 @@ export class ConstellationWorktrees extends Context.Service<
             })
           ),
         cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD", onRemoved) =>
-          serial.withPermits(1)(
-            Effect.gen(function* () {
-              const removed: Array<CleanupResult> = [];
-
-              for (const candidate of candidates)
-                removed.push(
-                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef, onRemoved).pipe(
-                    Effect.catchTag("ConstellationTransferError", (error) =>
-                      Effect.succeed(kept(candidate, `The cleanup check failed: ${error.message}`))
-                    )
-                  )
-                );
-
-              for (const result of removed) {
-                if (!result.removed) continue;
-
-                for (const placement of yield* storage.placements) {
-                  if (!samePath(placement.prepared.worktree, result.worktree)) continue;
-
-                  const request = Schema.decodeUnknownSync(Schema.fromJsonString(WorktreeRequest))(
-                    placement.request
-                  );
-
-                  yield* storage.put(
-                    "placements",
-                    request.key,
-                    encodePlacement({ ...placement, removed: true })
-                  );
-                }
-              }
-
-              return removed;
-            })
+          runCleanup(
+            { graph, leadPath, candidates, occupancy, mergedRef, onRemoved },
+            storage,
+            locks
           ),
       });
     })
@@ -500,95 +487,3 @@ const gateWorktree = async (repoPath: string, checkout: string) => {
     managedBranch: false,
   });
 };
-
-const kept = (candidate: CleanupCandidate, reason: string): CleanupResult => ({
-  taskId: candidate.attempt.taskId,
-  worktree: candidate.prepared.worktree,
-  removed: false,
-  reason,
-});
-
-/**
- * What a failed removal left (ENG-1267): git drops its registration before it deletes files, so the
- * worktree may be gone from git with files left on disk. Still registered, or moved, it is kept.
- */
-const afterFailedRemoval = async (
-  candidate: CleanupCandidate,
-  path: string,
-  failure: string
-): Promise<CleanupResult> => {
-  const { repoPath, branch } = candidate.prepared;
-
-  if ((await listWorktrees(repoPath)).some((w) => w.path === path || w.branch === branch))
-    return kept(candidate, failure);
-
-  return {
-    ...kept(candidate, failure),
-    removed: true,
-    reason: existsSync(path)
-      ? `Git no longer lists it, but files are left there; delete the directory. ${failure}`
-      : null,
-  };
-};
-
-/** One candidate: inspect, re-read who is in it, re-check git, then remove (ENG-1250). */
-const cleanOne = Effect.fnUntraced(function* (
-  graph: Constellation,
-  leadPath: string,
-  candidate: CleanupCandidate,
-  occupancy: Effect.Effect<Occupancy>,
-  mergedRef: string,
-  onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
-) {
-  const before = yield* occupancy;
-  const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
-  const busy = before.occupied(candidate.prepared.worktree);
-
-  if (busy !== null) return kept(candidate, busy);
-
-  const first = yield* gitOperation(() => inspectCandidate(input));
-
-  if (first.kept !== null) return kept(candidate, first.kept);
-
-  // A Turn or an Attempt may have started while git ran: read the model again.
-  const now = (yield* occupancy).occupied(candidate.prepared.worktree);
-
-  if (now !== null) return kept(candidate, now);
-
-  const again = yield* gitOperation(() => recheck(input, first));
-
-  if (again !== null) return kept(candidate, again);
-
-  // V-6: the last model read, after git's re-check and right before removal.
-  const last = (yield* occupancy).occupied(candidate.prepared.worktree);
-
-  if (last !== null) return kept(candidate, last);
-
-  return yield* gitOperation(() =>
-    removeRegisteredWorktree({
-      repoPath: candidate.prepared.repoPath,
-      path: first.entry.path,
-      branch: candidate.prepared.branch,
-      head: first.head,
-      aliases: [candidate.prepared.worktree, candidate.attempt.worktree],
-    })
-  ).pipe(
-    Effect.as<CleanupResult>({
-      taskId: candidate.attempt.taskId,
-      worktree: candidate.prepared.worktree,
-      removed: true,
-      reason: null,
-    }),
-    Effect.catchTag("ConstellationTransferError", (error) => {
-      const failure = `The removal failed: ${error.message}`;
-
-      return gitOperation(() => afterFailedRemoval(candidate, first.entry.path, failure)).pipe(
-        Effect.orElseSucceed(() => kept(candidate, failure))
-      );
-    }),
-    Effect.tap((result) =>
-      result.removed ? (onRemoved?.(candidate) ?? Effect.void) : Effect.void
-    ),
-    Effect.uninterruptible
-  );
-});

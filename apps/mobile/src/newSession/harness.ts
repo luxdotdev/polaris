@@ -63,6 +63,7 @@ const reasonOf = (h: HarnessAvailability, name: string): string =>
   Match.value(h.status).pipe(
     Match.when("outdated", () => `${named(h, name)} · needs ${h.minVersion} or newer`),
     Match.when("not-installed", () => `${name} · not installed`),
+    Match.when("unsupported", () => `${name} · not supported on this host`),
     Match.when("needs-sign-in", () => `${named(h, name)} · needs sign-in`),
     Match.when("unknown", () => `${named(h, name)} · couldn't check`),
     Match.when("ready", () => `${named(h, name)} · ready`),
@@ -77,6 +78,7 @@ const remedyOf = (h: HarnessAvailability, name: string, hostName: string): strin
         : `Run ${h.signInArgv.join(" ")} in a terminal on ${hostName}.`
     ),
     Match.when("not-installed", () => `Install ${name} on ${hostName}, then check again.`),
+    Match.when("unsupported", () => h.detail ?? "Choose another harness."),
     Match.when("outdated", () => `Update ${name} on ${hostName}, then check again.`),
     Match.orElse(() => "Check again in a moment.")
   );

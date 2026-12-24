@@ -279,7 +279,7 @@ const claimed = () => {
       constellationId: CID,
       attemptId: draft(SR1, "w1").id,
       question: new ConstellationQuestion({
-        id: "tenants",
+        id: "q1",
         to: "lead",
         text: "Is the tenant id in the query string a known risk?",
         blocking: false,
@@ -315,7 +315,7 @@ describe("the graph a pair's worker reads", () => {
 
     expect(text).toContain('SR-1 · "Security review · codex gpt-6-sol · Daybreak" · task · review');
     expect(text).toContain("Another pair of SR: its work is held from you until SR settles.");
-    expect(text).toContain("Agreement: held from SR's pairs until it settles.");
+    expect(text).toContain("Agreement: held from every agent until SR settles.");
     expect(text).not.toContain("tenant id");
     expect(text).not.toContain("Question");
   });
@@ -324,7 +324,7 @@ describe("the graph a pair's worker reads", () => {
     const text = statusFor(claimed(), ONE);
 
     expect(text).toContain("tenant id is taken from the query string");
-    expect(text).toContain("Question tenants");
+    expect(text).toContain("Question q1");
   });
 
   test("the JSON it is given holds no Claim and no question of its sibling", () => {

@@ -1,26 +1,12 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
 import { Effect } from "effect";
 import { createElement } from "react";
 import type { TelemetryAction } from "./actions.ts";
 import { createTelemetryConsent } from "./consent.ts";
 import { fakeTelemetryHost, memoryStorage } from "./daemon.testing.ts";
-import { expand, mockNative, press, texts } from "./render.testing.ts";
+import { expand, press, texts } from "./render.testing.ts";
 import type { SettingHost } from "./source.ts";
-
-mockNative();
-
-const realFollowedHosts = await import("../../home/feed/useFollowedHosts.ts");
-
-void mock.module("../../home/feed/useFollowedHosts.ts", () => ({
-  ...realFollowedHosts,
-  useFollowedHosts: () => [],
-}));
-
-void mock.module("./useProductTelemetry.ts", () => ({
-  useTelemetrySetting: () => null,
-  useHostTelemetry: () => null,
-}));
 
 const { TelemetryNoticeView } = await import("./TelemetryNotice.tsx");
 

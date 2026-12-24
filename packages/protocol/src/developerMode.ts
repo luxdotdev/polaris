@@ -15,6 +15,11 @@ export const PolarisWorkspaceSource = Schema.Literals(["remote", "override"]);
 
 export type PolarisWorkspaceSource = typeof PolarisWorkspaceSource.Type;
 
+/** The user's setting: `remote` finds it by git remote, `off` has none, `chosen` is their pick. */
+export const PolarisWorkspaceSetting = Schema.Literals(["remote", "off", "chosen"]);
+
+export type PolarisWorkspaceSetting = typeof PolarisWorkspaceSetting.Type;
+
 const DeveloperModeFields = Schema.Struct({
   /** The Host's stored setting, as the release Desktop App and the Mobile App show it. */
   stored: Schema.Boolean,
@@ -27,6 +32,8 @@ const DeveloperModeFields = Schema.Struct({
   polarisWorkspaceId: Schema.NullOr(WorkspaceId),
   /** Null exactly when `polarisWorkspaceId` is. */
   polarisWorkspaceSource: Schema.NullOr(PolarisWorkspaceSource),
+  /** Absent from a Daemon older than `off` (ENG-1402), which can't turn it off. */
+  polarisWorkspaceSetting: Schema.optionalKey(PolarisWorkspaceSetting),
 }).check(
   Schema.makeFilter(
     (mode) =>
@@ -72,9 +79,15 @@ export const SetDeveloperMode = Rpc.make("developerMode.set", {
   error: Errors,
 });
 
-/** Overrides the Polaris Workspace, or with null returns to matching by remote. */
+/**
+ * The user's choice of Polaris Workspace; null returns to matching by remote, and `off` leaves
+ * the Host without one, whatever `workspaceId` says. Never an agent's to change (ENG-1402).
+ */
 export const SetDeveloperModeWorkspace = Rpc.make("developerMode.setWorkspace", {
-  payload: { workspaceId: Schema.NullOr(WorkspaceId) },
+  payload: {
+    workspaceId: Schema.NullOr(WorkspaceId),
+    off: Schema.optionalKey(Schema.Boolean),
+  },
   success: DeveloperMode,
   error: Errors,
 });

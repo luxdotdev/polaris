@@ -62,6 +62,7 @@ const SHOT_SCENES = new Map([
   ["settings-daybreak-reviewer", "schedule-daybreak"],
   ["settings-daybreak-replies", "schedule-daybreak"],
   ["availability", "new"],
+  ["availability-setup", "setup"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
   ["commands", "interrupted"],
@@ -604,7 +605,7 @@ const open = async (page: Page, scene: string) => {
     await page.getByTestId("plan-limits").waitFor();
   } else if (scene.startsWith("daybreak-")) {
     await openDaybreak(page, scene);
-  } else if (scene === "availability") {
+  } else if (scene === "availability" || scene === "availability-setup") {
     await page.getByTestId("other-harnesses").first().click();
     await page.getByTestId("availability-sheet").waitFor();
   } else if (scene === "commands" || scene === "new-commands" || scene === "chip") {

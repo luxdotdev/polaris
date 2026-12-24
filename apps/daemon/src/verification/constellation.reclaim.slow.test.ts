@@ -67,7 +67,7 @@ test("real Git re-claim after a Lead message persists both Claims across SQLite 
     let previousRevision = 0;
 
     const question = ConstellationQuestion.make({
-      id: "review-decision",
+      id: "q1",
       to: "lead",
       text: "Choose the cleanup",
       blocking: true,

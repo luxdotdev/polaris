@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
   Attempt,
   AttemptId,
   CommandId,
+  ConstellationId,
+  type ConstellationResult,
   ConstellationSettings,
   ConstellationTransferError,
   DomainEvent,
@@ -19,7 +21,7 @@ import {
   Worktree,
   WorktreeRequest,
 } from "@polaris/protocol";
-import { Effect, Layer, Schema, Struct } from "effect";
+import { Effect, Fiber, Layer, Schema, Struct } from "effect";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -34,6 +36,8 @@ import { leadCheckout } from "../leadCheckout.ts";
 import { withWorktreePreparation } from "../transfers/preparation.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
+import { posixTest } from "../../platform/testing.ts";
+import { CleanupLimits } from "./deadline.ts";
 import { CleanupReports } from "./reports.ts";
 import { branchExists, git, initRepo } from "./repo.testing.ts";
 import { McpBinding } from "../../mcp/binding.ts";
@@ -45,6 +49,11 @@ const A = TaskId.make("A");
 const G = TaskId.make("G");
 
 const WORKER = SessionId.make("w-A");
+
+/** A second Constellation in the same repository, with its own worker. */
+const OTHER = ConstellationId.make("c2");
+
+const OTHER_WORKER = SessionId.make("w-B");
 
 const user = { kind: "user" as const };
 
@@ -144,14 +153,24 @@ const start = (tasks: ReadonlyArray<TaskDefinition>) =>
           }),
           DomainEvent.cases.SessionCreated.make({ session: session(LEAD, lead) }),
           DomainEvent.cases.SessionCreated.make({ session: session(WORKER, lead) }),
+          DomainEvent.cases.SessionCreated.make({ session: session(OTHER_WORKER, lead) }),
         ]),
     });
+    const planned = yield* plan(CID, tasks);
+    tree = planned.placed.worktree;
+
+    return planned;
+  });
+
+/** Starts Constellation `id` with `tasks` and places its first Task's worktree. */
+const plan = (id: ConstellationId, tasks: ReadonlyArray<TaskDefinition>) =>
+  Effect.gen(function* () {
     const graphs = yield* Constellations;
     yield* graphs.command(
       user,
-      CommandId.make("plan"),
+      CommandId.make(`plan-${id}`),
       C.Plan.make({
-        constellationId: CID,
+        constellationId: id,
         start: {
           name: "Build",
           workspaceId: WS,
@@ -164,8 +183,8 @@ const start = (tasks: ReadonlyArray<TaskDefinition>) =>
 
     const placed = yield* (yield* ConstellationWorktrees).prepare(
       WorktreeRequest.make({
-        key: "dispatch:A",
-        constellationId: CID,
+        key: `dispatch:${id}:A`,
+        constellationId: id,
         task: tasks[0]!,
         repoPath: lead,
         leadPath: lead,
@@ -176,8 +195,6 @@ const start = (tasks: ReadonlyArray<TaskDefinition>) =>
       })
     );
 
-    tree = placed.worktree;
-
     return { graphs, placed };
   });
 
@@ -186,7 +203,8 @@ const claim = (
   graphs: Constellations["Service"],
   taskId: TaskId,
   attempt: { id: string; session: SessionId; worktree: string; branch: string; base: string },
-  head: string
+  head: string,
+  constellationId = CID
 ) =>
   Effect.gen(function* () {
     next = [
@@ -200,17 +218,17 @@ const claim = (
     ];
     yield* graphs.command(
       user,
-      CommandId.make(`dispatch-${taskId}`),
-      C.Dispatch.make({ constellationId: CID })
+      CommandId.make(`dispatch-${constellationId}-${taskId}`),
+      C.Dispatch.make({ constellationId })
     );
     next = [];
     const id = AttemptId.make(attempt.id);
 
     const claimed = yield* graphs.command(
       { kind: "session", sessionId: attempt.session },
-      CommandId.make(`claim-${taskId}`),
+      CommandId.make(`claim-${constellationId}-${taskId}`),
       C.WorkerClaim.make({
-        constellationId: CID,
+        constellationId,
         attemptId: id,
         claim: report(attempt.branch, head),
       })
@@ -219,26 +237,37 @@ const claim = (
     return { id, claimed };
   });
 
+const accept = (
+  graphs: Constellations["Service"],
+  taskId: TaskId,
+  id: AttemptId,
+  claimed: ConstellationResult,
+  head: string,
+  constellationId: ConstellationId
+) =>
+  graphs.command(
+    user,
+    CommandId.make(`accept-${constellationId}-${taskId}`),
+    C.Review.make({
+      constellationId,
+      attemptId: id,
+      revision: claimed.constellation!.attempts.find((a) => a.id === id)!.revision,
+      action: ReviewAction.cases.Accept.make({ mergedHead: head, receipts: [] }),
+    })
+  );
+
 /** Dispatches, claims and accepts one Task whose Attempt works in `worktree` on `branch`. */
 const settle = (
   graphs: Constellations["Service"],
   taskId: TaskId,
   attempt: { id: string; session: SessionId; worktree: string; branch: string; base: string },
-  head: string
+  head: string,
+  constellationId = CID
 ) =>
   Effect.gen(function* () {
-    const { id, claimed } = yield* claim(graphs, taskId, attempt, head);
+    const { id, claimed } = yield* claim(graphs, taskId, attempt, head, constellationId);
 
-    return yield* graphs.command(
-      user,
-      CommandId.make(`accept-${taskId}`),
-      C.Review.make({
-        constellationId: CID,
-        attemptId: id,
-        revision: claimed.constellation!.attempts.find((a) => a.id === id)!.revision,
-        action: ReviewAction.cases.Accept.make({ mergedHead: head, receipts: [] }),
-      })
-    );
+    return yield* accept(graphs, taskId, id, claimed, head, constellationId);
   });
 
 /** A's worker commits its work in the placed worktree. */
@@ -392,3 +421,74 @@ test("the Lead's review that accepts the final Task lists the Lead's dismissals 
     })
   );
 });
+
+/** Git status opens every .gitignore: this one keeps it waiting until `feed` ends the read. */
+const hangStatus = (worktree: string) => {
+  const path = join(worktree, "notes", ".gitignore");
+  mkdirSync(join(worktree, "notes"));
+  Bun.spawnSync(["mkfifo", path]);
+
+  return {
+    feed: () => {
+      try {
+        closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {
+        // Nothing reads it now (ENXIO).
+      }
+    },
+  };
+};
+
+const fifoTest = posixTest("a FIFO is how git is made to hang");
+
+const within = (checkMs: number) =>
+  Effect.provideService(CleanupLimits, { checkMs, removeMs: checkMs, timeouts: 3 });
+
+fifoTest("a git that hangs in one Accept's cleanup stalls no other Accept (V-5)", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const other = yield* plan(OTHER, [finalA]);
+      const store = yield* EventStore;
+      const head = work(placed);
+      const { id, claimed } = yield* claim(graphs, A, workerA(placed), head);
+      const status = hangStatus(placed.worktree);
+
+      const hung = yield* Effect.forkChild(accept(graphs, A, id, claimed, head, CID));
+
+      while ((yield* store.model).constellations.get(CID)?.graph.state !== "completed")
+        yield* Effect.sleep(5);
+
+      const attempt = { ...workerA(other.placed), id: "b1", session: OTHER_WORKER };
+      const accepted = yield* settle(graphs, A, attempt, work(other.placed), OTHER);
+
+      expect(accepted.constellation?.state).toBe("completed");
+      expect(hung.pollUnsafe()).toBeUndefined();
+
+      while (hung.pollUnsafe() === undefined) {
+        status.feed();
+        yield* Effect.sleep(5);
+      }
+
+      expect((yield* Fiber.join(hung)).summary).toContain(`- removed A ${JSON.stringify(tree)}`);
+    }).pipe(within(600_000))
+  )
+);
+
+fifoTest("a cleanup whose git never finishes ends at its limit and keeps the worktree (V-5)", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const head = work(placed);
+      const { id, claimed } = yield* claim(graphs, A, workerA(placed), head);
+      hangStatus(placed.worktree);
+
+      const accepted = yield* accept(graphs, A, id, claimed, head, CID);
+
+      expect(accepted.summary).toContain(
+        `- kept A ${JSON.stringify(tree)}: "The cleanup check failed: git did not finish within 1 s"`
+      );
+      expect(existsSync(tree)).toBe(true);
+    }).pipe(within(1_000))
+  )
+);

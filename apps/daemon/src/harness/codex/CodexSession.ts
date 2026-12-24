@@ -62,7 +62,7 @@ import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat, resumeCompat } from "./compat.ts";
 import { checkOpen, codexPick, turnFailure, turnPick, chosenFor } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
-import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
+import { freshName, threadSandboxing, confinementRefusal } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
 import { memoryForCodexServer, withStartupMemory } from "./startupMemory.ts";
@@ -244,9 +244,9 @@ export const openSession = (
     const thread = decodeThread(threadResult);
 
     if (thread === null) return yield* codexError("Unexpected thread/start response from Codex");
-    const writable = writableThread(sandboxing.role, thread.sandbox);
+    const unconfined = confinementRefusal(sandboxing, thread);
 
-    if (writable !== null) return yield* codexError(writable);
+    if (unconfined !== null) return yield* codexError(unconfined);
     const threadId = thread.thread.id;
     const threadModel = thread.model ?? null;
     /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */

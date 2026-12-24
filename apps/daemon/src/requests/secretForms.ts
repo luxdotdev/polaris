@@ -1,11 +1,91 @@
 /** The forms a known secret may take on the wire or in an echo, for the Send Log and Turn text. */
 
+/** Shorter secrets match only as whole tokens: as a substring they are in ordinary words and hashes. */
+export const MIN_SUBSTRING_LENGTH = 6;
+
 /** A secret's whole value in base64, unpadded base64 and base64url. */
 export const base64Forms = (secret: string) => {
   const standard = Buffer.from(secret, "utf8").toString("base64");
   const url = Buffer.from(secret, "utf8").toString("base64url");
 
   return [standard, standard.replace(/=+$/, ""), url];
+};
+
+/** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */
+const hexForms = (secret: string) => {
+  const hex = Buffer.from(secret, "utf8").toString("hex");
+
+  return [hex, hex.toUpperCase()];
+};
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/** Bytes in RFC 4648 base32, without padding. */
+const base32 = (bytes: Buffer) => {
+  let out = "";
+  let bits = 0;
+  let held = 0;
+
+  for (const byte of bytes) {
+    held = ((held << 8) | byte) & 0xfff;
+    bits += 8;
+
+    for (; bits >= 5; bits -= 5) out += BASE32[(held >> (bits - 5)) & 31];
+  }
+
+  return bits > 0 ? out + BASE32[(held << (5 - bits)) & 31] : out;
+};
+
+/**
+ * The characters a secret alone decides when it is encoded among other bytes, once per offset it
+ * can start at in a group of `group` bytes; the characters it shares with its neighbours are left out.
+ */
+const embedded = (
+  secret: string,
+  encode: (bytes: Buffer) => string,
+  bitsPerChar: number,
+  group: number
+) => {
+  const bytes = Buffer.from(secret, "utf8");
+
+  return Array.from({ length: group }, (_, before) =>
+    encode(Buffer.concat([Buffer.alloc(before), bytes])).slice(
+      Math.ceil((8 * before) / bitsPerChar),
+      Math.floor((8 * (before + bytes.length)) / bitsPerChar)
+    )
+  );
+};
+
+/**
+ * A secret's bytes in hex, base32 or base64, alone or inside a longer encoded value. Literal text,
+ * so a wrapped or cut encoding is found without decoding; only for secrets matched as substrings.
+ */
+export const encodedForms = (secret: string): ReadonlyArray<string> =>
+  secret.length < MIN_SUBSTRING_LENGTH
+    ? []
+    : [
+        ...hexForms(secret),
+        base32(Buffer.from(secret, "utf8")),
+        ...embedded(secret, base32, 5, 5),
+        ...embedded(secret, (bytes) => bytes.toString("base64"), 6, 3),
+        ...embedded(secret, (bytes) => bytes.toString("base64url"), 6, 3),
+      ];
+
+/** The engine refuses a pattern somewhere past 1 MB, which one 16 KB secret comes near. */
+const MAX_PATTERN_CHARS = 64 * 1024;
+
+/** Global patterns that together match every source, kept in order; a large source is one alone. */
+export const patternsOf = (sources: ReadonlyArray<string>): ReadonlyArray<RegExp> => {
+  const batches: string[] = [];
+
+  for (const source of sources) {
+    const last = batches.at(-1);
+
+    if (last === undefined || last.length + source.length > MAX_PATTERN_CHARS) batches.push(source);
+    else batches[batches.length - 1] = `${last}|${source}`;
+  }
+
+  return batches.map((source) => new RegExp(source, "g"));
 };
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

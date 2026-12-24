@@ -104,6 +104,8 @@ The gateway asks every Host the person registered for its summary (`remoteAgent.
 once, waits at most 5 seconds for each, and shows the rest as Offline. Needs `read`, which the
 route always holds. Reading starts no Harness: without the `start` Grant the summary holds only
 the Harnesses and Models the Host already knows, which is none just after its Daemon started.
+No remote call runs a Harness's usage check (ENG-1290): Antigravity CLI and Muse Code, whose usage
+command is also their sign-in check, are ready only once the user's own Client has asked.
 
 ```
 2 hosts allow remote agents.
@@ -445,7 +447,9 @@ agent's first and last use (`RemoteAgentRecord`) and nothing of what it sent.
 
 `RemoteAgentGrant`: a subset of `read`, `start`, `turn`, chosen when the route is turned on
 and changeable after (`remoteAgents.setGrant`). The default is all three
-(`DEFAULT_REMOTE_AGENT_GRANT`).
+(`DEFAULT_REMOTE_AGENT_GRANT`). `setGrant` takes an optional `expected`, the Grant and Permission
+Mode the Client last read: when the Host holds something else it writes nothing and answers with
+what it holds. Without `expected`, as older Clients call it, the change is written as given.
 
 | Grant | Allows | Without it |
 |---|---|---|
@@ -530,7 +534,7 @@ the Host as Offline.
 | `remoteAgents.status` | none | `any` | `client` | `local` |
 | `remoteAgents.enable` | `RemoteAgentRouteConfig` | `user` | `client` | `local` |
 | `remoteAgents.disable` | none | `user` | `client` | `local` |
-| `remoteAgents.setGrant` | `{grant, permissionMode}` | `user` | `client` | `local` |
+| `remoteAgents.setGrant` | `{grant, permissionMode, expected?}` | `user` | `client` | `local` |
 
 All answer `RemoteAgentRouteStatus` and fail with `RemoteAgentRouteError {reason, message}` or
 `Unsupported`. The group is not merged into `DaemonRpcDefinitions` yet: the Daemon change that

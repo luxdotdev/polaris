@@ -19,7 +19,7 @@ import { fileLines, type LineRow } from "./diffRows.ts";
 import type { WellActions } from "./FindingCard/Well.tsx";
 import { type AcceptState, listedFindings, tally } from "./model.ts";
 import { diffPalette } from "./palette.ts";
-import type { ReplyAction, ReplyView } from "./reply.ts";
+import { type ReplyAction, ReplyView } from "./reply.ts";
 import type { AskEntry } from "./ReviewScreen/useAsks.ts";
 import { AskSheet } from "./ReviewView/AskSheet.tsx";
 import { BackButton } from "./ReviewView/Back.tsx";
@@ -210,6 +210,7 @@ export const ReviewView = (props: ReviewViewProps) => {
   return (
     <ReviewFrame
       windowTop={props.windowTop ?? 0}
+      replying={!ReplyView.$is("Closed")(props.reply)}
       style={[styles.screen, screenPadding(insets)]}
       header={<Header props={props} counts={section.counts} />}
       body={
@@ -262,8 +263,9 @@ export const ReviewView = (props: ReviewViewProps) => {
           ) : null}
         </View>
       }
-      bar={
+      bar={(alone) => (
         <ActionBar
+          alone={alone}
           accept={props.accept}
           turnNumber={props.turnNumber}
           criticals={openCriticals(all).length}
@@ -273,7 +275,7 @@ export const ReviewView = (props: ReviewViewProps) => {
           reply={props.reply}
           onReply={props.onReply}
         />
-      }
+      )}
     >
       {overlay.file === null ? null : (
         <View style={StyleSheet.absoluteFill}>

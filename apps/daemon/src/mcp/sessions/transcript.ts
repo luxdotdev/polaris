@@ -1,6 +1,7 @@
 /** A session's recent Turns as compact text for another agent to read (`read_worker`). */
-import { placeItem, type Turn, type TurnItem } from "@polaris/protocol";
+import { harnessTriggered, placeItem, type Turn, type TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
+import { userTurnNumber } from "../../store/userTurns.ts";
 
 /** The whole answer stays well inside a model's tool-result budget. */
 export const TRANSCRIPT_LIMIT = 16_000;
@@ -52,39 +53,71 @@ export interface TranscriptTurn {
   readonly items: ReadonlyArray<TurnItem>;
 }
 
-const turnText = ({ turn, items }: TranscriptTurn) => {
+/** How the headings number Turns: as the user counts them, or every Turn of the session. */
+export type Numbering = "user" | "every";
+
+const heading = (turn: Turn, numbering: Numbering) => {
+  if (numbering === "every") return `## Turn ${turn.index + 1}`;
+  const continued = harnessTriggered(turn.trigger) && turn.index > 0 ? " (continued)" : "";
+
+  return `## Turn ${userTurnNumber(turn)}${continued}`;
+};
+
+/** `since` opens a user Turn at its start, so a Turn left out of the middle of one goes by its id. */
+const leftOut = (turn: Turn, next: Turn | undefined, numbering: Numbering) => {
+  const inside =
+    numbering === "user" && next !== undefined && userTurnNumber(next) === userTurnNumber(turn);
+
+  const open = inside ? `Use read_history with turn ${turn.id}.` : "Use since.";
+
+  return `${heading(turn, numbering)} and earlier: left out (too long). ${open}`;
+};
+
+const turnText = ({ turn, items }: TranscriptTurn, numbering: Numbering) => {
   const ordered = items.reduce<Array<TurnItem>>((placed, item) => placeItem(placed, item), []);
   const lines = ordered.flatMap((item) => itemLine(item) ?? []);
 
   return [
-    `## Turn ${turn.index + 1} · ${turn.status} · started ${turn.startedAt}`,
+    `${heading(turn, numbering)} · ${turn.status} · started ${turn.startedAt}`,
     `Prompt: ${clip(turn.prompt)}`,
     ...lines,
   ].join("\n");
 };
 
+export interface TranscriptRendering {
+  readonly limit?: number;
+  readonly numbering?: Numbering;
+  /** The Turn just before the first, when it was asked for but not read. */
+  readonly dropped?: Turn | undefined;
+}
+
 /** Newest Turns win the budget; an older Turn that doesn't fit is named but left out. */
 export const transcriptText = (
   title: string,
   turns: ReadonlyArray<TranscriptTurn>,
-  limit = TRANSCRIPT_LIMIT
+  { limit = TRANSCRIPT_LIMIT, numbering = "every", dropped }: TranscriptRendering = {}
 ) => {
   if (turns.length === 0) return `# ${title}\nNo Turns yet.`;
 
   const kept: Array<string> = [];
   let used = 0;
+  let next: Turn | undefined;
+  let cut = dropped;
 
   for (const entry of [...turns].reverse()) {
-    const text = turnText(entry);
+    const text = turnText(entry, numbering);
 
     if (used + text.length > limit && kept.length > 0) {
-      kept.push(`## Turn ${entry.turn.index + 1} and earlier: left out (too long). Use since.`);
+      cut = entry.turn;
       break;
     }
 
     kept.push(text.length > limit ? clip(text, limit) : text);
     used += text.length;
+    next = entry.turn;
   }
+
+  if (cut !== undefined) kept.push(leftOut(cut, next, numbering));
 
   return [`# ${title}`, ...kept.reverse()].join("\n\n");
 };

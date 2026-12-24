@@ -1,6 +1,6 @@
 /**
  * The real session decider against `packages/spec/turn-queue.qnt` (ENG-941): random Turns
- * from three people into a shared or unshared session, including explicit Queue, Harness starts,
+ * from three people into a shared or unshared session, including explicit Queue, feedback, Harness starts,
  * cancels, edits, ends and losses, compared with a reference that transcribes the spec's `apply`.
  */
 import { expect, test } from "bun:test";
@@ -10,6 +10,7 @@ import {
   Command,
   CommandId,
   DomainEvent,
+  FeedbackBatch,
   PersonId,
   SessionId,
   ShareId,
@@ -80,7 +81,7 @@ const EMPTY: View = {
 
 type Step =
   | { readonly type: "send"; readonly by: number; readonly shared: boolean }
-  | { readonly type: "queue"; readonly by: number }
+  | { readonly type: "queue" | "feedback"; readonly by: number }
   | { readonly type: "startFromHarness" }
   | { readonly type: "cancel" | "edit"; readonly id: number; readonly by: number }
   | {
@@ -188,7 +189,9 @@ const apply = (v: View, step: Step): View => {
   switch (step.type) {
     case "send":
       return send(v, step.by, step.shared, false);
+    // A `SendFeedback` waits as an explicit Queue does (ENG-957).
     case "queue":
+    case "feedback":
       return send(v, step.by, false, true);
     case "startFromHarness":
       return startFromHarness(v);
@@ -367,6 +370,18 @@ const run = (real: Real, step: Step, expected: View): Real => {
       );
     }
 
+    case "feedback":
+      return command(
+        real,
+        step.by,
+        expected.next,
+        false,
+        Command.cases.SendFeedback.make({
+          sessionId: S,
+          feedback: new FeedbackBatch({ message: promptOf(expected.next, 0), comments: [] }),
+          attachments: [],
+        })
+      );
     case "startFromHarness":
       return signal(real, {
         type: "harness.turnStarted",
@@ -449,7 +464,13 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     weight: 5,
     arbitrary: fc.record({ type: fc.constant("send" as const), by: person, shared: fc.boolean() }),
   },
-  { weight: 2, arbitrary: fc.record({ type: fc.constant("queue" as const), by: person }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      type: fc.constantFrom("queue" as const, "feedback" as const),
+      by: person,
+    }),
+  },
   { weight: 2, arbitrary: fc.constant({ type: "startFromHarness" as const }) },
   {
     weight: 2,

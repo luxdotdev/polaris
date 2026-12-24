@@ -13,6 +13,7 @@ import {
 } from "./constants.ts";
 import { CrashSignature } from "./crashSignature.ts";
 import {
+  CrashOrigin,
   DiagnosticsBundleId,
   FeedbackContext,
   FeedbackId,
@@ -82,7 +83,7 @@ export const FeedbackLinearLink = Schema.Struct({
   issueUrl: Schema.String.check(Schema.isPattern(/^https:\/\/linear\.app\/.+$/)),
   /** Canonical issue identifier when marked Duplicate of an existing issue, else null. */
   duplicateOf: Schema.NullOr(LinearIssueIdentifier),
-  /** How the duplicate was found (`crash-signature` or Jev `semantic`), else null. */
+  /** `crash-signature`, else null. Records from before ENG-1643 can hold Jev's `semantic` guess. */
   duplicateMatch: Schema.NullOr(DuplicateMatchKind),
   /** Existing ENG labels applied plus `Feedback`. */
   labels: Schema.Array(EngAreaLabel).check(Schema.isMaxLength(20)),
@@ -126,6 +127,8 @@ export const FeedbackRecord = Schema.Struct({
   sender: StoredFeedbackSender,
   context: FeedbackContext,
   crashSignature: Schema.NullOr(CrashSignature),
+  /** Missing on records from before V-455 and from apps that don't send it. */
+  crashOrigin: Schema.optionalKey(CrashOrigin),
   diagnostics: Schema.NullOr(StoredDiagnosticsRef),
   classification: Schema.NullOr(FeedbackClassification),
   issueDraft: Schema.NullOr(FeedbackIssueDraft),

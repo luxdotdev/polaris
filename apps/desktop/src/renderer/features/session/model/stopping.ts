@@ -2,7 +2,7 @@
  * Stop's progress on the Turn in flight (ENG-1132): asked, or past its grace and still running.
  * The Daemon records the ask (`InterruptRequested`); a press shows it before the event lands.
  */
-import type { SessionId, Turn } from "@polaris/protocol";
+import type { SessionId, Turn, TurnId } from "@polaris/protocol";
 import { Commands } from "../../../commands.ts";
 import { type TurnView, turnInterrupt } from "../../../store/sessionModel.ts";
 
@@ -40,5 +40,5 @@ export const stopPhase = (
 };
 
 /** Stop for a Turn that didn't stop: restarts its Harness server, interrupting the others on it. */
-export const forceStopCommand = (sessionId: SessionId) =>
-  Commands.Interrupt({ sessionId, force: true });
+export const forceStopCommand = (sessionId: SessionId, turnId: TurnId) =>
+  Commands.Interrupt({ sessionId, turnId, force: true });

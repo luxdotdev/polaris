@@ -254,6 +254,47 @@ test("a declared wait holds until the worker's next Turn, and a Claim clears it"
   );
 });
 
+test("a crash while Idle ends a declared wait: the Lead sees no wait, and the worker is nudged, then Stopped", async () => {
+  const w = claudeWorld();
+  await w.run(
+    Effect.gen(function* () {
+      yield* start("codex");
+      yield* TestClock.setTime(T0);
+      yield* brief();
+      yield* (yield* ConstellationDelivery).start();
+
+      const crash = (at: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(at);
+
+          const exited = yield* signal(WORKER, {
+            type: "harness.exited",
+            error: "codex app-server exited with code 1",
+            errorRecorded: false,
+            at: iso(at),
+          });
+
+          yield* awaitDelivery(exited.sequence);
+        });
+
+      yield* declare("pre-push hook", 30, T0);
+      yield* finishObserved(WORKER, "completed", iso(T0 + 1000));
+      expect(w.turns).toHaveLength(0);
+      yield* crash(T0 + 60_000);
+      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      expect(w.prompts[0]).toContain("Your Attempt isn't claimed");
+
+      yield* declare("pre-push hook", 30, T0 + 70_000);
+      yield* finishObserved(WORKER, "completed", iso(T0 + 80_000));
+      expect((yield* seen(T0 + 80_000)).line).toStartWith('Worker: waiting on "pre-push hook"');
+      yield* crash(T0 + 90_000);
+      yield* stoppedOnce();
+      expect((yield* seen(T0 + 90_000)).line).toStartWith("Worker: idle");
+      expect(w.turns).toHaveLength(1);
+    })
+  );
+}, 60_000);
+
 test("a Codex worker with background processes is nudged at once, as before", async () => {
   const w = claudeWorld();
   await w.run(

@@ -4,14 +4,15 @@ import { Schema } from "effect";
 import { eng } from "../../_lib/linear";
 import {
   CRASH_ROLLING_WINDOW_DAYS,
-  rankedCrashCountsApl,
+  crashCountsApl,
+  crashWeightsApl,
+  rankedCrashWeightsApl,
   rollingCrashDailyBreakdownsApl,
   rollingCrashDailyCountsApl,
   rollingCrashVersionsApl,
-  trackedCrashCountsApl,
 } from "./axiom";
 import { crashCommentUuid, crashIssueUuid } from "./format";
-import { crashCronRoute, createCrashCron, upstashOpenBudget } from "./runtime";
+import { crashCronRoute, createCrashCron, upstashIssueBudget } from "./runtime";
 
 const DAY = "2026-12-15";
 
@@ -33,7 +34,7 @@ const ENG_LABELS = new Map([
   ["Regression", "lbl-regression"],
 ]);
 
-test("the open budget sends its day, cap and expiry, and opens only on the store's yes", async () => {
+test("the issue budget keeps opens and reopens under separate keys, and writes only on the store's yes", async () => {
   const replies = [
     Response.json({ result: 1 }),
     Response.json({ result: 0 }),
@@ -54,17 +55,17 @@ test("the open budget sends its day, cap and expiry, and opens only on the store
     { preconnect: globalThis.fetch.preconnect }
   );
 
-  const budget = upstashOpenBudget("https://redis.test", "token", fetcher);
+  const budget = upstashIssueBudget("https://redis.test", "token", fetcher);
 
-  expect(await budget.consume(DAY, 2)).toBe(true);
-  expect(await budget.consume(DAY, 2)).toBe(false);
+  expect(await budget.consume("opened", DAY, 2)).toBe(true);
+  expect(await budget.consume("reopened", DAY, 2)).toBe(false);
 
-  const refused = await budget.consume(DAY, 2).then(
+  const refused = await budget.consume("opened", DAY, 2).then(
     () => null,
     (error: Error) => error.message
   );
 
-  expect(refused).toBe("Crash open budget store refused a command");
+  expect(refused).toBe("Crash issue budget store refused a command");
   expect(commands[0]).toEqual([
     "EVAL",
     expect.any(String),
@@ -73,6 +74,7 @@ test("the open budget sends its day, cap and expiry, and opens only on the store
     2,
     172_800,
   ]);
+  expect(commands[1]).toContain(`polaris:feedback:crashes:reopened:${DAY}`);
 });
 
 test("CRON_SECRET protects the route with constant-time 404 rejection and sanitized 503 errors", async () => {
@@ -192,6 +194,19 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
 
     aplQueries.push(body);
 
+    if (body.apl.includes("make_set(key)")) {
+      const rows = [
+        `${SIG_OPEN}|stable|0.14.1`,
+        `${SIG_COMMENT}|stable|0.14.0`,
+        `${SIG_REGRESS}|stable|0.14.1`,
+      ].flatMap((key) => [20_700, 20_701, 20_702].map((day) => [key, day, 1]));
+
+      return tabular(
+        ["key", "registered", "hosts"],
+        [0, 1, 2].map((column) => rows.map((row) => row[column]))
+      );
+    }
+
     if (body.apl.includes("processKind")) {
       return tabular(
         [
@@ -245,31 +260,38 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       );
     }
 
-    const totals = ["signature", "crashes", "affectedHosts", "establishedHosts"];
-    const seen = ["firstSeen", "lastSeen"];
-
-    if (body.apl.includes("| where signature in (")) {
-      const rows = [
-        [SIG_COMMENT, 8, 4, 4, `${DAY}T02:00:00Z`, `${DAY}T20:00:00Z`],
-        [SIG_REGRESS, 9, 3, 3, `${DAY}T03:00:00Z`, `${DAY}T21:00:00Z`],
-      ].filter(([signature]) => body.apl.includes(`"${signature}"`));
+    if (body.apl.includes("weight = sum(share)")) {
+      const rows = body.apl.includes("| where signature in (")
+        ? [
+            [SIG_COMMENT, 4],
+            [SIG_REGRESS, 3],
+          ]
+        : [
+            [SIG_OPEN, 5],
+            [SIG_COMMENT, 4],
+            [SIG_REGRESS, 3],
+            [SIG_SINGLE_HOST, 1],
+          ];
 
       return tabular(
-        [...totals, ...seen],
-        [0, 1, 2, 3, 4, 5].map((column) => rows.map((row) => row[column]))
+        ["signature", "weight"],
+        [0, 1].map((column) => rows.map((row) => row[column]))
       );
     }
 
+    const totals = ["signature", "crashes", "affectedHosts", "establishedHosts"];
+    const seen = ["firstSeen", "lastSeen"];
+
+    const rows = [
+      [SIG_OPEN, 12, 5, 5, `${DAY}T01:00:00Z`, `${DAY}T19:00:00Z`],
+      [SIG_COMMENT, 8, 4, 4, `${DAY}T02:00:00Z`, `${DAY}T20:00:00Z`],
+      [SIG_REGRESS, 9, 3, 3, `${DAY}T03:00:00Z`, `${DAY}T21:00:00Z`],
+      [SIG_SINGLE_HOST, 40, 1, 1, `${DAY}T04:00:00Z`, `${DAY}T22:00:00Z`],
+    ].filter(([signature]) => body.apl.includes(`"${signature}"`));
+
     return tabular(
       [...totals, ...seen],
-      [
-        [SIG_OPEN, SIG_COMMENT, SIG_REGRESS, SIG_SINGLE_HOST],
-        [12, 8, 9, 40],
-        [5, 4, 3, 1],
-        [5, 4, 3, 1],
-        [`${DAY}T01:00:00Z`, `${DAY}T02:00:00Z`, `${DAY}T03:00:00Z`, `${DAY}T04:00:00Z`],
-        [`${DAY}T19:00:00Z`, `${DAY}T20:00:00Z`, `${DAY}T21:00:00Z`, `${DAY}T22:00:00Z`],
-      ]
+      [0, 1, 2, 3, 4, 5].map((column) => rows.map((row) => row[column]))
     );
   };
 
@@ -550,13 +572,15 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     });
 
     // Verify APL queries span the full 8-day rolling window, use dcount(host), and never touch frames.
-    expect(aplQueries).toHaveLength(5);
+    expect(aplQueries).toHaveLength(7);
     // Host-gating queries read 30 days of Reports; crash rows stay inside the 8-day window.
     expect(aplQueries.map((q) => [q.startTime, q.endTime])).toEqual([
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
     ]);
 
@@ -564,11 +588,13 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       expect(apl).toContain("_time >= datetime(2026-12-08T00:00:00.000Z)");
     }
 
-    for (const { apl } of aplQueries.slice(0, 3)) {
-      expect(apl).toContain('["telemetry-reports"]');
+    for (const { apl } of aplQueries.slice(0, 4)) expect(apl).toContain('["telemetry-reports"]');
+
+    for (const { apl } of aplQueries.slice(2, 4)) {
       expect(apl).toContain("| extend established = host in (Established)");
-      expect(apl).not.toContain("join");
     }
+
+    for (const { apl } of aplQueries) expect(apl).not.toContain("join");
 
     const window = {
       startTime: "2026-12-08T00:00:00.000Z",
@@ -577,8 +603,7 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     };
 
     for (const query of [
-      rankedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, 3, 200),
-      trackedCrashCountsApl("telemetry-crashes", "telemetry-reports", window, [SIG_COMMENT]),
+      crashCountsApl("telemetry-crashes", "telemetry-reports", window, [SIG_COMMENT]),
       rollingCrashVersionsApl("telemetry-crashes", "telemetry-reports", window, [SIG_OPEN]),
       rollingCrashDailyCountsApl("telemetry-crashes", window, [SIG_OPEN]),
       rollingCrashDailyBreakdownsApl("telemetry-crashes", window, [SIG_OPEN]),
@@ -586,6 +611,18 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
       expect(query).toContain("affectedHosts = dcount(host)");
       expect(query).not.toContain("frames");
     }
+
+    const axiom = ["telemetry-crashes", "telemetry-reports", window] as const;
+    const weights = crashWeightsApl(...axiom, [SIG_COMMENT]);
+
+    // A Host's share divides by everything it reported, so the filter comes after the split.
+    expect(weights.indexOf("reported = dcountif")).toBeLessThan(
+      weights.indexOf("| where signature in (")
+    );
+
+    const floor = { minHostsToOpen: 3, minRegistrationDays: 3 };
+
+    expect(`${weights}${rankedCrashWeightsApl(...axiom, floor, 200)}`).not.toContain("frames");
 
     expect(redisCommands.some((cmd) => cmd[0] === "EVAL")).toBe(true);
 

@@ -1,21 +1,17 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { isValidElement } from "react";
+import { rendered } from "../../hookHarness.testing.ts";
 import type { FormSheetProps } from "../../sheet/FormSheet.tsx";
 import { formSheetOptions } from "../../sheet/options.ts";
 
-const FormSheet = (): null => null;
-
-void mock.module("../../sheet/FormSheet.tsx", () => ({ FormSheet }));
+const { FormSheet } = await import("../../sheet/FormSheet.tsx");
 
 const { CriticalSheet } = await import("./CriticalSheet.tsx");
 
 test("a drag can't dismiss the Critical confirmation: it ends through its actions (RV5)", () => {
-  const sheet = CriticalSheet({
-    open: true,
-    onCancel: () => undefined,
-    height: 320,
-    children: null,
-  });
+  const sheet = rendered(() =>
+    CriticalSheet({ open: true, onCancel: () => undefined, height: 320, children: null })
+  );
 
   if (!isValidElement<FormSheetProps>(sheet) || sheet.type !== FormSheet)
     throw new Error("the Critical confirmation is not a FormSheet");

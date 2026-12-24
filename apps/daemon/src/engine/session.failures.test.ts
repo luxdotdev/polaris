@@ -94,3 +94,45 @@ describe("a Failed Turn records why (ENG-1154)", () => {
     ).toEqual(["The Turn failed", "model overloaded", "boom", "could not create the Worktree"]);
   });
 });
+
+describe("a Harness that crashes while Idle (ENG-1172)", () => {
+  const idle = RECORDS.filter((r) => r.session.state === "idle");
+  const crash = { type: "harness.exited", error: "segfault", at: AT } as const;
+
+  test("goes Dormant with a Notice on its last Turn, which keeps its status", () => {
+    expect(idle.length).toBeGreaterThan(0);
+
+    for (const record of idle) {
+      const { events, next } = decideSession(record, crash);
+      const after = next.context.record!;
+      const last = record.turns.at(-1);
+
+      expect(after.session.state).toBe("dormant");
+      expect(after.session.lastError).toBe(record.session.lastError);
+      expect(after.turns.map((t) => t.status)).toEqual(record.turns.map((t) => t.status));
+      expect(after.session.backgroundTasks).toEqual([]);
+      expect(errorItems(events)).toEqual(
+        last === undefined
+          ? []
+          : [
+              {
+                turnId: last.id,
+                message:
+                  "The agent stopped while the session was idle: segfault. Your next message starts it again.",
+              },
+            ]
+      );
+    }
+  });
+
+  test("a clean exit says nothing, and a crash with a Turn in flight still Fails", () => {
+    const settled = idle.filter((r) => r.turns.length > 0)[0]!;
+    const quiet = decideSession(settled, { ...crash, error: null });
+
+    expect(errorItems(quiet.events)).toEqual([]);
+
+    const working = RECORDS.find((r) => r.session.state === "working")!;
+
+    expect(decideSession(working, crash).next.context.record!.session.state).toBe("failed");
+  });
+});

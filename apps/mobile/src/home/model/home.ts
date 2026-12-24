@@ -8,6 +8,7 @@ import {
   type ConnectionState,
   isWorkerSession,
   navigatedLeads,
+  orderWorkspaces,
   sessionNeedsYou,
 } from "@polaris/protocol";
 import type { FollowedHost } from "../feed/follow.ts";
@@ -244,25 +245,17 @@ const constellationRows = (
 
 const newestFirst = (a: HomeRow, b: HomeRow) => b.since - a.since;
 
+/** Each Host's Workspaces in the user's order (ADR 0152); one not pinned only while it has sessions. */
 const chipsOf = (hosts: ReadonlyArray<HomeHost>, placed: ReadonlyArray<Placed>) => {
-  const latest = new Map<string, number>();
+  const used = new Set(placed.map((p) => p.workspaceName));
 
-  for (const host of hosts)
-    for (const workspace of host.followed.state.workspaces.values())
-      if (!workspace.hidden && !latest.has(workspace.name)) latest.set(workspace.name, 0);
+  const names = hosts.flatMap((host) =>
+    orderWorkspaces(host.followed.state.workspaces.values()).flatMap(({ hidden, name }) =>
+      hidden && !used.has(name) ? [] : [name]
+    )
+  );
 
-  for (const { workspaceName, entry } of placed) {
-    const at = Date.parse(entry.session.updatedAt);
-
-    if (workspaceName !== "" && at > (latest.get(workspaceName) ?? 0))
-      latest.set(workspaceName, at);
-  }
-
-  const names = [...latest.entries()]
-    .sort(([a, at], [b, bt]) => bt - at || a.localeCompare(b))
-    .map(([name]) => name);
-
-  return names;
+  return [...new Set(names)];
 };
 
 /** The names whose every Workspace is missing: a chip stands for its name on all Hosts. */

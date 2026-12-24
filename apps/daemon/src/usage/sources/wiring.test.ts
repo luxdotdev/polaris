@@ -8,7 +8,15 @@ import { PlanLimitSink } from "../../services.ts";
 import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
 import { UsageSessions } from "../sessions.ts";
-import { codexOutput, EMAIL, fakeSource, ORG, printJson, withSourcePath } from "./testing.ts";
+import {
+  agyUsedIn,
+  codexOutput,
+  EMAIL,
+  fakeSource,
+  ORG,
+  printJson,
+  withSourcePath,
+} from "./testing.ts";
 import { publishFile } from "../../../../../tooling/test/publishFile.ts";
 
 const known = PlanLimit.make({
@@ -118,9 +126,11 @@ test.skipIf(process.platform === "win32")(
             return frames;
           }).pipe(
             Effect.provide(
-              lazyUsage(options, { searchPath: root, codexBarSetting: Effect.succeed(null) }).pipe(
-                Layer.provide(sessions)
-              )
+              lazyUsage(options, {
+                env: agyUsedIn(root),
+                fallbackDirs: [],
+                codexBarSetting: Effect.succeed(null),
+              }).pipe(Layer.provide(sessions))
             ),
             Effect.provide(out.logger),
             Effect.withTracer(out.tracer)

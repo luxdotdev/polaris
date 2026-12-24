@@ -2,7 +2,7 @@
  * The Host's live Secret Request redaction, for writers outside the Engine (the Send Log). Each
  * secret store registers itself for its scope; every registered one applies.
  */
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Logger, Predicate } from "effect";
 import { heldTail, REDACTED, type TextRedaction } from "./redaction.ts";
 
 const sources = new Set<() => TextRedaction | null>();
@@ -23,8 +23,13 @@ export const liveRedaction = (): TextRedaction | null => {
   return {
     text: (text) => live.reduce((out, redaction) => redaction.text(out), text),
     forms: live.flatMap((redaction) => redaction.forms),
+    literals: live.flatMap((redaction) => redaction.literals),
+    readByteTails: live[0]!.readByteTails,
   };
 };
+
+/** `text` without any live Secret Request value. */
+export const withoutLiveSecrets = (text: string): string => liveRedaction()?.text(text) ?? text;
 
 /** Output still growing, redacted and without a tail that may begin a live secret. */
 export const shownSoFar = (text: string): string => {
@@ -33,7 +38,7 @@ export const shownSoFar = (text: string): string => {
   if (live === null) return text;
   const redacted = live.text(text);
 
-  return redacted.slice(0, redacted.length - heldTail(redacted, live.forms));
+  return redacted.slice(0, redacted.length - heldTail(redacted, live));
 };
 
 /** Output cut at a cap, redacted, with a tail that may begin a live secret replaced by the marker. */
@@ -42,16 +47,32 @@ export const cutRedacted = (text: string): string => {
 
   if (live === null) return text;
   const redacted = live.text(text);
-  const tail = heldTail(redacted, live.forms);
+  const tail = heldTail(redacted, live);
 
   return tail === 0 ? redacted : `${redacted.slice(0, redacted.length - tail)}${REDACTED}`;
 };
 
-const shownCause = (cause: Cause.Cause<unknown>) => {
-  const text = Cause.pretty(cause);
+const shownCause = (cause: Cause.Cause<unknown>) => withoutLiveSecrets(Cause.pretty(cause));
 
-  return liveRedaction()?.text(text) ?? text;
-};
+/** The parts of a log line as the console prints them, on one line, without any live secret. */
+export const shownLogParts = (parts: ReadonlyArray<unknown>): string =>
+  withoutLiveSecrets(
+    parts.map((part) => (Predicate.isString(part) ? part : Bun.inspect(part))).join(" ")
+  );
+
+/** `logger`, handed messages and causes without any live secret; untouched while none is live. */
+export const redactedLogger = <A>(logger: Logger.Logger<unknown, A>): Logger.Logger<unknown, A> =>
+  Logger.make((options) => {
+    if (liveRedaction() === null) return logger.log(options);
+
+    const parts: Array<unknown> = Array.isArray(options.message)
+      ? Array.from<unknown>(options.message)
+      : [options.message];
+
+    if (options.cause.reasons.length > 0) parts.push(Cause.pretty(options.cause));
+
+    return logger.log({ ...options, message: shownLogParts(parts), cause: Cause.empty });
+  });
 
 /** Logs a failure whose cause may quote a Harness's words, without any live secret (ADR 0089). */
 export const logRedactedError = (message: string) => (cause: Cause.Cause<unknown>) =>

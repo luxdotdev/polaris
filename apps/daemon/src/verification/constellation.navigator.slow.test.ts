@@ -266,7 +266,7 @@ const dispatch = (sim: Sim, taskId: TaskId) =>
 const ask = Effect.fnUntraced(function* (sim: Sim, taskId: TaskId, variant: number) {
   const attempt = latest(sim.ref, taskId);
   const to = variant % 2 === 0 ? "user" : "lead";
-  const id = `q-${sim.commands}`;
+  const id = `q${sim.commands}`;
 
   const fresh = yield* decided(
     sim,

@@ -107,7 +107,8 @@ start. Directories older than a day are removed when the next one is made. On ma
   search; without that answer the session doesn't start. The profile gets a fresh
   name per thread, since Codex merges config tables of one name and a config's write
   entry under a fixed name survived in ours, and the thread closes unless Codex
-  reports a `readOnly` sandbox for it (ENG-1033). Commands inherit
+  reports a `readOnly` sandbox for it (ENG-1033) with no network access, under
+  that very profile (ENG-1770). Commands inherit
   only Codex's `core` variables, so Codex's own key stays out. Verified with
   `codex sandbox` under the profile on codex-cli 0.162.1: git works, the
   repository's config, home and a link out are unreadable, no network.

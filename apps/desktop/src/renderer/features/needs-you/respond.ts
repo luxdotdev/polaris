@@ -76,9 +76,7 @@ const reachesHost = async (
 
 /** An answer sent for the user lets this request go on and never leaves a rule on the Host. */
 const forOnce = (decision: ApprovalDecision): ApprovalDecision =>
-  Predicate.isTagged(decision, "Allow")
-    ? Decisions.Allow({ ...decision, remember: false })
-    : decision;
+  Predicate.isTagged(decision, "Allow") ? Decisions.Allow({ remember: false }) : decision;
 
 const unseenWrite = (key: string, request: ApprovalRequest, decision: ApprovalDecision) =>
   request.dataWrite !== undefined &&
@@ -126,8 +124,8 @@ const toastWriteNotShown = (write: DataWrite) =>
   });
 
 /**
- * A Data Source Approval sends its card's scope, remembered, whatever `remember` says. A write
- * runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
+ * Approves from outside the request's card, so a Data Source or an origin is allowed once, whatever
+ * `remember` says (V-382). A write runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
  * card in view and uncovered); else `open` and the card show, or, with neither, a toast says so.
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
@@ -142,7 +140,7 @@ export const approve = async (target: ApprovalTarget, remember = false, open?: (
     return false;
   }
 
-  return decide(target, allowFor(key, target.request, remember));
+  return decide(target, allowFor(target.request, remember));
 };
 
 /**

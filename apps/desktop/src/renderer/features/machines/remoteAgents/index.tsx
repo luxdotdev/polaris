@@ -3,7 +3,7 @@
  * connects; turning it on fails inline, everything else toasts. Its machine (`machine.ts`) keeps
  * the last answer by Host, so an offline host still says what it had (07-2).
  */
-import { DEFAULT_REMOTE_AGENT_GRANT } from "@polaris/protocol";
+import { DEFAULT_REMOTE_AGENT_GRANT, sameRemoteAgentGrant as sameGrant } from "@polaris/protocol";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RemoteAgentsView } from "../../../../shared/remoteAgentsContract.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
@@ -12,7 +12,7 @@ import { useUserAccess } from "../../userAccess/store.ts";
 import { showFailure } from "../../session/dispatch.ts";
 import { call, useNow } from "../hooks.tsx";
 import { remoteAgentRoutes } from "./machine.ts";
-import { phaseOf, routeAccount, sameGrant } from "./model.ts";
+import { phaseOf, routeAccount } from "./model.ts";
 import { type Choice, RemoteAgentsRow } from "./RemoteAgentsRow.tsx";
 
 /** Whether this host answered with a route in this run of the app. */
@@ -50,9 +50,16 @@ const change = (hostKey: string, work: () => Promise<RemoteAgentsView | null>) =
   void work().then((view) => remoteAgentRoutes.send(hostKey, { type: "changed", attempt, view }));
 };
 
+const changedElsewhere = () =>
+  showFailure(
+    "That didn't work",
+    "The grant changed on this host since this page read it. Check it and choose again."
+  );
+
 /**
- * A Grant change, written only over the Grant the Host holds now: it reads first and refuses when
- * that differs from the one the user changed, showing the Host's instead (V-341).
+ * A Grant change, written only over the Grant the user changed (V-341): the host compares it as it
+ * writes, and answers with its own when another app changed it. The read first is for a host
+ * from before that, which overwrites whatever it holds.
  */
 const setGrantOver = async (hostKey: string, shown: Choice, next: Choice) => {
   const held = await call("remoteAgents.status", { hostKey });
@@ -60,15 +67,17 @@ const setGrantOver = async (hostKey: string, shown: Choice, next: Choice) => {
   if (held === null) return null;
 
   if (held.state !== "on" || !sameGrant(held, shown)) {
-    showFailure(
-      "That didn't work",
-      "The grant changed on this host since this page read it. Check it and choose again."
-    );
+    changedElsewhere();
 
     return held;
   }
 
-  return call("remoteAgents.setGrant", { hostKey, ...next });
+  const answered = await call("remoteAgents.setGrant", { hostKey, ...next, expected: shown });
+
+  if (answered !== null && !(answered.state === "on" && sameGrant(answered, next)))
+    changedElsewhere();
+
+  return answered;
 };
 
 export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = connectingPollMs) => {

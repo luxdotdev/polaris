@@ -24,6 +24,28 @@ test("CrashFrame accepts the shape of a source frame, a bundle frame, and an opa
   expect(decode(EXTERNAL_CRASH_FRAME)).toEqual(EXTERNAL_CRASH_FRAME);
 });
 
+test.each([
+  "src/harness/codex/generated/v2/McpElicitationUntitledSingleSelectEnumSchema.ts",
+  "src/renderer/features/session/Transcript.tsx",
+  "out/main/chunks/session-B1x9Kd3f.js",
+  "out/preload/index.cjs",
+  "src/runtime/entry.mjs",
+  "src/runtime/loader.mts",
+  "src/legacy/view.jsx",
+])("CrashFrame still accepts a file a released app can send: %s", (file) => {
+  expect(decode({ ...frame, file })).toEqual({ ...frame, file });
+});
+
+test.each([
+  ["the V-134 payload", `src/${"A".repeat(236)}`],
+  ["a payload with a source extension", `src/${"A".repeat(236)}.ts`],
+  ["a payload split into folders", `src/${"aGk/".repeat(40)}x.ts`],
+  ["no extension", "src/engine/session"],
+  ["another extension", "src/engine/session.txt"],
+])("CrashFrame rejects %s", (_, file) => {
+  expect(() => decode({ ...frame, file })).toThrow();
+});
+
 test("CrashFrame rejects absolute paths, home segments, and non-identifier names", () => {
   for (const invalid of [
     { ...frame, package: "@example/private" },

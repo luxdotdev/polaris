@@ -30,7 +30,9 @@ import {
 } from "xstate/graph";
 import { withTurnAttempt } from "../store/patch.ts";
 import { lastTurn, type SessionRecord, workingTurn } from "../store/model.ts";
+import { queueOf } from "../store/queuedTurns.ts";
 import { usageLimitOf } from "./limits.ts";
+import { isPaused } from "./session.queue.ts";
 import {
   decideSession,
   type SessionInput,
@@ -55,6 +57,9 @@ type StepVariant =
   | { readonly type: "start" }
   | { readonly type: "fork" }
   | { readonly type: "send" }
+  /** Queue a Turn behind the one in flight, as `ModelOptions.queues` says. */
+  | { readonly type: "queue" }
+  | { readonly type: "resumeQueue" }
   | { readonly type: "continue" }
   | { readonly type: "retry" }
   | { readonly type: "interrupt" }
@@ -95,6 +100,8 @@ export type Step = { readonly type: StepVariant["type"] };
 
 export const COMMAND_STEPS = [
   "send",
+  "queue",
+  "resumeQueue",
   "continue",
   "retry",
   "interrupt",
@@ -124,6 +131,11 @@ export interface ModelOptions {
   readonly liveCoAttach: boolean;
   /** The Harness can change Model mid-session; without it, `SetModel` is refused once it has a cursor. */
   readonly switchModel: boolean;
+  /**
+   * How a Turn queues behind one in flight: any send, in a session someone shares, or the `queue`
+   * Step, a `SendTurn` with `queue: true` (the default) or a `SendFeedback`.
+   */
+  readonly queues?: "shared" | "feedback";
   /** The raw reset hint reported by the fake Harness; defaults to a future reset. */
   readonly resetHint?: string;
   /** The assignment at the first Turn and the eligible pin when the native Turn reports. */
@@ -297,6 +309,18 @@ const turnEnded = (c: StepContext, end: keyof typeof TURN_ERRORS): Inputs =>
         },
       ];
 
+/** One queued Turn is enough to see it start, wait, pause and drop; a second adds only states. */
+const queueFull = (c: StepContext) => c.record !== undefined && queueOf(c.record).length > 0;
+
+const send = (c: StepContext): Inputs => {
+  const shared = c.options.queues === "shared";
+  const joins = (shared && c.working !== undefined) || (c.record && isPaused(c.record));
+
+  return joins === true && queueFull(c)
+    ? []
+    : [{ type: "turn.send", turn: newTurn(`t${c.n}`, c.turnCount), queue: shared }];
+};
+
 const exited = (c: StepContext, error: string | null): Inputs =>
   c.snapshot.live ? [{ type: "harness.exited", error, at: AT }] : [];
 
@@ -328,7 +352,18 @@ const INPUTS = {
     },
   ],
   fork: (c) => [{ type: "session.fork", session: newSession(c.options.harness, "dormant") }],
-  send: (c) => [{ type: "turn.send", turn: newTurn(`t${c.n}`, c.turnCount) }],
+  send,
+  queue: (c) =>
+    c.options.queues === "shared" || c.working === undefined || queueFull(c)
+      ? []
+      : [
+          {
+            type: "turn.send",
+            turn: newTurn(`t${c.n}`, c.turnCount),
+            queueRequested: true,
+          },
+        ],
+  resumeQueue: () => [{ type: "queue.resume", at: AT, barred: [] }],
   continue: () => [{ type: "turn.continue" }],
   retry: (c) => [{ type: "turn.retry", turn: newTurn(`t${c.n}`, c.turnCount) }],
   interrupt: () => [{ type: "turn.interrupt", force: false, at: AT }],
@@ -513,6 +548,9 @@ export const stepModel = (
     case "send":
     case "continue":
     case "retry":
+    case "resumeQueue":
+      // A send that joined a paused queue started nothing.
+      if (workingTurn(record()) === undefined) break;
       // The reactor opens (or reuses) the Harness and hands it the Turn.
       live = true;
       run({ type: "harness.opened" });
@@ -611,6 +649,8 @@ export interface Observed {
   readonly last: Turn["status"] | null;
   readonly limitResetsAt: string | null;
   readonly pending: number;
+  /** Turns queued behind the one in flight, or paused with none. */
+  readonly queued: number;
   /** Background tasks the session lists. */
   readonly background: number;
   readonly live: boolean;
@@ -622,6 +662,7 @@ export const observe = (record: SessionRecord | undefined, live: boolean): Obser
   last: (record && lastTurn(record)?.status) ?? null,
   limitResetsAt: record?.session.limitResetsAt ?? null,
   pending: record?.pending.size ?? 0,
+  queued: record === undefined ? 0 : queueOf(record).length,
   background: record?.session.backgroundTasks.length ?? 0,
   live,
 });

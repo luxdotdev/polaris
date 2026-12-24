@@ -1,6 +1,7 @@
 /**
  * Queued Turns (ENG-941): in a shared Agent Session, a Turn sent while another is in flight
  * waits in the session's queue, first in first out, and starts when the Turn before it ends.
+ * So does one sent with `queue: true`, or as `SendFeedback`, in any session.
  * Capability `session.queued-turns`; Clients that announced it get the queue in the session
  * snapshot and its events.
  */
@@ -31,7 +32,7 @@ export class QueuedTurn extends Schema.Class<QueuedTurn>("QueuedTurn")({
 
 /** The queue's events on the session's log (`events.ts`). A queued Turn starting is its `TurnStarted`. */
 export const queuedTurnEventFields = {
-  /** `SendTurn` while a Turn is in flight in a shared session: `turn` joins the end of the queue. */
+  /** A Turn sent while one is in flight, or behind a paused queue: `turn` joins the end. */
   TurnQueued: { turn: QueuedTurn },
   /** `EditQueuedTurn`: its author or the owner changed the prompt; its place is kept. */
   QueuedTurnEdited: {

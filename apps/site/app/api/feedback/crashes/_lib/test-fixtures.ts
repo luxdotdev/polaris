@@ -1,5 +1,5 @@
 import { CrashSignature, LinearIssueIdentifier } from "@polaris/feedback";
-import type { DailyCrashBucket, RollingCrashSummary } from "./axiom";
+import type { CrashRegistration, DailyCrashBucket, RollingCrashSummary } from "./axiom";
 import { crashIssueUuid, type TrackedCrashIssue } from "./format";
 import type {
   CommentCrashIssueInput,
@@ -59,6 +59,11 @@ export function dayBucketOf(
   };
 }
 
+export const registeredOn = (
+  days: ReadonlyArray<number>,
+  version: Omit<CrashRegistration, "day"> = { appVersion: "0.14.0", channel: "stable" }
+): ReadonlyArray<CrashRegistration> => days.map((day) => ({ ...version, day }));
+
 export function summaryOf(
   signature: CrashSignature,
   overrides: Partial<RollingCrashSummary> = {}
@@ -74,11 +79,26 @@ export function summaryOf(
     { appVersion: "0.14.0", channel: "stable", crashes, affectedHosts, establishedHosts },
   ];
 
+  const registrations =
+    overrides.registrations ??
+    versions.flatMap(({ appVersion, channel, establishedHosts: hosts }) =>
+      registeredOn(
+        Array.from({ length: Math.min(hosts, 5) }, (_, day) => day),
+        {
+          appVersion,
+          channel,
+        }
+      )
+    );
+
   return {
     signature,
     crashes,
     affectedHosts,
     establishedHosts,
+    registrations,
+    // Each Host reported nothing else, so its registration day counts in full.
+    weight: new Set(registrations.map((row) => row.day)).size,
     firstSeen,
     lastSeen,
     versions,

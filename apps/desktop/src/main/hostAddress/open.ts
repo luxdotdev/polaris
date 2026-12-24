@@ -30,14 +30,15 @@ export const openThroughHost =
       })
     );
 
-/** The names the Host's hosts file maps to loopback; none when it can't be asked (ENG-621). */
+/** The names the Host's hosts file maps to loopback; null when it can't be asked (ENG-621). */
 export const namesThroughHost = (hostKey: string) =>
   HostDirectory.use((directory) => directory.connection(hostKey)).pipe(
     Effect.flatMap((connection) => connection.session),
     Effect.flatMap(hostAddressNames),
     // A Host that isn't connected yet must not hold the partition's first load.
     Effect.timeout("2 seconds"),
-    Effect.orElseSucceed((): ReadonlyArray<string> => [])
+    Effect.map((names): ReadonlyArray<string> | null => names),
+    Effect.orElseSucceed(() => null)
   );
 
 /** The Host's loopback is this machine's: the local Host, or one on a local socket. */

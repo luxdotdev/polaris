@@ -446,7 +446,7 @@ test("its Workspace and Host searches, its list and a Turn id reach its own sess
   expect(turnOfSibling).toStartWith("NotFound");
 });
 
-test("the Lead reads every pair's session while they sweep", async () => {
+test("the Lead reads no pair's session while they sweep (V-403)", async () => {
   const text = await run(
     Effect.gen(function* () {
       const tools = yield* pairedWorld;
@@ -455,7 +455,7 @@ test("the Lead reads every pair's session while they sweep", async () => {
     })
   );
 
-  expect(text).toContain("The tenant id comes from the query string.");
+  expect(text).toBe(`Withheld ${ONE} (SR)`);
 });
 
 const direct = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sessionId });

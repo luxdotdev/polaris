@@ -5,6 +5,7 @@ import {
   DomainEvent,
   type Constellation,
   HostId,
+  type PlanLimit,
   PlanOperation,
   RemoteWorkerAssignment,
   SessionId,
@@ -170,13 +171,17 @@ export const workerEnds = (
   where: "local" | "remote",
   first: StartedAs | "alone",
   harness: HangingHarness,
-  scenario: (f: WorkerEndsFixture) => Effect.Effect<void, unknown, Scope.Scope>
+  scenario: (f: WorkerEndsFixture) => Effect.Effect<void, unknown, Scope.Scope>,
+  /** The Plan Limits the workers' Host knows; the Lead's own Host never does. */
+  limits: ReadonlyArray<PlanLimit> = []
 ) => {
   const ownerRoot = newTempDir("worker-ends-o-", { short: true });
   const workerRoot = newTempDir("worker-ends-w-", { short: true });
 
   return Effect.runPromise(
-    Effect.scoped(Effect.flatMap(fixture(where, first, harness, ownerRoot, workerRoot), scenario))
+    Effect.scoped(
+      Effect.flatMap(fixture(where, first, harness, ownerRoot, workerRoot, limits), scenario)
+    )
   ).finally(() => {
     removeTempDir(ownerRoot);
     removeTempDir(workerRoot);
@@ -188,7 +193,8 @@ const fixture = Effect.fnUntraced(function* (
   given: StartedAs | "alone",
   { driver, lead, entered, release }: HangingHarness,
   ownerRoot: string,
-  workerRoot: string
+  workerRoot: string,
+  limits: ReadonlyArray<PlanLimit>
 ) {
   const remote = where === "remote";
   const alone = given === "alone";
@@ -207,6 +213,7 @@ const fixture = Effect.fnUntraced(function* (
     compositionOn(ownerRoot, {
       driver: leadDriver,
       resources: remote ? compositionResources() : resources,
+      limits: remote ? [] : limits,
       seed: seedHost(remote ? [LEAD] : [LEAD, FIRST, NEXT], events, first),
     }).pipe(timed)
   );
@@ -218,6 +225,7 @@ const fixture = Effect.fnUntraced(function* (
           resources,
           seed: seedHost([FIRST, NEXT], [], first),
           host: WORKER_HOST,
+          limits,
         }).pipe(timed)
       )
     : owner;

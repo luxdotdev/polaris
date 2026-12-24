@@ -1,4 +1,3 @@
-import type { ListedDismissal } from "../../constellation/loop/format.ts";
 import {
   CommandId,
   Constellation,
@@ -67,10 +66,13 @@ export interface ConstellationCommands {
   /** The Host's Constellation defaults a start's settings lie over; left out, the Daemon's own. */
   readonly defaults?: Effect.Effect<ConstellationSettings>;
   /**
-   * ADR 0146: every record a Lead of `id` dismissed, from the Workspace's rows, for the
-   * Constellation's completion; left out, none are listed.
+   * ADR 0146: every record a Lead of `id` dismissed, from the Workspace's rows, as the
+   * lines of the Constellation's completion; left out, none are listed.
    */
-  readonly leadDismissals?: (id: ConstellationId) => Effect.Effect<ReadonlyArray<ListedDismissal>>;
+  readonly leadDismissals?: (
+    binding: SessionBinding,
+    id: ConstellationId
+  ) => Effect.Effect<ReadonlyArray<string>>;
   /** What a worker's `claim` may leave out; left out, the worker must give it. */
   readonly claimDraft?: {
     /** The newest finished command item in the caller's own session and Attempt worktree. */
@@ -190,6 +192,7 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: new Constellation({
       ...graphData(graph),
       attempts: graph.attempts.filter((a) => latest.has(a.id)),
@@ -202,17 +205,22 @@ export const latestAttemptsOnly = (result: ConstellationResult): ConstellationRe
 /** What status JSON holds: `tasks` and proposals, and with `graph` the graph they came from. */
 export type JsonView = "none" | "tasks" | "graph";
 
-/** Status JSON: `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
+/** Status JSON: `leaderless` only when true, `tasks` for a Lead to read (`statusJson.ts`), then the graph it came from. */
 const statusJson = (result: ConstellationResult, graph: boolean) =>
   JSON.stringify(
     graph
       ? {
+          leaderless: result.leaderless || undefined,
           tasks: encodeStatusTasks(result),
           constellation: result.constellation,
           projections: result.projections,
           proposals: result.proposals,
         }
-      : { tasks: encodeStatusTasks(result), proposals: result.proposals }
+      : {
+          leaderless: result.leaderless || undefined,
+          tasks: encodeStatusTasks(result),
+          proposals: result.proposals,
+        }
   );
 
 export { TEXT_CAP };

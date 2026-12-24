@@ -1,13 +1,17 @@
 /** Carrying out a row: go to it, or with ⌘↵ open a session in Review. */
-import type { ScheduleId, WorkspaceId } from "@polaris/protocol";
+import type { ScheduleId, SessionId, TurnId, WorkspaceId } from "@polaris/protocol";
 import type { CommandRegistry } from "../../../routes/commands.ts";
 import type { ShellActions } from "../../../routes/navigation.ts";
-import { openSessionReview } from "../../../routes/review.ts";
+import { openPull, openSessionReview, reviewRoute } from "../../../routes/review.ts";
+import { recentKey } from "../../../routes/selection.ts";
 import type { HostView } from "../../../../shared/api.ts";
-import type { MissionItem, PlaceItem } from "../model/types.ts";
+import type { MissionItem, PlaceItem, WorktreeItem } from "../model/types.ts";
 import { PLACES, type PlaceTarget, placeById } from "../places/index.ts";
+import type { ReviewTarget } from "../places/review.ts";
+import { revealInReview, subjectKey, updateSurface } from "../../review/surface.ts";
+import { requestTurn } from "../../session/revealTurn.ts";
 import { setEditing } from "../../schedule/index.ts";
-import { HOST_PLACE, SCHEDULE_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import { HOST_PLACE, SCHEDULE_PLACE, workspaceOf } from "./items.ts";
 
 export type OpenActions = Pick<
   ShellActions,
@@ -59,12 +63,9 @@ const openPlace = (item: PlaceItem, context: OpenContext) => {
     return;
   }
 
-  const workspace = `${WORKSPACE_PLACE}:`;
+  const workspaceId = workspaceOf(item);
 
-  if (item.hostKey !== null && item.placeId.startsWith(workspace)) {
-    // SAFETY: items.ts writes the Workspace's own id after the prefix.
-    const workspaceId = item.placeId.slice(workspace.length) as WorkspaceId;
-
+  if (item.hostKey !== null && workspaceId !== null) {
     actions.selectWorkspace({ hostKey: item.hostKey, workspaceId });
 
     return;
@@ -75,6 +76,70 @@ const openPlace = (item: PlaceItem, context: OpenContext) => {
   const place = placeById(PLACES, item.placeId);
 
   if (place !== null) openTarget(place.target, context);
+};
+
+/** Review itself: a pull request, or the open Review's file or finding brought into view. */
+const openReviewTarget = (target: ReviewTarget, { actions }: OpenContext) => {
+  if (target.kind === "pull") {
+    openPull(actions, target.pull);
+
+    return;
+  }
+
+  const key = subjectKey(target.subject);
+
+  reviewRoute.setState({ subject: target.subject });
+  actions.setMode("review");
+
+  if (target.kind === "file") {
+    revealInReview(key, { path: target.path, line: 1, side: "new" });
+
+    return;
+  }
+
+  updateSurface(key, { selectedFinding: target.findingId });
+  revealInReview(key, { path: target.path, line: target.end, side: target.side });
+};
+
+interface TurnPlace {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+}
+
+/** The session selected, and Review on one of its Turns. */
+const openTurnReview = ({ hostKey, sessionId, turnId }: TurnPlace, { actions }: OpenContext) => {
+  actions.selectSession({ hostKey, sessionId });
+  openSessionReview(actions, hostKey, sessionId, turnId);
+};
+
+const openWorktree = (item: WorktreeItem, review: boolean, { actions }: OpenContext) => {
+  const { hostKey, sessionId, workspaceId } = item;
+
+  if (sessionId === null) {
+    actions.selectWorkspace({ hostKey, workspaceId });
+
+    return;
+  }
+
+  actions.selectSession({ hostKey, sessionId });
+
+  if (review) openSessionReview(actions, hostKey, sessionId);
+};
+
+/** What Recent keeps for a row: one listed only inside a session or Workspace counts as that. */
+export const recentIdOf = (item: MissionItem): string => {
+  switch (item.kind) {
+    case "turn":
+    case "changed-file":
+      return recentKey("session", item.hostKey, item.sessionId);
+    case "worktree":
+      return item.sessionId === null
+        ? recentKey("workspace", item.hostKey, item.workspaceId)
+        : recentKey("session", item.hostKey, item.sessionId);
+    default:
+      return item.id;
+  }
 };
 
 /** Closes nothing itself: the caller closes Mission Control first. */
@@ -97,6 +162,39 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
       openPlace(item, context);
 
       return;
+    case "review":
+      openReviewTarget(item.target, context);
+
+      return;
+    case "worktree":
+      openWorktree(item, review, context);
+
+      return;
+    case "turn": {
+      const { hostKey, sessionId, turnId } = item;
+
+      if (review) {
+        openTurnReview(item, context);
+
+        return;
+      }
+
+      requestTurn({ hostKey, sessionId, turnId });
+      actions.selectSession({ hostKey, sessionId });
+
+      return;
+    }
+
+    case "changed-file": {
+      const { hostKey, sessionId, turnId, path } = item;
+      const place = { path, line: 1, side: "new", turnId } as const;
+
+      openTurnReview(item, context);
+      revealInReview(subjectKey({ kind: "session", hostKey, sessionId }), place);
+
+      return;
+    }
+
     case "action":
       if (item.action === "web.signOut") context.commands?.runAny(item.action);
       else actions.setPaletteOpen(true, item.query);

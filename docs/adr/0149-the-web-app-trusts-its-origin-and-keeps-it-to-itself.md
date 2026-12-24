@@ -15,8 +15,10 @@ shares its storage too: `apps/site` loads Vercel Analytics and Speed Insights on
 
 - The Web App's origin is trusted code. It is served only from `app.polaris.lux.dev`, a static
   Vite build of the Desktop App's renderer (`apps/web`) behind a strict CSP that loads nothing
-  from other origins, with versioned, hash-pinned bundles. `polaris.lux.dev/app` redirects there
-  rather than rewriting, so the marketing site never shares its origin.
+  from other origins. File names are versioned, and the entry script and its stylesheet are pinned by
+  hash. Web Workers, the chunks they load and WebAssembly files are not: `worker-src 'self'` admits
+  any script on the origin. `polaris.lux.dev/app` redirects there rather than rewriting, so the
+  marketing site never shares its origin.
 - The device's Noise key is a non-extractable WebCrypto key in IndexedDB.
 - Next.js route handlers on that origin hold the OIDC refresh token in an `httpOnly` cookie; the
   page sees only short-lived access tokens and statements.
@@ -33,4 +35,5 @@ shares its storage too: `apps/site` loads Vercel Analytics and Speed Insights on
 
 Polaris Cloud's web hosting is now inside the trust boundary for Web App users: the Relay still
 reads nothing, but a compromised deploy of `app.polaris.lux.dev` could act as the user's browser
-on bound Hosts. The browser is a separate Linked Device the user can unlink at any time.
+on bound Hosts. So could a changed Worker or WebAssembly file alone, such as a poisoned cache entry:
+the entry's pin doesn't cover them (V-482). The browser is a separate Linked Device the user can unlink at any time.

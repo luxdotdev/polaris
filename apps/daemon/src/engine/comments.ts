@@ -17,6 +17,7 @@ import {
 import { Match, Predicate, Result } from "effect";
 import { commentsOf } from "../store/comments.ts";
 import type { SessionRecord } from "../store/model.ts";
+import { queueOf } from "../store/queuedTurns.ts";
 import type { Decision, Deciding } from "./decider.ts";
 
 type CommandOf<Tag extends Command["_tag"]> = Extract<Command, { _tag: Tag }>;
@@ -51,9 +52,9 @@ const addComment = (d: Deciding, command: CommandOf<"AddComment">): Decision =>
   d.withSession(command.sessionId, (record) => {
     if (command.body.trim() === "") return d.reject("the Comment is empty");
 
-    for (const other of d.model.sessions.values())
-      if (commentsOf(other).has(command.commentId))
-        return d.reject(`Comment ${command.commentId} already exists`);
+    // Only this session's: another's id would tell a confined pair what a hidden one holds (V-424).
+    if (commentsOf(record).has(command.commentId))
+      return d.reject(`Comment ${command.commentId} already exists`);
     const refusal = anchorRefusal(record, command.anchor, d.ctx.namedTurn);
 
     if (refusal !== null) return d.reject(refusal);
@@ -77,23 +78,30 @@ const addComment = (d: Deciding, command: CommandOf<"AddComment">): Decision =>
     );
   });
 
+/** Whether a queued `SendFeedback` holds the Comment: its prompt already quotes the text. */
+const isQueued = (record: SessionRecord, id: CommentId): boolean =>
+  queueOf(record).some((queued) => queued.commentIds?.includes(id) === true);
+
 const withComment = (
   d: Deciding,
   command: { readonly sessionId: Comment["sessionId"]; readonly commentId: CommentId },
-  f: (comment: Comment) => Decision
+  f: (comment: Comment, record: SessionRecord) => Decision
 ): Decision =>
   d.withSession(command.sessionId, (record) => {
     const comment = commentsOf(record).get(command.commentId);
 
-    return comment === undefined ? d.notFound("comment", command.commentId) : f(comment);
+    return comment === undefined ? d.notFound("comment", command.commentId) : f(comment, record);
   });
 
 const editComment = (d: Deciding, command: CommandOf<"EditComment">): Decision =>
-  withComment(d, command, (comment) => {
+  withComment(d, command, (comment, record) => {
     if (!sameActor(comment.author, commentActor(d.ctx)))
       return d.reject("only its author edits a Comment");
 
     if (comment.sentInTurnId != null) return d.reject("the Comment was already sent");
+
+    if (isQueued(record, comment.id))
+      return d.reject("the Comment is in a queued Turn; cancel that Turn to change it");
 
     if (command.body.trim() === "") return d.reject("the Comment is empty");
 
@@ -140,11 +148,11 @@ export const commentDeciders = (d: Deciding) => ({
 });
 
 /**
- * The Comments a `SendFeedback` carries, in its order, or why it can't: an unknown one,
- * another session's, one already sent, or one named twice.
+ * The Comments a `SendFeedback` carries, in its order, or why it can't: one this session doesn't
+ * have (another session's reads the same, V-424), one already sent or in a queued Turn, or one
+ * named twice.
  */
 export const carriedComments = (
-  d: Deciding,
   record: SessionRecord,
   ids: ReadonlyArray<CommentId>
 ): Result.Result<ReadonlyArray<Comment>, string> => {
@@ -153,16 +161,12 @@ export const carriedComments = (
   for (const id of ids) {
     const comment = commentsOf(record).get(id);
 
-    if (comment === undefined) {
-      const elsewhere = [...d.model.sessions.values()].some((r) => commentsOf(r).has(id));
-
-      return Result.fail(
-        elsewhere ? `Comment ${id} is another session's` : `there is no Comment ${id}`
-      );
-    }
+    if (comment === undefined) return Result.fail(`there is no Comment ${id}`);
 
     if (comment.sentInTurnId != null)
       return Result.fail(`Comment ${id} was already sent with Turn ${comment.sentInTurnId}`);
+
+    if (isQueued(record, id)) return Result.fail(`Comment ${id} is already in a queued Turn`);
 
     if (comments.includes(comment)) return Result.fail(`Comment ${id} is named twice`);
     comments.push(comment);

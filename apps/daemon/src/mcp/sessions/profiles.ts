@@ -6,6 +6,7 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
+import { isPolarisWorkspace } from "../../developerMode/service.ts";
 import type { TraceSessions, TraceStore } from "../../traces/index.ts";
 import type { Profiles } from "../../traces/profiles/index.ts";
 import { ProfileRefusal, type ProfileSessionTools } from "../tools/profile.ts";
@@ -36,13 +37,7 @@ export const sessionProfileTools = (
   const selfReadable = (workspaceId: WorkspaceId) =>
     developerMode === undefined
       ? Effect.succeed(false)
-      : Effect.map(
-          developerMode,
-          (mode) =>
-            mode.effective &&
-            mode.polarisWorkspaceId !== null &&
-            mode.polarisWorkspaceId === workspaceId
-        );
+      : Effect.map(developerMode, (mode) => isPolarisWorkspace(mode, workspaceId));
 
   const checkSelf = Effect.fnUntraced(function* (id: SessionId, workspaceId: WorkspaceId) {
     const alone = yield* held(id);

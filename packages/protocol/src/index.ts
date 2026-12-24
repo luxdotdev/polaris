@@ -30,6 +30,8 @@ export * from "./computerUse.ts";
 
 export * from "./computerUsePolicy.ts";
 
+export * from "./approvalPolicy.ts";
+
 export * from "./computerUseRefused.ts";
 
 export * from "./simulator.ts";

@@ -47,7 +47,7 @@ for await (const view of polaris.subscribeHost(host.hostId)) {
 
   if (approval === undefined) continue;
   console.log(`Allowing: ${approval.title}`);
-  await polaris.respondToApproval(host.hostId, approval.sessionId, approval.id, { kind: "allow" });
+  await polaris.respondToApproval(host.hostId, approval.sessionId, approval, { kind: "allow" });
   break;
 }
 
@@ -67,8 +67,8 @@ await polaris.close();
 |---|---|
 | `connect(hostId)` | connect now (calls connect on first use anyway); resolves with the Host's info |
 | `sendTurn(hostId, sessionId, prompt, { commandId? })` | send a Turn; to resend after a failure that may have reached the Host, pass the same `commandId` (any unique string) and the Host applies it once |
-| `respondToApproval(hostId, sessionId, requestId, response)` | `{ kind: "allow", remember? }`, `{ kind: "deny", reason? }` or `{ kind: "answer", text }` |
-| `interrupt(hostId, sessionId)` | stop the Turn in flight |
+| `respondToApproval(hostId, sessionId, approval, response)` | `{ kind: "allow", remember? }`, `{ kind: "deny", reason? }` or `{ kind: "answer", text }`. Pass the approval from the feed; its id alone works too, but an older Daemon then denies an approved write to an origin. `approveLabel(approval)` names the button |
+| `interrupt(hostId, sessionId, { turnId? })` | stop the Turn in flight; pass the `turnId` you show (`latestTurnId` of a session in a Host's feed, or the last of `subscribeSession`'s Turns) and the Host refuses if another Turn has started since. An older Host ignores it |
 | `continue(hostId, sessionId)` | continue a Turn the Daemon interrupted when it restarted |
 | `startSession(hostId, { workspaceId, harness, prompt, permissionMode?, worktree?, model? })` | resolves with the new session's id |
 | `transcribe(hostId, audio)` | speech to text through the Host (the `voice` Grant); see Voice |
@@ -78,7 +78,7 @@ await polaris.close();
 
 | | |
 |---|---|
-| `subscribeHost(hostId)` | `HostView`: `workspaces`, `sessions` (newest first, archived left out), `archived`, `approvals` |
+| `subscribeHost(hostId)` | `HostView`: `workspaces` (pinned, in the user's order), `sessions` (newest first, archived left out), `archived`, `approvals` |
 | `subscribeHosts()` | every Host's latest `HostView` at once; one that can't be reached has `error` set |
 | `subscribeSession(hostId, sessionId, { turnLimit? })` | `SessionView`: `session`, `turns` with their items, `pendingApprovals`, `streaming` text |
 

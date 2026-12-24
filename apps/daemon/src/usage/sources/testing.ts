@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Effect, Layer, Stream } from "effect";
 import { UsageSessions } from "../sessions.ts";
@@ -10,6 +10,13 @@ export const withSourcePath = Effect.acquireRelease(
   Effect.sync(() => newTempDir("limit-sources-", { short: true })),
   (root) => Effect.sync(() => removeTempDir(root))
 );
+
+/** An environment whose home is `root`, where the user has run Antigravity CLI. */
+export const agyUsedIn = (root: string) => {
+  mkdirSync(join(root, ".gemini", "antigravity-cli"), { recursive: true });
+
+  return { HOME: root, PATH: root };
+};
 
 export const fakeSource = (root: string, name: string, code: string) => {
   const bin = join(root, name);
@@ -43,6 +50,10 @@ export const ORG = "Synthetic Demo Team";
 export const RESET = "2026-12-07T18:00:00.000Z";
 
 export const EPOCH = "1970-01-01T00:00:00Z";
+
+/** What agy 1.5.21 prints on stderr, exiting 1, when signed out. */
+export const SIGNED_OUT =
+  "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.";
 
 export const agyOutput = {
   status: "SUCCESS",

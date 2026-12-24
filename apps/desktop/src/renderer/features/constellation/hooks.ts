@@ -2,7 +2,7 @@
  * React access to Constellations: the read model by Host or Lead, a worker's Attempt, the
  * facts the rail needs, and the focus. Shared with shellui through index.ts.
  */
-import type { SessionId } from "@polaris/protocol";
+import { isLeaderless, type SessionId } from "@polaris/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { useApp, useConnection, useShellActions } from "../../shell/hooks.ts";
 import { useNow } from "../../shell/useNow.ts";
@@ -273,6 +273,12 @@ const useSetups = (constellationId: string | null, leadHostId: string | null) =>
 
   return useStable(select, printSetups);
 };
+
+/** Whether the Constellation hasn't ended and its Lead's Agent Session is archived (ENG-1262). */
+export const useLeaderless = (hostKey: string, c: ConstellationRecord["constellation"]): boolean =>
+  useApp((s) =>
+    isLeaderless(c, s.hostModels[hostKey]?.sessions.get(c.leadSessionId)?.session.state)
+  );
 
 /** The rail's facts for one Constellation: worker liveness, receipts, the Lead's own context. */
 export const useFacts = (

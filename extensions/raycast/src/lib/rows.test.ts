@@ -89,7 +89,7 @@ test("approvals across Hosts list oldest first", () => {
   ]);
 });
 
-test("workspaces list by name with their agent sessions counted", () => {
+test("workspaces list in the user's order with their agent sessions counted (ENG-1755)", () => {
   const view = hostView(
     "mac",
     [
@@ -100,8 +100,8 @@ test("workspaces list by name with their agent sessions counted", () => {
   );
 
   expect(workspaceRows([view], null).map((r) => [r.workspace.name, r.sessionCount])).toEqual([
-    ["alpha", 0],
     ["zeta", 1],
+    ["alpha", 0],
   ]);
 });
 
@@ -116,4 +116,21 @@ test("P9-10: Raycast offers no Always Approve for attach", () => {
       })
     )
   ).toBe(false);
+});
+
+test("a Data Source's approval, which its own card remembers, offers no Always Approve (ENG-1793)", () => {
+  const read = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("s1", "r1", day(1))),
+    dataSource: {
+      sourceId: "app",
+      sourceName: "app",
+      engine: "postgres",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "reader",
+    },
+  });
+
+  expect(offersAlwaysAllow(read)).toBe(false);
 });

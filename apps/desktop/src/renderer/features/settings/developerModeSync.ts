@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useApp } from "../../shell/hooks.ts";
 import { hasClientCapability, polaris } from "../bridge.ts";
+import { showRefusal } from "../session/dispatch.ts";
 import { hostPublisher } from "./hostPublisher.ts";
 import type { HostDeveloperMode } from "./model/developerMode.ts";
 import { useSettings } from "./store.ts";
@@ -58,11 +59,15 @@ export const resetDeveloperModeSync = () => {
   developerModes.setState({}, true);
 };
 
-/** Overrides the Host's Polaris Workspace, or with null goes back to its git remote. */
-export const setPolarisWorkspace = async (hostKey: string, workspaceId: WorkspaceId | null) => {
-  const set = await polaris().request("developerMode.setWorkspace", { hostKey, workspaceId });
+/** Chooses the Host's Polaris Workspace; null goes back to its git remote, `off` to none. */
+export const setPolarisWorkspace = async (
+  hostKey: string,
+  choice: { readonly workspaceId: WorkspaceId | null; readonly off?: true }
+) => {
+  const set = await polaris().request("developerMode.setWorkspace", { hostKey, ...choice });
 
   if (set.ok) mark(hostKey, { kind: "mode", mode: set.value });
+  else showRefusal("Couldn't change the Polaris workspace", set.error, hostKey);
 };
 
 /** Mounted once in the app; idle unless the setting or the connected Hosts change. */

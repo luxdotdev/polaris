@@ -1,6 +1,7 @@
 import {
   Attempt,
   type AttemptId,
+  CheckReceipt,
   Claim,
   Constellation,
   type ConstellationCommand,
@@ -21,6 +22,7 @@ import {
   type SessionId,
   TaskDefinition,
   TaskProjection,
+  TaskSweep,
   WorkerActivity,
   WorkerLiveness,
   WorkerWaiting,
@@ -124,6 +126,19 @@ export const projectLoop = (
   });
 };
 
+const projectSweep = (sweep: TaskSweep, text: (value: string) => string): TaskSweep =>
+  TaskSweep.match(sweep, {
+    Paired: (paired): TaskSweep =>
+      TaskSweep.cases.Paired.make({
+        ...paired,
+        scope: text(paired.scope),
+        pairs: paired.pairs.map((pair) =>
+          pair.scope === undefined ? pair : { ...pair, scope: text(pair.scope) }
+        ),
+      }),
+    Pair: (pair): TaskSweep => TaskSweep.cases.Pair.make({ ...pair, scope: text(pair.scope) }),
+  });
+
 const projectTaskText = (
   allow: WorkerText,
   record: ConstellationRecord | undefined,
@@ -141,6 +156,7 @@ const projectTaskText = (
     criteria: task.criteria.map(text),
     area: task.area.map(text),
     group: task.group === null ? null : text(task.group),
+    sweep: task.sweep === null ? null : projectSweep(task.sweep, text),
     loop:
       task.loop === null
         ? null
@@ -230,6 +246,33 @@ export const claimMetadata = (claim: Claim) =>
     summary: PRIVATE_WORKER_TEXT,
   });
 
+/** What an Accept added to the Claim's receipts came from whoever accepted, not the worker. */
+const allowsAdded = (
+  allow: WorkerText,
+  { id, claim, receipts }: Attempt,
+  record: ConstellationRecord | undefined
+) =>
+  allowsSources(
+    allow,
+    record?.outcomeSources.get(id),
+    receipts.length > (claim?.receipts.length ?? 0)
+  );
+
+const acceptedReceipts = (allow: WorkerText, { claim, receipts }: Attempt, added: boolean) =>
+  receipts.filter(
+    (receipt, index) =>
+      (index < (claim?.receipts.length ?? 0) || added) &&
+      (!CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true))
+  );
+
+/** A failed check keeps its place in the count when its label is withheld. */
+const acceptedFailures = ({ claim, failedChecks }: Attempt, added: boolean) =>
+  added
+    ? failedChecks
+    : failedChecks.map((label) =>
+        claim?.receipts.some((receipt) => receipt.label === label) ? label : PRIVATE_WORKER_TEXT
+      );
+
 const projectAttempt = (
   allow: WorkerText,
   attempt: Attempt,
@@ -248,9 +291,12 @@ const projectAttempt = (
   const handedUpReason = handUpReason(record, attempt, allow);
   const inspection = projectInspection(attempt.inspection, allow);
   const visible = allow(sessionId, hasText);
+  const added = allowsAdded(allow, attempt, record);
+  const shownReceipts = visible ? acceptedReceipts(allow, attempt, added) : [];
 
   if (
     visible &&
+    shownReceipts.length === receipts.length &&
     reason === attempt.rejectionReason &&
     settled === attempt.settleReason &&
     handedUpReason === attempt.handedUpReason &&
@@ -265,8 +311,8 @@ const projectAttempt = (
     handedUpReason,
     inspection,
     claim: visible || claim == null ? claim : claimMetadata(claim),
-    receipts: visible ? receipts : [],
-    failedChecks: visible ? failedChecks : [],
+    receipts: shownReceipts,
+    failedChecks: visible ? acceptedFailures(attempt, added) : [],
     blockedReason: visible || blockedReason == null ? blockedReason : PRIVATE_WORKER_TEXT,
   });
 };
@@ -391,6 +437,7 @@ export const projectStatus = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     projections: result.projections.map((projection) => projectLiveness(projection, allow, source)),
     constellation: new Constellation({
       ...graphData(graph),

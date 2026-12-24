@@ -1,9 +1,13 @@
 import "../../../test/dom.testing.ts";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { encodePairingString, HostId, Pairing, PairingId } from "@polaris/protocol";
+import { CopyProvider } from "@polaris/ui";
 import { Schema } from "effect";
 import { inspectionView } from "../../../../shared/inspectionView.ts";
+import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { writeClipboard } from "../../clipboard.ts";
 import { Reveal } from "./Reveal.tsx";
 
 const TOKEN = "pol_ext_syntheticTestToken0123456789";
@@ -41,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  standInBridge(null);
 
   if (previous === undefined) Reflect.deleteProperty(Element.prototype, "getClientRects");
   else Object.defineProperty(Element.prototype, "getClientRects", previous);
@@ -62,4 +67,23 @@ test("the inspection outline of a pairing reveal never carries the pairing strin
   expect(view).toContain("div: [sensitive, not shown]");
   expect(view).toContain("Phone shortcuts is paired with Test Host");
   expect(view).toContain("[Copy]");
+});
+
+test("Copy writes the pairing string as a secret, never to the plain clipboard (V-333)", async () => {
+  const fake = installFakeBridge();
+
+  fake.answerOk("clipboard.write", null);
+  fake.answerOk("clipboard.writeSecret", null);
+
+  const view = render(
+    <CopyProvider write={writeClipboard}>
+      <Reveal paired={paired} hostLabel="Test Host" onDone={() => {}} />
+    </CopyProvider>
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Copy" }));
+  await view.findByText("Copied", { selector: "[role=status]" });
+
+  expect(fake.sent("clipboard.writeSecret")).toEqual([{ text: pairingString }]);
+  expect(fake.sent("clipboard.write")).toEqual([]);
 });

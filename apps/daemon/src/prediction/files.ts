@@ -1,18 +1,15 @@
-import { fstatSync, readSync, statSync } from "node:fs";
+import { type BigIntStats, fstatSync, readSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { sameFile } from "../files/sameFile.ts";
 import { openPinned } from "../languages/media/native.ts";
 import { within } from "../languages/trust/checkout.ts";
 import { parseOutline, type Outline } from "./outline.ts";
 
 const maxBytes = 131072;
 
-const sameFile = (a: ReturnType<typeof fstatSync>, b: ReturnType<typeof fstatSync>) =>
-  a.dev === b.dev &&
-  a.ino === b.ino &&
-  a.size === b.size &&
-  a.mtimeMs === b.mtimeMs &&
-  a.ctimeMs === b.ctimeMs;
+const unchanged = (a: BigIntStats, b: BigIntStats) =>
+  sameFile(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 
 /** Bounded, descriptor-relative reads reject symlink escapes and replaced roots. */
 export async function readSource(root: string, path: string, signal: AbortSignal) {
@@ -28,19 +25,20 @@ export async function readSource(root: string, path: string, signal: AbortSignal
     const pinned = openPinned(root, canonical);
 
     try {
-      if (pinned.root.dev !== rootBefore.dev || pinned.root.ino !== rootBefore.ino)
-        return undefined;
-      const before = fstatSync(pinned.fd);
+      if (!sameFile(pinned.root, rootBefore)) return undefined;
+      const before = fstatSync(pinned.fd, { bigint: true });
 
       if (!before.isFile() || before.size > maxBytes) return undefined;
-      const bytes = Buffer.alloc(Math.min(maxBytes + 1, before.size + 1));
+      const size = Number(before.size);
+      const bytes = Buffer.alloc(Math.min(maxBytes + 1, size + 1));
       const length = readSync(pinned.fd, bytes, 0, bytes.length, 0);
       signal.throwIfAborted();
 
-      if (length !== before.size || !sameFile(before, fstatSync(pinned.fd))) return undefined;
+      if (length !== size || !unchanged(before, fstatSync(pinned.fd, { bigint: true })))
+        return undefined;
       const after = statSync(root, { bigint: true });
 
-      if (after.dev !== rootBefore.dev || after.ino !== rootBefore.ino) return undefined;
+      if (!sameFile(after, rootBefore)) return undefined;
 
       return { path: canonical, text: bytes.subarray(0, length).toString("utf8") };
     } finally {

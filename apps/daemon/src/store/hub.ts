@@ -17,6 +17,8 @@ import type {
   TurnItem,
 } from "@polaris/protocol";
 import { type Cause, Data, Effect, Predicate, Queue, Stream } from "effect";
+import { type ReadModel, sessionOf } from "./model.ts";
+import { startupSessions } from "./startupSessions.ts";
 
 /** What subscribers receive: committed events, and ephemeral output deltas and item progress. */
 export type LiveItem =
@@ -264,3 +266,22 @@ export class LiveHub {
     }
   }
 }
+
+/** Publishes a committed event to its session's, spawning parent's and startup waiters' streams. */
+export const publishCommitted = (hub: LiveHub, envelope: EventEnvelope, model: ReadModel) => {
+  const event = envelope.event;
+  const sessionId = sessionOf(event);
+
+  const polarisParent = Predicate.isTagged(event, "SessionCreated")
+    ? event.session.subagent?.parentSessionId
+    : sessionId === null
+      ? undefined
+      : model.sessions.get(sessionId)?.session.subagent?.parentSessionId;
+
+  hub.publish(
+    LiveItem.Event(
+      polarisParent === undefined ? { envelope, sessionId } : { envelope, sessionId, polarisParent }
+    ),
+    startupSessions(event, model)
+  );
+};

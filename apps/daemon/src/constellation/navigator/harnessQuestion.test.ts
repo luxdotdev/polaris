@@ -9,13 +9,14 @@ import {
   MessageTarget,
   PersonId,
   RequestId,
+  type SessionState,
   Share,
   ShareId,
   SharePerson,
   ShareTarget,
   SHARE_ROLE_GRANTS,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
 import { awaitDelivery, wait, world } from "../delivery/testing.ts";
@@ -83,6 +84,78 @@ test("a question the Lead's Harness opens wakes the Navigator once, with its opt
     })
   );
 });
+
+const navigatorIs = (state: SessionState) =>
+  Effect.flatMap(EventStore, (store) =>
+    store.commit({
+      commandId: null,
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.SessionStateChanged.make({ sessionId: NAV, state, reason: null }),
+        ]),
+    })
+  );
+
+const notices = Effect.flatMap(EventStore, (store) =>
+  Effect.gen(function* () {
+    const { sequence } = yield* store.model;
+
+    const rows = yield* store.readEvents({
+      after: 0,
+      upTo: sequence,
+      sessionId: LEAD,
+      eventTypes: ["SessionNotified"],
+    });
+
+    return rows.flatMap(({ event }) =>
+      Predicate.isTagged(event, "SessionNotified") ? [event.notification] : []
+    );
+  })
+);
+
+test.each(["dormant", "failed", "limited", "archived"] as const)(
+  "a question opened while the Navigator is %s notifies the user, once (ENG-1778)",
+  async (state) => {
+    const w = world(":memory:", { canSteer: false });
+    await w.run(
+      Effect.gen(function* () {
+        yield* kickoff;
+        const delivery = yield* ConstellationDelivery;
+        yield* delivery.start();
+        yield* navigatorIs(state);
+        yield* opens();
+        yield* relayed(1);
+        // Another question scans the first again.
+        yield* opens({ id: RequestId.make("second"), title: "Ship it?", questions: [] });
+        yield* relayed(2);
+
+        const sent = yield* notices;
+        expect(sent.map(({ title }) => title)).toEqual(["The Lead asks you", "The Lead asks you"]);
+        expect(sent[0]!.body).toContain("Which bucket holds the export?");
+        expect(sent[1]!.body).toContain("Ship it?");
+        expect((yield* owed).every(({ text }) => text?.includes("You were away"))).toBe(true);
+      })
+    );
+  }
+);
+
+test.each(["idle", "working", "needs-you"] as const)(
+  "a question opened while the Navigator is %s stays with it",
+  async (state) => {
+    const w = world(":memory:", { canSteer: false });
+    await w.run(
+      Effect.gen(function* () {
+        yield* kickoff;
+        const delivery = yield* ConstellationDelivery;
+        yield* delivery.start();
+        yield* navigatorIs(state);
+        yield* opens();
+        yield* relayed(1);
+        expect(yield* notices).toEqual([]);
+      })
+    );
+  }
+);
 
 test("a question opened before the Daemon started is told at startup", async () => {
   const w = world(":memory:", { canSteer: false });

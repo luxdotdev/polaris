@@ -713,21 +713,21 @@ Sweeps, new records, proof, suggested fixes, commits, merges and `known` write i
 | `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works, or before the session became a pair; `sweep_start` closes it and starts a new one. When another session has taken over the pair, `sweep_start` itself fails with this code: use the session now assigned to the pair. |
 | `E-UNKNOWN` | No vulnerability or sweep by that id that the caller can read. It names the checkout that holds one only when the caller may read that checkout. |
 | `E-CHECKOUT-UNKNOWN` | No checkout of this workspace holds the named sweep handle. |
-| `E-CHECKOUT-UNSUPPORTED` | The session runs in a review checkout or an unidentified checkout, which cannot use the vulnerability tools. |
+| `E-CHECKOUT-UNSUPPORTED` | The session runs in a review checkout or an unidentified checkout, which cannot use the vulnerability tools. Or a loop's worker called `sweep_start` outside its task's checkout, where the loop would not count the sweep. |
 | `E-OTHER-CHECKOUT` | The record is in another checkout, where only `fix` and `proposeDismissal` are accepted from `vulnerability_record`. |
 | `E-NOT-OPEN` | The action needs an open vulnerability. |
 | `E-EMPTY` | An update with nothing to change (an empty `proof` or `commits` counts as nothing). |
 | `E-CONTRADICTION` | `noLongerFinds` names a vulnerability that this sweep found. |
 | `E-FIXED`, `E-USER-ONLY` | A merge would reopen a fixed vulnerability that no later sweep found, or would undo the user's or a lead's dismissal. An agent never merges a record a lead dismissed, even when nothing would change status. |
 | `E-MERGED`, `E-SAME` | The vulnerability was already merged, or merges into itself. |
-| `E-SWEEP-INDEPENDENT` | Blocked by running paired sweeps: changing or merging a record a running review's pairs found; any merge by a pair (or a subagent under one) while its review runs; a confined pair passing `checkout` to `vulnerabilities`; any `vulnerability_dismiss` from a confined pair, whatever the id; or a lead dismissing a record under a running review. See [Paired sweeps](#paired-sweeps). |
+| `E-SWEEP-INDEPENDENT` | Blocked by running paired sweeps: changing or merging a record a running review's pairs found; any merge by a pair (or a subagent under one) while its review runs; a confined pair passing `checkout` to `vulnerabilities`; any `vulnerability_dismiss` from a confined pair, whatever the id; or a lead dismissing a record under a running review; or `sweep_start` from a session under a pair, or one the daemon can't trace, while a round runs. See [Paired sweeps](#paired-sweeps). |
 | `E-WRITE-UNAVAILABLE` | The change could not be applied because the stored record differs from what the caller sees (for example, a running round's unpublished re-find, confirmation or merge); nothing was recorded. It names nothing hidden. Every agent command is decided from the caller's own view, and this is the one refusal when the stored record differs. |
 | `E-LEAD-ONLY` | Only the lead of an open, unpaused constellation dismisses on its own, from its own top-level turn. Also returned when the call came from a harness subagent, when the daemon couldn't confirm the call's origin, or on a harness it can't check (it checks Claude Code, Codex and OpenCode). |
 | `E-LEAD-SCOPE` | The record, or one merged into it, was not first found by a sweep attributed to the caller's constellation; it is credited to two open constellations the caller leads; a loop of another open constellation counts it; or the constellations it leads are in another workspace. |
 | `E-USER-REOPENED` | The user reopened the record; only the user dismisses it now. |
 | `E-NOTE-REQUIRED` | A lead's dismissal needs a non-blank note. |
-| `E-TOO-LARGE` | The workspace's list, or a checkout's book holding the record, would grow past 8 MiB; or `sweep_finish`'s `clean` or `notChecked` totals over 8,000 characters. A bare `sweep_finish` (empty `clean` and `notChecked`, no `noLongerFinds`) always ends the sweep. |
-| `E-IMPORT` | The report could not be read or imported, a field passes its limit, or the import would pass 8 MiB. |
+| `E-TOO-LARGE` | The workspace's list, or a checkout's book holding the record, would grow past 8 MiB; the calling session's own sweeps and the records it found first would pass 4 MiB of one; or `sweep_finish`'s `clean` or `notChecked` totals over 8,000 characters. A bare `sweep_finish` (empty `clean` and `notChecked`, no `noLongerFinds`) always ends the sweep. |
+| `E-IMPORT` | The report could not be read or imported, a field passes its limit, or the import would pass 8 MiB, or the calling session's 4 MiB share. |
 | `E-NOT-FOUND` | The calling session or its workspace is not on this host. |
 | `E-START-FIRST` | `vulnerability_dismiss` preloaded on a Codex plain session before `plan` starts a constellation. |
 
@@ -802,7 +802,7 @@ Ends the running sweep and records its coverage.
 | `noLongerFinds` | up to 200 vulnerability ids | no | Earlier open vulnerabilities in the scope that it looked for and no longer finds. |
 | `requestId` | string | no | |
 
-For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's. Naming a record in another checkout fails with `E-UNKNOWN` naming that checkout (when the caller may read it).
+For each id in `noLongerFinds`, the result says Fixed, or why it stays open. It becomes Fixed only when a fix was recorded before this sweep started, on a different harness or model from this sweep's, by a session outside this one's chain of starters and subagent parents. Naming a record in another checkout fails with `E-UNKNOWN` naming that checkout (when the caller may read it).
 
 ### `vulnerabilities`
 
@@ -952,6 +952,8 @@ Changes the constellation's state. Also takes `requestId`.
 | `Pause`, `Resume`, `Complete`, `Archive` | none |
 | `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
 
+Only the user resumes a constellation the user paused: a lead's `Resume` is refused with `E-AUTHORITY`. A lead can resume one it paused itself.
+
 ### `loop`
 
 Acts on a loop by its task id. See [Loops](/docs/loops).
@@ -1002,7 +1004,7 @@ Reads a worker's recent turns as compact text.
 | `turns` | integer, 1–10 | no | Default 2. |
 | `since` | integer, ≥ 1 | no | Page back from this turn number. |
 
-The text is at most 16,000 characters. It reads workers on the lead's host only. A worker on another host is `E-NOT-HERE`.
+The text is at most 16,000 characters. It reads workers on the lead's host only. A worker on another host is `E-NOT-HERE`. A paired sweep's worker is `E-SWEEP-INDEPENDENT` until its review task settles; `status` shows its state meanwhile.
 
 ### `status`
 
@@ -1138,7 +1140,14 @@ While the review task runs, a pair's worker works alone. It sees nothing that on
 | `scope: "self"` on the trace tools | `E-TRACE-UNAVAILABLE`. |
 | `daemon_logs`, `desktop_view`, `profile { self: true }` (and `profile { id }` on a self-profile) | `E-SWEEP-INDEPENDENT`. |
 
-Everything opens again when the review task settles.
+Every other agent, the lead included, is held from the pairs' work too. Until the review task settles:
+
+- `read_worker`, `read_history`, `search_history` and `origins` leave out or refuse (`E-SWEEP-INDEPENDENT`) a pair's turns. `sessions` lists a pair's session with its state and a neutral title.
+- `status` shows each pair's state, and holds what the pairs agree on.
+- `query` and `describe` on the daemon's own databases are `E-DATA-DENIED`, and `desktop_view` is `E-SWEEP-INDEPENDENT`.
+- No agent can fork a pair's session or open its changes.
+
+You see everything in the app. Everything opens again when the review task settles.
 
 ## Inspector
 
@@ -1175,6 +1184,7 @@ Reads the connected Desktop App's current view as an outline: each window's titl
 - It leaves out input values, drafts and hidden elements.
 - With several Desktop Apps, it reads the one that connected last.
 - The read expires after five seconds. The result is at most 16,000 characters: windows past the cap are left out whole and named.
+- While paired sweeps run on the host, no agent can read it (`E-SWEEP-INDEPENDENT`), since it can show a pair's work.
 - With no Desktop App connected, the call fails and asks you to have the user open it.
 
 ## Other tool servers

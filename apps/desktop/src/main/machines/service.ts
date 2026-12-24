@@ -47,7 +47,7 @@ import {
   isStartWork,
   stepInstall,
 } from "./installFlow.ts";
-import { channelActivity, unmanagedLocal, unsupportedMessage } from "./channels.ts";
+import { channelActivity, unresolvedLocal, unsupportedMessage } from "./channels.ts";
 import { applyWork, failureMessage, planFor, startDaemon } from "./remote.ts";
 import { previewOver, restartOver } from "./restart.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "../../shared/restart.ts";
@@ -223,7 +223,7 @@ const makeMachines = Effect.fnUntraced(function* (input: MachinesInput) {
 
     return Effect.flatMap(local.current, (daemon) =>
       Option.match(daemon, {
-        onNone: () => fail(unmanagedLocal(copy)),
+        onNone: () => fail(unresolvedLocal(copy)),
         onSome: (found) => Effect.succeed(localTarget(found)),
       })
     );

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { LessonId, LessonRevision } from "@polaris/protocol";
-import { Schema } from "effect";
-import { inputDecodeOptions } from "../inputIssues.ts";
+import { Result, Schema } from "effect";
+import { decodeToolInput, inputDecodeOptions } from "../inputIssues.ts";
 import { memoryCatalog } from "./memoryCatalog.ts";
 import { jsonSchema } from "./shared.ts";
 
@@ -55,4 +55,15 @@ test.each([
 
 test.each(Object.values(memoryCatalog))("$name advertises a closed, flat SDK input", (tool) => {
   expect(jsonSchema(tool.input)).toMatchObject({ type: "object", additionalProperties: false });
+});
+
+test("V-61: remember says why it refuses hidden characters, without repeating them", () => {
+  const input = { ...content, body: "Check the\u202E lockfile." };
+  const refused = decodeToolInput("remember", memoryCatalog.remember.input, input);
+  const { message, fix } = Result.getOrThrow(Result.flip(refused));
+
+  expect(message).toStartWith("Invalid input for remember: body got a string of 20 characters");
+  expect(message).toInclude("without hidden or direction-changing characters");
+  expect(fix).toInclude("without hidden or direction-changing characters");
+  expect(message + fix).not.toMatch(/\u202E|lockfile/u);
 });

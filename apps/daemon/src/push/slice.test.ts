@@ -250,10 +250,27 @@ test("a step and a need name their session's Harness; the newest working session
   expect(slice.celestials).toEqual(["claude/giant", "opencode/storm", "codex/twin-ring"]);
 });
 
-test("P9-10: attach Live Activity opens the app instead of offering Always here", () => {
+test.each([
+  [
+    "an attach (P9-10)",
+    { profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 } },
+  ],
+  [
+    "a Grant asked each time (ENG-1793)",
+    {
+      kind: "grant",
+      grant: {
+        kind: "schedule",
+        action: "schedules.cancel",
+        targetSessionId: null,
+        rememberable: false,
+      },
+    },
+  ],
+])("the Live Activity opens the app for %s instead of offering Always here", (_case, extra) => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
-    ...Schema.encodeSync(ApprovalRequest)(approval("attach")),
-    profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+    ...Schema.encodeSync(ApprovalRequest)(approval("once")),
+    ...extra,
   });
 
   const state = fold([

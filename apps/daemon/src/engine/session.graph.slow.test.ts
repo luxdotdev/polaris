@@ -21,18 +21,7 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import {
-  Clock,
-  type Context,
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Latch,
-  Layer,
-  Result,
-  Scope,
-} from "effect";
+import { Clock, type Context, Deferred, Effect, Exit, Latch, Layer, Result, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -40,6 +29,8 @@ import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { checkSessionSafety, checkTurnHistory } from "../verification/engine.invariants.testing.ts";
 import { abstractEvent } from "../verification/engine.reference.testing.ts";
 import { nativeWorkerFixture } from "./session.native.testing.ts";
+import { INTERRUPT_GRACE, replayClock } from "./session.clock.testing.ts";
+import { modelShares, queueCommand } from "./session.queue.testing.ts";
 import { decideSession } from "./session.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -54,7 +45,6 @@ import {
   observe,
   observeModel,
   pathsFor,
-  AT,
   BACKGROUND_COMMAND,
   REJECTED_RESET_HINTS,
   resetHintOf,
@@ -66,9 +56,6 @@ import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from ".
 import { stillWaiting } from "../../../../tooling/test/stillWaiting.ts";
 
 const PARENT = SessionId.make("s-parent");
-
-/** A distinct duration lets the fixture control only Stop's grace, not the Engine's other clocks. */
-const INTERRUPT_GRACE = Duration.millis(271);
 
 type Env = Engine | EventStore;
 
@@ -86,25 +73,6 @@ const accept = (turn: "first" | "last", refused = false): CommandCheck => ({
     }),
   refused,
 });
-
-/** Keep timestamps at the model's wall time; only the Stop grace needs a controlled tick. */
-const replayClock = (live: Clock.Clock, grace: () => Latch.Latch): Clock.Clock => {
-  const millis = Date.parse(AT);
-  const nanos = BigInt(millis) * 1_000_000n;
-
-  return {
-    currentTimeMillisUnsafe: () => millis,
-    currentTimeMillis: Effect.succeed(millis),
-    currentTimeNanosUnsafe: () => nanos,
-    currentTimeNanos: Effect.succeed(nanos),
-    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
-    monotonicTimeNanos: live.monotonicTimeNanos,
-    sleep: (duration) =>
-      Duration.toMillis(duration) === Duration.toMillis(INTERRUPT_GRACE)
-        ? Effect.suspend(() => grace().await)
-        : live.sleep(duration),
-  };
-};
 
 /** Replays `steps` against a fresh Engine, checking it against the model after each. */
 const replay = (
@@ -164,7 +132,7 @@ const replay = (
             : first.pipe(Effect.andThen(store.commit(input)));
         },
       }),
-    }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
+    }).pipe(Layer.provide(modelShares(options)), Layer.provide(Layer.succeed(Clock.Clock)(clock)));
 
     let scope = yield* Scope.make();
     yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
@@ -329,6 +297,10 @@ const replay = (
             return yield* dispatch(
               Command.cases.SendTurn.make({ sessionId: SESSION, prompt: "model", attachments: [] })
             );
+          case "queue":
+            return yield* dispatch(queueCommand(options));
+          case "resumeQueue":
+            return yield* dispatch(Command.cases.ResumeQueue.make({ sessionId: SESSION }));
           case "continue":
             return yield* dispatch(Command.cases.Continue.make({ sessionId: SESSION }));
           case "retry":
@@ -745,6 +717,27 @@ test("a native background report starts a fresh Turn from Limited", async () => 
   );
 }, 60_000);
 
+test.each(["shared", "feedback", undefined] as const)(
+  "a Turn queued behind one the Harness started waits for its end (%s)",
+  async (queues) => {
+    const options: ModelOptions = queues === undefined ? claude : { ...claude, queues };
+
+    // A shared session's ordinary send steers a Harness-started Turn, so its queue starts paused.
+    const types: ReadonlyArray<Step["type"]> =
+      queues === "shared"
+        ? ["start", "send", "interrupt", "resumeQueue", "send", "complete", "complete"]
+        : ["start", "complete", "backgroundTurn", "queue", "complete", "complete"];
+
+    await Effect.runPromise(
+      replay(
+        options,
+        types.map((type) => ({ type }))
+      )
+    );
+  },
+  60_000
+);
+
 const quotaOwner = AttemptId.make("quota-owner");
 
 for (const [label, worker] of [
@@ -787,8 +780,8 @@ for (const [label, worker] of [
 }
 
 const suites: ReadonlyArray<ModelOptions> = [
-  { harness: "claude", liveCoAttach: false, switchModel: true },
-  { harness: "codex", liveCoAttach: true, switchModel: true },
+  { harness: "claude", liveCoAttach: false, switchModel: true, queues: "shared" },
+  { harness: "codex", liveCoAttach: true, switchModel: true, queues: "feedback" },
 ];
 
 for (const options of suites) {

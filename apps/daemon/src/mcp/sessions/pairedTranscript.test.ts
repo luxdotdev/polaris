@@ -3,7 +3,13 @@
  * as `read_history`, so a running pair never reads its sibling pair's Turns.
  */
 import { expect, test } from "bun:test";
-import { ConstellationResult, DomainEvent, type SessionId, TurnItem } from "@polaris/protocol";
+import {
+  ConstellationEvent,
+  ConstellationResult,
+  DomainEvent,
+  type SessionId,
+  TurnItem,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { finish, send } from "../../constellation/delivery/testing.ts";
 import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
@@ -59,6 +65,20 @@ const pairedWorld = Effect.gen(function* () {
   return store;
 });
 
+/** The user stops the Constellation, so no Round runs. */
+const settle = (store: EventStore["Service"]) =>
+  store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.map(store.model, (model) => [
+        ConstellationEvent.cases.ConstellationStateChanged.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          state: "archived",
+        }),
+      ]),
+  });
+
 test("sessionTools.transcript withholds a sibling pair's Turns as read_history does", () =>
   run(
     Effect.gen(function* () {
@@ -70,10 +90,47 @@ test("sessionTools.transcript withholds a sibling pair's Turns as read_history d
       expect(history).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
       expect(transcript).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
 
-      // The Lead, no pair, still reads every pair while they sweep.
+      // The Lead reads a pair's Turns once the Round settles, not before (V-403).
+      expect(yield* tools.transcript(LEAD, TWO, readOne)).toEqual(history);
+
+      // Whichever Turns are asked for, the answer never says how many there are.
+      for (const page of [
+        { turns: 10, since: 1 },
+        { turns: 1, since: 2 },
+        { turns: 1, since: 99 },
+      ])
+        expect(yield* tools.transcript(LEAD, TWO, page)).toEqual(history);
+
+      yield* settle(store);
       const lead = yield* tools.transcript(LEAD, TWO, readOne);
 
       expect(HistoryOutcome.$is("Text")(lead) && lead.text).toContain(SECRET);
+    })
+  ));
+
+test("sessions lists a running pair by its state, under no title its Turns gave it (V-403)", () =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* pairedWorld;
+
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionRenamed.make({ sessionId: TWO, title: SECRET }),
+          ]),
+      });
+
+      const listed = (query: string | null) =>
+        sessionTools(store).listSessions(LEAD, { scope: "workspace", query, limit: 10 });
+
+      const all = yield* listed(null);
+      const searched = yield* listed("injection");
+
+      expect(HistoryOutcome.$is("Text")(all) && all.text).toContain(
+        `${TWO} · "Paired Sweep for SR" · claude · idle`
+      );
+      expect(HistoryOutcome.$is("Text")(searched) && searched.text).toStartWith("0 sessions");
     })
   ));
 
@@ -122,7 +179,11 @@ test("read_worker answers a Lead that is also a running pair E-SWEEP-INDEPENDENT
 
       const asLead = yield* readWorker(store, LEAD, TWO);
 
-      expect(asLead.isError).toBe(false);
-      expect(asLead.text).toContain(SECRET);
+      expect(asLead).toEqual(asPair);
+      yield* settle(store);
+      const settled = yield* readWorker(store, LEAD, TWO);
+
+      expect(settled.isError).toBe(false);
+      expect(settled.text).toContain(SECRET);
     })
   ));

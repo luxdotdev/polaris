@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SessionId, WorkspaceId } from "@polaris/protocol";
+import { type ConstellationState, SessionId, WorkspaceId } from "@polaris/protocol";
 import { hostModel } from "../../../routes/fixtures.testing.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import type { SessionData } from "../../../store/plain.ts";
@@ -16,7 +16,12 @@ const entry = (id: string, fields: Partial<SessionData> = {}): SessionEntry => (
   session: { ...base.session, id: SessionId.make(id), title: id, state: "archived", ...fields },
 });
 
-const view = (name: string, state: string, lead: string, workers: ReadonlyArray<string> = []) => ({
+const view = (
+  name: string,
+  state: ConstellationState,
+  lead: string,
+  workers: ReadonlyArray<string> = []
+) => ({
   constellation: {
     name,
     state,

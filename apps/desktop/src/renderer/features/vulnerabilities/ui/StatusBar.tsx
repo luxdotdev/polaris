@@ -5,7 +5,8 @@ import { useBooksSupported } from "../data/hooks.tsx";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
 
 export const VulnerabilitiesStatusBar = ({ at }: { readonly at: VulnerabilitiesAt }) => {
-  // A Daemon with books also lets a constellation's lead dismiss its own loop's records (ADR 0146).
+  // A Daemon with books lets a lead dismiss its own loop's records, on the harnesses it can check
+  // the call on (ADR 0146, `leadDismissCall.ts`).
   const books = useBooksSupported(at.hostKey);
   const label = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label);
 
@@ -31,7 +32,7 @@ export const VulnerabilitiesStatusBar = ({ at }: { readonly at: VulnerabilitiesA
       </span>
       <span className="ml-auto shrink-0">
         {books
-          ? "You or a constellation’s lead can dismiss · agents can propose"
+          ? "You, or a lead on Claude Code, Codex or OpenCode, can dismiss · agents can propose"
           : "Only you can dismiss · agents can propose"}
       </span>
     </div>

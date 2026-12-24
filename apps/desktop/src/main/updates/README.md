@@ -16,6 +16,7 @@ comes from Electron's `process.getSystemVersion()`, never the Darwin kernel.
 a Channel saves it, drops a download still in progress (Squirrel's staged Update stays)
 and checks at once; an answer from the Channel just left is dropped. Back on Stable, a
 Nightly is never replaced by an older or same-core Stable: About waits for a newer one.
+A Nightly Squirrel staged before the switch still installs on quit, and About says so.
 A request already sent can finish after opt-out; the next request omits the ID.
 
 Polaris downloads the Update itself (ADR 0116). `index.ts` asks the feed, then

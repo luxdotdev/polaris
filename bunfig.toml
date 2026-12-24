@@ -1,3 +1,4 @@
-# `bun test <path>` from the repository root: the temp root and POLARIS_HOME (ENG-826).
+# `bun test <path>` from the repository root: the temp root and POLARIS_HOME (ENG-826), and the
+# native packages' stand-in the Mobile App's tests render over (ENG-1759).
 [test]
-preload = ["./tooling/test/tmpdir.ts"]
+preload = ["./tooling/test/tmpdir.ts", "./apps/mobile/src/runtime/native.preload.ts"]

@@ -65,7 +65,7 @@ export const ClaimInput = Schema.Struct({
   ),
   notDone: none(F.notDone, "What the brief asked for that you didn't do or run."),
   followups: none(F.followups, "Work for later."),
-  questions: none(F.questions, "Questions for the reviewer."),
+  questions: none(F.questions, "Questions for the reviewer; an id is q and a number, such as q1."),
   outsideArea: none(F.outsideArea, "Paths you changed outside your Area, each with a reason."),
   decisions: none(F.decisions, "Choices the reviewer should know."),
   summary: F.summary,

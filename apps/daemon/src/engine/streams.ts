@@ -129,6 +129,8 @@ const summaryOf = (
   children: ReadonlyArray<SessionRecord>,
   withPolarisRoster: boolean
 ) => {
+  const latestTurnId = record.turns.at(-1)?.id;
+
   const fields = {
     session: markedWorker(record.session, workers),
     pendingApprovals: pendingFor(record, capabilities, children),
@@ -144,6 +146,7 @@ const summaryOf = (
           })
         : []),
     ],
+    ...(latestTurnId === undefined ? undefined : { latestTurnId }),
   };
 
   // Only a Client that gets `SessionSeenChanged` can keep Unseen current.

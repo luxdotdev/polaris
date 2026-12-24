@@ -220,6 +220,7 @@ export interface FeedbackDialogProps {
 export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNode => {
   const text = useFeedback((s) => s.text);
   const crashSignature = useFeedback((s) => s.opening.crashSignature);
+  const crashOrigin = useFeedback((s) => s.opening.crashOrigin);
   const includeDiagnostics = useFeedback((s) => s.includeDiagnostics);
   const anonymous = useFeedback((s) => s.anonymous);
   const sending = useFeedback((s) => s.pending !== null);
@@ -240,7 +241,9 @@ export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNod
   };
 
   const draft: FeedbackDraft | null =
-    chosen === null || crashSignature === undefined ? chosen : { ...chosen, crashSignature };
+    chosen === null || crashSignature === undefined
+      ? chosen
+      : { ...chosen, crashSignature, ...(crashOrigin && { crashOrigin }) };
 
   const send = async () => {
     if (!ready || draft === null) return;

@@ -24,6 +24,7 @@ import {
 import {
   type RemoteCaller,
   type RemotePorts,
+  remoteHold,
   sessionName,
   sessionRef,
   startedBy,
@@ -206,7 +207,9 @@ const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSess
   const earlier = turns[0]?.index ?? 0;
 
   return (budget: number) => {
-    const text = transcriptText(`${session.title} · ${session.harness}`, entries, budget);
+    const text = transcriptText(`${session.title} · ${session.harness}`, entries, {
+      limit: budget,
+    });
 
     return earlier > 0
       ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
@@ -283,13 +286,25 @@ const render = Effect.fnUntraced(function* (
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const canSend = maySend(caller, session);
-  const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now(), canSend);
+
+  const { review, shown } = (yield* remoteHold(model))(session);
+
+  // An Approval's title quotes what the pair is doing.
+  const title = review === null ? (pending?.title ?? null) : null;
+  const lines = linesFor(session, label, title, wait, Date.now(), canSend);
 
   const ref = sessionRef(
-    session,
+    shown,
     model.workspaces.get(session.workspaceId)?.name ?? "",
     caller.agent
   );
+
+  if (review !== null)
+    return ok(
+      `${lines.first}\n\nIt sweeps for ${review}: no agent reads its transcript or changes until ${review} settles.`,
+      lines.next,
+      ref
+    );
 
   const changes = yield* sessionChanges(ports, session);
   const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;

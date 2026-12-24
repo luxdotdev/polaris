@@ -9,7 +9,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { clipText } from "../agentText.ts";
 import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
-import { loopNotificationLine } from "../loop/format.ts";
+import { type LeadNames, loopNotificationLine } from "../loop/format.ts";
 import { questionRef } from "../plan.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
@@ -107,7 +107,11 @@ const settledLine = (
   return `${task}: ${i.state}.`;
 };
 
-const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => {
+const fullLine = (
+  record: ConstellationRecord,
+  n: ConstellationNotification,
+  constellations?: LeadNames["constellations"]
+) => {
   const worker = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
   return Match.value(n.item).pipe(
@@ -159,7 +163,14 @@ const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => 
       (i) =>
         `${worker(i.attemptId)} received an answer${i.actor == null ? "" : ` from ${userName(i.actor)}`} to ${questionRef(i.questionId)}: ${line(i.text)}`
     ),
-    Match.tag("Loop", (i) => loopNotificationLine(record, i)),
+    Match.tag("Loop", (i) =>
+      loopNotificationLine(
+        record,
+        i,
+        undefined,
+        constellations === undefined ? undefined : { constellations }
+      )
+    ),
     Match.exhaustive
   );
 };
@@ -167,8 +178,12 @@ const fullLine = (record: ConstellationRecord, n: ConstellationNotification) => 
 /** One update's share of a digest: a question, reason or proposal of ordinary size is whole. */
 const LINE_CHARS = 8_000;
 
-export const notificationLine = (record: ConstellationRecord, n: ConstellationNotification) =>
-  clipText(fullLine(record, n), LINE_CHARS, "status or logbook_read has the rest");
+export const notificationLine = (
+  record: ConstellationRecord,
+  n: ConstellationNotification,
+  constellations?: LeadNames["constellations"]
+) =>
+  clipText(fullLine(record, n, constellations), LINE_CHARS, "status or logbook_read has the rest");
 
 /** What a digest's updates may hold together. */
 const DIGEST_CHARS = 64_000;

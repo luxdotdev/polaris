@@ -25,6 +25,7 @@ import { sessionTrailers, withTrailers } from "../coAuthors/index.ts";
 import { gitText } from "../git/git.ts";
 import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { userTurnNumber } from "../store/userTurns.ts";
 import { finalReply } from "../engine/fork.ts";
 import {
   branchExists,
@@ -65,7 +66,7 @@ const turnTitle = (prompt: string) => {
 
 const plan = (ctx: AcceptContext) =>
   Effect.gen(function* () {
-    const { root, range } = ctx;
+    const { root, userTurns } = ctx;
     const store = yield* EventStore;
     const turns = yield* ownTurns(store, ctx);
     const whole = yield* wholeChange(store, ctx, turns);
@@ -83,15 +84,16 @@ const plan = (ctx: AcceptContext) =>
       return new AcceptPlan({
         sessionId: ctx.record.session.id,
         root,
-        turns: turns.map(
-          (t, i) =>
-            new AcceptTurn({
-              turnId: t.turnId,
-              index: t.index,
-              title: turnTitle(range[i]?.prompt ?? ""),
-              files: stats[i]?.files ?? 0,
-            })
-        ),
+        turns: userTurns.map((userTurn, i) => {
+          const last = userTurn.turns.at(-1)!;
+
+          return new AcceptTurn({
+            turnId: last.id,
+            index: last.index,
+            title: turnTitle(userTurn.prompt),
+            files: stats[i]?.files ?? 0,
+          });
+        }),
         laterTurns: ctx.later.length,
         branch,
         defaultBranch: await defaultBranch(root, remote?.name ?? null),
@@ -115,11 +117,11 @@ const refusal = (ctx: AcceptContext): string | null => {
   }
 
   if (accepted === null || accepted < ctx.through.index) {
-    return `accept the Turns through Turn ${ctx.through.index + 1} first`;
+    return `accept the Turns through Turn ${userTurnNumber(ctx.through)} first`;
   }
 
   return ctx.range.length === 0
-    ? `the Turns through Turn ${ctx.through.index + 1} are already committed`
+    ? `the Turns through Turn ${userTurnNumber(ctx.through)} are already committed`
     : null;
 };
 
@@ -178,7 +180,7 @@ const commit = (ctx: AcceptContext, payload: CommitPayload) =>
             },
           ]
         : yield* Effect.forEach(turns, (turn, i) =>
-            Effect.map(credit(ctx.range.slice(i, i + 1)), (trailers) => ({
+            Effect.map(credit(ctx.userTurns[i]?.turns ?? []), (trailers) => ({
               turns: [turn],
               message: withTrailers(
                 message(payload.turnTitles[i]?.trim() || payload.title, ""),
@@ -213,10 +215,12 @@ const draft = (ctx: AcceptContext) =>
     const store = yield* EventStore;
     const registry = yield* HarnessRegistry;
     const model = yield* store.model;
-    const whole = yield* wholeChange(store, ctx, yield* checkpointed(ctx.root, ctx.range));
+    const whole = yield* wholeChange(store, ctx, yield* checkpointed(ctx.root, ctx.userTurns));
 
     if (whole === null) {
-      return yield* refuse(`the Turns through Turn ${ctx.through.index + 1} are already committed`);
+      return yield* refuse(
+        `the Turns through Turn ${userTurnNumber(ctx.through)} are already committed`
+      );
     }
 
     const items = yield* store
@@ -231,10 +235,10 @@ const draft = (ctx: AcceptContext) =>
 
     const input = {
       session: ctx.record.session,
-      turns: ctx.range.map((t) => ({
-        index: t.index,
-        prompt: t.prompt,
-        reply: finalReply(items.get(t.id)),
+      turns: ctx.userTurns.map(({ number, prompt, turns }) => ({
+        number,
+        prompt,
+        reply: turns.flatMap((t) => finalReply(items.get(t.id)) ?? []).join("\n\n") || null,
       })),
       stat,
     };

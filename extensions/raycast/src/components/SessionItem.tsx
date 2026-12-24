@@ -1,10 +1,10 @@
 // Portions adapted from raycast/extensions@3048c09 zed-recent-projects/src/search.tsx (MIT)
 /** One Agent Session in a list: its state, Workspace, Host and last Turn, and what you can do. */
 import { Action, ActionPanel, Icon, Keyboard, List } from "@raycast/api";
-import { harnessEntry } from "@polaris/sdk";
+import { approveLabel, harnessEntry } from "@polaris/sdk";
 import { usePolaris } from "../polaris.tsx";
 import { permissionModeLabel, STATE_LABEL } from "../lib/copy.ts";
-import { canSendTurn } from "../lib/actions.ts";
+import { canSendTurn, interruptTurn } from "../lib/actions.ts";
 import { sessionLink } from "../lib/links.ts";
 import { fence, plain, quote } from "../lib/markdown.ts";
 import type { SessionRow } from "../lib/rows.ts";
@@ -96,13 +96,13 @@ const ApprovalActions = (props: { readonly row: SessionRow }) => {
       kind === "allow"
         ? { progress: "Approving…", done: "Approved", action: "approve", hostName }
         : { progress: "Denying…", done: "Denied", action: "deny", hostName },
-      () => client.respondToApproval(hostId, entry.session.id, approval.id, { kind })
+      () => client.respondToApproval(hostId, entry.session.id, approval, { kind })
     );
 
   return (
     <>
       <Action
-        title="Approve"
+        title={approveLabel(approval)}
         icon={Icon.Check}
         shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
         onAction={() => void respond("allow")}
@@ -158,7 +158,7 @@ export const SessionActions = (props: {
                   action: "interrupt",
                   hostName: row.hostName,
                 },
-                () => client.interrupt(row.hostId, session.id)
+                () => interruptTurn(client, row)
               )
             }
           />

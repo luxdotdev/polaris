@@ -63,10 +63,17 @@ export const scheduleDefaults = Layer.fresh(ScheduleRpcHandlers).pipe(
   Layer.provide(Layer.merge(Schedules.layerUnavailable, ScheduleTimeReader.layerUnavailable))
 );
 
+/** Loads the time reader on first use; a test provides a load that fails. */
+export const TimeReaderModule = Context.Reference("polaris/ScheduleTimeReaderModule", {
+  defaultValue: () => () => import("./timeReader/service.ts"),
+});
+
 const lazyTimeReader = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
     const context =
       yield* Effect.context<Layer.Services<ReturnType<typeof scheduleTimeReaderLive>>>();
+
+    const loadModule = yield* TimeReaderModule;
 
     const unavailable = () =>
       new ScheduleTimeReaderUnavailable({ message: "Could not load the Schedule time reader." });
@@ -74,7 +81,7 @@ const lazyTimeReader = Layer.fromBuild((memoMap, scope) =>
     const load = yield* cacheScopedBuild(scope, (attempt) =>
       Effect.gen(function* () {
         const { scheduleTimeReaderLive } = yield* Effect.tryPromise({
-          try: () => import("./timeReader/service.ts"),
+          try: loadModule,
           catch: (cause) => cause,
         });
 

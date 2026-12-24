@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { Predicate } from "effect";
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { session } from "../home/fixtures.testing.ts";
@@ -6,43 +6,39 @@ import { mount } from "../hookHarness.testing.ts";
 import { ReplyView } from "../review/reply.ts";
 import { finding, summary } from "../review/review.testing.ts";
 import { queueItem } from "../review/ReviewTab/queue.ts";
-import * as hosts from "../runtime/hosts.tsx";
-import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
-import { themes } from "./appearance.ts";
+import { native, resetNative } from "../runtime/native.testing.ts";
+import { expand, isProvider, provided, texts } from "../settings/telemetry/render.testing.ts";
+import {
+  defaultAppearance,
+  holdTheme,
+  serializeAppearance,
+  type ThemeName,
+  themes,
+} from "./appearance.ts";
 import { GUARDED_FILES, placedComponents } from "./colourUse.testing.ts";
 import { composite, contrast, LARGE_CONTRAST, TEXT_CONTRAST } from "./contrast.ts";
 
-let colours = themes.light;
+let theme: ThemeName = "light";
 
-mockNative(
-  () => colours,
-  (key) => (key === "polarisDevAccept" ? "1" : undefined)
-);
+// The accept demo reads its launch argument as it loads.
+native.settings.set("polarisDevAccept", "1");
 
-void mock.module("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ bottom: 0 }),
-}));
+afterAll(resetNative);
 
-void mock.module("../motion/index.ts", () => ({ haptics: {} }));
+const { ThemeProvider } = await import("./ThemeProvider.tsx");
 
-// Bun keeps one export set per mocked module across a single-process run, so mock every export.
-// The hooks that read a connection stay real: the files after this one mount them.
-void mock.module("../runtime/hosts.tsx", () => ({
-  ...hosts,
-  HostsProvider: ({ children }: { readonly children: unknown }) => children,
-  GalleryHosts: ({ children }: { readonly children: unknown }) => children,
-  useHostRegistry: () => ({ hosts: [] }),
-  useHosts: () => [],
-  useHost: () => null,
-}));
+const { HostsProvider } = await import("../runtime/hosts.tsx");
 
-void mock.module("../review/useSubmissions.ts", () => ({
-  useReviewSubmissions: () => ({ state: () => null }),
-}));
+/** `node` under the app's own providers, its stored appearance holding `theme`. */
+const themed = (node: ReactNode) => {
+  const text = serializeAppearance({ ...defaultAppearance, ...holdTheme(theme) });
+  const store = { read: () => text, write: async () => undefined };
 
-void mock.module("../review/accept/CriticalConfirmation.tsx", () => ({
-  CriticalConfirmation: () => null,
-}));
+  const hosted = { children: node };
+  const appearance = { store, children: createElement(HostsProvider, hosted) };
+
+  return createElement(ThemeProvider, appearance);
+};
 
 const { Decoration } = await import("./Decoration.tsx");
 
@@ -86,6 +82,7 @@ const bar = () =>
     turnNumber: 3,
     criticals: 1,
     bottomInset: 0,
+    alone: false,
     notice: null,
     onAccept: () => undefined,
     reply: ReplyView.Closed({ canOpen: true }),
@@ -131,11 +128,11 @@ interface Layer {
 
 // Composite each group onto its parent *after* drawing its contents, including its own background.
 const pixels = (layers: readonly Layer[], ink?: string): string => {
-  const top = layers.at(-1)?.background ?? colours.ground;
+  const top = layers.at(-1)?.background ?? themes[theme].ground;
 
   return layers.reduceRight(
     (pixel, layer, index) =>
-      composite(pixel, layers[index - 1]?.background ?? colours.ground, layer.opacity),
+      composite(pixel, layers[index - 1]?.background ?? themes[theme].ground, layer.opacity),
     ink ? composite(ink, top) : top
   );
 };
@@ -145,6 +142,12 @@ const measure = (root: ReactNode, base: string, pressed: boolean, dropInverted =
 
   const visit = (node: ReactNode, layers: readonly Layer[], chip: boolean) => {
     if (!isValidElement<Props>(node)) return;
+
+    if (isProvider(node)) {
+      provided(node, () => visit(node.props.children, layers, chip));
+
+      return;
+    }
 
     if (Predicate.isFunction(node.type)) {
       const isChip = node.type === AcceptChip;
@@ -174,7 +177,7 @@ const measure = (root: ReactNode, base: string, pressed: boolean, dropInverted =
     Children.forEach(children, (child) => visit(child, next, chip));
   };
 
-  mount(() => visit(root, [{ background: base, opacity: 1 }], false));
+  mount(() => visit(themed(root), [{ background: base, opacity: 1 }], false));
 
   return ratios;
 };
@@ -187,11 +190,12 @@ test("every caller that places a chip has a render case", () => {
   expect(new Set<string>(cases.map(([file]) => file))).toEqual(new Set(callers));
 });
 
-for (const [theme, palette] of Object.entries(themes)) {
+for (const [name, palette] of Object.entries(themes)) {
   test.each(cases)(
-    `${theme}: %s renders its Critical glyph and count at AA`,
+    `${name}: %s renders its Critical glyph and count at AA`,
     (_file, render, base) => {
-      colours = palette;
+      // SAFETY: the keys of `themes` are the theme names.
+      theme = name as ThemeName;
 
       for (const pressed of [false, true]) {
         const ratios = measure(render(), palette[base], pressed);
@@ -204,8 +208,8 @@ for (const [theme, palette] of Object.entries(themes)) {
 }
 
 test("the actual ActionBar rejects a missing inverted prop and a faded ancestor", () => {
-  colours = themes.light;
+  theme = "light";
   const faded = createElement("View", { style: { opacity: 0.5 } }, bar());
-  expect(measure(bar(), colours.ground, false, true)[1]).toBeLessThan(TEXT_CONTRAST);
-  expect(measure(faded, colours.ground, false)[1]).toBeLessThan(TEXT_CONTRAST);
+  expect(measure(bar(), themes.light.ground, false, true)[1]).toBeLessThan(TEXT_CONTRAST);
+  expect(measure(faded, themes.light.ground, false)[1]).toBeLessThan(TEXT_CONTRAST);
 });

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { Effect, Layer, Option, Predicate, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../files/testing.ts";
+import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
 import { hostSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
@@ -338,6 +339,53 @@ test.skipIf(process.platform === "win32" || !zsh)(
     )
 );
 
+/** Nonces the Daemon wrote that no shell took yet. */
+const nonceFiles = (root: string) => {
+  const dir = readdirSync(root).find((entry) => entry.startsWith("shell-integration-"));
+
+  if (dir === undefined) throw new Error("missing Shell Integration directory");
+
+  return readdirSync(join(root, dir)).filter((entry) => entry.startsWith("nonce-"));
+};
+
+test.skipIf(process.platform === "win32" || !zsh)(
+  "V-169: when /etc/zshenv moves ZDOTDIR, so Polaris's .zshenv never runs, children don't get the nonce",
+  async () => {
+    const bin = newTempDir("polaris-zdotdir-");
+    const program = join(bin, "zsh");
+
+    // Moves ZDOTDIR before zsh looks for .zshenv, as an /etc/zshenv that sets it does.
+    writeFileSync(program, `#!/bin/sh\nZDOTDIR='${bin}' exec '${zsh}' "$@"\n`, { mode: 0o700 });
+    writeFileSync(join(bin, ".zshrc"), "PS1='moved> '\n");
+
+    try {
+      await withShell(program, (terminals, root) =>
+        Effect.gen(function* () {
+          const pty = yield* interact(terminals, root);
+          yield* pty.waitFor("moved> ");
+          const nonce = pty.nonce();
+
+          if (nonce === undefined) throw new Error("no nonce for the Terminal");
+          const offset = pty.length();
+          yield* pty.send("/usr/bin/env; echo end-of-$((40 + 2))\r");
+          const children = yield* pty.waitFor("end-of-42", offset);
+
+          expect(children).toContain(`ZDOTDIR=${bin}`);
+          expect(children.includes(nonce)).toBe(false);
+          // Nothing took it: the Daemon removes it when the Terminal ends.
+          expect(nonceFiles(root)).toHaveLength(1);
+          const exiting = pty.length();
+          yield* pty.send("exit\r");
+          yield* pty.waitFor("<exit 0>", exiting);
+          expect(nonceFiles(root)).toEqual([]);
+        })
+      );
+    } finally {
+      await removeTempDirSettled(bin);
+    }
+  }
+);
+
 for (const [name, program] of [
   ["zsh", zsh],
   ["bash", bash],
@@ -349,7 +397,7 @@ for (const [name, program] of [
     () =>
       withShell(program!, (terminals, root) =>
         Effect.gen(function* () {
-          const inspect = `/usr/bin/env | /usr/bin/grep -E '^(POLARIS_SHELL_INTEGRATION_NONCE|_polaris_nonce)=' || echo '[startup-clean]'`;
+          const inspect = `/usr/bin/env | /usr/bin/grep -E '^(POLARIS_SHELL_NONCE_FILE|_polaris_nonce)=' || echo '[startup-clean]'`;
 
           if (program === zsh) {
             writeFileSync(
@@ -378,15 +426,7 @@ export PS1='bash-fixture> '
           const pty = yield* interact(terminals, root);
           const startup = yield* pty.waitForPrompt();
 
-          if (program === fish) {
-            const dir = readdirSync(root).find((entry) => entry.startsWith("shell-integration-"));
-
-            if (dir === undefined) throw new Error("missing Fish bootstrap directory");
-            expect(readdirSync(join(root, dir)).some((entry) => entry.startsWith("nonce-"))).toBe(
-              false
-            );
-          }
-
+          expect(nonceFiles(root)).toEqual([]);
           expect(startup.includes("[startup-clean]")).toBe(true);
           const nonce = pty.nonce();
 
@@ -398,7 +438,7 @@ export PS1='bash-fixture> '
 
           const plainOutput = after.replace(oscPattern, "");
           expect(plainOutput.includes(nonce)).toBe(false);
-          expect(plainOutput.includes("POLARIS_SHELL_INTEGRATION_NONCE=")).toBe(false);
+          expect(plainOutput.includes("POLARIS_SHELL_NONCE_FILE=")).toBe(false);
           expect(plainOutput.includes("_polaris_nonce=")).toBe(false);
         })
       )

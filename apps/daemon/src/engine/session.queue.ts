@@ -1,6 +1,7 @@
 /**
  * Queued Turns in the Session machine (ENG-941, README.md here): in a shared session a Turn
- * sent while one is in flight waits its turn, and starts when the Turn before it ends.
+ * sent while one is in flight waits its turn, and starts when the Turn before it ends. In any
+ * session an explicit Queue and a Review's feedback (ENG-957) wait too.
  */
 import {
   Actor,

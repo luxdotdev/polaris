@@ -6,16 +6,22 @@ import {
 } from "@polaris/protocol";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { Effect, Option, Predicate } from "effect";
-import { samePath } from "../../git/WorktreeTracker.ts";
+import { canonicalPath, samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { CleanupLimits, gitWithin } from "../cleanup/deadline.ts";
 import type { CleanupCandidate } from "../cleanup/inspect.ts";
-import { occupancyOf } from "../cleanup/occupancy.ts";
+import {
+  mirrorsIn,
+  occupancyOf,
+  type OccupancySource,
+  pathResolver,
+} from "../cleanup/occupancy.ts";
 import { CleanupReports } from "../cleanup/reports.ts";
 import { finalTask } from "../final.ts";
-import { ConstellationWorktrees } from "../worktrees.ts";
+import { ConstellationWorktrees, transferError } from "../worktrees.ts";
 import { leadRef, ownLeadPath } from "../leadCheckout.ts";
 import { accepted } from "../projections.ts";
-import { placedFor } from "./ownPlacement.ts";
+import { placedFor, placementOwner } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
 
 /** Archived, a Gate accepted, or the final Task accepted (ENG-1250): worktrees may then go. */
@@ -86,22 +92,43 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
   const store = yield* EventStore;
   const candidates: Array<CleanupCandidate> = [];
 
+  const seen = new Set<string>();
+
   for (const placement of yield* storage.placements) {
     if (placement.removed) continue;
 
-    const attempt = graph.attempts.findLast((a) => placedFor(placement, graph.id, a));
+    const owner = placementOwner(placement);
 
-    if (
-      attempt !== undefined &&
-      !candidates.some((c) => samePath(c.prepared.worktree, placement.prepared.worktree))
-    )
-      candidates.push({ attempt, prepared: placement.prepared });
+    if (owner.constellationId !== graph.id) continue;
+
+    const attempt = graph.attempts.findLast((a) => placedFor(placement, graph.id, a, owner));
+    const path = canonicalPath(placement.prepared.worktree);
+
+    if (attempt === undefined || seen.has(path)) continue;
+    seen.add(path);
+    candidates.push({ attempt, prepared: placement.prepared });
   }
 
   // Read afresh for each check: occupancy spans every Constellation and session on this Host.
-  const occupancy = Effect.map(store.model, (model) =>
-    occupancyOf(model, hostId, model.constellations.get(graph.id)?.graph ?? graph)
-  );
+  const real = pathResolver();
+
+  const occupancy: OccupancySource = {
+    read: Effect.gen(function* () {
+      const model = yield* store.model;
+
+      return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), real);
+    }),
+    whileRemoving: (worktree, removal) =>
+      store
+        .whileRemoving(worktree, removal)
+        .pipe(
+          Effect.mapError((error) =>
+            Predicate.isTagged(error, "ServiceError")
+              ? transferError("E-STORE", error.message, true)
+              : error
+          )
+        ),
+  };
 
   const results = yield* worktrees.cleanup(
     graph,
@@ -142,14 +169,16 @@ export const cleanupCommittedWorktrees = Effect.fnUntraced(function* (
   for (const id of ids) {
     const graph = model.constellations.get(id)?.graph;
 
-    const path =
-      graph === undefined
-        ? undefined
-        : yield* Effect.promise(() =>
-            ownLeadPath(graph, model.sessions.get(graph.leadSessionId)?.session.cwd)
-          );
+    if (graph === undefined || !cleanupEligible(graph)) continue;
 
-    if (graph !== undefined && path !== undefined)
+    const path = yield* gitWithin((yield* CleanupLimits).checkMs, () =>
+      ownLeadPath(graph, model.sessions.get(graph.leadSessionId)?.session.cwd)
+    ).pipe(
+      Effect.tapError((e) => Effect.logWarning(`Worktree cleanup of ${id} skipped: ${e.message}`)),
+      Effect.orElseSucceed(() => undefined)
+    );
+
+    if (path !== undefined)
       yield* cleanupConstellationWorktrees(graph, path, hostId, leadRef(graph), sequence);
   }
 });

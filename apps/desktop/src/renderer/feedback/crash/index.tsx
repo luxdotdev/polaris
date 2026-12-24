@@ -43,7 +43,8 @@ export const showCrashPrompt = (
     duration,
     action: {
       label: "Tell us",
-      onAction: () => openFeedback({ crashSignature: prompt.signature }),
+      onAction: () =>
+        openFeedback({ crashSignature: prompt.signature, crashOrigin: prompt.origin }),
     },
     secondaryAction: { label: "Don't ask about crashes", onAction: optOut },
   });

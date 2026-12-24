@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HostStreamItem } from "@polaris/protocol";
+import { ApprovalDecision, HostStreamItem } from "@polaris/protocol";
 import { decodeHostSlice } from "@polaris/protocol/relay";
 import { answerOf, PushAction } from "../push/answer.ts";
 import { Option } from "effect";
@@ -9,6 +9,7 @@ import {
   DomainEvent,
   event,
   minutesAgo,
+  originApproval,
   secretRequest,
   session,
   snapshot,
@@ -16,6 +17,8 @@ import {
 } from "../home/fixtures.testing.ts";
 import { confirmedBy, decodeLiveAnswer, liveAnswerOf } from "./answer.ts";
 import { liveContent } from "./content.ts";
+
+const push = commandApproval("s1", "r1", "git push");
 
 const target = { hostId: "studio", sessionId: "s1", requestId: "r1", line: "git push" };
 
@@ -34,7 +37,7 @@ test.each([
 
     const answer = Option.getOrThrow(decodeLiveAnswer({ ...target, decision }));
 
-    expect(notification?.dispatch).toEqual(liveAnswerOf(answer).dispatch);
+    expect(notification?.dispatch).toEqual(liveAnswerOf(answer, push).dispatch);
   }
 );
 
@@ -47,7 +50,8 @@ test("notifications and the takeover deduplicate independently for two owners of
     });
 
     const takeover = liveAnswerOf(
-      Option.getOrThrow(decodeLiveAnswer({ ...target, sessionId, decision: "approve" }))
+      Option.getOrThrow(decodeLiveAnswer({ ...target, sessionId, decision: "approve" })),
+      push
     );
 
     expect(notification?.dispatch).toEqual(takeover.dispatch);
@@ -89,7 +93,7 @@ test.each([
 ] as const)("the Host's own feed confirms %s: %p", (_, change, confirmed) => {
   const answer = Option.getOrThrow(decodeLiveAnswer({ ...target, decision: "approve", ...change }));
 
-  expect(confirmedBy(feed, answer)).toBe(confirmed);
+  expect(confirmedBy(feed, answer) !== null).toBe(confirmed);
 });
 
 test("the takeover confirms an inherited request by its owner and exact line, and answers the child", () => {
@@ -115,10 +119,10 @@ test("the takeover confirms an inherited request by its owner and exact line, an
     decodeLiveAnswer({ ...need, hostId: host.hostId, decision: "deny" })
   );
 
-  expect(confirmedBy(feed, answer)).toBe(true);
-  expect(confirmedBy(feed, { ...answer, line: parentRequest.title })).toBe(false);
-  expect(confirmedBy(feed, { ...answer, sessionId: parent.id })).toBe(false);
-  expect(liveAnswerOf(answer).dispatch.command).toMatchObject({
+  expect(confirmedBy(feed, answer)).toEqual(inherited);
+  expect(confirmedBy(feed, { ...answer, line: parentRequest.title })).toBeNull();
+  expect(confirmedBy(feed, { ...answer, sessionId: parent.id })).toBeNull();
+  expect(liveAnswerOf(answer, inherited).dispatch.command).toMatchObject({
     sessionId: inherited.sessionId,
     requestId: inherited.id,
   });
@@ -141,6 +145,53 @@ test("a takeover's answer never decides a secret, even when its line matches", (
       decodeLiveAnswer({ ...target, line: "git push origin main", decision })
     );
 
-    expect(confirmedBy(withSecret, answer)).toBe(false);
+    expect(confirmedBy(withSecret, answer)).toBeNull();
   }
 });
+
+test("the takeover sends no Always for what is asked each time, from an older Daemon's slice (ENG-1793)", () => {
+  const input = commandApproval("s1", "r1", "Use the keyboard", minutesAgo(1), "headed-input");
+
+  const feed = applyHostItem(
+    emptyHostFeed,
+    snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [input])] })
+  );
+
+  const confirmed = (decision: "approve" | "always" | "deny") =>
+    confirmedBy(
+      feed,
+      Option.getOrThrow(decodeLiveAnswer({ ...target, line: input.title, decision }))
+    ) !== null;
+
+  expect([confirmed("approve"), confirmed("always"), confirmed("deny")]).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});
+
+test.each([
+  ["POST", "reads-and-writes"],
+  ["GET", "reads"],
+] as const)(
+  "the takeover's Approve of a %s names %s, from the Host's own request (ENG-1628)",
+  (method, originScope) => {
+    const waiting = originApproval("s1", "r1", method);
+
+    const feed = applyHostItem(
+      emptyHostFeed,
+      snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [waiting])] })
+    );
+
+    const answer = Option.getOrThrow(
+      decodeLiveAnswer({ ...target, line: waiting.title, decision: "approve" })
+    );
+
+    const request = confirmedBy(feed, answer);
+
+    if (request === null) throw new Error("the Host has it open");
+    expect(liveAnswerOf(answer, request).dispatch.command).toMatchObject({
+      decision: ApprovalDecision.cases.Allow.make({ remember: false, originScope }),
+    });
+  }
+);

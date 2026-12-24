@@ -39,23 +39,18 @@ const decisions = () =>
 const actions = { selectSession: () => undefined, showSidebar: () => undefined };
 
 describe("Approve from the inbox, a hover card or a notification (F4)", () => {
+  // None of them shows the card's scope, so none remembers it (V-382).
   test.each([false, true])(
-    "a Data Source Approval sends its card's scope, remembered (asked to remember: %p)",
+    "a Data Source Approval is allowed once, whatever scope its card holds (asked to remember: %p)",
     async (remember) => {
       const request = data();
 
       setApprovalScope(hostApprovalKey("local", request), "server");
       await approve({ hostKey: "local", sessionId, request }, remember);
 
-      expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "server" })]);
+      expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
     }
   );
-
-  test("its default is this database, as the card's is", async () => {
-    await approve({ hostKey: "local", sessionId, request: data() });
-
-    expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "target" })]);
-  });
 
   test("a notification's Approve finds the request and answers it the same way", async () => {
     const request = data();
@@ -75,7 +70,7 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
     );
 
     await drained();
-    expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "server" })]);
+    expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
   });
 
   test("a notification for a request already resolved answers nothing", async () => {

@@ -16,6 +16,8 @@ const writer = (
 ): Writer => ({
   claims: new Map(Object.entries(claims).map(([path, claim]) => [path, [claim]])),
   unlistedAfter,
+  unseen: [],
+  unsettledFrom: Infinity,
 });
 
 /** The files a Teammate still reads, of those left, each a new file holding one line, `text`. */
@@ -30,7 +32,7 @@ const read = (mine: Writer, theirs: Writer, files: Record<string, string>) => {
     ])
   );
 
-  const found = ownFilesOnly(verdicts(left.keys(), evidence, diffs), evidence, left);
+  const found = ownFilesOnly(verdicts(left.keys(), evidence, diffs), evidence, left, diffs);
 
   return [...found].flatMap(([path, verdict]) => (Verdict.$is("Own")(verdict) ? [path] : []));
 };

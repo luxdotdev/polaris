@@ -1,6 +1,6 @@
 /**
  * The Share store (CONTEXT.md: Share; ADR 0112): one SQLite file beside the event store with
- * each Share, the Invite it waits on, its log and the devices it has admitted, Teammates' push
+ * each Share, the Invite it waits on, its log and the devices it has admitted or refused, Teammates' push
  * registrations and who muted which target. The host capability is not here: it lives in HostSecrets.
  */
 import { Database } from "bun:sqlite";
@@ -36,7 +36,10 @@ const encodeShare = Schema.encodeSync(Schema.fromJsonString(Share));
 
 const LogRow = Schema.Struct({ entry: Schema.fromJsonString(ShareLogEntry) });
 
-const decodeLog = Schema.decodeUnknownOption(Schema.Array(LogRow));
+const decodeLogRow = Schema.decodeUnknownOption(LogRow);
+
+/** The most refused devices one Share's log keeps, whatever its issuer lists. */
+export const MAX_REFUSALS = 32;
 
 const encodeEntry = Schema.encodeSync(Schema.fromJsonString(ShareLogEntry));
 
@@ -105,6 +108,19 @@ export class ShareStore extends Context.Service<
       deviceKey: string,
       entry: ShareLogEntry
     ) => Effect.Effect<boolean, ShareStoreError>;
+    /**
+     * Names the device's `DeviceAdded` entry while it has no name: the first name stands, so a
+     * device can't rewrite the log.
+     */
+    readonly nameDevice: (
+      id: ShareId,
+      deviceKey: string,
+      name: string
+    ) => Effect.Effect<void, ShareStoreError>;
+    /** Logs a refused device, once per device and reason and at most `MAX_REFUSALS` a Share. */
+    readonly refuseDevice: (
+      entry: typeof ShareLogEntry.cases.DeviceRefused.Type
+    ) => Effect.Effect<void, ShareStoreError>;
     readonly pushes: Effect.Effect<ReadonlyArray<StoredPush>, ShareStoreError>;
     /** Replaces the device's registration (one per Noise key). */
     readonly setPush: (push: StoredPush) => Effect.Effect<void, ShareStoreError>;
@@ -141,8 +157,15 @@ export class ShareStore extends Context.Service<
         db.exec(`CREATE TABLE IF NOT EXISTS share_log (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, share_id TEXT NOT NULL, entry TEXT NOT NULL
         )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS share_refusal_log (
+          seq INTEGER PRIMARY KEY, share_id TEXT NOT NULL, entry TEXT NOT NULL, after_seq INTEGER NOT NULL
+        )`);
         db.exec(`CREATE TABLE IF NOT EXISTS share_devices (
           share_id TEXT NOT NULL, device_key TEXT NOT NULL, PRIMARY KEY (share_id, device_key)
+        )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS share_refusals (
+          share_id TEXT NOT NULL, device_key TEXT NOT NULL, reason TEXT NOT NULL,
+          PRIMARY KEY (share_id, device_key, reason)
         )`);
 
         db.exec(`CREATE TABLE IF NOT EXISTS teammate_push (
@@ -159,10 +182,15 @@ export class ShareStore extends Context.Service<
             catch: () => new ShareStoreError({ message: "Could not access the Share store" }),
           });
 
-        const append = (entry: ShareLogEntry) =>
-          db
-            .query("INSERT INTO share_log (share_id, entry) VALUES (?, ?)")
-            .run(entry.shareId, encodeEntry(entry));
+        const append = (entry: ShareLogEntry) => {
+          // Anchor refusals after the latest legacy row, even across writes by the previous Daemon.
+          const insert = ShareLogEntry.guards.DeviceRefused(entry)
+            ? `INSERT INTO share_refusal_log (share_id, entry, after_seq) VALUES (?, ?,
+                COALESCE((SELECT max(seq) FROM share_log), 0))`
+            : "INSERT INTO share_log (share_id, entry) VALUES (?, ?)";
+
+          db.query(insert).run(entry.shareId, encodeEntry(entry));
+        };
 
         const put = ({ share, inviteId, accepted, expiredLogged }: StoredShare) =>
           db
@@ -203,12 +231,15 @@ export class ShareStore extends Context.Service<
             ),
           log: (id) =>
             run(() =>
-              Option.getOrElse(
-                decodeLog(
-                  db.query("SELECT entry FROM share_log WHERE share_id = ? ORDER BY seq").all(id)
-                ),
-                () => []
-              ).map((row) => row.entry)
+              // An entry a newer Daemon wrote is left out; the rest of the log stands.
+              db
+                .query(`SELECT entry, seq AS after_seq, 0 AS seq FROM share_log WHERE share_id = ?1
+                        UNION ALL
+                        SELECT entry, after_seq, seq FROM share_refusal_log WHERE share_id = ?1
+                        ORDER BY after_seq, seq`)
+                .all(id)
+                .flatMap((row) => Option.toArray(decodeLogRow(row)))
+                .map((row) => row.entry)
             ),
           addDevice: (id, deviceKey, entry) =>
             run(() =>
@@ -223,6 +254,31 @@ export class ShareStore extends Context.Service<
                 if (added) append(entry);
 
                 return added;
+              })()
+            ),
+          nameDevice: (id, deviceKey, name) =>
+            run(() =>
+              db
+                .query(
+                  `UPDATE share_log SET entry = json_set(entry, '$.deviceName', ?)
+                   WHERE share_id = ? AND json_extract(entry, '$._tag') = 'DeviceAdded'
+                   AND json_extract(entry, '$.deviceKey') = ?
+                   AND json_extract(entry, '$.deviceName') IS NULL`
+                )
+                .run(name, id, deviceKey)
+            ),
+          refuseDevice: (entry) =>
+            run(() =>
+              db.transaction(() => {
+                const added = db
+                  .query(
+                    `INSERT OR IGNORE INTO share_refusals (share_id, device_key, reason)
+                     SELECT ?1, ?2, ?3
+                     WHERE (SELECT count(*) FROM share_refusals WHERE share_id = ?1) < ?4`
+                  )
+                  .run(entry.shareId, entry.deviceKey, entry.reason, MAX_REFUSALS);
+
+                if (added.changes > 0) append(entry);
               })()
             ),
           pushes: run(() =>

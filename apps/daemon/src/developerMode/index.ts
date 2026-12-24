@@ -1,5 +1,5 @@
 /** Developer Mode on this Host (ENG-709): its state, its file, its RPC handlers. */
-export { DeveloperModeState } from "./service.ts";
+export { DeveloperModeState, isPolarisWorkspace } from "./service.ts";
 
 export {
   DeveloperModeControl,

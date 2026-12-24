@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { link, lstat, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve, win32 } from "node:path";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Stream } from "effect";
@@ -20,16 +21,17 @@ export const defaultName = ({ suggestedName, kind }: SaveCopyInput) => {
   return kind === "folder" && !/\.zip$/iu.test(name) ? `${name}.zip` : name;
 };
 
+/** The file the user confirmed replacing, and its contents as far as a stat can tell (V-435). */
+type Confirmed = Pick<BigIntStats, "dev" | "ino" | "size" | "mtimeNs">;
+
 type Destination = {
   path: string;
-  original: "absent" | "unavailable" | Identity;
+  original: "absent" | "unavailable" | Confirmed;
 };
 
 export const snapshotDestination = async (path: string): Promise<Destination> => {
   try {
-    const { dev, ino } = await lstat(path, { bigint: true });
-
-    return { path, original: { dev, ino } };
+    return { path, original: await lstat(path, { bigint: true }) };
   } catch (error) {
     const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
 
@@ -37,16 +39,20 @@ export const snapshotDestination = async (path: string): Promise<Destination> =>
   }
 };
 
-type Identity = { dev: bigint; ino: bigint };
-
-const stillOwns = async (path: string, original: Identity) => {
+/** Not the change time: opening a file on macOS or changing its mode moves that one too. */
+const unchanged = async (path: string, original: Confirmed) => {
   const current = await lstat(path, { bigint: true });
 
-  return current.dev === original.dev && current.ino === original.ino;
+  return (
+    current.dev === original.dev &&
+    current.ino === original.ino &&
+    current.size === original.size &&
+    current.mtimeNs === original.mtimeNs
+  );
 };
 
-const replace = async (temp: string, path: string, original: Identity) => {
-  if (!(await stillOwns(path, original))) throw new Error("Destination changed");
+const replace = async (temp: string, path: string, original: Confirmed) => {
+  if (!(await unchanged(path, original))) throw new Error("Destination changed");
   await rename(temp, path);
 };
 
@@ -55,13 +61,14 @@ const reserveAndReplace = async (temp: string, path: string) => {
 
   try {
     const original = await placeholder.stat({ bigint: true });
-    await replace(temp, path, original);
-  } catch (error) {
-    // Keep the descriptor open so cleanup cannot mistake a reused inode for our placeholder.
-    const owned = await placeholder.stat({ bigint: true });
 
-    if (await stillOwns(path, owned)) await unlink(path);
-    throw error;
+    try {
+      await replace(temp, path, original);
+    } catch (error) {
+      // Keep the descriptor open so cleanup cannot mistake a reused inode for our placeholder.
+      if (await unchanged(path, original)) await unlink(path);
+      throw error;
+    }
   } finally {
     await placeholder.close();
   }
