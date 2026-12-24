@@ -91,8 +91,21 @@ const failedDownload = (failure: AppUpdateFailure): AppUpdateRow => {
   };
 };
 
+/** A Nightly's own version: `0.12.0-nightly.20261118` → `0.12.0`; null for any other build. */
+export const nightlyCore = (version: string): string | null =>
+  /^(\d+\.\d+\.\d+)-nightly\.\d+$/.exec(version)?.[1] ?? null;
+
+/** Back on Stable, the Nightly Squirrel staged before the switch: it still installs (ENG-993). */
+const stagedNightly = (view: AppUpdateView): string | null =>
+  view.channel === "stable" && view.readyVersion !== null && nightlyCore(view.readyVersion) !== null
+    ? view.readyVersion
+    : null;
+
 /** Paper U1: why this Release and not the one before it. */
 const downloadingCaption = (view: AppUpdateView, version: string | null) => {
+  if (view.replaces != null && view.replaces === stagedNightly(view))
+    return `Replaces ${view.replaces}, which installs if you quit first`;
+
   if (view.replaces != null && version !== null)
     return `${version} came out, so it replaces ${view.replaces}`;
 
@@ -117,10 +130,6 @@ const downloading = (view: AppUpdateView): AppUpdateRow => {
     spinner: false,
   };
 };
-
-/** A Nightly's own version: `0.12.0-nightly.20261118` → `0.12.0`; null for any other build. */
-export const nightlyCore = (version: string): string | null =>
-  /^(\d+\.\d+\.\d+)-nightly\.\d+$/.exec(version)?.[1] ?? null;
 
 /** The scheduled build starts at 06:41 UTC (.github/workflows/nightly-build.yml). */
 const NEXT_NIGHTLY = "the next build lands after 07:00 UTC";
@@ -154,6 +163,14 @@ const quietRow = (view: AppUpdateView, now: number): AppUpdateRow => {
   );
 };
 
+const readyCaption = (view: AppUpdateView) => {
+  const nightly = stagedNightly(view);
+
+  return nightly === null
+    ? "Installs when you restart or quit; agent sessions keep working"
+    : `Installs when you restart or quit; then Polaris waits for Stable ${nightlyCore(nightly)}`;
+};
+
 /** One row per state, as Paper "Polaris — 0.11.0" U1 and U2 draw them. */
 export const appUpdateRow = (view: AppUpdateView, now: number = Date.now()): AppUpdateRow => {
   const release = named(view.availableVersion);
@@ -175,7 +192,7 @@ export const appUpdateRow = (view: AppUpdateView, now: number = Date.now()): App
     case "ready":
       return {
         title: `${named(view.readyVersion ?? view.availableVersion)} is ready`,
-        caption: "Installs when you restart or quit; agent sessions keep working",
+        caption: readyCaption(view),
         action: "restart",
         actionLabel: "Restart to update",
         ...QUIET,
