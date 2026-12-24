@@ -80,11 +80,11 @@ const UNSEEN = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const shownName = (name: string) =>
   name.replace(UNSEEN, "").replace(/\s+/g, " ").trim() || "Unnamed device";
 
-/** Names that read alike: case, width, spaces and marks that draw nothing don't tell two apart. */
+/** Names that read alike: case, width, spaces and characters that draw nothing don't tell two apart. */
 const alike = (name: string) =>
   name
     .normalize("NFKC")
-    .replace(/[\p{Default_Ignorable_Code_Point}\s]/gu, "")
+    .replace(/[\p{Default_Ignorable_Code_Point}\s\u2800]/gu, "")
     .toLowerCase();
 
 export interface DeviceSummary {
@@ -92,7 +92,7 @@ export interface DeviceSummary {
   readonly relayAddress: LinkedDeviceView["relayAddress"];
   /** As its Host names it, without characters that hide or reorder text. */
   readonly name: string;
-  /** Another linked device, with another key, has a name that reads the same (V-534). */
+  /** Some Host names another key's device the same as some Host names this one (V-534). */
   readonly nameShared: boolean;
   /** When the first Host linked it. */
   readonly linkedAt: string;
@@ -128,12 +128,17 @@ export const takesDevices = (host: HostRelay): host is Ready =>
 export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<DeviceSummary> => {
   const ready = hosts.filter((h): h is Ready => h.kind === "ready");
   const byKey = new Map<string, DeviceSummary>();
+  // Each name any Host gives a key: one Host's name for it can't hide another's.
+  const keysNamed = new Map<string, Set<string>>();
 
   for (const host of ready) {
     for (const device of host.devices) {
       if (device.unlinkedAt !== null) continue;
 
       const seen = byKey.get(device.noiseKey);
+      const name = alike(shownName(device.name));
+
+      keysNamed.set(name, (keysNamed.get(name) ?? new Set()).add(device.noiseKey));
 
       byKey.set(device.noiseKey, {
         noiseKey: device.noiseKey,
@@ -159,13 +164,14 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
     }
   }
 
-  const listed = [...byKey.values()];
-  const named = Map.groupBy(listed, ({ name }) => alike(name));
+  const shared = new Set(
+    [...keysNamed.values()].flatMap((keys) => (keys.size > 1 ? [...keys] : []))
+  );
 
-  return listed
+  return [...byKey.values()]
     .map((device) => ({
       ...device,
-      nameShared: (named.get(alike(device.name))?.length ?? 0) > 1,
+      nameShared: shared.has(device.noiseKey),
       notShared: hosts.flatMap((h) =>
         device.kind === "app" && takesDevices(h) && !device.on.some((o) => o.hostKey === h.key)
           ? [{ key: h.key, label: h.label }]
