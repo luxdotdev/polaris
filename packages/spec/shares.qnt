@@ -304,8 +304,8 @@ module shares_model {
 
   // ── the Turn in flight ends: the head starts if its sender may still send, else it is dropped ──
   action startQueued: bool = {
-    val head = s.queued[0]
-    val may = decide(head.actor, head.session, "turn") == Allowed
+    val first = s.queued[0]
+    val may = decide(first.actor, first.session, "turn") == Allowed
     val starts = may or BUG_STALE_ROLE
     all {
       s.queued.length() > 0,
@@ -313,9 +313,9 @@ module shares_model {
         ...s,
         pushed: Set(), last: Nothing,
         queued: s.queued.tail(),
-        turns: if (starts) s.turns.append({ session: head.session, actor: head.actor, carried: Set() })
+        turns: if (starts) s.turns.append({ session: first.session, actor: first.actor, carried: Set() })
           else s.turns,
-        startedBarred: if (starts and not(may)) Set(head.actor) else Set(),
+        startedBarred: if (starts and not(may)) Set(first.actor) else Set(),
       },
     }
   }

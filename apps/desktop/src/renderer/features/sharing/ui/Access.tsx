@@ -55,7 +55,7 @@ const RoleSelect = ({
       if (role !== undefined && role !== share.role) onChange(role);
     }}
   >
-    <SelectTrigger aria-label={`Role of ${name}`} className="h-6 gap-1.5 px-2">
+    <SelectTrigger aria-label={`Role of ${name}`} className="h-6 w-26 justify-between gap-1.5 px-2">
       <span className="text-caption text-text-default">
         <SelectValue />
       </span>

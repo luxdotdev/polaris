@@ -62,7 +62,7 @@ export const shareTerm = (share: ShareView, now: number): string => {
 
   return share.log.some((e) => e.kind === "accepted")
     ? capital(`expires ${until(expires, now)}`)
-    : `Not accepted yet · lapses ${shortDate(expires)}`;
+    : `Invited · lapses ${shortDate(expires)}`;
 };
 
 /** A Share's second line: its role, then when it ends or how it ended. */

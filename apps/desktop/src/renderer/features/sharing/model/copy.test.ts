@@ -13,6 +13,7 @@ import {
   shareLine,
   shareLog,
   shareRefusal,
+  shareTerm,
 } from "./copy.ts";
 
 const NOW = Date.parse("2026-11-16T15:00:00.000Z");
@@ -63,6 +64,13 @@ describe("sharing copy", () => {
     expect(shareLine({ ...accepted, revokedAt: new Date(NOW).toISOString() }, NOW)).toStartWith(
       "Commenter · revoked"
     );
+  });
+
+  test("beside its role control, a Share's line leaves the role out and still says it waits", () => {
+    expect(shareTerm(share({}), NOW)).toBe("Invited · lapses Nov 22");
+    expect(
+      shareTerm(share({ log: [{ kind: "accepted", at: "", actor: null, detail: null }] }), NOW)
+    ).toBe("Expires in 6 days");
   });
 
   test("the default expiry sends null, so the Host's default applies", () => {
