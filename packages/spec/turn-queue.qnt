@@ -26,6 +26,8 @@ module turn_queue_model {
   const BUG_FEEDBACK_MERGES: bool
   /** An interrupted Turn starts the next queued Turn, as a completed one does. */
   const BUG_INTERRUPT_STARTS: bool
+  /** An edit leaves a removed Comment attached to the queued Turn. */
+  const BUG_KEEPS_COMMENTS: bool
 
   /** The owner, on any of their own Clients; 1 and 2 are Teammates with the `turn` Grant. */
   pure val OWNER = 0
@@ -35,7 +37,14 @@ module turn_queue_model {
   pure val MAX_TURNS = 6
 
   /** `prompt` counts edits: 0 as sent. */
-  type Queued = { id: int, by: int, prompt: int }
+  type Queued = {
+    id: int, by: int, prompt: int, review: bool, comments: Set[int],
+    /** A ghost: original Comments whose text has survived every edit. */
+    retained: Set[int],
+  }
+
+  pure def message(id: int, by: int, prompt: int): Queued =
+    { id: id, by: by, prompt: prompt, review: false, comments: Set(), retained: Set() }
   type Outcome = Nothing | Started | Queued_ | Refused | Changed
   type View = {
     /** `idle`, `working` (a Turn in flight) or `stopped` (Failed, Dormant, Needs You after a restart). */
@@ -71,11 +80,11 @@ module turn_queue_model {
     | Send({ by: int, shared: bool })
     | Queue(int)
     /** `SendFeedback`: its batch belongs to a Turn of its own, so it never merges. */
-    | Feedback(int)
+    | Feedback({ by: int, comments: Set[int] })
     | StartFromHarness
     | SendToSubagent(SubagentSender)
     | Cancel({ id: int, by: int })
-    | Edit({ id: int, by: int })
+    | Edit({ id: int, by: int, shown: Set[int] })
     /** `harness.turnEnded`: `completed`, `interrupted` or `failed`. */
     | End(str)
     /**
@@ -103,8 +112,7 @@ module turn_queue_model {
    * `sendWhileWorking`, `queuesTurn` and `queueTurn`: ordinary sends merge into a Harness-started
    * Turn. Otherwise, a shared session or an explicit Queue waits in flight. A paused queue accepts either.
    */
-  pure def send(v: View, by: int, shared: bool, explicit: bool): View = {
-    val turn = { id: v.next, by: by, prompt: 0 }
+  pure def send(v: View, turn: Queued, shared: bool, explicit: bool): View = {
     val waits = if (v.inFlight < 0) v.queue.length() > 0 else shared or explicit
     if (v.autonomous and not(explicit)) { ...v, last: Nothing }
     else if (v.next >= MAX_TURNS) { ...v, last: Refused }
@@ -119,18 +127,24 @@ module turn_queue_model {
   pure def startFromHarness(v: View): View =
     if (v.state != "idle" or v.next >= MAX_TURNS) { ...v, last: Nothing }
     else {
-      val turn = { id: v.next, by: OWNER, prompt: 0 }
+      val turn = message(v.next, OWNER, 0)
       { ...v, state: "working", inFlight: turn.id, autonomous: true, paused: false,
         ran: v.ran.append(turn), next: v.next + 1, last: Started }
     }
 
+  /** `editedReview`: a Comment already removed cannot be reattached by editing the prompt. */
+  pure def edit(q: Queued, shown: Set[int]): Queued = {
+    val kept = if (BUG_KEEPS_COMMENTS) q.comments else q.comments.intersect(shown)
+    { ...q, prompt: q.prompt + 1, review: kept != Set(), comments: kept, retained: q.retained.intersect(shown) }
+  }
+
   /** `changeQueued`: only a Turn still queued, by its author or the owner. */
-  pure def change(v: View, id: int, by: int, cancel: bool): View =
+  pure def change(v: View, id: int, by: int, cancel: bool, shown: Set[int]): View =
     if (not(ids(v.queue).contains(id)) or not(mayChange(entry(v, id), by))) { ...v, last: Refused }
     else {
       val noted = { ...v, changes: v.changes.union(Set({ id: id, author: entry(v, id).by, by: by })), last: Changed }
       if (cancel) { ...noted, queue: v.queue.select(q => q.id != id), cancelled: v.cancelled.union(Set(id)) }
-      else { ...noted, queue: v.queue.foldl([], (acc, q) => acc.append(if (q.id == id) { ...q, prompt: q.prompt + 1 } else q)) }
+      else { ...noted, queue: v.queue.foldl([], (acc, q) => acc.append(if (q.id == id) edit(q, shown) else q)) }
     }
 
   pure def drop(v: View, state: str): View =
@@ -175,17 +189,20 @@ module turn_queue_model {
     }
 
   pure def apply(v: View, e: Event): View = match e {
-    | Send(p) => send(v, p.by, p.shared, false)
-    | Queue(by) => send(v, by, false, true)
-    | Feedback(by) => if (BUG_FEEDBACK_MERGES) send(v, by, false, false) else send(v, by, false, true)
+    | Send(p) => send(v, message(v.next, p.by, 0), p.shared, false)
+    | Queue(by) => send(v, message(v.next, by, 0), false, true)
+    | Feedback(p) => {
+      val turn = { ...message(v.next, p.by, 0), review: true, comments: p.comments, retained: p.comments }
+      send(v, turn, false, not(BUG_FEEDBACK_MERGES))
+    }
     | StartFromHarness => startFromHarness(v)
     | SendToSubagent(sender) => match sender {
-      | OwnerClient => send(v, OWNER, true, false)
-      | ParentTool => send(v, 1, true, false)
+      | OwnerClient => send(v, message(v.next, OWNER, 0), true, false)
+      | ParentTool => send(v, message(v.next, 1, 0), true, false)
       | OtherSender => { ...v, last: Refused }
     }
-    | Cancel(p) => change(v, p.id, p.by, true)
-    | Edit(p) => change(v, p.id, p.by, false)
+    | Cancel(p) => change(v, p.id, p.by, true, Set())
+    | Edit(p) => change(v, p.id, p.by, false, p.shown)
     | End(status) => end(v, status, Set())
     | EndBarring(barred) => end(v, "completed", barred)
     | Resume(barred) => resume(v, barred)
@@ -205,8 +222,10 @@ module turn_queue_model {
     nondet id = 0.to(MAX_TURNS - 1).oneOf()
     nondet status = Set("completed", "interrupted", "failed").oneOf()
     nondet barred = Set(Set(1), Set(2), Set(1, 2)).oneOf()
+    nondet shown = Set(Set(), Set(1), Set(2), Set(1, 2)).oneOf()
     nondet e = Set(
-      Send({ by: by, shared: shared }), Queue(by), Feedback(by), StartFromHarness, Cancel({ id: id, by: by }), Edit({ id: id, by: by }),
+      Send({ by: by, shared: shared }), Queue(by), Feedback({ by: by, comments: Set(1, 2) }), StartFromHarness,
+      Cancel({ id: id, by: by }), Edit({ id: id, by: by, shown: shown }),
       End(status), EndBarring(barred), Resume(Set()), Resume(barred), Lose,
     ).oneOf()
     publish(e)
@@ -234,13 +253,18 @@ module turn_queue_model {
   val barredNeverStart = not(view.barredRan)
   /** Feedback starts, waits or is refused: it never vanishes into another Turn. */
   val feedbackNeverLost = not(view.feedbackLost)
+  /** A removed Comment neither stays locked in the queue nor reads as sent when the Turn starts. */
+  val onlyRetainedComments = view.queue.concat(view.ran).indices().forall(i => {
+    val turn = view.queue.concat(view.ran)[i]
+    turn.comments == turn.retained and (turn.prompt > 0 implies (turn.review == (turn.retained != Set())))
+  })
   val bounded = view.queue.length() <= LIMIT
   val inFlightRan = view.inFlight >= 0 implies (view.ran.length() > 0 and view.ran[view.ran.length() - 1].id == view.inFlight)
 
   val safety = all {
     queueNeedsATurn, interruptStartsNothing, fifo, authorsKept, cancelledNeverRun,
     authorOrOwnerChanges, barredNeverStart, feedbackNeverLost,
-    bounded, inFlightRan,
+    onlyRetainedComments, bounded, inFlightRan,
   }
 
   // States the simulation must reach, or `safety` proves little.
@@ -255,7 +279,7 @@ module turn_queue_model {
 }
 
 module turn_queue {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run twoPeoplesTurnsRunInOrderTest = init
     .then(publish(Send({ by: OWNER, shared: true }))).expect(view.last == Started)
@@ -268,8 +292,8 @@ module turn_queue {
     .then(publish(End("completed"))).expect(view.inFlight == 3)
     .then(publish(End("completed")))
     .expect(view.state == "idle" and view.ran == [
-      { id: 0, by: OWNER, prompt: 0 }, { id: 1, by: 1, prompt: 0 },
-      { id: 2, by: 2, prompt: 0 }, { id: 3, by: OWNER, prompt: 0 },
+      message(0, OWNER, 0), message(1, 1, 0),
+      message(2, 2, 0), message(3, OWNER, 0),
     ] and safety)
 
   run unsharedSessionRefusesTest = init
@@ -284,7 +308,7 @@ module turn_queue {
     .then(publish(SendToSubagent(ParentTool))).expect(view.last == Queued_)
     .then(publish(SendToSubagent(OtherSender)))
     .expect(view.last == Refused and view.inFlight == 0 and view.queue == [
-      { id: 1, by: OWNER, prompt: 0 }, { id: 2, by: 1, prompt: 0 },
+      message(1, OWNER, 0), message(2, 1, 0),
     ])
     .then(publish(End("completed"))).expect(view.inFlight == 1 and safety)
 
@@ -292,7 +316,7 @@ module turn_queue {
     .then(publish(StartFromHarness)).expect(view.autonomous and view.inFlight == 0)
     .then(publish(Queue(OWNER))).expect(view.last == Queued_ and view.inFlight == 0)
     .then(publish(SendToSubagent(OwnerClient)))
-    .expect(view.last == Nothing and view.ran.length() == 1 and view.queue == [{ id: 1, by: OWNER, prompt: 0 }])
+    .expect(view.last == Nothing and view.ran.length() == 1 and view.queue == [message(1, OWNER, 0)])
     .then(publish(End("completed")))
     .expect(view.last == Started and view.inFlight == 1 and not(view.autonomous) and view.queue == [] and safety)
 
@@ -300,20 +324,47 @@ module turn_queue {
   run feedbackQueuesLikeAMessageTest = init
     .then(publish(Send({ by: OWNER, shared: false })))
     .then(publish(Send({ by: OWNER, shared: false }))).expect(view.last == Refused)
-    .then(publish(Feedback(OWNER))).expect(view.last == Queued_ and view.queue.length() == 1)
+    .then(publish(Feedback({ by: OWNER, comments: Set() }))).expect(view.last == Queued_ and view.queue.length() == 1)
     .then(publish(End("completed"))).expect(view.last == Started and view.queue == [])
     .then(publish(End("completed")))
     .then(publish(StartFromHarness))
-    .then(publish(Feedback(OWNER))).expect(view.last == Queued_ and view.autonomous)
+    .then(publish(Feedback({ by: OWNER, comments: Set() }))).expect(view.last == Queued_ and view.autonomous)
     .then(publish(End("completed"))).expect(view.last == Started and not(view.autonomous) and safety)
+
+  run partialReviewEditBeforeStartTest = init
+    .then(publish(Queue(OWNER)))
+    .then(publish(Feedback({ by: 1, comments: Set(1, 2) })))
+    .then(publish(Edit({ id: 1, by: 1, shown: Set(2) })))
+    .expect(view.queue[0].comments == Set(2) and safety)
+    .then(publish(End("completed")))
+    .expect(view.ran[1].review and view.ran[1].comments == Set(2) and safety)
+
+  run pausedReviewEditThenResumeTest = init
+    .then(publish(Queue(OWNER)))
+    .then(publish(Feedback({ by: 1, comments: Set(1, 2) })))
+    .then(publish(End("interrupted")))
+    .then(publish(Edit({ id: 1, by: 1, shown: Set() })))
+    .expect(view.inFlight == -1 and not(view.queue[0].review) and safety)
+    .then(publish(Edit({ id: 1, by: 1, shown: Set(1) })))
+    .then(publish(Resume(Set())))
+    .expect(view.ran[1] == message(1, 1, 2) and safety)
+
+  run pausedReviewEditThenCancelTest = init
+    .then(publish(Queue(OWNER)))
+    .then(publish(Feedback({ by: 1, comments: Set(1, 2) })))
+    .then(publish(End("interrupted")))
+    .then(publish(Edit({ id: 1, by: 1, shown: Set(1) })))
+    .expect(view.queue[0].comments == Set(1) and safety)
+    .then(publish(Cancel({ id: 1, by: OWNER })))
+    .expect(view.queue == [] and ids(view.ran) == Set(0) and safety)
 
   run authorOrOwnerCancelsTest = init
     .then(publish(Send({ by: OWNER, shared: true })))
     .then(publish(Send({ by: 1, shared: true })))
     .then(publish(Send({ by: 2, shared: true })))
     .then(publish(Cancel({ id: 1, by: 2 }))).expect(view.last == Refused and view.queue.length() == 2)
-    .then(publish(Edit({ id: 1, by: 2 }))).expect(view.last == Refused and view.queue[0].prompt == 0)
-    .then(publish(Edit({ id: 1, by: 1 }))).expect(view.last == Changed and view.queue[0] == { id: 1, by: 1, prompt: 1 })
+    .then(publish(Edit({ id: 1, by: 2, shown: Set() }))).expect(view.last == Refused and view.queue[0].prompt == 0)
+    .then(publish(Edit({ id: 1, by: 1, shown: Set() }))).expect(view.last == Changed and view.queue[0] == message(1, 1, 1))
     .then(publish(Cancel({ id: 2, by: OWNER }))).expect(view.last == Changed)
     .then(publish(Cancel({ id: 2, by: 2 }))).expect(view.last == Refused)
     .then(publish(End("completed"))).expect(view.inFlight == 1)
@@ -351,7 +402,7 @@ module turn_queue {
     // A Turn sent now joins the back, shared or not, and starts nothing.
     .then(publish(Send({ by: OWNER, shared: false })))
     .expect(view.last == Queued_ and view.inFlight == -1 and view.queue.length() == 3)
-    .then(publish(Edit({ id: 1, by: 1 }))).expect(view.last == Changed)
+    .then(publish(Edit({ id: 1, by: 1, shown: Set() }))).expect(view.last == Changed)
     .then(publish(Cancel({ id: 2, by: OWNER }))).expect(view.last == Changed)
     .then(publish(Resume(Set()))).expect(view.last == Started and view.inFlight == 1 and safety)
     .then(publish(Resume(Set()))).expect(view.last == Refused)
@@ -370,7 +421,7 @@ module turn_queue {
 
 /** The head taken from the back: a later Turn overtakes an earlier one. */
 module turn_queue_lifo_mutant {
-  import turn_queue_model(BUG_LIFO=true, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=true, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run overtakesTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -381,7 +432,7 @@ module turn_queue_lifo_mutant {
 
 /** No author check: one Teammate cancels another's queued Turn. */
 module turn_queue_cancel_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=true, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=true, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run cancelsAnothersTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -391,7 +442,7 @@ module turn_queue_cancel_mutant {
 
 /** A failed Turn keeps the queue: Turns wait behind nothing. */
 module turn_queue_keeps_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=true, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=true, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run waitsBehindNothingTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -401,7 +452,7 @@ module turn_queue_keeps_mutant {
 
 /** No re-check when a Turn ends: a Turn queued through a Share that ended since still starts. */
 module turn_queue_barred_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=true, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=true, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run startsBarredTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -411,7 +462,7 @@ module turn_queue_barred_mutant {
 
 /** An Interrupt treated as a completed Turn: pressing Stop starts the next person's Turn. */
 module turn_queue_interrupt_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=true, BUG_FEEDBACK_MERGES=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=true, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=false).*
 
   run interruptStartsTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -421,9 +472,20 @@ module turn_queue_interrupt_mutant {
 
 /** Feedback merged into a Harness-started Turn: its batch reaches no Turn. */
 module turn_queue_feedback_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=true).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=true, BUG_KEEPS_COMMENTS=false).*
 
   run losesTheBatchTest = init
     .then(publish(StartFromHarness))
-    .then(publish(Feedback(0))).expect(view.last == Nothing and not(safety))
+    .then(publish(Feedback({ by: 0, comments: Set() }))).expect(view.last == Nothing and not(safety))
+}
+
+/** An edit updates the prompt but keeps its removed Comments. */
+module turn_queue_review_edit_mutant {
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false, BUG_KEEPS_COMMENTS=true).*
+
+  run keepsRemovedCommentTest = init
+    .then(publish(Queue(OWNER)))
+    .then(publish(Feedback({ by: 1, comments: Set(1, 2) })))
+    .then(publish(Edit({ id: 1, by: 1, shown: Set(1) })))
+    .expect(view.queue[0].comments == Set(1, 2) and not(safety))
 }

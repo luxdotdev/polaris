@@ -53,7 +53,7 @@ export const foldQueuedTurn = (model: ReadModel, event: QueuedTurnEvent, at: str
         queue.some((queued) => queued.id === e.turnId)
           ? queue.map((queued) =>
               queued.id === e.turnId
-                ? patchQueuedTurn(queued, { prompt: e.prompt, editedAt: at })
+                ? patchQueuedTurn(queued, { prompt: e.prompt, editedAt: at, ...e.review })
                 : queued
             )
           : queue

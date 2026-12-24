@@ -264,6 +264,143 @@ const rejection = (command: Command) =>
     Predicate.isTagged(error, "CommandRejected") ? error.reason : error._tag
   );
 
+const KEEP = CommentId.make("c-keep");
+
+const REMOVE = CommentId.make("c-remove");
+
+const KEPT_BODY = "Check the next token";
+
+const REMOVED_BODY = "This drops the last token";
+
+const KEPT_BLOCK = `From a message (comment by the owner)\n\`\`\`\nnext\n\`\`\`\n${KEPT_BODY}`;
+
+const addReviewComments = Effect.gen(function* () {
+  const [first] = (yield* record).turns;
+
+  for (const [commentId, quote, body] of [
+    [KEEP, "next", KEPT_BODY],
+    [REMOVE, "last", REMOVED_BODY],
+  ] as const) {
+    yield* dispatch(
+      Command.cases.AddComment.make({
+        sessionId: S,
+        commentId,
+        anchor: CommentAnchor.cases.MessageText.make({
+          turnId: first!.id,
+          messageId: "m1",
+          start: 0,
+          end: quote.length,
+          quote,
+        }),
+        body,
+      })
+    );
+  }
+
+  yield* dispatch(feedback([KEEP, REMOVE]));
+
+  return queueOf(yield* record)[0]!;
+});
+
+const editQueuedReview = (turnId: TurnId, prompt: string) =>
+  dispatch(Command.cases.EditQueuedTurn.make({ sessionId: S, turnId, prompt }));
+
+const editReviewComment = (commentId: CommentId) =>
+  Command.cases.EditComment.make({ sessionId: S, commentId, body: "A new note" });
+
+describe("editing queued Review feedback (ENG-957)", () => {
+  test.each([
+    { form: "its quoted block", kept: KEPT_BLOCK },
+    { form: "its standalone body", kept: KEPT_BODY },
+  ])("partial removal keeps only the Comment with $form", async ({ kept }) => {
+    const driver = makeFakeDriver("claude");
+
+    await whileWorking(
+      driver,
+      Effect.gen(function* () {
+        const original = yield* addReviewComments;
+        const message = `New instructions. Do not send: ${REMOVED_BODY}`;
+        const prompt = `${message}\n\n${kept}`;
+        yield* editQueuedReview(original.id, prompt);
+
+        const edited = queueOf(yield* record)[0]!;
+        expect(edited).toMatchObject({ id: original.id, prompt, commentIds: [KEEP] });
+        expect(yield* rejection(editReviewComment(KEEP))).toContain("in a queued Turn");
+        yield* dispatch(editReviewComment(REMOVE));
+
+        complete(driver, (yield* record).turns[0]!.id);
+        yield* waitUntil(() => driver.latest(S)?.turns.length === 2);
+
+        const after = yield* record;
+        expect(after.turns.at(-1)).toMatchObject({
+          id: original.id,
+          prompt,
+          feedback: new FeedbackBatch({ message, comments: [] }),
+          commentIds: [KEEP],
+        });
+        expect(driver.latest(S)?.turns.at(-1)?.prompt).toBe(prompt);
+        expect(commentsOf(after).get(KEEP)?.sentInTurnId).toBe(original.id);
+        expect(commentsOf(after).get(REMOVE)).toMatchObject({
+          body: "A new note",
+          sentInTurnId: null,
+        });
+        yield* dispatch(feedback([REMOVE]));
+        expect(queueOf(yield* record)[0]?.commentIds).toEqual([REMOVE]);
+      })
+    );
+  });
+
+  test.each(["resume", "cancel"] as const)(
+    "can %s after editing a paused queue",
+    async (action) => {
+      const driver = makeFakeDriver("claude", {
+        onInterrupt: (session) => [
+          HarnessEvent.TurnEnded({
+            turnId: session.turns.at(-1)!.turnId,
+            status: "interrupted",
+            error: null,
+          }),
+        ],
+      });
+
+      await whileWorking(
+        driver,
+        Effect.gen(function* () {
+          const original = yield* addReviewComments;
+          yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
+          yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+          const prompt = action === "resume" ? "Just run the tests" : KEPT_BLOCK;
+          yield* editQueuedReview(original.id, prompt);
+          expect(driver.latest(S)?.turns).toHaveLength(1);
+          yield* dispatch(editReviewComment(REMOVE));
+
+          if (action === "cancel") {
+            expect(yield* rejection(editReviewComment(KEEP))).toContain("in a queued Turn");
+            yield* dispatch(
+              Command.cases.CancelQueuedTurn.make({ sessionId: S, turnId: original.id })
+            );
+            yield* dispatch(editReviewComment(KEEP));
+            yield* dispatch(feedback([KEEP, REMOVE]));
+            expect(driver.latest(S)?.turns.at(-1)?.turnId).not.toBe(original.id);
+
+            return;
+          }
+
+          yield* dispatch(editReviewComment(KEEP));
+          yield* dispatch(Command.cases.ResumeQueue.make({ sessionId: S }));
+          yield* waitUntil(() => driver.latest(S)?.turns.length === 2);
+
+          const started = (yield* record).turns.at(-1)!;
+          expect(started).toMatchObject({ id: original.id, prompt, feedback: null });
+          expect(started.commentIds).toBeUndefined();
+          expect(driver.latest(S)?.turns.at(-1)?.prompt).toBe(prompt);
+        })
+      );
+    }
+  );
+});
+
 describe("a SendFeedback sent while a Turn is in flight (ENG-957)", () => {
   test("queues in a session nobody shares, and starts with its batch when the Turn completes", async () => {
     const driver = makeFakeDriver("claude");

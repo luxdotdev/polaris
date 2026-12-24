@@ -40,6 +40,13 @@ export const queuedTurnEventFields = {
     turnId: TurnId,
     prompt: Schema.String,
     actor: Actor,
+    /** Replaces Review metadata; absent on legacy edits and edits to ordinary messages. */
+    review: Schema.optionalKey(
+      Schema.Struct({
+        feedback: Schema.NullOr(FeedbackBatch),
+        commentIds: Schema.Array(CommentId),
+      })
+    ),
   },
   /**
    * The queued Turn will not start. `actor` is who cancelled it (`CancelQueuedTurn`); null

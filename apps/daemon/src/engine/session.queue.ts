@@ -5,6 +5,9 @@
  */
 import {
   Actor,
+  commentsPrompt,
+  feedbackPrompt,
+  FeedbackBatch,
   DomainEvent,
   harnessTriggered,
   mayChangeQueuedTurn,
@@ -14,6 +17,7 @@ import {
 } from "@polaris/protocol";
 import { Result } from "effect";
 import { ASIDE_NOT_A_TURN, isAsideCommand } from "../aside/reserved.ts";
+import { commentsOf } from "../store/comments.ts";
 import { patchQueuedTurn, patchTurn, type SessionRecord, workingTurn } from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import type { BarredTurn, SessionInput } from "./session.inputs.ts";
@@ -132,7 +136,9 @@ export const nextQueued = (
   );
 
   const turn =
-    head.commentIds === undefined ? sent : patchTurn(sent, { commentIds: head.commentIds });
+    head.commentIds === undefined || head.commentIds.length === 0
+      ? sent
+      : patchTurn(sent, { commentIds: head.commentIds });
 
   return { cancelled, started: DomainEvent.cases.TurnStarted.make({ turn, actor: head.actor }) };
 };
@@ -163,6 +169,84 @@ export const afterTurn = (record: SessionRecord, event: EndedInput, withState: b
     : nextQueued(record, event.at, event.barred ?? []);
 };
 
+interface ReviewText {
+  readonly block: string;
+  readonly body: string;
+}
+
+/** Match complete quoted blocks before standalone bodies whose Comment can be identified. */
+const retainedReviewText = (prompt: string, sections: ReadonlyArray<ReviewText>) => {
+  const spans = [`\n\n${prompt.trim()}\n\n`];
+
+  const take = (text: string) => {
+    if (text === "") return false;
+
+    const block = `\n\n${text}\n\n`;
+    const index = spans.findIndex((span) => span.includes(block));
+
+    if (index < 0) return false;
+
+    const span = spans[index]!;
+    const start = span.indexOf(block) + 2;
+
+    spans.splice(index, 1, span.slice(0, start), span.slice(start + text.length));
+
+    return true;
+  };
+
+  const quoted = sections.map(({ block }) => take(block));
+
+  const unquoted = Map.groupBy(
+    sections.filter((_, i) => quoted[i] !== true),
+    ({ body }) => body
+  );
+
+  const retained = sections.map(
+    ({ body }, i) => quoted[i] === true || (unquoted.get(body)?.length === 1 && take(body))
+  );
+
+  const message = spans
+    .flatMap((span) => {
+      const text = span.trim();
+
+      return text === "" ? [] : [text];
+    })
+    .join("\n\n");
+
+  return { retained, message: message || null };
+};
+
+const editedReview = (record: SessionRecord, queued: QueuedTurn, prompt: string) => {
+  if (queued.feedback == null) return undefined;
+  const comments = commentsOf(record);
+
+  const drafts = queued.feedback.comments.map((draft) => ({
+    draft,
+    block: feedbackPrompt(new FeedbackBatch({ message: null, comments: [draft] })),
+    body: draft.note.trim(),
+  }));
+
+  const carried = (queued.commentIds ?? []).flatMap((id) => {
+    const comment = comments.get(id);
+
+    return comment === undefined
+      ? []
+      : [{ id, block: commentsPrompt(null, [comment]), body: comment.body.trim() }];
+  });
+
+  const { retained, message } = retainedReviewText(prompt, [...drafts, ...carried]);
+  const keptDrafts = drafts.filter((_, i) => retained[i]).map(({ draft }) => draft);
+  const commentIds = carried.filter((_, i) => retained[drafts.length + i]).map(({ id }) => id);
+
+  return {
+    feedback:
+      keptDrafts.length === 0 && commentIds.length === 0
+        ? null
+        : new FeedbackBatch({ message, comments: keptDrafts }),
+    commentIds,
+  };
+};
+
 type ChangeInput = Extract<SessionInput, { type: "queue.cancel" | "queue.edit" }>;
 
 /** A cancel or an edit of a queued Turn by its author or the owner, or why it is refused. */
@@ -189,11 +273,13 @@ export const changeQueued = (
 
   if (input.prompt.trim() === "") return Result.fail("the prompt is empty");
 
-  return Result.succeed(
-    input.prompt === queued.prompt
-      ? []
-      : [DomainEvent.cases.QueuedTurnEdited.make({ ...target, prompt: input.prompt })]
-  );
+  if (input.prompt === queued.prompt) return Result.succeed([]);
+  const review = editedReview(record, queued, input.prompt);
+  const edit = { ...target, prompt: input.prompt };
+
+  return Result.succeed([
+    DomainEvent.cases.QueuedTurnEdited.make(review === undefined ? edit : { ...edit, review }),
+  ]);
 };
 
 const admitSend =

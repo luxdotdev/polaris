@@ -11,6 +11,9 @@ import {
   CommandId,
   DomainEvent,
   FeedbackBatch,
+  FeedbackComment,
+  feedbackPrompt,
+  LineRange,
   PersonId,
   SessionId,
   ShareId,
@@ -54,6 +57,8 @@ interface Queued {
   readonly id: number;
   readonly by: number;
   readonly prompt: number;
+  readonly review: boolean;
+  readonly comments: ReadonlyArray<number>;
 }
 
 type Outcome = "started" | "queued" | "refused" | "changed" | "nothing";
@@ -83,7 +88,13 @@ type Step =
   | { readonly type: "send"; readonly by: number; readonly shared: boolean }
   | { readonly type: "queue" | "feedback"; readonly by: number }
   | { readonly type: "startFromHarness" }
-  | { readonly type: "cancel" | "edit"; readonly id: number; readonly by: number }
+  | { readonly type: "cancel"; readonly id: number; readonly by: number }
+  | {
+      readonly type: "edit";
+      readonly id: number;
+      readonly by: number;
+      readonly shown: ReadonlyArray<number>;
+    }
   | {
       readonly type: "end";
       readonly status: "completed" | "interrupted" | "failed";
@@ -93,9 +104,18 @@ type Step =
   | { readonly type: "resume"; readonly by: number; readonly barred: ReadonlyArray<number> }
   | { readonly type: "lose"; readonly how: "exit" | "crash" | "restart" | "fail" };
 
-const send = (v: View, by: number, shared: boolean, explicit: boolean): View => {
+const COMMENTS = [1, 2];
+
+const message = (id: number, by: number): Queued => ({
+  id,
+  by,
+  prompt: 0,
+  review: false,
+  comments: [],
+});
+
+const send = (v: View, turn: Queued, shared: boolean, explicit: boolean): View => {
   if (v.autonomous && !explicit) return { ...v, last: "nothing" };
-  const turn = { id: v.next, by, prompt: 0 };
   const waits = v.inFlight < 0 ? v.queue.length > 0 : shared || explicit;
 
   if (v.inFlight < 0 && !waits)
@@ -115,7 +135,7 @@ const send = (v: View, by: number, shared: boolean, explicit: boolean): View => 
 
 const startFromHarness = (v: View): View => {
   if (v.state !== "idle") return { ...v, last: "nothing" };
-  const turn = { id: v.next, by: 0, prompt: 0 };
+  const turn = message(v.next, 0);
 
   return {
     ...v,
@@ -128,16 +148,22 @@ const startFromHarness = (v: View): View => {
   };
 };
 
-const change = (v: View, id: number, by: number, cancel: boolean): View => {
+const edit = (q: Queued, shown: ReadonlyArray<number>): Queued => {
+  const comments = q.comments.filter((id) => shown.includes(id));
+
+  return { ...q, prompt: q.prompt + 1, review: comments.length > 0, comments };
+};
+
+const change = (v: View, id: number, by: number, shown?: ReadonlyArray<number>): View => {
   const entry = v.queue.find((q) => q.id === id);
 
   if (entry === undefined || !(by === 0 || by === entry.by)) return { ...v, last: "refused" };
 
-  return cancel
+  return shown === undefined
     ? { ...v, queue: v.queue.filter((q) => q.id !== id), last: "changed" }
     : {
         ...v,
-        queue: v.queue.map((q) => (q.id === id ? { ...q, prompt: q.prompt + 1 } : q)),
+        queue: v.queue.map((q) => (q.id === id ? edit(q, shown) : q)),
         last: "changed",
       };
 };
@@ -188,16 +214,22 @@ const resume = (v: View, barred: ReadonlyArray<number>): View => {
 const apply = (v: View, step: Step): View => {
   switch (step.type) {
     case "send":
-      return send(v, step.by, step.shared, false);
-    // A `SendFeedback` waits as an explicit Queue does (ENG-957).
+      return send(v, message(v.next, step.by), step.shared, false);
     case "queue":
+      return send(v, message(v.next, step.by), false, true);
     case "feedback":
-      return send(v, step.by, false, true);
+      return send(
+        v,
+        { ...message(v.next, step.by), comments: COMMENTS, review: true },
+        false,
+        true
+      );
     case "startFromHarness":
       return startFromHarness(v);
     case "cancel":
+      return change(v, step.id, step.by);
     case "edit":
-      return change(v, step.id, step.by, step.type === "cancel");
+      return change(v, step.id, step.by, step.shown);
     case "end":
       return end(v, step.status, step.barred);
     case "resume":
@@ -215,10 +247,30 @@ const idOf = (id: TurnId) => Number(id.slice(1));
 
 const promptOf = (id: number, edits: number) => `${id}:${edits}`;
 
-const parse = (id: TurnId, prompt: string, actor: Actor | null | undefined): Queued => ({
+const draft = (id: number) =>
+  new FeedbackComment({
+    id: String(id),
+    path: `line-${id}.ts`,
+    lines: new LineRange({ start: 1, end: 1, side: "new" }),
+    code: `const n = ${id};`,
+    note: `Note ${id}`,
+    findingId: null,
+  });
+
+const batch = (message: string, ids: ReadonlyArray<number>) =>
+  new FeedbackBatch({ message, comments: ids.map(draft) });
+
+const parse = (
+  id: TurnId,
+  prompt: string,
+  actor: Actor | null | undefined,
+  feedback: FeedbackBatch | null | undefined
+): Queued => ({
   id: idOf(id),
   by: personOf(actor),
-  prompt: Number(prompt.split(":")[1]),
+  prompt: Number(prompt.split("\n")[0]!.split(":")[1]),
+  review: feedback != null,
+  comments: feedback?.comments.map((comment) => Number(comment.id)) ?? [],
 });
 
 interface Real {
@@ -298,7 +350,8 @@ const after = (real: Real, events: ReadonlyArray<DomainEvent>, refused: boolean)
             Predicate.isTagged(event.turn.trigger, "BackgroundTasksReported")
               ? "0:0"
               : event.turn.prompt,
-            event.turn.actor
+            event.turn.actor,
+            event.turn.feedback
           ),
         ]
       : []
@@ -378,7 +431,7 @@ const run = (real: Real, step: Step, expected: View): Real => {
         false,
         Command.cases.SendFeedback.make({
           sessionId: S,
-          feedback: new FeedbackBatch({ message: promptOf(expected.next, 0), comments: [] }),
+          feedback: batch(promptOf(expected.next, 0), COMMENTS),
           attachments: [],
         })
       );
@@ -409,7 +462,7 @@ const run = (real: Real, step: Step, expected: View): Real => {
         Command.cases.EditQueuedTurn.make({
           sessionId: S,
           turnId: turnId(step.id),
-          prompt: promptOf(step.id, edits + 1),
+          prompt: feedbackPrompt(batch(promptOf(step.id, edits + 1), step.shown)),
         })
       );
     }
@@ -448,7 +501,7 @@ const observe = (real: Real): Omit<View, "next"> => {
       working !== undefined ? "working" : real.record.session.state === "idle" ? "idle" : "stopped",
     inFlight: working === undefined ? -1 : idOf(working.id),
     autonomous: Predicate.isTagged(working?.trigger, "BackgroundTasksReported"),
-    queue: queueOf(real.record).map((q) => parse(q.id, q.prompt, q.actor)),
+    queue: queueOf(real.record).map((q) => parse(q.id, q.prompt, q.actor, q.feedback)),
     ran: real.ran,
     last: real.last,
   };
@@ -476,7 +529,15 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     weight: 2,
     arbitrary: fc.record({ type: fc.constant("cancel" as const), id: near, by: person }),
   },
-  { weight: 2, arbitrary: fc.record({ type: fc.constant("edit" as const), id: near, by: person }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      type: fc.constant("edit" as const),
+      id: near,
+      by: person,
+      shown: fc.constantFrom<ReadonlyArray<number>>([], [1], [2], COMMENTS),
+    }),
+  },
   {
     weight: 3,
     arbitrary: fc.record({
