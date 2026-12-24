@@ -15,7 +15,7 @@ import {
 import { Duration, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { startServer } from "../transport/server.ts";
-import { developerModeLayer } from "./live.ts";
+import { DeveloperModeControl, developerModeLayer } from "./live.ts";
 import { DeveloperModeRpcHandlers } from "./rpc.ts";
 import { DeveloperModeState } from "./service.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
@@ -302,6 +302,26 @@ test("the user turns the Polaris Workspace off, across a restart, until they pic
       expect(found).toMatchObject({
         polarisWorkspaceId: "polaris",
         polarisWorkspaceSetting: "remote",
+      });
+    })
+  ));
+
+test("a lease taken while a setting is being saved is kept", () =>
+  run(
+    Effect.gen(function* () {
+      const root = yield* temporary;
+      const host = yield* daemon(join(root, "k"), join(root, "developer-mode.json"));
+
+      const saved = Effect.gen(function* () {
+        const control = yield* DeveloperModeControl;
+        yield* Effect.all([control.setStored(true), control.lease], { concurrency: "unbounded" });
+
+        return yield* control.current;
+      });
+
+      expect(yield* Effect.provide(saved, host.services)).toMatchObject({
+        stored: true,
+        leases: 1,
       });
     })
   ));

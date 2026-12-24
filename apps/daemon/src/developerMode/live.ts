@@ -144,12 +144,11 @@ const build = Effect.fnUntraced(function* (options: DeveloperModeOptions) {
   const save = (next: (state: Internal) => Internal) =>
     writes.withPermit(
       Effect.gen(function* () {
-        const state = next(yield* SubscriptionRef.get(ref));
-        const { stored, workspaceId, workspaceOff = false } = state;
+        const { stored, workspaceId, workspaceOff = false } = next(yield* SubscriptionRef.get(ref));
         yield* file.write({ stored, workspaceId, workspaceOff });
-        yield* SubscriptionRef.set(ref, state);
 
-        return mode(state);
+        // Applied to the state as it is now: a lease or a detection may have landed meanwhile.
+        return mode(yield* SubscriptionRef.updateAndGet(ref, next));
       })
     );
 
