@@ -27,6 +27,8 @@ const bounded = (value: Argument, budget: number, seen: WeakSet<object>): string
 
   if (!Array.isArray(value) && !Predicate.isObject(value)) return fits(`[${typeOfValue(value)}]`);
 
+  if (isBytes(value)) return fits(`[${value.byteLength} bytes]`);
+
   if (seen.has(value)) return fits("[Circular]");
   seen.add(value);
   const text = Array.isArray(value) ? list(value, budget, seen) : record(value, budget, seen);
@@ -35,6 +37,12 @@ const bounded = (value: Argument, budget: number, seen: WeakSet<object>): string
 
   return text;
 };
+
+/** Raw bytes are named, never listed: the scrubber can't read a secret written as numbers. */
+const isBytes = (value: Argument): value is ArrayBufferView | ArrayBufferLike =>
+  ArrayBuffer.isView(value) ||
+  value instanceof ArrayBuffer ||
+  (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
 
 const typeOfValue = (value: Argument) => (Predicate.isFunction(value) ? "function" : "symbol");
 
