@@ -144,8 +144,8 @@ describe("session machine", () => {
 
     // Update README.md when these move.
     expect(counts).toEqual([
-      [44, 297],
-      [52, 411],
+      [61, 469],
+      [74, 674],
     ]);
   });
 

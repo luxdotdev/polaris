@@ -4,7 +4,8 @@
  * first-in-first-out queue, and starts when the Turn in flight completes. An interrupted Turn
  * pauses the queue until someone resumes it. Its author or the owner may cancel or edit a
  * queued Turn. An authorized send to a Polaris Subagent uses the same queue (ADR 0143).
- * An explicit Queue waits even behind a Harness-started Turn, where an ordinary send merges.
+ * An explicit Queue, or a Review's feedback (ENG-957), waits even behind a Harness-started Turn,
+ * where an ordinary send merges.
  * The machine is `apps/daemon/src/engine/session.queue.ts` and
  * `session.ts`; README.md, "Queued Turns", maps the names.
  *
@@ -21,6 +22,8 @@ module turn_queue_model {
   const BUG_KEEPS_QUEUE: bool
   /** A queued Turn starts although its sender lost the access it queued with. */
   const BUG_STARTS_BARRED: bool
+  /** Feedback sent into a Harness-started Turn merges, as an ordinary send does. */
+  const BUG_FEEDBACK_MERGES: bool
   /** An interrupted Turn starts the next queued Turn, as a completed one does. */
   const BUG_INTERRUPT_STARTS: bool
 
@@ -58,6 +61,8 @@ module turn_queue_model {
     paused: bool,
     interruptStarted: bool,
     resumed: bool,
+    // Feedback that was neither started, queued nor refused.
+    feedbackLost: bool,
   }
 
   type SubagentSender = OwnerClient | ParentTool | OtherSender
@@ -65,6 +70,8 @@ module turn_queue_model {
   type Event =
     | Send({ by: int, shared: bool })
     | Queue(int)
+    /** `SendFeedback`: its batch belongs to a Turn of its own, so it never merges. */
+    | Feedback(int)
     | StartFromHarness
     | SendToSubagent(SubagentSender)
     | Cancel({ id: int, by: int })
@@ -85,6 +92,7 @@ module turn_queue_model {
     state: "idle", inFlight: -1, autonomous: false, queue: [], ran: [], next: 0, last: Nothing,
     arrived: [], cancelled: Set(), dropped: Set(), changes: Set(),
     barredOut: Set(), barredRan: false, paused: false, interruptStarted: false, resumed: false,
+    feedbackLost: false,
   }
 
   pure def ids(queue: List[Queued]): Set[int] = queue.indices().map(i => queue[i].id)
@@ -169,6 +177,7 @@ module turn_queue_model {
   pure def apply(v: View, e: Event): View = match e {
     | Send(p) => send(v, p.by, p.shared, false)
     | Queue(by) => send(v, by, false, true)
+    | Feedback(by) => if (BUG_FEEDBACK_MERGES) send(v, by, false, false) else send(v, by, false, true)
     | StartFromHarness => startFromHarness(v)
     | SendToSubagent(sender) => match sender {
       | OwnerClient => send(v, OWNER, true, false)
@@ -185,7 +194,11 @@ module turn_queue_model {
 
   var view: View
   action init = view' = empty
-  action publish(e: Event): bool = view' = apply(view, e)
+  action publish(e: Event): bool = {
+    val after = apply(view, e)
+    val lost = match e { | Feedback(_) => after.last == Nothing | _ => false }
+    view' = { ...after, feedbackLost: view.feedbackLost or lost }
+  }
   action step = {
     nondet by = PEOPLE.oneOf()
     nondet shared = Set(true, false).oneOf()
@@ -193,7 +206,7 @@ module turn_queue_model {
     nondet status = Set("completed", "interrupted", "failed").oneOf()
     nondet barred = Set(Set(1), Set(2), Set(1, 2)).oneOf()
     nondet e = Set(
-      Send({ by: by, shared: shared }), Queue(by), StartFromHarness, Cancel({ id: id, by: by }), Edit({ id: id, by: by }),
+      Send({ by: by, shared: shared }), Queue(by), Feedback(by), StartFromHarness, Cancel({ id: id, by: by }), Edit({ id: id, by: by }),
       End(status), EndBarring(barred), Resume(Set()), Resume(barred), Lose,
     ).oneOf()
     publish(e)
@@ -219,12 +232,14 @@ module turn_queue_model {
   val authorOrOwnerChanges = view.changes.forall(c => c.by == OWNER or c.by == c.author)
   /** A Turn whose sender lost access by the time it would start never starts. */
   val barredNeverStart = not(view.barredRan)
+  /** Feedback starts, waits or is refused: it never vanishes into another Turn. */
+  val feedbackNeverLost = not(view.feedbackLost)
   val bounded = view.queue.length() <= LIMIT
   val inFlightRan = view.inFlight >= 0 implies (view.ran.length() > 0 and view.ran[view.ran.length() - 1].id == view.inFlight)
 
   val safety = all {
     queueNeedsATurn, interruptStartsNothing, fifo, authorsKept, cancelledNeverRun,
-    authorOrOwnerChanges, barredNeverStart,
+    authorOrOwnerChanges, barredNeverStart, feedbackNeverLost,
     bounded, inFlightRan,
   }
 
@@ -240,7 +255,7 @@ module turn_queue_model {
 }
 
 module turn_queue {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
 
   run twoPeoplesTurnsRunInOrderTest = init
     .then(publish(Send({ by: OWNER, shared: true }))).expect(view.last == Started)
@@ -280,6 +295,17 @@ module turn_queue {
     .expect(view.last == Nothing and view.ran.length() == 1 and view.queue == [{ id: 1, by: OWNER, prompt: 0 }])
     .then(publish(End("completed")))
     .expect(view.last == Started and view.inFlight == 1 and not(view.autonomous) and view.queue == [] and safety)
+
+  /** ENG-957: in a session nobody shares, where a message is refused, feedback still queues. */
+  run feedbackQueuesLikeAMessageTest = init
+    .then(publish(Send({ by: OWNER, shared: false })))
+    .then(publish(Send({ by: OWNER, shared: false }))).expect(view.last == Refused)
+    .then(publish(Feedback(OWNER))).expect(view.last == Queued_ and view.queue.length() == 1)
+    .then(publish(End("completed"))).expect(view.last == Started and view.queue == [])
+    .then(publish(End("completed")))
+    .then(publish(StartFromHarness))
+    .then(publish(Feedback(OWNER))).expect(view.last == Queued_ and view.autonomous)
+    .then(publish(End("completed"))).expect(view.last == Started and not(view.autonomous) and safety)
 
   run authorOrOwnerCancelsTest = init
     .then(publish(Send({ by: OWNER, shared: true })))
@@ -344,7 +370,7 @@ module turn_queue {
 
 /** The head taken from the back: a later Turn overtakes an earlier one. */
 module turn_queue_lifo_mutant {
-  import turn_queue_model(BUG_LIFO=true, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false).*
+  import turn_queue_model(BUG_LIFO=true, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
 
   run overtakesTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -355,7 +381,7 @@ module turn_queue_lifo_mutant {
 
 /** No author check: one Teammate cancels another's queued Turn. */
 module turn_queue_cancel_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=true, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=true, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
 
   run cancelsAnothersTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -365,7 +391,7 @@ module turn_queue_cancel_mutant {
 
 /** A failed Turn keeps the queue: Turns wait behind nothing. */
 module turn_queue_keeps_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=true, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=true, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
 
   run waitsBehindNothingTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -375,7 +401,7 @@ module turn_queue_keeps_mutant {
 
 /** No re-check when a Turn ends: a Turn queued through a Share that ended since still starts. */
 module turn_queue_barred_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=true, BUG_INTERRUPT_STARTS=false).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=true, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=false).*
 
   run startsBarredTest = init
     .then(publish(Send({ by: 0, shared: true })))
@@ -385,10 +411,19 @@ module turn_queue_barred_mutant {
 
 /** An Interrupt treated as a completed Turn: pressing Stop starts the next person's Turn. */
 module turn_queue_interrupt_mutant {
-  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=true).*
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=true, BUG_FEEDBACK_MERGES=false).*
 
   run interruptStartsTest = init
     .then(publish(Send({ by: 0, shared: true })))
     .then(publish(Send({ by: 1, shared: true })))
     .then(publish(End("interrupted"))).expect(view.inFlight == 1 and not(safety))
+}
+
+/** Feedback merged into a Harness-started Turn: its batch reaches no Turn. */
+module turn_queue_feedback_mutant {
+  import turn_queue_model(BUG_LIFO=false, BUG_ANYONE_CANCELS=false, BUG_KEEPS_QUEUE=false, BUG_STARTS_BARRED=false, BUG_INTERRUPT_STARTS=false, BUG_FEEDBACK_MERGES=true).*
+
+  run losesTheBatchTest = init
+    .then(publish(StartFromHarness))
+    .then(publish(Feedback(0))).expect(view.last == Nothing and not(safety))
 }

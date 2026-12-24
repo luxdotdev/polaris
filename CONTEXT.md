@@ -162,6 +162,14 @@ A git worktree of a Workspace, tracked by Polaris wherever it lives on disk (whe
 One message from the user plus everything the Harness does in response; the unit that gets a checkpoint, a diff, and a Review. Its changes are what its own Agent Session changed: files others changed meanwhile in the same checkout are listed apart.
 _Avoid_: Step, exchange
 
+**Queued Turn**:
+A Turn sent while another is in flight that waits in the Agent Session's queue, first in first out, and starts when the Turn before it completes. In a shared session every message waits this way; anywhere, one sent with Queue and a Review's feedback do. Its author or the owner can edit or cancel it until it starts.
+_Avoid_: Pending message, scheduled message, Steer (that reaches the Turn in flight at once)
+
+**Paused Queue**:
+Queued Turns waiting behind no Turn, because the one before them was interrupted. Nothing starts until someone resumes the queue, or continues the interrupted Turn and it completes; a Turn sent meanwhile joins the back.
+_Avoid_: Stopped queue, blocked queue
+
 **Suggested Reply**:
 A whole reply the composer offers when a Turn ends and the composer is empty, shown before anything is sent and used only when the user accepts it, with Tab or, on the Mobile App, a tap on its chip.
 _Avoid_: Autocomplete, prompt suggestion, ghost reply, Edit Prediction (that is the Editor's)

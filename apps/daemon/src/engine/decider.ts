@@ -64,6 +64,7 @@ import {
 import type { PathProbe } from "./pathProbe.ts";
 import { userTurn } from "./session.turns.ts";
 import { stopScope } from "./session.interrupt.ts";
+import { sendsWithApprove, subagentSendRefusal } from "./queueAccess.ts";
 import { reviewDeciders } from "./review.ts";
 import { commentDeciders } from "./comments.ts";
 import { type PairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
@@ -92,7 +93,7 @@ export interface DecideContext {
   readonly shareRole?: ShareRole | null;
   /** For SendTurn: the session is shared, so a Turn sent with one in flight joins its queue. */
   readonly shared?: boolean;
-  /** For a Teammate's SendTurn: whether their live Share holds `approve` (`teammateApproves`). */
+  /** For a Teammate's SendTurn or SendFeedback: whether their live Share holds `approve` (`teammateApproves`). */
   readonly teammateApproves?: boolean | null;
   /** For ResumeQueue: the queued Turns whose sender lost access since (`queueAccess.ts`). */
   readonly barred?: ReadonlyArray<BarredTurn>;
@@ -681,36 +682,17 @@ const agentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext)
     : new NotGranted({ what: `dispatch:${command._tag}`, needed: null, reason });
 };
 
-/** Whether a sent Turn's sender holds `approve`: a Teammate's from their Share, never by default. */
-const sendsWithApprove = (ctx: DecideContext): boolean => {
-  const granted = ctx.extensionGrant?.includes("approve");
-
-  if (Predicate.isTagged(ctx.actor, "Teammate")) return ctx.teammateApproves ?? granted ?? false;
-
-  return granted ?? true;
-};
-
 const sendTurn = (d: Deciding, c: CommandOf<"SendTurn">): Decision =>
   d.withSession(c.sessionId, (record) => {
     const { ctx } = d;
-    const subagent = record.session.subagent !== undefined;
+    const refusal = subagentSendRefusal(ctx, record);
 
-    if (
-      subagent &&
-      ctx.subagentAction === undefined &&
-      (ctx.agentSessionId !== undefined ||
-        (!Predicate.isTagged(ctx.actor, "Client") &&
-          !Predicate.isTagged(ctx.actor, "LinkedDevice") &&
-          !Predicate.isTagged(ctx.actor, "Schedule")))
-    )
-      return d.reject(
-        "Only the user or the parent through subagent send can message this Polaris Subagent."
-      );
+    if (refusal !== null) return d.reject(refusal);
 
     return d.lifecycle(record, {
       type: "turn.send",
       turn: d.newTurn(record.session, c.prompt),
-      queue: ctx.shared === true || subagent,
+      queue: ctx.shared === true || record.session.subagent !== undefined,
       queueRequested: c.queue === true,
       approves: sendsWithApprove(ctx),
     });

@@ -20,6 +20,7 @@ import { patchTurn } from "../store/model.ts";
 import { type CheckoutInput, decideCheckout } from "./checkout.ts";
 import { carriedComments } from "./comments.ts";
 import type { Decision, Deciding } from "./decider.ts";
+import { sendsWithApprove, subagentSendRefusal } from "./queueAccess.ts";
 import { REVIEW_DIRECTORY } from "./worktrees.ts";
 
 type CommandOf<Tag extends Command["_tag"]> = Extract<Command, { _tag: Tag }>;
@@ -27,6 +28,10 @@ type CommandOf<Tag extends Command["_tag"]> = Extract<Command, { _tag: Tag }>;
 /** The batch's own comments, then the Comments it carries, each crediting its author. */
 const sendFeedback = (d: Deciding, command: CommandOf<"SendFeedback">): Decision =>
   d.withSession(command.sessionId, (record) => {
+    const refusal = subagentSendRefusal(d.ctx, record);
+
+    if (refusal !== null) return d.reject(refusal);
+
     const ids = command.commentIds ?? [];
     const carried = carriedComments(d, record, ids);
 
@@ -41,7 +46,13 @@ const sendFeedback = (d: Deciding, command: CommandOf<"SendFeedback">): Decision
     const sent = patchTurn(d.newTurn(record.session, prompt), { feedback: command.feedback });
     const turn = ids.length === 0 ? sent : patchTurn(sent, { commentIds: ids });
 
-    return d.lifecycle(record, { type: "turn.send", turn });
+    // It can't join a Turn in flight (its batch goes on the Turn it becomes), so it queues behind one.
+    return d.lifecycle(record, {
+      type: "turn.send",
+      turn,
+      queueRequested: true,
+      approves: sendsWithApprove(d.ctx),
+    });
   });
 
 const acceptTurns = (d: Deciding, command: CommandOf<"AcceptTurns">): Decision =>

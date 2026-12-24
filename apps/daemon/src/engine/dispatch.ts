@@ -427,10 +427,11 @@ const make = Effect.gen(function* () {
       );
     });
 
-  /** For a Teammate's SendTurn: whether their live Share holds `approve`, as it may queue. */
+  /** For a Teammate's SendTurn or SendFeedback: whether their live Share holds `approve`, as it may queue. */
   const approvesNow = (command: Command, actor: Actor | undefined) =>
     Effect.gen(function* () {
-      if (!Predicate.isTagged(command, "SendTurn") || actor === undefined) return null;
+      if (!Command.isAnyOf(["SendTurn", "SendFeedback"])(command) || actor === undefined)
+        return null;
 
       return teammateApproves(
         yield* store.model,

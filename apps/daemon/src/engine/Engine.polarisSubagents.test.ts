@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  Actor,
   CommandRejected,
+  FeedbackBatch,
+  PersonId,
+  ShareId,
   ConstellationId,
   ApprovalDecision,
   BackgroundTask,
@@ -245,6 +249,42 @@ test("an explicit Queue retries a refused steer behind a Harness-started Subagen
         { turnId: autoId, prompt: legacy },
         { turnId: waiting[0]!.id, prompt },
       ]);
+      expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
+    }).pipe(Effect.provide(fixture.layer))
+  );
+});
+
+test("a Teammate's feedback to a working Polaris Subagent is refused, as their message is (ENG-957)", async () => {
+  const fixture = setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      yield* startParent(fixture);
+      yield* startChild(fixture);
+      yield* waitFor((m) => m.sessions.get(child)?.session.state === "working");
+
+      const refused = yield* Effect.flip(
+        engine.dispatch({
+          commandId: cid(),
+          command: Command.cases.SendFeedback.make({
+            sessionId: child,
+            feedback: new FeedbackBatch({ message: "Unrelated input", comments: [] }),
+            attachments: [],
+          }),
+          deviceLabel: "MacBook",
+          actor: Actor.cases.Teammate.make({
+            shareId: ShareId.make("share-1"),
+            personId: PersonId.make("person-1"),
+            name: "Ana",
+          }),
+        })
+      );
+
+      expect(refused).toMatchObject({
+        reason:
+          "Only the user or the parent through subagent send can message this Polaris Subagent.",
+      });
       expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
     }).pipe(Effect.provide(fixture.layer))
   );

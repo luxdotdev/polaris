@@ -18,8 +18,9 @@ import { Clock, Context, Effect, Layer, Match, Option, Predicate } from "effect"
 import { widenedModeRefusal } from "../schedules/authority.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { constellationOf } from "../shares/shared.ts";
-import type { ReadModel } from "../store/model.ts";
+import type { ReadModel, SessionRecord } from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
+import type { DecideContext } from "./decider.ts";
 import type { EngineRuntime } from "./runtime.ts";
 import type { BarredTurn } from "./session.inputs.ts";
 
@@ -175,3 +176,33 @@ export const queueAccess = (
       now: yield* Clock.currentTimeMillis,
     });
   });
+
+/** Whether a sent Turn's sender holds `approve`: a Teammate's from their Share, never by default. */
+export const sendsWithApprove = (
+  ctx: Pick<DecideContext, "actor" | "extensionGrant" | "teammateApproves">
+): boolean => {
+  const granted = ctx.extensionGrant?.includes("approve");
+
+  if (Predicate.isTagged(ctx.actor, "Teammate")) return ctx.teammateApproves ?? granted ?? false;
+
+  return granted ?? true;
+};
+
+/** Why the sender can't send a Turn into `record`, when it is a Polaris Subagent (ADR 0143). */
+export const subagentSendRefusal = (
+  ctx: Pick<DecideContext, "actor" | "agentSessionId" | "subagentAction">,
+  record: SessionRecord
+): string | null => {
+  if (record.session.subagent === undefined || ctx.subagentAction !== undefined) return null;
+
+  const user =
+    ctx.agentSessionId === undefined &&
+    Predicate.or(
+      Predicate.isTagged("Client"),
+      Predicate.or(Predicate.isTagged("LinkedDevice"), Predicate.isTagged("Schedule"))
+    )(ctx.actor);
+
+  return user
+    ? null
+    : "Only the user or the parent through subagent send can message this Polaris Subagent.";
+};
