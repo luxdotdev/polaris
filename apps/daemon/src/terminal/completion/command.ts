@@ -1,6 +1,7 @@
-import { win32 } from "node:path";
+import { resolve, win32 } from "node:path";
 import { TerminalCompletionError, type TerminalCompletionGenerate } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { resolveHostPath } from "../../files/fs.ts";
 import { pathOf } from "../../platform/executable.ts";
 import { encodePowershell, envValue, shellCommand, system32 } from "../../platform/processes.ts";
 import { collectWithRetirement } from "../../platform/reaper/command.ts";
@@ -48,6 +49,28 @@ const shellScript = (script: string, env: ReturnType<typeof commandEnvironment>)
 
 const command = (script: Request["script"], env: ReturnType<typeof commandEnvironment>) =>
   Predicate.isString(script) ? shellScript(script, env) : { argv: script };
+
+/** Shell syntax that ends a word, and `=`, so `--dir=path` names its path. */
+const WORD_BREAK = /[\s'"`;|&()<>{}$=]+/;
+
+const pathFrom = (cwd: string, word: string) =>
+  word.startsWith("~") ? resolveHostPath(word) : resolve(cwd, word);
+
+/**
+ * The paths a script may run or read: the program it starts, and each argument and shell word
+ * taken as a path from `cwd`. A path the shell only builds as it runs isn't among them.
+ */
+export const namedPaths = (script: Request["script"], cwd: string): ReadonlyArray<string> => {
+  const args = Predicate.isString(script) ? [script] : script;
+  const words = args.flatMap((arg) => [arg, ...arg.split(WORD_BREAK)]).filter((word) => word);
+  const paths = new Set(words.map((word) => pathFrom(cwd, word)));
+  const program = Predicate.isString(script) ? undefined : script[0];
+  const executable = program ? programIn(cwd, program, commandEnvironment("user")) : null;
+
+  if (executable !== null) paths.add(executable);
+
+  return [...paths];
+};
 
 const readOutput = async (
   read: () => Promise<IteratorResult<Uint8Array, Uint8Array | undefined>>

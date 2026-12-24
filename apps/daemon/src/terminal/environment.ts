@@ -25,23 +25,52 @@ export const terminalEnvironment = (model: ReadModel, cwd: string): TerminalEnvi
   return "user";
 };
 
-/** Classify the canonical cwd that the caller will pass to spawn without resolving it again. */
-export const terminalEnvironmentForCwd = async (
+/** The policy for work that touches `paths`, each absolute: any path in a Review Checkout decides. */
+const environmentForPaths = async (
   model: ReadModel,
-  cwd: string,
+  paths: ReadonlyArray<string>,
   signal: AbortSignal
 ): Promise<TerminalEnvironment> => {
+  const within = (root: string) => paths.some((path) => isWithin(root, path));
+
   for (const checkout of model.reviewCheckouts.values()) {
     const path = resolveHostPath(checkout.path);
 
-    if (isWithin(path, cwd)) return "repository";
+    if (within(path)) return "repository";
     signal.throwIfAborted();
     const unresolved = () => path;
     const root = await realpath(path).catch(unresolved);
     signal.throwIfAborted();
 
-    if (isWithin(root, cwd)) return "repository";
+    if (within(root)) return "repository";
   }
 
   return "user";
+};
+
+/** Classify the canonical cwd that the caller will pass to spawn without resolving it again. */
+export const terminalEnvironmentForCwd = (model: ReadModel, cwd: string, signal: AbortSignal) =>
+  environmentForPaths(model, [cwd], signal);
+
+/** As `terminalEnvironmentForCwd`, and also for the paths a command names, through their links. */
+export const terminalEnvironmentForCommand = async (
+  model: ReadModel,
+  cwd: string,
+  named: ReadonlyArray<string>,
+  signal: AbortSignal
+): Promise<TerminalEnvironment> => {
+  const lexical = await environmentForPaths(model, [cwd, ...named], signal);
+
+  if (lexical === "repository") return lexical;
+  const targets: Array<string> = [];
+
+  for (const path of named) {
+    signal.throwIfAborted();
+    const unresolved = () => path;
+    const target = await realpath(path).catch(unresolved);
+
+    if (target !== path) targets.push(target);
+  }
+
+  return targets.length === 0 ? lexical : environmentForPaths(model, targets, signal);
 };

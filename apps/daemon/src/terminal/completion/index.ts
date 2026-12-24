@@ -3,12 +3,13 @@ import { Effect } from "effect";
 import { isWithin, resolveHostPath } from "../../files/fs.ts";
 import { runOwnedCommand } from "../../platform/reaper/command.ts";
 import type { ReadModel } from "../../store/model.ts";
-import { terminalEnvironmentForCwd } from "../environment.ts";
+import { terminalEnvironmentForCommand } from "../environment.ts";
 import type { TerminalEnvironment, Terminals } from "../Terminals.ts";
 import {
   type Output,
   type Request,
   type Result as GeneratorResult,
+  namedPaths,
   runGenerator,
 } from "./command.ts";
 import { DirectoryLookups, invalidDirectory, resolveGeneratorDirectory } from "./directories.ts";
@@ -71,14 +72,24 @@ export const terminalCompletion = (
   const cache = new GeneratorCache(now);
   const latest = new Map<string, AbortController>();
 
-  const prepare = async (terminal: Context, path: string, signal: AbortSignal) => {
+  const prepare = async (
+    terminal: Context,
+    path: string,
+    script: Request["script"],
+    signal: AbortSignal
+  ) => {
     const cwd = await resolveDirectory(terminal.cwd, path, signal);
 
     if (cwd instanceof TerminalCompletionError) return cwd;
     signal.throwIfAborted();
 
     const environment = terminal.reviewModel
-      ? await terminalEnvironmentForCwd(terminal.reviewModel, cwd, signal)
+      ? await terminalEnvironmentForCommand(
+          terminal.reviewModel,
+          cwd,
+          namedPaths(script, cwd),
+          signal
+        )
       : terminal.environment;
 
     return { cwd, environment };
@@ -105,7 +116,7 @@ export const terminalCompletion = (
 
     const prepared = await lookups.run(
       request.terminalId,
-      () => prepare(terminal, requestedCwd, signal),
+      () => prepare(terminal, requestedCwd, request.script, signal),
       signal
     );
 

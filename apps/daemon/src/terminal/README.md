@@ -30,9 +30,10 @@ The Daemon writes static shims at startup to a private, content-addressed direct
 `terminal.completionGenerate` (capability `terminal.completion`, ADR 0144) has the same access as
 `terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
 both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
-string through the Host user's shell. It uses the allowlisted environment if either the Terminal
-opened with that policy or the resolved cwd is inside a Review Checkout. It does not read exports
-from the live shell.
+string through the Host user's shell. It uses the allowlisted environment if the Terminal opened
+with that policy, or if the resolved cwd, the program, or any argument or shell word taken as a path
+(through its links) is inside a Review Checkout. A path the shell only builds as it runs, such as
+after a `cd` or from a variable, isn't seen. It does not read exports from the live shell.
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
 including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and

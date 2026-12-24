@@ -1,6 +1,6 @@
 /** `terminal.open` through the real handler, store and terminals: whose environment a terminal gets. */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DomainEvent,
@@ -18,6 +18,7 @@ import { Effect, Layer, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../files/testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
+import { posixTest } from "../platform/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
 import { Terminals, TerminalsLive } from "./Terminals.ts";
@@ -178,6 +179,54 @@ test("completion uses the stricter cwd policy and rejects paths outside the Term
   expect(rejectedParent).toEqual(new TerminalCompletionError({ message: "Invalid generator cwd" }));
   expect(rejectedLink).toEqual(rejectedParent);
 });
+
+posixTest("the tool is a shell script")(
+  "V-146: a generator that names a Review Checkout's file from outside it gets the repository environment",
+  async () => {
+    Object.assign(process.env, AMBIENT);
+    const root = tempDir("polaris-completion-tool-");
+    cleanup.push(root);
+    const checkout = join(root, "review");
+    mkdirSync(checkout);
+    const print = '#!/bin/sh\necho "marker=${POLARIS_TEST_MARKER+set}"\n';
+
+    for (const tool of [join(checkout, "tool"), join(root, "own-tool")])
+      writeFileSync(tool, print, { mode: 0o755 });
+    symlinkSync(join(checkout, "tool"), join(root, "link"));
+
+    const scripts = [
+      ["./review/tool", "--help"],
+      [join(checkout, "tool")],
+      ["./link"],
+      ["/bin/sh", "review/tool"],
+      ["/bin/sh", "-c", "true; ./review/tool"],
+      "./review/tool --help",
+      ["./own-tool"],
+      "./own-tool --help",
+    ];
+
+    const outputs = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          yield* recordCheckout(store, checkout);
+          const client = yield* RpcTest.makeClient(TerminalRpcs);
+          const user = yield* client["terminal.open"](runningTerminal(root));
+
+          return yield* Effect.forEach(scripts, (script) =>
+            client["terminal.completionGenerate"]({ ...user, cwd: root, script, timeoutMs: 5_000 })
+          );
+        }).pipe(Effect.provide(terminalLayer))
+      )
+    );
+
+    expect(outputs.map((output) => output.stdout.trim())).toEqual([
+      ...Array.from({ length: 6 }, () => "marker="),
+      "marker=set",
+      "marker=set",
+    ]);
+  }
+);
 
 test("a newly recorded Review Checkout does not reuse results cached before its policy applied", () => {
   const root = tempDir("polaris-completion-cache-policy-");
