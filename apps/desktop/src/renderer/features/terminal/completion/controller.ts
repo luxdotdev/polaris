@@ -14,6 +14,7 @@ import {
 } from "@polaris/command-completion";
 import { applyShellAcceptRequest, encodeShellAcceptRequest } from "@polaris/protocol";
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
+import { keepsLineEditor } from "./acceptWindow.ts";
 import { createAuthorship } from "./authorship.ts";
 import { decideKey, insertKeysOf, type InsertKeys, type KeyLike } from "./keys.ts";
 import {
@@ -87,9 +88,6 @@ type KeyEventLike = KeyLike & {
 
 const submits = (data: string) => data.includes("\r") || data.includes("\n");
 
-const interrupts = (data: string) =>
-  submits(data) || data.includes("\x03") || data.includes("\x04") || data.includes("\x0f");
-
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
   const tokenized = tokenize(line, cursor);
@@ -125,7 +123,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   let generation = 0;
   let betweenPrompts = false;
   let disposed = false;
-  /** The current prompt announced the accept binding, and no Enter or 133;C has followed it. */
+  /** The current prompt announced the accept binding, and nothing that may end it followed. */
   let acceptReady = false;
   let framePending = false;
   let frameToken = 0;
@@ -486,18 +484,20 @@ export const createCompletion = (deps: CompletionDeps) => {
     handleKey,
     select,
     accept,
-    /** The user typed or pasted `data`; an Enter in it ends the window for accept requests. */
+    /** The user typed or pasted `data`; a key that isn't a line edit ends the accept window. */
     noteInput: (data: string) => {
       const reading = deps.reading();
 
       if (reading.atPrompt) authorship.observe(caretOf(reading));
       authorship.input(data, reading.atPrompt);
 
-      if (interrupts(data)) authorship.interrupt();
+      if (!keepsLineEditor(data)) {
+        authorship.interrupt();
+        acceptReady = false;
+        refreshKeys();
+      }
 
-      if (!submits(data)) return;
-      acceptReady = false;
-      leavePrompt();
+      if (submits(data)) leavePrompt();
     },
     noteKeystroke: () => authorship.keystroke(),
     configure: (next: CompletionConfig) => {

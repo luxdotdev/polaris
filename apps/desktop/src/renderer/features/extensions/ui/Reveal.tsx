@@ -3,9 +3,16 @@
  * code and a pairing string to copy, and how it reaches the Host.
  */
 import { decodePairingString } from "@polaris/protocol";
-import { CopyButton, SettingsButton, SettingsWell } from "@polaris/ui";
+import {
+  CopyButton,
+  CopyProvider,
+  type CopyWrite,
+  SettingsButton,
+  SettingsWell,
+} from "@polaris/ui";
 import { Option } from "effect";
 import { sensitive } from "../../../../shared/inspectionView.ts";
+import { polaris } from "../../bridge.ts";
 import type { Paired } from "../useExtensions.ts";
 import { QrCode } from "./QrCode.tsx";
 
@@ -15,6 +22,12 @@ export const reachOf = (pairingString: string): string | null =>
     onNone: () => null,
     onSome: ({ url }) => (url === null ? null : (URL.parse(url)?.host ?? url)),
   });
+
+/** The string holds the Pairing's token: main marks it secret and clears it after a minute. */
+const writeSecret: CopyWrite = (text) =>
+  polaris()
+    .request("clipboard.writeSecret", { text })
+    .then((result) => result.ok);
 
 export const Reveal = ({
   paired,
@@ -50,7 +63,9 @@ export const Reveal = ({
           >
             {paired.pairingString}
           </span>
-          <CopyButton text={paired.pairingString} label="Copy" variant="button" buttonSize="xs" />
+          <CopyProvider write={writeSecret}>
+            <CopyButton text={paired.pairingString} label="Copy" variant="button" buttonSize="xs" />
+          </CopyProvider>
         </div>
         <p className="text-caption text-text-subtle">
           {reach === null

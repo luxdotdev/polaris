@@ -46,8 +46,11 @@ export interface HostAddressesInput<R> {
   /** The Host's loopback is this machine's: the local Host, or one on a local socket. */
   readonly isLocal: (hostKey: string) => boolean;
   readonly open: (hostKey: string) => OpenHostAddress<R>;
-  /** The names the Host's hosts file maps to loopback, asked at each partition setup (ENG-621). */
-  readonly names?: (hostKey: string) => Promise<ReadonlyArray<string>>;
+  /**
+   * The names the Host's hosts file maps to loopback, asked at each partition setup (ENG-621);
+   * null when the Host can't say, which leaves the names it last gave.
+   */
+  readonly names?: (hostKey: string) => Promise<ReadonlyArray<string> | null>;
   readonly run: (effect: Effect.Effect<void, never, R>) => Fiber.Fiber<void>;
   /** Applies a route to a partition; `configurePartition` outside tests. */
   readonly configure?: (
@@ -81,7 +84,7 @@ export const createHostAddresses = <R>({
   retire = retirePartition,
   startProxy = startProxyServer,
 }: HostAddressesInput<R>): HostAddresses => {
-  /** Each remote Host's hosts-file loopback names, as of its latest partition setup. */
+  /** Each remote Host's hosts-file loopback names, as it last answered. */
   const hostNames = new Map<string, ReadonlySet<string>>();
   /** Orders `names` answers: one older than the last applied, or than a `forget`, is dropped. */
   let namesAsked = 0;
@@ -89,13 +92,59 @@ export const createHostAddresses = <R>({
 
   const canonical = (hostname: string) => hostname.toLowerCase().replace(/\.$/, "");
 
-  /** The proxy's rule: the Host's names as of its latest setup. */
-  const isHostAddressOn = (hostKey: string) => (hostname: string) =>
-    isHostAddress(hostname) || (hostNames.get(hostKey)?.has(canonical(hostname)) ?? false);
+  const routedNames = (route: PartitionRoute): ReadonlySet<string> =>
+    new Set(route.kind === "remote" ? route.names.map(canonical) : []);
+
+  /** By proxy port, the names each partition pointing at that proxy sends to the Host. */
+  const routedBy = new Map<number, Map<Session, ReadonlySet<string>>>();
+
+  /**
+   * Applies a route, keeping the proxies' rules in step: the names count before the partition
+   * can use them, and the ones it had until it no longer does, a failed setup's included.
+   */
+  const applyRoute = async (session: Session, route: PartitionRoute) => {
+    const port = route.kind === "remote" ? route.proxyPort : null;
+    const names = routedNames(route);
+
+    if (port !== null) {
+      const had = routedBy.get(port)?.get(session) ?? [];
+
+      routed(session, port, new Set([...had, ...names]));
+    }
+
+    await configure(session, route, isHostAddressFor(route));
+
+    unrouted(session);
+
+    if (port !== null) routed(session, port, names);
+  };
+
+  const routed = (session: Session, port: number, names: ReadonlySet<string>) => {
+    const partitions = routedBy.get(port) ?? new Map<Session, ReadonlySet<string>>();
+
+    routedBy.set(port, partitions.set(session, names));
+  };
+
+  /** The partition no longer sends any name to a proxy. */
+  const unrouted = (session: Session) => {
+    for (const [port, partitions] of routedBy) {
+      partitions.delete(session);
+
+      if (partitions.size === 0) routedBy.delete(port);
+    }
+  };
+
+  /**
+   * The proxy's rule: every name a partition pointing at it sends to the Host. That partition
+   * passes any certificate for the name, so it must never load from the network (V-247).
+   */
+  const isRoutedOn = (port: number, hostname: string) =>
+    isHostAddress(hostname) ||
+    [...(routedBy.get(port)?.values() ?? [])].some((names) => names.has(canonical(hostname)));
 
   /** A partition's certificate rule: exactly the names its proxy rules send to the Host. */
   const isHostAddressFor = (route: PartitionRoute) => {
-    const routed = new Set(route.kind === "remote" ? route.names.map(canonical) : []);
+    const routed = routedNames(route);
 
     return (hostname: string) => isHostAddress(hostname) || routed.has(canonical(hostname));
   };
@@ -135,10 +184,17 @@ export const createHostAddresses = <R>({
     let server = servers.get(hostKey);
 
     if (server === undefined) {
+      // Nobody has the proxy's secret, so nothing is asked of its rule, before it has a port.
+      let port = -1;
+
       const starting = startProxy({
         open: open(hostKey),
-        isHostAddress: isHostAddressOn(hostKey),
+        isHostAddress: (hostname) => isRoutedOn(port, hostname),
         run,
+      }).then((started) => {
+        port = started.port;
+
+        return started;
       });
 
       server = starting;
@@ -154,20 +210,24 @@ export const createHostAddresses = <R>({
 
   /**
    * A setup superseded or forgotten while it asked leaves the names alone; an answer older
-   * than the one applied takes the applied names instead.
+   * than the one applied, or none at all, takes the applied names instead.
    */
   const remoteRoute = async (hostKey: string, current: () => boolean): Promise<PartitionRoute> => {
     const server = await serverFor(hostKey);
     const asked = ++namesAsked;
-    const answer = await names(hostKey).catch((): ReadonlyArray<string> => []);
+    const answer = await names(hostKey).catch(() => null);
     const outdated = asked < (namesApplied.get(hostKey) ?? 0);
 
-    if (current() && !outdated) {
-      namesApplied.set(hostKey, asked);
-      hostNames.set(hostKey, new Set(answer));
+    if (answer !== null && !outdated) {
+      if (current()) {
+        namesApplied.set(hostKey, asked);
+        hostNames.set(hostKey, new Set(answer));
+      }
+
+      return { kind: "remote", proxyPort: server.port, names: answer };
     }
 
-    const known = outdated ? [...(hostNames.get(hostKey) ?? answer)] : answer;
+    const known = [...(hostNames.get(hostKey) ?? answer ?? [])];
 
     return { kind: "remote", proxyPort: server.port, names: known };
   };
@@ -177,7 +237,7 @@ export const createHostAddresses = <R>({
       ? { kind: "local" }
       : await remoteRoute(hostKey, current);
 
-    await configure(session, route, isHostAddressFor(route));
+    await applyRoute(session, route);
   };
 
   const forget = async (hostKey: string) => {
@@ -208,6 +268,7 @@ export const createHostAddresses = <R>({
     const retiring = sessions.map((session) =>
       queued(session, async () => {
         await retire(session).catch(() => undefined);
+        unrouted(session);
         await registered;
       })
     );
