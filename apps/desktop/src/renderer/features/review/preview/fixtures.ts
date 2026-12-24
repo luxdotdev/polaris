@@ -12,6 +12,7 @@ import {
   SessionId,
   Turn,
   TurnId,
+  TurnItem,
   WorkspaceId,
 } from "@polaris/protocol";
 import type { ReviewSubject } from "@polaris/protocol";
@@ -323,12 +324,27 @@ export const SESSION = new AgentSession({
   updatedAt: ago(5),
 });
 
+/** The files a Turn's patch holds, as the agent's own edits. */
+const editsOf = (turnId: string) =>
+  TurnItem.cases.FileChange.make({
+    id: `${turnId}-edits`,
+    changes: [...(TURN_PATCHES.get(turnId) ?? "").matchAll(/^\+\+\+ b\/(.+)$/gm)].map(
+      ([, path = ""]) => ({ path, kind: "modify" as const })
+    ),
+    status: "completed",
+  });
+
 export const sessionModel = (): SessionModel => ({
   // SAFETY: a fixture sequence; any positive number is a valid one.
   sequence: 400 as SessionModel["sequence"],
   synchronized: true,
   session: SESSION,
-  turns: TURNS.map((t): TurnView => ({ turn: t, items: [], live: new Map(), subagents: [] })),
+  turns: TURNS.map((t): TurnView => ({
+    turn: t,
+    items: [editsOf(t.id)],
+    live: new Map(),
+    subagents: [],
+  })),
   pendingApprovals: [],
 });
 

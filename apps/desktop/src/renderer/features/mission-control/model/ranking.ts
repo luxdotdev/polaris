@@ -5,12 +5,15 @@
  * aliases.
  */
 import { isNeedsYou, isWorkerSession } from "./sections.ts";
-import type { DeadEndItem, MissionItem } from "./types.ts";
+import type { DeadEndItem, MissionItem, ReviewItem } from "./types.ts";
 
 /** Scattered letters only count for words this long; "po" must appear as written. */
 export const SCATTERED_MIN = 3;
 
 const ALIAS_WEIGHT = 0.6;
+
+/** Most pull requests, files and findings a query lists, each: a Review can hold thousands. */
+export const REVIEW_CAP = 5;
 
 const isWordStart = (t: string, at: number) => at === 0 || /[\s/._\-·›]/.test(t.charAt(at - 1));
 
@@ -74,10 +77,12 @@ export const itemScore = (query: string, item: MissionItem): number | null => {
 };
 
 /** Sessions and Leads are one kind to the user: the agent sessions. */
-type Block = "sessions" | "places";
+type Block = "sessions" | "places" | "review";
 
 const blockOf = (item: MissionItem): Block | null => {
   if (item.kind === "session" || item.kind === "lead") return "sessions";
+
+  if (item.kind === "review") return "review";
 
   return item.kind === "place" ? "places" : null;
 };
@@ -93,6 +98,18 @@ interface Scored {
 
 const byScore = (a: Scored, b: Scored) =>
   b.score - a.score || updatedAt(b.item) - updatedAt(a.item);
+
+/** The best `REVIEW_CAP` of each kind of Review row; every other row stays. */
+const cappedReview = (sorted: ReadonlyArray<Scored>): ReadonlyArray<Scored> => {
+  const shown: Record<ReviewItem["target"]["kind"], number> = { pull: 0, file: 0, finding: 0 };
+
+  return sorted.filter(({ item }) => {
+    if (item.kind !== "review") return true;
+    shown[item.target.kind] += 1;
+
+    return shown[item.target.kind] <= REVIEW_CAP;
+  });
+};
 
 export const deadEnds = (query: string): ReadonlyArray<DeadEndItem> => {
   const q = query.trim();
@@ -139,7 +156,7 @@ export const rankQuery = (
   if (scored.length === 0) return deadEnds(query);
 
   const urgent = scored.filter((s) => isNeedsYou(s.item)).toSorted(byScore);
-  const rest = scored.filter((s) => !isNeedsYou(s.item)).toSorted(byScore);
+  const rest = cappedReview(scored.filter((s) => !isNeedsYou(s.item)).toSorted(byScore));
   const blockOrder = [...new Set(rest.map((s) => s.block))];
 
   return [...urgent, ...blockOrder.flatMap((block) => rest.filter((s) => s.block === block))].map(

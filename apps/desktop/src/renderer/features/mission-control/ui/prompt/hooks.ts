@@ -19,7 +19,8 @@ export interface DrillView extends DrillIn {
 
 /** The drilled-into Lead's rail; null when not drilled in or once its Constellation is gone. */
 export const useDrill = (state: PromptState): DrillView | null => {
-  const { drill, text, folds, rounds } = state;
+  const { text, folds, rounds } = state;
+  const drill = state.drill?.kind === "lead" ? state.drill : null;
   const constellations = useAllConstellations();
   const sessions = useApp((s) => (drill === null ? null : s.hostModels[drill.hostKey]?.sessions));
 

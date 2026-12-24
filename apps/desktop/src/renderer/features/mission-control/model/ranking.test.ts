@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { HOUR, ids, iso, lead, place, session } from "./fixtures.testing.ts";
-import { matchSpans, rankQuery, wordScore } from "./ranking.ts";
+import { HOUR, ids, iso, lead, place, reviewFile, session } from "./fixtures.testing.ts";
+import { matchSpans, rankQuery, REVIEW_CAP, wordScore } from "./ranking.ts";
 
 describe("rankQuery", () => {
   test("a prefix beats a word start, which beats scattered letters; short words must appear as written", () => {
@@ -52,6 +52,16 @@ describe("rankQuery", () => {
       "lead:alpha",
       "session:alphabet",
     ]);
+  });
+
+  test("a Review of many matching files shows its best few and buries no other row (ENG-1365)", () => {
+    const files = Array.from({ length: 40 }, (_, n) => reviewFile(`src/retry${n}/deep.ts`));
+    const items = [...files, reviewFile("src/retry.ts"), session("the last retry")];
+    const results = ids(rankQuery(items, "retry"));
+
+    expect(results).toHaveLength(REVIEW_CAP + 1);
+    expect(results[0]).toBe("review:file:src/retry.ts");
+    expect(results).toContain("session:the last retry");
   });
 
   test("no match is a dead end: new session or search history, with the query", () => {
