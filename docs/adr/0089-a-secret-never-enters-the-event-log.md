@@ -42,8 +42,14 @@ valueless `Provided` decision is committed.**
   after withdrawal is rejected and discarded.
 - **Redaction.** Before an item is committed or streamed, the Daemon replaces the exact value of
   every live secret on the Host with `[secret]`; any agent running as the Daemon's user could
-  read another session's file. Approval text and Turn errors are redacted too; a streamed delta
-  only when the whole secret falls inside it, since the completed item is redacted in full.
+  read another session's file. The value is also found in the forms tools print it in (escaped,
+  base64, hex, base32, folded, coloured, dumped or as a list of bytes), and so are the credentials
+  inside a composite one: a connection URL's password, a JSON key's secrets. Reversed or respelled
+  text isn't: undoing arbitrary commands has no end. Approval text and Turn errors are redacted
+  too. A streamed delta holds back the characters that may begin a secret until the next delta or
+  the item's end settles them (ENG-1643).
+- **The start-up sweep** follows no link and arms only files named as the store names them; it
+  removes links and expired secrets, and leaves anything else with a warning (ENG-1643).
 - **A secret the user types.** A shell command the user types (`RunShellCommand`) that holds a
   live secret is recorded redacted, in the Turn's prompt and `shellCommand` as in its command
   item, and runs with the value as typed (decided 2026-12-23, ENG-1500). Retry of that Turn
