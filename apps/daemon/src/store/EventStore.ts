@@ -94,6 +94,14 @@ export { CommitResult, type CommitOptions, type Rejection } from "./commitOption
 
 export type { ProtectTransfer } from "./commitFences.ts";
 
+type TurnRead = { readonly sessionId: SessionId } & (
+  | { readonly beforeIndex: number | null; readonly limit: number | null }
+  | {
+      readonly userRange: { readonly from: number; readonly before: number };
+      readonly limit: number;
+    }
+);
+
 export interface StoreSettings {
   /**
    * Items buffered per live subscriber. A subscriber that falls this far behind
@@ -179,15 +187,8 @@ export class EventStore extends Context.Service<
       workspaceId: WorkspaceId,
       upTo: number
     ) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
-    /**
-     * A session's Turns from SQL, ordered by index: those with `index < beforeIndex`
-     * (all when null), at most the last `limit` of them (all when null).
-     */
-    readonly readTurns: (options: {
-      readonly sessionId: SessionId;
-      readonly beforeIndex: number | null;
-      readonly limit: number | null;
-    }) => Effect.Effect<ReadonlyArray<Turn>, ServiceError>;
+    /** A session's newest `limit` Turns in the range, returned in order. Null means unbounded. */
+    readonly readTurns: (options: TurnRead) => Effect.Effect<ReadonlyArray<Turn>, ServiceError>;
     /** One Turn of a session by its id, from SQL; null when the session has no such Turn. */
     readonly readTurn: (options: {
       readonly sessionId: SessionId;
@@ -341,22 +342,26 @@ export class EventStore extends Context.Service<
           return byTurn;
         }).pipe(Effect.mapError(storeError("read subagents")));
 
-      const readTurns = (options: {
-        readonly sessionId: SessionId;
-        readonly beforeIndex: number | null;
-        readonly limit: number | null;
-      }) =>
-        sql<{ data: string }>`
-          SELECT data FROM (
-            SELECT data, turn_index FROM turns
-            WHERE session_id = ${options.sessionId}
-              AND turn_index < ${options.beforeIndex ?? Number.MAX_SAFE_INTEGER}
-            ORDER BY turn_index DESC
-            LIMIT ${options.limit ?? -1}
-          ) ORDER BY turn_index`.pipe(
-          Effect.map((rows) => rows.map((row) => TurnJson.decode(row.data))),
+      const readTurns = (options: TurnRead) => {
+        const { sessionId, limit } = options;
+
+        const rows =
+          "userRange" in options
+            ? sql<{ data: string }>`
+              SELECT data FROM turns WHERE session_id = ${sessionId}
+                AND json_extract(data, '$.userTurnNumber') >= ${options.userRange.from}
+                AND json_extract(data, '$.userTurnNumber') < ${options.userRange.before}
+              ORDER BY json_extract(data, '$.userTurnNumber') DESC, turn_index DESC LIMIT ${limit}`
+            : sql<{ data: string }>`
+              SELECT data FROM turns WHERE session_id = ${sessionId}
+                AND turn_index < ${options.beforeIndex ?? Number.MAX_SAFE_INTEGER}
+              ORDER BY turn_index DESC LIMIT ${limit ?? -1}`;
+
+        return rows.pipe(
+          Effect.map((page) => page.map((row) => TurnJson.decode(row.data)).reverse()),
           storeRead("read turns", "EventStore.readTurns")
         );
+      };
 
       const readTurn = (options: { readonly sessionId: SessionId; readonly turnId: TurnId }) =>
         sql<{ data: string }>`

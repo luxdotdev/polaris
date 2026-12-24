@@ -1,7 +1,6 @@
 import type { AgentSession, SessionId, Turn } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
-import { userTurnNumber } from "../../store/userTurns.ts";
 import type { TranscriptOptions } from "./index.ts";
 import { type Numbering, transcriptText } from "./transcript.ts";
 
@@ -61,7 +60,7 @@ export const readTranscript = Effect.fnUntraced(function* (
   });
 });
 
-/** `readTranscript` in user Turns: each comes with the Turns the Harness started after it. */
+/** `readTranscript` in user Turns, including their continuations. */
 export const readUserTranscript = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   sessionId: SessionId,
@@ -72,14 +71,13 @@ export const readUserTranscript = Effect.fnUntraced(function* (
 
   if (session === undefined) return null;
 
-  const all = yield* store.readTurns({ sessionId, beforeIndex: null, limit: null });
-  const latest = all.at(-1);
-  const since = options.since ?? (latest ? userTurnNumber(latest) - options.turns + 1 : 1);
+  const latest = session.currentUserTurn?.number ?? 0;
+  const from = options.since ?? latest - options.turns + 1;
 
-  const turns = all.filter((turn) => {
-    const number = userTurnNumber(turn);
-
-    return number >= since && number < since + options.turns;
+  const turns = yield* store.readTurns({
+    sessionId,
+    userRange: { from, before: from + options.turns },
+    limit: CONTINUED_LIMIT + 1,
   });
 
   return yield* render(store, {

@@ -182,7 +182,46 @@ test("a transcript counts user Turns; the Turns the Harness started come with th
   expect(headings(paged)).toEqual(["## Turn 1", "## Turn 1 (continued)", "## Turn 1 (continued)"]);
 });
 
-test("a user Turn continued many times says which Turn read_history opens for the rest", async () => {
+const countTranscriptRows = (store: EventStore["Service"], loaded: Array<number>) =>
+  sessionTools({
+    ...store,
+    readTurns: (options) =>
+      store
+        .readTurns(options)
+        .pipe(Effect.tap((rows) => Effect.sync(() => loaded.push(rows.length)))),
+  });
+
+test("latest and numbered one-Turn pages read only the requested rows of a 150-Turn history", async () => {
+  await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+
+      for (let n = 1; n <= 150; n++) {
+        yield* send(WORKER, `prompt ${n}`);
+        yield* finish(WORKER);
+      }
+
+      const loaded: Array<number> = [];
+      const tools = countTranscriptRows(store, loaded);
+
+      for (const [since, number] of [
+        [null, 150],
+        [50, 50],
+      ] as const) {
+        const text = textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 1, since }));
+
+        expect(headings(text)).toEqual([`## Turn ${number}`]);
+        expect(text).toContain(`Prompt: prompt ${number}`);
+      }
+
+      expect(loaded).toEqual([1, 1]);
+    })
+  );
+});
+
+test("a user Turn with many continuations loads 41 rows and names the first one left out", async () => {
+  const loaded: Array<number> = [];
+
   const text = await run(
     Effect.gen(function* () {
       const store = yield* created;
@@ -203,11 +242,12 @@ test("a user Turn continued many times says which Turn read_history opens for th
       }
 
       return textOrNull(
-        yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 1, since: null })
+        yield* countTranscriptRows(store, loaded).transcript(WORKER, WORKER, { turns: 1, since: 1 })
       );
     })
   );
 
+  expect(loaded).toEqual([41]);
   expect(text).toContain("Assistant: report 44.");
   expect(text).toContain("Assistant: report 5.");
   expect(text).not.toContain("Assistant: report 4.");
