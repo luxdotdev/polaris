@@ -32,12 +32,12 @@ import {
 import { Scrollback } from "./scrollback.ts";
 import { defaultShellArgv, programIn } from "./shell.ts";
 import {
+  hasStaleIntegration,
   prepareShellIntegration,
   removeFishNonceFile,
   shellIntegrationEnabled,
   shellLaunch,
 } from "./shellIntegration.ts";
-import { retireStaleIntegration } from "./staleIntegration.ts";
 
 /** Scrollback kept per terminal for replay to late attachers. */
 export const SCROLLBACK_BYTES = 256 * 1024;
@@ -369,12 +369,13 @@ const readRecorded = (file: string | null) =>
   (file === null ? null : readJson(file, decodeRecords)) ?? [];
 
 const clearStaleIntegration = (current: string | null, recorded: ReadonlyArray<TerminalRecord>) =>
-  Effect.suspend(() => {
+  Effect.gen(function* () {
+    if (!hasStaleIntegration(current)) return;
+    const { retireStaleIntegration } = yield* Effect.promise(() => import("./staleIntegration.ts"));
     const moved = retireStaleIntegration(current, recorded);
 
-    return moved.length === 0
-      ? Effect.void
-      : Effect.logWarning("moved zsh history out of old Shell Integration folders", moved);
+    if (moved.length > 0)
+      yield* Effect.logWarning("moved zsh history out of old Shell Integration folders", moved);
   });
 
 // ── The service ────────────────────────────────────────────────────────────
