@@ -106,7 +106,7 @@ A constellation's lead can dismiss an open vulnerability without you, with a rea
 The daemon also refuses a lead's dismissal when:
 
 - The call didn't come from the lead's own top-level turn. The daemon checks this on Claude Code, Codex and OpenCode; a lead on any other harness cannot dismiss, and a subagent of the lead cannot either.
-- The lead's constellation is paused. It can dismiss again once you resume it.
+- The lead's constellation is paused. It can dismiss again once it resumes, and only you can resume a constellation you paused.
 - The lead leads two open constellations that both have a claim on the record: a dismissal carries one constellation, so the record stays yours.
 - A loop of another open constellation counts the record. That loop's reports would miss the dismissal, so only you can dismiss it.
 - Paired sweeps that hold the record are still running.

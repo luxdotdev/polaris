@@ -214,7 +214,7 @@ const stepFor = (event: Event, at: string): Step =>
           ),
         }),
       ConstellationStarted: () => (r: ConstellationRecord) => r,
-      ConstellationStateChanged: ({ state }) => graph((c) => ({ ...c, state })),
+      ConstellationStateChanged: ({ state, by }) => graph((c) => ({ ...c, state, pausedBy: by })),
       LeadChanged: (e) =>
         compose(
           (r) => ({ ...r, handovers: [...r.handovers, handoverOf(r, e, at)] }),

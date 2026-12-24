@@ -952,6 +952,8 @@ Changes the constellation's state. Also takes `requestId`.
 | `Pause`, `Resume`, `Complete`, `Archive` | none |
 | `HandOver` | `summary`, `interrupt`, `selection?` (harness and model names resolve) |
 
+Only the user resumes a constellation the user paused: a lead's `Resume` is refused with `E-AUTHORITY`. A lead can resume one it paused itself.
+
 ### `loop`
 
 Acts on a loop by its task id. See [Loops](/docs/loops).

@@ -250,7 +250,7 @@ export const foldConstellation = (
   ConstellationEvent.match(event, {
     ConstellationStarted: () => {},
     ConstellationStateChanged: (e) => {
-      graph = new Constellation({ ...graphData(graph), state: e.state });
+      graph = new Constellation({ ...graphData(graph), state: e.state, pausedBy: e.by });
     },
     LeadHandoverRequested: (e) => {
       next = { ...next, handoverRequest: e };
