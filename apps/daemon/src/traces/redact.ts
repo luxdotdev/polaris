@@ -17,21 +17,29 @@ const quoteArg = (arg: string): string => {
 /**
  * An argv as a command line that a shell reads back as the same arguments, so a value ends with its own.
  * Past `limit` characters the arguments left are only counted: one cut inside its quotes would not read back.
+ * `whole` is false when some were.
  */
-export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_INFINITY): string => {
+export const cutArgv = (argv: ReadonlyArray<string>, limit: number) => {
   const words: string[] = [];
   let length = 0;
 
   for (const word of argv.map(quoteArg)) {
     length += word.length + 1;
 
-    if (length > limit)
-      return [...words, `… (${argv.length - words.length} more arguments)`].join(" ");
+    if (length > limit) {
+      const counted = `… (${argv.length - words.length} more arguments)`;
+
+      return { text: [...words, counted].join(" "), whole: false };
+    }
+
     words.push(word);
   }
 
-  return words.join(" ");
+  return { text: words.join(" "), whole: true };
 };
+
+export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_INFINITY): string =>
+  cutArgv(argv, limit).text;
 
 // `TOKEN=a`, `--env=TOKEN=a` and `X-Api-Key: a`.
 const namedArg = /^(?:--?[A-Za-z][\w-]*=)?([A-Za-z_][\w.-]*)(?:=|:[ \t]*(?!\/\/))(?=[^])/;
