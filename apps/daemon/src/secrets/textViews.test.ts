@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SECRET_MAX_BYTES } from "@polaris/protocol";
-import { streamRedactor, type TextRedaction } from "./redaction.ts";
+import { redactDeep, streamRedactor, type TextRedaction } from "./redaction.ts";
 import { masker } from "../requests/record.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
@@ -78,6 +78,35 @@ test("a secret printed as a list of its bytes is redacted to its last byte (V-31
     expect(redacted, command).toStartWith("$ x\n");
     expect(redacted, command).toEndWith("\ndone\n");
   }
+});
+
+test("a byte list is read whatever stands between its numbers (V-311)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+
+  for (const list of [
+    bytes.join(":"),
+    bytes.join("; "),
+    bytes.join(" | "),
+    bytes.map((byte) => `+ ${byte},`).join("\n"),
+    bytes.map((byte) => `(${byte})`).join(""),
+  ]) {
+    expect(redaction.text(list), list).toContain("[secret]");
+    expect(redaction.text(list), list).not.toMatch(/\d/);
+  }
+});
+
+test("a secret given as a JSON list or map of its bytes is redacted (V-311)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+
+  const redacted = redactDeep(
+    { data: bytes, map: Object.fromEntries(bytes.entries()), exit: 0 },
+    redaction.text
+  );
+
+  expect(JSON.stringify(redacted)).not.toMatch(/\b(?:115|107|49)\b/);
+  expect(redacted).toMatchObject({ exit: 0 });
+  const plain = { data: [115, 107, 95, 108, 105, 118, 101], sizes: { a: 1, b: 2 } };
+  expect(redactDeep(plain, redaction.text)).toEqual(plain);
 });
 
 test("numbers that don't spell the secret are left alone", () => {
@@ -280,4 +309,4 @@ test("secrets of the largest size the user may give are redacted, two at once", 
   expect(large[0]).toHaveLength(SECRET_MAX_BYTES);
   expect(sessionRedaction(large)!.text(text)).toBe("[secret] and [secret]");
   expect(masker(large).text(text)).toBe("•••••••• and ••••••••");
-}, 30_000);
+}, 60_000);

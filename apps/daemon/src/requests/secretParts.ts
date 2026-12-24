@@ -15,6 +15,10 @@ const parseJson = (text: string): Json => {
   }
 };
 
+type JsonObject = Readonly<Record<string, Json>>;
+
+const isObject = (value: Json): value is JsonObject => Predicate.isObject(value);
+
 const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
 
 interface Found {
@@ -27,7 +31,7 @@ interface Found {
 const childrenOf = ({ value, credential }: Found): ReadonlyArray<Found> => {
   if (isArray(value)) return value.map((child) => ({ value: child, credential }));
 
-  if (!Predicate.isObject(value)) return [];
+  if (!isObject(value)) return [];
 
   return Object.entries(value).map(([key, child]) => ({
     value: child,
@@ -51,13 +55,20 @@ const decoded = (text: string) => {
   }
 };
 
-const PEM = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z ]{0,10}-----([A-Za-z0-9+/=\s]+)/;
+const PEM = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z ]{0,10}-----([\s\S]*?)(?:-----END|$)/g;
 
-/** A private key's text on its own, so it is found with other line breaks, or without its frame. */
+/**
+ * Every private key in `text`, on its own, so each is found with other line breaks or without its
+ * frame. Line breaks may be written `\n`, and header lines (`DEK-Info: …`) aren't part of a key.
+ */
 const pemParts = (text: string): ReadonlyArray<string> => {
-  const body = PEM.exec(text)?.[1]?.replace(/\s+/g, "");
+  const lines = text.replace(/\\r/g, "").replace(/\\n/g, "\n");
 
-  return body === undefined ? [] : [text, body];
+  const bodies = [...lines.matchAll(PEM)].map((match) =>
+    match[1]!.replace(/^.*:.*$/gm, "").replace(/\s+/g, "")
+  );
+
+  return bodies.length === 0 ? [] : [text, lines, ...bodies];
 };
 
 /** Query keys that hold a credential though nothing in their name says so (`?key=`, `?sig=`). */

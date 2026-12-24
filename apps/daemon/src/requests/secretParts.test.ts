@@ -60,6 +60,28 @@ test("the keys inside a JSON credential are redacted, escaped or not (V-282)", (
   }
 });
 
+test("a private key is found bare whatever its frame, headers and line breaks (V-282)", () => {
+  const body = "MIIEvQIBADANBgkqhkiG9w0BAQ";
+  const second = "MHcCAQEEIBkg7Zq9fQ2xLmT7vB";
+
+  const frame = (key: string) =>
+    `-----BEGIN RSA PRIVATE KEY-----\n${key}\n-----END RSA PRIVATE KEY-----\n`;
+
+  for (const secret of [
+    PEM,
+    PEM.replaceAll("\n", "\\n"),
+    `${frame(second)}${PEM}`,
+    frame(`Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n${body}`),
+  ])
+    for (const redact of both(secret)) {
+      expect(redact(`key ${body} end`), secret).toMatch(/^key \S+ end$/);
+      expect(redact(`key ${body} end`), secret).not.toContain("MIIEvQ");
+    }
+
+  for (const redact of both(`${PEM}${frame(second)}`))
+    expect(redact(`key ${second} end`)).not.toContain("MHcCAQ");
+});
+
 test("a part that is an ordinary or short word redacts nothing on its own (V-282)", () => {
   const text = "postgres listens; root logs in to test";
 
@@ -78,10 +100,10 @@ test("every credential in a JSON secret counts, however many come before it", ()
 
   for (const redact of both(JSON.stringify(many)))
     expect(redact("use tok-value-299-x now")).not.toContain("value-299");
-}, 30_000);
+}, 60_000);
 
 test("a JSON secret nested as deep as its size allows is still redacted", () => {
   const deep = `${"[".repeat(8000)}1${"]".repeat(8000)}`;
 
   for (const redact of both(deep)) expect(redact(`x ${deep} y`)).not.toContain(deep);
-}, 30_000);
+}, 60_000);

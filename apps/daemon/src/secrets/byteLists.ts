@@ -15,9 +15,9 @@ const TOKEN = /[^\s,;:|>+()[\]{}]+/g;
 const OFFSET = /^[0-9a-fA-F]{6,16}$/;
 
 /** Five numbers in a row; text without them holds no list worth reading. */
-const LISTED = /(?:(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})[\s,]+){5}/;
+const LISTED = /(?:(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})[\s,;:|>+()[\]{}]+){5}/;
 
-const ENDS_IN_NUMBER = /\b(?:\d{1,16}|0[xX][0-9a-fA-F]{1,2})[\s,>|+]{0,16}$/;
+const ENDS_IN_NUMBER = /\b(?:\d{1,16}|0[xX][0-9a-fA-F]{1,2})[\s,;:|>+()[\]{}]{0,16}$/;
 
 const BREAK = "\uffff";
 

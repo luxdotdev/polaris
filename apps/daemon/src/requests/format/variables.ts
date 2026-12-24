@@ -7,7 +7,7 @@ import {
   type ResolvedVariable,
 } from "@polaris/protocol";
 import { Match, Result } from "effect";
-import { isCredential } from "../hostCredentials.ts";
+import { credentialsOf } from "../hostCredentials.ts";
 
 /** Where values come from; `private` and `dotenv` values are secrets. */
 export interface VariableSources {
@@ -244,9 +244,7 @@ export const resolveRequest = (
     request: resolved,
     variables: found.map((item) => item.record),
     secrets: secret.map((item) => item.value),
-    credentials: secret
-      .filter((item) => isCredential(item.record.name, item.value))
-      .map((item) => item.value),
+    credentials: secret.flatMap((item) => credentialsOf(item.record.name, item.value)),
   });
 };
 

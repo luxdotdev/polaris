@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { hostHoldsCredential, isCredential } from "./hostCredentials.ts";
+import {
+  credentialsIn,
+  credentialsOf,
+  hostHoldsCredential,
+  isCredential,
+} from "./hostCredentials.ts";
 
 const held = (url: string, value: string) =>
   hostHoldsCredential(url, URL.canParse(url) ? new URL(url).origin : "", [value]);
@@ -32,4 +37,14 @@ test("a secret is a credential by its name or shape, and a place never by its na
 
   expect(isCredential("WHATEVER", `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`)).toBe(true);
   expect(isCredential("DB_SECRET", "postgres://db.example.com/app")).toBe(false);
+});
+
+test("the credentials inside a URL or JSON variable count, its host and plain words don't", () => {
+  const url = "postgres://bob:s3cr3t-pw9@db.example.com/app";
+
+  expect(credentialsOf("DATABASE_URL", url)).toEqual(["s3cr3t-pw9"]);
+  const parts = credentialsOf("CONFIG", '{"token":"tok-Plain-123","host":"db.example.com"}');
+  expect(parts).toContain("tok-Plain-123");
+  expect(parts).not.toContain("db.example.com");
+  expect(credentialsIn({ DATABASE_URL: url, DB_PASSWORD: "postgres" })).toEqual(["s3cr3t-pw9"]);
 });

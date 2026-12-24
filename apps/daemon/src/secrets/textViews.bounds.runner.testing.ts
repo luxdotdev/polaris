@@ -24,6 +24,7 @@ const UNITS = {
   bar: "|",
   "dump line of bars": "00000000 |",
   "byte list": "115, ",
+  "byte list with colons": "115:107:(95);",
   "hex byte list": "0x73, 0x6b,\n",
   "numbers and spaces": "1               ",
   "quoted dump line": "> 00000000: 7365 6372 6574  secret\n",

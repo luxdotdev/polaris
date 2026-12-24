@@ -80,6 +80,15 @@ const numbersIn = (value: Json): ReadonlyArray<string> => {
   return isObject(value) ? Object.values(value).flatMap(numbersIn) : [];
 };
 
+/** Whether the numbers directly in a list or object spell a secret together, as its bytes. */
+const spellSecret = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
+  const shown = children
+    .flatMap((child) => (Predicate.isNumber(child) ? [text(String(child))] : []))
+    .join("\n");
+
+  return text(shown) !== shown;
+};
+
 const redactNode = (value: Json, text: (s: string) => string, numbers: boolean): Json => {
   if (Predicate.isString(value)) return text(value);
 
@@ -90,18 +99,22 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
     return safe === shown ? value : safe;
   }
 
-  if (isArray(value)) return value.map((child) => redactNode(child, text, numbers));
+  if (!isArray(value) && !isObject(value)) return value;
 
-  if (!isObject(value)) return value;
+  const bytes = numbers && spellSecret(Object.values(value), text);
 
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [text(key), redactNode(child, text, numbers)])
-  );
+  const redacted = (child: Json) =>
+    bytes && Predicate.isNumber(child) ? REDACTED : redactNode(child, text, numbers);
+
+  return isArray(value)
+    ? value.map(redacted)
+    : Object.fromEntries(Object.entries(value).map(([key, child]) => [text(key), redacted(child)]));
 };
 
 /**
  * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
- * secret becomes the redacted text; they are first checked together, so long lists cost one pass.
+ * secret becomes the redacted text, and so do numbers that are its bytes together; all are first
+ * checked at once, so long lists cost one pass.
  */
 export const redactDeep = (value: Json, text: (s: string) => string): Json => {
   const numbers = numbersIn(value).join("\n");
