@@ -130,6 +130,9 @@ answer names the pair, so Review expands context from the trees it diffed.
   Host would have its Turns searched on each diff. What it wrote shows as this session's.
 - A command from elsewhere that reaches the checkout by a relative path, a symlink or a script isn't
   recognised, for a Teammate either.
+- A session at work elsewhere is known to write in the checkout once the first item that does is
+  recorded. Until then a Teammate may read that one write as this session's. Counting every running
+  Turn on the Host instead would hide this session's command files whenever anyone else works.
 - A script or a tool that detaches by itself (`./start.sh`, `make serve`, `npm run dev:daemon`) isn't
   seen in its command's text, and what outlives its session's
   Turn is no evidence of that session in a later one.

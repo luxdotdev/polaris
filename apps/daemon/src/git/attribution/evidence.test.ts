@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { filePatch, SessionId, TurnItem } from "@polaris/protocol";
 import { pathsUnder, WriterBuilder, writesUnder } from "./evidence.ts";
+import { rootNames } from "./neighbours.ts";
 import { type Evidence, Verdict, verdicts } from "./verdicts.ts";
 
 const ROOT = "/repo";
@@ -154,7 +157,9 @@ test("a command that only reads, was refused, or was seen to change nothing hide
 
 test("a session at work elsewhere wrote here when its items name a path under the root", () => {
   const own = "/repo/.worktrees/w1";
-  const under = (item: TurnItem) => writesUnder(ROOT, own, pathsUnder(ROOT, own, []), item);
+
+  const under = (item: TurnItem) =>
+    writesUnder({ root: ROOT, names: [ROOT], own }, pathsUnder(ROOT, own, []), item);
 
   expect(under(command(5, { cwd: own, command: "echo a > /repo/a.ts" }))).toBe(true);
   expect(under(command(5, { cwd: own, command: "cd /repo && make" }))).toBe(true);
@@ -166,4 +171,30 @@ test("a session at work elsewhere wrote here when its items name a path under th
   expect(under(command(5, { cwd: own, command: "make -C /repo.worktrees/w2" }))).toBe(false);
   expect(under(command(5, { cwd: own, command: "cat /repo/a.ts" }))).toBe(false);
   expect(under(fileChange("/elsewhere/a.ts"))).toBe(false);
+});
+
+test.each([
+  ["around the root", "/repo", "/repo/.worktrees/w1"],
+  ["that starts like the root", "/repo", "/repo.worktrees/w1"],
+])("a command names the root though its session's folder is one %s", (_, own, root) => {
+  const under = (item: TurnItem) =>
+    writesUnder({ root, names: [root], own }, pathsUnder(root, own, []), item);
+
+  expect(under(command(5, { cwd: own, command: `echo a > ${root}/a.ts` }))).toBe(true);
+  expect(under(command(5, { cwd: root }))).toBe(true);
+  expect(under(command(5, { cwd: own }))).toBe(false);
+});
+
+test("a command may name the root from the home folder, or as the shared session was given it", () => {
+  const root = join(homedir(), "code/app");
+  const away = { root, names: rootNames(root, "/links/app"), own: "/elsewhere" };
+
+  for (const path of ["~/code/app", "$HOME/code/app", "${HOME}/code/app", "/links/app"])
+    expect(
+      writesUnder(
+        away,
+        pathsUnder(root, away.own, []),
+        command(5, { cwd: away.own, command: `cp a.ts "${path}/a.ts"` })
+      )
+    ).toBe(true);
 });

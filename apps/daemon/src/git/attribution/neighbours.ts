@@ -109,11 +109,15 @@ export const checkoutRoot = (cwd: string): string => {
   return found === undefined || colon < 0 ? here : found.slice(colon + 1);
 };
 
-/** How a command may write `root`: absolute, or from the home folder. */
-export const rootNames = (root: string): ReadonlyArray<string> => {
+/** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
+export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
   const home = homedir();
 
-  return root !== home && isWithin(home, root) ? [root, `~/${relative(home, root)}`] : [root];
+  return [...new Set([root, cwd])].flatMap((path) =>
+    path !== home && isWithin(home, path)
+      ? [path, ...["~", "$HOME", "${HOME}"].map((name) => `${name}/${relative(home, path)}`)]
+      : [path]
+  );
 };
 
 /** Whether `record` is another session of the user's or an agent's with a Turn during `window`. */

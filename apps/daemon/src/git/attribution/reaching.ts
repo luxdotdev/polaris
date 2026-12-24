@@ -54,11 +54,12 @@ export const reaching = Effect.fn("git.reaching")(function* (
 
   if (byTurn.size === 0) return [];
   const root = checkoutRoot(viewer.session.cwd);
+  const names = rootNames(root, viewer.session.cwd);
   const upTo = model.sequence;
 
   const turnIds = yield* store.turnsNaming({
     turnIds: [...byTurn.keys()],
-    paths: [...new Set([...rootNames(root), viewer.session.cwd])],
+    paths: names,
     upTo,
   });
 
@@ -76,7 +77,7 @@ export const reaching = Effect.fn("git.reaching")(function* (
       ...(subagents.get(id) ?? []).flatMap((one) => one.items),
     ];
 
-    if (did.some((item) => writesUnder(root, cwd, pathOf, item))) found.add(record);
+    if (did.some((item) => writesUnder({ root, names, own: cwd }, pathOf, item))) found.add(record);
   }
 
   return [...found];

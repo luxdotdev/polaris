@@ -14,6 +14,7 @@ import {
   existingFolder,
   overlaps,
   ownerOf,
+  rootNames,
   type SessionTurns,
   type Window,
   windowOf,
@@ -237,6 +238,7 @@ const evidenceOf = (
   const { root, viewer, window } = request;
   const writers = new Map<SessionId, WriterBuilder>();
   const paths = new Map<string, PathOf>();
+  const spelled = rootNames(root, viewer.session.cwd);
 
   const writerOf = (owner: SessionId) => {
     const writer = writers.get(owner) ?? new WriterBuilder();
@@ -254,7 +256,7 @@ const evidenceOf = (
 
   const read = (record: SessionTurns, owner: SessionId, logs: ReadonlyArray<Worklog>) => {
     const { id, cwd } = record.session;
-    const from = away.has(id) ? { root, own: cwd } : null;
+    const from = away.has(id) ? { root, names: spelled, own: cwd } : null;
 
     for (const log of logs) writerOf(owner).read(log, { pathOf: pathOf(cwd), window, away: from });
   };

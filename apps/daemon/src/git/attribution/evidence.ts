@@ -9,7 +9,7 @@ import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
 import { leavesRunning } from "./leavesRunning.ts";
-import { resolvedPath, rootNames, type Window } from "./neighbours.ts";
+import { resolvedPath, type Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
 export type PathOf = (path: string) => string | null;
@@ -109,37 +109,56 @@ const writesUnseen = Match.type<TurnItem>().pipe(
   Match.orElse(() => null)
 );
 
-/** A checkout's root as a command's text names it, whole: not `app` in `app.worktrees`. */
-const namesRoot = (root: string, text: string) =>
-  rootNames(root).some((name) =>
-    text.split(name).some((rest, at) => at > 0 && !/^[\w.-]/.test(rest))
-  );
+/** Another checkout, as a session at work outside it may reach it. */
+export interface Away {
+  readonly root: string;
+  /** `rootNames` of it. */
+  readonly names: ReadonlyArray<string>;
+  /** The session's own folder. */
+  readonly own: string;
+}
+
+/** What follows each place `text` names the folder `name`, whole: not `app` in `app.worktrees`. */
+const after = (text: string, name: string): ReadonlyArray<string> =>
+  text
+    .split(name)
+    .slice(1)
+    .filter((rest) => !/^[\w.-]/.test(rest));
+
+/** Whether a command's text names the checkout, other than by a session's `inner` folder in it. */
+const namesRoot = (names: ReadonlyArray<string>, inner: string | null, text: string) =>
+  names.some((name) => after(text, name).length > (inner === null ? 0 : after(text, inner).length));
 
 /**
- * Whether a command of a session at work in another repository may have written under `root`: it
- * ran there or names it, past the session's own folder, which may lie inside.
+ * Whether a command of a session at work in another repository may have written in the checkout: it
+ * ran there or names it, past the session's own folder when that lies inside.
  */
-const reaches = (root: string, own: string, item: Command) =>
-  mayRun(item) &&
-  ((isWithin(root, item.cwd) && !isWithin(own, item.cwd)) ||
-    namesRoot(root, (item.sentCommand ?? item.command).replaceAll(own, "")));
+const reaches = ({ root, names, own }: Away, item: Command) => {
+  const inner = own !== root && isWithin(root, own) ? own : null;
+
+  return (
+    mayRun(item) &&
+    ((isWithin(root, item.cwd) && (inner === null || !isWithin(inner, item.cwd))) ||
+      namesRoot(names, inner, item.sentCommand ?? item.command))
+  );
+};
 
 /** Whether an item of a session at work elsewhere may have changed a file under `root`. */
-export const writesUnder = (root: string, own: string, pathOf: PathOf, item: TurnItem): boolean =>
+export const writesUnder = (away: Away, pathOf: PathOf, item: TurnItem): boolean =>
   Match.value(item).pipe(
     Match.tag(
       "FileChange",
       (change) => wrote(change) && change.changes.some(({ path }) => pathOf(path) !== null)
     ),
-    Match.tag("CommandExecution", (command) => reaches(root, own, command)),
+    Match.tag("CommandExecution", (command) => reaches(away, command)),
     Match.orElse(() => false)
   );
 
-/** Whose items are read, and where: `away`, the root and its own folder, when it works elsewhere. */
+/** Whose items are read, and where: `away` when the session works elsewhere. */
 interface Reading {
   readonly pathOf: PathOf;
   readonly window: Window;
-  readonly away: { readonly root: string; readonly own: string } | null;
+  readonly away: Away | null;
 }
 
 /** Collects claims by path from any number of item lists. */
@@ -160,9 +179,6 @@ export class WriterBuilder {
     const { pathOf, window, away } = reading;
     const spanOf = spanIn(log);
 
-    if (away === null && log.during.to === Infinity)
-      this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
-
     for (const item of log.items) {
       if (!within(item, window)) continue;
 
@@ -180,6 +196,10 @@ export class WriterBuilder {
       const { from, to } = spanOf(item);
       this.unseen.push({ from, to: how === "after" ? Infinity : to });
     }
+
+    // One at work elsewhere may be writing here only once something of its has.
+    if (log.during.to === Infinity && (away === null || this.claims.size + this.unseen.length > 0))
+      this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
   }
 
   build(): Writer {
@@ -226,8 +246,8 @@ export class WriterBuilder {
 }
 
 /** `writesUnseen` for a session at work elsewhere: no snapshot of its was of this checkout. */
-const unseenFrom = ({ root, own }: NonNullable<Reading["away"]>, item: TurnItem) =>
-  TurnItem.guards.CommandExecution(item) && reaches(root, own, item)
+const unseenFrom = (away: Away, item: TurnItem) =>
+  TurnItem.guards.CommandExecution(item) && reaches(away, item)
     ? outlasts(item)
       ? "after"
       : "during"
