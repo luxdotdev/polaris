@@ -79,6 +79,7 @@ export const parseQuestions = (input: ToolPayload): ReadonlyArray<ApprovalQuesti
 export interface ToolDescription {
   readonly title: string;
   readonly detail: string | null;
+  readonly commandText?: string | undefined;
 }
 
 export const describeToolCall = (toolName: string, input: ToolPayload): ToolDescription => {
@@ -86,7 +87,11 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
 
   switch (toolName) {
     case "Bash":
-      return { title: i.description ?? "Run a command", detail: i.command };
+      return {
+        title: i.description ?? "Run a command",
+        detail: i.command,
+        commandText: i.command ?? undefined,
+      };
     case "Edit":
     case "MultiEdit":
       return { title: "Edit a file", detail: i.file_path };

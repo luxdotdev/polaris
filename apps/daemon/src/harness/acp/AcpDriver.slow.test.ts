@@ -13,6 +13,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Exit, Scope } from "effect";
 import { type HarnessDriver, HarnessEvent, type HarnessSession } from "../HarnessDriver.ts";
+import { expectCommandPreview } from "../approvalPreview.testing.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { COPILOT } from "./harnesses.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
@@ -256,7 +257,6 @@ describe("ACP driver", () => {
       HarnessEvent.$is("ItemCompleted")(event) ? [event.item] : []
     );
 
-    // Thinking is live from its first chunk and completes with the times it streamed.
     const thinking = open.events.find(HarnessEvent.$is("ItemUpdated"));
     expect(thinking?.item).toMatchObject({ text: "", endedAt: null });
     const [reasoning, ...rest] = completed;
@@ -321,9 +321,9 @@ describe("ACP driver", () => {
     const open = await agent.open({ permissionMode: "auto-edits" });
     await run(open.session.sendTurn(turn("t-1")));
     const asked = await open.waitFor("ApprovalRequested");
-    expect(asked).toMatchObject({ kind: "command", title: "Run tests", detail: "bun test" });
 
     if (!HarnessEvent.$is("ApprovalRequested")(asked)) throw new Error("unreachable");
+    expectCommandPreview(asked, "bun test");
     await run(
       open.session.respond(asked.requestId, ApprovalDecision.cases.Allow.make({ remember: true }))
     );

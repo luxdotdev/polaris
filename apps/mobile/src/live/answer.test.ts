@@ -243,6 +243,7 @@ test.each(["approve", "always"] as const)(
       ...Schema.encodeSync(ApprovalRequest)(push),
       title: "Run the tests",
       detail: "bun test",
+      commandText: "bun test",
     });
 
     const feed = applyHostItem(
@@ -259,3 +260,21 @@ test.each(["approve", "always"] as const)(
     expect(confirmedBy(feed, answer("bun test"))).toEqual(request);
   }
 );
+
+test("the takeover cannot approve an older request with a separate detail (V-542)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(push),
+    detail: "Run the tests",
+  });
+
+  const feed = applyHostItem(
+    emptyHostFeed,
+    snapshot({
+      sessions: [summary(session({ id: "s1", state: "needs-you" }), [request])],
+    })
+  );
+
+  const answer = Option.getOrThrow(decodeLiveAnswer({ ...target, decision: "approve" }));
+
+  expect(confirmedBy(feed, answer)).toBeNull();
+});

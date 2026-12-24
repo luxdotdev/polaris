@@ -213,10 +213,15 @@ const decodeShellInput = Schema.decodeUnknownOption(ShellInput);
 
 const decodeExitOutput = Schema.decodeUnknownOption(ExitOutput);
 
-export const shellCommand = (fields: ToolCallFields): string | null =>
+export const shellCommand = (fields: ToolCallFields, exact = false): string | null =>
   Option.match(decodeShellInput(fields.rawInput), {
     onNone: () => null,
-    onSome: ({ command }) => (Predicate.isString(command) ? command : command.join(" ")),
+    onSome: ({ command }) => {
+      if (Predicate.isString(command)) return command;
+
+      // Joining argv is useful for display but loses the argument boundaries.
+      return exact ? null : command.join(" ");
+    },
   });
 
 export const exitCode = (fields: ToolCallFields): number | null =>

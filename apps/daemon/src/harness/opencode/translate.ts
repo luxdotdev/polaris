@@ -501,6 +501,7 @@ export const translatorFor = (
         kind: prompt.kind,
         title: prompt.title,
         detail: prompt.detail,
+        commandText: "commandText" in prompt ? prompt.commandText : undefined,
         options: "options" in prompt ? prompt.options : [],
         questions: "questions" in prompt ? prompt.questions : [],
         ...asking(scope),

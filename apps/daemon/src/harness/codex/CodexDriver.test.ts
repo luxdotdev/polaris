@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ApprovalDecision, RequestId, TurnId, TurnItem } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { expectCommandPreview } from "../approvalPreview.testing.ts";
 import { makeCodexDriver, probeCodex } from "./CodexDriver.ts";
 import { type ClientAnswer, type Handler, readFixture, replay } from "./testing/FakeAppServer.ts";
 import { cleanup, ofTag, scripted, sessionWith, THREAD, turn } from "./testing/session.ts";
@@ -313,6 +314,7 @@ describe("Codex driver against a fake app-server", () => {
           title: "bun test",
           detail: "run the tests",
         });
+        expectCommandPreview(asked, "bun test");
         // The lead's own request names no Subagent.
         expect(asked.subagentId).toBeUndefined();
         yield* session.respond(

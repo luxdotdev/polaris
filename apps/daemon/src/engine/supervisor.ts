@@ -124,7 +124,6 @@ const make = (
   const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
     attachmentLost(rt, sessionId, entry, redactNullable(error), at, () => deltas.end([sessionId]));
 
-  /** Records the request; `respond` puts the offered labels back into its answer. */
   const recordApproval = (
     sessionId: SessionId,
     e: HarnessEventOf<"ApprovalRequested">,
@@ -145,6 +144,7 @@ const make = (
         subagentId: e.subagentId ?? null,
         title: redactText(e.title),
         detail: redactNullable(e.detail),
+        commandText: e.commandText === undefined ? undefined : redactText(e.commandText),
         options,
         questions,
         openedAt,

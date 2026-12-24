@@ -735,6 +735,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   /** One-line summary for hover cards and notifications. */
   title: Schema.String,
   detail: Schema.NullOr(Schema.String),
+  /** The Harness’s exact command, after redaction. Absent if unknown or from an older Daemon. */
+  commandText: Schema.optional(Schema.String),
   /** For questions: the first question's choices, if any. */
   options: Schema.Array(Schema.String),
   /** For questions: every question asked, in order; empty from Daemons before ENG-450. */

@@ -3,11 +3,11 @@
  * Host's log must keep decoding, and additions must be additive.
  */
 import { describe, expect, test } from "bun:test";
-import { Predicate, Schema } from "effect";
+import { Predicate, Schema, Struct } from "effect";
 import { HarnessAvailability, HostHarnesses } from "./availability.ts";
 import { CapabilityList } from "./capabilities.ts";
 import { Command } from "./commands.ts";
-import { ApprovalDecision, TurnItem, TurnTrigger } from "./domain.ts";
+import { ApprovalDecision, ApprovalRequest, TurnItem, TurnTrigger } from "./domain.ts";
 import { SubagentSource } from "./subagents.ts";
 import { DomainEvent } from "./events.ts";
 import { HARNESS_CATALOGUE, harnessEntry } from "./harnesses.ts";
@@ -137,6 +137,35 @@ describe("contract compatibility", () => {
     expect(
       DomainEvent.guards.ApprovalRequested(approval) && approval.request.subagent
     ).toBeUndefined();
+  });
+
+  test("command text is additive to the approval event and to legacy Client display fields (V-542)", () => {
+    const before = decodeEventJson(`{"_tag":"ApprovalRequested","request":${legacyApproval}}`);
+
+    if (!DomainEvent.guards.ApprovalRequested(before)) throw new Error("Expected an Approval");
+    expect(before.request.commandText).toBeUndefined();
+
+    const request = Schema.decodeUnknownSync(ApprovalRequest)({
+      ...Schema.encodeSync(ApprovalRequest)(before.request),
+      title: "Run the tests",
+      detail: "Check the project",
+      commandText: "bun test",
+    });
+
+    const event = DomainEvent.cases.ApprovalRequested.make({ request });
+    expect(decodeEventJson(JSON.stringify(event))).toMatchObject({
+      request: { commandText: "bun test" },
+    });
+
+    const legacyDecode = Schema.decodeUnknownSync(
+      Schema.Struct(Struct.omit(ApprovalRequest.fields, ["commandText"]))
+    );
+
+    expect(legacyDecode(Schema.encodeSync(ApprovalRequest)(request))).toEqual({
+      ...legacyDecode(before.request),
+      title: "Run the tests",
+      detail: "Check the project",
+    });
   });
 
   test("Polaris Subagent and Fork links decode as different relationships", () => {

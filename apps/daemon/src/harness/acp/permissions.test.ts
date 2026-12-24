@@ -331,3 +331,29 @@ test("a colliding fx name leaves the approval title and input intact", () => {
     detail: JSON.stringify(rawInput),
   });
 });
+
+test("ACP's argv display is not an exact shell command (V-542)", () => {
+  const policy = permissionPolicy(
+    COPILOT,
+    "supervised",
+    {
+      sessionId: "s",
+      options: [ONCE, ALWAYS],
+      toolCall: {
+        toolCallId: "c",
+        kind: "execute",
+        title: "Print one argument",
+        rawInput: { command: ["echo", "one argument"] },
+      },
+    },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(policy.describe()).toEqual({
+    kind: "command",
+    title: "Print one argument",
+    detail: "echo one argument",
+  });
+});

@@ -138,7 +138,8 @@ export const approval = (
   kind: ApprovalRequest["kind"] = "command",
   title = "Run bun test",
   sessionId = SESSION_ID,
-  detail: string | null = "bun test apps/daemon"
+  detail: string | null = "bun test apps/daemon",
+  commandText?: string
 ) =>
   new ApprovalRequest({
     id: RequestId.make(id),
@@ -147,6 +148,7 @@ export const approval = (
     kind,
     title,
     detail,
+    commandText,
     options: [],
     questions: [],
     openedAt: at,
@@ -166,8 +168,22 @@ export const turnFailed = (id: string, reply: string | null) =>
     })
   );
 
-export const approvalRequested = (id: string, kind?: ApprovalRequest["kind"]) =>
-  event(DomainEvent.cases.ApprovalRequested.make({ request: approval(id, kind) }));
+export const commandApproval = (id: string) =>
+  approval(
+    id,
+    "command",
+    "Run bun test",
+    SESSION_ID,
+    "bun test apps/daemon",
+    "bun test apps/daemon"
+  );
+
+export const approvalRequested = (id: string, kind: ApprovalRequest["kind"] = "command") =>
+  event(
+    DomainEvent.cases.ApprovalRequested.make({
+      request: kind === "command" ? commandApproval(id) : approval(id, kind),
+    })
+  );
 
 export const CHILD_ID = SessionId.make("s-child");
 

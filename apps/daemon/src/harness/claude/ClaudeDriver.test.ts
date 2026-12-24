@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
+import { expectCommandPreview } from "../approvalPreview.testing.ts";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { type ClaudeDriverOptions, makeClaudeDriver, parseVersion } from "./ClaudeDriver.ts";
 import {
@@ -388,6 +389,7 @@ describe("Claude driver", () => {
       detail: "rm x",
       options: [],
     });
+    expectCommandPreview(request, "rm x");
     await t.run(
       t.session.respond(request.requestId, ApprovalDecision.cases.Allow.make({ remember: true }))
     );

@@ -250,6 +250,7 @@ export interface ApprovalPrompt {
   readonly kind: ApprovalKind;
   readonly title: string;
   readonly detail: string | null;
+  readonly commandText?: string | undefined;
 }
 
 /** How a `permission.asked` request is shown. */
@@ -257,7 +258,17 @@ export const permissionPrompt = (request: P.PermissionRequest): ApprovalPrompt =
   const resources = request.resources.join(", ");
 
   return Match.value(request.action).pipe(
-    Match.when("shell", () => ({ kind: "command" as const, title: resources, detail: null })),
+    Match.when("shell", () => {
+      const [commandText, ...rest] = request.resources;
+
+      return {
+        kind: "command" as const,
+        title: resources,
+        detail: null,
+        commandText:
+          commandText && commandText !== "*" && rest.length === 0 ? commandText : undefined,
+      };
+    }),
     Match.when("edit", () => {
       const patches = (decodeFiles(request.metadata)?.files ?? []).flatMap((file) =>
         file.patch === undefined ? [] : [file.patch]

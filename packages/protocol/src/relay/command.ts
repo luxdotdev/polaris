@@ -1,5 +1,5 @@
 import type { ApprovalRequest } from "../domain.ts";
-import { approvalText, fitsInlineLine } from "./push.ts";
+import { approvalText } from "./push.ts";
 
 /**
  * A command as a short line (ENG-590): a leading `cd <the session's own directory> &&` goes, since
@@ -44,18 +44,27 @@ export const commandLine = (
   points = LIVE_COMMAND_POINTS
 ): string => middleCut(withoutOwnCd(command.trim(), dirs), points);
 
-type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail">;
+type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText">;
 
 /** The takeover can only answer for an unchanged line; the widget also measures the fit. */
 export const showsLiveRequest = (line: string, request: Asked): boolean =>
   line === approvalText(request) &&
-  fitsInlineLine(line, LIVE_COMMAND_POINTS) &&
+  line.length > 0 &&
+  line.length <= LIVE_COMMAND_POINTS &&
+  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line) &&
   !line.endsWith("…");
+
+const liveLine = (request: Asked, dirs: ReadonlyArray<string>): string => {
+  if (request.kind !== "command") return request.title;
+
+  if (request.commandText !== undefined) return middleCut(request.commandText, LIVE_COMMAND_POINTS);
+
+  return commandLine(request.title, dirs);
+};
 
 /** A takeover preview and whether the phone can answer the request from it. */
 export const liveRequest = (request: Asked, dirs: ReadonlyArray<string>) => {
-  const line =
-    request.kind === "command" ? commandLine(approvalText(request), dirs) : request.title;
+  const line = liveLine(request, dirs);
 
   return { line, whole: showsLiveRequest(line, request) };
 };

@@ -182,6 +182,7 @@ describe("approvals", () => {
       kind: "command",
       title: "git push",
       detail: null,
+      commandText: "git push",
     });
     expect(
       permissionPrompt(
@@ -203,6 +204,13 @@ describe("approvals", () => {
       kind: "tool",
       title: "polaris_browser_1f0c_agent_browser_open",
     });
+  });
+
+  test("several shell resources do not specify one exact command", () => {
+    const prompt = permissionPrompt(request("shell", ["echo a", "echo b"]));
+
+    expect(prompt).toMatchObject({ kind: "command", title: "echo a, echo b" });
+    expect(prompt.commandText).toBeUndefined();
   });
 
   test("permission replies", () => {

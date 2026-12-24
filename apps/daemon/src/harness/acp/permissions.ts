@@ -54,6 +54,7 @@ const MAX_DETAIL = 2_000;
 export interface ApprovalText {
   readonly title: string;
   readonly detail: string | null;
+  readonly commandText?: string;
 }
 
 /** The least each batched call shows, however many there are. */
@@ -280,11 +281,13 @@ export const permissionPolicy = (
 
   return {
     once: automatic ? allowOnce(options) : null,
-    describe: () => ({
-      kind: approvalKind(kind),
-      // An inner tool's whole input: a `command` in it isn't the shell command `describe` shows.
-      ...(shown ?? describe(toolCall)),
-    }),
+    describe: (): ApprovalText & { readonly kind: ApprovalKind } => {
+      const preview = { kind: approvalKind(kind), ...(shown ?? describe(toolCall)) };
+      // An inner tool's input can also have a `command`; the gateway is not a shell call.
+      const commandText = kind === "execute" && !gateway ? P.shellCommand(toolCall, true) : null;
+
+      return commandText === null ? preview : { ...preview, commandText };
+    },
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(options, gateway ? once(decision) : decision, gateway),
   };

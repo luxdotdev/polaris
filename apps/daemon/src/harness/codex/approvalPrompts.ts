@@ -22,6 +22,7 @@ export interface ApprovalPrompt {
   readonly kind: ApprovalKind;
   readonly title: string;
   readonly detail: string | null;
+  readonly commandText?: string | undefined;
   readonly options: ReadonlyArray<string>;
   readonly questions?: ReadonlyArray<ApprovalQuestion>;
   readonly respond: (decision: ApprovalDecision) => P.ServerRequestResponse;
@@ -66,6 +67,7 @@ export const approvalPrompts = new Map<
               kind: "command",
               title: p.command ?? "Run a command",
               detail: p.reason ?? p.cwd ?? null,
+              commandText: p.command ?? undefined,
               options: [],
               respond: approvalDecision,
             },

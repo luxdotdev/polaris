@@ -252,6 +252,7 @@ describe("allowing a request from its notification", () => {
       const request = Schema.decodeUnknownSync(ApprovalRequest)({
         ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", title)),
         detail: "bun test",
+        commandText: "bun test",
       });
 
       const { host, decisions } = daemon([request]);
@@ -259,6 +260,43 @@ describe("allowing a request from its notification", () => {
       expect(await sendAnswer([host], asked(reply, `${title.slice(0, 599)}…`))).toBe("settled");
       expect(decisions).toEqual([]);
       expect(await sendAnswer([host], asked(reply, "bun test"))).toBe("sent");
+    }
+  );
+
+  test("an older Daemon's command requires both title and detail, unchanged (V-542)", async () => {
+    const request = Schema.decodeUnknownSync(ApprovalRequest)({
+      ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", "bun test")),
+      detail: "Check the tests",
+    });
+
+    const { host, decisions } = daemon([request]);
+
+    expect(await sendAnswer([host], asked("approve", "Check the tests"))).toBe("settled");
+    expect(await sendAnswer([host], asked("always", "bun test"))).toBe("settled");
+    expect(decisions).toEqual([]);
+    expect(await sendAnswer([host], asked("approve", "bun test\nCheck the tests"))).toBe("sent");
+  });
+
+  test.each([
+    ["300 characters", "x".repeat(300), true],
+    ["301 characters", "x".repeat(301), false],
+    ["6 lines", "echo ok\n".repeat(5) + "echo done", true],
+    ["7 lines", "echo ok\n".repeat(6) + "echo done", false],
+    ["a control character", "echo\tok", false],
+    ["a format character", "echo \u202Eok", false],
+  ] as const)(
+    "the phone enforces the command push limit: %s (V-542)",
+    async (_, command, allowed) => {
+      const request = Schema.decodeUnknownSync(ApprovalRequest)({
+        ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", command)),
+        commandText: command,
+      });
+
+      const { host, decisions } = daemon([request]);
+      const result = await sendAnswer([host], asked("approve", command));
+
+      expect(result).toBe(allowed ? "sent" : "settled");
+      expect(decisions).toHaveLength(allowed ? 1 : 0);
     }
   );
 

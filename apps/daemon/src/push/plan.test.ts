@@ -542,6 +542,7 @@ test("a command push shows the command, not a long description (V-542)", () => {
     kind: "command",
     title: LONG,
     detail: "bun test",
+    commandText: "bun test",
   });
 
   expect(body).toBe("bun test");
@@ -549,13 +550,21 @@ test("a command push shows the command, not a long description (V-542)", () => {
   expect(showsRequest(body, request)).toBe(true);
 });
 
-test("a multiline command preview opens the app even when it fits the wake (V-542)", () => {
-  const detail = "printf 'one\\n'\nprintf 'two\\n'";
-  const { request, body, category } = shownFor({ kind: "command", title: "Print lines", detail });
+test.each([
+  ["300 characters", "x".repeat(300), true],
+  ["301 characters", "x".repeat(301), false],
+  ["6 lines", "echo ok\n".repeat(5) + "echo done", true],
+  ["7 lines", "echo ok\n".repeat(6) + "echo done", false],
+  ["a control character", "echo\tok", false],
+  ["a format character", "echo \u202Eok", false],
+] as const)("a command push leaves %s without changing the body (V-542)", (_, command, allowed) => {
+  for (const fields of [{ title: "Run a command", commandText: command }, { title: command }]) {
+    const { request, body, category } = shownFor({ kind: "command", detail: null, ...fields });
 
-  expect(body).toBe(detail);
-  expect([null, "question"]).toContain(category);
-  expect(showsRequest(body, request)).toBe(false);
+    expect(body).toBe(command);
+    expect(category).toBe(allowed ? "approval" : "question");
+    expect(showsRequest(body, request)).toBe(allowed);
+  }
 });
 
 test("a cut that hides what the real push shows is no match (V-531)", () => {

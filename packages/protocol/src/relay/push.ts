@@ -68,32 +68,33 @@ export type PushMessage = typeof PushMessage.Type;
 export const cutPushText = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail">;
+type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText">;
 
-/** The command, not the Harness's description, is what an inline approval would run. */
-export const approvalText = ({ kind, title, detail }: Asked): string => {
+/** Without an exact command, the request includes both pieces of its legacy display text. */
+export const approvalText = ({ kind, title, detail, commandText }: Asked): string => {
+  if (kind === "command" && commandText !== undefined) return commandText;
+
   if (kind === "secret" || detail === null || detail === title) return title;
 
-  return kind === "command" ? detail : `${title}\n${detail}`;
+  return `${title}\n${detail}`;
 };
 
 /** A Needs You push's body for `request`, before it is fitted to a wake. */
 export const needsYouBody = (request: Asked) =>
   cutPushText(approvalText(request), MAX_PUSH_BODY_CHARS);
 
-/** A short single line can be offered for inline approval; a wrapped script belongs in the app. */
-export const fitsInlineLine = (line: string, max = 72): boolean =>
-  line.length > 0 && line.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line);
+/** An expanded notification has more room than the takeover, but not for an arbitrary script. */
+const fitsCommandBody = (body: string) =>
+  body.length <= 300 &&
+  body.split("\n").length <= 6 &&
+  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(body.replaceAll("\n", ""));
 
 /** A cut body is only a preview, not a request the phone can answer (V-531, V-542). */
 export const showsRequest = (shown: string, request: Asked): boolean =>
   shown !== "" &&
   shown.length <= MAX_PUSH_BODY_CHARS &&
   shown === approvalText(request) &&
-  (request.kind !== "command" ||
-    request.detail === null ||
-    request.detail === request.title ||
-    fitsInlineLine(shown));
+  (request.kind !== "command" || fitsCommandBody(shown));
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));
 

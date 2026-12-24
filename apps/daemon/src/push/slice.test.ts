@@ -24,6 +24,7 @@ import {
   childApprovalRequested,
   childQuestion,
   childQuestionRequested,
+  commandApproval,
   event,
   SESSION_ID,
   session,
@@ -42,7 +43,7 @@ const sessionWith = (fields: Partial<typeof encoded>) =>
 const reviewer = sessionWith({ id: "s-review", origin: "reviewer" });
 
 const snapshotWith = (
-  approvals: ReadonlyArray<ApprovalRequest> = [approval("r0")],
+  approvals: ReadonlyArray<ApprovalRequest> = [commandApproval("r0")],
   constellations: ReadonlyArray<ConstellationSummary> = []
 ) =>
   HostStreamItem.cases.Snapshot.make({
@@ -361,6 +362,7 @@ test.each([
       title: "Run the tests",
       kind: "command",
       detail,
+      commandText: detail,
     });
 
     const slice = renderSlice(fold([snapshotWith([request])]), host);

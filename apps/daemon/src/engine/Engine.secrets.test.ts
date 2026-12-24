@@ -37,6 +37,7 @@ import { committedEvent } from "../constellation/events.testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { expectRedactedApproval, expectRedactedOutput } from "./secretRedaction.testing.ts";
 import { SHELL_OUTPUT_LIMIT } from "./shellRun.ts";
 import { Engine, SecretOutcome, type SecretRequestInput } from "./Engine.ts";
 import {
@@ -649,7 +650,10 @@ describe("Secret Requests", () => {
     );
   });
 
-  test("a live secret a command prints is redacted before it is recorded", async () => {
+  test.each([
+    ["command output", expectRedactedOutput],
+    ["command approval", expectRedactedApproval],
+  ] as const)("a live secret in %s is redacted before it is recorded", async (_, check) => {
     const { layer, driver, filename } = setup();
     const S = SessionId.make("secret-redacted");
 
@@ -657,30 +661,7 @@ describe("Secret Requests", () => {
       layer,
       Effect.gen(function* () {
         yield* save(driver, S);
-        const harness = driver.latest(S)!;
-
-        const command = yield* committedEvent(
-          (event) =>
-            DomainEvent.guards.TurnItemCompleted(event) &&
-            event.sessionId === S &&
-            event.item.id === "cmd-1"
-        );
-
-        harness.emit(
-          HarnessEvent.ItemCompleted({
-            turnId: harness.turns[0]!.turnId,
-            item: TurnItem.cases.CommandExecution.make({
-              id: "cmd-1",
-              startedAt: null,
-              command: "cat key",
-              cwd: "/",
-              output: `${VALUE}\n`,
-              exitCode: 0,
-              status: "completed",
-            }),
-          })
-        );
-        expect(yield* command).toMatchObject({ item: { output: "[secret]\n" } });
+        yield* check(driver.latest(S)!, S, VALUE);
       })
     );
 
